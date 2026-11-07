@@ -154,7 +154,7 @@ def get_openai_dispatch_params(
       When reasoning is enabled ('low', 'medium', 'high', 'extra_high', 'xhigh', 'max'):
         Omit temperature, pass normalized reasoning_effort ('low', 'medium', 'high').
       When reasoning is disabled ('off', 'none', None, ''):
-        Pass default_temperature, omit reasoning_effort.
+        Pass temperature 1.0 (never 0.3), omit reasoning_effort.
     - Standard/legacy models (gpt-4o, gpt-4o-mini, etc.):
       Pass default_temperature, omit reasoning_effort.
     """
