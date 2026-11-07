@@ -2774,7 +2774,7 @@ class SessionChatService:
             api_key = resolved_key
             base_url = resolved_url
         else:
-            resolved_model = self._normalize_model_name(requested_model)
+            resolved_model = resolve_openai_model(requested_model or settings.OPENAI_MODEL)
 
         if self.openai_client is not None:
             return resolved_model, self.openai_client
