@@ -314,51 +314,78 @@ class SocraticAgent:
 
                 turn_tokens: list[str] = []
                 tool_calls_accumulator: dict[int, dict[str, Any]] = {}
+                current_usage: dict[str, Any] | None = None
 
                 async for chunk in _resolve_stream(stream_resp):
-                    choices = getattr(chunk, "choices", None)
+                    usage_cand = getattr(chunk, "usage", None) or (
+                        chunk.get("usage") if isinstance(chunk, dict) else None
+                    )
+                    if usage_cand:
+                        current_usage = usage_cand
+
+                    choices = getattr(chunk, "choices", None) or (
+                        chunk.get("choices") if isinstance(chunk, dict) else None
+                    )
                     if not choices:
                         continue
                     choice = choices[0]
-                    delta = getattr(choice, "delta", None)
+                    delta = getattr(choice, "delta", None) or (
+                        choice.get("delta") if isinstance(choice, dict) else None
+                    )
                     if not delta:
                         continue
 
-                    reasoning_content = getattr(delta, "reasoning_content", None)
+                    reasoning_content = getattr(delta, "reasoning_content", None) or (
+                        delta.get("reasoning_content") if isinstance(delta, dict) else None
+                    )
                     if reasoning_content:
                         yield {"type": "reasoning", "content": reasoning_content}
 
-                    content_piece = getattr(delta, "content", None)
+                    content_piece = getattr(delta, "content", None) or (
+                        delta.get("content") if isinstance(delta, dict) else None
+                    )
                     if content_piece:
                         turn_tokens.append(content_piece)
                         yield {"type": "token", "content": content_piece}
 
-                    tool_calls_raw = getattr(delta, "tool_calls", None)
+                    tool_calls_raw = getattr(delta, "tool_calls", None) or (
+                        delta.get("tool_calls") if isinstance(delta, dict) else None
+                    )
                     if tool_calls_raw:
                         for i, tc in enumerate(tool_calls_raw):
-                            idx_val = getattr(tc, "index", None)
+                            idx_val = getattr(tc, "index", None) or (
+                                tc.get("index") if isinstance(tc, dict) else None
+                            )
                             idx = idx_val if isinstance(idx_val, int) else i
                             if idx not in tool_calls_accumulator:
                                 call_id = (
                                     getattr(tc, "id", None)
-                                    if isinstance(getattr(tc, "id", None), str)
-                                    else f"call_{uuid.uuid4().hex[:8]}"
+                                    or (tc.get("id") if isinstance(tc, dict) else None)
+                                    or f"call_{uuid.uuid4().hex[:8]}"
                                 )
                                 tool_calls_accumulator[idx] = {
                                     "id": call_id,
                                     "name": "",
                                     "arguments": "",
                                 }
-                            cur_id = getattr(tc, "id", None)
+                            cur_id = getattr(tc, "id", None) or (
+                                tc.get("id") if isinstance(tc, dict) else None
+                            )
                             if isinstance(cur_id, str) and cur_id:
                                 tool_calls_accumulator[idx]["id"] = cur_id
 
-                            fn = getattr(tc, "function", None)
+                            fn = getattr(tc, "function", None) or (
+                                tc.get("function") if isinstance(tc, dict) else None
+                            )
                             if fn:
-                                fn_name = getattr(fn, "name", None)
+                                fn_name = getattr(fn, "name", None) or (
+                                    fn.get("name") if isinstance(fn, dict) else None
+                                )
                                 if isinstance(fn_name, str) and fn_name:
                                     tool_calls_accumulator[idx]["name"] += fn_name
-                                fn_args = getattr(fn, "arguments", None)
+                                fn_args = getattr(fn, "arguments", None) or (
+                                    fn.get("arguments") if isinstance(fn, dict) else None
+                                )
                                 if isinstance(fn_args, str) and fn_args:
                                     tool_calls_accumulator[idx]["arguments"] += fn_args
 
@@ -371,6 +398,7 @@ class SocraticAgent:
                         "type": "done",
                         "full_content": full_synthesized_content,
                         "citations": list(all_citations),
+                        "usage": current_usage,
                     }
                     return
 
@@ -540,6 +568,7 @@ class SocraticAgent:
                 "type": "done",
                 "full_content": full_synthesized_content,
                 "citations": list(all_citations),
+                "usage": current_usage,
             }
 
         except Exception as exc:
