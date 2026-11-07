@@ -86,3 +86,29 @@ FULL OUTER JOIN fts_ranked f ON v.id = f.id
 ORDER BY rrf_score DESC
 LIMIT 10;
 ```
+
+---
+
+## 5. GraphRAG 5-Mode Query Routing & Folder Scoping
+* **5 Chế độ truy vấn tri thức (`mode`):**
+  * `local`: Duyệt đồ thị lân cận 2-hop CTE quanh các anchor nodes.
+  * `global`: Quét cụm cộng đồng vĩ mô (Community Summaries).
+  * `hybrid`: Hợp nhất kết quả giữa lân cận cục bộ và trung tâm cộng đồng.
+  * `bibliometrics`: Mạng lưới trích dẫn, đồng trích dẫn (Bibliographic Coupling) và tiền lệ nghiên cứu.
+  * `wiki`: Khám phá tài liệu wiki học thuật tổng hợp và liên kết khái niệm (`wikilinks`).
+* **Khoanh vùng thư mục an toàn (Parenthesized Folder Scoping):** Mọi truy vấn SQL liên quan đến thư mục bắt buộc bọc ngoặc điều kiện OR:
+  ```sql
+  AND (CAST(:folder_id AS uuid) IS NULL OR d.folder_id = CAST(:folder_id AS uuid))
+  ```
+  Nhằm đảm bảo không làm rò rỉ thực thể ngoài thư mục khi thực hiện phép nối bảng.
+* **Phân cụm đồ thị (Graph Community Partitioning):** Các node trong đồ thị con đều được gán nhãn `community_id` bằng thuật toán Louvain thông qua `GraphCommunityService.partition_communities`.
+
+---
+
+## 6. Cây Truy Vết Langfuse Phân Cấp & Đồng Bộ Bản Thảo OCC
+* **Cấu trúc cây Langfuse phân cấp chuẩn:**
+  `admit_turn` $\rightarrow$ `task_decomposer` $\rightarrow$ `tool_discoverer` $\rightarrow$ `plan_trigger` $\rightarrow$ `capability:<skill>` $\rightarrow$ `subgraph:<skill>` $\rightarrow$ `<skill>:retrieve` (`knowledge_base.ragflow` với 16 trường chuẩn) $\rightarrow$ `synthesize` $\rightarrow$ `turn.closing`.
+* **Trích xuất Token Usage Thực Tế:** Luôn bật `stream_options: {"include_usage": True}` khi gọi streaming LLM để ghi nhận token sử dụng chính xác vào span Langfuse.
+* **Đồng bộ OCC và Snapshot Hoàn Tác (`done` SSE Event):**
+  Khi kết thúc lượt hỗ trợ viết của `LatexCoauthorAgent`, event `done` bắt buộc gửi kèm `version` (số nguyên OCC tăng tiến) và `previous_snapshot` (ngăn xếp hoàn tác `undo`/`redo`) để client cập nhật trạng thái đồng bộ và biên dịch PDF.
+

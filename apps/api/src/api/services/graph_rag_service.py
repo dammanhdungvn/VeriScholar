@@ -674,16 +674,21 @@ class GraphRAGService:
             cte_sql = text("""
                 WITH anchor_nodes AS (
                     SELECT 
-                        id, 
-                        node_type, 
-                        canonical_name,
-                        display_name,
-                        metadata_json,
-                        document_id,
-                        1 - (embedding <=> CAST(:query_vec AS vector)) AS similarity
-                    FROM graph_nodes
-                    WHERE user_id = :user_id AND embedding IS NOT NULL
-                    ORDER BY embedding <=> CAST(:query_vec AS vector)
+                        n.id, 
+                        n.node_type, 
+                        n.canonical_name, 
+                        n.display_name, 
+                        n.metadata_json, 
+                        n.document_id,
+                        1 - (n.embedding <=> CAST(:query_vec AS vector)) AS similarity
+                    FROM graph_nodes n
+                    LEFT JOIN documents d ON d.id = n.document_id
+                    WHERE n.user_id = :user_id AND n.embedding IS NOT NULL
+                      AND (
+                          (CAST(:folder_id AS uuid) IS NULL) 
+                          OR (d.folder_id = CAST(:folder_id AS uuid))
+                      )
+                    ORDER BY n.embedding <=> CAST(:query_vec AS vector)
                     LIMIT :top_k
                 ),
                 hop1_edges AS (
@@ -808,16 +813,21 @@ class GraphRAGService:
             cte_sql = text("""
                 WITH anchor_nodes AS (
                     SELECT 
-                        id, 
-                        node_type, 
-                        canonical_name,
-                        display_name,
-                        metadata_json,
-                        document_id,
+                        n.id, 
+                        n.node_type, 
+                        n.canonical_name,
+                        n.display_name,
+                        n.metadata_json,
+                        n.document_id,
                         1.0 AS similarity
-                    FROM graph_nodes
-                    WHERE user_id = :user_id
-                      AND (canonical_name ILIKE :pattern OR display_name ILIKE :pattern)
+                    FROM graph_nodes n
+                    LEFT JOIN documents d ON d.id = n.document_id
+                    WHERE n.user_id = :user_id
+                      AND (
+                          (CAST(:folder_id AS uuid) IS NULL) 
+                          OR (d.folder_id = CAST(:folder_id AS uuid))
+                      )
+                      AND (n.canonical_name ILIKE :pattern OR n.display_name ILIKE :pattern)
                     LIMIT :top_k
                 ),
                 hop1_edges AS (

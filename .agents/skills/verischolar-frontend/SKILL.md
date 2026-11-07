@@ -86,3 +86,15 @@ Tài liệu này là cẩm nang bắt buộc khi phát triển giao diện ngư�
   * ❌ `Chế độ Hiển thị & Bảng màu Học thuật` / `Obsidian đen ấm (#181715)` / 2 icon trùng (`<Sun />` + `☀️`) $\rightarrow$ ✅ `Tùy chọn giao diện` / 3 nút `<Sun /> Sáng`, `<Moon /> Tối`, `<Monitor /> Tự động`.
   * ❌ `Quy trình Zero-Retention Cascade Purge` $\rightarrow$ ✅ `Xóa tài liệu và dữ liệu liên quan`.
   * ❌ `Phiên làm việc hiện tại (Active Session) • Thời hạn 30 ngày` / `• Đang hoạt động` $\rightarrow$ ✅ `Thiết bị này`.
+
+---
+
+## 6. Xử Lý Sự Kiện SSE Đồng Bộ OCC & Thư Viện Tài Liệu
+* **Đồng bộ OCC khi nhận SSE `done` event:**
+  * Payload của sự kiện `done` chứa `version` mới nhất và `previous_snapshot`.
+  * Store `useDraftStore` lập tức cập nhật `version` vào state hiện tại nhằm tránh xung đột phiên bản (OCC Conflict HTTP 409) cho các thao tác gõ hoặc chat tiếp theo.
+  * Đồng thời kích hoạt quy trình làm mới bản xem trước PDF (`triggerCompile`) tự động.
+* **Tài liệu thư viện & Thư mục:**
+  * Schema `DocumentListItem` cung cấp trường `folder_id`, `is_starred`, và `starred_at`.
+  * Giao diện cập nhật phản hồi lạc quan (Optimistic UI) khi người dùng đánh dấu sao hoặc chuyển thư mục, trong khi backend tự động kích hoạt bóc tách tri thức đồ thị (Graph Extraction) ở chế độ nền.
+
