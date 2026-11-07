@@ -20,6 +20,8 @@ export const libraryApi = {
         mode: payload.mode || "hybrid",
         folder_id: payload.folder_id || null,
         top_k: payload.top_k || 5,
+        model: payload.model || undefined,
+        reasoning_effort: payload.reasoning_effort || undefined,
       }),
     });
   },

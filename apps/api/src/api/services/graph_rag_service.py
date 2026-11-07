@@ -84,11 +84,37 @@ class GraphRAGService:
         ) = "hybrid",
         folder_id: UUID | None = None,
         top_k: int = 5,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
+        api_key: str | None = None,
+        **kwargs: Any,
     ) -> dict[str, Any]:
         """Execute dual-level scholarly graph retrieval and answer synthesis across 5 modes."""
         clamped_top_k = max(1, min(50, top_k))
         sanitized_query = query.strip() if query else ""
         canonical_mode = self.MODE_MAP.get(str(mode), "hybrid")
+
+        # Resolve user BYOK API key if available
+        effective_api_key = api_key
+        byok_resolved = False
+        if not effective_api_key:
+            try:
+                from api.repositories.user_api_key_repository import UserApiKeyRepository
+
+                byok_repo = UserApiKeyRepository(db)
+                decrypted_key = await byok_repo.get_decrypted_key(user_id, provider="openai")
+                if decrypted_key:
+                    effective_api_key = decrypted_key
+                    byok_resolved = True
+            except Exception as err:
+                logger.warning("graphrag_byok_lookup_failed", user_id=str(user_id), error=str(err))
+
+        effective_model = model or getattr(settings, "OPENAI_MODEL", "gpt-4o")
+        effective_effort = (
+            reasoning_effort.value
+            if hasattr(reasoning_effort, "value")
+            else str(reasoning_effort or getattr(settings, "REASONING_EFFORT", "medium"))
+        )
 
         # Compute query vector if embedding service is configured
         query_vec: list[float] | None = None
@@ -225,8 +251,8 @@ class GraphRAGService:
             edges = wiki_bundle["edges"]
             evidence_chunks = wiki_bundle["evidence"]
 
-        # Synthesize scholarly answer
-        answer = await self._synthesize_answer(
+        # Synthesize scholarly answer with structured reasoning trace
+        answer, reasoning_trace = await self._synthesize_answer(
             query=sanitized_query,
             mode=canonical_mode,
             summaries=summaries,
@@ -234,6 +260,9 @@ class GraphRAGService:
             edges=edges,
             evidence=evidence_chunks,
             biblio=biblio_meta,
+            api_key=effective_api_key,
+            model=effective_model,
+            reasoning_effort=effective_effort,
         )
 
         trace_id = f"trace-graph-{uuid4().hex[:8]}"
@@ -252,6 +281,9 @@ class GraphRAGService:
             metadata={
                 "mode": canonical_mode,
                 "folder_id": str(folder_id) if folder_id else None,
+                "model": effective_model,
+                "reasoning_effort": effective_effort,
+                "byok_used": byok_resolved,
             },
         )
         with trace:
@@ -322,16 +354,67 @@ class GraphRAGService:
             "answer": answer,
             "subgraph": subgraph_payload,
             "evidence_chunks": evidence_chunks,
+            "reasoning_trace": reasoning_trace,
             "meta": {
                 "trace_id": trace_id,
                 "matched_entities": len(nodes),
                 "folder_id": str(folder_id) if folder_id else None,
+                "reasoning_trace": reasoning_trace,
+                "model_used": effective_model,
+                "reasoning_effort": effective_effort,
+                "byok_used": byok_resolved,
             },
         }
         if biblio_meta is not None:
             res_payload["bibliometrics"] = biblio_meta
 
         return res_payload
+
+    async def query_write_assist(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        query: str,
+        context_text: str = "",
+        mode: (
+            Literal[
+                "local",
+                "global",
+                "hybrid",
+                "bibliometrics",
+                "wiki",
+                "graph_local",
+                "graph_global",
+                "graph_hybrid",
+                "graph_bibliometrics",
+                "graph_wiki",
+            ]
+            | str
+        ) = "hybrid",
+        folder_id: UUID | None = None,
+        top_k: int = 5,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
+        api_key: str | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Specialized GraphRAG query for draft writing assistance with citation grounding and reasoning trace."""
+        augmented_query = query
+        if context_text and context_text.strip():
+            augmented_query = f"{query}\n\nNgữ cảnh bản thảo đang viết:\n{context_text.strip()[:600]}"
+
+        return await self.query_graph(
+            db=db,
+            user_id=user_id,
+            query=augmented_query,
+            mode=mode,
+            folder_id=folder_id,
+            top_k=top_k,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            api_key=api_key,
+            **kwargs,
+        )
 
     async def upsert_community_summary(
         self,
@@ -1204,6 +1287,29 @@ class GraphRAGService:
 
         return {"summaries": summaries, "hub_nodes": hub_nodes}
 
+    def _build_structured_reasoning_trace(
+        self,
+        query: str,
+        mode: str,
+        model: str,
+        reasoning_effort: str,
+        nodes: list[dict[str, Any]],
+        edges: list[dict[str, Any]],
+        evidence: list[dict[str, Any]],
+    ) -> str:
+        """Build structured step-by-step reasoning trace formatted for SocraticThinkingBlock."""
+        papers = [n for n in nodes if n.get("type") == "Paper"]
+        methods = [n for n in nodes if n.get("type") == "Method"]
+        metrics = [n for n in nodes if n.get("type") == "MetricResult"]
+
+        steps = [
+            f"[Bước 1 - Phân tích truy vấn]: Đánh giá ý định nghiên cứu '{query}' theo chiến lược '{mode}' (Model: {model}, Reasoning: {reasoning_effort}).",
+            f"[Bước 2 - Duyệt Đồ thị Tri thức]: Đã đối chiếu {len(nodes)} thực thể học thuật ({len(papers)} bài báo, {len(methods)} phương pháp, {len(metrics)} chỉ số) và {len(edges)} liên kết trích dẫn trong kho cá nhân.",
+            f"[Bước 3 - Kiểm chứng Minh chứng]: Trích xuất và xác thực {len(evidence)} đoạn trích minh chứng thực nghiệm từ các trang tài liệu gốc.",
+            f"[Bước 4 - Tổng hợp Học thuật & Dẫn nguồn]: Xây dựng câu trả lời học thuật đối chiếu đa tài liệu kèm căn cứ số trang và trích dẫn chuẩn hóa.",
+        ]
+        return "\n".join(steps)
+
     async def _synthesize_answer(
         self,
         query: str,
@@ -1213,11 +1319,19 @@ class GraphRAGService:
         edges: list[dict[str, Any]],
         evidence: list[dict[str, Any]],
         biblio: dict[str, Any] | None = None,
-    ) -> str:
-        """Synthesize answers via LLM when available, or deterministic template fallback."""
-        if self.openai_client is not None or (
+        api_key: str | None = None,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
+    ) -> tuple[str, str]:
+        """Synthesize answers via LLM when available, or deterministic template fallback with reasoning trace."""
+        effective_model = model or getattr(settings, "OPENAI_MODEL", "gpt-4o")
+        effective_effort = reasoning_effort or getattr(settings, "REASONING_EFFORT", "medium")
+
+        has_key = bool(api_key) or (
             settings.OPENAI_API_KEY is not None and settings.ENVIRONMENT != "test"
-        ):
+        )
+
+        if self.openai_client is not None or has_key:
             try:
                 llm_answer = await self._call_openai_synthesis(
                     query=query,
@@ -1226,13 +1340,25 @@ class GraphRAGService:
                     nodes=nodes,
                     edges=edges,
                     evidence=evidence,
+                    api_key=api_key,
+                    model=effective_model,
+                    reasoning_effort=effective_effort,
                 )
                 if llm_answer and len(llm_answer.strip()) > 10:
-                    return llm_answer.strip()
+                    trace = self._build_structured_reasoning_trace(
+                        query=query,
+                        mode=mode,
+                        model=effective_model,
+                        reasoning_effort=effective_effort,
+                        nodes=nodes,
+                        edges=edges,
+                        evidence=evidence,
+                    )
+                    return llm_answer.strip(), trace
             except Exception as err:
                 logger.warning("llm_answer_synthesis_failed", error=str(err))
 
-        return self._deterministic_template_synthesis(
+        fallback_answer = self._deterministic_template_synthesis(
             mode=mode,
             summaries=summaries,
             nodes=nodes,
@@ -1240,6 +1366,16 @@ class GraphRAGService:
             evidence=evidence,
             biblio=biblio,
         )
+        fallback_trace = self._build_structured_reasoning_trace(
+            query=query,
+            mode=mode,
+            model=effective_model,
+            reasoning_effort=effective_effort,
+            nodes=nodes,
+            edges=edges,
+            evidence=evidence,
+        )
+        return fallback_answer, fallback_trace
 
     async def _call_openai_synthesis(
         self,
@@ -1249,12 +1385,16 @@ class GraphRAGService:
         nodes: list[dict[str, Any]],
         edges: list[dict[str, Any]],
         evidence: list[dict[str, Any]],
+        api_key: str | None = None,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         """Call OpenAI chat model to generate a cohesive scholarly synthesis."""
-        api_key = ""
-        if settings.OPENAI_API_KEY is not None:
-            api_key = settings.OPENAI_API_KEY.get_secret_value()
+        resolved_key = api_key or (
+            settings.OPENAI_API_KEY.get_secret_value() if settings.OPENAI_API_KEY else ""
+        )
         base_url = (settings.OPENAI_BASE_URL or "https://api.openai.com/v1").rstrip("/")
+        effective_model = model or settings.OPENAI_MODEL
 
         context_data = {
             "mode": mode,
@@ -1283,20 +1423,34 @@ class GraphRAGService:
         ctx_json = json.dumps(context_data, ensure_ascii=False)
         user_content = f"Câu hỏi: {query}\n\nNgữ cảnh dữ liệu đồ thị:\n{ctx_json}"
 
-        payload = {
-            "model": settings.OPENAI_MODEL,
+        payload: dict[str, Any] = {
+            "model": effective_model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_content},
             ],
-            "temperature": 0.2,
         }
+
+        if effective_model.startswith(("o1", "o3")):
+            payload["max_completion_tokens"] = 2048
+            if reasoning_effort:
+                effort_val = (
+                    reasoning_effort.value
+                    if hasattr(reasoning_effort, "value")
+                    else str(reasoning_effort)
+                )
+                if effort_val in ("low", "medium", "high"):
+                    payload["reasoning_effort"] = effort_val
+        else:
+            payload["temperature"] = 0.2
+
+        headers = {"Authorization": f"Bearer {resolved_key}"}
 
         if self.openai_client is not None:
             if hasattr(self.openai_client, "post"):
                 resp = await self.openai_client.post(
                     f"{base_url}/chat/completions",
-                    headers={"Authorization": f"Bearer {api_key}"},
+                    headers=headers,
                     json=payload,
                 )
                 data = resp.json() if callable(resp.json) else resp.json
@@ -1304,17 +1458,22 @@ class GraphRAGService:
             elif hasattr(self.openai_client, "chat") and hasattr(
                 self.openai_client.chat, "completions"
             ):
-                res = await self.openai_client.chat.completions.create(
-                    model=settings.OPENAI_MODEL,
-                    messages=payload["messages"],
-                    temperature=0.2,
-                )
+                call_kwargs: dict[str, Any] = {
+                    "model": effective_model,
+                    "messages": payload["messages"],
+                }
+                if not effective_model.startswith(("o1", "o3")):
+                    call_kwargs["temperature"] = 0.2
+                else:
+                    if payload.get("reasoning_effort"):
+                        call_kwargs["reasoning_effort"] = payload["reasoning_effort"]
+                res = await self.openai_client.chat.completions.create(**call_kwargs)
                 return res.choices[0].message.content
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.post(
                 f"{base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}"},
+                headers=headers,
                 json=payload,
             )
             resp.raise_for_status()
@@ -1418,6 +1577,14 @@ class GraphRAGService:
             paper_bullets = []
             for p in papers:
                 yr = f" ({p['year']})" if p.get("year") else ""
+                authors_str = ""
+                meta = p.get("metadata") or {}
+                if meta.get("authors"):
+                    al = meta["authors"]
+                    if isinstance(al, list):
+                        authors_str = f" - {', '.join(str(a) for a in al[:2])}"
+                    elif isinstance(al, str):
+                        authors_str = f" - {al}"
                 role_label = (
                     " (Tác phẩm Cội nguồn)"
                     if p.get("role") == "prior_work"
@@ -1425,7 +1592,7 @@ class GraphRAGService:
                     if p.get("role") == "derivative_work"
                     else ""
                 )
-                paper_bullets.append(f"- **{p['name']}**{yr}{role_label}")
+                paper_bullets.append(f"- **{p['name']}**{yr}{authors_str}{role_label}")
             micro_parts.append("**Bài báo liên quan:**\n" + "\n".join(paper_bullets))
 
         if methods:

@@ -747,3 +747,57 @@ async def test_query_graph_supports_bibliometrics_and_wiki(
     )
     assert bib_res["mode_used"] == "bibliometrics"
     assert "prior_works" in bib_res.get("bibliometrics", {}) or "answer" in bib_res
+
+
+@pytest.mark.asyncio
+async def test_query_graph_model_selector_reasoning_effort_and_byok(
+    db_session: AsyncSession,
+    user_a: UserModel,
+) -> None:
+    """Verify GraphRAGService supports model, reasoning_effort, query_write_assist, and BYOK resolution."""
+    from api.core.config import settings
+    from api.core.crypto import encrypt_byok_key
+
+    # 1. Setup BYOK key on user_a
+    master_key = getattr(settings, "BYOK_ENCRYPTION_KEY", None)
+    if master_key:
+        user_a.byok_api_key_encrypted = encrypt_byok_key("sk-test-byok-key-999", master_key)
+        await db_session.commit()
+
+    service = GraphRAGService(embedding_service=None)
+
+    # 2. Query graph with model override & reasoning effort
+    res = await service.query_graph(
+        db=db_session,
+        user_id=user_a.id,
+        query="So sánh Transformer và Attention",
+        mode="hybrid",
+        model="gpt-4o-mini",
+        reasoning_effort="high",
+    )
+
+    assert res["mode_used"] == "hybrid"
+    assert "answer" in res
+    assert "reasoning_trace" in res
+    assert "[Bước 1" in res["reasoning_trace"]
+    assert "gpt-4o-mini" in res["reasoning_trace"]
+    assert res["meta"]["model_used"] == "gpt-4o-mini"
+    assert res["meta"]["reasoning_effort"] == "high"
+    if master_key:
+        assert res["meta"]["byok_used"] is True
+
+    # 3. Test query_write_assist method
+    write_res = await service.query_write_assist(
+        db=db_session,
+        user_id=user_a.id,
+        query="Viết đoạn mở đầu về Attention",
+        context_text="Chúng tôi khảo sát kiến trúc Transformer cho dịch máy.",
+        model="o3-mini",
+        reasoning_effort="medium",
+    )
+    assert write_res["mode_used"] == "hybrid"
+    assert "answer" in write_res
+    assert write_res["meta"]["model_used"] == "o3-mini"
+    assert write_res["meta"]["reasoning_effort"] == "medium"
+    assert "reasoning_trace" in write_res
+

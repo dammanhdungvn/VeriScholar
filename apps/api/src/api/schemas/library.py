@@ -63,6 +63,10 @@ class GraphQueryResponseData(BaseModel):
         default_factory=list,
         description="Grounding evidence chunks with page numbers and bounding boxes",
     )
+    reasoning_trace: str | list[str] | None = Field(
+        default=None,
+        description="Structured step-by-step reasoning trace explaining retrieval and synthesis",
+    )
     meta: dict[str, Any] = Field(
         default_factory=dict,
         description="Retrieval trace and match metadata",
@@ -75,6 +79,9 @@ class GraphQueryResponseEnvelope(SingleResponseEnvelope[GraphQueryResponseData])
     mode_used: str | None = Field(default=None, description="Direct mirror of mode_used")
     answer: str | None = Field(default=None, description="Direct mirror of answer")
     subgraph: dict[str, Any] | None = Field(default=None, description="Direct mirror of subgraph")
+    reasoning_trace: str | list[str] | None = Field(
+        default=None, description="Direct mirror of reasoning_trace"
+    )
 
 
 class LibraryCommunity(BaseModel):

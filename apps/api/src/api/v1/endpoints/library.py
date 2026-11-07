@@ -386,6 +386,8 @@ async def query_library_graph(
         mode=payload.mode,
         folder_id=payload.folder_id,
         top_k=payload.top_k,
+        model=payload.model,
+        reasoning_effort=payload.reasoning_effort,
     )
 
     if payload.community_id is not None:
@@ -405,6 +407,7 @@ async def query_library_graph(
         answer=result["answer"],
         subgraph=result["subgraph"],
         evidence_chunks=result.get("evidence_chunks", []),
+        reasoning_trace=result.get("reasoning_trace"),
         meta=result["meta"],
     )
 
@@ -414,5 +417,6 @@ async def query_library_graph(
         mode_used=result["mode_used"],
         answer=result["answer"],
         subgraph=result["subgraph"],
+        reasoning_trace=result.get("reasoning_trace"),
         meta=ResponseMeta(),
     )

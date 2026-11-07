@@ -1199,3 +1199,57 @@ async def seed_landmark_wiki_pages_for_user(
         new=seeded,
     )
     return len(LANDMARK_WIKI_PAGES)
+
+
+async def repair_corrupted_landmark_wiki_pages(
+    db: AsyncSession,
+    user_id: UUID | None = None,
+) -> int:
+    """Repair any existing WikiPageModel rows that contain '922233' or control chars with canonical content."""
+    canonical_by_slug = {p["slug"]: p for p in LANDMARK_WIKI_PAGES}
+    slugs = list(canonical_by_slug.keys())
+
+    stmt = select(WikiPageModel).where(WikiPageModel.slug.in_(slugs))
+    if user_id is not None:
+        stmt = stmt.where(WikiPageModel.user_id == user_id)
+
+    res = await db.execute(stmt)
+    pages = res.scalars().all()
+    repaired_count = 0
+
+    for page in pages:
+        canonical = canonical_by_slug.get(page.slug)
+        if not canonical:
+            continue
+
+        content = page.markdown_content or ""
+        # Check if content contains bash PID expansion '922233', ASCII control chars, or broken unescaped tokens
+        is_corrupted = (
+            "922233" in content
+            or "\x07" in content
+            or "\x08" in content
+            or "\x0c" in content
+            or " rac{" in content
+            or " ext{" in content
+            or " ight)" in content
+            or " ight]" in content
+        )
+
+        if is_corrupted:
+            page.markdown_content = canonical["markdown_content"]
+            page.title = canonical["title"]
+            page.page_type = canonical["page_type"]
+            page.yaml_metadata = canonical.get("yaml_metadata", {})
+            page.wikilinks = canonical.get("wikilinks", [])
+            repaired_count += 1
+
+    if repaired_count > 0:
+        await db.commit()
+        logger.info(
+            "repaired_corrupted_landmark_wiki_pages",
+            user_id=str(user_id) if user_id else "all",
+            count=repaired_count,
+        )
+
+    return repaired_count
+

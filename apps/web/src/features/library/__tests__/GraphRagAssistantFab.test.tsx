@@ -50,4 +50,59 @@ describe("GraphRagAssistantFab", () => {
       expect(screen.getByText(/Transformer vượt trội hơn RNN nhờ cơ chế Self-Attention/i)).toBeInTheDocument();
     });
   });
+
+  it("passes selected model and reasoning effort to queryGraph and renders reasoning trace", async () => {
+    vi.mocked(libraryApi.queryGraph).mockResolvedValueOnce({
+      mode_used: "hybrid",
+      answer: "Phân tích đối chiếu chỉ ra LoRA giảm 10,000 lần số tham số.",
+      subgraph: { nodes: [], edges: [] },
+      evidence_chunks: [],
+      reasoning_trace:
+        "[Bước 1 - Phân tích truy vấn]: Xác định ý định câu hỏi (Model: o3-mini, Reasoning: high)\n[Bước 2 - Duyệt Đồ thị Tri thức]: Đối chiếu thực thể",
+      meta: {
+        model_used: "o3-mini",
+        reasoning_effort: "high",
+      },
+    });
+
+    render(<GraphRagAssistantFab folderId={null} />);
+
+    // Open drawer
+    fireEvent.click(screen.getByRole("button", { name: /Trợ lý GraphRAG/i }));
+
+    // Change model to o3-mini
+    const modelSelect = screen.getByTestId("graphrag-model-select");
+    fireEvent.change(modelSelect, { target: { value: "o3-mini" } });
+
+    // Change reasoning effort to high
+    const effortSelect = screen.getByTestId("graphrag-effort-select");
+    fireEvent.change(effortSelect, { target: { value: "high" } });
+
+    // Enter query and submit
+    const queryInput = screen.getByPlaceholderText(/Đặt câu hỏi đối chiếu, tổng hợp tri thức/i);
+    fireEvent.change(queryInput, { target: { value: "Hiệu quả tham số của LoRA" } });
+
+    fireEvent.click(screen.getByTestId("graphrag-submit-btn"));
+
+    await waitFor(() => {
+      expect(libraryApi.queryGraph).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: "Hiệu quả tham số của LoRA",
+          model: "o3-mini",
+          reasoning_effort: "high",
+        })
+      );
+    });
+
+    // Check reasoning trace rendered
+    await waitFor(() => {
+      expect(screen.getByText(/Chuỗi lập luận AI \(Reasoning Trace\)/i)).toBeInTheDocument();
+      expect(screen.getByTestId("reasoning-trace-content")).toBeInTheDocument();
+      expect(screen.getByText(/\[Bước 1 - Phân tích truy vấn\]/i)).toBeInTheDocument();
+    });
+
+    // Toggle collapse
+    fireEvent.click(screen.getByTestId("toggle-reasoning-trace"));
+    expect(screen.queryByTestId("reasoning-trace-content")).toBeNull();
+  });
 });

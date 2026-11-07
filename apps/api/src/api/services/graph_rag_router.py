@@ -181,6 +181,9 @@ class GraphRAGRouter:
         ) = "auto",
         folder_id: UUID | None = None,
         top_k: int = 5,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
+        **kwargs: Any,
     ) -> dict[str, Any]:
         """Decompose query, resolve mode, execute retrieval, and bundle badges."""
         dispatched_tools = self.decomposer.decompose(query)
@@ -197,6 +200,8 @@ class GraphRAGRouter:
             query=query[:60],
             resolved_mode=resolved_mode,
             dispatched_tools=dispatched_tools,
+            model=model,
+            reasoning_effort=reasoning_effort,
         )
 
         res: dict[str, Any]
@@ -208,6 +213,9 @@ class GraphRAGRouter:
                 mode=resolved_mode,
                 folder_id=folder_id,
                 top_k=top_k,
+                model=model,
+                reasoning_effort=reasoning_effort,
+                **kwargs,
             )
         else:
             res = {

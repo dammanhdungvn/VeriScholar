@@ -100,6 +100,8 @@ export interface GraphQueryRequest {
   mode?: GraphQueryMode;
   folder_id?: string | null;
   top_k?: number;
+  model?: string | null;
+  reasoning_effort?: string | null;
 }
 
 export interface GraphQueryResponseData {
@@ -107,10 +109,15 @@ export interface GraphQueryResponseData {
   answer: string;
   subgraph: GraphSubgraph;
   evidence_chunks?: EvidenceChunk[];
+  reasoning_trace?: string | string[] | null;
   meta?: {
     trace_id?: string;
     matched_entities?: number;
     folder_id?: string | null;
+    reasoning_trace?: string | string[] | null;
+    model_used?: string | null;
+    reasoning_effort?: string | null;
+    byok_used?: boolean;
     [key: string]: unknown;
   };
 }

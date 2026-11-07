@@ -65,6 +65,11 @@ async def list_wiki_pages(
     db: AsyncSession = Depends(get_db),
 ) -> WikiListResponseEnvelope:
     """List compiled academic wiki pages belonging to the current user."""
+    # 0. Auto-repair any corrupted landmark wiki pages for current user
+    from api.services.landmark_papers_seeder import repair_corrupted_landmark_wiki_pages
+
+    await repair_corrupted_landmark_wiki_pages(db, user_id=current_user.id)
+
     # 1. Validate folder existence if folder_id is provided
     if folder_id is not None:
         folder_stmt = select(FolderModel).where(
