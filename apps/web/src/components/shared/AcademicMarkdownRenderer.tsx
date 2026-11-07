@@ -228,7 +228,7 @@ function parseInlineCitationsAndMath(
   // 5. $...$ (inline math)
   // 6. \(...\) (LaTeX inline math)
   const regex =
-    /(\[cite:[^\]]+\]|\[\s*↪\s*[^\]]+\]|\[\^?\d+\]|\[\^(?:cit_)?[\w-]+\]|\[cit_[\w-]+\]|\[[A-Z][\w\s-]{1,50}\]|\$(?:\\.|[^$\n])+\$|\\\((?:\\.|[^)\n])+\\\))/g;
+    /(\[(?:cite|Cite):[^\]]+\]|\[\s*↪\s*[^\]]+\]|\[\^?\d+\]|\[\^(?:cit_)?[\w-]+\]|\[cit_[\w-]+\]|\[[A-Z][\w\s-]{1,50}\]|\$(?:\\.|[^$\n])+\$|\\\((?:\\.|[^)\n])+\\\))/g;
   const parts = text.split(regex);
   if (parts.length === 1) return text;
 
@@ -236,7 +236,7 @@ function parseInlineCitationsAndMath(
     if (!part) return null;
 
     // 1. Explicit [cite:...] concept tag
-    if (part.startsWith("[cite:") && part.endsWith("]")) {
+    if ((part.startsWith("[cite:") || part.startsWith("[Cite:")) && part.endsWith("]")) {
       const inner = part.slice(6, -1).trim();
       const segments = inner.split(":");
       const conceptName = segments[segments.length - 1].trim();

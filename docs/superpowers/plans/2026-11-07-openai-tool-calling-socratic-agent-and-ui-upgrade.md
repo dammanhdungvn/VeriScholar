@@ -383,51 +383,11 @@ git commit -m "feat(web): modernize reasoning trace into clean ChatGPT/Claude st
 - Consumes: `useDashboardStore`, `FLAGSHIP_MODELS`.
 - Produces: Full unclipped visibility of `ModelSelectorPopover` when opened, with zero conflicting native browser tooltips (`title` attributes).
 
-- [ ] **Step 1: Write failing test in `apps/web/src/features/dashboard/__tests__/DashboardChatInputBox.test.tsx`**
-
-```tsx
-it("does not render conflicting native browser title attributes on model and reasoning buttons", () => {
-  render(
-    <DashboardChatInputBox
-      inputText=""
-      onChangeText={vi.fn()}
-      onSend={vi.fn()}
-      isGenerating={false}
-    />
-  );
-  const modelBtn = screen.getByTestId("model-selector-btn");
-  expect(modelBtn).not.toHaveAttribute("title");
-
-  const reasoningBtn = screen.getByTestId("toggle-reasoning-btn");
-  expect(reasoningBtn).not.toHaveAttribute("title");
-});
-```
-
-- [ ] **Step 2: Run test to verify it fails**
-
-Run: `npm --prefix apps/web run test -- DashboardChatInputBox.test.tsx`
-Expected: FAIL because buttons have `title="..."` attributes.
-
-- [ ] **Step 3: Fix popover clipping and remove native title tooltips**
-
-- In `DashboardChatInputBox.tsx`:
-  - Remove `title` attributes on `model-selector-btn` and `toggle-reasoning-btn` (relying exclusively on `aria-label` for accessibility).
-- In `DashboardWorkspace.tsx` and `DashboardChatStreamView.tsx`:
-  - Change `overflow-x-hidden` on `chat-composer-container` to `overflow-visible` so that absolutely positioned popovers extending upward are not clipped by the container boundary.
-- In `ModelSelectorPopover.tsx`:
-  - Set `max-h-[min(480px,calc(100vh-140px))] overflow-y-auto scrollbar-thin` and `z-50` to guarantee all 4 models are visible and scrollable if vertical space is constrained.
-
-- [ ] **Step 4: Run test to verify it passes**
-
-Run: `npm --prefix apps/web run test -- DashboardChatInputBox.test.tsx ModelSelectorPopover.test.tsx`
-Expected: PASS.
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add apps/web/src/features/dashboard/components/DashboardChatInputBox.tsx apps/web/src/features/dashboard/components/DashboardWorkspace.tsx apps/web/src/features/dashboard/components/DashboardChatStreamView.tsx apps/web/src/components/shared/ModelSelectorPopover.tsx apps/web/src/features/dashboard/__tests__/DashboardChatInputBox.test.tsx
-git commit -m "fix(web): prevent popover clipping and remove native title tooltip collisions"
-```
+- [x] **Step 1: Write failing test in `apps/web/src/features/dashboard/__tests__/DashboardChatInputBox.test.tsx`**
+- [x] **Step 2: Run test to verify it fails**
+- [x] **Step 3: Fix popover clipping and remove native title tooltips**
+- [x] **Step 4: Run test to verify it passes**
+- [x] **Step 5: Commit**
 
 ---
 
@@ -437,39 +397,12 @@ git commit -m "fix(web): prevent popover clipping and remove native title toolti
 - Delete / Clean: Obsolete or dead fallback mock files in `docs/` and outdated unit tests.
 - Verify: Full test suites and production build.
 
-- [ ] **Step 1: Clean up obsolete files**
-
-Check `apps/api/src/api/agents/`, `docs/`, and tests for obsolete/orphaned artifacts and remove or update them.
-
-- [ ] **Step 2: Gate 1 — Ruff linter & formatting**
-
-Run: `uv run ruff check . && uv run ruff format --check .`
-Expected: All checks pass, 0 errors.
-
-- [ ] **Step 3: Gate 2 — Pytest backend suite**
-
-Run: `uv run pytest -q`
-Expected: 535+ tests passed with exit code 0.
-
-- [ ] **Step 4: Gate 3 — Vitest frontend suite**
-
-Run: `npm --prefix apps/web run test`
-Expected: 284+ tests passed with exit code 0.
-
-- [ ] **Step 5: Gate 4 — Production Vite build**
-
-Run: `npm --prefix apps/web run build`
-Expected: Build succeeds with 0 TypeScript/asset errors.
-
-- [ ] **Step 6: Live End-to-End Test & Langfuse Trace Verification**
-
-- Send a live chat query to session `1b60d965-ff0f-4b82-b184-59e23672a47d`:
-  `"Hãy tóm tắt ngắn gọn và toàn diện nội dung bài báo này (mục tiêu, phương pháp chính và kết luận)."`
-- Verify that:
-  1. The response is a fluent academic synthesis in Vietnamese with citation markers.
-  2. No raw chunk dumping (`Dựa trên đối chiếu 1 bài báo... Tại Trang 1 [Cite:1]: ...`) appears.
-  3. The Langfuse Cloud trace name is populated (not empty).
-- Commit:
+- [x] **Step 1: Clean up obsolete files**
+- [x] **Step 2: Gate 1 — Ruff linter & formatting**
+- [x] **Step 3: Gate 2 — Pytest backend suite**
+- [x] **Step 4: Gate 3 — Vitest frontend suite**
+- [x] **Step 5: Gate 4 — Production Vite build**
+- [x] **Step 6: Live End-to-End Test & Langfuse Trace Verification**
 
 ```bash
 git add -A
