@@ -121,4 +121,28 @@ describe("DashboardChatInputBox Component", () => {
     expect(spinner).toBeInTheDocument();
     expect(spinner).toHaveClass("animate-spin");
   });
+
+  it("opens ModelSelectorPopover when clicking Model button and updates selectedModel", () => {
+    render(
+      <DashboardChatInputBox
+        inputText=""
+        onChangeText={vi.fn()}
+        onSend={vi.fn()}
+      />
+    );
+
+    const modelBtn = screen.getByTestId("model-selector-btn");
+    expect(modelBtn).toBeInTheDocument();
+
+    // Click to open popover
+    fireEvent.click(modelBtn);
+
+    expect(screen.getByTestId("model-selector-popover")).toBeInTheDocument();
+    expect(screen.getByText("GPT-4o mini")).toBeInTheDocument();
+
+    // Select o3-mini
+    fireEvent.click(screen.getByTestId("model-option-o3-mini"));
+    expect(useDashboardStore.getState().selectedModel).toBe("o3-mini");
+    expect(screen.queryByTestId("model-selector-popover")).not.toBeInTheDocument();
+  });
 });

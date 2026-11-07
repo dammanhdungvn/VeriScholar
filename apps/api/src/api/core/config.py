@@ -48,6 +48,41 @@ def get_env_files() -> tuple[str, ...]:
     return tuple(files)
 
 
+VALID_OPENAI_MODELS: frozenset[str] = frozenset(
+    {
+        "gpt-4o",
+        "gpt-4o-mini",
+        "o3-mini",
+        "o1",
+        "gpt-4.1",
+        "gpt-4.1-mini",
+        "o1-mini",
+        "gpt-4-turbo",
+    }
+)
+
+
+def resolve_openai_model(requested_model: str | None) -> str:
+    """Resolve and normalize requested OpenAI model.
+
+    Preserves valid requested models:
+    - Primary: gpt-4o, gpt-4o-mini, o3-mini, o1
+    - Secondary: gpt-4.1, gpt-4.1-mini, o1-mini, gpt-4-turbo
+
+    Maps invalid, empty, or legacy model names (e.g. 'gpt-5.4-mini', '5.6 Luna')
+    to 'gpt-4o-mini'.
+    """
+    if not requested_model:
+        return "gpt-4o-mini"
+    cleaned = requested_model.strip()
+    if cleaned in VALID_OPENAI_MODELS:
+        return cleaned
+    cleaned_lower = cleaned.lower()
+    if cleaned_lower in VALID_OPENAI_MODELS:
+        return cleaned_lower
+    return "gpt-4o-mini"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=get_env_files(),
@@ -205,7 +240,7 @@ class Settings(BaseSettings):
     # Cloud LLM Settings (SecretStr ensures no accidental leaks in logs/prints)
     OPENAI_API_KEY: SecretStr | None = None
     OPENAI_BASE_URL: str = "https://api.openai.com/v1"
-    OPENAI_MODEL: str = "gpt-5.4-mini"
+    OPENAI_MODEL: str = "gpt-4o-mini"
 
     GEMINI_API_KEY: SecretStr | None = None
     GEMINI_MODEL: str = "gemini-1.5-flash"
@@ -213,9 +248,17 @@ class Settings(BaseSettings):
     # Exa AI Neural Search Settings (Module 3)
     EXA_API_KEY: SecretStr | None = None
 
+    @field_validator("OPENAI_MODEL", mode="after")
+    @classmethod
+    def normalize_openai_model(cls, v: str) -> str:
+        """Normalizes legacy or invalid models from environment variables to gpt-4o-mini."""
+        return resolve_openai_model(v)
+
     @property
     def is_production(self) -> bool:
         return self.ENVIRONMENT == "production"
 
 
 settings = Settings()
+
+

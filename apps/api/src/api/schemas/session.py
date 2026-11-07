@@ -224,9 +224,13 @@ class SessionChatMessageRequest(BaseModel):
     enable_thinking: bool = Field(
         False, description="Kích hoạt cơ chế suy luận phản biện chuyên sâu (Thinking Mode)"
     )
-    reasoning_effort: ReasoningEffortLevel | None = Field(
-        default="high",
-        description="Mức độ suy luận độc lập với nhà cung cấp (off, low, medium, high)",
+    model: str | None = Field(
+        default=None,
+        description="Mô hình LLM tùy chọn (OpenAI models: gpt-4o, gpt-4o-mini, o3-mini, o1,...)",
+    )
+    reasoning_effort: str | None = Field(
+        default="medium",
+        description="Mức độ suy luận độc lập với nhà cung cấp (off, low, medium, high, light, extra_high)",
     )
     interactive_response: dict[str, Any] | None = Field(
         default=None,

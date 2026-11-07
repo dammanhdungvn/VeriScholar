@@ -4,6 +4,7 @@ import {
   useDashboardStore,
   type ReasoningEffortLevel,
 } from "../stores/useDashboardStore";
+import { ModelSelectorPopover } from "@/components/shared/ModelSelectorPopover";
 
 interface ReasoningPopoverProps {
   isOpen: boolean;
@@ -25,6 +26,7 @@ export function ReasoningPopover({ isOpen, onClose }: ReasoningPopoverProps) {
   const popoverRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
 
   const reasoningEffort = useDashboardStore((s) => s.reasoningEffort);
   const selectedModel = useDashboardStore((s) => s.selectedModel);
@@ -156,10 +158,25 @@ export function ReasoningPopover({ isOpen, onClose }: ReasoningPopoverProps) {
         </button>
       </div>
 
-      {/* Model Name Subtitle */}
-      <div className="flex items-center justify-center gap-0.5 text-xs text-zinc-400 mb-4 cursor-default">
-        <span>{selectedModel}</span>
-        <ChevronRight className="w-3 h-3 opacity-70" />
+      {/* Model Name Subtitle / Selector Trigger */}
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => setIsModelSelectorOpen((prev) => !prev)}
+          data-testid="reasoning-model-trigger"
+          aria-label={`Mô hình: ${selectedModel}. Nhấp để đổi mô hình.`}
+          className="w-full flex items-center justify-center gap-0.5 text-xs text-zinc-400 hover:text-white mb-4 cursor-pointer transition-colors focus:outline-none"
+        >
+          <span>{selectedModel}</span>
+          <ChevronRight className="w-3 h-3 opacity-70" />
+        </button>
+
+        {isModelSelectorOpen && (
+          <ModelSelectorPopover
+            isOpen={isModelSelectorOpen}
+            onClose={() => setIsModelSelectorOpen(false)}
+          />
+        )}
       </div>
 
       {/* Stepped Interactive Slider Track with Mouse Drag Support (Rule Item 7) */}

@@ -746,6 +746,11 @@ async def remove_document_from_session(
         403: {"model": ErrorResponse, "description": "Phiên đã bị lưu trữ."},
     },
 )
+@router.post(
+    "/{id}/chat",
+    summary="# 52b. Gửi câu hỏi & Stream SSE (Alias for /{id}/messages)",
+    include_in_schema=False,
+)
 async def post_session_message(
     id: UUID,
     payload: SessionChatMessageRequest,

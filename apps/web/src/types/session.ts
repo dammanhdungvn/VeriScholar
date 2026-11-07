@@ -104,6 +104,8 @@ export interface SessionChatMessageRequest {
   focused_document_id?: string | null;
   enable_thinking?: boolean;
   interactive_response?: Record<string, unknown> | null;
+  model?: string | null;
+  reasoning_effort?: string | null;
 }
 
 export type {

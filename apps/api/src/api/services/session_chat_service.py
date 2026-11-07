@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import structlog
-from api.core.config import settings
+from api.core.config import resolve_openai_model, settings
 from api.db.models.chunk import DocumentChunkModel
 from api.db.models.document import DocumentModel
 from api.db.models.reference import ReferenceItemModel
@@ -3718,8 +3718,13 @@ class SessionChatService:
                                             "Authorization": f"Bearer {api_key}",
                                             "Content-Type": "application/json",
                                         }
+                                        resolved_model = (
+                                            resolve_openai_model(getattr(request, "model", None))
+                                            if getattr(request, "model", None)
+                                            else settings.OPENAI_MODEL
+                                        )
                                         payload: dict[str, Any] = {
-                                            "model": settings.OPENAI_MODEL,
+                                            "model": resolved_model,
                                             "messages": llm_messages,
                                             "stream": True,
                                             "stream_options": {"include_usage": True},
@@ -3737,7 +3742,7 @@ class SessionChatService:
 
                                         with self.ai_tracing.span(
                                             name="POST",
-                                            input={"model": settings.OPENAI_MODEL, "stream": True},
+                                            input={"model": resolved_model, "stream": True},
                                             as_type="span",
                                         ):
                                             pass

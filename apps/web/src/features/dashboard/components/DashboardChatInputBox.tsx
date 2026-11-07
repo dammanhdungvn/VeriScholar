@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect, type KeyboardEvent, type ChangeEvent } from "react";
-import { Plus, Mic, ArrowUp, Paperclip, X, Brain, Loader2, FileText } from "lucide-react";
+import { Plus, Mic, ArrowUp, Paperclip, X, Brain, Loader2, FileText, ChevronDown } from "lucide-react";
 import { useDashboardStore } from "../stores/useDashboardStore";
 import type { ActiveContextChip } from "../stores/useWorkspaceStore";
 import { ReasoningPopover } from "./ReasoningPopover";
+import { ModelSelectorPopover } from "@/components/shared/ModelSelectorPopover";
 import { cn } from "@/lib/utils";
 
 export interface DashboardChatInputBoxProps {
@@ -44,11 +45,13 @@ export function DashboardChatInputBox({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
+  const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
   const [stagedFiles, setStagedFiles] = useState<File[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
 
   const setVoiceModalOpen = useDashboardStore((s) => s.setVoiceModalOpen);
   const reasoningEffort = useDashboardStore((s) => s.reasoningEffort);
+  const selectedModel = useDashboardStore((s) => s.selectedModel);
 
   // Auto-resize textarea height up to 240px
   useEffect(() => {
@@ -154,6 +157,7 @@ export function DashboardChatInputBox({
 
   const handleReasoningButtonClick = () => {
     setIsPopoverOpen((prev) => !prev);
+    setIsModelSelectorOpen(false);
   };
 
   const hasText = inputText.trim().length > 0;
@@ -288,8 +292,30 @@ export function DashboardChatInputBox({
             <div />
           )}
 
-          {/* Right Controls: Reasoning Brain Icon, Mic, Send Button */}
+          {/* Right Controls: Model Selector, Reasoning Brain Icon, Mic, Send Button */}
           <div className="flex items-center gap-1.5 sm:gap-2 relative">
+            {/* Dynamic OpenAI Model Selector (media_1794028235986_c6a5c9ed.png) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsModelSelectorOpen((prev) => !prev);
+                  setIsPopoverOpen(false);
+                }}
+                data-testid="model-selector-btn"
+                aria-label={`Chọn mô hình AI (hiện tại: ${selectedModel})`}
+                title={`Mô hình: ${selectedModel}. Nhấp để đổi.`}
+                className="h-8 px-2.5 rounded-full flex items-center gap-1 text-xs font-medium bg-black/[0.04] dark:bg-white/[0.05] text-muted dark:text-zinc-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.08] hover:text-ink dark:hover:text-white transition-colors cursor-pointer"
+              >
+                <span>Model</span>
+                <ChevronDown className="w-3 h-3 opacity-60" />
+              </button>
+              <ModelSelectorPopover
+                isOpen={isModelSelectorOpen}
+                onClose={() => setIsModelSelectorOpen(false)}
+              />
+            </div>
+
             {showReasoning && (
               <>
                 <ReasoningPopover

@@ -39,6 +39,15 @@ class GraphQueryRequest(BaseModel):
         description="Number of anchor nodes or top communities (1..50)",
         examples=[5],
     )
+    model: str | None = Field(
+        default=None,
+        description="Optional LLM model override (e.g. gpt-4o, gpt-4o-mini).",
+    )
+    reasoning_effort: str | None = Field(
+        default="medium",
+        description="Reasoning effort level (e.g. light, medium, high).",
+    )
+
 
 
 class GraphQueryResponseData(BaseModel):
