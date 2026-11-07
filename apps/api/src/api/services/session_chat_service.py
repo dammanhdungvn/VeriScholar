@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import structlog
-from api.core.config import resolve_openai_model, settings
+from api.core.config import get_openai_dispatch_params, resolve_openai_model, settings
 from api.db.models.chunk import DocumentChunkModel
 from api.db.models.document import DocumentModel
 from api.db.models.reference import ReferenceItemModel
@@ -2758,7 +2758,7 @@ class SessionChatService:
         intent: IntentType,
         active_documents: list[DocumentModel] | None = None,
         selected_chunks: list[Any] | None = None,
-        model: str = "gpt-4o-mini",
+        model: str = "gpt-6-luna",
         reasoning_effort: Any = "medium",
     ) -> ReasoningTrace:
         """Produce multi-step academic Reasoning Trace (Steps 1 to 4)."""
@@ -3952,13 +3952,12 @@ class SessionChatService:
                                             "stream": True,
                                             "stream_options": {"include_usage": True},
                                         }
-                                        if resolved_model.startswith(("o1", "o3")):
-                                            effort_params = map_reasoning_effort_to_provider(
-                                                "openai", effort_str
-                                            )
-                                            payload.update(effort_params)
-                                        else:
-                                            payload["temperature"] = 0.3
+                                        dispatch_params = get_openai_dispatch_params(
+                                            model=resolved_model,
+                                            reasoning_effort=effort_str,
+                                            default_temperature=0.3,
+                                        )
+                                        payload.update(dispatch_params)
 
                                         with self.ai_tracing.span(
                                             name="POST",

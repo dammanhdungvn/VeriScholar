@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from dotenv import load_dotenv
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -48,8 +48,45 @@ def get_env_files() -> tuple[str, ...]:
     return tuple(files)
 
 
+OPENAI_FLAGSHIP_MODELS: frozenset[str] = frozenset(
+    {
+        "gpt-6-luna",
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+        "gpt-6-astra",
+    }
+)
+
+OPENAI_REASONING_FIRST_MODELS: frozenset[str] = frozenset(
+    {
+        "gpt-6-astra",
+        "gpt-6.1-sol",
+        "o1",
+        "o3-mini",
+        "o1-mini",
+    }
+)
+
+OPENAI_DUAL_MODE_MODELS: frozenset[str] = frozenset(
+    {
+        "gpt-6-luna",
+        "gpt-6.1-terra",
+    }
+)
+
+MODEL_ALIASES: dict[str, str] = {
+    "luna": "gpt-6-luna",
+    "terra": "gpt-6.1-terra",
+    "sol": "gpt-6.1-sol",
+    "astra": "gpt-6-astra",
+}
+
 VALID_OPENAI_MODELS: frozenset[str] = frozenset(
     {
+        "gpt-6-luna",
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+        "gpt-6-astra",
         "gpt-4o",
         "gpt-4o-mini",
         "o3-mini",
@@ -66,21 +103,92 @@ def resolve_openai_model(requested_model: str | None) -> str:
     """Resolve and normalize requested OpenAI model.
 
     Preserves valid requested models:
-    - Primary: gpt-4o, gpt-4o-mini, o3-mini, o1
-    - Secondary: gpt-4.1, gpt-4.1-mini, o1-mini, gpt-4-turbo
+    - Flagship: gpt-6-luna (default), gpt-6.1-terra, gpt-6.1-sol, gpt-6-astra
+    - Fallback: gpt-4o, gpt-4o-mini, o3-mini, o1, gpt-4.1, gpt-4.1-mini, o1-mini, gpt-4-turbo
 
-    Maps invalid, empty, or legacy model names (e.g. 'gpt-5.4-mini', '5.6 Luna')
-    to 'gpt-4o-mini'.
+    Maps aliases ('luna', 'terra', 'sol', 'astra') to their corresponding full model names.
+    Maps invalid, empty, or unknown model names to 'gpt-6-luna'.
     """
     if not requested_model:
-        return "gpt-4o-mini"
+        return "gpt-6-luna"
     cleaned = requested_model.strip()
+    if not cleaned:
+        return "gpt-6-luna"
     if cleaned in VALID_OPENAI_MODELS:
         return cleaned
     cleaned_lower = cleaned.lower()
     if cleaned_lower in VALID_OPENAI_MODELS:
         return cleaned_lower
-    return "gpt-4o-mini"
+    if cleaned_lower in MODEL_ALIASES:
+        return MODEL_ALIASES[cleaned_lower]
+    return "gpt-6-luna"
+
+
+def is_reasoning_first_model(model: str) -> bool:
+    """Check if model requires reasoning tokens and omits temperature."""
+    m = (model or "").strip().lower()
+    return (
+        m in OPENAI_REASONING_FIRST_MODELS
+        or m.startswith(("gpt-6-astra", "gpt-6.1-sol", "o1", "o3"))
+    )
+
+
+def is_dual_mode_model(model: str) -> bool:
+    """Check if model supports both reasoning and temperature depending on effort."""
+    m = (model or "").strip().lower()
+    return (
+        m in OPENAI_DUAL_MODE_MODELS
+        or m.startswith(("gpt-6-luna", "gpt-6.1-terra"))
+    )
+
+
+def get_openai_dispatch_params(
+    model: str,
+    reasoning_effort: Any = None,
+    default_temperature: float = 0.3,
+) -> dict[str, Any]:
+    """Calculate model-aware execution parameters for OpenAI chat completions.
+
+    - Reasoning-first models (gpt-6-astra, gpt-6.1-sol, o1, o3):
+      Always omit temperature. Pass reasoning_effort ('low', 'medium', or 'high').
+      If reasoning_effort is 'off', 'none', or missing, fall back to 'medium'.
+    - Dual-mode models (gpt-6-luna, gpt-6.1-terra):
+      When reasoning is enabled ('low', 'medium', 'high', 'extra_high', 'xhigh', 'max'):
+        Omit temperature, pass normalized reasoning_effort ('low', 'medium', 'high').
+      When reasoning is disabled ('off', 'none', None, ''):
+        Pass default_temperature, omit reasoning_effort.
+    - Standard/legacy models (gpt-4o, gpt-4o-mini, etc.):
+      Pass default_temperature, omit reasoning_effort.
+    """
+    m = (model or "").strip().lower()
+    effort_raw = ""
+    if reasoning_effort is not None:
+        if hasattr(reasoning_effort, "value"):
+            effort_raw = str(reasoning_effort.value).strip().lower()
+        else:
+            effort_raw = str(reasoning_effort).strip().lower()
+
+    # Normalize effort values
+    effort_norm: str | None = None
+    if effort_raw in ("extra_high", "xhigh", "max", "high"):
+        effort_norm = "high"
+    elif effort_raw == "low":
+        effort_norm = "low"
+    elif effort_raw == "medium":
+        effort_norm = "medium"
+    elif effort_raw in ("off", "none", "light"):
+        effort_norm = "off"
+
+    if is_reasoning_first_model(m):
+        chosen_effort = effort_norm if effort_norm in ("low", "medium", "high") else "medium"
+        return {"reasoning_effort": chosen_effort}
+
+    if is_dual_mode_model(m):
+        if effort_norm in ("low", "medium", "high"):
+            return {"reasoning_effort": effort_norm}
+        return {"temperature": default_temperature}
+
+    return {"temperature": default_temperature}
 
 
 class Settings(BaseSettings):
@@ -240,7 +348,7 @@ class Settings(BaseSettings):
     # Cloud LLM Settings (SecretStr ensures no accidental leaks in logs/prints)
     OPENAI_API_KEY: SecretStr | None = None
     OPENAI_BASE_URL: str = "https://api.openai.com/v1"
-    OPENAI_MODEL: str = "gpt-4o-mini"
+    OPENAI_MODEL: str = "gpt-6-luna"
 
     GEMINI_API_KEY: SecretStr | None = None
     GEMINI_MODEL: str = "gemini-1.5-flash"
@@ -251,7 +359,7 @@ class Settings(BaseSettings):
     @field_validator("OPENAI_MODEL", mode="after")
     @classmethod
     def normalize_openai_model(cls, v: str) -> str:
-        """Normalizes legacy or invalid models from environment variables to gpt-4o-mini."""
+        """Normalizes legacy or invalid models from environment variables to gpt-6-luna."""
         return resolve_openai_model(v)
 
     @property

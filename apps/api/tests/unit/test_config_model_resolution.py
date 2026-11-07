@@ -8,13 +8,21 @@ from api.schemas.session import SessionChatMessageRequest
 
 
 def test_openai_model_default_setting():
-    """Verify default OPENAI_MODEL is 'gpt-4o-mini'."""
-    assert settings.OPENAI_MODEL == "gpt-4o-mini"
+    """Verify default OPENAI_MODEL is 'gpt-6-luna'."""
+    assert settings.OPENAI_MODEL == "gpt-6-luna"
 
 
 @pytest.mark.parametrize(
     ("input_model", "expected_model"),
     [
+        ("gpt-6-luna", "gpt-6-luna"),
+        ("gpt-6.1-terra", "gpt-6.1-terra"),
+        ("gpt-6.1-sol", "gpt-6.1-sol"),
+        ("gpt-6-astra", "gpt-6-astra"),
+        ("luna", "gpt-6-luna"),
+        ("terra", "gpt-6.1-terra"),
+        ("sol", "gpt-6.1-sol"),
+        ("astra", "gpt-6-astra"),
         ("gpt-4o-mini", "gpt-4o-mini"),
         ("gpt-4o", "gpt-4o"),
         ("o3-mini", "o3-mini"),
@@ -26,16 +34,16 @@ def test_openai_model_default_setting():
         ("GPT-4o", "gpt-4o"),
         ("O3-MINI", "o3-mini"),
         ("  gpt-4o-mini  ", "gpt-4o-mini"),
-        ("gpt-5.4-mini", "gpt-4o-mini"),
-        ("5.6 Luna", "gpt-4o-mini"),
-        ("unknown-future-model", "gpt-4o-mini"),
-        (None, "gpt-4o-mini"),
-        ("", "gpt-4o-mini"),
-        ("   ", "gpt-4o-mini"),
+        ("gpt-5.4-mini", "gpt-6-luna"),
+        ("5.6 Luna", "gpt-6-luna"),
+        ("unknown-future-model", "gpt-6-luna"),
+        (None, "gpt-6-luna"),
+        ("", "gpt-6-luna"),
+        ("   ", "gpt-6-luna"),
     ],
 )
 def test_resolve_openai_model(input_model: str | None, expected_model: str):
-    """Verify resolve_openai_model preserves valid models and maps legacy/invalid to gpt-4o-mini."""
+    """Verify resolve_openai_model preserves valid models and maps legacy/invalid to gpt-6-luna."""
     assert resolve_openai_model(input_model) == expected_model
 
 

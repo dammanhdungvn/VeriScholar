@@ -2,10 +2,12 @@
 
 from typing import Any, Literal
 
-ReasoningEffortLevel = Literal["off", "low", "medium", "high", "light", "extra_high"]
+ReasoningEffortLevel = Literal[
+    "off", "low", "medium", "high", "light", "extra_high", "none", "xhigh", "max"
+]
 
 VALID_REASONING_EFFORT_LEVELS: frozenset[str] = frozenset(
-    {"off", "low", "medium", "high", "light", "extra_high"}
+    {"off", "low", "medium", "high", "light", "extra_high", "none", "xhigh", "max"}
 )
 
 
@@ -24,9 +26,9 @@ def map_reasoning_effort_to_provider(provider: str, level: str) -> dict[str, Any
 
     # Canonical normalization
     norm_level = level
-    if level == "light":
+    if level in ("light", "none"):
         norm_level = "off"
-    elif level == "extra_high":
+    elif level in ("extra_high", "xhigh", "max"):
         norm_level = "high"
 
     norm_provider = (provider or "").strip().lower()
