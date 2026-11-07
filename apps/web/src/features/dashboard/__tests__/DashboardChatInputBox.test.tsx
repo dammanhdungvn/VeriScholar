@@ -138,11 +138,11 @@ describe("DashboardChatInputBox Component", () => {
     fireEvent.click(modelBtn);
 
     expect(screen.getByTestId("model-selector-popover")).toBeInTheDocument();
-    expect(screen.getByText("GPT-4o mini")).toBeInTheDocument();
+    expect(screen.getByText("GPT-6 Luna")).toBeInTheDocument();
 
-    // Select o3-mini
-    fireEvent.click(screen.getByTestId("model-option-o3-mini"));
-    expect(useDashboardStore.getState().selectedModel).toBe("o3-mini");
+    // Select gpt-6-astra
+    fireEvent.click(screen.getByTestId("model-option-gpt-6-astra"));
+    expect(useDashboardStore.getState().selectedModel).toBe("gpt-6-astra");
     expect(screen.queryByTestId("model-selector-popover")).not.toBeInTheDocument();
   });
 });

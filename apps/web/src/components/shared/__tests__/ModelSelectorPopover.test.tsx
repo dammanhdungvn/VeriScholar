@@ -1,86 +1,111 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
   ModelSelectorPopover,
-  PRIMARY_MODELS,
-  SECONDARY_MODELS,
+  FLAGSHIP_MODELS,
+  getModelDisplayName,
 } from "../ModelSelectorPopover";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 
-describe("ModelSelectorPopover Component", () => {
+describe("ModelSelectorPopover with Flagship Models", () => {
   beforeEach(() => {
     useDashboardStore.setState({
-      selectedModel: "gpt-4o-mini",
-      reasoningEffort: "light",
+      selectedModel: "gpt-6-luna",
       isReasoningEnabled: false,
+      reasoningEffort: "light",
     });
   });
 
-  it("renders primary OpenAI models immediately when opening the popover", () => {
-    expect(PRIMARY_MODELS).toHaveLength(4);
-    expect(SECONDARY_MODELS).toHaveLength(4);
+  it("exports FLAGSHIP_MODELS with exactly the 4 authorized models", () => {
+    expect(FLAGSHIP_MODELS).toHaveLength(4);
+    const ids = FLAGSHIP_MODELS.map((m) => m.id);
+    expect(ids).toEqual([
+      "gpt-6-luna",
+      "gpt-6.1-terra",
+      "gpt-6.1-sol",
+      "gpt-6-astra",
+    ]);
 
-    render(<ModelSelectorPopover isOpen={true} onClose={vi.fn()} />);
+    const luna = FLAGSHIP_MODELS.find((m) => m.id === "gpt-6-luna");
+    expect(luna?.badge).toBe("Default • Efficient");
+    expect(luna?.pricing).toBe("$0.1 / $0.5 MTok");
+    expect(luna?.contextWindow).toBe("1.05M");
+    expect(luna?.cutoff).toBe("May 18, 2026");
 
-    // Primary models should be visible
-    expect(screen.getByText("GPT-4o mini")).toBeInTheDocument();
-    expect(screen.getByText("Fast")).toBeInTheDocument();
+    const terra = FLAGSHIP_MODELS.find((m) => m.id === "gpt-6.1-terra");
+    expect(terra?.badge).toBe("Writing & Visual");
+    expect(terra?.pricing).toBe("$1 / $5 MTok");
+    expect(terra?.contextWindow).toBe("1.05M");
 
-    expect(screen.getByText("GPT-4o")).toBeInTheDocument();
-    expect(screen.getByText("Flagship")).toBeInTheDocument();
+    const sol = FLAGSHIP_MODELS.find((m) => m.id === "gpt-6.1-sol");
+    expect(sol?.badge).toBe("Near-Astra");
+    expect(sol?.pricing).toBe("$2 / $10 MTok");
+    expect(sol?.contextWindow).toBe("1.05M");
 
-    expect(screen.getByText("o3-mini")).toBeInTheDocument();
-    expect(screen.getByText("Reasoning")).toBeInTheDocument();
-
-    expect(screen.getByText("o1")).toBeInTheDocument();
-    expect(screen.getByText("Deep Think")).toBeInTheDocument();
-
-    // Secondary models should NOT be visible initially
-    expect(screen.queryByText("GPT-4.1")).not.toBeInTheDocument();
-    expect(screen.queryByText("GPT-4.1 mini")).not.toBeInTheDocument();
-    expect(screen.queryByText("o1-mini")).not.toBeInTheDocument();
-    expect(screen.queryByText("GPT-4 Turbo")).not.toBeInTheDocument();
+    const astra = FLAGSHIP_MODELS.find((m) => m.id === "gpt-6-astra");
+    expect(astra?.badge).toBe("Flagship Frontier");
+    expect(astra?.pricing).toBe("$10 / $50 MTok");
+    expect(astra?.contextWindow).toBe("1.05M");
   });
 
-  it("reveals secondary OpenAI models when clicking 'Xem thêm' / 'More models' button", () => {
-    render(<ModelSelectorPopover isOpen={true} onClose={vi.fn()} />);
+  it("renders the 4 flagship models and defaults to gpt-6-luna", () => {
+    render(<ModelSelectorPopover isOpen={true} onClose={() => {}} />);
+    expect(screen.getByText("GPT-6 Luna")).toBeInTheDocument();
+    expect(screen.getByText("GPT-6.1 Terra")).toBeInTheDocument();
+    expect(screen.getByText("GPT-6.1 Sol")).toBeInTheDocument();
+    expect(screen.getByText("GPT-6 Astra")).toBeInTheDocument();
 
-    // Toggle button should exist
-    const moreBtn = screen.getByTestId("toggle-more-models-btn");
-    expect(moreBtn).toBeInTheDocument();
+    // Badges
+    expect(screen.getByText("Default • Efficient")).toBeInTheDocument();
+    expect(screen.getByText("Writing & Visual")).toBeInTheDocument();
+    expect(screen.getByText("Near-Astra")).toBeInTheDocument();
+    expect(screen.getByText("Flagship Frontier")).toBeInTheDocument();
 
-    // Click to expand
-    fireEvent.click(moreBtn);
-
-    // Secondary models should now be visible
-    expect(screen.getByText("GPT-4.1")).toBeInTheDocument();
-    expect(screen.getByText("New")).toBeInTheDocument();
-
-    expect(screen.getByText("GPT-4.1 mini")).toBeInTheDocument();
-    expect(screen.getByText("Balanced")).toBeInTheDocument();
-
-    expect(screen.getByText("o1-mini")).toBeInTheDocument();
-    expect(screen.getByText("STEM")).toBeInTheDocument();
-
-    expect(screen.getByText("GPT-4 Turbo")).toBeInTheDocument();
-    expect(screen.getByText("Legacy")).toBeInTheDocument();
-
-    // Click again to collapse
-    fireEvent.click(moreBtn);
-    expect(screen.queryByText("GPT-4.1")).not.toBeInTheDocument();
-    expect(screen.queryByText("GPT-4 Turbo")).not.toBeInTheDocument();
+    // Check pricing & context specs are displayed
+    expect(screen.getByText(/\$0\.1 \/ \$0\.5 MTok/)).toBeInTheDocument();
+    expect(screen.getByText(/\$10 \/ \$50 MTok/)).toBeInTheDocument();
   });
 
-  it("updates selectedModel via Zustand store and calls onClose when a model is selected", () => {
-    const handleClose = vi.fn();
-    render(<ModelSelectorPopover isOpen={true} onClose={handleClose} />);
+  it("automatically activates reasoning when selecting GPT-6.1 Sol or GPT-6 Astra", () => {
+    render(<ModelSelectorPopover isOpen={true} onClose={() => {}} />);
 
-    const o3MiniOption = screen.getByTestId("model-option-o3-mini");
-    fireEvent.click(o3MiniOption);
+    // Select GPT-6.1 Sol
+    const solBtn = screen.getByRole("button", { name: /GPT-6.1 Sol/i });
+    fireEvent.click(solBtn);
+    expect(useDashboardStore.getState().selectedModel).toBe("gpt-6.1-sol");
+    expect(useDashboardStore.getState().isReasoningEnabled).toBe(true);
+    expect(useDashboardStore.getState().reasoningEffort).toBe("medium");
 
-    // Zustand store should be updated
-    expect(useDashboardStore.getState().selectedModel).toBe("o3-mini");
-    expect(handleClose).toHaveBeenCalledTimes(1);
+    // Manually disable reasoning to verify Astra also auto-activates
+    useDashboardStore.setState({ isReasoningEnabled: false, reasoningEffort: "light" });
+    const astraBtn = screen.getByRole("button", { name: /GPT-6 Astra/i });
+    fireEvent.click(astraBtn);
+    expect(useDashboardStore.getState().selectedModel).toBe("gpt-6-astra");
+    expect(useDashboardStore.getState().isReasoningEnabled).toBe(true);
+    expect(useDashboardStore.getState().reasoningEffort).toBe("medium");
+  });
+
+  it("does not force reasoning when selecting GPT-6 Luna or GPT-6.1 Terra", () => {
+    useDashboardStore.setState({ isReasoningEnabled: false, reasoningEffort: "light" });
+    render(<ModelSelectorPopover isOpen={true} onClose={() => {}} />);
+
+    const lunaBtn = screen.getByRole("button", { name: /GPT-6 Luna/i });
+    fireEvent.click(lunaBtn);
+    expect(useDashboardStore.getState().selectedModel).toBe("gpt-6-luna");
+    expect(useDashboardStore.getState().isReasoningEnabled).toBe(false);
+
+    const terraBtn = screen.getByRole("button", { name: /GPT-6.1 Terra/i });
+    fireEvent.click(terraBtn);
+    expect(useDashboardStore.getState().selectedModel).toBe("gpt-6.1-terra");
+    expect(useDashboardStore.getState().isReasoningEnabled).toBe(false);
+  });
+
+  it("getModelDisplayName correctly returns flagship display names", () => {
+    expect(getModelDisplayName("gpt-6-luna")).toBe("GPT-6 Luna");
+    expect(getModelDisplayName("gpt-6.1-terra")).toBe("GPT-6.1 Terra");
+    expect(getModelDisplayName("gpt-6.1-sol")).toBe("GPT-6.1 Sol");
+    expect(getModelDisplayName("gpt-6-astra")).toBe("GPT-6 Astra");
+    expect(getModelDisplayName("custom-model")).toBe("custom-model");
   });
 
   it("supports controlled mode with selectedModel and onSelectModel props", () => {
@@ -90,16 +115,16 @@ describe("ModelSelectorPopover Component", () => {
     render(
       <ModelSelectorPopover
         isOpen={true}
-        selectedModel="gpt-4o"
+        selectedModel="gpt-6-luna"
         onSelectModel={handleSelect}
         onClose={handleClose}
       />
     );
 
-    const o1Option = screen.getByTestId("model-option-o1");
-    fireEvent.click(o1Option);
+    const astraOption = screen.getByTestId("model-option-gpt-6-astra");
+    fireEvent.click(astraOption);
 
-    expect(handleSelect).toHaveBeenCalledWith("o1");
+    expect(handleSelect).toHaveBeenCalledWith("gpt-6-astra");
     expect(handleClose).toHaveBeenCalledTimes(1);
   });
 
@@ -114,5 +139,13 @@ describe("ModelSelectorPopover Component", () => {
   it("does not render when isOpen is false", () => {
     render(<ModelSelectorPopover isOpen={false} onClose={vi.fn()} />);
     expect(screen.queryByTestId("model-selector-popover")).not.toBeInTheDocument();
+  });
+
+  it("store reset() restores selectedModel to gpt-6-luna", () => {
+    useDashboardStore.setState({ selectedModel: "gpt-6-astra" });
+    expect(useDashboardStore.getState().selectedModel).toBe("gpt-6-astra");
+
+    useDashboardStore.getState().reset();
+    expect(useDashboardStore.getState().selectedModel).toBe("gpt-6-luna");
   });
 });

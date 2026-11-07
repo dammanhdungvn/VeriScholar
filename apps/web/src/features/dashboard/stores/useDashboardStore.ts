@@ -71,7 +71,7 @@ export const useDashboardStore = create<DashboardState>((set) => ({
   isVoiceModalOpen: false,
   isReasoningEnabled: false,
   reasoningEffort: "light",
-  selectedModel: "gpt-4o-mini",
+  selectedModel: "gpt-6-luna",
 
   toggleReasoning: () =>
     set((state) => {
@@ -101,7 +101,19 @@ export const useDashboardStore = create<DashboardState>((set) => ({
       isReasoningEnabled: false,
     }),
 
-  setSelectedModel: (selectedModel) => set({ selectedModel }),
+  setSelectedModel: (selectedModel) =>
+    set((state) => {
+      const isReasoningRequired =
+        selectedModel === "gpt-6.1-sol" || selectedModel === "gpt-6-astra";
+      if (isReasoningRequired && !state.isReasoningEnabled) {
+        return {
+          selectedModel,
+          isReasoningEnabled: true,
+          reasoningEffort: "medium",
+        };
+      }
+      return { selectedModel };
+    }),
 
   toggleSidebar: () =>
     set((state) => {
@@ -130,7 +142,7 @@ export const useDashboardStore = create<DashboardState>((set) => ({
       isVoiceModalOpen: false,
       isReasoningEnabled: false,
       reasoningEffort: "light",
-      selectedModel: "gpt-4o-mini",
+      selectedModel: "gpt-6-luna",
     })
 }));
 

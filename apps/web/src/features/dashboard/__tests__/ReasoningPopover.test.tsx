@@ -87,8 +87,8 @@ describe("ReasoningPopover Component", () => {
     fireEvent.click(modelTrigger);
     expect(screen.getByTestId("model-selector-popover")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("model-option-gpt-4o"));
-    expect(useDashboardStore.getState().selectedModel).toBe("gpt-4o");
+    fireEvent.click(screen.getByTestId("model-option-gpt-6.1-terra"));
+    expect(useDashboardStore.getState().selectedModel).toBe("gpt-6.1-terra");
     expect(screen.queryByTestId("model-selector-popover")).not.toBeInTheDocument();
   });
 });
