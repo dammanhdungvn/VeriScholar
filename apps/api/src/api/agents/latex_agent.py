@@ -267,6 +267,11 @@ class LatexAgentState(TypedDict, total=False):
     message: str
     main_tex: str
     bib_content: str
+    initial_main_tex: str
+    initial_bib_content: str
+    files_modified: bool
+    model: str | None
+    reasoning_effort: str | None
     assets: list[dict[str, Any]]
     compile_count: int
     max_compile_attempts: int
@@ -292,6 +297,28 @@ class LatexAgentState(TypedDict, total=False):
     ai_tracing: Any
     active_trace_span: Any
     db: Any
+
+
+async def load_context(state: LatexAgentState) -> dict[str, Any]:
+    """Initialize context and yield observation reasoning trace event."""
+    message = state.get("message", "")
+    main_len = len(state.get("main_tex", ""))
+    bib_len = len(state.get("bib_content", ""))
+    reasoning_text = (
+        f"[load_context] Tiếp nhận yêu cầu: '{message[:80]}'. "
+        f"Nạp cấu trúc bản thảo (main.tex: {main_len} ký tự, references.bib: {bib_len} ký tự)."
+    )
+    new_events = [
+        {
+            "event": "reasoning",
+            "type": "reasoning",
+            "text": reasoning_text,
+            "data": {"text": reasoning_text},
+        }
+    ]
+    return {
+        "new_events": new_events,
+    }
 
 
 def edit_latex_files(
@@ -567,6 +594,66 @@ def inject_rag_context(
     return main_tex + f"\n{snippet}\n"
 
 
+def _format_author_add(curr_tex: str, new_author: str) -> str:
+    author_pattern = re.compile(r"\\author\{([\s\S]*?)\}", re.DOTALL)
+    m = author_pattern.search(curr_tex)
+    if m:
+        existing_body = m.group(1).strip()
+        if new_author in existing_body:
+            return curr_tex
+        clean_body = re.sub(r"\\\\+\s*$", "", existing_body).strip()
+        if clean_body:
+            new_body = f"{clean_body} \\\\\n  \\textbf{{{new_author}}} \\\\"
+        else:
+            new_body = f"\\textbf{{{new_author}}} \\\\"
+        return curr_tex[: m.start()] + f"\\author{{\n  {new_body}\n}}" + curr_tex[m.end() :]
+    else:
+        rep = f"\n\\author{{\n  \\textbf{{{new_author}}} \\\\\n}}\n"
+        if r"\begin{document}" in curr_tex:
+            parts = curr_tex.split(r"\begin{document}", 1)
+            return parts[0] + rep + r"\begin{document}" + parts[1]
+        return curr_tex + rep
+
+
+def _format_author_replace(curr_tex: str, new_author: str) -> str:
+    author_pattern = re.compile(r"\\author\{([\s\S]*?)\}", re.DOTALL)
+    m = author_pattern.search(curr_tex)
+    rep = f"\\author{{\n  \\textbf{{{new_author}}} \\\\\n}}"
+    if m:
+        return curr_tex[: m.start()] + rep + curr_tex[m.end() :]
+    else:
+        if r"\begin{document}" in curr_tex:
+            parts = curr_tex.split(r"\begin{document}", 1)
+            return parts[0] + f"\n{rep}\n" + r"\begin{document}" + parts[1]
+        return curr_tex + f"\n{rep}\n"
+
+
+def _format_section_add(curr_tex: str, section_title: str) -> str:
+    section_snippet = (
+        f"\n\\section{{{section_title}}}\n"
+        f"Tóm tắt các kết quả nghiên cứu, đóng góp chính và thảo luận các định hướng phát triển.\n"
+    )
+    if r"\end{document}" in curr_tex:
+        parts = curr_tex.rsplit(r"\end{document}", 1)
+        return parts[0] + section_snippet + r"\end{document}" + parts[1]
+    return curr_tex + section_snippet
+
+
+def _format_abstract_update(curr_tex: str, new_abstract: str) -> str:
+    abstract_block = f"\\begin{{abstract}}\n{new_abstract}\n\\end{{abstract}}"
+    abstract_pattern = re.compile(r"\\begin\{abstract\}[\s\S]*?\\end\{abstract\}", re.DOTALL)
+    m = abstract_pattern.search(curr_tex)
+    if m:
+        return curr_tex[: m.start()] + abstract_block + curr_tex[m.end() :]
+    if r"\maketitle" in curr_tex:
+        parts = curr_tex.split(r"\maketitle", 1)
+        return parts[0] + r"\maketitle" + f"\n\n{abstract_block}\n" + parts[1]
+    if r"\begin{document}" in curr_tex:
+        parts = curr_tex.split(r"\begin{document}", 1)
+        return parts[0] + r"\begin{document}" + f"\n\n{abstract_block}\n" + parts[1]
+    return curr_tex + f"\n\n{abstract_block}\n"
+
+
 async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
     """Analyze intent or diagnostics and formulate the next tool action."""
     message = state.get("message", "")
@@ -593,6 +680,20 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
 
         new_events = [
             {
+                "event": "reasoning",
+                "type": "reasoning",
+                "text": (
+                    f"[reason_and_plan] Phát hiện {len(diagnostics)} lỗi biên dịch (lần {compile_count}). "
+                    "Lập kế hoạch tự động vá mã nguồn qua edit_latex_files."
+                ),
+                "data": {
+                    "text": (
+                        f"[reason_and_plan] Phát hiện {len(diagnostics)} lỗi biên dịch (lần {compile_count}). "
+                        "Lập kế hoạch tự động vá mã nguồn qua edit_latex_files."
+                    )
+                },
+            },
+            {
                 "event": "thinking",
                 "type": "thinking",
                 "data": {
@@ -601,7 +702,7 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
                         "Đang tự động vá mã nguồn..."
                     )
                 },
-            }
+            },
         ]
         return {
             "tool_to_call": "edit_latex_files",
@@ -623,7 +724,7 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
 
         if create_fn is not None:
             try:
-                model_name = getattr(settings, "OPENAI_MODEL", "gpt-4o-mini")
+                model_name = state.get("model") or getattr(settings, "OPENAI_MODEL", "gpt-4o-mini")
                 main_tex_str = state.get("main_tex", "")
                 bib_content_str = state.get("bib_content", "")
                 steps_history = state.get("steps", [])
@@ -661,12 +762,16 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
                     {"role": "user", "content": "\n\n".join(context_sections)},
                 ]
 
-                resp = await create_fn(
-                    model=model_name,
-                    messages=prompt_messages,
-                    tools=LATEX_AGENT_TOOLS,
-                    tool_choice="auto",
-                )
+                call_kwargs: dict[str, Any] = {
+                    "model": model_name,
+                    "messages": prompt_messages,
+                    "tools": LATEX_AGENT_TOOLS,
+                    "tool_choice": "auto",
+                }
+                if state.get("reasoning_effort"):
+                    call_kwargs["reasoning_effort"] = state.get("reasoning_effort")
+
+                resp = await create_fn(**call_kwargs)
                 choices = getattr(resp, "choices", None) or (
                     resp.get("choices") if isinstance(resp, dict) else []
                 )
@@ -688,10 +793,16 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
                         if tool_name and not already_queried:
                             new_events = [
                                 {
+                                    "event": "reasoning",
+                                    "type": "reasoning",
+                                    "text": f"[reason_and_plan] Lập kế hoạch: Gọi công cụ '{tool_name}'.",
+                                    "data": {"text": f"[reason_and_plan] Lập kế hoạch: Gọi công cụ '{tool_name}'."},
+                                },
+                                {
                                     "event": "thinking",
                                     "type": "thinking",
                                     "data": {"message": f"🤖 Gọi công cụ {tool_name}..."},
-                                }
+                                },
                             ]
                             return {
                                 "tool_to_call": tool_name,
@@ -714,6 +825,12 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
         )
         new_events = [
             {
+                "event": "reasoning",
+                "type": "reasoning",
+                "text": "[reason_and_plan] Lập kế hoạch: Đã tiếp nhận tri thức GraphRAG, bổ sung bằng chứng vào main.tex.",
+                "data": {"text": "[reason_and_plan] Lập kế hoạch: Đã tiếp nhận tri thức GraphRAG, bổ sung bằng chứng vào main.tex."},
+            },
+            {
                 "event": "thinking",
                 "type": "thinking",
                 "data": {
@@ -721,7 +838,7 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
                         "✍️ Đã tiếp nhận tri thức GraphRAG. Đang bổ sung bằng chứng vào main.tex..."
                     )
                 },
-            }
+            },
         ]
         return {
             "tool_to_call": "edit_latex_files",
@@ -834,7 +951,186 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
             ],
         }
 
-    # 5. Query GraphRAG if scholarly evidence is requested and not yet fetched
+    # 5a. Heuristic author add/append rule
+    add_author_m = re.search(
+        r"(?:thêm|bổ\s*sung|chèn|add|insert)\s+(?:tên\s+)?tác\s*giả\s+['\"«]?([^'\"«\n\.,]+?)['\"»]?(?:\s+vào\s+(?:paper|bài\s*báo|bản\s*thảo|tài\s*liệu))?(?:$|\.|\n)",
+        message,
+        re.IGNORECASE,
+    )
+    if not add_author_m:
+        add_author_m = re.search(
+            r"add\s+author\s+['\"«]?([^'\"«\n\.,]+?)['\"»]?(?:\s+to\s+(?:the\s+)?paper)?(?:$|\.|\n)",
+            message,
+            re.IGNORECASE,
+        )
+
+    if add_author_m and last_tool != "edit_latex_files":
+        new_author = add_author_m.group(1).strip().strip("'\"«»")
+        new_author = re.sub(
+            r"\s+vào\s+(?:paper|bài\s*báo|bản\s*thảo|tài\s*liệu).*$", "", new_author, flags=re.IGNORECASE
+        ).strip().strip("'\"«»")
+        curr_tex = state.get("main_tex", "")
+        patched_tex = _format_author_add(curr_tex, new_author)
+        new_events = [
+            {
+                "event": "reasoning",
+                "type": "reasoning",
+                "text": f"[reason_and_plan] Lập kế hoạch: Bổ sung tác giả '{new_author}' vào \\author trong main.tex.",
+                "data": {"text": f"[reason_and_plan] Lập kế hoạch: Bổ sung tác giả '{new_author}' vào \\author trong main.tex."},
+            },
+            {
+                "event": "thinking",
+                "type": "thinking",
+                "data": {"message": f"✍️ Đang thêm tác giả: '{new_author}'..."},
+            },
+        ]
+        return {
+            "tool_to_call": "edit_latex_files",
+            "tool_input": {"target_file": "main.tex", "content": patched_tex},
+            "new_events": new_events,
+        }
+
+    # 5b. Heuristic author replace rule
+    replace_author_m = re.search(
+        r"(?:thay\s*đổi|đổi|chuyển|set|cập\s*nhật|replace)\s+(?:tên\s+)?tác\s*giả\s+(?:thành|là|sang|to)\s+['\"«]?([^'\"«\n\.,]+?)['\"»]?(?:$|\.|\n)",
+        message,
+        re.IGNORECASE,
+    )
+    if not replace_author_m:
+        replace_author_m = re.search(
+            r"author\s*(?:to|name|=|:)\s*['\"«]?([^'\"«\n\.,]+?)['\"»]?(?:$|\.|\n)",
+            message,
+            re.IGNORECASE,
+        )
+
+    if replace_author_m and last_tool != "edit_latex_files":
+        new_author = replace_author_m.group(1).strip().strip("'\"«»")
+        new_author = re.sub(
+            r"\s+vào\s+(?:paper|bài\s*báo|bản\s*thảo|tài\s*liệu).*$", "", new_author, flags=re.IGNORECASE
+        ).strip().strip("'\"«»")
+        curr_tex = state.get("main_tex", "")
+        patched_tex = _format_author_replace(curr_tex, new_author)
+        new_events = [
+            {
+                "event": "reasoning",
+                "type": "reasoning",
+                "text": f"[reason_and_plan] Lập kế hoạch: Thay đổi tác giả thành '{new_author}' trong main.tex.",
+                "data": {"text": f"[reason_and_plan] Lập kế hoạch: Thay đổi tác giả thành '{new_author}' trong main.tex."},
+            },
+            {
+                "event": "thinking",
+                "type": "thinking",
+                "data": {"message": f"✍️ Đang cập nhật tác giả: '{new_author}'..."},
+            },
+        ]
+        return {
+            "tool_to_call": "edit_latex_files",
+            "tool_input": {"target_file": "main.tex", "content": patched_tex},
+            "new_events": new_events,
+        }
+
+    # 5c. Heuristic section add rule
+    section_m = re.search(
+        r"(?:thêm|bổ\s*sung|tạo|add|insert)\s+(?:section|mục|phần)\s+['\"«]?([^'\"«\n\.,]+?)['\"»]?(?:\s+vào\s+(?:paper|bài\s*báo|bản\s*thảo|tài\s*liệu))?(?:$|\.|\n)",
+        message,
+        re.IGNORECASE,
+    )
+    if section_m and last_tool != "edit_latex_files":
+        section_title = section_m.group(1).strip().strip("'\"«»")
+        section_title = re.sub(
+            r"\s+vào\s+(?:paper|bài\s*báo|bản\s*thảo|tài\s*liệu).*$", "", section_title, flags=re.IGNORECASE
+        ).strip().strip("'\"«»")
+        curr_tex = state.get("main_tex", "")
+        patched_tex = _format_section_add(curr_tex, section_title)
+        new_events = [
+            {
+                "event": "reasoning",
+                "type": "reasoning",
+                "text": f"[reason_and_plan] Lập kế hoạch: Thêm section '{section_title}' vào main.tex.",
+                "data": {"text": f"[reason_and_plan] Lập kế hoạch: Thêm section '{section_title}' vào main.tex."},
+            },
+            {
+                "event": "thinking",
+                "type": "thinking",
+                "data": {"message": f"✍️ Đang thêm section: '{section_title}'..."},
+            },
+        ]
+        return {
+            "tool_to_call": "edit_latex_files",
+            "tool_input": {"target_file": "main.tex", "content": patched_tex},
+            "new_events": new_events,
+        }
+
+    # 5d. Heuristic abstract update rule
+    abstract_m = re.search(
+        r"(?:cập\s*nhật|sửa|thay\s*đổi|chỉnh\s*sửa|set|update)\s+(?:abstract|tóm\s*tắt)(?:\s*:\s*|\s+thành\s+|\s+là\s+)(.+)",
+        message,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if not abstract_m:
+        abstract_m = re.search(r"abstract\s*:\s*(.+)", message, re.IGNORECASE | re.DOTALL)
+
+    if abstract_m and last_tool != "edit_latex_files":
+        new_abstract = abstract_m.group(1).strip().strip("'\"«»")
+        curr_tex = state.get("main_tex", "")
+        patched_tex = _format_abstract_update(curr_tex, new_abstract)
+        new_events = [
+            {
+                "event": "reasoning",
+                "type": "reasoning",
+                "text": "[reason_and_plan] Lập kế hoạch: Cập nhật nội dung abstract trong main.tex.",
+                "data": {"text": "[reason_and_plan] Lập kế hoạch: Cập nhật nội dung abstract trong main.tex."},
+            },
+            {
+                "event": "thinking",
+                "type": "thinking",
+                "data": {"message": "✍️ Đang cập nhật abstract..."},
+            },
+        ]
+        return {
+            "tool_to_call": "edit_latex_files",
+            "tool_input": {"target_file": "main.tex", "content": patched_tex},
+            "new_events": new_events,
+        }
+
+    # 5e. Heuristic title edit rule
+    title_m = re.search(
+        r"(?:thay\s*đổi|đổi|chuyển|set|cập\s*nhật)\s+(?:tiêu\s*đề|tựa\s*đề)\s+(?:thành|là|sang)\s+([^\n\.,]+)",
+        message,
+        re.IGNORECASE,
+    )
+    if not title_m:
+        title_m = re.search(r"title\s*(?:to|=|:)\s*([^\n\.,]+)", message, re.IGNORECASE)
+
+    if title_m and last_tool != "edit_latex_files":
+        new_title = title_m.group(1).strip().strip("'\"«»")
+        curr_tex = state.get("main_tex", "")
+        title_pattern = re.compile(r"\\title\{[^}]+\}", re.DOTALL)
+        if title_pattern.search(curr_tex):
+            rep = f"\\\\title{{\\\\textbf{{\\\\Large {new_title}}}}}"
+            patched_tex = title_pattern.sub(rep, curr_tex)
+        else:
+            patched_tex = curr_tex
+        new_events = [
+            {
+                "event": "reasoning",
+                "type": "reasoning",
+                "text": f"[reason_and_plan] Lập kế hoạch: Cập nhật tiêu đề: '{new_title}'...",
+                "data": {"text": f"[reason_and_plan] Lập kế hoạch: Cập nhật tiêu đề: '{new_title}'..."},
+            },
+            {
+                "event": "thinking",
+                "type": "thinking",
+                "data": {"message": f"✍️ Đang cập nhật tiêu đề: '{new_title}'..."},
+            },
+        ]
+        return {
+            "tool_to_call": "edit_latex_files",
+            "tool_input": {"target_file": "main.tex", "content": patched_tex},
+            "new_events": new_events,
+        }
+
+    # 6. Query GraphRAG if scholarly evidence is requested and not yet fetched
     rag_keywords = (
         "sota",
         "bằng chứng",
@@ -860,7 +1156,7 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
             "new_events": new_events,
         }
 
-    # 6. List project files if requested
+    # 7. List project files if requested
     has_list_kw = "danh sách" in message.lower() and "file" in message.lower()
     if has_list_kw and last_tool != "list_project_files":
         return {
@@ -875,76 +1171,20 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
             ],
         }
 
-    # 7. Heuristic author edit rule
-    author_m = re.search(
-        r"(?:thay\s*đổi|đổi|chuyển|set|cập\s*nhật)\s+(?:tên\s+)?tác\s*giả\s+(?:thành|là|sang)\s+([^\n\.,]+)",
-        message,
-        re.IGNORECASE,
-    )
-    if not author_m:
-        author_m = re.search(r"author\s*(?:to|name|=|:)\s*([^\n\.,]+)", message, re.IGNORECASE)
-
-    if author_m and last_tool != "edit_latex_files":
-        new_author = author_m.group(1).strip()
-        curr_tex = state.get("main_tex", "")
-        author_pattern = re.compile(r"\\author\{[^}]+\}", re.DOTALL)
-        if author_pattern.search(curr_tex):
-            rep = f"\\\\author{{\\n  \\\\textbf{{{new_author}}} \\\\\\\\\\n}}"
-            patched_tex = author_pattern.sub(rep, curr_tex)
-        else:
-            patched_tex = curr_tex
-        new_events = [
-            {
-                "event": "thinking",
-                "type": "thinking",
-                "data": {"message": f"✍️ Đang cập nhật tác giả: '{new_author}'..."},
-            }
-        ]
-        return {
-            "tool_to_call": "edit_latex_files",
-            "tool_input": {"target_file": "main.tex", "content": patched_tex},
-            "new_events": new_events,
-        }
-
-    # 8. Heuristic title edit rule
-    title_m = re.search(
-        r"(?:thay\s*đổi|đổi|chuyển|set|cập\s*nhật)\s+(?:tiêu\s*đề|tựa\s*đề)\s+(?:thành|là|sang)\s+([^\n\.,]+)",
-        message,
-        re.IGNORECASE,
-    )
-    if not title_m:
-        title_m = re.search(r"title\s*(?:to|=|:)\s*([^\n\.,]+)", message, re.IGNORECASE)
-
-    if title_m and last_tool != "edit_latex_files":
-        new_title = title_m.group(1).strip()
-        curr_tex = state.get("main_tex", "")
-        title_pattern = re.compile(r"\\title\{[^}]+\}", re.DOTALL)
-        if title_pattern.search(curr_tex):
-            rep = f"\\\\title{{\\\\textbf{{\\\\Large {new_title}}}}}"
-            patched_tex = title_pattern.sub(rep, curr_tex)
-        else:
-            patched_tex = curr_tex
-        new_events = [
-            {
-                "event": "thinking",
-                "type": "thinking",
-                "data": {"message": f"✍️ Đang cập nhật tiêu đề: '{new_title}'..."},
-            }
-        ]
-        return {
-            "tool_to_call": "edit_latex_files",
-            "tool_input": {"target_file": "main.tex", "content": patched_tex},
-            "new_events": new_events,
-        }
-
-    # 9. Default compilation
+    # 8. Default compilation
     if compile_res is None:
         new_events = [
+            {
+                "event": "reasoning",
+                "type": "reasoning",
+                "text": "[reason_and_plan] Lập kế hoạch: Biên dịch bản thảo qua Overleaf CLSI để kiểm tra và sinh PDF.",
+                "data": {"text": "[reason_and_plan] Lập kế hoạch: Biên dịch bản thảo qua Overleaf CLSI để kiểm tra và sinh PDF."},
+            },
             {
                 "event": "thinking",
                 "type": "thinking",
                 "data": {"message": "⚙️ Đang thực hiện biên dịch bản thảo qua Overleaf CLSI..."},
-            }
+            },
         ]
         return {
             "tool_to_call": "compile_latex_e2b",
@@ -952,10 +1192,17 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
             "new_events": new_events,
         }
 
-    # 10. Complete
+    # 9. Complete
     return {
         "tool_to_call": None,
-        "new_events": [],
+        "new_events": [
+            {
+                "event": "reasoning",
+                "type": "reasoning",
+                "text": "[reason_and_plan] Đã hoàn thành các bước kế hoạch, chuyển sang tổng hợp kết quả.",
+                "data": {"text": "[reason_and_plan] Đã hoàn thành các bước kế hoạch, chuyển sang tổng hợp kết quả."},
+            }
+        ],
     }
 
 
@@ -966,6 +1213,14 @@ async def tool_execution(state: LatexAgentState) -> dict[str, Any]:
     new_events: list[dict[str, Any]] = []
     steps = list(state.get("steps") or [])
 
+    new_events.append(
+        {
+            "event": "reasoning",
+            "type": "reasoning",
+            "text": f"[execute_tool] Bắt đầu thực thi công cụ: {tool_name}.",
+            "data": {"text": f"[execute_tool] Bắt đầu thực thi công cụ: {tool_name}."},
+        }
+    )
     new_events.append(
         {
             "event": "tool_start",
@@ -980,11 +1235,25 @@ async def tool_execution(state: LatexAgentState) -> dict[str, Any]:
         res = edit_latex_files(target_file, content, state=state)
         steps.append({"tool": tool_name, "input": tool_input, "output": res})
 
+        files_modified = bool(
+            state.get("files_modified")
+            or (state["main_tex"] != state.get("initial_main_tex"))
+            or (state["bib_content"] != state.get("initial_bib_content"))
+        )
+
         new_events.append(
             {
                 "event": "content_update",
                 "type": "content_update",
                 "data": {"target_file": target_file, "content": content},
+            }
+        )
+        new_events.append(
+            {
+                "event": "reasoning",
+                "type": "reasoning",
+                "text": f"[execute_tool] Đã cập nhật tệp {target_file} ({res.get('bytes_written', 0)} bytes).",
+                "data": {"text": f"[execute_tool] Đã cập nhật tệp {target_file} ({res.get('bytes_written', 0)} bytes)."},
             }
         )
         new_events.append(
@@ -998,6 +1267,7 @@ async def tool_execution(state: LatexAgentState) -> dict[str, Any]:
             "last_tool": tool_name,
             "main_tex": state["main_tex"],
             "bib_content": state["bib_content"],
+            "files_modified": files_modified,
             "compile_result": None,
             "diagnostics": [],
             "tool_output": res,
@@ -1094,6 +1364,11 @@ async def tool_execution(state: LatexAgentState) -> dict[str, Any]:
             rag_context=rag_context,
             state=state,
         )
+        files_modified = bool(
+            state.get("files_modified")
+            or (res.get("added_entries_count", 0) > 0)
+            or (state["bib_content"] != state.get("initial_bib_content"))
+        )
         if res.get("added_entries_count", 0) > 0:
             new_events.append(
                 {
@@ -1102,6 +1377,24 @@ async def tool_execution(state: LatexAgentState) -> dict[str, Any]:
                     "data": {"target_file": "references.bib", "content": state["bib_content"]},
                 }
             )
+        new_events.append(
+            {
+                "event": "reasoning",
+                "type": "reasoning",
+                "text": (
+                    f"[execute_tool] Citation Verifier: Kiểm tra "
+                    f"{len(res['all_cited_keys'])} trích dẫn. "
+                    f"Đã bổ sung {res['added_entries_count']} mục BibTeX còn thiếu."
+                ),
+                "data": {
+                    "text": (
+                        f"[execute_tool] Citation Verifier: Kiểm tra "
+                        f"{len(res['all_cited_keys'])} trích dẫn. "
+                        f"Đã bổ sung {res['added_entries_count']} mục BibTeX còn thiếu."
+                    )
+                },
+            }
+        )
         new_events.append(
             {
                 "event": "thinking",
@@ -1126,6 +1419,7 @@ async def tool_execution(state: LatexAgentState) -> dict[str, Any]:
         return {
             "last_tool": "citation_grounding_verifier",
             "bib_content": state["bib_content"],
+            "files_modified": files_modified,
             "tool_output": res,
             "new_events": new_events,
             "steps": steps,
@@ -1142,6 +1436,12 @@ async def tool_execution(state: LatexAgentState) -> dict[str, Any]:
             bib_content=bib_content,
             rag_context=rag_context,
             state=state,
+        )
+        files_modified = bool(
+            state.get("files_modified")
+            or (v_res.get("added_entries_count", 0) > 0)
+            or (state["bib_content"] != state.get("initial_bib_content"))
+            or (state["main_tex"] != state.get("initial_main_tex"))
         )
         if v_res.get("added_entries_count", 0) > 0:
             new_events.append(
@@ -1164,6 +1464,22 @@ async def tool_execution(state: LatexAgentState) -> dict[str, Any]:
         )
         steps.append({"tool": "compile_latex_e2b", "input": tool_input, "output": compile_res})
 
+        new_events.append(
+            {
+                "event": "reasoning",
+                "type": "reasoning",
+                "text": (
+                    f"[execute_tool] Biên dịch qua CLSI: lần thử {current_count}, "
+                    f"kết quả {'thành công' if compile_res.get('success') else 'thất bại'}."
+                ),
+                "data": {
+                    "text": (
+                        f"[execute_tool] Biên dịch qua CLSI: lần thử {current_count}, "
+                        f"kết quả {'thành công' if compile_res.get('success') else 'thất bại'}."
+                    )
+                },
+            }
+        )
         new_events.append(
             {
                 "event": "compile_attempt",
@@ -1190,12 +1506,14 @@ async def tool_execution(state: LatexAgentState) -> dict[str, Any]:
             "tool_output": compile_res,
             "bib_content": state.get("bib_content", ""),
             "main_tex": state.get("main_tex", ""),
+            "files_modified": files_modified,
             "new_events": new_events,
             "steps": steps,
         }
 
     return {
         "last_tool": tool_name,
+        "files_modified": state.get("files_modified", False),
         "new_events": new_events,
         "steps": steps,
     }
@@ -1218,6 +1536,14 @@ async def healing_router(state: LatexAgentState) -> dict[str, Any]:
             # Oscillation detected!
             new_events.append(
                 {
+                    "event": "reasoning",
+                    "type": "reasoning",
+                    "text": "[compile_and_verify] Anti-Oscillation Guard: Phát hiện trạng thái cũ lặp lại. Dừng an toàn.",
+                    "data": {"text": "[compile_and_verify] Anti-Oscillation Guard: Phát hiện trạng thái cũ lặp lại. Dừng an toàn."},
+                }
+            )
+            new_events.append(
+                {
                     "event": "thinking",
                     "type": "thinking",
                     "data": {
@@ -1237,6 +1563,14 @@ async def healing_router(state: LatexAgentState) -> dict[str, Any]:
 
         # Record new hash and allow multi-tool chaining via reason_and_plan
         seen_hashes.append(curr_hash)
+        new_events.append(
+            {
+                "event": "reasoning",
+                "type": "reasoning",
+                "text": "[compile_and_verify] Mã nguồn đã cập nhật hợp lệ. Tiếp tục kiểm tra bước kế tiếp.",
+                "data": {"text": "[compile_and_verify] Mã nguồn đã cập nhật hợp lệ. Tiếp tục kiểm tra bước kế tiếp."},
+            }
+        )
         return {
             "seen_hashes": seen_hashes,
             "next_action": "reason_and_plan",
@@ -1250,12 +1584,28 @@ async def healing_router(state: LatexAgentState) -> dict[str, Any]:
         max_attempts = state.get("max_compile_attempts", 3)
 
         if compile_res.get("success", False) is True:
+            new_events.append(
+                {
+                    "event": "reasoning",
+                    "type": "reasoning",
+                    "text": f"[compile_and_verify] Biên dịch thành công tại lần thử {compile_count}. Chuyển sang tổng hợp câu trả lời.",
+                    "data": {"text": f"[compile_and_verify] Biên dịch thành công tại lần thử {compile_count}. Chuyển sang tổng hợp câu trả lời."},
+                }
+            )
             return {
                 "status": "completed",
                 "next_action": "generate_final_answer",
                 "new_events": new_events,
             }
         elif compile_count >= max_attempts:
+            new_events.append(
+                {
+                    "event": "reasoning",
+                    "type": "reasoning",
+                    "text": f"[compile_and_verify] Đã đạt giới hạn tối đa {max_attempts} lần biên dịch. Chuyển sang báo cáo lỗi.",
+                    "data": {"text": f"[compile_and_verify] Đã đạt giới hạn tối đa {max_attempts} lần biên dịch. Chuyển sang báo cáo lỗi."},
+                }
+            )
             return {
                 "status": "failed",
                 "next_action": "generate_final_answer",
@@ -1263,6 +1613,14 @@ async def healing_router(state: LatexAgentState) -> dict[str, Any]:
             }
         else:
             # Continue healing loop
+            new_events.append(
+                {
+                    "event": "reasoning",
+                    "type": "reasoning",
+                    "text": f"[compile_and_verify] Biên dịch chưa thành công (lần {compile_count}/{max_attempts}). Tiếp tục vòng tự sửa lỗi.",
+                    "data": {"text": f"[compile_and_verify] Biên dịch chưa thành công (lần {compile_count}/{max_attempts}). Tiếp tục vòng tự sửa lỗi."},
+                }
+            )
             return {
                 "next_action": "reason_and_plan",
                 "new_events": new_events,
@@ -1276,6 +1634,14 @@ async def healing_router(state: LatexAgentState) -> dict[str, Any]:
         "delete_file",
         "citation_grounding_verifier",
     ):
+        new_events.append(
+            {
+                "event": "reasoning",
+                "type": "reasoning",
+                "text": f"[compile_and_verify] Hoàn tất công cụ '{last_tool}', quay lại lập kế hoạch.",
+                "data": {"text": f"[compile_and_verify] Hoàn tất công cụ '{last_tool}', quay lại lập kế hoạch."},
+            }
+        )
         return {
             "next_action": "reason_and_plan",
             "new_events": new_events,
@@ -1293,6 +1659,11 @@ async def generate_final_answer(state: LatexAgentState) -> dict[str, Any]:
     compile_count = state.get("compile_count", 0)
     oscillation_detected = state.get("oscillation_detected", False)
     success = compile_res.get("success", False)
+    files_modified = bool(
+        state.get("files_modified")
+        or (state.get("main_tex") != state.get("initial_main_tex"))
+        or (state.get("bib_content") != state.get("initial_bib_content"))
+    )
 
     if oscillation_detected:
         final_answer = (
@@ -1300,26 +1671,35 @@ async def generate_final_answer(state: LatexAgentState) -> dict[str, Any]:
             f"Đã dừng an toàn tại lần thử {compile_count} để bảo toàn bản thảo."
         )
     elif success:
-        if state.get("rag_context"):
-            evidence = state["rag_context"].get("evidence_chunks", [])
-            titles = [f"«{e['title']}»" for e in evidence if e.get("title")]
-            titles_str = f" ({', '.join(titles[:3])})" if titles else ""
-            final_answer = (
-                f"Đã tra cứu tri thức từ Kho GraphRAG{titles_str} và bổ sung mục "
-                "Tổng quan nghiên cứu (Related Work / Literature Review) vào `main.tex`. "
-                f"Bản thảo đã được biên dịch thành công ra PDF tại lần thử {compile_count}."
-            )
+        if files_modified:
+            if state.get("rag_context"):
+                evidence = state["rag_context"].get("evidence_chunks", [])
+                titles = [f"«{e['title']}»" for e in evidence if e.get("title")]
+                titles_str = f" ({', '.join(titles[:3])})" if titles else ""
+                final_answer = (
+                    f"Đã tra cứu tri thức từ Kho GraphRAG{titles_str} và bổ sung mục "
+                    "Tổng quan nghiên cứu (Related Work / Literature Review) vào `main.tex`. "
+                    f"Bản thảo đã được cập nhật thành công và biên dịch ra PDF tại lần thử {compile_count}."
+                )
+            else:
+                final_answer = (
+                    "Bản thảo đã được cập nhật thành công và biên dịch ra PDF "
+                    f"tại lần thử {compile_count}."
+                )
         else:
             final_answer = (
-                "Bản thảo đã được cập nhật thành công và biên dịch ra PDF "
-                f"tại lần thử {compile_count}."
+                f"Bản thảo đã được biên dịch thành công ra PDF tại lần thử {compile_count} "
+                "(không có chỉnh sửa nội dung tệp nào)."
             )
     elif compile_count >= state.get("max_compile_attempts", 3):
         diags = state.get("diagnostics", [])
         msg = diags[0].get("message") if diags else "Lỗi biên dịch"
         final_answer = f"Biên dịch không thành công sau {compile_count} lần thử. Lỗi chính: {msg}."
     else:
-        final_answer = "Hoàn tất xử lý yêu cầu soạn thảo."
+        if files_modified:
+            final_answer = "Bản thảo đã được cập nhật thành công."
+        else:
+            final_answer = "Hoàn tất xử lý yêu cầu (không có chỉnh sửa tệp nào)."
 
     done_data = {
         "final_answer": final_answer,
@@ -1333,19 +1713,27 @@ async def generate_final_answer(state: LatexAgentState) -> dict[str, Any]:
         "rag_context": state.get("rag_context"),
         "status": state.get("status", "completed"),
         "diagnostics": state.get("diagnostics", []),
+        "files_modified": files_modified,
     }
 
     new_events = [
         {
+            "event": "reasoning",
+            "type": "reasoning",
+            "text": f"[generate_final_answer] Tổng kết chu trình ReAct: files_modified={files_modified}, compile_count={compile_count}.",
+            "data": {"text": f"[generate_final_answer] Tổng kết chu trình ReAct: files_modified={files_modified}, compile_count={compile_count}."},
+        },
+        {
             "event": "done",
             "type": "done",
             "data": done_data,
-        }
+        },
     ]
 
     return {
         "final_answer": final_answer,
         "status": state.get("status", "completed"),
+        "files_modified": files_modified,
         "new_events": new_events,
     }
 
@@ -1354,12 +1742,14 @@ def build_latex_coauthor_graph() -> Any:
     """Build and compile LangGraph ReAct StateGraph with 4 tools and self-healing loop."""
     workflow = StateGraph(LatexAgentState)
 
+    workflow.add_node("load_context", load_context)
     workflow.add_node("reason_and_plan", reason_and_plan)
     workflow.add_node("tool_execution", tool_execution)
     workflow.add_node("healing_router", healing_router)
     workflow.add_node("generate_final_answer", generate_final_answer)
 
-    workflow.set_entry_point("reason_and_plan")
+    workflow.set_entry_point("load_context")
+    workflow.add_edge("load_context", "reason_and_plan")
 
     def route_from_reason(state: LatexAgentState) -> str:
         if state.get("tool_to_call"):
@@ -1412,11 +1802,15 @@ class LatexCoauthorAgent:
         graph_rag_service: GraphRAGService | None = None,
         openai_client: Any | None = None,
         ai_tracing: AITracingService | None = None,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> None:
         self.compiler = compiler
         self.graph_rag_service = graph_rag_service
         self.openai_client = openai_client
         self.ai_tracing = ai_tracing
+        self.model = model
+        self.reasoning_effort = reasoning_effort
         self.app = build_latex_coauthor_graph()
 
     def edit_latex_files(
@@ -1564,10 +1958,15 @@ class LatexCoauthorAgent:
         bib_content: str = "",
         assets: list[dict[str, Any]] | None = None,
         db: AsyncSession | None = None,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute agentic ReAct loop and yield unbuffered streaming events."""
         key = f"{main_tex.strip()}\n===BIB===\n{bib_content.strip()}"
         initial_hash = hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+        effective_model = model or getattr(self, "model", None)
+        effective_reasoning_effort = reasoning_effort or getattr(self, "reasoning_effort", None)
 
         initial_state: LatexAgentState = {
             "draft_id": draft_id,
@@ -1575,6 +1974,11 @@ class LatexCoauthorAgent:
             "message": message,
             "main_tex": main_tex,
             "bib_content": bib_content,
+            "initial_main_tex": main_tex,
+            "initial_bib_content": bib_content,
+            "files_modified": False,
+            "model": effective_model,
+            "reasoning_effort": effective_reasoning_effort,
             "assets": assets or [],
             "compile_count": 0,
             "max_compile_attempts": 3,
@@ -1678,7 +2082,10 @@ class LatexCoauthorAgent:
                     async for output in stream_iter:
                         for node_name, node_delta in output.items():
                             if isinstance(node_delta, dict):
-                                if node_name == "reason_and_plan":
+                                if node_name == "load_context":
+                                    with sub_span.span(name="load_context") as lc_span:
+                                        lc_span.set_output({"status": "context_loaded"})
+                                elif node_name == "reason_and_plan":
                                     with sub_span.span(
                                         name=f"react_step_{step_k}:reason_and_plan"
                                     ) as r_span:

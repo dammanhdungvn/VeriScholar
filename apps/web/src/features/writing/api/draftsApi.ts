@@ -256,9 +256,16 @@ export const draftsApi = {
     callbacks: {
       onToken?: (token: string) => void;
       onBadge?: (badge: string) => void;
+      onReasoning?: (text: string) => void;
       onComplete?: (data: any) => void;
       onError?: (err: any) => void;
       signal?: AbortSignal;
+      model?: string;
+      reasoningEffort?: string;
+    },
+    options?: {
+      model?: string;
+      reasoningEffort?: string;
     }
   ): Promise<void> {
     const url = resolveApiUrl(`/drafts/${id}/chat:stream`);
@@ -278,12 +285,26 @@ export const draftsApi = {
       // Ignore storage errors
     }
 
+    const effectiveModel = options?.model ?? callbacks.model;
+    const effectiveReasoningEffort = options?.reasoningEffort ?? callbacks.reasoningEffort;
+
+    const bodyPayload: Record<string, any> = {
+      prompt,
+      message: prompt,
+    };
+    if (effectiveModel) {
+      bodyPayload.model = effectiveModel;
+    }
+    if (effectiveReasoningEffort) {
+      bodyPayload.reasoning_effort = effectiveReasoningEffort;
+    }
+
     let hasStreamedTokens = false;
 
     await fetchEventSource(url, {
       method: "POST",
       headers,
-      body: JSON.stringify({ prompt, message: prompt }),
+      body: JSON.stringify(bodyPayload),
       signal: callbacks.signal,
       async onopen(response) {
         if (!response.ok) {
@@ -296,9 +317,22 @@ export const draftsApi = {
           const parsed = JSON.parse(event.data);
           const evName = event.event || parsed.type || parsed.event;
 
+          // Reasoning trace detection
+          if (evName === "reasoning" || evName === "thought") {
+            const reasoningText =
+              parsed.text ||
+              parsed.data?.text ||
+              parsed.message ||
+              parsed.data?.message ||
+              "";
+            if (reasoningText) {
+              callbacks.onReasoning?.(reasoningText);
+            }
+          }
+
           // Badge detection
           if (evName === "thinking" || evName === "status" || evName === "badge") {
-            const badgeText = parsed.badge || parsed.message || parsed.status;
+            const badgeText = parsed.badge || parsed.message || parsed.status || parsed.data?.message;
             if (badgeText) {
               callbacks.onBadge?.(badgeText);
             }

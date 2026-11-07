@@ -399,3 +399,216 @@ async def test_tool_execution_compile_preserves_bib_content() -> None:
         assert "@article{ref1" in res["bib_content"]
         assert "main_tex" in res
         assert "\\documentclass{article}" in res["main_tex"]
+
+
+@pytest.mark.asyncio
+async def test_latex_coauthor_author_edits_add_and_replace() -> None:
+    """Verify natural Vietnamese edit requests add or replace author cleanly."""
+    mock_compiler = MagicMock()
+    mock_compiler.compile = AsyncMock(
+        return_value={
+            "success": True,
+            "pdf_path": "/tmp/test.pdf",
+            "synctex_path": "/tmp/test.synctex",
+            "diagnostics": [],
+        }
+    )
+
+    agent = LatexCoauthorAgent(compiler=mock_compiler)
+
+    # 1. Test adding author 'Đàm Mạnh Dũng' into paper with existing author
+    initial_main_tex = (
+        "\\documentclass{article}\n"
+        "\\title{Deep Learning for Scientific Discovery}\n"
+        "\\author{\n"
+        "  \\textbf{Nguyen Van A} \\\\\n"
+        "}\n"
+        "\\begin{document}\n"
+        "\\maketitle\n"
+        "Content\n"
+        "\\end{document}"
+    )
+
+    events = []
+    async for ev in agent.run_stream(
+        draft_id=uuid4(),
+        user_id=uuid4(),
+        message="Thêm tên tác giả 'Đàm Mạnh Dũng' vào paper",
+        main_tex=initial_main_tex,
+        bib_content="",
+    ):
+        events.append(ev)
+
+    content_updates = [e for e in events if (e.get("type") or e.get("event")) == "content_update"]
+    assert len(content_updates) > 0
+    updated_tex = content_updates[0]["data"]["content"]
+
+    # Must contain both original author and new author
+    assert "Đàm Mạnh Dũng" in updated_tex
+    assert "Nguyen Van A" in updated_tex
+    assert "\\author{" in updated_tex
+
+    # Verify done event and compiler
+    done_ev = next(e for e in events if (e.get("type") or e.get("event")) == "done")
+    assert done_ev["data"]["success"] is True
+    assert "cập nhật thành công" in done_ev["data"]["final_answer"]
+
+    # 2. Test replacing author: 'Đổi tên tác giả thành Trần Thị B'
+    events2 = []
+    async for ev in agent.run_stream(
+        draft_id=uuid4(),
+        user_id=uuid4(),
+        message="Đổi tên tác giả thành Trần Thị B",
+        main_tex=initial_main_tex,
+        bib_content="",
+    ):
+        events2.append(ev)
+
+    content_updates2 = [e for e in events2 if (e.get("type") or e.get("event")) == "content_update"]
+    assert len(content_updates2) > 0
+    updated_tex2 = content_updates2[0]["data"]["content"]
+    assert "Trần Thị B" in updated_tex2
+    assert "Nguyen Van A" not in updated_tex2
+
+
+@pytest.mark.asyncio
+async def test_latex_coauthor_section_and_abstract_edits() -> None:
+    """Verify natural section and abstract edits mutate main.tex and emit content_update."""
+    mock_compiler = MagicMock()
+    mock_compiler.compile = AsyncMock(
+        return_value={
+            "success": True,
+            "pdf_path": "/tmp/test.pdf",
+            "synctex_path": "/tmp/test.synctex",
+            "diagnostics": [],
+        }
+    )
+    agent = LatexCoauthorAgent(compiler=mock_compiler)
+
+    main_tex = (
+        "\\documentclass{article}\n"
+        "\\title{Scientific Paper}\n"
+        "\\author{Author}\n"
+        "\\begin{document}\n"
+        "\\begin{abstract}\n"
+        "Old abstract text.\n"
+        "\\end{abstract}\n"
+        "\\section{Giới thiệu}\n"
+        "Intro text.\n"
+        "\\end{document}"
+    )
+
+    # 1. Section edit: Thêm section Kết luận (Conclusion) vào bài báo
+    events_section = []
+    async for ev in agent.run_stream(
+        draft_id=uuid4(),
+        user_id=uuid4(),
+        message="Thêm section Kết luận (Conclusion) vào bài báo",
+        main_tex=main_tex,
+        bib_content="",
+    ):
+        events_section.append(ev)
+
+    section_updates = [e for e in events_section if (e.get("type") or e.get("event")) == "content_update"]
+    assert len(section_updates) > 0
+    new_tex = section_updates[0]["data"]["content"]
+    assert ("\\section{Kết luận" in new_tex or "\\section{Conclusion" in new_tex or "Kết luận" in new_tex)
+
+    # 2. Abstract edit: Cập nhật abstract: Nghiên cứu này đề xuất giải pháp đột phá...
+    events_abstract = []
+    async for ev in agent.run_stream(
+        draft_id=uuid4(),
+        user_id=uuid4(),
+        message="Cập nhật abstract: Nghiên cứu này đề xuất giải pháp đột phá về trí tuệ nhân tạo.",
+        main_tex=main_tex,
+        bib_content="",
+    ):
+        events_abstract.append(ev)
+
+    abstract_updates = [e for e in events_abstract if (e.get("type") or e.get("event")) == "content_update"]
+    assert len(abstract_updates) > 0
+    new_tex2 = abstract_updates[0]["data"]["content"]
+    assert "giải pháp đột phá về trí tuệ nhân tạo" in new_tex2
+    assert "Old abstract text" not in new_tex2
+
+
+@pytest.mark.asyncio
+async def test_latex_coauthor_modification_guard_no_false_success() -> None:
+    """Modification guard: if no file was modified, final answer MUST NOT claim 'cập nhật thành công'."""
+    mock_compiler = MagicMock()
+    mock_compiler.compile = AsyncMock(
+        return_value={
+            "success": True,
+            "pdf_path": "/tmp/test.pdf",
+            "synctex_path": "/tmp/test.synctex",
+            "diagnostics": [],
+        }
+    )
+    agent = LatexCoauthorAgent(compiler=mock_compiler)
+
+    main_tex = (
+        "\\documentclass{article}\n"
+        "\\title{Scientific Paper}\n"
+        "\\author{Author}\n"
+        "\\begin{document}\n"
+        "Content\n"
+        "\\end{document}"
+    )
+
+    # Message that only queries/inspects or does not modify files
+    events = []
+    async for ev in agent.run_stream(
+        draft_id=uuid4(),
+        user_id=uuid4(),
+        message="Kiểm tra cấu trúc và biên dịch thử nghiệm",
+        main_tex=main_tex,
+        bib_content="",
+    ):
+        events.append(ev)
+
+    content_updates = [e for e in events if (e.get("type") or e.get("event")) == "content_update"]
+    assert len(content_updates) == 0
+
+    done_ev = next(e for e in events if (e.get("type") or e.get("event")) == "done")
+    final_ans = done_ev["data"]["final_answer"]
+
+    # MUST NOT claim updated
+    assert "cập nhật thành công" not in final_ans.lower()
+    # Should explain what was done (e.g. biên dịch ra PDF)
+    assert "biên dịch" in final_ans.lower() or "hoàn tất" in final_ans.lower()
+
+
+@pytest.mark.asyncio
+async def test_latex_coauthor_yields_reasoning_trace_events() -> None:
+    """Verify LatexCoauthorAgent yields structured reasoning trace events across ReAct nodes."""
+    mock_compiler = MagicMock()
+    mock_compiler.compile = AsyncMock(
+        return_value={
+            "success": True,
+            "pdf_path": "/tmp/test.pdf",
+            "synctex_path": "/tmp/test.synctex",
+            "diagnostics": [],
+        }
+    )
+    agent = LatexCoauthorAgent(compiler=mock_compiler)
+
+    events = []
+    async for ev in agent.run_stream(
+        draft_id=uuid4(),
+        user_id=uuid4(),
+        message="Thêm tên tác giả 'Đàm Mạnh Dũng' vào paper",
+        main_tex="\\documentclass{article}\\author{Nguyen Van A}\\begin{document}Hello\\end{document}",
+        bib_content="",
+    ):
+        events.append(ev)
+
+    reasoning_events = [e for e in events if (e.get("type") or e.get("event")) in ("reasoning", "thought")]
+    assert len(reasoning_events) >= 3
+
+    # Check that events have reasoning text / trace steps
+    all_trace = " ".join(
+        (e.get("text") or e.get("data", {}).get("text") or e.get("data", {}).get("message") or "")
+        for e in reasoning_events
+    )
+    assert len(all_trace) > 0
+

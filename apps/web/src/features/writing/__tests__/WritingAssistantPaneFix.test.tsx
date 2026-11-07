@@ -1,8 +1,9 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { WritingAssistantPane } from "../components/WritingAssistantPane";
 import { draftsApi } from "../api/draftsApi";
 import { useWritingStore } from "../stores/useWritingStore";
+import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 import { fetchEventSource } from "@microsoft/fetch-event-source";
 
 vi.mock("@microsoft/fetch-event-source", () => ({
@@ -25,6 +26,10 @@ describe("WritingAssistantPaneFix", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useWritingStore.getState().reset();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   describe("streamDraftChat Token Deduplication", () => {
@@ -199,6 +204,127 @@ describe("WritingAssistantPaneFix", () => {
 
       window.URL.createObjectURL = originalCreateObjectURL;
       window.URL.revokeObjectURL = originalRevokeObjectURL;
+    });
+  });
+
+  describe("Reasoning Controls and Reasoning Trace", () => {
+    it("renders interactive ModelSelectorPopover and ReasoningPopover triggers instead of static badge", async () => {
+      useWritingStore.setState({
+        activeDraftId: "draft-123",
+      });
+      useDashboardStore.setState({
+        selectedModel: "o3-mini",
+        reasoningEffort: "high",
+      });
+
+      render(<WritingAssistantPane />);
+
+      // Verify Model Selector button exists and shows current model
+      const modelBtn = screen.getByTestId("model-selector-btn");
+      expect(modelBtn).toBeInTheDocument();
+      expect(modelBtn).toHaveTextContent(/o3-mini/i);
+
+      // Verify Reasoning toggle button exists
+      const reasoningBtn = screen.getByTestId("toggle-reasoning-btn");
+      expect(reasoningBtn).toBeInTheDocument();
+
+      // Click model button opens ModelSelectorPopover
+      fireEvent.click(modelBtn);
+      expect(screen.getByTestId("model-selector-popover")).toBeInTheDocument();
+
+      // Click reasoning button opens ReasoningPopover
+      fireEvent.click(reasoningBtn);
+      expect(screen.getByTestId("reasoning-slider")).toBeInTheDocument();
+    });
+
+    it("streamDraftChat forwards model and reasoning_effort in request payload", async () => {
+      let capturedBody: any = null;
+      vi.mocked(fetchEventSource).mockImplementation(async (_url, options: any) => {
+        capturedBody = JSON.parse(options.body);
+        options.onmessage({
+          event: "done",
+          data: JSON.stringify({ final_answer: "Done" }),
+        });
+      });
+
+      await draftsApi.streamDraftChat(
+        "draft-1",
+        "Thêm tác giả Đàm Mạnh Dũng",
+        {
+          onComplete: vi.fn(),
+        },
+        {
+          model: "gpt-4o",
+          reasoningEffort: "high",
+        }
+      );
+
+      expect(capturedBody).toMatchObject({
+        prompt: "Thêm tác giả Đàm Mạnh Dũng",
+        model: "gpt-4o",
+        reasoning_effort: "high",
+      });
+    });
+
+    it("streamDraftChat invokes onReasoning callback for reasoning SSE events", async () => {
+      const onReasoning = vi.fn();
+      const onToken = vi.fn();
+
+      vi.mocked(fetchEventSource).mockImplementation(async (_url, options: any) => {
+        options.onmessage({
+          event: "reasoning",
+          data: JSON.stringify({ text: "Phân tích yêu cầu bổ sung tác giả..." }),
+        });
+        options.onmessage({
+          event: "token",
+          data: JSON.stringify({ token: "Đã thêm tác giả." }),
+        });
+        options.onmessage({
+          event: "done",
+          data: JSON.stringify({ final_answer: "Đã thêm tác giả." }),
+        });
+      });
+
+      await draftsApi.streamDraftChat(
+        "draft-1",
+        "Thêm tác giả",
+        {
+          onReasoning,
+          onToken,
+        }
+      );
+
+      expect(onReasoning).toHaveBeenCalledWith("Phân tích yêu cầu bổ sung tác giả...");
+      expect(onToken).toHaveBeenCalledWith("Đã thêm tác giả.");
+    });
+
+    it("renders collapsible Reasoning Trace (Thought for Xs) inside assistant message card", async () => {
+      useWritingStore.setState({
+        activeDraftId: "draft-123",
+      });
+
+      vi.spyOn(draftsApi, "streamDraftChat").mockImplementation(
+        async (_id, _prompt, callbacks) => {
+          callbacks.onReasoning?.("Đang kiểm tra tệp main.tex và phân tích cấu trúc tác giả...");
+          callbacks.onToken?.("Đã cập nhật tác giả thành công.");
+          callbacks.onComplete?.({
+            final_answer: "Đã cập nhật tác giả thành công.",
+            main_tex: "\\author{Đàm Mạnh Dũng}",
+          });
+        }
+      );
+
+      render(<WritingAssistantPane />);
+
+      const input = screen.getByPlaceholderText(/Yêu cầu AI viết tiếp/i);
+      fireEvent.change(input, { target: { value: "Thêm tác giả Đàm Mạnh Dũng" } });
+      const submitBtn = screen.getByTitle("Gửi prompt");
+      fireEvent.click(submitBtn);
+
+      // Verify reasoning trace is rendered
+      await waitFor(() => {
+        expect(screen.getByText(/Thought for/i)).toBeInTheDocument();
+      });
     });
   });
 });

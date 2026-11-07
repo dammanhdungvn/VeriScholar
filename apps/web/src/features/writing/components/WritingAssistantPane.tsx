@@ -9,8 +9,13 @@ import {
   RotateCw,
   Copy,
   Check,
+  ChevronDown,
 } from "lucide-react";
 import { useWritingStore } from "../stores/useWritingStore";
+import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
+import { ModelSelectorPopover, getModelDisplayName } from "@/components/shared/ModelSelectorPopover";
+import { ReasoningPopover } from "@/features/dashboard/components/ReasoningPopover";
+import { SocraticThinkingBlock } from "@/features/dashboard/components/SocraticThinkingBlock";
 import { draftsApi } from "../api/draftsApi";
 import { cn } from "@/lib/utils";
 
@@ -19,6 +24,10 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   badges?: string[];
+  thought?: string;
+  is_streaming?: boolean;
+  thought_duration_seconds?: number;
+  created_at?: string;
 }
 
 interface WritingAssistantPaneProps {
@@ -46,6 +55,12 @@ export function WritingAssistantPane({
     setAssisting,
     addExecutionBadge,
   } = useWritingStore();
+
+  const selectedModel = useDashboardStore((s) => s.selectedModel);
+  const reasoningEffort = useDashboardStore((s) => s.reasoningEffort);
+
+  const [isPopoverOpen, setIsPopoverOpen] = useState(false);
+  const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [promptInput, setPromptInput] = useState("");
@@ -125,106 +140,139 @@ export function WritingAssistantPane({
     setMessages((prev) => [
       ...prev,
       { id: userMsgId, role: "user", content: p },
-      { id: assistantMsgId, role: "assistant", content: "", badges: [] },
+      {
+        id: assistantMsgId,
+        role: "assistant",
+        content: "",
+        badges: [],
+        thought: "",
+        is_streaming: true,
+        created_at: new Date().toISOString(),
+      },
     ]);
 
     setAssisting(true);
 
     try {
-      await draftsApi.streamDraftChat(activeDraftId, p, {
-        onBadge: (badge) => {
-          addExecutionBadge(badge);
-          setMessages((prev) =>
-            prev.map((msg) => {
-              if (msg.id === assistantMsgId) {
-                const currentBadges = msg.badges || [];
-                return currentBadges.includes(badge)
-                  ? msg
-                  : { ...msg, badges: [...currentBadges, badge] };
-              }
-              return msg;
-            })
-          );
-        },
-        onToken: (token) => {
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === assistantMsgId
-                ? { ...msg, content: msg.content + token }
-                : msg
-            )
-          );
-        },
-        onComplete: async (data) => {
-          if (data?.main_tex) {
-            setEditorContent(data.main_tex);
-          }
-          if (data?.bib_content) {
-            setEditorBibContent(data.bib_content);
-          }
-
-          const currentDraft = useWritingStore.getState().draft;
-          if (currentDraft) {
-            const updatedDraft = {
-              ...currentDraft,
-              version: data?.version ?? currentDraft.version,
-              previous_snapshot:
-                data?.previous_snapshot !== undefined
-                  ? data.previous_snapshot
-                  : currentDraft.previous_snapshot,
-              content: data?.main_tex ?? currentDraft.content,
-              bib_content:
-                data?.bib_content !== undefined
-                  ? data.bib_content
-                  : currentDraft.bib_content,
-            };
-            markSaved(updatedDraft);
-          }
-          useWritingStore.setState({ isDirty: false });
-
-          // Refresh PDF preview if compilation succeeded or main_tex was updated
-          if (data?.compilation_status === "success" || data?.main_tex) {
-            const targetId = activeDraftId || currentDraft?.id;
-            if (targetId) {
-              try {
-                const blob = await draftsApi.getPreviewPdfBlob(targetId);
-                const url = URL.createObjectURL(blob);
-                const prevUrl = useWritingStore.getState().previewPdfBlobUrl;
-                if (
-                  prevUrl &&
-                  prevUrl !== url &&
-                  prevUrl.startsWith("blob:") &&
-                  typeof URL.revokeObjectURL === "function"
-                ) {
-                  URL.revokeObjectURL(prevUrl);
+      await draftsApi.streamDraftChat(
+        activeDraftId,
+        p,
+        {
+          model: selectedModel,
+          reasoningEffort,
+          onReasoning: (reasoningText) => {
+            setMessages((prev) =>
+              prev.map((msg) => {
+                if (msg.id === assistantMsgId) {
+                  const updatedThought = msg.thought
+                    ? `${msg.thought}\n${reasoningText}`
+                    : reasoningText;
+                  return { ...msg, thought: updatedThought, is_streaming: true };
                 }
-                setPreviewPdfBlobUrl(url);
-              } catch (e) {
-                console.error("Failed to refresh PDF preview:", e);
+                return msg;
+              })
+            );
+          },
+          onBadge: (badge) => {
+            addExecutionBadge(badge);
+            setMessages((prev) =>
+              prev.map((msg) => {
+                if (msg.id === assistantMsgId) {
+                  const currentBadges = msg.badges || [];
+                  return currentBadges.includes(badge)
+                    ? msg
+                    : { ...msg, badges: [...currentBadges, badge] };
+                }
+                return msg;
+              })
+            );
+          },
+          onToken: (token) => {
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === assistantMsgId
+                  ? { ...msg, content: msg.content + token }
+                  : msg
+              )
+            );
+          },
+          onComplete: async (data) => {
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === assistantMsgId ? { ...msg, is_streaming: false } : msg
+              )
+            );
+            if (data?.main_tex) {
+              setEditorContent(data.main_tex);
+            }
+            if (data?.bib_content) {
+              setEditorBibContent(data.bib_content);
+            }
+
+            const currentDraft = useWritingStore.getState().draft;
+            if (currentDraft) {
+              const updatedDraft = {
+                ...currentDraft,
+                version: data?.version ?? currentDraft.version,
+                previous_snapshot:
+                  data?.previous_snapshot !== undefined
+                    ? data.previous_snapshot
+                    : currentDraft.previous_snapshot,
+                content: data?.main_tex ?? currentDraft.content,
+                bib_content:
+                  data?.bib_content !== undefined
+                    ? data.bib_content
+                    : currentDraft.bib_content,
+              };
+              markSaved(updatedDraft);
+            }
+            useWritingStore.setState({ isDirty: false });
+
+            // Refresh PDF preview if compilation succeeded or main_tex was updated
+            if (data?.compilation_status === "success" || data?.main_tex) {
+              const targetId = activeDraftId || currentDraft?.id;
+              if (targetId) {
+                try {
+                  const blob = await draftsApi.getPreviewPdfBlob(targetId);
+                  const url = URL.createObjectURL(blob);
+                  const prevUrl = useWritingStore.getState().previewPdfBlobUrl;
+                  if (
+                    prevUrl &&
+                    prevUrl !== url &&
+                    prevUrl.startsWith("blob:") &&
+                    typeof URL.revokeObjectURL === "function"
+                  ) {
+                    URL.revokeObjectURL(prevUrl);
+                  }
+                  setPreviewPdfBlobUrl(url);
+                } catch (e) {
+                  console.error("Failed to refresh PDF preview:", e);
+                }
               }
             }
-          }
-        },
-        onError: (err) => {
-          console.error("Stream draft chat error:", err);
-          const errorMsg =
-            typeof err === "string"
-              ? err
-              : err?.error || err?.message || "Có lỗi xảy ra khi trợ lý AI xử lý yêu cầu.";
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === assistantMsgId
-                ? {
-                    ...msg,
-                    content: msg.content
-                      ? `${msg.content}\n\n❌ ${errorMsg}`
-                      : `❌ ${errorMsg}`,
-                  }
-                : msg
-            )
-          );
-        },
-      });
+          },
+          onError: (err) => {
+            console.error("Stream draft chat error:", err);
+            const errorMsg =
+              typeof err === "string"
+                ? err
+                : err?.error || err?.message || "Có lỗi xảy ra khi trợ lý AI xử lý yêu cầu.";
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === assistantMsgId
+                  ? {
+                      ...msg,
+                      is_streaming: false,
+                      content: msg.content
+                        ? `${msg.content}\n\n❌ ${errorMsg}`
+                        : `❌ ${errorMsg}`,
+                    }
+                  : msg
+              )
+            );
+          },
+        }
+      );
     } catch (err: any) {
       console.error("Failed to stream chat:", err);
     } finally {
@@ -373,6 +421,13 @@ export function WritingAssistantPane({
                 </div>
               )}
 
+              {/* Collapsible Socratic Reasoning Trace */}
+              {msg.role === "assistant" && (msg.thought || msg.is_streaming) ? (
+                <div className="pb-1.5">
+                  <SocraticThinkingBlock message={msg as any} />
+                </div>
+              ) : null}
+
               {/* Message text content */}
               {msg.content ? (
                 <div className="space-y-2">
@@ -452,13 +507,58 @@ export function WritingAssistantPane({
           />
 
           <div className="flex items-center justify-between px-1 pt-0.5">
-            {/* Socratic Reasoning Indicator Button */}
-            <div
-              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-sky-500/10 dark:bg-sky-400/15 text-sky-700 dark:text-sky-300 border border-sky-400/30 text-[11px] font-medium"
-              title="Chế độ Socratic Reasoning đang kích hoạt"
-            >
-              <Brain className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-              <span>Socratic Reasoning</span>
+            {/* Interactive Model Selector and Socratic Reasoning Controls */}
+            <div className="flex items-center gap-1.5">
+              {/* Model Selector Trigger */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsModelSelectorOpen((prev) => !prev);
+                    setIsPopoverOpen(false);
+                  }}
+                  data-testid="model-selector-btn"
+                  aria-label={`Chọn mô hình AI (hiện tại: ${selectedModel})`}
+                  title={`Mô hình: ${selectedModel}. Nhấp để đổi.`}
+                  className="h-7 px-2.5 rounded-full flex items-center gap-1 text-[11px] font-medium bg-black/[0.04] dark:bg-white/[0.05] text-muted dark:text-zinc-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.08] hover:text-ink dark:hover:text-white transition-colors cursor-pointer"
+                >
+                  <span data-testid="model-selector-label" className="max-w-[90px] truncate">
+                    {getModelDisplayName(selectedModel)}
+                  </span>
+                  <ChevronDown className="w-3 h-3 opacity-60" />
+                </button>
+                <ModelSelectorPopover
+                  isOpen={isModelSelectorOpen}
+                  onClose={() => setIsModelSelectorOpen(false)}
+                />
+              </div>
+
+              {/* Socratic Reasoning Trigger */}
+              <div className="relative">
+                <ReasoningPopover
+                  isOpen={isPopoverOpen}
+                  onClose={() => setIsPopoverOpen(false)}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsPopoverOpen((prev) => !prev);
+                    setIsModelSelectorOpen(false);
+                  }}
+                  data-testid="toggle-reasoning-btn"
+                  aria-label={`Cài đặt mức độ suy luận (${getModelDisplayName(selectedModel)})`}
+                  title={`Mức độ Suy luận: ${reasoningEffort.toUpperCase()}. Nhấp để tinh chỉnh.`}
+                  className={cn(
+                    "h-7 px-2 rounded-full flex items-center gap-1 text-[11px] font-medium transition-colors cursor-pointer relative",
+                    reasoningEffort !== "light" && reasoningEffort !== "off"
+                      ? "bg-sky-500/15 dark:bg-sky-400/20 text-sky-600 dark:text-sky-300 ring-1 ring-sky-400/40"
+                      : "bg-black/[0.04] dark:bg-white/[0.05] text-muted dark:text-zinc-500 hover:bg-black/[0.08] dark:hover:bg-white/[0.08]"
+                  )}
+                >
+                  <Brain className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                  <span className="hidden sm:inline">Reasoning</span>
+                </button>
+              </div>
             </div>
 
             {/* Circular Send Button */}

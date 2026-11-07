@@ -896,6 +896,8 @@ class DraftService:
         current_bib_content: str | None = None,
         version: int | None = None,
         user_email: str | None = None,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Stream unbuffered SSE events from LatexCoauthorAgent with OCC and snapshot."""
         draft, role = await self.get_user_draft_role(
@@ -933,6 +935,8 @@ class DraftService:
             graph_rag_service=self.graph_rag_service,
             openai_client=self.openai_client,
             ai_tracing=self.ai_tracing,
+            model=model,
+            reasoning_effort=reasoning_effort,
         )
 
         final_main_tex = draft.content
@@ -950,6 +954,8 @@ class DraftService:
             bib_content=draft.bib_content,
             assets=assets,
             db=self.db,
+            model=model,
+            reasoning_effort=reasoning_effort,
         ):
             ev_type = event.get("type") or event.get("event")
             ev_data = event.get("data", {})

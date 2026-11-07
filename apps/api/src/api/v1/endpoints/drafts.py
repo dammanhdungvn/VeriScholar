@@ -987,9 +987,13 @@ async def chat_stream(
                 current_bib_content=request.current_bib_content,
                 version=request.version,
                 user_email=current_user.email,
+                model=request.model,
+                reasoning_effort=request.reasoning_effort,
             ):
                 ev_name = ev.get("event") or ev.get("type", "message")
                 ev_data = ev.get("data", {})
+                if not ev_data and "text" in ev:
+                    ev_data = {"text": ev["text"]}
                 serialized_data = json.dumps(ev_data, ensure_ascii=False, default=str)
                 yield f"event: {ev_name}\ndata: {serialized_data}\n\n"
         except Exception as exc:
