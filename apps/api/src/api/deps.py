@@ -228,12 +228,14 @@ def get_library_synthesis_service(
 
 def get_graph_rag_service(
     embedding_service: EmbeddingService | None = Depends(get_embedding_service),
+    ai_tracing: AITracingService = Depends(get_ai_tracing_service),
 ) -> GraphRAGService:
     """Dependency providing GraphRAGService for dual-level knowledge graph queries."""
     real_embedding = (
         get_embedding_service() if hasattr(embedding_service, "dependency") else embedding_service
     )
-    return GraphRAGService(embedding_service=real_embedding)
+    real_tracing = get_ai_tracing_service() if hasattr(ai_tracing, "dependency") else ai_tracing
+    return GraphRAGService(embedding_service=real_embedding, ai_tracing=real_tracing)
 
 
 def get_graph_extraction_service(

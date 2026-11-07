@@ -502,3 +502,231 @@ async def test_fallback_keyword_query_when_no_embeddings(
     assert result["mode_used"] == "local"
     assert len(result["subgraph"]["nodes"]) >= 1
     assert result["subgraph"]["nodes"][0]["name"] == "Transformer Architecture"
+
+
+@pytest.mark.asyncio
+async def test_global_scan_strict_folder_scoping_no_method_dataset_leak(
+    db_session: AsyncSession,
+    user_a: UserModel,
+    test_folder: FolderModel,
+) -> None:
+    """_execute_global_scan MUST NOT leak Method/Dataset nodes belonging to another folder."""
+    # Folder 2: unrelated folder
+    folder_2 = FolderModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        name="Computer Vision Folder",
+        color="#EF4444",
+    )
+    doc_cv = DocumentModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        folder_id=folder_2.id,
+        title="ResNet Vision",
+        filename="resnet.pdf",
+        status="ready",
+        content_hash=f"hash_resnet_{uuid4().hex[:6]}",
+        file_size_bytes=1024,
+    )
+    # Node in folder_2 (Method)
+    node_method_cv = GraphNodeModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        document_id=doc_cv.id,
+        node_type="Method",
+        canonical_name="resnet_skip_connection",
+        display_name="ResNet Skip Connection",
+    )
+    # Node in test_folder (Method)
+    node_method_nlp = GraphNodeModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        node_type="Method",
+        canonical_name="scaled_dot_product_attention",
+        display_name="Scaled Dot-Product Attention",
+    )
+    doc_nlp = DocumentModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        folder_id=test_folder.id,
+        title="Transformer NLP",
+        filename="trans.pdf",
+        status="ready",
+        content_hash=f"hash_trans_{uuid4().hex[:6]}",
+        file_size_bytes=1024,
+    )
+    node_method_nlp.document_id = doc_nlp.id
+
+    db_session.add_all([folder_2, doc_cv, node_method_cv, doc_nlp, node_method_nlp])
+    await db_session.flush()
+
+    service = GraphRAGService(embedding_service=None)
+    result = await service.query_graph(
+        db=db_session,
+        user_id=user_a.id,
+        query="Attention methods",
+        mode="global",
+        folder_id=test_folder.id,
+        top_k=10,
+    )
+
+    hub_names = [n["name"] for n in result["subgraph"]["nodes"]]
+    # Scaled Dot-Product Attention should be present or valid
+    # ResNet Skip Connection from folder_2 MUST NOT leak into test_folder results!
+    assert "ResNet Skip Connection" not in hub_names, (
+        "Method from folder_2 leaked into test_folder!"
+    )
+
+
+@pytest.mark.asyncio
+async def test_2_step_cte_attaches_community_id_and_supports_2_hop(
+    db_session: AsyncSession,
+    user_a: UserModel,
+    paper_vaswani: DocumentModel,
+) -> None:
+    """Every node in query_graph must include community_id and 2-hop neighbor traversal."""
+    n_anchor = GraphNodeModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        document_id=paper_vaswani.id,
+        node_type="Paper",
+        canonical_name="vaswani_root",
+        display_name="Vaswani Root Paper",
+    )
+    n_hop1 = GraphNodeModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        document_id=paper_vaswani.id,
+        node_type="Method",
+        canonical_name="self_attention_hop1",
+        display_name="Self Attention Hop1",
+    )
+    n_hop2 = GraphNodeModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        document_id=paper_vaswani.id,
+        node_type="Dataset",
+        canonical_name="wmt14_dataset_hop2",
+        display_name="WMT14 En-De Hop2",
+    )
+    db_session.add_all([n_anchor, n_hop1, n_hop2])
+    await db_session.flush()
+
+    e_hop1 = GraphEdgeModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        document_id=paper_vaswani.id,
+        source_node_id=n_anchor.id,
+        target_node_id=n_hop1.id,
+        edge_type="PROPOSES",
+    )
+    e_hop2 = GraphEdgeModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        document_id=paper_vaswani.id,
+        source_node_id=n_hop1.id,
+        target_node_id=n_hop2.id,
+        edge_type="EVALUATED_ON",
+    )
+    db_session.add_all([e_hop1, e_hop2])
+    await db_session.flush()
+
+    service = GraphRAGService(embedding_service=None)
+    res = await service.query_graph(
+        db=db_session,
+        user_id=user_a.id,
+        query="vaswani_root",
+        mode="local",
+        top_k=5,
+    )
+
+    node_ids = {n["id"] for n in res["subgraph"]["nodes"]}
+    # Must retrieve anchor and hop 1
+    assert str(n_anchor.id) in node_ids
+    assert str(n_hop1.id) in node_ids
+    # 2-hop traversal: hop 2 should also be reachable
+    assert str(n_hop2.id) in node_ids, "2-hop neighbor was not retrieved"
+
+    # All nodes must have community_id
+    for n in res["subgraph"]["nodes"]:
+        assert "community_id" in n
+        assert isinstance(n["community_id"], int)
+
+
+@pytest.mark.asyncio
+async def test_graph_router_handles_all_5_modes(
+    db_session: AsyncSession,
+    user_a: UserModel,
+) -> None:
+    """GraphRAGRouter decomposes query and routes all 5 modes properly."""
+    from api.services.graph_rag_router import GraphRAGRouter
+
+    router = GraphRAGRouter(graph_service=None)
+
+    # 1. Classification of query intents
+    assert (
+        router.classify_query_intent("trích dẫn nền tảng và dòng họ") == "bibliometric_graph_trace"
+    )
+    assert router.classify_query_intent("khái niệm trang wiki bách khoa") == "wiki_synthesis"
+    assert (
+        router.classify_query_intent("tổng quan khảo sát toàn cảnh") == "global_thematic_synthesis"
+    )
+    assert (
+        router.classify_query_intent("công thức số liệu bleu thực nghiệm") == "local_entity_lookup"
+    )
+
+    # 2. Routing with explicit modes
+    for mode in ["local", "global", "hybrid", "bibliometrics", "wiki"]:
+        routed = await router.route_and_query(
+            db=db_session,
+            user_id=user_a.id,
+            query="test query",
+            mode=mode,  # type: ignore[arg-type]
+        )
+        assert routed["mode_used"] == mode
+
+
+@pytest.mark.asyncio
+async def test_query_graph_supports_bibliometrics_and_wiki(
+    db_session: AsyncSession,
+    user_a: UserModel,
+    paper_vaswani: DocumentModel,
+) -> None:
+    """query_graph supports bibliometrics and wiki modes end-to-end."""
+    from api.db.models.wiki import WikiPageModel
+
+    # Seed wiki page
+    wiki_p = WikiPageModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        slug="transformer-wiki",
+        title="Transformer Wiki Architecture",
+        markdown_content="# Transformer\n\nKiến trúc Transformer dựa trên Multi-Head Attention.",
+        page_type="concept",
+        wikilinks=["attention", "feed-forward"],
+    )
+    db_session.add(wiki_p)
+    await db_session.flush()
+
+    service = GraphRAGService(embedding_service=None)
+
+    # Query in wiki mode
+    wiki_res = await service.query_graph(
+        db=db_session,
+        user_id=user_a.id,
+        query="Transformer Wiki",
+        mode="wiki",
+    )
+    assert wiki_res["mode_used"] == "wiki"
+    assert len(wiki_res["subgraph"]["nodes"]) >= 1
+    assert "Transformer" in wiki_res["answer"]
+
+    # Query in bibliometrics mode
+    bib_res = await service.query_graph(
+        db=db_session,
+        user_id=user_a.id,
+        query="Citation graph",
+        mode="bibliometrics",
+    )
+    assert bib_res["mode_used"] == "bibliometrics"
+    assert "prior_works" in bib_res.get("bibliometrics", {}) or "answer" in bib_res

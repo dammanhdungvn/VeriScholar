@@ -1,23 +1,28 @@
 """Dual-Level GraphRAG Query Engine & Connected Papers Bibliometrics Service.
 
 Provides:
-1. 2-Step PostgreSQL CTE Graph Traversal (Local search via HNSW cosine + 1-hop expansion).
+1. 2-Step PostgreSQL CTE Graph Traversal (Local search via HNSW cosine + 2-hop recursive expansion).
 2. Hierarchical topic community search (Global search via folder community summaries).
 3. Hybrid multi-scale knowledge synthesis.
 4. Connected Papers Bibliometrics (Bibliographic Coupling CTE, Prior Works, Derivative Works).
+5. Academic Wiki Knowledge Exploration (Cross-concept exploration via compiled wiki_pages).
 """
 
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import httpx
 import structlog
 from api.core.config import settings
+from api.db.models.graph import FolderCommunitySummaryModel
+from api.services.ai_tracing_service import AITracingService
 from api.services.embedding_service import EmbeddingService
-from sqlalchemy import text
+from api.services.graph_community_service import GraphCommunityService
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = structlog.get_logger("api.services.graph_rag")
@@ -26,42 +31,60 @@ logger = structlog.get_logger("api.services.graph_rag")
 class GraphRAGService:
     """Service for querying scholarly knowledge graphs and computing bibliometrics."""
 
+    MODE_MAP = {
+        "local": "local",
+        "graph_local": "local",
+        "local_entity_lookup": "local",
+        "global": "global",
+        "graph_global": "global",
+        "global_thematic_synthesis": "global",
+        "hybrid": "hybrid",
+        "graph_hybrid": "hybrid",
+        "bibliometrics": "bibliometrics",
+        "graph_bibliometrics": "bibliometrics",
+        "bibliometric_graph_trace": "bibliometrics",
+        "wiki": "wiki",
+        "graph_wiki": "wiki",
+        "wiki_synthesis": "wiki",
+    }
+
     def __init__(
         self,
         embedding_service: EmbeddingService | None = None,
         openai_client: Any | None = None,
+        ai_tracing: AITracingService | None = None,
     ) -> None:
         self.embedding_service = embedding_service
         self.openai_client = openai_client
+        self.ai_tracing = ai_tracing or AITracingService()
 
     async def query_graph(
         self,
         db: AsyncSession,
         user_id: UUID,
         query: str,
-        mode: Literal["local", "global", "hybrid"] = "hybrid",
+        mode: (
+            Literal[
+                "local",
+                "global",
+                "hybrid",
+                "bibliometrics",
+                "wiki",
+                "graph_local",
+                "graph_global",
+                "graph_hybrid",
+                "graph_bibliometrics",
+                "graph_wiki",
+            ]
+            | str
+        ) = "hybrid",
         folder_id: UUID | None = None,
         top_k: int = 5,
     ) -> dict[str, Any]:
-        """Execute dual-level scholarly graph retrieval and answer synthesis.
-
-        Parameters
-        ----------
-        db : AsyncSession
-            Active database session.
-        user_id : UUID
-            Owner scholar identifier (enforces strict multi-tenant isolation).
-        query : str
-            Scholarly question or topic.
-        mode : "local" | "global" | "hybrid"
-            Search depth strategy.
-        folder_id : UUID | None
-            Optional target topic folder filter.
-        top_k : int
-            Number of anchor nodes or top community summaries to retrieve (1..50).
-        """
+        """Execute dual-level scholarly graph retrieval and answer synthesis across 5 modes."""
         clamped_top_k = max(1, min(50, top_k))
         sanitized_query = query.strip() if query else ""
+        canonical_mode = self.MODE_MAP.get(str(mode), "hybrid")
 
         # Compute query vector if embedding service is configured
         query_vec: list[float] | None = None
@@ -75,8 +98,9 @@ class GraphRAGService:
         edges: list[dict[str, Any]] = []
         evidence_chunks: list[dict[str, Any]] = []
         summaries: list[dict[str, Any]] = []
+        biblio_meta: dict[str, Any] | None = None
 
-        if mode in ("local", "hybrid"):
+        if canonical_mode in ("local", "hybrid"):
             local_bundle = await self._execute_2_step_cte(
                 db=db,
                 user_id=user_id,
@@ -89,7 +113,7 @@ class GraphRAGService:
             edges = local_bundle["edges"]
             evidence_chunks = local_bundle["evidence"]
 
-        if mode in ("global", "hybrid"):
+        if canonical_mode in ("global", "hybrid"):
             global_bundle = await self._execute_global_scan(
                 db=db,
                 user_id=user_id,
@@ -98,7 +122,7 @@ class GraphRAGService:
                 top_k=clamped_top_k,
             )
             summaries = global_bundle["summaries"]
-            if mode == "global":
+            if canonical_mode == "global":
                 nodes = global_bundle["hub_nodes"]
                 edges = []
                 evidence_chunks = []
@@ -110,14 +134,102 @@ class GraphRAGService:
                         nodes.append(hub)
                         existing_ids.add(hub["id"])
 
+        if canonical_mode == "bibliometrics":
+            biblio = await self.compute_bibliometrics(
+                db=db,
+                user_id=user_id,
+                folder_id=folder_id,
+                min_shared_references=1,
+            )
+            biblio_meta = biblio
+            biblio_nodes: list[dict[str, Any]] = []
+            node_ids_seen: set[str] = set()
+
+            for p in biblio.get("prior_works", []):
+                nid = p["id"]
+                if nid not in node_ids_seen:
+                    biblio_nodes.append(
+                        {
+                            "id": nid,
+                            "type": "Paper",
+                            "name": p["title"],
+                            "degree_centrality": p.get("in_degree", 0),
+                            "role": "prior_work",
+                            "community_id": 0,
+                            "year": p.get("year"),
+                            "metadata": {
+                                "citation_key": p.get("citation_key"),
+                                "in_degree": p.get("in_degree"),
+                            },
+                        }
+                    )
+                    node_ids_seen.add(nid)
+
+            for d in biblio.get("derivative_works", []):
+                nid = d["id"]
+                if nid not in node_ids_seen:
+                    biblio_nodes.append(
+                        {
+                            "id": nid,
+                            "type": "Paper",
+                            "name": d["title"],
+                            "degree_centrality": d.get("out_degree", 0),
+                            "role": "derivative_work",
+                            "community_id": 0,
+                            "year": d.get("year"),
+                            "metadata": {
+                                "citation_key": d.get("citation_key"),
+                                "out_degree": d.get("out_degree"),
+                            },
+                        }
+                    )
+                    node_ids_seen.add(nid)
+
+            biblio_edges: list[dict[str, Any]] = []
+            for c in biblio.get("coupling_edges", []):
+                biblio_edges.append(
+                    {
+                        "id": f"bibcoupling-{c['paper_a_id'][:6]}-{c['paper_b_id'][:6]}",
+                        "source": c["paper_a_id"],
+                        "target": c["paper_b_id"],
+                        "type": "BIBLIOGRAPHIC_COUPLING",
+                        "metadata": {"shared_references": c["shared_reference_count"]},
+                    }
+                )
+
+            node_to_comm, _ = GraphCommunityService.partition_communities(
+                nodes=biblio_nodes,
+                edges=biblio_edges,
+            )
+            for node in biblio_nodes:
+                node["community_id"] = node_to_comm.get(node["id"], 0)
+
+            nodes = biblio_nodes
+            edges = biblio_edges
+            evidence_chunks = []
+
+        if canonical_mode == "wiki":
+            wiki_bundle = await self._execute_wiki_scan(
+                db=db,
+                user_id=user_id,
+                query=sanitized_query,
+                query_vec=query_vec,
+                folder_id=folder_id,
+                top_k=clamped_top_k,
+            )
+            nodes = wiki_bundle["nodes"]
+            edges = wiki_bundle["edges"]
+            evidence_chunks = wiki_bundle["evidence"]
+
         # Synthesize scholarly answer
         answer = await self._synthesize_answer(
             query=sanitized_query,
-            mode=mode,
+            mode=canonical_mode,
             summaries=summaries,
             nodes=nodes,
             edges=edges,
             evidence=evidence_chunks,
+            biblio=biblio_meta,
         )
 
         trace_id = f"trace-graph-{uuid4().hex[:8]}"
@@ -128,8 +240,81 @@ class GraphRAGService:
             "evidence": evidence_chunks,
         }
 
-        return {
-            "mode_used": mode,
+        # Langfuse Tracing Tree
+        trace = self.ai_tracing.trace(
+            name=f"graphrag_query_{canonical_mode}",
+            user_id=user_id,
+            input=sanitized_query,
+            metadata={
+                "mode": canonical_mode,
+                "folder_id": str(folder_id) if folder_id else None,
+            },
+        )
+        with trace:
+            with self.ai_tracing.span(name="admit_turn", input=sanitized_query) as admit_span:
+                admit_span.set_output({"status": "admitted"})
+
+            with self.ai_tracing.span(
+                name="task_decomposer",
+                input={"query": sanitized_query, "mode": mode},
+            ) as decomp_span:
+                decomp_span.set_output({"canonical_mode": canonical_mode})
+
+            with self.ai_tracing.span(name="tool_discoverer") as tool_disc_span:
+                with self.ai_tracing.span(name="skills_discovery") as sd_span:
+                    sd_span.set_output(
+                        {
+                            "available_skills": [
+                                "graph_rag",
+                                "knowledge_base",
+                                "bibliometrics",
+                                "wiki",
+                            ]
+                        }
+                    )
+                cap_name = f"capability:graph_{canonical_mode}"
+                with self.ai_tracing.span(name="skill_router") as sr_span:
+                    sr_span.set_output({"selected_capability": cap_name})
+                tool_disc_span.set_output({"selected_capability": cap_name})
+
+            with self.ai_tracing.span(name="plan_trigger"):
+                with self.ai_tracing.span(name=f"capability:graph_{canonical_mode}"):
+                    with self.ai_tracing.span(name=f"subgraph:graph_{canonical_mode}"):
+                        with self.ai_tracing.span(name=f"graph_{canonical_mode}:retrieve"):
+                            retrieval_input, retrieval_output = (
+                                AITracingService.format_ragflow_retrieval_io(
+                                    question=sanitized_query,
+                                    chunks=evidence_chunks,
+                                    kb_id=str(folder_id) if folder_id else "default",
+                                    kb_name="KnowledgeGraph",
+                                )
+                            )
+                            with self.ai_tracing.retriever(
+                                name="knowledge_base.ragflow",
+                                input=retrieval_input,
+                                output=retrieval_output,
+                            ):
+                                pass
+
+                        with self.ai_tracing.span(
+                            name="synthesize",
+                            input={"query": sanitized_query, "nodes_count": len(nodes)},
+                            output=answer,
+                        ):
+                            pass
+
+            with self.ai_tracing.span(
+                name="turn.closing",
+                output={
+                    "status": "completed",
+                    "nodes_count": len(nodes),
+                    "edges_count": len(edges),
+                },
+            ):
+                pass
+
+        res_payload: dict[str, Any] = {
+            "mode_used": canonical_mode,
             "answer": answer,
             "subgraph": subgraph_payload,
             "evidence_chunks": evidence_chunks,
@@ -139,6 +324,57 @@ class GraphRAGService:
                 "folder_id": str(folder_id) if folder_id else None,
             },
         }
+        if biblio_meta is not None:
+            res_payload["bibliometrics"] = biblio_meta
+
+        return res_payload
+
+    async def upsert_community_summary(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        folder_id: UUID | None,
+        summary_text: str,
+        key_findings: list[str] | dict[str, Any] | None = None,
+        embedding: list[float] | None = None,
+    ) -> FolderCommunitySummaryModel:
+        """Persist or update a folder topic community summary for global GraphRAG search."""
+        if embedding is None and self.embedding_service is not None and summary_text:
+            try:
+                embedding = await self.embedding_service.get_embedding(summary_text)
+            except Exception as err:
+                logger.warning("community_summary_embedding_failed", error=str(err))
+
+        stmt = select(FolderCommunitySummaryModel).where(
+            FolderCommunitySummaryModel.user_id == user_id,
+            FolderCommunitySummaryModel.folder_id == folder_id,
+        )
+        res = await db.execute(stmt)
+        existing = res.scalar_one_or_none()
+        now = datetime.now(timezone.utc)
+
+        if existing:
+            existing.summary_text = summary_text
+            existing.key_findings = key_findings
+            if embedding is not None:
+                existing.embedding = embedding
+            existing.updated_at = now
+            await db.flush()
+            return existing
+
+        summary_model = FolderCommunitySummaryModel(
+            id=uuid4(),
+            user_id=user_id,
+            folder_id=folder_id,
+            summary_text=summary_text,
+            key_findings=key_findings,
+            embedding=embedding,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(summary_model)
+        await db.flush()
+        return summary_model
 
     async def compute_bibliometrics(
         self,
@@ -147,12 +383,7 @@ class GraphRAGService:
         folder_id: UUID | None = None,
         min_shared_references: int = 2,
     ) -> dict[str, Any]:
-        """Compute Connected Papers bibliometric metrics for a scholar's library or folder.
-
-        1. Bibliographic Coupling: Pairs citing >= min_shared_references common references.
-        2. Prior Works: Seminal works with highest In-Degree on CITES edges.
-        3. Derivative Works: Recent works with highest Out-Degree on CITES edges.
-        """
+        """Compute Connected Papers bibliometric metrics for a scholar's library or folder."""
         clamped_min_shared = max(1, min_shared_references)
 
         # 1. Bibliographic Coupling CTE
@@ -289,6 +520,144 @@ class GraphRAGService:
             "coupling_edges": coupling_edges,
         }
 
+    async def _execute_wiki_scan(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        query: str,
+        query_vec: list[float] | None,
+        folder_id: UUID | None,
+        top_k: int,
+    ) -> dict[str, Any]:
+        """Scan compiled academic wiki pages for concept exploration and graph linking."""
+        wiki_rows = []
+        if query_vec is not None:
+            vec_str = f"[{','.join(str(f) for f in query_vec)}]"
+            wiki_sql = text("""
+                SELECT 
+                    id, 
+                    title, 
+                    slug, 
+                    page_type, 
+                    markdown_content, 
+                    yaml_metadata, 
+                    wikilinks, 
+                    folder_id,
+                    1 - (embedding <=> CAST(:query_vec AS vector)) AS similarity
+                FROM wiki_pages
+                WHERE user_id = :user_id
+                  AND (CAST(:folder_id AS uuid) IS NULL OR folder_id = CAST(:folder_id AS uuid))
+                  AND embedding IS NOT NULL
+                ORDER BY embedding <=> CAST(:query_vec AS vector)
+                LIMIT :top_k;
+            """)
+            res = await db.execute(
+                wiki_sql,
+                {
+                    "user_id": user_id,
+                    "folder_id": folder_id,
+                    "query_vec": vec_str,
+                    "top_k": top_k,
+                },
+            )
+            wiki_rows = res.mappings().all()
+
+        if not wiki_rows:
+            pattern = f"%{query}%" if query else "%"
+            wiki_sql_fallback = text("""
+                SELECT 
+                    id, 
+                    title, 
+                    slug, 
+                    page_type, 
+                    markdown_content, 
+                    yaml_metadata, 
+                    wikilinks, 
+                    folder_id,
+                    1.0 AS similarity
+                FROM wiki_pages
+                WHERE user_id = :user_id
+                  AND (CAST(:folder_id AS uuid) IS NULL OR folder_id = CAST(:folder_id AS uuid))
+                  AND (
+                      title ILIKE :pattern 
+                      OR slug ILIKE :pattern 
+                      OR markdown_content ILIKE :pattern
+                  )
+                LIMIT :top_k;
+            """)
+            res = await db.execute(
+                wiki_sql_fallback,
+                {
+                    "user_id": user_id,
+                    "folder_id": folder_id,
+                    "pattern": pattern,
+                    "top_k": top_k,
+                },
+            )
+            wiki_rows = res.mappings().all()
+
+        nodes: list[dict[str, Any]] = []
+        edges: list[dict[str, Any]] = []
+        evidence: list[dict[str, Any]] = []
+        slug_to_id: dict[str, str] = {}
+
+        for r in wiki_rows:
+            nid = str(r["id"])
+            slug = r.get("slug") or ""
+            slug_to_id[slug] = nid
+            slug_to_id[r["title"].lower()] = nid
+            meta = r.get("yaml_metadata") or {}
+            links = r.get("wikilinks") or []
+            nodes.append(
+                {
+                    "id": nid,
+                    "type": "WikiPage",
+                    "name": r["title"],
+                    "degree_centrality": len(links),
+                    "role": "concept",
+                    "community_id": 0,
+                    "metadata": {
+                        "slug": slug,
+                        "page_type": r.get("page_type"),
+                        "wikilinks": links,
+                        **meta,
+                    },
+                }
+            )
+            content = (r.get("markdown_content") or "").strip()
+            if content:
+                evidence.append(
+                    {
+                        "chunk_id": f"wiki-{nid}",
+                        "document_id": None,
+                        "page_number": 1,
+                        "chunk_text": content[:1200],
+                        "bbox": [],
+                    }
+                )
+
+        # Generate edges from wikilinks
+        for n in nodes:
+            links = n.get("metadata", {}).get("wikilinks", [])
+            for link in links:
+                target_id = slug_to_id.get(link.lower())
+                if target_id and target_id != n["id"]:
+                    edges.append(
+                        {
+                            "id": f"wikilink-{n['id'][:6]}-{target_id[:6]}",
+                            "source": n["id"],
+                            "target": target_id,
+                            "type": "WIKILINK",
+                            "metadata": {"concept": link},
+                        }
+                    )
+
+        node_to_comm, _ = GraphCommunityService.partition_communities(nodes=nodes, edges=edges)
+        for n in nodes:
+            n["community_id"] = node_to_comm.get(n["id"], 0)
+
+        return {"nodes": nodes, "edges": edges, "evidence": evidence}
+
     async def _execute_2_step_cte(
         self,
         db: AsyncSession,
@@ -298,7 +667,7 @@ class GraphRAGService:
         folder_id: UUID | None,
         top_k: int,
     ) -> dict[str, Any]:
-        """Execute 2-Step CTE: HNSW anchor search -> 1-hop traversal -> evidence chunks."""
+        """Execute 2-Step CTE: HNSW anchor search -> 2-hop traversal -> evidence chunks."""
         # 1. Anchor Search Clause
         if query_vec is not None:
             vec_str = f"[{','.join(str(f) for f in query_vec)}]"
@@ -317,7 +686,7 @@ class GraphRAGService:
                     ORDER BY embedding <=> CAST(:query_vec AS vector)
                     LIMIT :top_k
                 ),
-                connected_edges AS (
+                hop1_edges AS (
                     SELECT 
                         e.id AS edge_id,
                         e.document_id,
@@ -331,13 +700,58 @@ class GraphRAGService:
                     LEFT JOIN documents d ON d.id = e.document_id
                     WHERE e.user_id = :user_id
                       AND (
-                          CAST(:folder_id AS uuid) IS NULL 
-                          OR d.folder_id = CAST(:folder_id AS uuid)
+                          (CAST(:folder_id AS uuid) IS NULL) 
+                          OR (d.folder_id = CAST(:folder_id AS uuid))
                       )
                       AND (
                           e.source_node_id IN (SELECT id FROM anchor_nodes)
                           OR e.target_node_id IN (SELECT id FROM anchor_nodes)
                       )
+                ),
+                hop1_nodes AS (
+                    SELECT DISTINCT id FROM anchor_nodes
+                    UNION
+                    SELECT source_node_id FROM hop1_edges
+                    UNION
+                    SELECT target_node_id FROM hop1_edges
+                ),
+                hop2_edges AS (
+                    SELECT 
+                        e.id AS edge_id,
+                        e.document_id,
+                        e.source_node_id,
+                        e.target_node_id,
+                        e.edge_type,
+                        e.metadata_json AS edge_metadata,
+                        e.evidence_chunk_id,
+                        e.page_number
+                    FROM graph_edges e
+                    LEFT JOIN documents d ON d.id = e.document_id
+                    WHERE e.user_id = :user_id
+                      AND (
+                          (CAST(:folder_id AS uuid) IS NULL) 
+                          OR (d.folder_id = CAST(:folder_id AS uuid))
+                      )
+                      AND (
+                          e.source_node_id IN (SELECT id FROM hop1_nodes)
+                          OR e.target_node_id IN (SELECT id FROM hop1_nodes)
+                      )
+                ),
+                connected_edges AS (
+                    SELECT DISTINCT ON (edge_id)
+                        edge_id,
+                        document_id,
+                        source_node_id,
+                        target_node_id,
+                        edge_type,
+                        edge_metadata,
+                        evidence_chunk_id,
+                        page_number
+                    FROM (
+                        SELECT * FROM hop1_edges
+                        UNION ALL
+                        SELECT * FROM hop2_edges
+                    ) all_e
                 ),
                 neighbor_nodes AS (
                     SELECT DISTINCT
@@ -353,6 +767,8 @@ class GraphRAGService:
                         SELECT source_node_id FROM connected_edges
                         UNION
                         SELECT target_node_id FROM connected_edges
+                        UNION
+                        SELECT id FROM anchor_nodes
                       )
                 ),
                 evidence_chunks AS (
@@ -404,7 +820,7 @@ class GraphRAGService:
                       AND (canonical_name ILIKE :pattern OR display_name ILIKE :pattern)
                     LIMIT :top_k
                 ),
-                connected_edges AS (
+                hop1_edges AS (
                     SELECT 
                         e.id AS edge_id,
                         e.document_id,
@@ -418,13 +834,58 @@ class GraphRAGService:
                     LEFT JOIN documents d ON d.id = e.document_id
                     WHERE e.user_id = :user_id
                       AND (
-                          CAST(:folder_id AS uuid) IS NULL 
-                          OR d.folder_id = CAST(:folder_id AS uuid)
+                          (CAST(:folder_id AS uuid) IS NULL) 
+                          OR (d.folder_id = CAST(:folder_id AS uuid))
                       )
                       AND (
                           e.source_node_id IN (SELECT id FROM anchor_nodes)
                           OR e.target_node_id IN (SELECT id FROM anchor_nodes)
                       )
+                ),
+                hop1_nodes AS (
+                    SELECT DISTINCT id FROM anchor_nodes
+                    UNION
+                    SELECT source_node_id FROM hop1_edges
+                    UNION
+                    SELECT target_node_id FROM hop1_edges
+                ),
+                hop2_edges AS (
+                    SELECT 
+                        e.id AS edge_id,
+                        e.document_id,
+                        e.source_node_id,
+                        e.target_node_id,
+                        e.edge_type,
+                        e.metadata_json AS edge_metadata,
+                        e.evidence_chunk_id,
+                        e.page_number
+                    FROM graph_edges e
+                    LEFT JOIN documents d ON d.id = e.document_id
+                    WHERE e.user_id = :user_id
+                      AND (
+                          (CAST(:folder_id AS uuid) IS NULL) 
+                          OR (d.folder_id = CAST(:folder_id AS uuid))
+                      )
+                      AND (
+                          e.source_node_id IN (SELECT id FROM hop1_nodes)
+                          OR e.target_node_id IN (SELECT id FROM hop1_nodes)
+                      )
+                ),
+                connected_edges AS (
+                    SELECT DISTINCT ON (edge_id)
+                        edge_id,
+                        document_id,
+                        source_node_id,
+                        target_node_id,
+                        edge_type,
+                        edge_metadata,
+                        evidence_chunk_id,
+                        page_number
+                    FROM (
+                        SELECT * FROM hop1_edges
+                        UNION ALL
+                        SELECT * FROM hop2_edges
+                    ) all_e
                 ),
                 neighbor_nodes AS (
                     SELECT DISTINCT
@@ -440,6 +901,8 @@ class GraphRAGService:
                         SELECT source_node_id FROM connected_edges
                         UNION
                         SELECT target_node_id FROM connected_edges
+                        UNION
+                        SELECT id FROM anchor_nodes
                       )
                 ),
                 evidence_chunks AS (
@@ -502,9 +965,9 @@ class GraphRAGService:
                     "source": str(e["source_node_id"]),
                     "target": str(e["target_node_id"]),
                     "type": e["edge_type"],
-                    "evidence_chunk_id": str(e["evidence_chunk_id"])
-                    if e.get("evidence_chunk_id")
-                    else None,
+                    "evidence_chunk_id": (
+                        str(e["evidence_chunk_id"]) if e.get("evidence_chunk_id") else None
+                    ),
                     "page_number": e.get("page_number"),
                     "metadata": e.get("edge_metadata") or {},
                 }
@@ -561,6 +1024,7 @@ class GraphRAGService:
                 "name": display_name,
                 "degree_centrality": degree,
                 "role": role,
+                "community_id": 0,
             }
             if "year" in meta:
                 node_item["year"] = meta["year"]
@@ -568,6 +1032,14 @@ class GraphRAGService:
                 node_item["metadata"] = meta
 
             formatted_nodes.append(node_item)
+
+        # Partition communities deterministically across retrieved nodes and edges
+        node_to_comm, _ = GraphCommunityService.partition_communities(
+            nodes=formatted_nodes,
+            edges=formatted_edges,
+        )
+        for node in formatted_nodes:
+            node["community_id"] = node_to_comm.get(node["id"], 0)
 
         # Format evidence chunks
         formatted_evidence = []
@@ -657,7 +1129,7 @@ class GraphRAGService:
                     }
                 )
 
-        # Retrieve top Hub nodes (Methods and Datasets) for the user or folder
+        # Retrieve top Hub nodes (Methods and Datasets) strictly scoped to user and folder
         hubs_sql = text("""
             SELECT 
                 n.id, 
@@ -670,18 +1142,16 @@ class GraphRAGService:
             LEFT JOIN graph_edges e 
                 ON (e.source_node_id = n.id OR e.target_node_id = n.id) 
                 AND e.user_id = :user_id
+            LEFT JOIN documents d ON d.id = n.document_id
             WHERE n.user_id = :user_id
               AND (
-                  CAST(:folder_id AS uuid) IS NULL 
-                  OR e.document_id IN (
+                  (CAST(:folder_id AS uuid) IS NULL)
+                  OR (d.folder_id = CAST(:folder_id AS uuid))
+                  OR (n.document_id IN (
                       SELECT id FROM documents 
                       WHERE folder_id = CAST(:folder_id AS uuid) AND user_id = :user_id
-                  )
-                  OR n.document_id IN (
-                      SELECT id FROM documents 
-                      WHERE folder_id = CAST(:folder_id AS uuid) AND user_id = :user_id
-                  )
-                  OR n.node_type IN ('Method', 'Dataset')
+                  ))
+                  OR (n.document_id IS NULL AND n.node_type IN ('Method', 'Dataset'))
               )
             GROUP BY n.id, n.node_type, n.canonical_name, n.display_name, n.metadata_json
             ORDER BY deg DESC, n.display_name ASC
@@ -707,9 +1177,17 @@ class GraphRAGService:
                     "name": r["display_name"] or r["canonical_name"],
                     "degree_centrality": int(r["deg"]),
                     "role": role,
+                    "community_id": 0,
                     "metadata": meta,
                 }
             )
+
+        node_to_comm, _ = GraphCommunityService.partition_communities(
+            nodes=hub_nodes,
+            edges=[],
+        )
+        for h in hub_nodes:
+            h["community_id"] = node_to_comm.get(h["id"], 0)
 
         return {"summaries": summaries, "hub_nodes": hub_nodes}
 
@@ -721,6 +1199,7 @@ class GraphRAGService:
         nodes: list[dict[str, Any]],
         edges: list[dict[str, Any]],
         evidence: list[dict[str, Any]],
+        biblio: dict[str, Any] | None = None,
     ) -> str:
         """Synthesize answers via LLM when available, or deterministic template fallback."""
         if self.openai_client is not None or (
@@ -746,6 +1225,7 @@ class GraphRAGService:
             nodes=nodes,
             edges=edges,
             evidence=evidence,
+            biblio=biblio,
         )
 
     async def _call_openai_synthesis(
@@ -782,7 +1262,7 @@ class GraphRAGService:
 
         system_prompt = (
             "Bạn là Trợ lý AI Nghiên cứu Khoa học VeriScholar. "
-            "Dựa trên đồ thị tri thức 4 thực thể và các trích đoạn minh chứng dưới đây, "
+            "Dựa trên đồ thị tri thức và các trích đoạn minh chứng dưới đây, "
             "hãy trả lời câu hỏi của học giả một cách chính xác, học thuật, cô đọng. "
             "Nếu có số liệu thực nghiệm, hãy dẫn chứng cụ thể kèm số trang."
         )
@@ -835,9 +1315,75 @@ class GraphRAGService:
         nodes: list[dict[str, Any]],
         edges: list[dict[str, Any]],
         evidence: list[dict[str, Any]],
+        biblio: dict[str, Any] | None = None,
     ) -> str:
-        """Deterministic rule-based answer synthesis for offline or test execution."""
-        # 1. Macro Community Section
+        """Deterministic rule-based answer synthesis across all 5 GraphRAG modes."""
+        # 1. Bibliometrics Mode
+        if mode == "bibliometrics":
+            parts: list[str] = []
+            if biblio:
+                prior = biblio.get("prior_works") or []
+                if prior:
+                    b_list = [
+                        (
+                            f"- **{p['title']}** ({p.get('year') or 'N/A'}) "
+                            f"[In-degree: {p['in_degree']}] - Nền tảng học thuật."
+                        )
+                        for p in prior[:5]
+                    ]
+                    parts.append("**Các công trình nền tảng (Prior Works):**\n" + "\n".join(b_list))
+
+                deriv = biblio.get("derivative_works") or []
+                if deriv:
+                    d_list = [
+                        (
+                            f"- **{d['title']}** ({d.get('year') or 'N/A'}) "
+                            f"[Out-degree: {d['out_degree']}] - Công trình phát triển tiếp nối."
+                        )
+                        for d in deriv[:5]
+                    ]
+                    parts.append(
+                        "**Các công trình kế thừa (Derivative Works):**\n" + "\n".join(d_list)
+                    )
+
+                coupling = biblio.get("coupling_edges") or []
+                if coupling:
+                    c_list = [
+                        (
+                            f"- Cặp bài báo ({c['paper_a_id'][:8]}... - {c['paper_b_id'][:8]}...): "
+                            f"{c['shared_reference_count']} tài liệu tham khảo chung."
+                        )
+                        for c in coupling[:5]
+                    ]
+                    parts.append(
+                        "**Liên kết tham chiếu tương đồng (Bibliographic Coupling):**\n"
+                        + "\n".join(c_list)
+                    )
+            if parts:
+                return "\n\n".join(parts)
+            return (
+                "Không tìm thấy dữ liệu mạng lưới trích dẫn bibliometrics trong thư viện của bạn."
+            )
+
+        # 2. Wiki Mode
+        if mode == "wiki":
+            wiki_nodes = [n for n in nodes if n.get("type") == "WikiPage"]
+            wiki_bullets = []
+            if evidence:
+                for ev in evidence[:3]:
+                    txt = ev.get("chunk_text", "").strip()
+                    if txt:
+                        wiki_bullets.append(f"> {txt[:250]}...")
+            if wiki_bullets:
+                return "Dựa trên các trang bách khoa học thuật (Academic Wiki):\n\n" + "\n\n".join(
+                    wiki_bullets
+                )
+            if wiki_nodes:
+                names = [n["name"] for n in wiki_nodes]
+                return f"Các khái niệm Wiki liên quan trong thư viện: {', '.join(names)}."
+            return "Không tìm thấy trang bách khoa Wiki học thuật phù hợp."
+
+        # 3. Macro Community Section
         macro_parts: list[str] = []
         for s in summaries:
             txt = s.get("summary_text", "").strip()
@@ -848,7 +1394,7 @@ class GraphRAGService:
                 finding_bullets = "\n".join(f"- {f}" for f in findings)
                 macro_parts.append(f"**Phát hiện chính:**\n{finding_bullets}")
 
-        # 2. Micro Evidence Section
+        # 4. Micro Evidence Section
         micro_parts: list[str] = []
         papers = [n for n in nodes if n.get("type") == "Paper"]
         methods = [n for n in nodes if n.get("type") == "Method"]
@@ -899,7 +1445,7 @@ class GraphRAGService:
             if ev_bullets:
                 micro_parts.append("**Đoạn trích văn bản:**\n" + "\n".join(ev_bullets))
 
-        # 3. Assemble based on requested mode
+        # 5. Assemble based on requested mode
         if mode == "global":
             if macro_parts:
                 return "\n\n".join(macro_parts)

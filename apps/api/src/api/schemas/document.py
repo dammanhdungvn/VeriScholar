@@ -191,6 +191,14 @@ class DocumentStarResponseData(BaseModel):
         default=True,
         description="Whether document is permanently saved to library (always True after star)",
     )
+    is_starred: bool = Field(
+        default=True,
+        description="Whether document is currently starred",
+    )
+    starred_at: datetime | None = Field(
+        default=None,
+        description="Timestamp when document was starred",
+    )
     folder_id: UUID | None = Field(
         default=None,
         description="Associated folder UUID if organized into a folder",
@@ -217,6 +225,7 @@ class DocumentToggleStarResponseData(BaseModel):
 
     document_id: UUID = Field(description="Unique document identifier")
     is_starred: bool = Field(description="Whether document is currently starred")
+    starred_at: datetime | None = Field(default=None, description="Timestamp when starred")
     folder_id: UUID | None = Field(default=None, description="Associated folder identifier")
     graph_extraction_status: str = Field(
         description="Graph extraction lifecycle status: 'queued' or 'pruned'"
@@ -228,6 +237,7 @@ class DocumentToggleStarEnvelope(SingleResponseEnvelope[DocumentToggleStarRespon
 
     document_id: UUID | None = Field(default=None, description="Direct mirror of document_id")
     is_starred: bool | None = Field(default=None, description="Direct mirror of is_starred")
+    starred_at: datetime | None = Field(default=None, description="Direct mirror of starred_at")
     folder_id: UUID | None = Field(default=None, description="Direct mirror of folder_id")
     graph_extraction_status: str | None = Field(
         default=None, description="Direct mirror of graph_extraction_status"

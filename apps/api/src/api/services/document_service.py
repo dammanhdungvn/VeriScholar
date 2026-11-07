@@ -8,7 +8,7 @@ import math
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -1456,16 +1456,24 @@ class DocumentService:
             )
 
         # 3. Update persistence and folder association atomically
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
         if toggle:
             doc.is_persistent = not doc.is_persistent
             if not doc.is_persistent:
+                doc.is_starred = False
+                doc.starred_at = None
                 doc.folder_id = None
-            elif folder_id is not None:
-                doc.folder_id = folder_id
+            else:
+                doc.is_starred = True
+                doc.starred_at = now
+                if folder_id is not None:
+                    doc.folder_id = folder_id
         else:
             doc.is_persistent = True
-            doc.folder_id = folder_id
+            doc.is_starred = True
+            doc.starred_at = now
+            if folder_id is not None:
+                doc.folder_id = folder_id
 
         doc.updated_at = now
         await db.flush()
@@ -1476,6 +1484,8 @@ class DocumentService:
             title=doc.title,
             status=doc.status,
             is_persistent=doc.is_persistent,
+            is_starred=doc.is_starred,
+            starred_at=doc.starred_at,
             folder_id=doc.folder_id,
             updated_at=doc.updated_at,
         )

@@ -130,6 +130,7 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                     ) THEN
                         ALTER TABLE documents
                         ADD COLUMN IF NOT EXISTS is_starred BOOLEAN DEFAULT FALSE NOT NULL,
+                        ADD COLUMN IF NOT EXISTS starred_at TIMESTAMP WITH TIME ZONE NULL,
                         ADD COLUMN IF NOT EXISTS access_status VARCHAR(30)
                             DEFAULT 'open_access_pdf' NOT NULL;
                     END IF;
