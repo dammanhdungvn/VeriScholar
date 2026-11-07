@@ -32,6 +32,8 @@ STOPWORDS: set[str] = {
     "any",
     "are",
     "aren't",
+    "article",
+    "articles",
     "as",
     "at",
     "be",
@@ -59,9 +61,11 @@ STOPWORDS: set[str] = {
     "during",
     "each",
     "few",
+    "find",
     "for",
     "from",
     "further",
+    "give",
     "had",
     "hadn't",
     "has",
@@ -123,6 +127,9 @@ STOPWORDS: set[str] = {
     "out",
     "over",
     "own",
+    "paper",
+    "papers",
+    "please",
     "same",
     "shan't",
     "she",
@@ -131,6 +138,7 @@ STOPWORDS: set[str] = {
     "she's",
     "should",
     "shouldn't",
+    "show",
     "so",
     "some",
     "such",
@@ -197,6 +205,30 @@ STOPWORDS: set[str] = {
     "yourselves",
 }
 
+# Conversational prefix and suffix patterns for English & Vietnamese
+CONVERSATIONAL_PREFIXES: list[re.Pattern[str]] = [
+    re.compile(
+        r"^\s*(?:find|search|show|give|fetch|list|get|look for|what are|can you find)\s+"
+        r"(?:all\s+)?(?:the\s+)?(?:key\s+|best\s+|top\s+|landmark\s+)?"
+        r"(?:papers?|literature|articles?|research|work)?\s*"
+        r"(?:about|on|regarding|related to|for)?\b\s*",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^\s*(?:tìm|kiếm|cho tôi xem|cho tôi|liệt kê)\s+"
+        r"(?:tất cả\s+)?(?:các\s+)?"
+        r"(?:bài báo|tài liệu|nghiên cứu)?\s*(?:về|liên quan đến)?\b\s*",
+        re.IGNORECASE,
+    ),
+]
+
+CONVERSATIONAL_SUFFIXES: list[re.Pattern[str]] = [
+    re.compile(
+        r"\s*\b(?:for me|please|thanks?|thank you|cho tôi|giúp tôi|với)\b[.?!,;]*\s*$",
+        re.IGNORECASE,
+    ),
+]
+
 
 class DecomposedQuery(BaseModel):
     """Structured academic query representation."""
@@ -212,6 +244,10 @@ class DecomposedQuery(BaseModel):
         ...,
         description="Cleaned string suitable for neural and semantic search (e.g. Exa)",
     )
+    normalized_query: str = Field(
+        ...,
+        description="Cleaned query with conversational prefixes, suffixes, and noise removed",
+    )
     boolean_arxiv_query: str = Field(
         ...,
         description="Boolean query formatted specifically for arXiv API",
@@ -226,6 +262,22 @@ class QueryDecomposer:
     """Core Query Decomposition Engine."""
 
     @classmethod
+    def normalize_conversational_query(cls, raw_query: str) -> str:
+        """Strip conversational filler prefixes and suffixes in English and Vietnamese."""
+        curr = raw_query.strip()
+        prev = None
+        while prev != curr:
+            prev = curr
+            for pat in CONVERSATIONAL_PREFIXES:
+                curr = pat.sub("", curr)
+            for pat in CONVERSATIONAL_SUFFIXES:
+                curr = pat.sub("", curr)
+            curr = curr.strip()
+        curr = re.sub(r"\s+\bvà\b\s+", " and ", curr, flags=re.IGNORECASE)
+        curr = re.sub(r"\s+\bhoặc\b\s+", " or ", curr, flags=re.IGNORECASE)
+        return curr if curr else raw_query.strip()
+
+    @classmethod
     def decompose(cls, raw_query: str) -> DecomposedQuery:
         """Decompose a raw user search query into structured academic search directives."""
         clean_query = raw_query.strip()
@@ -234,12 +286,16 @@ class QueryDecomposer:
                 intent="keyword_search",
                 identifier=None,
                 semantic_query="",
+                normalized_query="",
                 boolean_arxiv_query="",
                 sub_topics=[],
             )
 
+        # 0. Clean conversational prefixes and suffixes
+        normalized_query = cls.normalize_conversational_query(clean_query)
+
         # 1. Check for DOI pattern or DOI prefix/URL
-        doi_candidate = clean_query
+        doi_candidate = normalized_query
         doi_prefix = re.match(
             r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", doi_candidate, re.IGNORECASE
         )
@@ -251,12 +307,13 @@ class QueryDecomposer:
                 intent="doi_lookup",
                 identifier=doi_candidate,
                 semantic_query=doi_candidate,
+                normalized_query=doi_candidate,
                 boolean_arxiv_query=f'doi:"{doi_candidate}"',
                 sub_topics=[],
             )
 
         # 2. Check for arXiv ID pattern or arXiv prefix/URL
-        arxiv_candidate = clean_query
+        arxiv_candidate = normalized_query
         arxiv_prefix = re.match(
             r"^(?:https?://arxiv\.org/(?:abs|pdf)/|arxiv:\s*)",
             arxiv_candidate,
@@ -276,19 +333,21 @@ class QueryDecomposer:
                 intent="arxiv_lookup",
                 identifier=base_arxiv_id,
                 semantic_query=base_arxiv_id,
+                normalized_query=base_arxiv_id,
                 boolean_arxiv_query=f"id:{base_arxiv_id}",
                 sub_topics=[],
             )
 
         # 3. Fallback: Keyword & Semantic Search
-        semantic_query = re.sub(r"\s+", " ", clean_query)
-        sub_topics = cls._extract_sub_topics(semantic_query)
-        boolean_arxiv_query = cls._build_boolean_arxiv_query(semantic_query, sub_topics)
+        semantic_query = re.sub(r"\s+", " ", normalized_query)
+        sub_topics = cls._extract_sub_topics(normalized_query)
+        boolean_arxiv_query = cls._build_boolean_arxiv_query(normalized_query, sub_topics)
 
         return DecomposedQuery(
             intent="keyword_search",
             identifier=None,
             semantic_query=semantic_query,
+            normalized_query=normalized_query,
             boolean_arxiv_query=boolean_arxiv_query,
             sub_topics=sub_topics,
         )
@@ -314,9 +373,16 @@ class QueryDecomposer:
 
     @classmethod
     def _build_boolean_arxiv_query(cls, clean_query: str, sub_topics: list[str]) -> str:
-        """Build precision arXiv query with title phrase and token conjunctions."""
+        """Build precision arXiv query with title phrase, quoted terms, and token conjunctions."""
         clean_phrase = re.sub(r'["\(\)\n\r\t]+', " ", clean_query).strip()
         clean_phrase = re.sub(r"\s+", " ", clean_phrase)
+
+        quoted = [p.strip() for p in re.findall(r'"([^"]+)"', clean_query) if p.strip()]
+        if quoted:
+            quoted_clauses = " OR ".join(f'(ti:"{qp}" OR abs:"{qp}")' for qp in quoted)
+            if clean_phrase:
+                return f'ti:"{clean_phrase}" OR {quoted_clauses}'
+            return quoted_clauses
 
         if sub_topics:
             subset = sub_topics[:4]

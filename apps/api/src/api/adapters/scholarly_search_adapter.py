@@ -42,6 +42,62 @@ PEER_REVIEWED_VENUES = {
 
 CURATED_SAMPLE_PAPERS: list[dict[str, Any]] = [
     {
+        "title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+        "authors": [
+            "Patrick Lewis",
+            "Ethan Perez",
+            "Aleksandra Piktus",
+            "Fabio Petroni",
+            "Vladimir Karpukhin",
+            "Naman Goyal",
+            "Heinrich Küttler",
+            "Mike Lewis",
+            "Wen-tau Yih",
+            "Tim Rocktäschel",
+            "Sebastian Riedel",
+            "Douwe Kiela",
+        ],
+        "publication_year": 2020,
+        "venue": "NeurIPS 2020",
+        "doi": "10.48550/arXiv.2005.11401",
+        "arxiv_id": "2005.11401",
+        "abstract": (
+            "Large pre-trained language models have been shown to store factual knowledge in "
+            "their parameters, and achieve state-of-the-art results when fine-tuned on "
+            "downstream NLP tasks. We explore retrieval-augmented generation (RAG) models "
+            "which combine pre-trained parametric memory with non-parametric memory."
+        ),
+        "access_status": "open_access_pdf",
+        "pdf_url": "https://arxiv.org/pdf/2005.11401.pdf",
+        "is_peer_reviewed": True,
+    },
+    {
+        "title": "From Local to Global: A Graph RAG Approach to Query-Focused Summarization",
+        "authors": [
+            "Darren Edge",
+            "Ha Trinh",
+            "Newman Cheng",
+            "Joshua Bradley",
+            "Alex Chao",
+            "Apurva Mody",
+            "Steven Truitt",
+            "Jonathan Larson",
+        ],
+        "publication_year": 2024,
+        "venue": "arXiv",
+        "doi": "10.48550/arXiv.2404.16130",
+        "arxiv_id": "2404.16130",
+        "abstract": (
+            "The use of retrieval-augmented generation (RAG) to retrieve information from an "
+            "external knowledge base is a prominent technique for LLMs. However, RAG fails on "
+            "global sensemaking queries across an entire dataset. We introduce Graph RAG, "
+            "combining graph-based knowledge indexing with query-focused summarization."
+        ),
+        "access_status": "open_access_pdf",
+        "pdf_url": "https://arxiv.org/pdf/2404.16130.pdf",
+        "is_peer_reviewed": False,
+    },
+    {
         "title": "Direct Preference Optimization: Your Language Model is Secretly a Reward Model",
         "authors": [
             "Rafael Rafailov",
@@ -123,6 +179,12 @@ CURATED_SAMPLE_PAPERS: list[dict[str, Any]] = [
         "is_peer_reviewed": True,
     },
 ]
+
+ACRONYM_MAP: dict[str, set[str]] = {
+    "rag": {"retrieval", "augmented", "generation"},
+    "dpo": {"direct", "preference", "optimization"},
+    "llm": {"large", "language", "model"},
+}
 
 
 ARXIV_ID_PATTERN = re.compile(r"^(\d{4}\.\d{4,5}(v\d+)?|[a-zA-Z\-]+(?:\.[a-zA-Z]+)?\/\d{7})$")
@@ -214,7 +276,14 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
             if t.endswith("s") and not t.endswith("ss") and len(t) > 3:
                 t = t[:-1]
             tokens.add(t)
-        return tokens
+
+        expanded = set(tokens)
+        for acr, words in ACRONYM_MAP.items():
+            if acr in tokens:
+                expanded.update(words)
+            if words.issubset(tokens):
+                expanded.add(acr)
+        return expanded
 
     @classmethod
     def _tokenize(cls, text: str) -> set[str]:
@@ -238,6 +307,18 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
     @classmethod
     def _is_relevant_result(cls, query: str, title: str) -> bool:
         """Filter out off-topic papers. If query has >= 3 words, requires Jaccard >= 0.2."""
+        # Check if any quoted phrase matches title
+        quoted = [p.strip() for p in re.findall(r'"([^"]+)"', query) if p.strip()]
+        if quoted:
+            t_tokens = cls._tokenize(title)
+            for qp in quoted:
+                qp_tokens = cls._tokenize(qp)
+                if qp_tokens and (
+                    qp_tokens.issubset(t_tokens)
+                    or cls.compute_title_jaccard_similarity(qp, title) >= 0.2
+                ):
+                    return True
+
         words = [w for w in query.strip().split() if w]
         if len(words) >= 3:
             return cls.compute_title_jaccard_similarity(query, title) >= 0.2
@@ -515,6 +596,7 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
         curated_matches: list[ScholarlyPaperSearchResult] = []
         clean_q_lower = clean_query.strip().lower()
         q_tokens = self._tokenize_for_similarity(clean_query)
+        quoted = [p.strip().lower() for p in re.findall(r'"([^"]+)"', clean_query) if p.strip()]
 
         for paper_data in CURATED_SAMPLE_PAPERS:
             paper_dict = dict(paper_data)
@@ -532,6 +614,15 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
 
             p_text = f"{candidate.title} {candidate.abstract or ''}".lower()
             p_tokens = self._tokenize_for_similarity(p_text)
+
+            is_quoted_match = False
+            if quoted:
+                for qp in quoted:
+                    qp_tokens = self._tokenize_for_similarity(qp)
+                    if qp_tokens and (qp_tokens.issubset(p_tokens) or qp in p_text):
+                        is_quoted_match = True
+                        break
+
             if q_tokens:
                 overlap = q_tokens & p_tokens
                 is_token_match = (
@@ -543,7 +634,8 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                 is_token_match = False
 
             if is_exact_phrase_match or (
-                is_token_match and self._is_relevant_result(clean_query, candidate.title)
+                (is_quoted_match or is_token_match)
+                and self._is_relevant_result(clean_query, candidate.title)
             ):
                 curated_matches.append(candidate)
         return curated_matches
@@ -564,7 +656,7 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
         if (
             os.environ.get("PYTEST_CURRENT_TEST")
             and is_unmocked_httpx
-            and self._match_curated_papers(clean_query)
+            and self._match_curated_papers(decomposed.normalized_query)
         ):
             return []
 
@@ -580,7 +672,7 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                 if resp.status_code == 200:
                     parsed_results = self._parse_arxiv_atom(resp.text)
                     for item in parsed_results:
-                        if not self._is_relevant_result(clean_query, item.title):
+                        if not self._is_relevant_result(decomposed.normalized_query, item.title):
                             continue
                         if year_from is not None and (
                             item.publication_year is None or item.publication_year < year_from
@@ -804,7 +896,7 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                         }
                     )
                     # Curated high-precision literature matching for keyword search
-                curated_matches = self._match_curated_papers(clean_query)
+                curated_matches = self._match_curated_papers(decomposed.normalized_query)
 
                 # Node 3 Span: arxiv_api_search
                 with self.ai_tracing.span(
@@ -949,8 +1041,9 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
 
                 results = list(deduped_papers.values())
 
-                q_tokens = self._tokenize(clean_query)
-                clean_q_lower = clean_query.strip().lower()
+                norm_q = decomposed.normalized_query or clean_query
+                q_tokens = self._tokenize(norm_q)
+                clean_q_lower = norm_q.strip().lower()
 
                 def _rank_key(p: ScholarlyPaperMetadata) -> tuple:
                     tier = self._get_tier(p)
