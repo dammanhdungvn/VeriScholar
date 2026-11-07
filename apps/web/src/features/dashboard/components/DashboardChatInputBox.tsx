@@ -295,28 +295,30 @@ export function DashboardChatInputBox({
           {/* Right Controls: Model Selector, Reasoning Brain Icon, Mic, Send Button */}
           <div className="flex items-center gap-1.5 sm:gap-2 relative">
             {/* Dynamic OpenAI Model Selector (media_1794028235986_c6a5c9ed.png) */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsModelSelectorOpen((prev) => !prev);
-                  setIsPopoverOpen(false);
-                }}
-                data-testid="model-selector-btn"
-                aria-label={`Chọn mô hình AI (hiện tại: ${selectedModel})`}
-                title={`Mô hình: ${selectedModel}. Nhấp để đổi.`}
-                className="h-8 px-2.5 rounded-full flex items-center gap-1 text-xs font-medium bg-black/[0.04] dark:bg-white/[0.05] text-muted dark:text-zinc-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.08] hover:text-ink dark:hover:text-white transition-colors cursor-pointer"
-              >
-                <span data-testid="model-selector-label" className="max-w-[100px] truncate">
-                  {getModelDisplayName(selectedModel)}
-                </span>
-                <ChevronDown className="w-3 h-3 opacity-60" />
-              </button>
-              <ModelSelectorPopover
-                isOpen={isModelSelectorOpen}
-                onClose={() => setIsModelSelectorOpen(false)}
-              />
-            </div>
+            {mode !== "search" && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsModelSelectorOpen((prev) => !prev);
+                    setIsPopoverOpen(false);
+                  }}
+                  data-testid="model-selector-btn"
+                  aria-label={`Chọn mô hình AI (hiện tại: ${selectedModel})`}
+                  title={`Mô hình: ${selectedModel}. Nhấp để đổi.`}
+                  className="h-8 px-2.5 rounded-full flex items-center gap-1 text-xs font-medium bg-black/[0.04] dark:bg-white/[0.05] text-muted dark:text-zinc-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.08] hover:text-ink dark:hover:text-white transition-colors cursor-pointer"
+                >
+                  <span data-testid="model-selector-label" className="max-w-[100px] truncate">
+                    {getModelDisplayName(selectedModel)}
+                  </span>
+                  <ChevronDown className="w-3 h-3 opacity-60" />
+                </button>
+                <ModelSelectorPopover
+                  isOpen={isModelSelectorOpen}
+                  onClose={() => setIsModelSelectorOpen(false)}
+                />
+              </div>
+            )}
 
             {showReasoning && (
               <>

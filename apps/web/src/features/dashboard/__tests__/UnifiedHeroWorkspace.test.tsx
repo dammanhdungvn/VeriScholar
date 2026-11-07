@@ -22,6 +22,7 @@ describe("UnifiedHeroWorkspace Component", () => {
     // Standalone dropzone is removed (Rule Item 9)
     expect(screen.queryByText(/Kéo thả tệp PDF bài báo vào đây/i)).not.toBeInTheDocument();
     expect(screen.queryByTestId("toggle-reasoning-btn")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("model-selector-btn")).not.toBeInTheDocument();
   });
 
   it("renders workspace logo horizontally aligned with the Workspace title", () => {
@@ -57,6 +58,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       screen.getByPlaceholderText(/Ask research questions, drag & drop PDF, or request literature synthesis/i)
     ).toBeInTheDocument();
     expect(screen.getByTestId("toggle-reasoning-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("model-selector-btn")).toBeInTheDocument();
   });
 
   it("executes search when topic chip is clicked and displays result cards", async () => {

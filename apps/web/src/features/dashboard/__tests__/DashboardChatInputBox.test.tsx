@@ -65,6 +65,30 @@ describe("DashboardChatInputBox Component", () => {
     expect(screen.queryByTitle(/Nhập bằng giọng nói/i)).not.toBeInTheDocument();
   });
 
+  it("hides model selector button when mode is 'search'", () => {
+    render(
+      <DashboardChatInputBox
+        inputText=""
+        onChangeText={vi.fn()}
+        onSend={vi.fn()}
+        mode="search"
+      />
+    );
+    expect(screen.queryByTestId("model-selector-btn")).not.toBeInTheDocument();
+  });
+
+  it("shows model selector button when mode is 'chat'", () => {
+    render(
+      <DashboardChatInputBox
+        inputText=""
+        onChangeText={vi.fn()}
+        onSend={vi.fn()}
+        mode="chat"
+      />
+    );
+    expect(screen.getByTestId("model-selector-btn")).toBeInTheDocument();
+  });
+
   it("stages dropped PDF files, displays dismissible chips, and submits files with prompt", () => {
     const handleSend = vi.fn();
     const handleSendWithFiles = vi.fn();
