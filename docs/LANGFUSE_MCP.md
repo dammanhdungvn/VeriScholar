@@ -45,14 +45,14 @@ The server is declared in the project repository at `.agents/mcp_config.json`:
 ```
 
 ### Global Configuration (`~/.gemini/config/mcp_config.json`)
-For machine-wide access across all workspaces:
+For machine-wide access across all workspaces, use the zero-dependency portable package:
 
 ```json
 {
   "mcpServers": {
     "langfuse": {
-      "command": "python3",
-      "args": ["/home/dammanhdungvn/Downloads/Workspace/VeriScholar/scripts/langfuse_mcp_server.py"],
+      "command": "npx",
+      "args": ["-y", "langfuse-mcp"],
       "env": {
         "PYTHONUNBUFFERED": "1"
       }

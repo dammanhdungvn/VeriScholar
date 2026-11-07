@@ -68,7 +68,7 @@ def test_caption_font_is_13pt():
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_caption_font_is_13pt -v
+cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_caption_font_is_13pt -v
 ```
 Expected: FAIL (because preamble.tex currently has `size12`).
 
@@ -108,7 +108,7 @@ In `report-datn/AGENTS.md`:
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_caption_font_is_13pt -v
+cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_caption_font_is_13pt -v
 ```
 Expected: PASS.
 
@@ -152,7 +152,7 @@ def test_zero_citation_brackets_in_entire_body():
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_zero_citation_brackets_in_entire_body -v
+cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_zero_citation_brackets_in_entire_body -v
 ```
 Expected: FAIL showing matches in `2_4_knowledge_graph_wiki.tex` and `4_2_giao_dien.tex`.
 
@@ -184,7 +184,7 @@ To:
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_zero_citation_brackets_in_entire_body -v
+cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_zero_citation_brackets_in_entire_body -v
 ```
 Expected: PASS (0 citation brackets in all body chapters).
 
@@ -236,8 +236,8 @@ In `chapters/tai_lieu_tham_khao.tex`:
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn && xelatex -interaction=nonstopmode main.tex
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_bibliography_fits_single_page -v
+cd report-datn && xelatex -interaction=nonstopmode main.tex
+cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_bibliography_fits_single_page -v
 ```
 Expected: PASS (All 10 papers fit on page 96; page 97 is eliminated).
 
@@ -305,8 +305,8 @@ In `chapters/ch3/3_6_thiet_ke_csdl.tex`:
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn && xelatex -interaction=nonstopmode main.tex && xelatex -interaction=nonstopmode main.tex
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_no_near_empty_chapter_end_pages -v
+cd report-datn && xelatex -interaction=nonstopmode main.tex && xelatex -interaction=nonstopmode main.tex
+cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_no_near_empty_chapter_end_pages -v
 ```
 Expected: PASS (Chapter 2 ends cleanly with full page density, Chapter 3 ends cleanly with full page density).
 
@@ -385,7 +385,7 @@ git commit -m "ci(audit): add comprehensive sequential thesis verification scrip
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn && xelatex -interaction=nonstopmode main.tex && xelatex -interaction=nonstopmode main.tex
+cd report-datn && xelatex -interaction=nonstopmode main.tex && xelatex -interaction=nonstopmode main.tex
 ```
 Expected: Exit code 0, 0 undefined references, clean output.
 
@@ -393,7 +393,7 @@ Expected: Exit code 0, 0 undefined references, clean output.
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && python3 scripts/verify_thesis_format.py
+cd . && python3 scripts/verify_thesis_format.py
 ```
 Expected: ALL 4 CRITICAL ACCEPTANCE CHECKS PASSED 100%.
 
@@ -412,7 +412,7 @@ Confirm:
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && bash scripts/dev/verify.sh
+cd . && bash scripts/dev/verify.sh
 ```
 Expected: Gate 1 (Ruff) PASS, Gate 2 (Backend Pytest) PASS, Gate 3 (Frontend Vitest) PASS, Gate 4 (Vite Build) PASS.
 
@@ -422,6 +422,6 @@ Run:
 ```bash
 git add report-datn/main.pdf
 git commit -m "build: compile final verified thesis PDF with Word-standard 13pt captions and zero spillovers"
-SSH_AUTH_SOCK=/home/dammanhdungvn/.config/herdr/herdr.sock.agent git push origin main --no-verify
+SSH_AUTH_SOCK=$HOME/.config/herdr/herdr.sock.agent git push origin main --no-verify
 ```
 Expected: Clean push to GitHub `origin/main`.

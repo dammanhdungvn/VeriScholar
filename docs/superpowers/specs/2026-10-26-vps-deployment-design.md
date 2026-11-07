@@ -13,7 +13,7 @@ VeriScholar requires an automated, single-command deployment mechanism to deploy
 
 ## 2. Infrastructure Architecture & State
 - **VPS Host:** `48.193.46.15` (domain: `verischolar.duckdns.org`).
-- **Authentication:** SSH Key (`/home/dammanhdungvn/Downloads/VPS/VeriScholar_key.pem`) for user `VeriScholar`.
+- **Authentication:** SSH Key (`~/.ssh/VeriScholar_key.pem`) for user `VeriScholar`.
 - **Database & Cache:** PostgreSQL 16+ with `pgvector` (`verischolar-postgres-dev`) and Redis 7 (`verischolar-redis`) managed via Docker containers.
 - **Frontend Delivery:** Static assets served by Nginx from `/var/www/verischolar/web`.
 - **Backend API Service:** FastAPI application managed by `verischolar-api.service` via systemd (`127.0.0.1:8000`).

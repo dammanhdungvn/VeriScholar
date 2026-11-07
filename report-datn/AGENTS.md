@@ -31,13 +31,13 @@ Báo cáo đồ án tốt nghiệp đại học không phải là một tập t�
 3. **Tuân thủ thể thức tuyệt đối (Layout Compliance):** Mọi trang in, bảng biểu, hình vẽ và công thức toán học phải chuẩn xác theo từng milimét theo quy định của Khoa CNTT — Trường Đại học Mỏ - Địa chất.
 
 ### NGUYÊN TẮC TỐI CAO: BẢO TOÀN ĐỊNH DẠNG 100% THEO `guide/HIeu.pdf` VÀ TUYỆT ĐỐI KHÔNG TỰ Ý SÁNG TẠO
-- Tài liệu mẫu đối chiếu chuẩn: `/home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn/guide/HIeu.pdf` (106 trang, do sinh viên **Phạm Quốc Bảo**, MSSV: 2221050555, Lớp: DCCTCT67-09B, Cán bộ hướng dẫn: ThS. Vũ Lan Phương thực hiện) là **Nguồn chân lý tối cao và Thước đo đối chiếu chuẩn mực duy nhất (Supreme Invariant & Gold Standard)** cho mọi khía cạnh hình thức: Bìa ngoài có sườn/gáy dọc xoay 90°, Bìa phụ, Phiếu giao đề tài, Đề cương, Lời cảm ơn, Mục lục không đậm, đánh số trang Ả Rập bắt đầu từ Mục lục, tỷ lệ lề trang 2.5 - 2.5 - 3.5 - 2.5 cm, phông chữ Times New Roman 13pt cho toàn văn bản và bảng biểu, dãn dòng 1.5 Word (`\setstretch{1.45}`).
+- Tài liệu mẫu đối chiếu chuẩn: `report-datn/guide/HIeu.pdf` (106 trang, do sinh viên **Phạm Quốc Bảo**, MSSV: 2221050555, Lớp: DCCTCT67-09B, Cán bộ hướng dẫn: ThS. Vũ Lan Phương thực hiện) là **Nguồn chân lý tối cao và Thước đo đối chiếu chuẩn mực duy nhất (Supreme Invariant & Gold Standard)** cho mọi khía cạnh hình thức: Bìa ngoài có sườn/gáy dọc xoay 90°, Bìa phụ, Phiếu giao đề tài, Đề cương, Lời cảm ơn, Mục lục không đậm, đánh số trang Ả Rập bắt đầu từ Mục lục, tỷ lệ lề trang 2.5 - 2.5 - 3.5 - 2.5 cm, phông chữ Times New Roman 13pt cho toàn văn bản và bảng biểu, dãn dòng 1.5 Word (`\setstretch{1.45}`).
 - Mọi điểm chưa rõ hoặc phát sinh trong quá trình biên soạn: AI Agent **BẮT BUỘC** phải mở tệp `HIeu.pdf` ra đối chiếu trực tiếp và làm theo y hệt. Mọi sửa đổi trên văn bản báo cáo đồ án tốt nghiệp đều phải lấy `guide/HIeu.pdf` (Phạm Quốc Bảo) làm căn cứ đối chiếu chân lý tối cao.
 - **NGHIÊM CẤM TUYỆT ĐỐI** tự ý bịa thêm sáng kiến, hướng làm, tự ý sáng tạo kiểu dáng bảng biểu, tự ý đổi màu sắc, tự ý ngắt trang hoặc tự áp đặt các phong cách soạn thảo khác ngoài khuôn khổ chuẩn mực của `HIeu.pdf`.
 
 ### 11 ĐIỀU RĂN BẤT DI BẤT DỊCH TỪ HỒ SƠ HIEU.PDF (THE 11 IMMUTABLE COMMANDMENTS)
 
-Bộ 11 Điều Răn sau đây là **Quy chuẩn Định dạng Tối thượng (Zero-Tolerance Rules)** được đúc kết từ hồ sơ mẫu chuẩn mực `/home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn/guide/HIeu.pdf` (sinh viên **Phạm Quốc Bảo**, MSSV: 2221050555, Khoa CNTT — HUMG). Mọi AI Agent tham gia nghiên cứu, biên soạn và hiệu chỉnh báo cáo ĐATN bắt buộc phải khắc cốt ghi tâm và tuân thủ vô điều kiện:
+Bộ 11 Điều Răn sau đây là **Quy chuẩn Định dạng Tối thượng (Zero-Tolerance Rules)** được đúc kết từ hồ sơ mẫu chuẩn mực `report-datn/guide/HIeu.pdf` (sinh viên **Phạm Quốc Bảo**, MSSV: 2221050555, Khoa CNTT — HUMG). Mọi AI Agent tham gia nghiên cứu, biên soạn và hiệu chỉnh báo cáo ĐATN bắt buộc phải khắc cốt ghi tâm và tuân thủ vô điều kiện:
 
 1. **Bìa 1 (Bìa chính): "KHOÁ 67" chỉ ở sườn dọc xoay 90°, TUYỆT ĐỐI KHÔNG xuất hiện trên mặt trước bìa:**
    - Căn cứ trang 1 tài liệu mẫu `HIeu.pdf`, mặt trước của trang Bìa 1 (`frontmatter/bia_chinh.tex`) chỉ chứa thông tin trường/khoa, tên đề tài, GVHD, SVTH và năm đào tạo (`Hà Nội – Năm 2026`). Tuyệt đối CẤM in dòng chữ `KHOÁ 67` (hoặc `KHÓA 67`) trên bề mặt trước của bìa chính (phía trên dòng năm đào tạo).
@@ -265,7 +265,7 @@ Căn cứ biểu mẫu pháp lý tại `Mẫu_HD_DATN.md` (Bản nhận xét ĐA
 ## PHẦN 2: BỐ CỤC TOÀN VĂN VÀ QUY CHUẨN ĐỊNH DẠNG XELATEX
 
 ### 2.1. Trật tự bố cục chuẩn mực toàn văn quyển đồ án
-Căn cứ Mục B.I, B.II `Huong-dan-viet-DATN.md` và tài liệu chuẩn `/home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn/guide/HIeu.pdf`, toàn văn quyển đồ án phải sắp xếp theo đúng trình tự phân đoạn:
+Căn cứ Mục B.I, B.II `Huong-dan-viet-DATN.md` và tài liệu chuẩn `report-datn/guide/HIeu.pdf`, toàn văn quyển đồ án phải sắp xếp theo đúng trình tự phân đoạn:
 
 ```
 +─────────────────────────────────────────────────────────────────────────────────────────+
@@ -694,7 +694,7 @@ BƯỚC 6: Cập nhật trạng thái ROADMAP.md và lập báo cáo bàn giao (
 
 ## PHẦN 6: BẢNG TRA CỨU 11 ĐIỀU RĂN VÀ BÀI HỌC KINH NGHIỆM ĐÃ KHẮC PHỤC (MISTAKES CATALOG VÀ ĐỐI CHIẾU HIEU.PDF)
 
-Nhằm phòng ngừa triệt để các sai sót định dạng và nội dung, toàn bộ các AI Agent tham gia dự án bắt buộc phải ghi nhớ sâu sắc **11 Điều răn và Bài học kinh nghiệm đã khắc phục** theo chuẩn mực `/home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn/guide/HIeu.pdf` (sinh viên **Phạm Quốc Bảo**):
+Nhằm phòng ngừa triệt để các sai sót định dạng và nội dung, toàn bộ các AI Agent tham gia dự án bắt buộc phải ghi nhớ sâu sắc **11 Điều răn và Bài học kinh nghiệm đã khắc phục** theo chuẩn mực `report-datn/guide/HIeu.pdf` (sinh viên **Phạm Quốc Bảo**):
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────┐

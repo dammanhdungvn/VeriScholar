@@ -489,7 +489,7 @@ Expected: Cập nhật thành công 100% chunks có `embedding IS NULL` thành v
 
 ```bash
 bash scripts/deploy_to_vps.sh --fast
-ssh -i /home/dammanhdungvn/Downloads/VPS/VeriScholar_key.pem VeriScholar@48.193.46.15 \
+ssh -i ~/.ssh/VeriScholar_key.pem VeriScholar@48.193.46.15 \
   "docker exec -i verischolar-api-dev uv run python scripts/backfill_chunk_embeddings.py"
 ```
 Expected: Toàn bộ 90 chunks của bài báo Ragas trên VPS có vector đầy đủ; kiểm tra `SELECT count(*) FROM document_chunks WHERE embedding IS NULL;` trả về `0`.

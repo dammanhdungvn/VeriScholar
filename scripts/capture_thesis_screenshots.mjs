@@ -8,9 +8,7 @@ const authJsonStr = authRaw.replace(/^AUTH_JSON=/, '');
 const authData = JSON.parse(authJsonStr);
 
 const TARGET_DIRS = [
-  '/home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn/figures',
-  '/home/dammanhdungvn/Downloads/Workspace/VeriScholar/.worktrees/thesis-architecture-update/report-datn/figures',
-  '/home/dammanhdungvn/Downloads/Workspace/Profile_Antigravity/dungdamgg17/.gemini/antigravity-cli/brain/5f18161a-b7a6-45c1-8887-b6590666986a'
+  path.resolve(process.cwd(), 'report-datn/figures')
 ];
 
 function saveScreenshot(filename, buffer) {

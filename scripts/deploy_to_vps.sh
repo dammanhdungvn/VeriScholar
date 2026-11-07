@@ -9,7 +9,11 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 # Defaults
-SSH_KEY="${SSH_KEY:-/home/dammanhdungvn/Downloads/VPS/VeriScholar_key.pem}"
+DEFAULT_KEY="$HOME/.ssh/VeriScholar_key.pem"
+if [[ -f "$HOME/Downloads/VPS/VeriScholar_key.pem" ]]; then
+    DEFAULT_KEY="$HOME/Downloads/VPS/VeriScholar_key.pem"
+fi
+SSH_KEY="${SSH_KEY:-$DEFAULT_KEY}"
 SSH_HOST="${SSH_HOST:-48.193.46.15}"
 SSH_USER="${SSH_USER:-VeriScholar}"
 REMOTE_DIR="${REMOTE_DIR:-/home/VeriScholar/Workspace/VeriScholar}"

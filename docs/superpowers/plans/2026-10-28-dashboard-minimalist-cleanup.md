@@ -323,7 +323,7 @@ Expected: Vite build succeeds without error.
 
 - [ ] **Step 5: Visual Verification via Headless Chrome Screenshot**
 ```bash
-google-chrome --headless --no-sandbox --disable-gpu --screenshot=/home/dammanhdungvn/.gemini/antigravity-cli/brain/9a429151-f4f6-428a-8354-b60d9e2b196f/screenshot_final_audit.png --window-size=1920,1080 http://localhost:5173/dashboard
+google-chrome --headless --no-sandbox --disable-gpu --screenshot=/tmp/screenshot_final_audit.png --window-size=1920,1080 http://localhost:5173/dashboard
 ```
 Verify screenshot via `read_file` confirming:
 - No glowing active nav background
