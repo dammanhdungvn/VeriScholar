@@ -26,6 +26,35 @@ const TOPIC_CHIPS = [
   { label: "Diffusion Models", query: "Denoising Diffusion Probabilistic Models" },
 ];
 
+function compareScholarlyPriority(a: ScholarlyPaper, b: ScholarlyPaper): number {
+  const hasOaA =
+    a.access_status === "open_access_pdf" && (a.pdf_url === undefined || Boolean(a.pdf_url));
+  const hasOaB =
+    b.access_status === "open_access_pdf" && (b.pdf_url === undefined || Boolean(b.pdf_url));
+  const isArxivOaA =
+    hasOaA && Boolean(a.arxiv_id || (a.pdf_url && a.pdf_url.toLowerCase().includes("arxiv.org")));
+  const isArxivOaB =
+    hasOaB && Boolean(b.arxiv_id || (b.pdf_url && b.pdf_url.toLowerCase().includes("arxiv.org")));
+
+  const tier1A = hasOaA && Boolean(a.is_peer_reviewed) ? 0 : 1;
+  const tier1B = hasOaB && Boolean(b.is_peer_reviewed) ? 0 : 1;
+  if (tier1A !== tier1B) return tier1A - tier1B;
+
+  const tier2A = isArxivOaA ? 0 : 1;
+  const tier2B = isArxivOaB ? 0 : 1;
+  if (tier2A !== tier2B) return tier2A - tier2B;
+
+  const tier3A = hasOaA ? 0 : 1;
+  const tier3B = hasOaB ? 0 : 1;
+  if (tier3A !== tier3B) return tier3A - tier3B;
+
+  const tier4A = Boolean(a.is_peer_reviewed) ? 0 : 1;
+  const tier4B = Boolean(b.is_peer_reviewed) ? 0 : 1;
+  if (tier4A !== tier4B) return tier4A - tier4B;
+
+  return (b.publication_year || 0) - (a.publication_year || 0);
+}
+
 export function UnifiedHeroWorkspace({
   inputText,
   onChangeText,
@@ -71,12 +100,8 @@ export function UnifiedHeroWorkspace({
       filterMode === "peer_reviewed"
         ? searchResults.filter((p) => Boolean(p.is_peer_reviewed))
         : searchResults;
-    // Academic Priority Re-ranking: Prioritize peer-reviewed papers at top
-    return [...list].sort((a, b) => {
-      if (a.is_peer_reviewed && !b.is_peer_reviewed) return -1;
-      if (!a.is_peer_reviewed && b.is_peer_reviewed) return 1;
-      return (b.publication_year || 0) - (a.publication_year || 0);
-    });
+    // 5-tier Academic Priority Re-ranking: OA + Peer-Reviewed -> arXiv PDF -> OA PDF -> Peer-Reviewed -> Year
+    return [...list].sort(compareScholarlyPriority);
   }, [searchResults, filterMode]);
 
   useEffect(() => {
@@ -344,19 +369,41 @@ export function UnifiedHeroWorkspace({
                 data-testid="scholarly-carousel-track"
                 className="flex gap-4 overflow-x-auto scrollbar-none snap-x snap-mandatory py-2 px-1"
               >
-                {displayedResults.map((paper, idx) => (
-                  <div
-                    key={`${paper.title}-${idx}`}
-                    data-testid="scholarly-carousel-item"
-                    className="w-[320px] sm:w-[380px] shrink-0 snap-start flex flex-col"
-                  >
-                    <ScholarlyResultCard
-                      paper={paper}
-                      onOpenReading={handlePaperClick}
-                      isLoading={openingPaperTitle === paper.title}
-                    />
-                  </div>
-                ))}
+                {displayedResults.map((paper, idx) => {
+                  const isArxivPdf =
+                    paper.access_status === "open_access_pdf" &&
+                    Boolean(
+                      paper.arxiv_id ||
+                        (paper.pdf_url && paper.pdf_url.toLowerCase().includes("arxiv.org"))
+                    );
+                  return (
+                    <div
+                      key={`${paper.title}-${idx}`}
+                      data-testid="scholarly-carousel-item"
+                      className="w-[320px] sm:w-[380px] shrink-0 snap-start flex flex-col gap-1.5"
+                    >
+                      {(isArxivPdf || paper.is_peer_reviewed) && (
+                        <div className="flex items-center gap-1.5 px-1 flex-wrap">
+                          {isArxivPdf && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-500/20">
+                              arXiv PDF
+                            </span>
+                          )}
+                          {paper.is_peer_reviewed && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-purple-500/10 text-purple-700 dark:text-purple-400 border border-purple-500/20">
+                              Đã kiểm duyệt
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <ScholarlyResultCard
+                        paper={paper}
+                        onOpenReading={handlePaperClick}
+                        isLoading={openingPaperTitle === paper.title}
+                      />
+                    </div>
+                  );
+                })}
               </div>
 
               {/* Right Navigation Arrow */}

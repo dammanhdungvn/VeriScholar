@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Search,
@@ -24,6 +24,35 @@ const SUGGESTED_TOPICS = [
   "Deep Learning in Bioinformatics",
 ];
 
+function compareScholarlyPriority(a: ScholarlyPaper, b: ScholarlyPaper): number {
+  const hasOaA =
+    a.access_status === "open_access_pdf" && (a.pdf_url === undefined || Boolean(a.pdf_url));
+  const hasOaB =
+    b.access_status === "open_access_pdf" && (b.pdf_url === undefined || Boolean(b.pdf_url));
+  const isArxivOaA =
+    hasOaA && Boolean(a.arxiv_id || (a.pdf_url && a.pdf_url.toLowerCase().includes("arxiv.org")));
+  const isArxivOaB =
+    hasOaB && Boolean(b.arxiv_id || (b.pdf_url && b.pdf_url.toLowerCase().includes("arxiv.org")));
+
+  const tier1A = hasOaA && Boolean(a.is_peer_reviewed) ? 0 : 1;
+  const tier1B = hasOaB && Boolean(b.is_peer_reviewed) ? 0 : 1;
+  if (tier1A !== tier1B) return tier1A - tier1B;
+
+  const tier2A = isArxivOaA ? 0 : 1;
+  const tier2B = isArxivOaB ? 0 : 1;
+  if (tier2A !== tier2B) return tier2A - tier2B;
+
+  const tier3A = hasOaA ? 0 : 1;
+  const tier3B = hasOaB ? 0 : 1;
+  if (tier3A !== tier3B) return tier3A - tier3B;
+
+  const tier4A = Boolean(a.is_peer_reviewed) ? 0 : 1;
+  const tier4B = Boolean(b.is_peer_reviewed) ? 0 : 1;
+  if (tier4A !== tier4B) return tier4A - tier4B;
+
+  return (b.publication_year || 0) - (a.publication_year || 0);
+}
+
 export function DiscoveryPage() {
   const navigate = useNavigate();
   const toggleSidebar = useDashboardStore((s) => s.toggleSidebar);
@@ -35,6 +64,11 @@ export function DiscoveryPage() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [openingPaperTitle, setOpeningPaperTitle] = useState<string | null>(null);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+
+  const sortedResults = useMemo(
+    () => [...searchResults].sort(compareScholarlyPriority),
+    [searchResults]
+  );
 
   const handleSearch = async (queryToSearch?: string) => {
     const q = (queryToSearch ?? searchQuery).trim();
@@ -227,14 +261,40 @@ export function DiscoveryPage() {
               </div>
             ) : (
               <div className="space-y-4">
-                {searchResults.map((paper, idx) => (
-                  <ScholarlyResultCard
-                    key={paper.doi || paper.arxiv_id || `${paper.title}-${idx}`}
-                    paper={paper}
-                    onOpenReading={handleOpenReading}
-                    isLoading={openingPaperTitle === paper.title}
-                  />
-                ))}
+                {sortedResults.map((paper, idx) => {
+                  const isArxivPdf =
+                    paper.access_status === "open_access_pdf" &&
+                    Boolean(
+                      paper.arxiv_id ||
+                        (paper.pdf_url && paper.pdf_url.toLowerCase().includes("arxiv.org"))
+                    );
+                  return (
+                    <div
+                      key={paper.doi || paper.arxiv_id || `${paper.title}-${idx}`}
+                      className="space-y-1.5"
+                    >
+                      {(isArxivPdf || paper.is_peer_reviewed) && (
+                        <div className="flex items-center gap-1.5 px-1 flex-wrap">
+                          {isArxivPdf && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-500/20">
+                              arXiv PDF
+                            </span>
+                          )}
+                          {paper.is_peer_reviewed && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-purple-500/10 text-purple-700 dark:text-purple-400 border border-purple-500/20">
+                              Đã kiểm duyệt
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <ScholarlyResultCard
+                        paper={paper}
+                        onOpenReading={handleOpenReading}
+                        isLoading={openingPaperTitle === paper.title}
+                      />
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
