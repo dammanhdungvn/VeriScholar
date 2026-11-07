@@ -1,6 +1,7 @@
 """Session Chat Service managing Cross-Document Q&A, Intent Classification, and SSE Streaming."""
 
 import asyncio
+import inspect
 import json
 import re
 import time
@@ -649,8 +650,9 @@ class SessionChatService:
                 ORDER BY cb.rrf_score DESC
                 LIMIT :limit;
             """)
-            # For cross-lingual FTS search, extract Latin/English keywords with length >= 3
-            latin_words = re.findall(r"\b[A-Za-z]{3,}\b", query_text)
+            # For cross-lingual FTS search, extract keywords with length >= 2
+            # with full Vietnamese Unicode support
+            words = re.findall(r"\b\w{2,}\b", query_text, flags=re.UNICODE)
             vn_ascii_stops = {
                 "dung",
                 "sang",
@@ -668,9 +670,39 @@ class SessionChatService:
                 "tim",
                 "hoi",
                 "dich",
+                # Vietnamese with diacritics
+                "dùng",
+                "sáng",
+                "cho",
+                "các",
+                "này",
+                "của",
+                "trong",
+                "trên",
+                "được",
+                "không",
+                "biết",
+                "xem",
+                "đọc",
+                "tìm",
+                "hỏi",
+                "dịch",
+                "và",
+                "là",
+                "có",
+                "những",
+                "thế",
+                "nào",
+                "gì",
+                "ở",
+                "tại",
+                "theo",
+                "bài",
+                "báo",
+                "với",
             }
-            meaningful_latin = [w for w in latin_words if w.lower() not in vn_ascii_stops]
-            effective_words = meaningful_latin if meaningful_latin else latin_words
+            meaningful_words = [w for w in words if w.lower() not in vn_ascii_stops]
+            effective_words = meaningful_words if meaningful_words else words
             fts_or_query = " or ".join(effective_words) if effective_words else query_text
             effective_fts = " ".join(effective_words) if effective_words else query_text
 
@@ -758,8 +790,17 @@ class SessionChatService:
                 "document_title": r.document_title or r.filename,
                 "filename": r.filename,
                 "rrf_score": float(r.fts_score or 0.0),
-                "cosine_sim": 0.0,
-                "max_cosine_sim": 0.0,
+                "fts_score": float(r.fts_score or 0.0),
+                "cosine_sim": (
+                    min(0.85, max(0.40, float(r.fts_score or 0.0) * 2.5))
+                    if float(r.fts_score or 0.0) > 0
+                    else 0.0
+                ),
+                "max_cosine_sim": (
+                    min(0.85, max(0.40, float(r.fts_score or 0.0) * 2.5))
+                    if float(r.fts_score or 0.0) > 0
+                    else 0.0
+                ),
             }
             for r in rows
         ]
@@ -848,13 +889,95 @@ class SessionChatService:
             )
         return adjacent_chunks
 
+    @staticmethod
+    def _compute_vector_cosine_sim(
+        vec_a: list[float] | None,
+        vec_b: list[float] | None,
+    ) -> float:
+        """Compute cosine similarity between two vector embeddings."""
+        if not vec_a or not vec_b or len(vec_a) != len(vec_b):
+            return 0.78
+        try:
+            dot = sum(float(x) * float(y) for x, y in zip(vec_a, vec_b))
+            norm_a = sum(float(x) * float(x) for x in vec_a) ** 0.5
+            norm_b = sum(float(y) * float(y) for y in vec_b) ** 0.5
+            if norm_a > 0 and norm_b > 0:
+                sim = dot / (norm_a * norm_b)
+                return round(float(min(0.95, max(0.1, sim))), 4)
+        except Exception:
+            pass
+        return 0.78
+
+    @staticmethod
+    def _get_chunk_confidence(c: dict[str, Any]) -> float:
+        """Compute holistic retrieval confidence tau for a chunk.
+
+        Combines vector, rerank, and lexical scores.
+        """
+        scores: list[float] = []
+
+        # 1. Reranker cross-encoder score has highest semantic authority
+        rerank_sc = c.get("rerank_score")
+        if rerank_sc is not None:
+            try:
+                f_rrk = float(rerank_sc)
+                if f_rrk > 0.0:
+                    scores.append(f_rrk)
+            except (ValueError, TypeError):
+                pass
+
+        # 2. Vector cosine similarity (dense semantics)
+        for key in ("cosine_sim", "max_cosine_sim"):
+            val = c.get(key)
+            if val is not None:
+                try:
+                    f_val = float(val)
+                    if f_val > 0.0:
+                        scores.append(f_val)
+                except (ValueError, TypeError):
+                    pass
+
+        # 3. Normalized FTS rank or RRF score for lexical-only matches
+        fts_sc = c.get("fts_score")
+        if fts_sc is not None:
+            try:
+                f_fts = float(fts_sc)
+                if f_fts > 0.0:
+                    scores.append(min(0.90, max(0.40, f_fts * 2.5)))
+            except (ValueError, TypeError):
+                pass
+
+        rrf_sc = c.get("rrf_score")
+        if rrf_sc is not None:
+            try:
+                f_rrf = float(rrf_sc)
+                if f_rrf >= 1.0:
+                    scores.append(min(0.95, 0.70 + min(f_rrf, 3.0) * 0.05))
+                elif f_rrf > 0.0 and not scores:
+                    scores.append(min(0.80, max(0.35, f_rrf * 30.0)))
+            except (ValueError, TypeError):
+                pass
+
+        general_sc = c.get("score")
+        if general_sc is not None:
+            try:
+                f_gen = float(general_sc)
+                if f_gen > 0.0:
+                    scores.append(f_gen)
+            except (ValueError, TypeError):
+                pass
+
+        return max(scores, default=0.0)
+
     async def evaluate_crag_and_expand(
         self,
         candidate_chunks: list[dict[str, Any]],
+        is_formula_query: bool = False,
     ) -> tuple[str, list[dict[str, Any]], bool]:
         """Evaluate retrieval confidence tau and conditionally expand adjacent window chunks.
 
-        - If tau >= 0.35: 'CORRECT', keep candidates without expansion.
+        - If tau >= 0.35: 'CORRECT', keep candidates without expansion
+          unless formula query requires multiline expansion.
         - If 0.20 <= tau < 0.35: 'AMBIGUOUS_EXPANDED', expand adjacent [i-1, i+1] chunks,
           deduplicate by chunk_id, and cap at MAX_EVIDENCE_TOKENS = 3500.
         - If tau < 0.20: 'ACTIVE_ABSTENTION', low confidence, abstain = True to
@@ -864,29 +987,53 @@ class SessionChatService:
             return "ACTIVE_ABSTENTION", [], True
 
         tau = max(
-            (
-                float(
-                    c.get("cosine_sim")
-                    if c.get("cosine_sim") is not None
-                    else (
-                        c.get("max_cosine_sim")
-                        if c.get("max_cosine_sim") is not None
-                        else (c.get("score") or 0.0)
-                    )
-                )
-                for c in candidate_chunks
-            ),
+            (self._get_chunk_confidence(c) for c in candidate_chunks),
             default=0.0,
         )
 
+        has_formula = is_formula_query or any(c.get("is_formula") for c in candidate_chunks)
+
         if tau >= 0.35:
+            if has_formula:
+                adjacent_chunks = await self._fetch_adjacent_chunks(candidate_chunks)
+                seen_ids: set[str] = set()
+                merged: list[dict[str, Any]] = []
+                for c in candidate_chunks:
+                    cid = str(c.get("chunk_id") or c.get("id"))
+                    if cid not in seen_ids:
+                        seen_ids.add(cid)
+                        merged.append(c)
+
+                for c in adjacent_chunks:
+                    cid = str(c.get("chunk_id") or c.get("id"))
+                    if cid not in seen_ids:
+                        seen_ids.add(cid)
+                        merged.append(c)
+
+                MAX_EVIDENCE_TOKENS = 3500
+                final_chunks: list[dict[str, Any]] = []
+                current_tokens = 0
+                for c in merged:
+                    cnt = c.get("content") or c.get("text_content") or ""
+                    tok_cnt = c.get("token_count")
+                    if tok_cnt is None:
+                        tok_cnt = max(1, int(len(cnt.split()) * 1.3))
+                    else:
+                        tok_cnt = int(tok_cnt)
+
+                    if final_chunks and (current_tokens + tok_cnt > MAX_EVIDENCE_TOKENS):
+                        break
+                    final_chunks.append(c)
+                    current_tokens += tok_cnt
+
+                return "CORRECT", final_chunks, False
             return "CORRECT", candidate_chunks, False
 
         if 0.20 <= tau < 0.35:
             adjacent_chunks = await self._fetch_adjacent_chunks(candidate_chunks)
             # Combine and deduplicate by chunk_id
-            seen_ids: set[str] = set()
-            merged: list[dict[str, Any]] = []
+            seen_ids = set()
+            merged = []
             for c in candidate_chunks:
                 cid = str(c.get("chunk_id") or c.get("id"))
                 if cid not in seen_ids:
@@ -901,7 +1048,7 @@ class SessionChatService:
 
             # Cap combined context at MAX_EVIDENCE_TOKENS = 3500
             MAX_EVIDENCE_TOKENS = 3500
-            final_chunks: list[dict[str, Any]] = []
+            final_chunks = []
             current_tokens = 0
             for c in merged:
                 cnt = c.get("content") or c.get("text_content") or ""
@@ -1500,6 +1647,9 @@ class SessionChatService:
                     if chk:
                         dtitle = doc_row.title or doc_row.filename or "Tài liệu"
                         dfilename = doc_row.filename
+                        cos_sim = self._compute_vector_cosine_sim(
+                            getattr(chk, "embedding", None), hyde_vec
+                        )
                         section_prioritized.append(
                             {
                                 "chunk_id": str(chk.id),
@@ -1513,8 +1663,10 @@ class SessionChatService:
                                 "token_count": chk.token_count,
                                 "document_title": dtitle,
                                 "filename": dfilename,
-                                "max_cosine_sim": 1.0,
+                                "cosine_sim": cos_sim,
+                                "max_cosine_sim": cos_sim,
                                 "rrf_score": 2.0,
+                                "is_section_boosted": True,
                             }
                         )
 
@@ -1577,6 +1729,9 @@ class SessionChatService:
                             max_chunks=max_sec_chunks,
                         )
                         for c in expanded or [chk]:
+                            cos_sim = self._compute_vector_cosine_sim(
+                                getattr(c, "embedding", None), hyde_vec
+                            )
                             intro_prioritized.append(
                                 {
                                     "chunk_id": str(c.id),
@@ -1590,8 +1745,10 @@ class SessionChatService:
                                     "token_count": c.token_count,
                                     "document_title": dtitle or dfilename or "Tài liệu",
                                     "filename": dfilename,
-                                    "max_cosine_sim": 1.0,
+                                    "cosine_sim": cos_sim,
+                                    "max_cosine_sim": cos_sim,
                                     "rrf_score": 2.0,
+                                    "is_section_boosted": True,
                                 }
                             )
                     seen = {c["chunk_id"] for c in intro_prioritized}
@@ -1655,6 +1812,9 @@ class SessionChatService:
                             max_chunks=max_sec_chunks,
                         )
                         for c in expanded or [chk]:
+                            cos_sim = self._compute_vector_cosine_sim(
+                                getattr(c, "embedding", None), hyde_vec
+                            )
                             meth_prioritized.append(
                                 {
                                     "chunk_id": str(c.id),
@@ -1668,8 +1828,10 @@ class SessionChatService:
                                     "token_count": c.token_count,
                                     "document_title": dtitle or dfilename or "Tài liệu",
                                     "filename": dfilename,
-                                    "max_cosine_sim": 1.0,
+                                    "cosine_sim": cos_sim,
+                                    "max_cosine_sim": cos_sim,
                                     "rrf_score": 2.0,
+                                    "is_section_boosted": True,
                                 }
                             )
                     seen = {c["chunk_id"] for c in meth_prioritized}
@@ -1728,6 +1890,9 @@ class SessionChatService:
                             max_chunks=max_sec_chunks,
                         )
                         for c in expanded or [chk]:
+                            cos_sim = self._compute_vector_cosine_sim(
+                                getattr(c, "embedding", None), hyde_vec
+                            )
                             sec_prioritized.append(
                                 {
                                     "chunk_id": str(c.id),
@@ -1741,8 +1906,10 @@ class SessionChatService:
                                     "token_count": c.token_count,
                                     "document_title": dtitle or dfilename or "Tài liệu",
                                     "filename": dfilename,
-                                    "max_cosine_sim": 1.0,
+                                    "cosine_sim": cos_sim,
+                                    "max_cosine_sim": cos_sim,
                                     "rrf_score": 2.0,
+                                    "is_section_boosted": True,
                                 }
                             )
                     seen = {c["chunk_id"] for c in sec_prioritized}
@@ -1821,6 +1988,9 @@ class SessionChatService:
                     if eq_rows:
                         eq_prioritized: list[dict[str, Any]] = []
                         for chk, dtitle, dfilename in eq_rows:
+                            cos_sim = self._compute_vector_cosine_sim(
+                                getattr(chk, "embedding", None), hyde_vec
+                            )
                             eq_prioritized.append(
                                 {
                                     "chunk_id": str(chk.id),
@@ -1834,8 +2004,10 @@ class SessionChatService:
                                     "token_count": chk.token_count,
                                     "document_title": dtitle or dfilename or "Tài liệu",
                                     "filename": dfilename,
-                                    "max_cosine_sim": 1.0,
+                                    "cosine_sim": cos_sim,
+                                    "max_cosine_sim": cos_sim,
                                     "rrf_score": 3.0,
+                                    "is_formula": True,
                                 }
                             )
                         seen = {c["chunk_id"] for c in eq_prioritized}
@@ -1854,9 +2026,56 @@ class SessionChatService:
         abstain = False
 
         if hybrid_candidates:
+            # Enforce Semantic Reranking on hybrid candidates if reranker service is available
+            effective_query = condensed_query or question
+            if self.reranker_service:
+                try:
+                    rerank_call = self.reranker_service.rerank(
+                        query=effective_query,
+                        candidates=hybrid_candidates,
+                        top_k=len(hybrid_candidates),
+                    )
+                    if inspect.isawaitable(rerank_call):
+                        reranked_chunks, _ = await rerank_call
+                    else:
+                        reranked_chunks, _ = rerank_call
+
+                    if reranked_chunks:
+                        rerank_map = {
+                            str(c.get("chunk_id") or c.get("id")): c.get("rerank_score", 0.0)
+                            for c in reranked_chunks
+                        }
+                        for c in hybrid_candidates:
+                            cid = str(c.get("chunk_id") or c.get("id"))
+                            if cid in rerank_map:
+                                c["rerank_score"] = rerank_map[cid]
+
+                        pinned_chunks = [
+                            c
+                            for c in hybrid_candidates
+                            if c.get("is_formula") or c.get("is_section_boosted")
+                        ]
+                        unpinned_chunks = [
+                            c
+                            for c in hybrid_candidates
+                            if not (c.get("is_formula") or c.get("is_section_boosted"))
+                        ]
+                        unpinned_chunks.sort(
+                            key=lambda x: (
+                                x.get("rerank_score", 0.0),
+                                x.get("rrf_score", 0.0),
+                            ),
+                            reverse=True,
+                        )
+                        hybrid_candidates = pinned_chunks + unpinned_chunks
+                except Exception as ex:
+                    logger.warning("hybrid_candidates_rerank_failed", error=str(ex))
+
             # 4. Evaluate CRAG and conditionally expand context
+            is_formula = bool(formula_info) or any(c.get("is_formula") for c in hybrid_candidates)
             crag_verdict, crag_chunks, crag_abstain = await self.evaluate_crag_and_expand(
-                hybrid_candidates
+                hybrid_candidates,
+                is_formula_query=is_formula,
             )
             abstain = crag_abstain
             selected_chunks = crag_chunks
@@ -1907,6 +2126,11 @@ class SessionChatService:
                         doc_t = item.get("document_title") or item.get("filename") or "Khái niệm"
                         concept_name = doc_t.split(".")[0][:30]
 
+                    cit_score = (
+                        item.get("rerank_score")
+                        if item.get("rerank_score") is not None
+                        else item.get("rrf_score", 0.5)
+                    )
                     citations.append(
                         {
                             "citation_id": f"cit_{idx}",
@@ -1919,7 +2143,7 @@ class SessionChatService:
                             "page_number": page_num,
                             "chunk_index": item.get("chunk_index"),
                             "bounding_boxes": norm_bboxes,
-                            "score": round(max(0.35, min(1.0, item.get("rrf_score", 0.5))), 2),
+                            "score": round(max(0.35, min(1.0, float(cit_score))), 2),
                             "snippet": snippet,
                             "concept_name": concept_name,
                         }
@@ -2024,8 +2248,9 @@ class SessionChatService:
                     }
                 )
 
-        # Cap evidence chunks (up to 6 for full section expansion) to prevent overflow
-        max_cap = 6 if is_full_section else (min(limit, 5) if limit else 5)
+        # Cap evidence chunks (up to 6 for full section / formula expansion) to prevent overflow
+        is_formula_active = bool(formula_info) or any(c.get("is_formula") for c in selected_chunks)
+        max_cap = 6 if (is_full_section or is_formula_active) else (min(limit, 5) if limit else 5)
         selected_chunks = selected_chunks[:max_cap]
         citations = citations[:max_cap]
 

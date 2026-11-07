@@ -283,3 +283,143 @@ async def test_chat_stream_abstract_only_guardrail(
     # Should include abstract reference and no crash
     assert "event: done" in content
     assert "Theoretical" in content and "Bounds" in content
+
+
+@pytest.mark.asyncio
+async def test_retrieve_and_prepare_context_executes_reranker_and_expands_equation(
+    db_session: AsyncSession,
+    test_user: UserModel,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from unittest.mock import AsyncMock, MagicMock
+
+    monkeypatch.setattr(
+        "api.services.embedding_service.EmbeddingService.get_embedding",
+        AsyncMock(return_value=[0.05] * 1536),
+    )
+
+    doc_id = uuid4()
+    session_id = uuid4()
+    doc = DocumentModel(
+        id=doc_id,
+        user_id=test_user.id,
+        title="Attention Is All You Need",
+        filename="attention.pdf",
+        status="ready",
+        content_hash=f"hash_multiline_{uuid4().hex[:8]}",
+        file_size_bytes=2048,
+    )
+    sess = ResearchSessionModel(
+        id=session_id,
+        user_id=test_user.id,
+        title="Equation Expansion Session",
+    )
+    sess_doc = SessionDocumentModel(
+        session_id=session_id,
+        document_id=doc_id,
+        display_order=0,
+    )
+    # Multiline equation spans across chunks 10, 11, 12
+    c10 = DocumentChunkModel(
+        id=uuid4(),
+        document_id=doc_id,
+        user_id=test_user.id,
+        chunk_index=10,
+        page_number=4,
+        content="We define Scaled Dot-Product Attention as follows:",
+        embedding=[0.04] * 1536,
+        bounding_boxes=[[50.0, 100.0, 400.0, 130.0, 4]],
+        content_tsv=func.to_tsvector("simple", "define Scaled Dot Product Attention follows"),
+    )
+    c11 = DocumentChunkModel(
+        id=uuid4(),
+        document_id=doc_id,
+        user_id=test_user.id,
+        chunk_index=11,
+        page_number=4,
+        content="Attention(Q, K, V) = softmax(Q * K^T / sqrt(d_k)) * V",
+        embedding=[0.05] * 1536,
+        bounding_boxes=[[50.0, 140.0, 450.0, 180.0, 4]],
+        content_tsv=func.to_tsvector("simple", "Attention Q K V softmax sqrt d_k"),
+    )
+    c12 = DocumentChunkModel(
+        id=uuid4(),
+        document_id=doc_id,
+        user_id=test_user.id,
+        chunk_index=12,
+        page_number=4,
+        content="where queries and keys have dimension d_k, and values have dimension d_v.",
+        embedding=[0.04] * 1536,
+        bounding_boxes=[[50.0, 190.0, 450.0, 220.0, 4]],
+        content_tsv=func.to_tsvector("simple", "where queries keys dimension d_k values d_v"),
+    )
+
+    db_session.add(doc)
+    await db_session.flush()
+    db_session.add(sess)
+    await db_session.flush()
+    db_session.add_all([sess_doc, c10, c11, c12])
+    await db_session.commit()
+
+    # Mock reranker service to spy on calls
+    mock_reranker = MagicMock()
+    mock_reranker.rerank = MagicMock(
+        side_effect=lambda query, candidates, top_k=5, **kwargs: (
+            [{**c, "rerank_score": 0.88} for c in candidates][:top_k],
+            False,
+        )
+    )
+
+    chat_service = SessionChatService(db=db_session, reranker_service=mock_reranker)
+
+    chunks, citations, abstain = await chat_service.retrieve_and_prepare_context(
+        session_id=session_id,
+        user_id=test_user.id,
+        question="Công thức tính Attention(Q, K, V) trong bài báo là gì?",
+        target_doc_ids=[doc_id],
+    )
+
+    # 1. Reranker MUST be invoked on hybrid candidates
+    assert mock_reranker.rerank.called, "Reranker must be executed on hybrid search candidates"
+
+    # 2. Equation expansion MUST include adjacent chunks [i-1, i+1]
+    assert not abstain
+    chunk_indices = [c["chunk_index"] for c in chunks]
+    assert 11 in chunk_indices, "Target equation chunk (11) must be retrieved"
+    assert 10 in chunk_indices or 12 in chunk_indices, (
+        f"Adjacent chunks [10, 12] must be expanded for multiline formula, got {chunk_indices}"
+    )
+
+    # 3. max_cosine_sim MUST NOT be artificially hardcoded to 1.0
+    for c in chunks:
+        if c["chunk_index"] == 11:
+            assert c["max_cosine_sim"] < 1.0, "max_cosine_sim must not be hardcoded to 1.0"
+
+
+@pytest.mark.asyncio
+async def test_crag_evaluation_and_vietnamese_fts_does_not_falsely_abstain(
+    db_session: AsyncSession,
+):
+    chat_service = SessionChatService(db=db_session)
+
+    # Chunk with cosine_sim == 0.0 but strong rerank_score
+    candidate_chunks = [
+        {
+            "chunk_id": str(uuid4()),
+            "id": "chk_1",
+            "document_id": str(uuid4()),
+            "chunk_index": 5,
+            "page_number": 2,
+            "content": "Hàm mất mát Cross-Entropy được định nghĩa chi tiết.",
+            "cosine_sim": 0.0,
+            "max_cosine_sim": 0.0,
+            "rerank_score": 0.75,
+            "rrf_score": 0.02,
+        }
+    ]
+
+    verdict, evaluated_chunks, abstain = await chat_service.evaluate_crag_and_expand(
+        candidate_chunks
+    )
+    assert not abstain, "Must not abstain when rerank_score is strong despite cosine_sim == 0.0"
+    assert verdict == "CORRECT"
