@@ -39,6 +39,15 @@ class DraftModel(IdentifiableTimestampedModel):
     previous_snapshot: Mapped[dict | None] = mapped_column(JSONType, nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 
+    @property
+    def main_tex(self) -> str:
+        """Alias for content representing main LaTeX document."""
+        return self.content
+
+    @main_tex.setter
+    def main_tex(self, value: str) -> None:
+        self.content = value
+
     # Relationship to user
     user = relationship("UserModel", foreign_keys=[user_id], lazy="selectin")
 

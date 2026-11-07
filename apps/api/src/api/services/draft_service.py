@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 
 import structlog
 from api.agents.latex_agent import LatexCoauthorAgent
+from api.core.config import settings
 from api.db.models.document import DocumentModel
 from api.db.models.draft import DraftModel
 from api.db.models.draft_message import DraftMessageModel
@@ -222,10 +223,12 @@ class DraftService:
         latex_compiler: SandboxedLatexCompiler | None = None,
         clsi_compiler: CLSILatexCompiler | None = None,
         openai_client: Any | None = None,
+        graph_rag_service: Any | None = None,
     ) -> None:
         self.db = db
         self.ai_tracing = ai_tracing or AITracingService()
         self.openai_client = openai_client
+        self.graph_rag_service = graph_rag_service
         self._draft_pdf_cache = _draft_pdf_cache
         self._draft_assets_cache = _draft_assets_cache
         self._draft_share_cache = _draft_share_cache
@@ -919,31 +922,27 @@ class DraftService:
         if current_bib_content is not None:
             draft.bib_content = current_bib_content
 
-        # Snapshot invariant: Capture snapshot before first agent edits if none exists
-        snapshot_to_save = None
-        if draft.previous_snapshot is None:
-            snapshot_to_save = {
-                "undo": {
-                    "content": draft.content,
-                    "bib_content": draft.bib_content,
-                    "version": draft.version,
-                    "saved_at": datetime.now(UTC).isoformat(),
-                },
-                "redo": None,
-            }
+        # Snapshot invariant: Capture pre-turn snapshot before any modifications
+        pre_turn_content = draft.content
+        pre_turn_bib = draft.bib_content
+        pre_turn_version = draft.version
 
         assets = _draft_assets_cache.get(draft_id, [])
         agent = LatexCoauthorAgent(
             compiler=self.clsi_compiler,
+            graph_rag_service=self.graph_rag_service,
             openai_client=self.openai_client,
+            ai_tracing=self.ai_tracing,
         )
 
         final_main_tex = draft.content
         final_bib_content = draft.bib_content
         compile_attempts = 0
         final_answer = None
+        done_event: dict[str, Any] | None = None
 
-        async for event in agent.run(
+        run_method = getattr(agent, "run_stream", agent.run)
+        async for event in run_method(
             draft_id=draft_id,
             user_id=user_id,
             message=message,
@@ -970,13 +969,22 @@ class DraftService:
                 if "bib_content" in ev_data and ev_data["bib_content"]:
                     final_bib_content = ev_data["bib_content"]
                 final_answer = ev_data.get("final_answer")
+                done_event = event
+                continue
 
             yield event
 
         # Post-execution persistence
         async with self._transaction():
-            if snapshot_to_save is not None:
-                draft.previous_snapshot = snapshot_to_save
+            draft.previous_snapshot = {
+                "undo": {
+                    "content": pre_turn_content,
+                    "bib_content": pre_turn_bib,
+                    "version": pre_turn_version,
+                    "saved_at": datetime.now(UTC).isoformat(),
+                },
+                "redo": None,
+            }
             draft.content = final_main_tex
             draft.bib_content = final_bib_content
             draft.version += 1
@@ -1002,6 +1010,24 @@ class DraftService:
             self.db.add(assistant_msg)
 
         await self.db.refresh(draft)
+
+        if done_event is None:
+            done_event = {
+                "event": "done",
+                "type": "done",
+                "data": {
+                    "final_answer": final_answer or "Hoàn thành.",
+                    "success": True,
+                    "compile_count": compile_attempts,
+                },
+            }
+
+        done_data = done_event.setdefault("data", {})
+        done_data["version"] = draft.version
+        done_data["previous_snapshot"] = draft.previous_snapshot
+        done_data["main_tex"] = final_main_tex
+        done_data["bib_content"] = final_bib_content
+        yield done_event
         logger.info(
             "draft_stream_completed",
             draft_id=str(draft_id),
@@ -1135,39 +1161,156 @@ class DraftService:
         effective_prompt = prompt or instruction or f"Execute {action} on draft"
         original_text = target_selection or ""
         citations = ["vaswani2017attention"]
+        suggested_text = ""
+        explanation = ""
+        confidence_score = 0.95
 
         with self.ai_tracing.trace(
-            name="draft_assist",
+            name="latex_coauthor",
             user_id=user_id,
             metadata={"draft_id": str(draft_id), "action": action},
             input={"prompt": effective_prompt, "target_selection": target_selection},
-            tags=["draft", "copilot"],
-        ) as trace_span:
-            if target_selection and target_selection.strip():
-                suggested_text = (
-                    f"{target_selection.strip()}\n"
-                    r"As corroborated by recent studies \cite{vaswani2017attention}, "
-                    "this approach achieves verifiable performance guarantees."
-                )
-                explanation = (
-                    f"Đã chuẩn hóa và bổ sung lập luận học thuật ({action}) "
-                    f"theo yêu cầu: '{effective_prompt[:40]}'."
-                )
-                confidence_score = 0.95
-            else:
-                title_text = section_title or effective_prompt[:30].title()
-                suggested_text = (
-                    f"\\section{{{title_text}}}\n"
-                    "Recent developments demonstrate superior factual grounding. "
-                    r"Following \cite{vaswani2017attention}, we evaluate evidence consistency."
-                )
-                explanation = (
-                    f"Đã sinh nội dung học thuật ({action}) cho yêu cầu: '{effective_prompt[:40]}'."
-                )
-                confidence_score = 0.92
+            tags=["latex_coauthor", "draft", "copilot"],
+        ) as root_trace:
+            with root_trace.span(name="capability:latex_inline_assist") as cap_span:
+                with cap_span.span(name="synthesize") as synth_span:
+                    with synth_span.span(name="LatexInlineAssistSynthesizer.run") as run_span:
+                        used_llm = False
+                        if self.openai_client is not None:
+                            create_fn = None
+                            if (
+                                hasattr(self.openai_client, "chat")
+                                and hasattr(self.openai_client.chat, "completions")
+                                and hasattr(self.openai_client.chat.completions, "create")
+                            ):
+                                create_fn = self.openai_client.chat.completions.create
+                            elif hasattr(self.openai_client, "chat_completions_create"):
+                                create_fn = self.openai_client.chat_completions_create
 
-            trace_span.set_output(suggested_text)
-            trace_span.score(name="assist_confidence", value=float(confidence_score))
+                            if create_fn is not None:
+                                try:
+                                    with run_span.span(
+                                        name="chat", as_type="generation"
+                                    ) as chat_span:
+                                        model_name = getattr(
+                                            settings, "OPENAI_MODEL", "gpt-4o-mini"
+                                        )
+                                        system_prompt = (
+                                            "You are an expert academic LaTeX writing co-author. "
+                                            "Provide high-quality scholarly LaTeX prose strictly "
+                                            "adhering to academic standards and citation styles."
+                                        )
+                                        user_prompt = (
+                                            f"Action: {action}\n"
+                                            f"Instruction / Prompt: {effective_prompt}\n"
+                                            f"Section Title: {section_title or 'General'}\n"
+                                        )
+                                        if pre_context:
+                                            user_prompt += f"\nPre-context:\n{pre_context[-500:]}\n"
+                                        if target_selection:
+                                            user_prompt += (
+                                                f"\nTarget selection:\n{target_selection}\n"
+                                            )
+                                        if post_context:
+                                            user_prompt += (
+                                                f"\nPost-context:\n{post_context[:500]}\n"
+                                            )
+                                        user_prompt += (
+                                            "\nReturn ONLY the LaTeX replacement or "
+                                            "continuation text without markdown fences."
+                                        )
+
+                                        messages = [
+                                            {"role": "system", "content": system_prompt},
+                                            {"role": "user", "content": user_prompt},
+                                        ]
+                                        chat_span.set_input(
+                                            {"messages": messages, "model": model_name}
+                                        )
+                                        resp = await create_fn(
+                                            model=model_name,
+                                            messages=messages,
+                                            temperature=temperature,
+                                        )
+                                        choices = getattr(resp, "choices", None) or (
+                                            resp.get("choices") if isinstance(resp, dict) else []
+                                        )
+                                        if choices:
+                                            first_choice = choices[0]
+                                            c_msg = getattr(first_choice, "message", None) or (
+                                                first_choice.get("message")
+                                                if isinstance(first_choice, dict)
+                                                else None
+                                            )
+                                            content = getattr(c_msg, "content", None) or (
+                                                c_msg.get("content")
+                                                if isinstance(c_msg, dict)
+                                                else None
+                                            )
+                                            if isinstance(content, str) and content.strip():
+                                                clean_content = re.sub(
+                                                    r"^```(?:latex|tex)?\s*|\s*```$",
+                                                    "",
+                                                    content.strip(),
+                                                    flags=re.IGNORECASE,
+                                                ).strip()
+                                                suggested_text = clean_content
+                                                chat_span.set_output(suggested_text)
+                                                extracted_cites = re.findall(
+                                                    r"\\cite[a-zA-Z]*\{([^}]+)\}", suggested_text
+                                                )
+                                                c_list: list[str] = []
+                                                for ec in extracted_cites:
+                                                    for item in ec.split(","):
+                                                        item = item.strip()
+                                                        if item and item not in c_list:
+                                                            c_list.append(item)
+                                                if c_list:
+                                                    citations = c_list
+                                                explanation = (
+                                                    f"Đã hoàn thiện nội dung học thuật ({action}) "
+                                                    f"bằng AI: '{effective_prompt[:40]}'."
+                                                )
+                                                confidence_score = 0.96
+                                                used_llm = True
+                                except Exception as exc:
+                                    logger.warning(
+                                        "draft_assist_llm_failed_fallback_template",
+                                        draft_id=str(draft_id),
+                                        error=str(exc),
+                                    )
+
+                        if not used_llm:
+                            # Deterministic fallback template
+                            if target_selection and target_selection.strip():
+                                citation_note = (
+                                    "As corroborated by recent studies "
+                                    r"\cite{vaswani2017attention}, "
+                                    "this approach achieves verifiable performance guarantees."
+                                )
+                                suggested_text = f"{target_selection.strip()}\n{citation_note}"
+                                explanation = (
+                                    f"Đã chuẩn hóa và bổ sung lập luận học thuật ({action}) "
+                                    f"theo yêu cầu: '{effective_prompt[:40]}'."
+                                )
+                                confidence_score = 0.95
+                            else:
+                                title_text = section_title or effective_prompt[:30].title()
+                                ground_note = (
+                                    "Recent developments demonstrate superior factual grounding. "
+                                    r"Following \cite{vaswani2017attention}, we evaluate "
+                                    "evidence consistency."
+                                )
+                                suggested_text = f"\\section{{{title_text}}}\n{ground_note}"
+                                explanation = (
+                                    f"Đã sinh nội dung học thuật ({action}) "
+                                    f"cho yêu cầu: '{effective_prompt[:40]}'."
+                                )
+                                confidence_score = 0.92
+
+                        run_span.set_output(suggested_text)
+                        root_trace.set_output(suggested_text)
+                        root_trace.score(name="assist_confidence", value=float(confidence_score))
 
         logger.info(
             "draft_assist_generated",

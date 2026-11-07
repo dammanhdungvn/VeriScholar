@@ -183,23 +183,56 @@ def get_auth_service(
     return AuthService(db=db)
 
 
+def get_graph_rag_service(
+    embedding_service: EmbeddingService | None = Depends(get_embedding_service),
+    ai_tracing: AITracingService = Depends(get_ai_tracing_service),
+) -> GraphRAGService:
+    """Dependency providing GraphRAGService for dual-level knowledge graph queries."""
+    real_embedding = (
+        get_embedding_service() if hasattr(embedding_service, "dependency") else embedding_service
+    )
+    real_tracing = get_ai_tracing_service() if hasattr(ai_tracing, "dependency") else ai_tracing
+    return GraphRAGService(embedding_service=real_embedding, ai_tracing=real_tracing)
+
+
 def get_draft_service(
     db: AsyncSession = Depends(get_db),
     ai_tracing: AITracingService = Depends(get_ai_tracing_service),
+    graph_rag_service: GraphRAGService = Depends(get_graph_rag_service),
 ) -> DraftService:
     """Dependency providing DraftService bound to request database session."""
     openai_client = None
     if settings.OPENAI_API_KEY and settings.ENVIRONMENT != "test":
         from api.agents.latex_agent import OpenAIChatCompletionsAdapter
 
+        raw_api_key = (
+            settings.OPENAI_API_KEY.get_secret_value()
+            if hasattr(settings.OPENAI_API_KEY, "get_secret_value")
+            else str(settings.OPENAI_API_KEY)
+        )
         openai_client = OpenAIChatCompletionsAdapter(
-            api_key=settings.OPENAI_API_KEY,
+            api_key=raw_api_key,
             base_url=settings.OPENAI_BASE_URL,
         )
+
+    real_ai_tracing = (
+        get_ai_tracing_service()
+        if hasattr(ai_tracing, "dependency")
+        and type(ai_tracing).__name__ not in ("MagicMock", "Mock", "AsyncMock")
+        else ai_tracing
+    )
+    real_graph_rag = (
+        get_graph_rag_service(ai_tracing=real_ai_tracing)
+        if hasattr(graph_rag_service, "dependency")
+        and type(graph_rag_service).__name__ not in ("MagicMock", "Mock", "AsyncMock")
+        else graph_rag_service
+    )
+
     return DraftService(
         db=db,
-        ai_tracing=ai_tracing,
+        ai_tracing=real_ai_tracing,
         openai_client=openai_client,
+        graph_rag_service=real_graph_rag,
     )
 
 
@@ -224,18 +257,6 @@ def get_library_synthesis_service(
 ) -> LibrarySynthesisService:
     """Dependency providing LibrarySynthesisService bound to request database session."""
     return LibrarySynthesisService(db=db, ai_tracing=ai_tracing, cache=idempotency_port)
-
-
-def get_graph_rag_service(
-    embedding_service: EmbeddingService | None = Depends(get_embedding_service),
-    ai_tracing: AITracingService = Depends(get_ai_tracing_service),
-) -> GraphRAGService:
-    """Dependency providing GraphRAGService for dual-level knowledge graph queries."""
-    real_embedding = (
-        get_embedding_service() if hasattr(embedding_service, "dependency") else embedding_service
-    )
-    real_tracing = get_ai_tracing_service() if hasattr(ai_tracing, "dependency") else ai_tracing
-    return GraphRAGService(embedding_service=real_embedding, ai_tracing=real_tracing)
 
 
 def get_graph_extraction_service(
