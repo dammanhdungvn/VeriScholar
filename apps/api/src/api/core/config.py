@@ -171,11 +171,11 @@ def get_openai_dispatch_params(
     effort_norm: str | None = None
     if effort_raw in ("extra_high", "xhigh", "max", "high"):
         effort_norm = "high"
-    elif effort_raw == "low":
+    elif effort_raw in ("low", "light"):
         effort_norm = "low"
     elif effort_raw == "medium":
         effort_norm = "medium"
-    elif effort_raw in ("off", "none", "light"):
+    elif effort_raw in ("off", "none"):
         effort_norm = "off"
 
     if is_reasoning_first_model(m):
@@ -185,7 +185,7 @@ def get_openai_dispatch_params(
     if is_dual_mode_model(m):
         if effort_norm in ("low", "medium", "high"):
             return {"reasoning_effort": effort_norm}
-        return {"temperature": default_temperature}
+        return {"temperature": 1.0}
 
     return {"temperature": default_temperature}
 

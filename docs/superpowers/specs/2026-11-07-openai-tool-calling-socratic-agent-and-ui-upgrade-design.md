@@ -26,7 +26,7 @@ The user reported four critical, recurring issues impacting the core research re
 ## 2. Goals, Non-Goals & Anti-Goals
 
 ### Goals
-- **Architect an Independent OpenAI Tool-Calling Agent (`SocraticAgent`):** Extract the chat engine into [`apps/api/src/api/agents/socratic_agent.py`](file:///home/dammanhdungvn/Downloads/Workspace/VeriScholar/apps/api/src/api/agents/socratic_agent.py) conforming to OpenAI's official Tool Calling standard (`tools=[{"type": "function", ...}]`).
+- **Architect an Independent OpenAI Tool-Calling Agent (`SocraticAgent`):** Extract the chat engine into `apps/api/src/api/agents/socratic_agent.py` conforming to OpenAI's official Tool Calling standard (`tools=[{"type": "function", ...}]`).
 - **Provide 2 First-Class Scholarly Tools:**
   1. `retrieve_paper_evidence(query: str, target_section: str | None = None)`: Queries the internal Hybrid RAG engine (pgvector + BM25 + FlashRank Reranker) and returns clean passage text with exact **Bounding Boxes (`[ymin, xmin, ymax, xmax, page]`)**, page numbers, and document metadata.
   2. `get_paper_structure(document_id: str | None = None)`: Returns paper title, authors, year, abstract, and section table of contents.
@@ -109,7 +109,7 @@ The user reported four critical, recurring issues impacting the core research re
 ### 4.1 Backend Architecture: Delegation & Tool-Calling Runtime
 1. **Delegation Boundary (`SessionChatService` $\rightarrow$ `SocraticAgent`):**
    - `SessionChatService` maintains its existing role as the outer HTTP/SSE coordinator: managing database transactions, `SessionTurnModel` persistence, token accounting, RFC 8895 reconnection cache, and disconnect guards (`request.is_disconnected`).
-   - `SocraticAgent` ([`apps/api/src/api/agents/socratic_agent.py`](file:///home/dammanhdungvn/Downloads/Workspace/VeriScholar/apps/api/src/api/agents/socratic_agent.py)) is a clean, testable agent runner responsible for:
+   - `SocraticAgent` (`apps/api/src/api/agents/socratic_agent.py`) is a clean, testable agent runner responsible for:
      * Building OpenAI tool declarations (`retrieve_paper_evidence`, `get_paper_structure`).
      * Executing dynamic tool calls against the session's documents.
      * Managing an incremental citation registry and yielding structured agent events.
@@ -172,7 +172,7 @@ The user reported four critical, recurring issues impacting the core research re
     - If reasoning is disabled or off, omit `temperature` or pass `1.0` (OpenAI standard default).
 
 ### 4.3 Backend: Langfuse Tracing Enhancement
-- In `LangfuseTraceSpan.__enter__` ([`ai_tracing_service.py`](file:///home/dammanhdungvn/Downloads/Workspace/VeriScholar/apps/api/src/api/services/ai_tracing_service.py)):
+- In `LangfuseTraceSpan.__enter__` ([`ai_tracing_service.py`](../../../apps/api/src/api/services/ai_tracing_service.py)):
   ```python
   if otel_span and hasattr(otel_span, "is_recording") and otel_span.is_recording():
       from langfuse import LangfuseOtelSpanAttributes as A

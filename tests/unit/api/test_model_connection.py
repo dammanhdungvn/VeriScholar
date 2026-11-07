@@ -68,10 +68,10 @@ def test_model_aware_classification_and_dispatch():
     assert "temperature" not in params_luna_reasoning
     assert params_luna_reasoning.get("reasoning_effort") == "medium"
 
-    # Dispatch: Dual-mode model with reasoning disabled ('off' / 'none') sends temperature and omits reasoning_effort
+    # Dispatch: Dual-mode model with reasoning disabled ('off' / 'none') sends temperature 1.0 and omits reasoning_effort
     params_luna_off = get_openai_dispatch_params("gpt-6-luna", reasoning_effort="off")
     assert "reasoning_effort" not in params_luna_off
-    assert params_luna_off.get("temperature") == 0.3
+    assert params_luna_off.get("temperature") == 1.0
 
     # Dispatch: Legacy model (gpt-4o) sends temperature and omits reasoning_effort
     params_4o = get_openai_dispatch_params("gpt-4o", reasoning_effort="high")
@@ -87,7 +87,7 @@ def test_get_openai_dispatch_params_defensively_resolves_aliases():
     assert "temperature" not in luna_high
 
     luna_off = get_openai_dispatch_params("luna", reasoning_effort="off")
-    assert luna_off.get("temperature") == 0.3
+    assert luna_off.get("temperature") == 1.0
     assert "reasoning_effort" not in luna_off
 
     # Astra alias

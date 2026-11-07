@@ -8,7 +8,7 @@
 
 **Tech Stack:** FastAPI, Python 3.12, AsyncOpenAI, OpenTelemetry / Langfuse SDK, React 19, Tailwind CSS, Lucide React, Vitest, Pytest.
 
-**Spec:** [2026-11-07-openai-tool-calling-socratic-agent-and-ui-upgrade-design.md](file:///home/dammanhdungvn/Downloads/Workspace/VeriScholar/docs/superpowers/specs/2026-11-07-openai-tool-calling-socratic-agent-and-ui-upgrade-design.md)
+**Spec:** [2026-11-07-openai-tool-calling-socratic-agent-and-ui-upgrade-design.md](../specs/2026-11-07-openai-tool-calling-socratic-agent-and-ui-upgrade-design.md)
 
 ## Global Constraints
 - Strictly preserve PDF Bounding Box IoU coordinates (`[ymin, xmin, ymax, xmax, page]`) and page numbers for the dual-pane interactive PDF reader.

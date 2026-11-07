@@ -311,6 +311,12 @@ class LangfuseTraceSpan(BaseTraceSpan):
                     try:
                         from langfuse import LangfuseOtelSpanAttributes as A
 
+                        if self.name:
+                            otel_span.set_attribute(A.TRACE_NAME, self.name)
+                        if self.as_type == "chain" or (
+                            self.context and self.context.get("is_root")
+                        ):
+                            otel_span.set_attribute(A.AS_ROOT, True)
                         if self.user_id:
                             otel_span.set_attribute(A.TRACE_USER_ID, str(self.user_id))
                         if self.session_id:
