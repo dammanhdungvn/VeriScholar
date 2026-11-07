@@ -70,8 +70,8 @@
 - All touched files
 
 **Steps:**
-- [ ] Step 1: Run Gate 1 (Ruff): `uv run ruff check . && uv run ruff format --check .`
-- [ ] Step 2: Run Gate 2 (Pytest): `uv run pytest` across all backend test suites.
-- [ ] Step 3: Run Gate 3 (Vitest): `npm --prefix apps/web run test:run`.
-- [ ] Step 4: Run Gate 4 (Vite Build): `npm --prefix apps/web run build`.
-- [ ] Step 5: Commit any formatting or doc updates and execute VPS sync.
+- [x] Step 1: Run Gate 1 (Ruff): `uv run ruff check . && uv run ruff format --check .`
+- [x] Step 2: Run Gate 2 (Pytest): `uv run pytest` across all backend test suites.
+- [x] Step 3: Run Gate 3 (Vitest): `npm --prefix apps/web run test:run`.
+- [x] Step 4: Run Gate 4 (Vite Build): `npm --prefix apps/web run build`.
+- [x] Step 5: Commit any formatting or doc updates and execute VPS sync.

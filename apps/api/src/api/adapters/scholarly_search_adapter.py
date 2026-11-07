@@ -532,7 +532,7 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
         Bậc 2: Peer-Reviewed + Publisher Open Access PDF
         Bậc 3: High-Relevance arXiv Preprints (Open Access PDF)
         Bậc 4: Peer-Reviewed Abstract-Only (Closed Access)
-        Bậc 5: General Open Access PDF (Unvetted, requiring author, year, abstract >= 150)
+        Bậc 5: General Open Access PDF (Unvetted, requiring author, year, abstract >= 80)
         Bậc 6: LOẠI BỎ TRIỆT ĐỂ (Filtered Out / Blacklisted)
         """
         has_oa_pdf = p.access_status == "open_access_pdf" and bool(p.pdf_url)

@@ -258,7 +258,7 @@ async def test_scholarly_tier6_candidates_are_filtered_out(monkeypatch: pytest.M
         venue="Web",
         doi=None,
         arxiv_id=None,
-        abstract="Very short abstract.",  # < 150 chars -> fails Tier 5
+        abstract="Very short abstract.",  # < 80 chars -> fails Tier 5
         access_status="open_access_pdf",
         pdf_url="https://randomweb.org/short.pdf",
         is_peer_reviewed=False,
