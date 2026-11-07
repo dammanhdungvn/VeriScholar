@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.12, FastAPI, SQLAlchemy 2.0 Async, PostgreSQL 16 + pgvector, Langfuse Python SDK, FlashRank, React 19, TypeScript, Vite, Tailwind CSS, Zustand.
 
-**Spec:** [`docs/specs/10-production-rag-langfuse-graphrag-coauthor-spec.md`](../specs/10-production-rag-langfuse-graphrag-coauthor-spec.md)
+**Spec:** [`docs/specs/10-production-rag-langfuse-graphrag-coauthor-spec.md`](../../specs/10-production-rag-langfuse-graphrag-coauthor-spec.md)
 
 ## Global Constraints
 
@@ -116,7 +116,7 @@ bash scripts/deploy_to_vps.sh --fast
 async def test_retrieve_and_prepare_context_executes_reranker_and_expands_equation(mock_db, mock_reranker):
     # Setup candidate chunks containing an equation formula query
     # Verify that mock_reranker.rerank was called and adjacent chunks [i-1, i+1] are retained
-    ...
+    pass
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -166,7 +166,7 @@ from unittest.mock import MagicMock
 async def test_session_chat_emits_full_trace_hierarchy():
     # Verify span creation for admit_turn, task_decomposer, tool_discoverer, plan_trigger,
     # capability:<skill>, knowledge_base.ragflow (with 16 fields), and synthesize
-    ...
+    pass
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -217,12 +217,12 @@ bash scripts/deploy_to_vps.sh --fast
 @pytest.mark.asyncio
 async def test_star_document_triggers_graph_extraction_background(mock_client):
     # Verify that calling POST /documents/{id}:star adds run_graph_extraction_background to background tasks
-    ...
+    pass
 
 # In apps/api/tests/test_graph_rag_query.py
 @pytest.mark.asyncio
 async def test_graph_router_handles_bibliometrics_and_wiki_modes():
-    ...
+    pass
 ```
 
 - [ ] **Step 2: Run tests to verify they fail**
@@ -275,12 +275,12 @@ from unittest.mock import AsyncMock
 @pytest.mark.asyncio
 async def test_latex_coauthor_agent_receives_main_tex_and_bib_context():
     # Verify prompt_messages in reason_and_plan includes main_tex content and step history
-    ...
+    pass
 
 @pytest.mark.asyncio
 async def test_latex_coauthor_chains_rag_query_then_edits_both_tex_and_bib():
     # Verify agent can call query_library_graph_rag -> edit main.tex -> edit references.bib -> compile
-    ...
+    pass
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -390,7 +390,7 @@ async def test_end_to_end_research_session_to_graph_and_draft(test_client):
     # 2. Query session chat -> verify full Langfuse trace tree & 16-field ragflow payload
     # 3. Query GraphRAG -> verify 5 modes and non-leaking folder scoping
     # 4. Stream LaTeX Co-Author assist -> verify valid auth, memory context, and successful compilation
-    ...
+    pass
 ```
 
 - [ ] **Step 2: Run Cổng 1 (Ruff Linter & Formatter)**
