@@ -72,7 +72,7 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
     activeSessionId: effectiveSessionId,
     onSessionCreated: (newId) => {
       selectSession(newId);
-      navigate(`/dashboard/${newId}`, { replace: true });
+      navigate(`/reading/${newId}`, { replace: true });
     },
   });
 
@@ -212,7 +212,7 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
       useReaderStore.getState().setOpenDocumentIds([doc.id]);
       setDocument(doc.id, targetTitle);
       selectSession(newSession.id);
-      navigate(`/dashboard/${newSession.id}`, { replace: true });
+      navigate(`/reading/${newSession.id}`, { replace: true });
       setStatus("completed", 100);
       loadExistingSession(newSession.id);
     }
@@ -227,7 +227,7 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
 
   const handleSelectSession = (sessionId: string) => {
     setAppMode("chat");
-    navigate(`/dashboard/${sessionId}`);
+    navigate(`/reading/${sessionId}`);
     selectSession(sessionId);
     setSession(sessionId);
     setStatus("completed", 100);
@@ -258,7 +258,7 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
         setSession(result.sessionId);
         setStatus("completed", 100);
         useReaderStore.getState().setOpenDocumentIds([result.documentId]);
-        navigate(`/dashboard/${result.sessionId}`, { replace: true });
+        navigate(`/reading/${result.sessionId}`, { replace: true });
         loadExistingSession(result.sessionId);
       }
     } catch {
@@ -321,7 +321,7 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
       selectSession(targetSessionId);
       setSession(targetSessionId);
       setStatus("completed", 100);
-      navigate(`/dashboard/${targetSessionId}`, { replace: true });
+      navigate(`/reading/${targetSessionId}`, { replace: true });
 
       // 5. If user provided a prompt alongside files, dispatch it directly to targetSessionId
       if (trimmedPrompt) {
@@ -350,7 +350,7 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
       });
       if (res?.session_id) {
         selectSession(res.session_id);
-        navigate(`/dashboard/${res.session_id}`, { replace: true });
+        navigate(`/reading/${res.session_id}`, { replace: true });
         loadExistingSession(res.session_id);
       }
     } catch {
@@ -440,6 +440,9 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
               onSendChatWithFiles={handleSendChatWithFiles}
               onIngestFile={handleFileUpload}
               onOpenPaper={handleOpenPaper}
+              onOpenFullSearch={(q) =>
+                navigate(q?.trim() ? `/search?q=${encodeURIComponent(q.trim())}` : "/search")
+              }
               isGenerating={isGenerating}
             />
           ) : (

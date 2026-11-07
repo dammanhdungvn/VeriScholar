@@ -26,7 +26,7 @@ export function AppLayout() {
       <DashboardTaskbar
         sessions={sessions}
         onSelectSession={(id) => {
-          navigate(`/dashboard/${id}`);
+          navigate(`/reading/${id}`);
         }}
         onNewSession={handleNewSession}
         onRenameSession={(id, title) => updateTitle(id, title)}

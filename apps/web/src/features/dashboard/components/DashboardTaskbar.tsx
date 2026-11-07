@@ -105,7 +105,7 @@ export function DashboardTaskbar({
   const queryClient = useContext(QueryClientContext);
 
   const sessions = useMemo(() => propSessions ?? [], [propSessions]);
-  const onSelectSession = propOnSelectSession ?? ((id: string) => navigate(`/dashboard/${id}`));
+  const onSelectSession = propOnSelectSession ?? ((id: string) => navigate(`/reading/${id}`));
   const onNewSession = propOnNewSession ?? (() => navigate("/dashboard"));
 
   const isExpanded = sidebarState === "expanded";
@@ -282,11 +282,20 @@ export function DashboardTaskbar({
   const userInitials = getScholarInitials(user?.full_name, user?.email);
 
   const pathname = location.pathname;
+  const isSearch = pathname.startsWith("/search") || pathname.startsWith("/discovery");
   const isLibrary = pathname.startsWith("/library");
   const isWriting = pathname.startsWith("/writing");
   const isGraph = pathname.startsWith("/graph") || pathname.startsWith("/wiki-graph");
 
   const navItems = [
+    {
+      id: "search",
+      label: "Paper Search",
+      title: "Paper Search",
+      icon: Search,
+      isActive: isSearch,
+      onClick: () => navigate("/search"),
+    },
     {
       id: "library",
       label: "My Library",

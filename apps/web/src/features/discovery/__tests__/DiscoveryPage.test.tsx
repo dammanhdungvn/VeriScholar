@@ -82,7 +82,7 @@ describe("DiscoveryPage Component", () => {
     });
   });
 
-  it("calls openReading API and redirects to /dashboard/{sessionId} on click Mở Đọc Sâu", async () => {
+  it("calls openReading API and redirects to /reading/{sessionId} on click Mở Đọc Sâu", async () => {
     vi.spyOn(discoveryApi, "search").mockResolvedValue(mockPapers);
     vi.spyOn(discoveryApi, "openReading").mockResolvedValue({
       session_id: "session-abc-123",
@@ -111,7 +111,7 @@ describe("DiscoveryPage Component", () => {
           pdf_url: "https://arxiv.org/pdf/1706.03762.pdf",
         })
       );
-      expect(mockNavigate).toHaveBeenCalledWith("/dashboard/session-abc-123");
+      expect(mockNavigate).toHaveBeenCalledWith("/reading/session-abc-123");
     });
   });
 });

@@ -1,5 +1,6 @@
 import { useState, useRef, useMemo, useCallback, useEffect } from "react";
-import { Search, Sparkles, X, ChevronLeft, ChevronRight } from "lucide-react";
+import { useInRouterContext, useNavigate } from "react-router-dom";
+import { Search, Sparkles, X, ChevronLeft, ChevronRight, Compass } from "lucide-react";
 import { AcademicLogo } from "@/components/shared/AcademicLogo";
 import { useTheme } from "@/hooks/useTheme";
 import { DashboardChatInputBox } from "./DashboardChatInputBox";
@@ -16,7 +17,38 @@ interface UnifiedHeroWorkspaceProps {
   onSendChatWithFiles?: (prompt: string, files: File[]) => void;
   onIngestFile: (file: File) => void | Promise<void>;
   onOpenPaper: (paper: ScholarlyPaper) => void | Promise<void>;
+  onOpenFullSearch?: (query?: string) => void;
   isGenerating?: boolean;
+}
+
+function RouterFullSearchTrigger({
+  query,
+  onOpenFullSearch,
+}: {
+  query: string;
+  onOpenFullSearch?: (query?: string) => void;
+}) {
+  const navigate = useNavigate();
+  const handleClick = () => {
+    const trimmed = query.trim();
+    if (onOpenFullSearch) {
+      onOpenFullSearch(trimmed || undefined);
+      return;
+    }
+    navigate(trimmed ? `/search?q=${encodeURIComponent(trimmed)}` : "/search");
+  };
+  return (
+    <button
+      type="button"
+      data-testid="open-full-search-btn"
+      onClick={handleClick}
+      className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-200 transition-all cursor-pointer"
+      title="Mở trang tìm kiếm chuyên sâu (/search)"
+    >
+      <Compass className="w-3.5 h-3.5" />
+      <span>Trang tìm kiếm</span>
+    </button>
+  );
 }
 
 const TOPIC_CHIPS = [
@@ -62,10 +94,12 @@ export function UnifiedHeroWorkspace({
   onSendChatWithFiles,
   onIngestFile,
   onOpenPaper,
+  onOpenFullSearch,
   isGenerating = false,
 }: UnifiedHeroWorkspaceProps) {
   const { theme } = useTheme();
   const isDark = theme === "dark";
+  const inRouter = useInRouterContext();
 
   const [mode, setMode] = useState<"search" | "chat">("search");
   const [isSearching, setIsSearching] = useState(false);
@@ -258,6 +292,20 @@ export function UnifiedHeroWorkspace({
           <Sparkles className="w-3.5 h-3.5" />
           <span>Nghiên cứu</span>
         </button>
+
+        {inRouter ? (
+          <RouterFullSearchTrigger query={inputText} onOpenFullSearch={onOpenFullSearch} />
+        ) : onOpenFullSearch ? (
+          <button
+            type="button"
+            data-testid="open-full-search-btn"
+            onClick={() => onOpenFullSearch(inputText.trim() || undefined)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-200 transition-all cursor-pointer"
+          >
+            <Compass className="w-3.5 h-3.5" />
+            <span>Trang tìm kiếm</span>
+          </button>
+        ) : null}
       </div>
 
       {/* 3. Central Multi-purpose Chat / Search Input Box */}

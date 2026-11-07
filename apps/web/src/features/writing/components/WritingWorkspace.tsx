@@ -315,7 +315,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
       {!hideTaskbar && (
         <DashboardTaskbar
           sessions={sessions}
-          onSelectSession={(id) => navigate(`/dashboard/${id}`)}
+          onSelectSession={(id) => navigate(`/reading/${id}`)}
           onNewSession={() => navigate("/dashboard")}
         />
       )}

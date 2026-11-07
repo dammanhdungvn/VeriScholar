@@ -1,5 +1,5 @@
-import { useState, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState, useMemo, useEffect, useCallback } from "react";
+import { useNavigate, useLocation } from "react-router-dom";
 import {
   Search,
   Compass,
@@ -53,8 +53,9 @@ function compareScholarlyPriority(a: ScholarlyPaper, b: ScholarlyPaper): number 
   return (b.publication_year || 0) - (a.publication_year || 0);
 }
 
-export function DiscoveryPage() {
+export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean } = {}) {
   const navigate = useNavigate();
+  const location = useLocation();
   const toggleSidebar = useDashboardStore((s) => s.toggleSidebar);
   const { sessions } = useDashboardSessions();
 
@@ -70,29 +71,41 @@ export function DiscoveryPage() {
     [searchResults]
   );
 
-  const handleSearch = async (queryToSearch?: string) => {
-    const q = (queryToSearch ?? searchQuery).trim();
-    if (!q) return;
+  const handleSearch = useCallback(
+    async (queryToSearch?: string) => {
+      const q = (queryToSearch ?? searchQuery).trim();
+      if (!q) return;
 
-    if (queryToSearch) {
-      setSearchQuery(queryToSearch);
+      if (queryToSearch) {
+        setSearchQuery(queryToSearch);
+      }
+
+      setIsSearching(true);
+      setSearchError(null);
+
+      try {
+        const results = await discoveryApi.search(q, 10);
+        setSearchResults(results);
+      } catch (err) {
+        setSearchResults([]);
+        setSearchError(
+          err instanceof Error ? err.message : "Không thể tải kết quả tìm kiếm. Vui lòng thử lại."
+        );
+      } finally {
+        setIsSearching(false);
+      }
+    },
+    [searchQuery]
+  );
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const qParam = params.get("q")?.trim();
+    if (qParam) {
+      handleSearch(qParam);
     }
-
-    setIsSearching(true);
-    setSearchError(null);
-
-    try {
-      const results = await discoveryApi.search(q, 10);
-      setSearchResults(results);
-    } catch (err) {
-      setSearchResults([]);
-      setSearchError(
-        err instanceof Error ? err.message : "Không thể tải kết quả tìm kiếm. Vui lòng thử lại."
-      );
-    } finally {
-      setIsSearching(false);
-    }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.search]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,7 +127,7 @@ export function DiscoveryPage() {
       });
 
       if (res?.session_id) {
-        navigate(`/dashboard/${res.session_id}`);
+        navigate(`/reading/${res.session_id}`);
       }
     } catch (err) {
       setSearchError(
@@ -128,13 +141,15 @@ export function DiscoveryPage() {
   };
 
   return (
-    <div className="h-screen w-screen flex bg-[#fdfcf9] dark:bg-[#181715] text-ink dark:text-[#f3f2ef] overflow-hidden select-none">
+    <div className="h-screen w-full flex bg-[#fdfcf9] dark:bg-[#181715] text-ink dark:text-[#f3f2ef] overflow-hidden select-none">
       {/* 1. Left Navigation Taskbar */}
-      <DashboardTaskbar
-        sessions={sessions}
-        onSelectSession={(id) => navigate(`/dashboard/${id}`)}
-        onNewSession={() => navigate("/dashboard")}
-      />
+      {!hideTaskbar && (
+        <DashboardTaskbar
+          sessions={sessions}
+          onSelectSession={(id) => navigate(`/reading/${id}`)}
+          onNewSession={() => navigate("/dashboard")}
+        />
+      )}
 
       {/* 2. Main Content Area */}
       <main className="flex-1 flex flex-col h-screen overflow-hidden relative">
