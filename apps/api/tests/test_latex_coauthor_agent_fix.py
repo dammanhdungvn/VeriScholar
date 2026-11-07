@@ -16,11 +16,13 @@ from uuid import uuid4
 import pytest
 from api.agents.latex_agent import (
     LatexCoauthorAgent,
+    OpenAIChatCompletionsAdapter,
     citation_grounding_verifier,
     reason_and_plan,
+    tool_execution,
 )
 from api.core.config import settings
-from api.deps import get_draft_service
+from api.deps import get_draft_service, get_graph_rag_service
 from api.services.draft_service import DraftService
 from core.domain.entities.draft import DraftRole
 from pydantic import SecretStr
@@ -32,6 +34,7 @@ async def test_deps_extracts_secret_str_and_injects_graph_rag() -> None:
     mock_db = MagicMock()
     mock_tracing = MagicMock()
     mock_graph_rag = MagicMock()
+    mock_embed = MagicMock()
 
     with patch.object(settings, "OPENAI_API_KEY", SecretStr("sk-test-secret-key-12345")):
         with patch.object(settings, "ENVIRONMENT", "production"):
@@ -42,10 +45,16 @@ async def test_deps_extracts_secret_str_and_injects_graph_rag() -> None:
             )
 
     assert service.graph_rag_service is mock_graph_rag
+    assert service.ai_tracing is mock_tracing
     assert service.openai_client is not None
     # Verify the plain text secret key was passed, NOT '**********'
     assert service.openai_client.api_key == "sk-test-secret-key-12345"
     assert "******" not in service.openai_client.api_key
+
+    # Also verify get_graph_rag_service does not overwrite mock_tracing or mock_embed
+    graph_rag = get_graph_rag_service(embedding_service=mock_embed, ai_tracing=mock_tracing)
+    assert graph_rag.ai_tracing is mock_tracing
+    assert graph_rag.embedding_service is mock_embed
 
 
 @pytest.mark.asyncio
@@ -336,3 +345,57 @@ async def test_draft_service_assist_draft_calls_real_llm_with_langfuse_trace() -
     assert mock_tracing.trace.called
     trace_kwargs = mock_tracing.trace.call_args.kwargs
     assert trace_kwargs.get("name") == "latex_coauthor"
+
+
+@pytest.mark.asyncio
+async def test_adapter_forwards_temperature_and_kwargs() -> None:
+    """Verify OpenAIChatCompletionsAdapter forwards temperature and other kwargs into payload."""
+    adapter = OpenAIChatCompletionsAdapter(
+        api_key="sk-test-key", base_url="https://api.openai.com/v1"
+    )
+
+    with patch("httpx.AsyncClient.post") as mock_post:
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "choices": [{"message": {"role": "assistant", "content": "test completion"}}]
+        }
+        mock_post.return_value = mock_resp
+
+        res = await adapter.chat_completions_create(
+            model="gpt-4o",
+            messages=[{"role": "user", "content": "Write latex"}],
+            temperature=0.7,
+            max_tokens=1500,
+        )
+
+        assert mock_post.called
+        post_kwargs = mock_post.call_args.kwargs
+        json_payload = post_kwargs.get("json", {})
+        assert json_payload.get("temperature") == 0.7
+        assert json_payload.get("max_tokens") == 1500
+        assert json_payload.get("model") == "gpt-4o"
+        assert res["choices"][0]["message"]["content"] == "test completion"
+
+
+@pytest.mark.asyncio
+async def test_tool_execution_compile_preserves_bib_content() -> None:
+    """Verify tool_execution includes bib_content and main_tex in returned dict for compile."""
+    state = {
+        "tool_to_call": "compile_latex_e2b",
+        "tool_input": {},
+        "main_tex": "\\documentclass{article}\\begin{document}\\cite{ref1}\\end{document}",
+        "bib_content": "@article{ref1, author={Test}, title={Test Paper}, year={2024}}",
+        "steps": [],
+        "new_events": [],
+    }
+
+    with patch("api.agents.latex_agent.compile_latex_e2b", new_callable=AsyncMock) as mock_compile:
+        mock_compile.return_value = {"success": True, "diagnostics": []}
+        res = await tool_execution(state)
+
+        assert res["last_tool"] == "compile_latex_e2b"
+        assert "bib_content" in res
+        assert "@article{ref1" in res["bib_content"]
+        assert "main_tex" in res
+        assert "\\documentclass{article}" in res["main_tex"]

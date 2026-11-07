@@ -72,6 +72,9 @@ class OpenAIChatCompletionsAdapter:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice
+        for key, val in kwargs.items():
+            if val is not None:
+                payload[key] = val
 
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -1184,6 +1187,8 @@ async def tool_execution(state: LatexAgentState) -> dict[str, Any]:
             "compile_result": compile_res,
             "diagnostics": compile_res.get("diagnostics", []),
             "tool_output": compile_res,
+            "bib_content": state.get("bib_content", ""),
+            "main_tex": state.get("main_tex", ""),
             "new_events": new_events,
             "steps": steps,
         }

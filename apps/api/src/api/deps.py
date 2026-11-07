@@ -12,7 +12,7 @@ from core.ports.storage import IBlobStoragePort
 from core.ports.summary import IDocumentSummarizerPort
 from core.services.academic_cache import GlobalAcademicCache
 from core.services.exa_resolver import ExaAcademicResolverAdapter
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, params, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -127,6 +127,23 @@ def get_embedding_service() -> EmbeddingService | None:
         return None
 
 
+def _is_unresolved_dependency(val: object) -> bool:
+    """Check if a parameter is an unresolved FastAPI Depends instance.
+
+    Prevents mocks (MagicMock, Mock, AsyncMock, NonCallableMagicMock) from being
+    mistakenly treated as unresolved dependencies in unit tests.
+    """
+    if type(val).__name__ in (
+        "MagicMock",
+        "Mock",
+        "AsyncMock",
+        "NonCallableMagicMock",
+        "AsyncContextManagerMock",
+    ):
+        return False
+    return isinstance(val, params.Depends) or hasattr(val, "dependency")
+
+
 def get_document_service(
     storage: IBlobStoragePort = Depends(get_storage),
     summarizer: IDocumentSummarizerPort = Depends(get_document_summarizer),
@@ -134,11 +151,17 @@ def get_document_service(
     embedding_service: EmbeddingService | None = Depends(get_embedding_service),
 ) -> DocumentService:
     """Dependency providing DocumentService instance."""
-    real_storage = get_storage() if hasattr(storage, "dependency") else storage
-    real_summarizer = get_document_summarizer() if hasattr(summarizer, "dependency") else summarizer
-    real_ai_tracing = get_ai_tracing_service() if hasattr(ai_tracing, "dependency") else ai_tracing
+    real_storage = get_storage() if _is_unresolved_dependency(storage) else storage
+    real_summarizer = (
+        get_document_summarizer() if _is_unresolved_dependency(summarizer) else summarizer
+    )
+    real_ai_tracing = (
+        get_ai_tracing_service() if _is_unresolved_dependency(ai_tracing) else ai_tracing
+    )
     real_embedding = (
-        get_embedding_service() if hasattr(embedding_service, "dependency") else embedding_service
+        get_embedding_service()
+        if _is_unresolved_dependency(embedding_service)
+        else embedding_service
     )
     return DocumentService(
         storage=real_storage,
@@ -162,9 +185,13 @@ def get_session_chat_service(
     embedding_service: EmbeddingService | None = Depends(get_embedding_service),
 ) -> SessionChatService:
     """Dependency providing SessionChatService instance bound to request database session."""
-    real_ai_tracing = get_ai_tracing_service() if hasattr(ai_tracing, "dependency") else ai_tracing
+    real_ai_tracing = (
+        get_ai_tracing_service() if _is_unresolved_dependency(ai_tracing) else ai_tracing
+    )
     real_embedding = (
-        get_embedding_service() if hasattr(embedding_service, "dependency") else embedding_service
+        get_embedding_service()
+        if _is_unresolved_dependency(embedding_service)
+        else embedding_service
     )
     return SessionChatService(db=db, ai_tracing=real_ai_tracing, embedding_service=real_embedding)
 
@@ -189,9 +216,11 @@ def get_graph_rag_service(
 ) -> GraphRAGService:
     """Dependency providing GraphRAGService for dual-level knowledge graph queries."""
     real_embedding = (
-        get_embedding_service() if hasattr(embedding_service, "dependency") else embedding_service
+        get_embedding_service()
+        if _is_unresolved_dependency(embedding_service)
+        else embedding_service
     )
-    real_tracing = get_ai_tracing_service() if hasattr(ai_tracing, "dependency") else ai_tracing
+    real_tracing = get_ai_tracing_service() if _is_unresolved_dependency(ai_tracing) else ai_tracing
     return GraphRAGService(embedding_service=real_embedding, ai_tracing=real_tracing)
 
 
@@ -216,15 +245,11 @@ def get_draft_service(
         )
 
     real_ai_tracing = (
-        get_ai_tracing_service()
-        if hasattr(ai_tracing, "dependency")
-        and type(ai_tracing).__name__ not in ("MagicMock", "Mock", "AsyncMock")
-        else ai_tracing
+        get_ai_tracing_service() if _is_unresolved_dependency(ai_tracing) else ai_tracing
     )
     real_graph_rag = (
         get_graph_rag_service(ai_tracing=real_ai_tracing)
-        if hasattr(graph_rag_service, "dependency")
-        and type(graph_rag_service).__name__ not in ("MagicMock", "Mock", "AsyncMock")
+        if _is_unresolved_dependency(graph_rag_service)
         else graph_rag_service
     )
 
@@ -264,7 +289,9 @@ def get_graph_extraction_service(
 ) -> GraphExtractionService:
     """Dependency providing GraphExtractionService for academic graph parsing & ingestion."""
     real_embedding = (
-        get_embedding_service() if hasattr(embedding_service, "dependency") else embedding_service
+        get_embedding_service()
+        if _is_unresolved_dependency(embedding_service)
+        else embedding_service
     )
     return GraphExtractionService(embedding_service=real_embedding)
 
