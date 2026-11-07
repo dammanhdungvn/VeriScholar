@@ -24,33 +24,26 @@ const SUGGESTED_TOPICS = [
   "Deep Learning in Bioinformatics",
 ];
 
+function getPaperTier(paper: ScholarlyPaper): number {
+  const hasOa =
+    paper.access_status === "open_access_pdf" && (paper.pdf_url === undefined || Boolean(paper.pdf_url));
+  const isPeer = Boolean(paper.is_peer_reviewed);
+  const isArxivOa =
+    hasOa && Boolean(paper.arxiv_id || (paper.pdf_url && paper.pdf_url.toLowerCase().includes("arxiv.org")));
+
+  if (isPeer && isArxivOa) return 1; // Bậc 1: Peer-Reviewed + arXiv Open Access PDF
+  if (isPeer && hasOa) return 2; // Bậc 2: Peer-Reviewed + Publisher Open Access PDF
+  if (!isPeer && isArxivOa) return 3; // Bậc 3: High-Relevance arXiv Preprints (Open Access PDF)
+  if (isPeer && !hasOa) return 4; // Bậc 4: Peer-Reviewed Abstract-Only (Closed Access)
+  if (hasOa && !isPeer) return 5; // Bậc 5: General Open Access PDF (Unvetted)
+  return 6; // Bậc 6: Other / Filtered
+}
+
 function compareScholarlyPriority(a: ScholarlyPaper, b: ScholarlyPaper): number {
-  const hasOaA =
-    a.access_status === "open_access_pdf" && (a.pdf_url === undefined || Boolean(a.pdf_url));
-  const hasOaB =
-    b.access_status === "open_access_pdf" && (b.pdf_url === undefined || Boolean(b.pdf_url));
-  const isArxivOaA =
-    hasOaA && Boolean(a.arxiv_id || (a.pdf_url && a.pdf_url.toLowerCase().includes("arxiv.org")));
-  const isArxivOaB =
-    hasOaB && Boolean(b.arxiv_id || (b.pdf_url && b.pdf_url.toLowerCase().includes("arxiv.org")));
-
-  const tier1A = hasOaA && Boolean(a.is_peer_reviewed) ? 0 : 1;
-  const tier1B = hasOaB && Boolean(b.is_peer_reviewed) ? 0 : 1;
-  if (tier1A !== tier1B) return tier1A - tier1B;
-
-  const tier2A = isArxivOaA ? 0 : 1;
-  const tier2B = isArxivOaB ? 0 : 1;
-  if (tier2A !== tier2B) return tier2A - tier2B;
-
-  const tier3A = hasOaA ? 0 : 1;
-  const tier3B = hasOaB ? 0 : 1;
-  if (tier3A !== tier3B) return tier3A - tier3B;
-
-  const tier4A = Boolean(a.is_peer_reviewed) ? 0 : 1;
-  const tier4B = Boolean(b.is_peer_reviewed) ? 0 : 1;
-  if (tier4A !== tier4B) return tier4A - tier4B;
-
-  return (b.publication_year || 0) - (a.publication_year || 0);
+  const tierA = getPaperTier(a);
+  const tierB = getPaperTier(b);
+  if (tierA !== tierB) return tierA - tierB;
+  return 0;
 }
 
 export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean } = {}) {
@@ -276,40 +269,18 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
               </div>
             ) : (
               <div className="space-y-4">
-                {sortedResults.map((paper, idx) => {
-                  const isArxivPdf =
-                    paper.access_status === "open_access_pdf" &&
-                    Boolean(
-                      paper.arxiv_id ||
-                        (paper.pdf_url && paper.pdf_url.toLowerCase().includes("arxiv.org"))
-                    );
-                  return (
-                    <div
-                      key={paper.doi || paper.arxiv_id || `${paper.title}-${idx}`}
-                      className="space-y-1.5"
-                    >
-                      {(isArxivPdf || paper.is_peer_reviewed) && (
-                        <div className="flex items-center gap-1.5 px-1 flex-wrap">
-                          {isArxivPdf && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-500/20">
-                              arXiv PDF
-                            </span>
-                          )}
-                          {paper.is_peer_reviewed && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-purple-500/10 text-purple-700 dark:text-purple-400 border border-purple-500/20">
-                              Đã kiểm duyệt
-                            </span>
-                          )}
-                        </div>
-                      )}
-                      <ScholarlyResultCard
-                        paper={paper}
-                        onOpenReading={handleOpenReading}
-                        isLoading={openingPaperTitle === paper.title}
-                      />
-                    </div>
-                  );
-                })}
+                {sortedResults.map((paper, idx) => (
+                  <div
+                    key={paper.doi || paper.arxiv_id || `${paper.title}-${idx}`}
+                    className="space-y-1.5"
+                  >
+                    <ScholarlyResultCard
+                      paper={paper}
+                      onOpenReading={handleOpenReading}
+                      isLoading={openingPaperTitle === paper.title}
+                    />
+                  </div>
+                ))}
               </div>
             )}
           </div>

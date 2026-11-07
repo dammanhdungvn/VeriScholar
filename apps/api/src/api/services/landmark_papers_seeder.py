@@ -1254,4 +1254,3 @@ async def repair_corrupted_landmark_wiki_pages(
         )
 
     return repaired_count
-

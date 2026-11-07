@@ -89,22 +89,31 @@ def test_landmark_wiki_pages_formula_integrity() -> None:
         assert " rac{" not in content, f"Page '{slug}' contains broken \\frac as ' rac{{'"
         assert "\x0crac{" not in content, f"Page '{slug}' contains broken \\frac with formfeed"
         assert " ext{" not in content, f"Page '{slug}' contains tab-corrupted \\text as ' ext{{'"
-        assert not re.search(r"[\s\x00-\x1f]ext\{", content), f"Page '{slug}' contains \\text with control/space corruption"
-        assert not re.search(r"(?<!\\r)ight\)", content), f"Page '{slug}' contains carriage-return corrupted \\right as 'ight)'"
-        assert not re.search(r"(?<!\\r)ight\]", content), f"Page '{slug}' contains carriage-return corrupted \\right as 'ight]'"
+        assert not re.search(r"[\s\x00-\x1f]ext\{", content), (
+            f"Page '{slug}' contains \\text with control/space corruption"
+        )
+        assert not re.search(r"(?<!\\r)ight\)", content), (
+            f"Page '{slug}' contains carriage-return corrupted \\right as 'ight)'"
+        )
+        assert not re.search(r"(?<!\\r)ight\]", content), (
+            f"Page '{slug}' contains carriage-return corrupted \\right as 'ight]'"
+        )
 
         # 3. Balanced $$ delimiters
         math_delimiters = content.count("$$")
-        assert (
-            math_delimiters % 2 == 0
-        ), f"Page '{slug}' has unbalanced $$ display math delimiters: count={math_delimiters}"
+        assert math_delimiters % 2 == 0, (
+            f"Page '{slug}' has unbalanced $$ display math delimiters: count={math_delimiters}"
+        )
 
     # 4. Check specific canonical formulas and math variables
     page_map = {p["slug"]: p["markdown_content"] for p in LANDMARK_WIKI_PAGES}
 
     # Attention Is All You Need
     attn_md = page_map["attention-is-all-you-need"]
-    assert r"\text{Attention}(Q, K, V) = \text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V" in attn_md
+    assert (
+        r"\text{Attention}(Q, K, V) = \text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V"
+        in attn_md
+    )
     assert "$$" in attn_md
 
     # Scaled Dot-Product Attention: $Q$, $K$, $V$, $d_k$
@@ -137,4 +146,3 @@ def test_landmark_wiki_pages_formula_integrity() -> None:
     assert r"\pi_\theta" in dpo_md
     assert r"\pi_{\text{ref}}" in dpo_md
     assert r"\beta" in dpo_md
-

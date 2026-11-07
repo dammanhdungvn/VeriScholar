@@ -442,9 +442,45 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
 
         return results
 
+    @classmethod
+    def _is_blacklisted_or_junk(cls, p: ScholarlyPaperSearchResult) -> bool:
+        """Filter out Tier 6 junk: blog posts, reviews, and unverified stubs."""
+        norm_title = (p.title or "").strip().lower()
+
+        # Check for blog, review, and note patterns
+        junk_prefixes = (
+            "review:",
+            "reviews:",
+            "summary:",
+            "summaries:",
+            "notes on",
+            "reading notes",
+            "study notes",
+            "blog:",
+            "slide deck",
+        )
+        if any(norm_title.startswith(pat) for pat in junk_prefixes):
+            return True
+
+        # Abstract text check
+        abstract_text = (p.abstract or "").strip()
+
+        # Tier 6: Lacking DOI, lacking arXiv ID, lacking PDF
+        if not p.is_peer_reviewed and not p.arxiv_id and not p.doi and not p.pdf_url:
+            return True
+
+        # If not peer-reviewed and not on arXiv, require non-trivial abstract
+        if not p.is_peer_reviewed and not p.arxiv_id and len(abstract_text) < 80:
+            return True
+
+        return False
+
     def _match_curated_papers(self, clean_query: str) -> list[ScholarlyPaperSearchResult]:
         """Match curated high-precision academic literature for keyword search."""
         curated_matches: list[ScholarlyPaperSearchResult] = []
+        clean_q_lower = clean_query.strip().lower()
+        q_tokens = self._tokenize_for_similarity(clean_query)
+
         for paper_data in CURATED_SAMPLE_PAPERS:
             paper_dict = dict(paper_data)
             if "is_peer_reviewed" not in paper_dict:
@@ -452,7 +488,13 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                     paper_dict.get("venue"), paper_dict.get("doi")
                 )
             candidate = ScholarlyPaperSearchResult(**paper_dict)
-            q_tokens = self._tokenize_for_similarity(clean_query)
+            cand_title_lower = candidate.title.strip().lower()
+
+            # Exact phrase match requires either identical title or candidate title within query
+            is_exact_phrase_match = (
+                clean_q_lower == cand_title_lower or cand_title_lower in clean_q_lower
+            )
+
             p_text = f"{candidate.title} {candidate.abstract or ''}".lower()
             p_tokens = self._tokenize_for_similarity(p_text)
             if q_tokens:
@@ -465,7 +507,9 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
             else:
                 is_token_match = False
 
-            if is_token_match and self._is_relevant_result(clean_query, candidate.title):
+            if is_exact_phrase_match or (
+                is_token_match and self._is_relevant_result(clean_query, candidate.title)
+            ):
                 curated_matches.append(candidate)
         return curated_matches
 
@@ -724,11 +768,8 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                             ],
                         }
                     )
-                    candidates.extend(exa_res)
-
-                # Curated high-precision literature matching for keyword search
+                    # Curated high-precision literature matching for keyword search
                 curated_matches = self._match_curated_papers(clean_query)
-                candidates.extend(curated_matches)
 
                 # Node 3 Span: arxiv_api_search
                 with self.ai_tracing.span(
@@ -753,7 +794,11 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                             ],
                         }
                     )
-                    candidates.extend(arxiv_res)
+
+                # High-precision candidate priority: Curated -> arXiv -> Exa
+                candidates.extend(curated_matches)
+                candidates.extend(arxiv_res)
+                candidates.extend(exa_res)
 
             # Node 4 Span: academic_rank_fusion
             with self.ai_tracing.span(
@@ -770,17 +815,12 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                     }
                 )
 
-                results: list[ScholarlyPaperSearchResult] = []
-                seen_identifiers: set[str] = set()
+                deduped_papers: dict[int, ScholarlyPaperSearchResult] = {}
+                key_to_index: dict[str, int] = {}
 
                 for p in candidates:
-                    # Filter out low-quality/unverified junk items
-                    if (
-                        not p.is_peer_reviewed
-                        and not p.arxiv_id
-                        and not p.pdf_url
-                        and len((p.abstract or "").strip()) < 80
-                    ):
+                    # Filter out Tier 6 junk (blogs, reviews, unverified stubs)
+                    if self._is_blacklisted_or_junk(p):
                         continue
                     if year_from is not None and (
                         p.publication_year is None or p.publication_year < year_from
@@ -789,37 +829,131 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                     if open_access_only and (p.access_status != "open_access_pdf" or not p.pdf_url):
                         continue
 
-                    key = (p.doi or p.arxiv_id or p.title).lower()
-                    keys = {key}
+                    cand_keys: set[str] = set()
                     if p.doi:
-                        keys.add(p.doi.strip().lower())
+                        cand_keys.add(f"doi:{p.doi.strip().lower()}")
                     if p.arxiv_id:
-                        cand_id = p.arxiv_id.strip().lower()
-                        keys.add(cand_id)
-                        keys.add(cand_id.split("v")[0])
+                        aid = p.arxiv_id.strip().lower()
+                        cand_keys.add(f"arxiv:{aid}")
+                        cand_keys.add(f"arxiv:{aid.split('v')[0]}")
                     if p.title:
-                        keys.add(p.title.strip().lower())
+                        norm_title = re.sub(r"[^a-zA-Z0-9]+", "", p.title.lower())
+                        if norm_title:
+                            cand_keys.add(f"title:{norm_title}")
 
-                    if any(k in seen_identifiers for k in keys):
-                        continue
-                    seen_identifiers.update(keys)
-                    results.append(p)
+                    # Check if matching existing paper
+                    existing_idx: int | None = None
+                    for k in cand_keys:
+                        if k in key_to_index:
+                            existing_idx = key_to_index[k]
+                            break
+
+                    if existing_idx is None:
+                        idx = len(deduped_papers)
+                        deduped_papers[idx] = p.model_copy(deep=True)
+                        for k in cand_keys:
+                            key_to_index[k] = idx
+                    else:
+                        existing = deduped_papers[existing_idx]
+                        existing_score = (
+                            2 if existing.is_peer_reviewed else 0,
+                            2
+                            if (existing.access_status == "open_access_pdf" and existing.pdf_url)
+                            else 0,
+                            1 if existing.arxiv_id else 0,
+                            1 if existing.doi else 0,
+                            len((existing.abstract or "").strip()),
+                        )
+                        cand_score = (
+                            2 if p.is_peer_reviewed else 0,
+                            2 if (p.access_status == "open_access_pdf" and p.pdf_url) else 0,
+                            1 if p.arxiv_id else 0,
+                            1 if p.doi else 0,
+                            len((p.abstract or "").strip()),
+                        )
+
+                        if cand_score > existing_score:
+                            merged = p.model_copy(deep=True)
+                            if not merged.abstract and existing.abstract:
+                                merged.abstract = existing.abstract
+                            if not merged.doi and existing.doi:
+                                merged.doi = existing.doi
+                            if not merged.arxiv_id and existing.arxiv_id:
+                                merged.arxiv_id = existing.arxiv_id
+                            if not merged.venue and existing.venue:
+                                merged.venue = existing.venue
+                            if not merged.publication_year and existing.publication_year:
+                                merged.publication_year = existing.publication_year
+                            if not merged.authors and existing.authors:
+                                merged.authors = list(existing.authors)
+                            deduped_papers[existing_idx] = merged
+                        else:
+                            if not existing.abstract and p.abstract:
+                                existing.abstract = p.abstract
+                            if not existing.doi and p.doi:
+                                existing.doi = p.doi
+                            if not existing.arxiv_id and p.arxiv_id:
+                                existing.arxiv_id = p.arxiv_id
+                            if not existing.pdf_url and p.pdf_url:
+                                existing.pdf_url = p.pdf_url
+                                existing.access_status = p.access_status
+                            if not existing.venue and p.venue:
+                                existing.venue = p.venue
+                            if not existing.publication_year and p.publication_year:
+                                existing.publication_year = p.publication_year
+                            if not existing.is_peer_reviewed and p.is_peer_reviewed:
+                                existing.is_peer_reviewed = True
+
+                        for k in cand_keys:
+                            key_to_index[k] = existing_idx
+
+                results = list(deduped_papers.values())
 
                 q_tokens = self._tokenize(clean_query)
+                clean_q_lower = clean_query.strip().lower()
 
                 def _rank_key(p: ScholarlyPaperMetadata) -> tuple:
                     has_oa_pdf = p.access_status == "open_access_pdf" and bool(p.pdf_url)
+                    is_peer_reviewed = bool(p.is_peer_reviewed)
                     is_arxiv_oa = has_oa_pdf and bool(
                         p.arxiv_id or (p.pdf_url and "arxiv.org" in p.pdf_url.lower())
                     )
+
+                    # Strict 6-Tier Hierarchy:
+                    if is_peer_reviewed and is_arxiv_oa:
+                        tier = 1  # Bậc 1: Peer-Reviewed + arXiv Open Access PDF
+                    elif is_peer_reviewed and has_oa_pdf:
+                        tier = 2  # Bậc 2: Peer-Reviewed + Publisher Open Access PDF
+                    elif not is_peer_reviewed and is_arxiv_oa:
+                        tier = 3  # Bậc 3: High-Relevance arXiv Preprints (Open Access PDF)
+                    elif is_peer_reviewed and not has_oa_pdf:
+                        tier = 4  # Bậc 4: Peer-Reviewed Abstract-Only (Closed Access)
+                    elif has_oa_pdf and not is_peer_reviewed:
+                        tier = 5  # Bậc 5: General Open Access PDF (Unvetted)
+                    else:
+                        tier = 6  # Bậc 6: Other / Filtered
+
+                    cand_title_lower = (p.title or "").strip().lower()
+                    is_exact_match = (
+                        0
+                        if (
+                            clean_q_lower == cand_title_lower
+                            or clean_q_lower in cand_title_lower
+                            or cand_title_lower in clean_q_lower
+                        )
+                        else 1
+                    )
+
+                    jaccard = self._jaccard_similarity(q_tokens, self._tokenize(p.title))
+                    citations = getattr(p, "citation_count", None) or 0
+                    year = getattr(p, "year", None) or p.publication_year or 0
+
                     return (
-                        0 if (has_oa_pdf and p.is_peer_reviewed) else 1,
-                        0 if is_arxiv_oa else 1,
-                        0 if has_oa_pdf else 1,
-                        0 if p.is_peer_reviewed else 1,
-                        -self._jaccard_similarity(q_tokens, self._tokenize(p.title)),
-                        -(getattr(p, "citation_count", None) or 0),
-                        -(getattr(p, "year", None) or p.publication_year or 0),
+                        tier,
+                        is_exact_match,
+                        -jaccard,
+                        -citations,
+                        -year,
                     )
 
                 results.sort(key=_rank_key)

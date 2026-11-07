@@ -50,7 +50,6 @@ class GraphQueryRequest(BaseModel):
     )
 
 
-
 class GraphQueryResponseData(BaseModel):
     """Data payload returned by GraphRAG query."""
 

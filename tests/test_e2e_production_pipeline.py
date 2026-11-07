@@ -1254,7 +1254,7 @@ async def test_subflow_5_scholarly_search_concurrent_ranking_and_junk_filter(
         access_status="open_access_pdf",
         pdf_url="https://example.com/preprint.pdf",
         is_peer_reviewed=False,
-        abstract="Preprint on optimization dynamics with empirical evaluation across benchmark datasets.",
+        abstract="Preprint on optimization dynamics with empirical evaluation across benchmark datasets and theoretical convergence bounds in distributed systems.",
     )
     c4_peer_no_pdf = ScholarlyPaperSearchResult(
         title="Journal of Supercomputing Review",
@@ -1320,9 +1320,9 @@ async def test_subflow_5_scholarly_search_concurrent_ranking_and_junk_filter(
     assert ranked[1].title == "Deep Attention Foundations"
     assert "arxiv.org" in (ranked[1].pdf_url or "")
 
-    # 4. Tier 3: c3_other_oa ranks ahead of c4_peer_no_pdf
-    assert ranked[2].title == "Preprint on Optimization Methods"
-    assert ranked[3].title == "Journal of Supercomputing Review"
+    # 4. Tier 4: c4_peer_no_pdf (Peer-Reviewed Abstract-Only) ranks ahead of Tier 5 c3_other_oa (Unvetted OA PDF)
+    assert ranked[2].title == "Journal of Supercomputing Review"
+    assert ranked[3].title == "Preprint on Optimization Methods"
 
 
 @pytest.mark.asyncio
@@ -1514,8 +1514,7 @@ async def test_subflow_7_writing_coauthor_author_mutation_and_reasoning(
     ]
     assert len(reasoning_events) >= 2
     reasoning_texts = " ".join(
-        (e.get("text") or e.get("data", {}).get("text") or "")
-        for e in reasoning_events
+        (e.get("text") or e.get("data", {}).get("text") or "") for e in reasoning_events
     )
     assert "[reason_and_plan]" in reasoning_texts
 
@@ -1593,4 +1592,3 @@ async def test_subflow_8_wiki_pages_clean_of_corruption_and_auto_repair(
     for p_sum in list_resp.data.pages:
         if p_sum.markdown_content:
             assert "922233" not in p_sum.markdown_content
-

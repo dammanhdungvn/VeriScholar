@@ -535,10 +535,16 @@ async def test_latex_coauthor_section_and_abstract_edits() -> None:
     ):
         events_section.append(ev)
 
-    section_updates = [e for e in events_section if (e.get("type") or e.get("event")) == "content_update"]
+    section_updates = [
+        e for e in events_section if (e.get("type") or e.get("event")) == "content_update"
+    ]
     assert len(section_updates) > 0
     new_tex = section_updates[0]["data"]["content"]
-    assert ("\\section{Kết luận" in new_tex or "\\section{Conclusion" in new_tex or "Kết luận" in new_tex)
+    assert (
+        "\\section{Kết luận" in new_tex
+        or "\\section{Conclusion" in new_tex
+        or "Kết luận" in new_tex
+    )
 
     # 2. Abstract edit: Cập nhật abstract: Nghiên cứu này đề xuất giải pháp đột phá...
     events_abstract = []
@@ -551,7 +557,9 @@ async def test_latex_coauthor_section_and_abstract_edits() -> None:
     ):
         events_abstract.append(ev)
 
-    abstract_updates = [e for e in events_abstract if (e.get("type") or e.get("event")) == "content_update"]
+    abstract_updates = [
+        e for e in events_abstract if (e.get("type") or e.get("event")) == "content_update"
+    ]
     assert len(abstract_updates) > 0
     new_tex2 = abstract_updates[0]["data"]["content"]
     assert "giải pháp đột phá về trí tuệ nhân tạo" in new_tex2
@@ -628,7 +636,9 @@ async def test_latex_coauthor_yields_reasoning_trace_events() -> None:
     ):
         events.append(ev)
 
-    reasoning_events = [e for e in events if (e.get("type") or e.get("event")) in ("reasoning", "thought")]
+    reasoning_events = [
+        e for e in events if (e.get("type") or e.get("event")) in ("reasoning", "thought")
+    ]
     assert len(reasoning_events) >= 3
 
     # Check that events have reasoning text / trace steps
@@ -688,5 +698,3 @@ async def test_latex_coauthor_reasoning_effort_guarded_by_model() -> None:
 
     assert len(captured_kwargs) > 0
     assert captured_kwargs[0].get("reasoning_effort") == "high"
-
-

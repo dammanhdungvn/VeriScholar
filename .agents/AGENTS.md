@@ -21,7 +21,7 @@ Toàn bộ mã nguồn phải bám sát 100% tài liệu nghiệp vụ tại [`d
 6. **Quy Chuẩn Ngôn Từ & Bố Cục Tối Giản 80/20 (Product-Grade Radical Minimalism):** Tuyệt đối cấm văn mẫu, khẩu hiệu sáo rỗng, tên thuật toán (AES-256, HMAC, SHA-256), chuẩn kỹ thuật (ISO 32000-1, RFC), cơ chế nội bộ (RAM Zero-Retention, Token TTL, UUID) và mã màu kỹ thuật (#hex) trên giao diện. Danh xưng không cần thiết bị loại bỏ; trạng thái xác thực biểu thị bằng icon tích xanh nhỏ cạnh họ tên người dùng thay vì badge cồng kềnh; giao diện chỉ giữ lại các thành phần cốt lõi thật sự cần thiết theo chuẩn các sản phẩm quốc tế hàng đầu (Apple, Stripe, Linear, Claude).
 7. **Quy Chuẩn Đồng Bộ VPS Tự Động Sau Mỗi Task (In-Plan VPS Sync Protocol):**
    Khi thực thi các Task trong Implementation Plan (trên bất kỳ nhánh nào), sau mỗi bước `git commit` thành công, agent bắt buộc chạy `bash scripts/deploy_to_vps.sh --fast`. Nếu máy chủ VPS đang bật, thay đổi sẽ được cập nhật trực tiếp lên `https://verischolar.duckdns.org` để người dùng kiểm tra từ xa mà không cần đẩy vào nhánh `main`; nếu VPS đang tắt (để tiết kiệm chi phí), script tự động nhận diện trong 1 giây và bỏ qua an toàn với exit code 0.
-
+8. Tuyệt đối không sử dụng đường dẫn tuyệt đối máy cá nhân
 ---
 
 ## 3. Bộ Định Tuyến Kỹ Năng (Skill Router - Progressive Disclosure)

@@ -38,9 +38,7 @@ class UserApiKeyRepository:
         res = await self.db.execute(stmt)
         return res.scalars().first()
 
-    async def get_decrypted_key(
-        self, user_id: UUID | str, provider: str = "openai"
-    ) -> str | None:
+    async def get_decrypted_key(self, user_id: UUID | str, provider: str = "openai") -> str | None:
         """Retrieve and decrypt an active BYOK key for user and provider.
 
         Checks UserApiKeyModel first. If not found or fails and provider is openai,

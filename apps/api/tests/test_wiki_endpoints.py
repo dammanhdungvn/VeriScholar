@@ -321,4 +321,3 @@ async def test_list_wiki_pages_auto_repairs_corrupted_rows(
     ).scalar_one()
     assert "922233" not in refetched_attn.markdown_content
     assert r"\text{Attention}" in refetched_attn.markdown_content
-
