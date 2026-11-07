@@ -1,15 +1,15 @@
 """Repository for managing and resolving User BYOK API Keys."""
 
-from typing import Any
 from uuid import UUID
+
+import structlog
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.core.config import settings
 from api.core.crypto import CryptoError, decrypt_byok_key
 from api.db.models.user import UserModel
 from api.db.models.user_api_key import UserApiKeyModel
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-import structlog
 
 logger = structlog.get_logger(__name__)
 
@@ -74,8 +74,12 @@ class UserApiKeyRepository:
                     if decrypted and decrypted.strip():
                         return decrypted.strip()
             except CryptoError as ce:
-                logger.warning("user_model_byok_decrypt_failed", user_id=str(user_id), error=str(ce))
+                logger.warning(
+                    "user_model_byok_decrypt_failed", user_id=str(user_id), error=str(ce)
+                )
             except Exception as exc:
-                logger.warning("user_model_byok_lookup_failed", user_id=str(user_id), error=str(exc))
+                logger.warning(
+                    "user_model_byok_lookup_failed", user_id=str(user_id), error=str(exc)
+                )
 
         return None

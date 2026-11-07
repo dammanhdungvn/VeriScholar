@@ -187,4 +187,27 @@ describe("SocraticThinkingBlock Component", () => {
     expect(screen.getByText("gpt-4o")).toBeInTheDocument();
     expect(screen.getByText(/effort: medium/i)).toBeInTheDocument();
   });
+
+  it("parses model and reasoning effort badges even with trailing period", () => {
+    const multiStepThought =
+      "• [Bước 1 — Phân tích ý định & câu hỏi]: Phân tích câu hỏi (Model: o3-mini, Reasoning: high).";
+
+    const message: ChatMessage = {
+      id: "asst-6",
+      session_id: "s-1",
+      role: "assistant",
+      content: "Answer",
+      created_at: new Date().toISOString(),
+      is_streaming: false,
+      thought: multiStepThought,
+    };
+
+    render(<SocraticThinkingBlock message={message} />);
+    const header = screen.getByRole("button");
+    fireEvent.click(header);
+
+    expect(screen.getByText("o3-mini")).toBeInTheDocument();
+    expect(screen.getByText(/effort: high/i)).toBeInTheDocument();
+    expect(screen.getByText("Phân tích câu hỏi")).toBeInTheDocument();
+  });
 });

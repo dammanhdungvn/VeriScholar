@@ -230,7 +230,9 @@ class SessionChatMessageRequest(BaseModel):
     )
     reasoning_effort: ReasoningEffortLevel | None = Field(
         default="medium",
-        description="Mức độ suy luận độc lập với nhà cung cấp (off, low, medium, high, light, extra_high)",
+        description=(
+            "Mức độ suy luận độc lập với nhà cung cấp (off, low, medium, high, light, extra_high)"
+        ),
     )
     interactive_response: dict[str, Any] | None = Field(
         default=None,

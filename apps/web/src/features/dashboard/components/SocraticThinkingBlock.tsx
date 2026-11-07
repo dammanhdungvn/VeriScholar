@@ -25,7 +25,7 @@ function renderReasoningTrace(thought: string) {
 
           // Parse optional badges: (Model: ..., Reasoning: ...)
           const modelBadgeMatch = body.match(
-            /\((?:Model:\s*([^,)]+))?(?:,\s*)?(?:Reasoning:\s*([^)]+))?\)$/i
+            /\((?:Model:\s*([^,)]+))?(?:,\s*)?(?:Reasoning:\s*([^)]+))?\)\.?$/i
           );
           let modelName: string | null = null;
           let reasoningEffort: string | null = null;

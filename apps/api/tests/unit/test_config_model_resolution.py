@@ -2,9 +2,9 @@
 
 import pytest
 from api.core.config import resolve_openai_model, settings
-from api.schemas.session import SessionChatMessageRequest
 from api.schemas.draft import DraftChatStreamRequest
 from api.schemas.library import GraphQueryRequest
+from api.schemas.session import SessionChatMessageRequest
 
 
 def test_openai_model_default_setting():

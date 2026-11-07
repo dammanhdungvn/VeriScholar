@@ -1,3 +1,4 @@
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -557,6 +558,7 @@ async def test_session_chat_abstract_query_grounded_extractive_synthesis_and_rea
     monkeypatch: pytest.MonkeyPatch,
 ):
     import json
+
     from api.schemas.session import SessionChatMessageRequest
 
     session_id, doc_id = setup_attention_session

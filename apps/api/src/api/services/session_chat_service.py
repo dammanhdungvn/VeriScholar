@@ -2727,7 +2727,10 @@ class SessionChatService:
         user_id: str | UUID | None,
         requested_model: str | None,
     ) -> tuple[str | None, str, str]:
-        """Resolve effective OpenAI API key (BYOK -> system fallback), normalized model, and base URL."""
+        """Resolve effective OpenAI API credentials.
+
+        Checks BYOK -> system fallback, normalized model, and base URL.
+        """
         api_key: str | None = None
         if user_id and self.db is not None:
             try:
@@ -2778,7 +2781,8 @@ class SessionChatService:
         chunk_count = len(selected_chunks or [])
         step2 = (
             f"• [Bước 2 — Truy xuất ngữ cảnh tài liệu (Hybrid RAG)]: Đã đối chiếu {doc_count} "
-            f"bài báo ({doc_titles}) và trích xuất {chunk_count} phân đoạn có độ tương đồng cao nhất."
+            f"bài báo ({doc_titles}) và trích xuất {chunk_count} phân đoạn có "
+            "độ tương đồng cao nhất."
         )
 
         pages: set[int] = set()
@@ -2794,8 +2798,8 @@ class SessionChatService:
         pages_str = ", ".join(str(p) for p in pages_sorted) if pages_sorted else "1"
 
         step3 = (
-            f"• [Bước 3 — Kiểm chứng dẫn chứng & tọa độ PDF]: Xác thực nội dung tại Trang {pages_str} "
-            f"và đối sánh tọa độ trích dẫn trực tiếp."
+            f"• [Bước 3 — Kiểm chứng dẫn chứng & tọa độ PDF]: Xác thực nội dung tại "
+            f"Trang {pages_str} và đối sánh tọa độ trích dẫn trực tiếp."
         )
 
         step4 = (
@@ -2915,7 +2919,11 @@ class SessionChatService:
             def abstract_priority(c: dict[str, Any]) -> tuple[int, int]:
                 c_text = c["content"].lower()
                 is_p1 = 1 if c.get("page_number") == 1 else 0
-                has_kw = 1 if ("abstract" in c_text or "tóm tắt" in c_text or "propose" in c_text or "transformer" in c_text) else 0
+                has_kw = (
+                    1
+                    if any(k in c_text for k in ("abstract", "tóm tắt", "propose", "transformer"))
+                    else 0
+                )
                 return (is_p1 + has_kw, -c.get("page_number", 99))
 
             chunk_candidates.sort(key=abstract_priority, reverse=True)
@@ -3166,10 +3174,14 @@ class SessionChatService:
                 items.append(
                     f"- **Tại Trang {p_num}** [Cite:{idx}]: \"{clean_snippet}\""
                 )
+                doc_title = (
+                    chunk.get("title")
+                    or (active_documents[0].title if active_documents else "")
+                )
                 refined_citations.append({
                     "citation_id": f"cit_{idx}",
                     "document_id": str(chunk.get("document_id") or ""),
-                    "document_title": chunk.get("title") or (active_documents[0].title if active_documents else ""),
+                    "document_title": doc_title,
                     "page_number": p_num,
                     "bounding_boxes": chunk.get("bounding_boxes") or [[0.1, 0.1, 0.9, 0.3, p_num]],
                     "snippet": chunk["content"][:200],
@@ -3177,11 +3189,10 @@ class SessionChatService:
 
             summary_header = (
                 f"Dựa trên đối chiếu {doc_count_str} trong phiên nghiên cứu ({titles_str}), "
-                f"nội dung cho câu hỏi '{question}' được tổng hợp trực tiếp từ các phân đoạn nguồn:\n\n"
+                f"nội dung cho câu hỏi '{question}' được tổng hợp trực tiếp từ các phân đoạn "
+                "nguồn:\n\n"
             )
             full_text = summary_header + "\n\n".join(items)
-
-        return full_text, refined_citations
 
         return full_text, refined_citations
 
@@ -4131,6 +4142,9 @@ class SessionChatService:
                                     )
                                     if refined_citations and not citations:
                                         citations = refined_citations
+                                        evt_cit = emit("citations", {"citations": citations})
+                                        if evt_cit:
+                                            yield evt_cit
                                     clean_full_text, hint_fallback = extract_and_strip_bridge_hint(
                                         full_text
                                     )
