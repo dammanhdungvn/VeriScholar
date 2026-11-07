@@ -4,7 +4,7 @@ import {
   useDashboardStore,
   type ReasoningEffortLevel,
 } from "../stores/useDashboardStore";
-import { ModelSelectorPopover } from "@/components/shared/ModelSelectorPopover";
+import { ModelSelectorPopover, getModelDisplayName } from "@/components/shared/ModelSelectorPopover";
 
 interface ReasoningPopoverProps {
   isOpen: boolean;
@@ -130,7 +130,7 @@ export function ReasoningPopover({ isOpen, onClose }: ReasoningPopoverProps) {
     <div
       ref={popoverRef}
       role="dialog"
-      aria-label="Cài đặt mức độ suy luận 5.6 Luna"
+      aria-label={`Cài đặt mức độ suy luận (${getModelDisplayName(selectedModel)})`}
       className="absolute bottom-full mb-3 right-0 z-40 w-64 p-4 rounded-2xl bg-[#212120] text-white border border-[#38342e] shadow-[0_12px_36px_rgba(0,0,0,0.5)] select-none animate-in fade-in zoom-in-95 duration-150"
     >
       {/* Header: Level Label + Reset Button */}

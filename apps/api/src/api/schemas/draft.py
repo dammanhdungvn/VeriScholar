@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
+from core.domain.value_objects.reasoning_effort import ReasoningEffortLevel
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -305,9 +306,9 @@ class DraftChatStreamRequest(BaseModel):
         default=None,
         description="Optional LLM model override (e.g. gpt-4o, gpt-4o-mini).",
     )
-    reasoning_effort: str | None = Field(
+    reasoning_effort: ReasoningEffortLevel | None = Field(
         default="medium",
-        description="Reasoning effort level (e.g. light, medium, high).",
+        description="Reasoning effort level (off, low, medium, high, light, extra_high).",
     )
 
 

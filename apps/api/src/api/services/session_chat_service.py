@@ -3729,15 +3729,16 @@ class SessionChatService:
                                             "stream": True,
                                             "stream_options": {"include_usage": True},
                                         }
-                                        effort = (
-                                            getattr(request, "reasoning_effort", None)
-                                            or settings.REASONING_EFFORT
-                                        )
-                                        effort_params = map_reasoning_effort_to_provider(
-                                            "openai", effort
-                                        )
-                                        payload.update(effort_params)
-                                        if not effort_params:
+                                        if resolved_model.startswith(("o1", "o3")):
+                                            effort = (
+                                                getattr(request, "reasoning_effort", None)
+                                                or settings.REASONING_EFFORT
+                                            )
+                                            effort_params = map_reasoning_effort_to_provider(
+                                                "openai", effort
+                                            )
+                                            payload.update(effort_params)
+                                        else:
                                             payload["temperature"] = 0.3
 
                                         with self.ai_tracing.span(

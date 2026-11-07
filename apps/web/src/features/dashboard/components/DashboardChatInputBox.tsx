@@ -3,7 +3,7 @@ import { Plus, Mic, ArrowUp, Paperclip, X, Brain, Loader2, FileText, ChevronDown
 import { useDashboardStore } from "../stores/useDashboardStore";
 import type { ActiveContextChip } from "../stores/useWorkspaceStore";
 import { ReasoningPopover } from "./ReasoningPopover";
-import { ModelSelectorPopover } from "@/components/shared/ModelSelectorPopover";
+import { ModelSelectorPopover, getModelDisplayName } from "@/components/shared/ModelSelectorPopover";
 import { cn } from "@/lib/utils";
 
 export interface DashboardChatInputBoxProps {
@@ -307,7 +307,9 @@ export function DashboardChatInputBox({
                 title={`Mô hình: ${selectedModel}. Nhấp để đổi.`}
                 className="h-8 px-2.5 rounded-full flex items-center gap-1 text-xs font-medium bg-black/[0.04] dark:bg-white/[0.05] text-muted dark:text-zinc-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.08] hover:text-ink dark:hover:text-white transition-colors cursor-pointer"
               >
-                <span>Model</span>
+                <span data-testid="model-selector-label" className="max-w-[100px] truncate">
+                  {getModelDisplayName(selectedModel)}
+                </span>
                 <ChevronDown className="w-3 h-3 opacity-60" />
               </button>
               <ModelSelectorPopover
@@ -328,7 +330,7 @@ export function DashboardChatInputBox({
                   type="button"
                   onClick={handleReasoningButtonClick}
                   data-testid="toggle-reasoning-btn"
-                  aria-label="Cài đặt Mức độ Suy luận 5.6 Luna"
+                  aria-label={`Cài đặt mức độ suy luận (${getModelDisplayName(selectedModel)})`}
                   title={`Mức độ Suy luận: ${reasoningEffort.toUpperCase()}. Nhấp để tinh chỉnh.`}
                   className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer relative ${
                     reasoningEffort !== "light" && reasoningEffort !== "off"

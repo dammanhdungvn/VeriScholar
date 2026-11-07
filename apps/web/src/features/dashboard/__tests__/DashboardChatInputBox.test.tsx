@@ -36,7 +36,7 @@ describe("DashboardChatInputBox Component", () => {
     fireEvent.click(brainBtn);
 
     // Popover elements: Default is Light (Rule Item 7)
-    expect(screen.getByText(/5.6 Luna/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/5.6 Luna/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByTestId("reasoning-effort-label")).toHaveTextContent("Light");
     expect(screen.getByTestId("reasoning-slider")).toBeInTheDocument();
 
