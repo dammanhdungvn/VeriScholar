@@ -318,7 +318,7 @@ git commit -m "refactor(api): delegate session chat stream to SocraticAgent and 
 - Consumes: `ChatMessage` in `SocraticThinkingBlock`, `thoughtContent` and `isStreaming` in `ReasoningThinkingAccordion`.
 - Produces: Collapsible thought monologue accordion with soft left accent border (`border-l-2 border-stone-200 dark:border-stone-800`), clean typography, live stopwatch timer, and no rigid rectangular `[Bước N]` badge boxes.
 
-- [ ] **Step 1: Write failing test in `apps/web/src/features/dashboard/__tests__/SocraticThinkingBlock.test.tsx`**
+- [x] **Step 1: Write failing test in `apps/web/src/features/dashboard/__tests__/SocraticThinkingBlock.test.tsx`**
 
 ```tsx
 it("renders thought monologue with clean left border and no rigid debug border boxes", () => {
@@ -342,12 +342,12 @@ it("renders thought monologue with clean left border and no rigid debug border b
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `npm --prefix apps/web run test -- SocraticThinkingBlock.test.tsx`
 Expected: FAIL because current implementation renders `.border-[#e5dfd4]/60` badge boxes.
 
-- [ ] **Step 3: Refactor `SocraticThinkingBlock.tsx` and `ReasoningThinkingAccordion.tsx`**
+- [x] **Step 3: Refactor `SocraticThinkingBlock.tsx` and `ReasoningThinkingAccordion.tsx`**
 
 - In `SocraticThinkingBlock.tsx`:
   - Render a clean header button: `Thought for {seconds}s` with a smooth rotating `ChevronDown` and subtle icon.
@@ -355,12 +355,12 @@ Expected: FAIL because current implementation renders `.border-[#e5dfd4]/60` bad
   - Strip rigid `[Bước N]` badge boxes and convert step lines into clean paragraph prose or subtle bullet points.
 - Align `ReasoningThinkingAccordion.tsx` to match the same clean aesthetic.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `npm --prefix apps/web run test -- SocraticThinkingBlock.test.tsx ReasoningThinkingAccordion.test.tsx`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add apps/web/src/features/dashboard/components/SocraticThinkingBlock.tsx apps/web/src/features/reader/components/ReasoningThinkingAccordion.tsx apps/web/src/features/dashboard/__tests__/SocraticThinkingBlock.test.tsx

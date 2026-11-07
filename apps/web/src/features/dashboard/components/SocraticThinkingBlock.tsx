@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
-import { Brain, Loader2, ChevronDown, ChevronRight } from "lucide-react";
+import { Brain, Loader2, ChevronDown } from "lucide-react";
+import { cn } from "@/lib/utils";
 import type { ChatMessage } from "@/types/dashboard";
 
 export interface SocraticThinkingBlockProps {
@@ -15,7 +16,7 @@ function renderReasoningTrace(thought: string) {
   }
 
   return (
-    <div className="space-y-1.5 not-italic">
+    <div className="space-y-2 not-italic">
       {lines.map((line, idx) => {
         const trimmed = line.trim();
         const stepMatch = trimmed.match(/^[•\-*]?\s*\[(Bước\s*\d+[^\]]*)\]:\s*(.*)$/i);
@@ -36,27 +37,24 @@ function renderReasoningTrace(thought: string) {
           }
 
           return (
-            <div
-              key={idx}
-              className="p-2 rounded-lg bg-black/[0.02] dark:bg-white/[0.02] border border-[#e5dfd4]/60 dark:border-zinc-800/80 text-3xs space-y-1"
-            >
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="font-semibold text-coral-600 dark:text-coral-400 font-mono">
+            <div key={idx} className="space-y-0.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-semibold text-zinc-700 dark:text-zinc-300">
                   [{stepTitle}]
                 </span>
                 {(modelName || reasoningEffort) && (
-                  <div className="flex items-center gap-1.5 text-4xs font-mono">
+                  <span className="inline-flex items-center gap-1.5 text-3xs font-mono">
                     {modelName && (
-                      <span className="px-1.5 py-0.5 rounded bg-zinc-200/70 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-medium">
+                      <span className="px-1.5 py-0.5 rounded bg-zinc-200/60 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 font-medium">
                         {modelName}
                       </span>
                     )}
                     {reasoningEffort && (
-                      <span className="px-1.5 py-0.5 rounded bg-coral-100/70 dark:bg-coral-950/60 text-coral-700 dark:text-coral-300 font-medium">
+                      <span className="px-1.5 py-0.5 rounded bg-coral-100/60 dark:bg-coral-950/40 text-coral-600 dark:text-coral-400 font-medium">
                         effort: {reasoningEffort}
                       </span>
                     )}
-                  </div>
+                  </span>
                 )}
               </div>
               <p className="text-zinc-600 dark:text-zinc-400 leading-relaxed font-sans">
@@ -67,7 +65,7 @@ function renderReasoningTrace(thought: string) {
         }
 
         return (
-          <p key={idx} className="text-zinc-600 dark:text-zinc-400 leading-relaxed">
+          <p key={idx} className="text-zinc-600 dark:text-zinc-400 leading-relaxed font-sans">
             {line}
           </p>
         );
@@ -80,10 +78,10 @@ function renderReasoningTrace(thought: string) {
  * SocraticThinkingBlock:
  * Minimalist AI reasoning presentation modeled after leading AI research platforms
  * (Claude, DeepSeek, ChatGPT).
- * - During streaming: displays a subtle live stopwatch ("Thought for Xs >") and optional
+ * - During streaming: displays a subtle live stopwatch ("Thought for Xs") and optional
  *   streaming thought monologue.
- * - When finished: automatically collapses into a clean, single-line header ("Thought for Xs >").
- * - When expanded: reveals the pure internal thought monologue without robotic debug logs.
+ * - When finished: automatically collapses into a clean, single-line header ("Thought for Xs").
+ * - When expanded: reveals the pure internal thought monologue with a soft left accent border.
  */
 export function SocraticThinkingBlock({ message }: SocraticThinkingBlockProps) {
   const isStreaming = Boolean(message.is_streaming);
@@ -135,24 +133,22 @@ export function SocraticThinkingBlock({ message }: SocraticThinkingBlockProps) {
     return (
       <div
         data-testid="socratic-thinking-block"
-        className="p-2.5 rounded-xl bg-[#f4efe6]/60 dark:bg-[#211f1c]/60 border border-[#e5dfd4] dark:border-[#332f28] text-2xs space-y-2"
+        className="my-1.5 text-xs space-y-1.5"
       >
         {/* Working status indicator with live timer */}
         <div
           data-testid="socratic-working-status"
-          className="flex items-center justify-between text-coral-600 dark:text-coral-400 font-medium"
+          className="flex items-center gap-2 text-coral-600 dark:text-coral-400 font-medium select-none"
         >
-          <div className="flex items-center gap-2">
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-coral-500" />
-            <span className="font-mono">{`Thought for ${seconds}s >`}</span>
-          </div>
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-coral-500" />
+          <span className="font-mono text-xs">{`Thought for ${seconds}s`}</span>
         </div>
 
         {/* Streaming Thought Text if available */}
         {message.thought && (
           <div
             data-testid="socratic-thought-content"
-            className="pt-2 border-t border-hairline/60 dark:border-zinc-800 text-3xs font-sans leading-relaxed text-zinc-600 dark:text-zinc-400 italic pl-2 border-l-2 border-coral-500/40"
+            className="border-l-2 border-stone-200 dark:border-stone-800 pl-3.5 my-2 text-xs text-zinc-600 dark:text-zinc-400 font-sans leading-relaxed whitespace-pre-wrap"
           >
             {renderReasoningTrace(message.thought)}
           </div>
@@ -165,39 +161,30 @@ export function SocraticThinkingBlock({ message }: SocraticThinkingBlockProps) {
   return (
     <div
       data-testid="socratic-thinking-block"
-      className={
-        isExpanded
-          ? "space-y-2 p-2.5 rounded-xl bg-[#f4efe6]/60 dark:bg-[#211f1c]/60 border border-[#e5dfd4] dark:border-[#332f28] text-2xs"
-          : undefined
-      }
+      className="my-1.5 text-xs"
     >
       <button
         type="button"
         onClick={() => setIsExpanded((prev) => !prev)}
         data-testid="socratic-thinking-header"
         aria-expanded={isExpanded}
-        className={
-          isExpanded
-            ? "cursor-pointer font-medium select-none flex items-center justify-between w-full text-ink-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-200 transition-colors"
-            : "cursor-pointer font-medium select-none inline-flex items-center gap-1.5 text-ink-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-200 transition-colors text-2xs py-1 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5"
-        }
+        className="group inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors select-none py-1 px-1.5 -ml-1.5 rounded cursor-pointer"
       >
-        <div className="flex items-center gap-1.5">
-          <Brain className="w-3.5 h-3.5 text-coral-500/80" />
-          <span className="font-mono">{`Thought for ${duration}s >`}</span>
-        </div>
-        {isExpanded ? (
-          <ChevronDown className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
-        ) : (
-          <ChevronRight className="w-3.5 h-3.5 text-muted dark:text-zinc-400 sr-only" />
-        )}
+        <Brain className="w-3.5 h-3.5 text-coral-500/80 group-hover:text-coral-600 transition-colors shrink-0" />
+        <span className="font-mono text-xs">{`Thought for ${duration}s`}</span>
+        <ChevronDown
+          className={cn(
+            "w-3.5 h-3.5 text-zinc-400 transition-transform duration-200 shrink-0",
+            isExpanded && "rotate-180"
+          )}
+        />
       </button>
 
       {/* Expanded Thought Monologue */}
       {isExpanded && message.thought && (
         <div
           data-testid="socratic-thought-content"
-          className="mt-2 pt-2 border-t border-[#e5dfd4]/60 dark:border-zinc-800 text-3xs font-sans leading-relaxed text-zinc-600 dark:text-zinc-400 italic pl-2 border-l-2 border-coral-500/40"
+          className="border-l-2 border-stone-200 dark:border-stone-800 pl-3.5 my-2 text-xs text-zinc-600 dark:text-zinc-400 font-sans leading-relaxed whitespace-pre-wrap"
         >
           {renderReasoningTrace(message.thought)}
         </div>

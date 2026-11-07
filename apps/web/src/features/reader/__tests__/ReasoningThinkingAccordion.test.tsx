@@ -34,4 +34,18 @@ describe("ReasoningThinkingAccordion Component", () => {
     fireEvent.click(trigger);
     expect(screen.queryByText(/Phân tích định lý.../i)).not.toBeInTheDocument();
   });
+
+  it("renders thought monologue with clean left border and rotating chevron", () => {
+    const { container } = render(
+      <ReasoningThinkingAccordion
+        thoughtContent="Thought monologue trace"
+        isStreaming={false}
+        defaultExpanded={true}
+      />
+    );
+    const content = screen.getByTestId("reasoning-thought-content");
+    expect(content).toHaveClass("border-l-2");
+    expect(content).toHaveClass("border-stone-200");
+    expect(container.querySelectorAll(".border-\\[\\#e5dfd4\\]\\/60").length).toBe(0);
+  });
 });
