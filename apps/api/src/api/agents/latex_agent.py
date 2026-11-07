@@ -19,6 +19,7 @@ from typing import Any, TypedDict
 from uuid import UUID, uuid4
 
 import structlog
+from core.domain.value_objects.reasoning_effort import map_reasoning_effort_to_provider
 from core.services.latex_log_parser import LatexDiagnostic
 from langgraph.graph import END, StateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -594,19 +595,45 @@ def inject_rag_context(
     return main_tex + f"\n{snippet}\n"
 
 
+def _find_author_span(curr_tex: str) -> tuple[int, int, str] | None:
+    match = re.search(r"\\author\s*\{", curr_tex)
+    if not match:
+        return None
+    open_brace = match.end() - 1
+    depth = 0
+    for i in range(open_brace, len(curr_tex)):
+        if curr_tex[i] in ("{", "}"):
+            bs_count = 0
+            p = i - 1
+            while p >= 0 and curr_tex[p] == "\\":
+                bs_count += 1
+                p -= 1
+            if bs_count % 2 == 1:
+                continue
+
+            if curr_tex[i] == "{":
+                depth += 1
+            elif curr_tex[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    return (match.start(), i + 1, curr_tex[open_brace + 1 : i])
+    return None
+
+
 def _format_author_add(curr_tex: str, new_author: str) -> str:
-    author_pattern = re.compile(r"\\author\{([\s\S]*?)\}", re.DOTALL)
-    m = author_pattern.search(curr_tex)
-    if m:
-        existing_body = m.group(1).strip()
-        if new_author in existing_body:
+    author_span = _find_author_span(curr_tex)
+    if author_span:
+        start, end, existing_body = author_span
+        existing_body_stripped = existing_body.strip()
+        if new_author in existing_body_stripped:
             return curr_tex
-        clean_body = re.sub(r"\\\\+\s*$", "", existing_body).strip()
+        clean_body = re.sub(r"\\\\+\s*$", "", existing_body_stripped).strip()
         if clean_body:
             new_body = f"{clean_body} \\\\\n  \\textbf{{{new_author}}} \\\\"
         else:
             new_body = f"\\textbf{{{new_author}}} \\\\"
-        return curr_tex[: m.start()] + f"\\author{{\n  {new_body}\n}}" + curr_tex[m.end() :]
+        rep = f"\\author{{\n  {new_body}\n}}"
+        return curr_tex[:start] + rep + curr_tex[end:]
     else:
         rep = f"\n\\author{{\n  \\textbf{{{new_author}}} \\\\\n}}\n"
         if r"\begin{document}" in curr_tex:
@@ -616,11 +643,11 @@ def _format_author_add(curr_tex: str, new_author: str) -> str:
 
 
 def _format_author_replace(curr_tex: str, new_author: str) -> str:
-    author_pattern = re.compile(r"\\author\{([\s\S]*?)\}", re.DOTALL)
-    m = author_pattern.search(curr_tex)
+    author_span = _find_author_span(curr_tex)
     rep = f"\\author{{\n  \\textbf{{{new_author}}} \\\\\n}}"
-    if m:
-        return curr_tex[: m.start()] + rep + curr_tex[m.end() :]
+    if author_span:
+        start, end, _ = author_span
+        return curr_tex[:start] + rep + curr_tex[end:]
     else:
         if r"\begin{document}" in curr_tex:
             parts = curr_tex.split(r"\begin{document}", 1)
@@ -768,8 +795,9 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
                     "tools": LATEX_AGENT_TOOLS,
                     "tool_choice": "auto",
                 }
-                if state.get("reasoning_effort"):
-                    call_kwargs["reasoning_effort"] = state.get("reasoning_effort")
+                if model_name.startswith(("o1", "o3")) and state.get("reasoning_effort"):
+                    effort_params = map_reasoning_effort_to_provider("openai", state["reasoning_effort"])
+                    call_kwargs.update(effort_params)
 
                 resp = await create_fn(**call_kwargs)
                 choices = getattr(resp, "choices", None) or (

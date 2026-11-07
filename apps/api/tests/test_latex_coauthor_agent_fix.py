@@ -470,6 +470,32 @@ async def test_latex_coauthor_author_edits_add_and_replace() -> None:
     assert "Trần Thị B" in updated_tex2
     assert "Nguyen Van A" not in updated_tex2
 
+    # 3. Test nested braces in author block preserves valid brace balance
+    nested_braces_tex = (
+        "\\documentclass{article}\n"
+        "\\author{\\textbf{Học giả VeriScholar}^{1,2} \\\\}\n"
+        "\\begin{document}\n"
+        "\\maketitle\n"
+        "Content\n"
+        "\\end{document}"
+    )
+    events3 = []
+    async for ev in agent.run_stream(
+        draft_id=uuid4(),
+        user_id=uuid4(),
+        message="Thêm tác giả Đàm Mạnh Dũng",
+        main_tex=nested_braces_tex,
+        bib_content="",
+    ):
+        events3.append(ev)
+
+    content_updates3 = [e for e in events3 if (e.get("type") or e.get("event")) == "content_update"]
+    assert len(content_updates3) > 0
+    updated_tex3 = content_updates3[0]["data"]["content"]
+    assert "Đàm Mạnh Dũng" in updated_tex3
+    assert "Học giả VeriScholar" in updated_tex3
+    assert updated_tex3.count("{") == updated_tex3.count("}")
+
 
 @pytest.mark.asyncio
 async def test_latex_coauthor_section_and_abstract_edits() -> None:
@@ -611,4 +637,56 @@ async def test_latex_coauthor_yields_reasoning_trace_events() -> None:
         for e in reasoning_events
     )
     assert len(all_trace) > 0
+
+
+@pytest.mark.asyncio
+async def test_latex_coauthor_reasoning_effort_guarded_by_model() -> None:
+    """Verify non-reasoning models (e.g. gpt-4o-mini) do NOT receive reasoning_effort in call_kwargs."""
+    captured_kwargs: list[dict[str, Any]] = []
+
+    mock_client = MagicMock()
+
+    async def _mock_create(**kwargs: Any):
+        captured_kwargs.append(kwargs)
+        mock_choice = MagicMock()
+        mock_choice.message = MagicMock(content="Phân tích hoàn tất", tool_calls=None)
+        return MagicMock(choices=[mock_choice])
+
+    mock_client.chat = MagicMock()
+    mock_client.chat.completions = MagicMock()
+    mock_client.chat.completions.create = AsyncMock(side_effect=_mock_create)
+
+    # 1. Non-reasoning model (gpt-4o-mini) should strip/omit reasoning_effort
+    agent_non_reasoning = LatexCoauthorAgent(openai_client=mock_client)
+    async for _ in agent_non_reasoning.run_stream(
+        draft_id=uuid4(),
+        user_id=uuid4(),
+        message="Kiểm tra phân tích phong cách bài báo",
+        main_tex="\\documentclass{article}\n\\begin{document}\nTest\n\\end{document}",
+        bib_content="",
+        model="gpt-4o-mini",
+        reasoning_effort="high",
+    ):
+        pass
+
+    assert len(captured_kwargs) > 0
+    assert "reasoning_effort" not in captured_kwargs[0]
+
+    # 2. Reasoning model (o3-mini) should receive mapped reasoning_effort
+    captured_kwargs.clear()
+    agent_reasoning = LatexCoauthorAgent(openai_client=mock_client)
+    async for _ in agent_reasoning.run_stream(
+        draft_id=uuid4(),
+        user_id=uuid4(),
+        message="Kiểm tra phân tích phong cách bài báo",
+        main_tex="\\documentclass{article}\n\\begin{document}\nTest\n\\end{document}",
+        bib_content="",
+        model="o3-mini",
+        reasoning_effort="high",
+    ):
+        pass
+
+    assert len(captured_kwargs) > 0
+    assert captured_kwargs[0].get("reasoning_effort") == "high"
+
 
