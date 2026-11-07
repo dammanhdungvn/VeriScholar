@@ -57,6 +57,18 @@ class DocumentListItem(BaseModel):
         description="Whether document is permanently saved to library",
     )
     created_at: datetime = Field(description="Document creation timestamp")
+    folder_id: UUID | None = Field(
+        default=None,
+        description="Associated folder UUID if categorized",
+    )
+    starred_at: datetime | None = Field(
+        default=None,
+        description="Timestamp when document was starred, or None",
+    )
+    is_starred: bool = Field(
+        default=False,
+        description="Whether document is starred in user library",
+    )
 
 
 class DocumentListPaginatedEnvelope(PaginatedResponseEnvelope[DocumentListItem]):

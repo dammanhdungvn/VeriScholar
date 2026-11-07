@@ -348,6 +348,18 @@ export function WikiGraphWorkspaceView({
                   <span>Khoảng trống nghiên cứu</span>
                 </button>
               </div>
+
+              {/* Action Toolbar: Compile Wiki from Library */}
+              <button
+                type="button"
+                data-testid="compile-wiki-toolbar-btn"
+                onClick={handleCompileWiki}
+                disabled={isCompiling}
+                className="px-2.5 py-1 rounded-lg bg-[#c15f3e] text-white text-xs font-medium hover:bg-[#a54f33] transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs disabled:opacity-50"
+              >
+                <RefreshCw className={cn("w-3 h-3", isCompiling && "animate-spin")} />
+                <span>{isCompiling ? "Đang biên soạn..." : "Biên soạn Wiki từ Thư viện"}</span>
+              </button>
             </div>
 
             {/* Sub-view 1: Compiled Pages */}
@@ -490,15 +502,6 @@ export function WikiGraphWorkspaceView({
                           Biên soạn các khái niệm học thuật, công thức toán học và liên kết [[wikilinks]] từ các bài báo trong thư viện.
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleCompileWiki}
-                        disabled={isCompiling}
-                        className="px-4 py-2 rounded-lg bg-[#c15f3e] text-white text-xs font-medium hover:bg-[#a54f33] transition-colors cursor-pointer flex items-center gap-2 shadow-xs disabled:opacity-50"
-                      >
-                        <RefreshCw className={cn("w-3.5 h-3.5", isCompiling && "animate-spin")} />
-                        <span>{isCompiling ? "Đang biên soạn..." : "Biên soạn Wiki từ Thư viện"}</span>
-                      </button>
                     </div>
                   ) : (
                     <div className="h-full flex items-center justify-center text-xs text-muted">

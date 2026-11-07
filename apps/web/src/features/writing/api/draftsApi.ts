@@ -278,6 +278,8 @@ export const draftsApi = {
       // Ignore storage errors
     }
 
+    let hasStreamedTokens = false;
+
     await fetchEventSource(url, {
       method: "POST",
       headers,
@@ -314,20 +316,28 @@ export const draftsApi = {
           }
 
           // Token emission
-          if (evName === "token") {
+          if (evName === "token" || evName === "delta") {
             const tokenStr =
               typeof parsed === "string"
                 ? parsed
                 : parsed.token || parsed.delta || parsed.text || "";
-            if (tokenStr) callbacks.onToken?.(tokenStr);
+            if (tokenStr) {
+              hasStreamedTokens = true;
+              callbacks.onToken?.(tokenStr);
+            }
           } else if (parsed.token) {
+            hasStreamedTokens = true;
             callbacks.onToken?.(parsed.token);
           }
 
           // Completion
           if (evName === "done") {
-            const answer = parsed.final_answer || parsed.data?.final_answer;
-            if (answer) {
+            const answer =
+              parsed.final_answer ||
+              parsed.data?.final_answer ||
+              parsed.answer ||
+              parsed.data?.answer;
+            if (!hasStreamedTokens && answer) {
               callbacks.onToken?.(answer);
             }
             callbacks.onComplete?.(parsed.data || parsed);
@@ -339,6 +349,7 @@ export const draftsApi = {
           }
         } catch {
           if (event.data) {
+            hasStreamedTokens = true;
             callbacks.onToken?.(event.data);
           }
         }

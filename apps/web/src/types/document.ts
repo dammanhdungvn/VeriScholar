@@ -36,6 +36,7 @@ export interface DocumentListItem {
   year?: number | null;
   folder_id?: string | null;
   starred_at?: string | null;
+  is_starred?: boolean;
   page_count?: number | null;
   file_size_bytes?: number;
 }

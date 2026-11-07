@@ -36,6 +36,8 @@ export function WritingAssistantPane({
     activeDraftId,
     draft,
     setDraft,
+    markSaved,
+    setPreviewPdfBlobUrl,
     setEditorContent,
     setEditorBibContent,
     assistantPrompt,
@@ -153,12 +155,45 @@ export function WritingAssistantPane({
             )
           );
         },
-        onComplete: (data) => {
+        onComplete: async (data) => {
           if (data?.main_tex) {
             setEditorContent(data.main_tex);
           }
           if (data?.bib_content) {
             setEditorBibContent(data.bib_content);
+          }
+
+          const currentDraft = useWritingStore.getState().draft;
+          if (currentDraft) {
+            const updatedDraft = {
+              ...currentDraft,
+              version: data?.version ?? currentDraft.version,
+              previous_snapshot:
+                data?.previous_snapshot !== undefined
+                  ? data.previous_snapshot
+                  : currentDraft.previous_snapshot,
+              content: data?.main_tex ?? currentDraft.content,
+              bib_content:
+                data?.bib_content !== undefined
+                  ? data.bib_content
+                  : currentDraft.bib_content,
+            };
+            markSaved(updatedDraft);
+          }
+          useWritingStore.setState({ isDirty: false });
+
+          // Refresh PDF preview if compilation succeeded or main_tex was updated
+          if (data?.compilation_status === "success" || data?.main_tex) {
+            const targetId = activeDraftId || currentDraft?.id;
+            if (targetId) {
+              try {
+                const blob = await draftsApi.getPreviewPdfBlob(targetId);
+                const url = URL.createObjectURL(blob);
+                setPreviewPdfBlobUrl(url);
+              } catch (e) {
+                console.error("Failed to refresh PDF preview:", e);
+              }
+            }
           }
         },
         onError: (err) => {

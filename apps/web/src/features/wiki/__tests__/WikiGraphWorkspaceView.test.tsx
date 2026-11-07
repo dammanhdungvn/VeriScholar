@@ -229,4 +229,51 @@ describe("WikiGraphWorkspaceView Component", () => {
       expect(getWikiPageSpy).toHaveBeenCalledWith("lora-adaptation");
     });
   });
+
+  it("always shows 'Biên soạn Wiki từ Thư viện' button in toolbar even when wiki pages exist", async () => {
+    vi.spyOn(libraryApi, "getLibraryGraph").mockResolvedValue({
+      nodes: [],
+      edges: [],
+      communities: [],
+      total_nodes: 0,
+      total_edges: 0,
+    });
+    vi.spyOn(libraryApi, "listWikiPages").mockResolvedValue([
+      {
+        id: "w-item-1",
+        slug: "lora-adaptation",
+        title: "LoRA Low-Rank Adaptation",
+        page_type: "method",
+        markdown_content: "Preview lead",
+        yaml_metadata: {},
+        wikilinks: ["transformer"],
+        created_at: "2026-10-25T10:00:00Z",
+        updated_at: "2026-10-25T10:00:00Z",
+      },
+    ]);
+    vi.spyOn(libraryApi, "getWikiPage").mockResolvedValue({
+      id: "w-item-1",
+      slug: "lora-adaptation",
+      title: "LoRA Low-Rank Adaptation",
+      page_type: "method",
+      markdown_content: "Content",
+      yaml_metadata: {},
+      wikilinks: [],
+      created_at: "2026-10-25T10:00:00Z",
+      updated_at: "2026-10-25T10:00:00Z",
+    });
+
+    renderWithProviders(<WikiGraphWorkspaceView />);
+
+    const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
+    fireEvent.click(wikiTabBtn);
+
+    await waitFor(() => {
+      expect(screen.getAllByText("LoRA Low-Rank Adaptation").length).toBeGreaterThanOrEqual(1);
+    });
+
+    // The toolbar button is visible and clickable even though wiki pages are already loaded
+    const compileBtn = screen.getByTestId("compile-wiki-toolbar-btn");
+    expect(compileBtn).toBeInTheDocument();
+  });
 });

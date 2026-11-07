@@ -168,6 +168,17 @@ export const documentsApi = {
   },
 
   /**
+   * POST /api/v1/documents/{id}:toggle-star
+   * Chuyển đổi trạng thái lưu trữ giữa starred và unstarred.
+   */
+  async toggleStarDocument(documentId: string, folderId?: string | null): Promise<DocumentStarResponseData> {
+    return apiClient<DocumentStarResponseData>(`/documents/${documentId}:toggle-star`, {
+      method: "POST",
+      body: JSON.stringify({ folder_id: folderId ?? null }),
+    });
+  },
+
+  /**
    * 7. DELETE /api/v1/documents/{id}
    * Xóa bài báo theo đồ thị phụ thuộc (Cascade Purge)
    */

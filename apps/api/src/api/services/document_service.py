@@ -939,6 +939,12 @@ class DocumentService:
                 status=doc.status,
                 is_persistent=doc.is_persistent,
                 created_at=doc.created_at,
+                folder_id=getattr(doc, "folder_id", None),
+                starred_at=getattr(doc, "starred_at", None)
+                or (doc.created_at if getattr(doc, "is_starred", False) else None),
+                is_starred=bool(
+                    getattr(doc, "is_starred", False) or getattr(doc, "starred_at", None)
+                ),
             )
             for doc in documents
         ]

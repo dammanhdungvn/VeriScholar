@@ -99,7 +99,9 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
 
   // Filter based on active tab and search query - strict persistence for My Library
   const documents = useMemo(() => {
-    let result = rawDocuments.filter((d) => Boolean(d.is_persistent || d.starred_at || d.folder_id));
+    let result = rawDocuments.filter((d) =>
+      Boolean(d.is_persistent || d.starred_at || d.is_starred || d.folder_id)
+    );
 
     if (activeTab === "folders" && selectedFolderId) {
       result = result.filter((d) => d.folder_id === selectedFolderId);
@@ -148,7 +150,12 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
 
   const handleToggleStar = async (doc: DocumentListItem, e: React.MouseEvent) => {
     e.stopPropagation();
-    setMoveDocTarget(doc);
+    try {
+      await documentsApi.toggleStarDocument(doc.id);
+      await refetch();
+    } catch (err) {
+      console.warn("Failed to toggle star:", err);
+    }
   };
 
   const handleDeleteFolder = async (folder: FolderItem) => {
@@ -617,7 +624,7 @@ function DocumentGrid({
                     <Star
                       className={cn(
                         "w-4 h-4",
-                        doc.starred_at
+                        Boolean(doc.starred_at || doc.is_starred)
                           ? "fill-amber-400 text-amber-500"
                           : "text-muted hover:text-amber-500"
                       )}
@@ -716,7 +723,7 @@ function DocumentGrid({
                 <Star
                   className={cn(
                     "w-4 h-4",
-                    doc.starred_at
+                    Boolean(doc.starred_at || doc.is_starred)
                       ? "fill-amber-400 text-amber-500"
                       : "text-muted hover:text-amber-500"
                   )}
