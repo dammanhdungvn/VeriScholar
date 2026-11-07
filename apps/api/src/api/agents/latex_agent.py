@@ -11,6 +11,7 @@ Provides:
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import re
 from collections.abc import AsyncGenerator
@@ -1658,7 +1659,23 @@ class LatexCoauthorAgent:
             with root_trace.span(name=selected_skill) as cap_span:
                 with cap_span.span(name=f"subgraph:{skill_short}") as sub_span:
                     step_k = 1
-                    async for output in self.app.astream(initial_state):
+                    astream_kwargs: dict[str, Any] = {"config": {"recursion_limit": 25}}
+                    try:
+                        sig = inspect.signature(self.app.astream)
+                        has_var_kw = any(
+                            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                        )
+                        if "config" not in sig.parameters and not has_var_kw:
+                            astream_kwargs = {}
+                    except (ValueError, TypeError):
+                        pass
+
+                    try:
+                        stream_iter = self.app.astream(initial_state, **astream_kwargs)
+                    except TypeError:
+                        stream_iter = self.app.astream(initial_state)
+
+                    async for output in stream_iter:
                         for node_name, node_delta in output.items():
                             if isinstance(node_delta, dict):
                                 if node_name == "reason_and_plan":

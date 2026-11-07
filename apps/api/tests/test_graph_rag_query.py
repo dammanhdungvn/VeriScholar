@@ -302,6 +302,7 @@ async def test_global_query_mode_scans_folder_summaries_and_hubs(
     db_session: AsyncSession,
     user_a: UserModel,
     test_folder: FolderModel,
+    paper_vaswani: DocumentModel,
 ) -> None:
     """Test Global mode uses folder community summaries and hub nodes to answer macro questions."""
     v_folder = make_unit_vector(1536, 10)
@@ -324,10 +325,11 @@ async def test_global_query_mode_scans_folder_summaries_and_hubs(
         ],
         embedding=v_folder,
     )
-    # Insert a Method Hub node
+    # Insert a Method Hub node attached to paper_vaswani in test_folder
     hub_node = GraphNodeModel(
         id=uuid4(),
         user_id=user_a.id,
+        document_id=paper_vaswani.id,
         node_type="Method",
         canonical_name="transformer",
         display_name="Transformer",
@@ -557,7 +559,19 @@ async def test_global_scan_strict_folder_scoping_no_method_dataset_leak(
     )
     node_method_nlp.document_id = doc_nlp.id
 
-    db_session.add_all([folder_2, doc_cv, node_method_cv, doc_nlp, node_method_nlp])
+    # Unattached taxonomy node (document_id=None) must also not leak when folder_id is set
+    node_unattached = GraphNodeModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        document_id=None,
+        node_type="Dataset",
+        canonical_name="unattached_imagenet",
+        display_name="Unattached ImageNet",
+    )
+
+    db_session.add_all(
+        [folder_2, doc_cv, node_method_cv, doc_nlp, node_method_nlp, node_unattached]
+    )
     await db_session.flush()
 
     service = GraphRAGService(embedding_service=None)
@@ -571,10 +585,13 @@ async def test_global_scan_strict_folder_scoping_no_method_dataset_leak(
     )
 
     hub_names = [n["name"] for n in result["subgraph"]["nodes"]]
-    # Scaled Dot-Product Attention should be present or valid
-    # ResNet Skip Connection from folder_2 MUST NOT leak into test_folder results!
+    assert "Scaled Dot-Product Attention" in hub_names
+    # ResNet Skip Connection from folder_2 and Unattached ImageNet MUST NOT leak!
     assert "ResNet Skip Connection" not in hub_names, (
         "Method from folder_2 leaked into test_folder!"
+    )
+    assert "Unattached ImageNet" not in hub_names, (
+        "Unattached Dataset node leaked into folder-scoped global scan!"
     )
 
 

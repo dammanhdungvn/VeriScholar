@@ -386,7 +386,7 @@ async def test_retrieve_and_prepare_context_executes_reranker_and_expands_equati
     assert not abstain
     chunk_indices = [c["chunk_index"] for c in chunks]
     assert 11 in chunk_indices, "Target equation chunk (11) must be retrieved"
-    assert 10 in chunk_indices or 12 in chunk_indices, (
+    assert 10 in chunk_indices and 12 in chunk_indices, (
         f"Adjacent chunks [10, 12] must be expanded for multiline formula, got {chunk_indices}"
     )
 
@@ -423,3 +423,51 @@ async def test_crag_evaluation_and_vietnamese_fts_does_not_falsely_abstain(
     )
     assert not abstain, "Must not abstain when rerank_score is strong despite cosine_sim == 0.0"
     assert verdict == "CORRECT"
+
+
+@pytest.mark.asyncio
+async def test_stream_chat_generator_always_closes_trace_span_on_early_disconnect(
+    db_session: AsyncSession,
+    test_user: UserModel,
+):
+    from unittest.mock import MagicMock
+
+    from api.schemas.session import SessionChatMessageRequest
+    from api.services.ai_tracing_service import AITracingService
+
+    sess = ResearchSessionModel(
+        id=uuid4(),
+        user_id=test_user.id,
+        title="Early Disconnect Trace Span Session",
+    )
+    db_session.add(sess)
+    await db_session.commit()
+
+    real_tracing = AITracingService()
+    mock_trace_span = MagicMock(wraps=real_tracing.trace(name="session_chat"))
+    mock_tracing = MagicMock(wraps=real_tracing)
+    mock_tracing.trace.return_value = mock_trace_span
+
+    chat_service = SessionChatService(db=db_session, ai_tracing=mock_tracing)
+
+    async def mock_disconnected() -> bool:
+        return False
+
+    gen = chat_service._stream_chat_generator(
+        session_id=sess.id,
+        user_id=test_user.id,
+        request=SessionChatMessageRequest(
+            question="Giải thích định lý bất toàn",
+            scope="multi_paper",
+        ),
+        is_disconnected=mock_disconnected,
+    )
+
+    first_event = await gen.__anext__()
+    assert "event: start" in first_event
+    assert mock_trace_span.__enter__.call_count == 1
+    assert mock_trace_span.__exit__.call_count == 0
+
+    # Simulate abrupt SSE client disconnect closing the async generator mid-turn
+    await gen.aclose()
+    assert mock_trace_span.__exit__.call_count == 1

@@ -120,12 +120,15 @@ describe("WritingAssistantPaneFix", () => {
         draft: initialDraft,
         editorContent: initialDraft.content,
         isDirty: false,
+        previewPdfBlobUrl: "blob:http://localhost/old-preview.pdf",
       });
 
       const mockPdfBlob = new Blob(["fake pdf"], { type: "application/pdf" });
       vi.mocked(draftsApi.getPreviewPdfBlob).mockResolvedValue(mockPdfBlob);
       const originalCreateObjectURL = window.URL.createObjectURL;
+      const originalRevokeObjectURL = window.URL.revokeObjectURL;
       window.URL.createObjectURL = vi.fn().mockReturnValue("blob:http://localhost/preview.pdf");
+      window.URL.revokeObjectURL = vi.fn();
 
       // Spy on streamDraftChat implementation
       const streamDraftChatSpy = vi.spyOn(draftsApi, "streamDraftChat").mockImplementation(
@@ -187,11 +190,15 @@ describe("WritingAssistantPaneFix", () => {
       // 4. Verify Undo button is now enabled
       expect(undoBtn).not.toBeDisabled();
 
-      // 5. Verify PDF preview blob was fetched and updated
+      // 5. Verify PDF preview blob was fetched, old blob URL revoked, and new URL set
       expect(draftsApi.getPreviewPdfBlob).toHaveBeenCalledWith("draft-123");
+      expect(window.URL.revokeObjectURL).toHaveBeenCalledWith(
+        "blob:http://localhost/old-preview.pdf"
+      );
       expect(useWritingStore.getState().previewPdfBlobUrl).toBe("blob:http://localhost/preview.pdf");
 
       window.URL.createObjectURL = originalCreateObjectURL;
+      window.URL.revokeObjectURL = originalRevokeObjectURL;
     });
   });
 });

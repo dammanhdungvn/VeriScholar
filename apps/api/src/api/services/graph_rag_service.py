@@ -27,9 +27,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = structlog.get_logger("api.services.graph_rag")
 
+WIKI_SNIPPET_MAX_CHARS = 1200
+
 
 class GraphRAGService:
     """Service for querying scholarly knowledge graphs and computing bibliometrics."""
+
+    WIKI_SNIPPET_MAX_CHARS = WIKI_SNIPPET_MAX_CHARS
 
     MODE_MAP = {
         "local": "local",
@@ -631,7 +635,7 @@ class GraphRAGService:
                         "chunk_id": f"wiki-{nid}",
                         "document_id": None,
                         "page_number": 1,
-                        "chunk_text": content[:1200],
+                        "chunk_text": content[:WIKI_SNIPPET_MAX_CHARS],
                         "bbox": [],
                     }
                 )
@@ -1161,7 +1165,6 @@ class GraphRAGService:
                       SELECT id FROM documents 
                       WHERE folder_id = CAST(:folder_id AS uuid) AND user_id = :user_id
                   ))
-                  OR (n.document_id IS NULL AND n.node_type IN ('Method', 'Dataset'))
               )
             GROUP BY n.id, n.node_type, n.canonical_name, n.display_name, n.metadata_json
             ORDER BY deg DESC, n.display_name ASC

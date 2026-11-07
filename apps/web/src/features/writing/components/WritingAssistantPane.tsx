@@ -189,6 +189,15 @@ export function WritingAssistantPane({
               try {
                 const blob = await draftsApi.getPreviewPdfBlob(targetId);
                 const url = URL.createObjectURL(blob);
+                const prevUrl = useWritingStore.getState().previewPdfBlobUrl;
+                if (
+                  prevUrl &&
+                  prevUrl !== url &&
+                  prevUrl.startsWith("blob:") &&
+                  typeof URL.revokeObjectURL === "function"
+                ) {
+                  URL.revokeObjectURL(prevUrl);
+                }
                 setPreviewPdfBlobUrl(url);
               } catch (e) {
                 console.error("Failed to refresh PDF preview:", e);

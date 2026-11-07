@@ -983,6 +983,7 @@ class SessionChatService:
                     "cosine_sim": 0.0,
                     "max_cosine_sim": 0.0,
                     "rrf_score": 0.0,
+                    "is_adjacent_formula_context": True,
                 }
             )
         return adjacent_chunks
@@ -1094,6 +1095,12 @@ class SessionChatService:
         if tau >= 0.35:
             if has_formula:
                 adjacent_chunks = await self._fetch_adjacent_chunks(candidate_chunks)
+                adjacent_chunks.sort(
+                    key=lambda x: (
+                        str(x.get("document_id") or ""),
+                        int(x.get("chunk_index") or 0),
+                    )
+                )
                 seen_ids: set[str] = set()
                 merged: list[dict[str, Any]] = []
                 for c in candidate_chunks:
@@ -1129,6 +1136,12 @@ class SessionChatService:
 
         if 0.20 <= tau < 0.35:
             adjacent_chunks = await self._fetch_adjacent_chunks(candidate_chunks)
+            adjacent_chunks.sort(
+                key=lambda x: (
+                    str(x.get("document_id") or ""),
+                    int(x.get("chunk_index") or 0),
+                )
+            )
             # Combine and deduplicate by chunk_id
             seen_ids = set()
             merged = []
@@ -3146,952 +3159,1006 @@ class SessionChatService:
             input=request.question,
         )
         trace_span.__enter__()
+        try:
+            evt_start = emit("start", start_payload)
+            if evt_start:
+                yield evt_start
 
-        evt_start = emit("start", start_payload)
-        if evt_start:
-            yield evt_start
-
-        # 0. Admit Turn: Input Guardrail & Anchor Memory Loader
-        with self.ai_tracing.span(
-            name="admit_turn",
-            input=request.question,
-            as_type="guardrail",
-        ) as admit_span:
+            # 0. Admit Turn: Input Guardrail & Anchor Memory Loader
             with self.ai_tracing.span(
-                name="input_guardrail_scan",
+                name="admit_turn",
                 input=request.question,
-                metadata={"phase": "input_guardrail"},
                 as_type="guardrail",
-            ) as guard_span:
-                input_guard = AIGuardrailsService.scan_user_input(request.question)
-                guard_span.set_output(
-                    {
-                        "is_safe": input_guard.is_safe,
-                        "violation_type": input_guard.violation_type,
+            ) as admit_span:
+                with self.ai_tracing.span(
+                    name="input_guardrail_scan",
+                    input=request.question,
+                    metadata={"phase": "input_guardrail"},
+                    as_type="guardrail",
+                ) as guard_span:
+                    input_guard = AIGuardrailsService.scan_user_input(request.question)
+                    guard_span.set_output(
+                        {
+                            "is_safe": input_guard.is_safe,
+                            "violation_type": input_guard.violation_type,
+                        }
+                    )
+                    guard_span.score(name="input_safety", value=1.0 if input_guard.is_safe else 0.0)
+
+                if not input_guard.is_safe:
+                    admit_span.set_output(
+                        {"status": "blocked", "violation_type": input_guard.violation_type}
+                    )
+                    trace_span.set_output({"finish_reason": "blocked_by_guardrail"})
+                    logger.warning(
+                        "chat_query_blocked_by_guardrail",
+                        session_id=str(session_id),
+                        violation_type=input_guard.violation_type,
+                        pattern=input_guard.matched_pattern,
+                    )
+                    if input_guard.violation_type == "OUT_OF_ACADEMIC_SCOPE":
+                        thought_msg = (
+                            "Phát hiện câu hỏi nằm ngoài phạm vi học thuật "
+                            "(OUT_OF_ACADEMIC_SCOPE). "
+                            "Kích hoạt cơ chế định hướng học thuật (Academic Scope Guardrail)."
+                        )
+                    else:
+                        thought_msg = (
+                            f"Phát hiện cảnh báo an toàn ({input_guard.violation_type}). "
+                            "Kích hoạt cơ chế từ chối học thuật (Academic Abstention Guardrail)."
+                        )
+                    evt_reasoning = emit(
+                        "reasoning",
+                        {"thought": thought_msg},
+                    )
+                    if evt_reasoning:
+                        yield evt_reasoning
+
+                    refusal_text = (
+                        input_guard.refusal_reason
+                        or "Yêu cầu không thuộc phạm vi phân tích học thuật của tài liệu."
+                    )
+                    evt_token = emit("token", {"token": refusal_text})
+                    if evt_token:
+                        yield evt_token
+
+                    latency_ms = (time.perf_counter() - start_time) * 1000
+                    prompt_tokens = len(request.question.split()) * 2
+                    completion_tokens = len(refusal_text.split())
+                    done_payload = {
+                        "type": "done",
+                        "finish_reason": "blocked_by_guardrail",
+                        "prompt_tokens": prompt_tokens,
+                        "completion_tokens": completion_tokens,
+                        "total_tokens": prompt_tokens + completion_tokens,
+                        "latency_ms": round(latency_ms, 1),
+                        "citations_count": 0,
+                        "intent": IntentType.ADVERSARIAL_OUT_OF_DOMAIN.value,
+                        "ambiguity_type": AmbiguityType.SCOPE_MISMATCH.value,
                     }
-                )
-                guard_span.score(name="input_safety", value=1.0 if input_guard.is_safe else 0.0)
 
-            if not input_guard.is_safe:
-                admit_span.set_output(
-                    {"status": "blocked", "violation_type": input_guard.violation_type}
-                )
-                trace_span.set_output({"finish_reason": "blocked_by_guardrail"})
-                logger.warning(
-                    "chat_query_blocked_by_guardrail",
-                    session_id=str(session_id),
-                    violation_type=input_guard.violation_type,
-                    pattern=input_guard.matched_pattern,
-                )
-                if input_guard.violation_type == "OUT_OF_ACADEMIC_SCOPE":
-                    thought_msg = (
-                        "Phát hiện câu hỏi nằm ngoài phạm vi học thuật (OUT_OF_ACADEMIC_SCOPE). "
-                        "Kích hoạt cơ chế định hướng học thuật (Academic Scope Guardrail)."
+                    turn_model = SessionTurnModel(
+                        id=turn_id,
+                        session_id=session_id,
+                        question=request.question,
+                        answer=refusal_text,
+                        citations=[],
+                        prompt_tokens=prompt_tokens,
+                        completion_tokens=completion_tokens,
+                        latency_ms=int(latency_ms),
+                        finish_reason="blocked_by_guardrail",
+                        created_at=datetime.now(UTC),
                     )
-                else:
-                    thought_msg = (
-                        f"Phát hiện cảnh báo an toàn ({input_guard.violation_type}). "
-                        "Kích hoạt cơ chế từ chối học thuật (Academic Abstention Guardrail)."
-                    )
-                evt_reasoning = emit(
-                    "reasoning",
-                    {"thought": thought_msg},
-                )
-                if evt_reasoning:
-                    yield evt_reasoning
+                    self.db.add(turn_model)
+                    try:
+                        await self.db.commit()
+                    except Exception as db_err:
+                        logger.error("failed_to_persist_guardrail_turn", error=str(db_err))
+                        await self.db.rollback()
 
-                refusal_text = (
-                    input_guard.refusal_reason
-                    or "Yêu cầu không thuộc phạm vi phân tích học thuật của tài liệu."
-                )
-                evt_token = emit("token", {"token": refusal_text})
-                if evt_token:
-                    yield evt_token
+                    evt_done = emit("done", done_payload)
+                    if evt_done:
+                        yield evt_done
+                    yield "data: [DONE]\n\n"
 
-                latency_ms = (time.perf_counter() - start_time) * 1000
-                prompt_tokens = len(request.question.split()) * 2
-                completion_tokens = len(refusal_text.split())
-                done_payload = {
-                    "type": "done",
-                    "finish_reason": "blocked_by_guardrail",
-                    "prompt_tokens": prompt_tokens,
-                    "completion_tokens": completion_tokens,
-                    "total_tokens": prompt_tokens + completion_tokens,
-                    "latency_ms": round(latency_ms, 1),
-                    "citations_count": 0,
-                    "intent": IntentType.ADVERSARIAL_OUT_OF_DOMAIN.value,
-                    "ambiguity_type": AmbiguityType.SCOPE_MISMATCH.value,
-                }
+                    return
 
-                turn_model = SessionTurnModel(
-                    id=turn_id,
-                    session_id=session_id,
-                    question=request.question,
-                    answer=refusal_text,
-                    citations=[],
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                    latency_ms=int(latency_ms),
-                    finish_reason="blocked_by_guardrail",
-                    created_at=datetime.now(UTC),
-                )
-                self.db.add(turn_model)
+                # Retrieve recent conversation turns for conversational memory and query improvement
+                history_turns: list[SessionTurnModel] = []
+                chat_history_for_transform: list[dict[str, str]] = []
                 try:
-                    await self.db.commit()
-                except Exception as db_err:
-                    logger.error("failed_to_persist_guardrail_turn", error=str(db_err))
-                    await self.db.rollback()
+                    recent_turns_stmt = (
+                        select(SessionTurnModel)
+                        .where(SessionTurnModel.session_id == session_id)
+                        .order_by(SessionTurnModel.created_at.desc())
+                        .limit(20)
+                    )
+                    r_res = await self.db.execute(recent_turns_stmt)
+                    history_turns = list(reversed(r_res.scalars().all()))
+                    for turn in history_turns[-5:]:
+                        if turn.question:
+                            chat_history_for_transform.append(
+                                {"role": "user", "content": turn.question}
+                            )
+                        if turn.answer:
+                            chat_history_for_transform.append(
+                                {"role": "assistant", "content": turn.answer}
+                            )
+                except Exception as ex:
+                    logger.debug("could_not_load_turn_history", error=str(ex))
 
-                evt_done = emit("done", done_payload)
-                if evt_done:
-                    yield evt_done
-                yield "data: [DONE]\n\n"
+                active_documents: list[DocumentModel] = []
+                abstract_only_docs: list[DocumentModel] = []
+                abstract_warning = ""
 
-                trace_span.__exit__(None, None, None)
-                return
+                if target_doc_ids:
+                    doc_stmt = select(DocumentModel).where(DocumentModel.id.in_(target_doc_ids))
+                    doc_res = await self.db.execute(doc_stmt)
+                    active_documents = list(doc_res.scalars().all())
 
-            # Retrieve recent conversation turns for conversational memory and query improvement
-            history_turns: list[SessionTurnModel] = []
-            chat_history_for_transform: list[dict[str, str]] = []
-            try:
-                recent_turns_stmt = (
-                    select(SessionTurnModel)
-                    .where(SessionTurnModel.session_id == session_id)
-                    .order_by(SessionTurnModel.created_at.desc())
-                    .limit(20)
+                    # Check for abstract-only or parsing documents
+                    abstract_only_docs = [
+                        d for d in active_documents if d.status in ("abstract_only", "parsing")
+                    ]
+                    if abstract_only_docs:
+                        doc_titles = ", ".join(
+                            f"'{d.title or d.filename}'" for d in abstract_only_docs
+                        )
+                        abstract_warning = (
+                            "\n\n[CẢNH BÁO BẢO VỆ PHẠM VI HỌC THUẬT]: "
+                            f"Tài liệu {doc_titles} hiện chỉ có bản Tóm tắt (Abstract) "
+                            "hoặc đang trong tiến trình phân tích. "
+                            "Tuyệt đối KHÔNG suy đoán, bịa đặt số liệu thực nghiệm, "
+                            "công thức chi tiết hoặc kết quả thân bài "
+                            "không xuất hiện trong phần Tóm tắt này."
+                        )
+
+                with self.ai_tracing.span(
+                    name="anchor_memory_loader",
+                    input={"target_doc_ids": [str(d) for d in target_doc_ids]},
+                    metadata={
+                        "doc_count": len(active_documents),
+                        "abstract_only_count": len(abstract_only_docs),
+                    },
+                    as_type="span",
+                ) as anchor_span:
+                    anchor_span.set_output(
+                        {
+                            "loaded_documents_count": len(active_documents),
+                            "document_titles": [d.title or d.filename for d in active_documents],
+                            "abstract_only_count": len(abstract_only_docs),
+                            "has_abstract_warning": bool(abstract_warning),
+                        }
+                    )
+                admit_span.set_output(
+                    {"status": "admitted", "documents_count": len(active_documents)}
                 )
-                r_res = await self.db.execute(recent_turns_stmt)
-                history_turns = list(reversed(r_res.scalars().all()))
-                for turn in history_turns[-5:]:
-                    if turn.question:
-                        chat_history_for_transform.append(
-                            {"role": "user", "content": turn.question}
-                        )
-                    if turn.answer:
-                        chat_history_for_transform.append(
-                            {"role": "assistant", "content": turn.answer}
-                        )
-            except Exception as ex:
-                logger.debug("could_not_load_turn_history", error=str(ex))
 
-            active_documents: list[DocumentModel] = []
-            abstract_only_docs: list[DocumentModel] = []
-            abstract_warning = ""
+            # 1. Task Decomposer (chain)
+            with self.ai_tracing.span(
+                name="task_decomposer",
+                input={"question": request.question},
+                as_type="chain",
+            ) as decomp_span:
+                with self.ai_tracing.generation(
+                    name="query_condenser",
+                    input={
+                        "raw_query": request.question,
+                        "chat_history_len": len(chat_history_for_transform),
+                    },
+                ) as cond_span:
+                    condensed_query = await self._condense_query(
+                        request.question, chat_history_for_transform
+                    )
+                    cond_span.set_output({"condensed_query": condensed_query})
 
-            if target_doc_ids:
-                doc_stmt = select(DocumentModel).where(DocumentModel.id.in_(target_doc_ids))
-                doc_res = await self.db.execute(doc_stmt)
-                active_documents = list(doc_res.scalars().all())
+                with self.ai_tracing.generation(
+                    name="sub_query_planner",
+                    input={"condensed_query": condensed_query},
+                ) as sub_span:
+                    sub_queries = [condensed_query]
+                    sub_span.set_output({"sub_queries": sub_queries})
 
-                # Check for abstract-only or parsing documents
-                abstract_only_docs = [
-                    d for d in active_documents if d.status in ("abstract_only", "parsing")
-                ]
-                if abstract_only_docs:
-                    doc_titles = ", ".join(f"'{d.title or d.filename}'" for d in abstract_only_docs)
-                    abstract_warning = (
-                        "\n\n[CẢNH BÁO BẢO VỆ PHẠM VI HỌC THUẬT]: "
-                        f"Tài liệu {doc_titles} hiện chỉ có bản Tóm tắt (Abstract) "
-                        "hoặc đang trong tiến trình phân tích. "
-                        "Tuyệt đối KHÔNG suy đoán, bịa đặt số liệu thực nghiệm, "
-                        "công thức chi tiết hoặc kết quả thân bài "
-                        "không xuất hiện trong phần Tóm tắt này."
+                with self.ai_tracing.span(
+                    name="goal_review_merge",
+                    input={"sub_queries": sub_queries},
+                    as_type="span",
+                ) as goal_span:
+                    merged_goal = condensed_query
+                    goal_span.set_output({"merged_goal": merged_goal})
+
+                with self.ai_tracing.span(
+                    name="category_merge",
+                    metadata={"question_length": len(request.question)},
+                    as_type="span",
+                ) as cat_span:
+                    intent, ambiguity, interactive_options = self._classify_intent_and_ambiguity(
+                        request.question,
+                        interactive_response=request.interactive_response,
+                    )
+                    ambiguity_score = (
+                        0.0
+                        if ambiguity == AmbiguityType.NONE
+                        else (1.0 if ambiguity == AmbiguityType.UNDER_SPECIFIED_TARGET else 0.5)
+                    )
+                    cat_span.set_output(
+                        {
+                            "intent": intent.value,
+                            "ambiguity": ambiguity.value,
+                            "ambiguity_score": ambiguity_score,
+                            "has_options": bool(interactive_options),
+                        }
                     )
 
-            with self.ai_tracing.span(
-                name="anchor_memory_loader",
-                input={"target_doc_ids": [str(d) for d in target_doc_ids]},
-                metadata={
-                    "doc_count": len(active_documents),
-                    "abstract_only_count": len(abstract_only_docs),
-                },
-                as_type="span",
-            ) as anchor_span:
-                anchor_span.set_output(
-                    {
-                        "loaded_documents_count": len(active_documents),
-                        "document_titles": [d.title or d.filename for d in active_documents],
-                        "abstract_only_count": len(abstract_only_docs),
-                        "has_abstract_warning": bool(abstract_warning),
-                    }
-                )
-            admit_span.set_output({"status": "admitted", "documents_count": len(active_documents)})
-
-        # 1. Task Decomposer (chain)
-        with self.ai_tracing.span(
-            name="task_decomposer",
-            input={"question": request.question},
-            as_type="chain",
-        ) as decomp_span:
-            with self.ai_tracing.generation(
-                name="query_condenser",
-                input={
-                    "raw_query": request.question,
-                    "chat_history_len": len(chat_history_for_transform),
-                },
-            ) as cond_span:
-                condensed_query = await self._condense_query(
-                    request.question, chat_history_for_transform
-                )
-                cond_span.set_output({"condensed_query": condensed_query})
-
-            with self.ai_tracing.generation(
-                name="sub_query_planner",
-                input={"condensed_query": condensed_query},
-            ) as sub_span:
-                sub_queries = [condensed_query]
-                sub_span.set_output({"sub_queries": sub_queries})
-
-            with self.ai_tracing.span(
-                name="goal_review_merge",
-                input={"sub_queries": sub_queries},
-                as_type="span",
-            ) as goal_span:
-                merged_goal = condensed_query
-                goal_span.set_output({"merged_goal": merged_goal})
-
-            with self.ai_tracing.span(
-                name="category_merge",
-                metadata={"question_length": len(request.question)},
-                as_type="span",
-            ) as cat_span:
-                intent, ambiguity, interactive_options = self._classify_intent_and_ambiguity(
-                    request.question,
-                    interactive_response=request.interactive_response,
-                )
-                ambiguity_score = (
-                    0.0
-                    if ambiguity == AmbiguityType.NONE
-                    else (1.0 if ambiguity == AmbiguityType.UNDER_SPECIFIED_TARGET else 0.5)
-                )
-                cat_span.set_output(
-                    {
+                with self.ai_tracing.span(
+                    name="finalize",
+                    input={
+                        "merged_goal": merged_goal,
                         "intent": intent.value,
                         "ambiguity": ambiguity.value,
-                        "ambiguity_score": ambiguity_score,
-                        "has_options": bool(interactive_options),
+                    },
+                    as_type="span",
+                ) as fin_span:
+                    task_plan = {
+                        "selected_goal": merged_goal,
+                        "intent": intent.value,
+                        "ambiguity": ambiguity.value,
+                        "sub_queries": sub_queries,
                     }
-                )
+                    fin_span.set_output(task_plan)
+                    decomp_span.set_output(task_plan)
 
+            # Transparent CoT Reasoning Stream (Reasoning tokens)
+            thought = self._generate_thought_by_intent(intent, ambiguity, request.question)
+            evt_reasoning = emit("reasoning", {"thought": thought})
+            if evt_reasoning:
+                yield evt_reasoning
+
+            if interactive_options:
+                evt_opts = emit("interactive_options", interactive_options)
+                if evt_opts:
+                    yield evt_opts
+
+            # 2. Tool Discoverer (chain)
             with self.ai_tracing.span(
-                name="finalize",
-                input={
-                    "merged_goal": merged_goal,
-                    "intent": intent.value,
-                    "ambiguity": ambiguity.value,
-                },
-                as_type="span",
-            ) as fin_span:
-                task_plan = {
-                    "selected_goal": merged_goal,
-                    "intent": intent.value,
-                    "ambiguity": ambiguity.value,
-                    "sub_queries": sub_queries,
-                }
-                fin_span.set_output(task_plan)
-                decomp_span.set_output(task_plan)
+                name="tool_discoverer",
+                input={"intent": intent.value, "question": request.question},
+                as_type="chain",
+            ) as tool_disc_span:
+                with self.ai_tracing.span(
+                    name="skills_discovery",
+                    input={"available_skills_count": len(ALL_CAPABILITY_SKILLS)},
+                    output={"skills": ALL_CAPABILITY_SKILLS},
+                    as_type="span",
+                ):
+                    pass
 
-        # Transparent CoT Reasoning Stream (Reasoning tokens)
-        thought = self._generate_thought_by_intent(intent, ambiguity, request.question)
-        evt_reasoning = emit("reasoning", {"thought": thought})
-        if evt_reasoning:
-            yield evt_reasoning
+                with self.ai_tracing.span(
+                    name="skill_router",
+                    input={
+                        "intent": intent.value,
+                        "ambiguity": ambiguity.value,
+                        "has_interactive_options": bool(interactive_options),
+                    },
+                    as_type="span",
+                ) as router_span:
+                    selected_skill, synthesizer_name = self._resolve_capability_skill(
+                        question=request.question,
+                        intent=intent,
+                        ambiguity=ambiguity,
+                        target_doc_ids=target_doc_ids,
+                        interactive_options=interactive_options,
+                    )
+                    router_span.set_output(
+                        {
+                            "selected_skill": selected_skill,
+                            "synthesizer_name": synthesizer_name,
+                        }
+                    )
+                    tool_disc_span.set_output(
+                        {
+                            "selected_skill": selected_skill,
+                            "synthesizer_name": synthesizer_name,
+                        }
+                    )
 
-        if interactive_options:
-            evt_opts = emit("interactive_options", interactive_options)
-            if evt_opts:
-                yield evt_opts
-
-        # 2. Tool Discoverer (chain)
-        with self.ai_tracing.span(
-            name="tool_discoverer",
-            input={"intent": intent.value, "question": request.question},
-            as_type="chain",
-        ) as tool_disc_span:
+            # 3. Plan Trigger (chain)
+            selected_chunks: list[tuple[Any, float]] = []
+            citations: list[dict[str, Any]] = []
             with self.ai_tracing.span(
-                name="skills_discovery",
-                input={"available_skills_count": len(ALL_CAPABILITY_SKILLS)},
-                output={"skills": ALL_CAPABILITY_SKILLS},
-                as_type="span",
-            ):
-                pass
-
-            with self.ai_tracing.span(
-                name="skill_router",
-                input={
-                    "intent": intent.value,
-                    "ambiguity": ambiguity.value,
-                    "has_interactive_options": bool(interactive_options),
-                },
-                as_type="span",
-            ) as router_span:
-                selected_skill, synthesizer_name = self._resolve_capability_skill(
-                    question=request.question,
-                    intent=intent,
-                    ambiguity=ambiguity,
-                    target_doc_ids=target_doc_ids,
-                    interactive_options=interactive_options,
-                )
-                router_span.set_output(
-                    {
-                        "selected_skill": selected_skill,
-                        "synthesizer_name": synthesizer_name,
-                    }
-                )
-                tool_disc_span.set_output(
-                    {
-                        "selected_skill": selected_skill,
-                        "synthesizer_name": synthesizer_name,
-                    }
-                )
-
-        # 3. Plan Trigger (chain)
-        selected_chunks: list[tuple[Any, float]] = []
-        citations: list[dict[str, Any]] = []
-        with self.ai_tracing.span(
-            name="plan_trigger",
-            input={"selected_skill": selected_skill, "synthesizer_name": synthesizer_name},
-            as_type="chain",
-        ):
-            with self.ai_tracing.span(
-                name=f"capability:{selected_skill}",
-                input={"skill": selected_skill},
+                name="plan_trigger",
+                input={"selected_skill": selected_skill, "synthesizer_name": synthesizer_name},
                 as_type="chain",
             ):
                 with self.ai_tracing.span(
-                    name=f"subgraph:{selected_skill}",
+                    name=f"capability:{selected_skill}",
                     input={"skill": selected_skill},
                     as_type="chain",
                 ):
-                    # Retrieval subgraph
                     with self.ai_tracing.span(
-                        name=f"{selected_skill}:retrieve",
-                        input={
-                            "question": request.question,
-                            "target_doc_ids": [str(d) for d in target_doc_ids],
-                        },
-                        as_type="retriever",
-                    ) as ret_span:
+                        name=f"subgraph:{selected_skill}",
+                        input={"skill": selected_skill},
+                        as_type="chain",
+                    ):
+                        # Retrieval subgraph
                         with self.ai_tracing.span(
-                            name="embedding_encode",
-                            input={"query": condensed_query or request.question},
-                            output={"model": "text-embedding-3-small", "dimensions": 1536},
-                            as_type="span",
-                        ):
-                            pass
-
-                        (
-                            retrieved_chunks,
-                            citations,
-                            crag_abstain,
-                        ) = await self.retrieve_and_prepare_context(
-                            session_id=session_id,
-                            user_id=user_id,
-                            question=request.question,
-                            target_doc_ids=target_doc_ids,
-                            chat_history=chat_history_for_transform,
-                            limit=8,
-                        )
-                        for item in retrieved_chunks:
-                            selected_chunks.append((item, item.get("rrf_score", 0.5)))
-
-                        kb_name = (
-                            active_documents[0].title
-                            if active_documents and active_documents[0].title
-                            else "verischolar-kb"
-                        )
-                        rag_formatter = (
-                            getattr(self.ai_tracing, "format_ragflow_retrieval_io", None)
-                            or format_ragflow_retrieval_io
-                        )
-                        rag_in, rag_out = rag_formatter(
-                            question=request.question,
-                            chunks=retrieved_chunks,
-                            kb_id=str(session_id),
-                            kb_name=kb_name,
-                        )
-                        with self.ai_tracing.span(
-                            name="knowledge_base.ragflow",
-                            input=rag_in,
-                            output=rag_out,
+                            name=f"{selected_skill}:retrieve",
+                            input={
+                                "question": request.question,
+                                "target_doc_ids": [str(d) for d in target_doc_ids],
+                            },
                             as_type="retriever",
-                        ):
+                        ) as ret_span:
                             with self.ai_tracing.span(
-                                name="POST",
-                                input=rag_in,
-                                output=rag_out,
+                                name="embedding_encode",
+                                input={"query": condensed_query or request.question},
+                                output={"model": "text-embedding-3-small", "dimensions": 1536},
                                 as_type="span",
                             ):
                                 pass
 
-                        top_scores = [
-                            c.get("score") or c.get("rerank_score") or c.get("rrf_score", 0.0)
-                            for c in citations[:5]
-                        ]
-                        with self.ai_tracing.span(
-                            name="semantic_reranker",
-                            input={"candidates_count": len(retrieved_chunks)},
-                            output={
-                                "reranker_model": "flashrank-ms-marco-MiniLM-L-12-v2",
-                                "top_scores": top_scores,
-                            },
-                            as_type="span",
-                        ):
-                            pass
+                            (
+                                retrieved_chunks,
+                                citations,
+                                crag_abstain,
+                            ) = await self.retrieve_and_prepare_context(
+                                session_id=session_id,
+                                user_id=user_id,
+                                question=request.question,
+                                target_doc_ids=target_doc_ids,
+                                chat_history=chat_history_for_transform,
+                                limit=8,
+                            )
+                            for item in retrieved_chunks:
+                                selected_chunks.append((item, item.get("rrf_score", 0.5)))
 
-                        with self.ai_tracing.span(
-                            name="crag_confidence_gate",
-                            input={"citations_count": len(citations), "crag_abstain": crag_abstain},
-                            output={
-                                "crag_status": "abstain" if crag_abstain else "pass",
-                                "crag_abstain": crag_abstain,
-                            },
-                            as_type="span",
-                        ):
-                            if crag_abstain:
+                            kb_name = (
+                                active_documents[0].title
+                                if active_documents and active_documents[0].title
+                                else (getattr(session, "title", None) or "verischolar-kb")
+                            )
+                            rag_formatter = (
+                                getattr(self.ai_tracing, "format_ragflow_retrieval_io", None)
+                                or format_ragflow_retrieval_io
+                            )
+                            rag_in, rag_out = rag_formatter(
+                                question=request.question,
+                                chunks=retrieved_chunks,
+                                kb_id=str(session_id),
+                                kb_name=kb_name,
+                            )
+                            with self.ai_tracing.span(
+                                name="knowledge_base.ragflow",
+                                input=rag_in,
+                                output=rag_out,
+                                as_type="retriever",
+                            ):
                                 with self.ai_tracing.span(
-                                    name="crag_abstention_responder",
-                                    input={"reason": "low_retrieval_confidence"},
-                                    output={"action": "abstain_due_to_low_confidence"},
+                                    name="POST",
+                                    input=rag_in,
+                                    output=rag_out,
                                     as_type="span",
                                 ):
                                     pass
-                            else:
-                                with self.ai_tracing.span(
-                                    name="window_expander",
-                                    input={"chunks_count": len(retrieved_chunks)},
-                                    output={"expanded_chunks": len(retrieved_chunks)},
-                                    as_type="span",
-                                ):
-                                    pass
 
-                        ret_span.set_output(
-                            {
-                                "total_chunks": len(retrieved_chunks),
-                                "citations_count": len(citations),
-                                "crag_abstain": crag_abstain,
-                            }
-                        )
-
-                    if crag_abstain:
-                        thought_abstain = (
-                            "Độ tin cậy truy xuất dưới ngưỡng an toàn (tau < 0.20). "
-                            "Kích hoạt cơ chế từ chối học thuật chủ động "
-                            "(CRAG Active Abstention) để ngăn ngừa ảo giác."
-                        )
-                        evt_crag = emit("reasoning", {"thought": thought_abstain})
-                        if evt_crag:
-                            yield evt_crag
-
-                    # Synthesize subgraph
-                    with self.ai_tracing.span(
-                        name="synthesize",
-                        input={"selected_skill": selected_skill, "citations_count": len(citations)},
-                        as_type="chain",
-                    ) as synth_chain_span:
-                        with self.ai_tracing.span(
-                            name=synthesizer_name,
-                            input={"citations_count": len(citations), "crag_abstain": crag_abstain},
-                            as_type="chain",
-                        ) as specific_synth_span:
-                            start_time = time.perf_counter()
-                            is_test_env = (
-                                settings.ENVIRONMENT == "test"
-                                or "InMemory" in type(self.db).__name__
-                            )
-                            has_llm_key = bool(
-                                settings.OPENAI_API_KEY
-                                and settings.OPENAI_API_KEY.get_secret_value().strip()
-                            )
-                            should_use_llm = (
-                                not is_test_env
-                                and has_llm_key
-                                and intent != IntentType.AMBIGUOUS_ROADMAP
-                                and not crag_abstain
-                            )
-
-                            model_name = (
-                                settings.OPENAI_MODEL if should_use_llm else "socratic_fallback"
-                            )
-                            provider = "openai" if should_use_llm else "socratic"
-                            chat_span_name = f"chat {provider}/{model_name}"
-
-                            gen_span = self.ai_tracing.generation(
-                                name=chat_span_name,
-                                model=model_name,
-                                input=request.question,
-                                metadata={
-                                    "should_use_llm": should_use_llm,
-                                    "intent": intent.value,
-                                    "skill": selected_skill,
+                            top_scores = [
+                                c.get("score") or c.get("rerank_score") or c.get("rrf_score", 0.0)
+                                for c in citations[:5]
+                            ]
+                            with self.ai_tracing.span(
+                                name="semantic_reranker",
+                                input={"candidates_count": len(retrieved_chunks)},
+                                output={
+                                    "reranker_model": "flashrank-ms-marco-MiniLM-L-12-v2",
+                                    "top_scores": top_scores,
                                 },
-                            )
-                            gen_span.__enter__()
+                                as_type="span",
+                            ):
+                                pass
 
-                            evt_cit = emit("citations", {"citations": citations})
-                            if evt_cit:
-                                yield evt_cit
-
-                            answer_parts: list[str] = []
-                            thought_parts: list[str] = []
-                            bridge_hint_payload = None
-                            finish_reason = "stop"
-                            stream_usage: dict[str, int] | None = None
-
-                            if should_use_llm:
-                                try:
-                                    system_prompt = self._build_socratic_system_prompt(
-                                        abstract_warning=abstract_warning
-                                    )
-
-                                    doc_anchor = await self._build_document_anchor_context(
-                                        active_documents
-                                    )
-                                    if doc_anchor:
-                                        system_prompt += f"\n\n{doc_anchor}"
-
-                                    evidence_blocks = self._build_evidence_blocks(
-                                        citations, selected_chunks, abstract_only_docs
-                                    )
-
-                                    sandboxed_context = (
-                                        AIGuardrailsService.build_hierarchical_sandboxed_context(
-                                            evidence_blocks
-                                        )
-                                    )
-                                    llm_messages: list[dict[str, str]] = [
-                                        {"role": "system", "content": system_prompt}
-                                    ]
-
-                                    for turn in history_turns:
-                                        if turn.question:
-                                            llm_messages.append(
-                                                {"role": "user", "content": turn.question}
-                                            )
-                                        if turn.answer:
-                                            llm_messages.append(
-                                                {"role": "assistant", "content": turn.answer}
-                                            )
-
-                                    clean_question = input_guard.sanitized_input or request.question
-                                    if sandboxed_context:
-                                        prefix = "CÂU HỎI CỦA NGHIÊN CỨU VIÊN:"
-                                        user_content = (
-                                            f"{sandboxed_context}\n\n{prefix}\n{clean_question}"
-                                        )
-                                    else:
-                                        user_content = clean_question
-
-                                    llm_messages.append({"role": "user", "content": user_content})
-
-                                    api_key = settings.OPENAI_API_KEY.get_secret_value()
-                                    headers = {
-                                        "Authorization": f"Bearer {api_key}",
-                                        "Content-Type": "application/json",
-                                    }
-                                    payload: dict[str, Any] = {
-                                        "model": settings.OPENAI_MODEL,
-                                        "messages": llm_messages,
-                                        "stream": True,
-                                        "stream_options": {"include_usage": True},
-                                    }
-                                    effort = (
-                                        getattr(request, "reasoning_effort", None)
-                                        or settings.REASONING_EFFORT
-                                    )
-                                    effort_params = map_reasoning_effort_to_provider(
-                                        "openai", effort
-                                    )
-                                    payload.update(effort_params)
-                                    if not effort_params:
-                                        payload["temperature"] = 0.3
-
+                            with self.ai_tracing.span(
+                                name="crag_confidence_gate",
+                                input={
+                                    "citations_count": len(citations),
+                                    "crag_abstain": crag_abstain,
+                                },
+                                output={
+                                    "crag_status": "abstain" if crag_abstain else "pass",
+                                    "crag_abstain": crag_abstain,
+                                },
+                                as_type="span",
+                            ):
+                                if crag_abstain:
                                     with self.ai_tracing.span(
-                                        name="POST",
-                                        input={"model": settings.OPENAI_MODEL, "stream": True},
+                                        name="crag_abstention_responder",
+                                        input={"reason": "low_retrieval_confidence"},
+                                        output={"action": "abstain_due_to_low_confidence"},
+                                        as_type="span",
+                                    ):
+                                        pass
+                                else:
+                                    with self.ai_tracing.span(
+                                        name="window_expander",
+                                        input={"chunks_count": len(retrieved_chunks)},
+                                        output={"expanded_chunks": len(retrieved_chunks)},
                                         as_type="span",
                                     ):
                                         pass
 
-                                    stream_reasoning = settings.STREAM_REASONING_TOKENS
-                                    consume_delta = self._consume_streaming_delta
-
-                                    async with httpx.AsyncClient(timeout=60.0) as client:
-                                        async with client.stream(
-                                            "POST",
-                                            f"{settings.OPENAI_BASE_URL}/chat/completions",
-                                            headers=headers,
-                                            json=payload,
-                                        ) as resp:
-                                            if resp.status_code == 200:
-                                                bridge_buffer = ""
-                                                async for raw_line in resp.aiter_lines():
-                                                    if await is_disconnected():
-                                                        logger.warning(
-                                                            "sse_client_disconnected",
-                                                            session_id=str(session_id),
-                                                        )
-                                                        finish_reason = "interrupted"
-                                                        break
-                                                    line = raw_line.strip()
-                                                    if (
-                                                        line.startswith("data: ")
-                                                        and line != "data: [DONE]"
-                                                    ):
-                                                        try:
-                                                            chunk_json = json.loads(line[6:])
-                                                            if (
-                                                                "usage" in chunk_json
-                                                                and chunk_json["usage"]
-                                                            ):
-                                                                stream_usage = chunk_json["usage"]
-
-                                                            choices = (
-                                                                chunk_json.get("choices") or []
-                                                            )
-                                                            if choices:
-                                                                delta_obj = choices[0].get(
-                                                                    "delta", {}
-                                                                )
-
-                                                                # 1. Capture Native Thought
-                                                                thought = (
-                                                                    delta_obj.get(
-                                                                        "reasoning_content"
-                                                                    )
-                                                                    or delta_obj.get("thought")
-                                                                    or ""
-                                                                )
-                                                                if thought:
-                                                                    thought_parts.append(thought)
-                                                                    if stream_reasoning:
-                                                                        evt_thought = emit(
-                                                                            "reasoning",
-                                                                            {"thought": thought},
-                                                                        )
-                                                                        if evt_thought:
-                                                                            yield evt_thought
-
-                                                                # 2. Capture Content Tokens
-                                                                delta = delta_obj.get("content", "")
-                                                                if delta:
-                                                                    (
-                                                                        bridge_buffer,
-                                                                        hint_cand,
-                                                                        tok_to_emit,
-                                                                    ) = consume_delta(
-                                                                        delta,
-                                                                        bridge_buffer,
-                                                                    )
-                                                                    if (
-                                                                        hint_cand
-                                                                        and not bridge_hint_payload
-                                                                    ):
-                                                                        bridge_hint_payload = (
-                                                                            hint_cand
-                                                                        )
-                                                                    if tok_to_emit:
-                                                                        answer_parts.append(
-                                                                            tok_to_emit
-                                                                        )
-                                                                        tok_evt = emit(
-                                                                            "token",
-                                                                            {"token": tok_to_emit},
-                                                                        )
-                                                                        if tok_evt:
-                                                                            yield tok_evt
-                                                        except Exception:
-                                                            continue
-
-                                                if bridge_buffer:
-                                                    (
-                                                        cleaned_buf,
-                                                        hint_streaming,
-                                                    ) = extract_and_strip_bridge_hint(bridge_buffer)
-                                                    if hint_streaming and not bridge_hint_payload:
-                                                        bridge_hint_payload = hint_streaming
-                                                    if cleaned_buf:
-                                                        answer_parts.append(cleaned_buf)
-                                                        tok_evt = emit(
-                                                            "token", {"token": cleaned_buf}
-                                                        )
-                                                        if tok_evt:
-                                                            yield tok_evt
-                                                    bridge_buffer = ""
-                                            else:
-                                                err_body = await resp.aread()
-                                                err_text = err_body.decode(errors="ignore")
-                                                logger.warning(
-                                                    "llm_chat_stream_bad_status",
-                                                    status=resp.status_code,
-                                                    text=err_text,
-                                                )
-                                                err_msg = (
-                                                    f"OpenAI HTTP {resp.status_code}: "
-                                                    f"{err_text[:150]}"
-                                                )
-                                                gen_span.update(
-                                                    level="ERROR",
-                                                    status_message=err_msg,
-                                                )
-                                except Exception as e:
-                                    logger.warning("llm_chat_stream_failed_fallback", error=str(e))
-                                    stream_err = f"Stream Exception: {type(e).__name__}: {str(e)}"
-                                    gen_span.update(
-                                        level="ERROR",
-                                        status_message=stream_err,
-                                    )
-                            else:
-                                with self.ai_tracing.span(
-                                    name="POST",
-                                    input={"model": model_name, "stream": False},
-                                    output={"status": "completed"},
-                                    as_type="span",
-                                ):
-                                    pass
-
-                            # Fallback or Test Environment or crag_abstain: Socratic Response
-                            if not answer_parts and finish_reason != "interrupted":
-                                full_text, _ = self._generate_answer_by_intent(
-                                    intent=intent,
-                                    question=request.question,
-                                    citations=citations,
-                                    target_doc_ids=target_doc_ids,
-                                    abstract_only_docs=abstract_only_docs,
-                                    crag_abstain=crag_abstain,
-                                    active_documents=active_documents,
-                                )
-                                clean_full_text, hint_fallback = extract_and_strip_bridge_hint(
-                                    full_text
-                                )
-                                if hint_fallback and not bridge_hint_payload:
-                                    bridge_hint_payload = hint_fallback
-                                tokens = clean_full_text.split(" ")
-                                for token in tokens:
-                                    if await is_disconnected():
-                                        logger.warning(
-                                            "sse_client_disconnected", session_id=str(session_id)
-                                        )
-                                        finish_reason = "interrupted"
-                                        break
-
-                                    token_chunk = token + " "
-                                    answer_parts.append(token_chunk)
-                                    evt_token = emit("token", {"token": token_chunk})
-                                    if evt_token:
-                                        yield evt_token
-                                    await asyncio.sleep(0.01)
-
-                            final_answer = "".join(answer_parts).strip()
-                            cleaned_final, hint_final = extract_and_strip_bridge_hint(final_answer)
-                            if hint_final and not bridge_hint_payload:
-                                bridge_hint_payload = hint_final
-                            final_answer = cleaned_final
-
-                            latency_ms = (time.perf_counter() - start_time) * 1000
-                            full_thought = "".join(thought_parts) if thought_parts else None
-
-                            if stream_usage:
-                                prompt_tokens = int(stream_usage.get("prompt_tokens") or 0)
-                                completion_tokens = int(stream_usage.get("completion_tokens") or 0)
-                                total_tokens = int(
-                                    stream_usage.get("total_tokens")
-                                    or (prompt_tokens + completion_tokens)
-                                )
-                                reasoning_tokens = int(
-                                    (stream_usage.get("completion_tokens_details") or {}).get(
-                                        "reasoning_tokens"
-                                    )
-                                    or 0
-                                )
-                            else:
-                                prompt_tokens = len(request.question.split()) * 2
-                                completion_tokens = max(1, len(final_answer.split()))
-                                reasoning_tokens = (
-                                    len(full_thought.split()) * 2 if full_thought else 0
-                                )
-                                total_tokens = prompt_tokens + completion_tokens + reasoning_tokens
-
-                            done_payload = {
-                                "type": "done",
-                                "finish_reason": finish_reason,
-                                "prompt_tokens": prompt_tokens,
-                                "completion_tokens": completion_tokens,
-                                "reasoning_tokens": reasoning_tokens,
-                                "total_tokens": total_tokens,
-                                "latency_ms": round(latency_ms, 1),
-                                "citations_count": len(citations),
-                                "intent": intent.value,
-                                "ambiguity_type": ambiguity.value,
-                            }
-
-                            gen_span.set_output(final_answer)
-                            gen_span.set_usage(
-                                prompt_tokens=prompt_tokens,
-                                completion_tokens=completion_tokens,
-                                total_tokens=total_tokens,
-                                reasoning_tokens=reasoning_tokens,
-                            )
-                            gen_span.set_metadata(
+                            ret_span.set_output(
                                 {
-                                    "finish_reason": finish_reason,
-                                    "latency_ms": round(latency_ms, 1),
-                                    "thought_preview": full_thought[:200] if full_thought else None,
+                                    "total_chunks": len(retrieved_chunks),
+                                    "citations_count": len(citations),
+                                    "crag_abstain": crag_abstain,
                                 }
                             )
-                            gen_span.__exit__(None, None, None)
-                            specific_synth_span.set_output({"final_answer": final_answer})
-                            synth_chain_span.set_output({"final_answer": final_answer})
 
-        # 4. Closing Turn: Bridge hint resolver, output guardrail, persist session turn
-        with self.ai_tracing.span(
-            name="turn.closing",
-            input={"turn_id": str(turn_id), "citations_count": len(citations)},
-            as_type="chain",
-        ) as closing_span:
-            hint_event_data = None
-            with self.ai_tracing.span(
-                name="bridge_hint_resolver",
-                input={"has_bridge_hint": bridge_hint_payload is not None},
-                as_type="span",
-            ) as hint_span:
-                if bridge_hint_payload is not None:
-                    paper_title = f"Reference [{bridge_hint_payload.ref_index}]"
-                    authors: list[str] = []
-                    year: int | None = None
-                    doi: str | None = None
-                    arxiv_id: str | None = None
-
-                    try:
-                        ref_stmt = select(ReferenceItemModel).where(
-                            ReferenceItemModel.ref_index == bridge_hint_payload.ref_index,
-                        )
-                        if target_doc_ids:
-                            ref_stmt = ref_stmt.where(
-                                ReferenceItemModel.document_id.in_(target_doc_ids)
+                        if crag_abstain:
+                            thought_abstain = (
+                                "Độ tin cậy truy xuất dưới ngưỡng an toàn (tau < 0.20). "
+                                "Kích hoạt cơ chế từ chối học thuật chủ động "
+                                "(CRAG Active Abstention) để ngăn ngừa ảo giác."
                             )
-                        ref_res = await self.db.execute(ref_stmt)
-                        ref_item = ref_res.scalars().first()
-                        if ref_item:
-                            if ref_item.parsed_title:
-                                paper_title = ref_item.parsed_title
-                            if ref_item.parsed_authors:
-                                authors = ref_item.parsed_authors
-                            year = ref_item.parsed_year
-                            doi = ref_item.doi
-                            arxiv_id = ref_item.arxiv_id
-                    except Exception as ref_err:
-                        logger.warning("failed_to_lookup_bridge_hint_reference", error=str(ref_err))
+                            evt_crag = emit("reasoning", {"thought": thought_abstain})
+                            if evt_crag:
+                                yield evt_crag
 
-                    hint_event_data = {
-                        "ref_index": bridge_hint_payload.ref_index,
-                        "concept_name": bridge_hint_payload.concept_name,
-                        "paper_title": paper_title,
-                        "authors": authors,
-                        "year": year,
-                        "doi": doi,
-                        "arxiv_id": arxiv_id,
-                        "reason": bridge_hint_payload.reason,
-                        "can_ingest": True,
-                    }
-                    evt_hint = emit("bridge_hint", hint_event_data)
-                    if evt_hint:
-                        yield evt_hint
-                hint_span.set_output({"hint_data": hint_event_data})
+                        # Synthesize subgraph
+                        with self.ai_tracing.span(
+                            name="synthesize",
+                            input={
+                                "selected_skill": selected_skill,
+                                "citations_count": len(citations),
+                            },
+                            as_type="chain",
+                        ) as synth_chain_span:
+                            with self.ai_tracing.span(
+                                name=synthesizer_name,
+                                input={
+                                    "citations_count": len(citations),
+                                    "crag_abstain": crag_abstain,
+                                },
+                                as_type="chain",
+                            ) as specific_synth_span:
+                                start_time = time.perf_counter()
+                                is_test_env = (
+                                    settings.ENVIRONMENT == "test"
+                                    or "InMemory" in type(self.db).__name__
+                                )
+                                has_llm_key = bool(
+                                    settings.OPENAI_API_KEY
+                                    and settings.OPENAI_API_KEY.get_secret_value().strip()
+                                )
+                                should_use_llm = (
+                                    not is_test_env
+                                    and has_llm_key
+                                    and intent != IntentType.AMBIGUOUS_ROADMAP
+                                    and not crag_abstain
+                                )
 
+                                model_name = (
+                                    settings.OPENAI_MODEL if should_use_llm else "socratic_fallback"
+                                )
+                                provider = "openai" if should_use_llm else "socratic"
+                                chat_span_name = f"chat {provider}/{model_name}"
+
+                                gen_span = self.ai_tracing.generation(
+                                    name=chat_span_name,
+                                    model=model_name,
+                                    input=request.question,
+                                    metadata={
+                                        "should_use_llm": should_use_llm,
+                                        "intent": intent.value,
+                                        "skill": selected_skill,
+                                    },
+                                )
+                                gen_span.__enter__()
+
+                                evt_cit = emit("citations", {"citations": citations})
+                                if evt_cit:
+                                    yield evt_cit
+
+                                answer_parts: list[str] = []
+                                thought_parts: list[str] = []
+                                bridge_hint_payload = None
+                                finish_reason = "stop"
+                                stream_usage: dict[str, int] | None = None
+
+                                if should_use_llm:
+                                    try:
+                                        system_prompt = self._build_socratic_system_prompt(
+                                            abstract_warning=abstract_warning
+                                        )
+
+                                        doc_anchor = await self._build_document_anchor_context(
+                                            active_documents
+                                        )
+                                        if doc_anchor:
+                                            system_prompt += f"\n\n{doc_anchor}"
+
+                                        evidence_blocks = self._build_evidence_blocks(
+                                            citations, selected_chunks, abstract_only_docs
+                                        )
+
+                                        build_sandbox = (
+                                            AIGuardrailsService.build_hierarchical_sandboxed_context
+                                        )
+                                        sandboxed_context = build_sandbox(evidence_blocks)
+                                        llm_messages: list[dict[str, str]] = [
+                                            {"role": "system", "content": system_prompt}
+                                        ]
+
+                                        for turn in history_turns:
+                                            if turn.question:
+                                                llm_messages.append(
+                                                    {"role": "user", "content": turn.question}
+                                                )
+                                            if turn.answer:
+                                                llm_messages.append(
+                                                    {"role": "assistant", "content": turn.answer}
+                                                )
+
+                                        clean_question = (
+                                            input_guard.sanitized_input or request.question
+                                        )
+                                        if sandboxed_context:
+                                            prefix = "CÂU HỎI CỦA NGHIÊN CỨU VIÊN:"
+                                            user_content = (
+                                                f"{sandboxed_context}\n\n{prefix}\n{clean_question}"
+                                            )
+                                        else:
+                                            user_content = clean_question
+
+                                        llm_messages.append(
+                                            {"role": "user", "content": user_content}
+                                        )
+
+                                        api_key = settings.OPENAI_API_KEY.get_secret_value()
+                                        headers = {
+                                            "Authorization": f"Bearer {api_key}",
+                                            "Content-Type": "application/json",
+                                        }
+                                        payload: dict[str, Any] = {
+                                            "model": settings.OPENAI_MODEL,
+                                            "messages": llm_messages,
+                                            "stream": True,
+                                            "stream_options": {"include_usage": True},
+                                        }
+                                        effort = (
+                                            getattr(request, "reasoning_effort", None)
+                                            or settings.REASONING_EFFORT
+                                        )
+                                        effort_params = map_reasoning_effort_to_provider(
+                                            "openai", effort
+                                        )
+                                        payload.update(effort_params)
+                                        if not effort_params:
+                                            payload["temperature"] = 0.3
+
+                                        with self.ai_tracing.span(
+                                            name="POST",
+                                            input={"model": settings.OPENAI_MODEL, "stream": True},
+                                            as_type="span",
+                                        ):
+                                            pass
+
+                                        stream_reasoning = settings.STREAM_REASONING_TOKENS
+                                        consume_delta = self._consume_streaming_delta
+
+                                        async with httpx.AsyncClient(timeout=60.0) as client:
+                                            async with client.stream(
+                                                "POST",
+                                                f"{settings.OPENAI_BASE_URL}/chat/completions",
+                                                headers=headers,
+                                                json=payload,
+                                            ) as resp:
+                                                if resp.status_code == 200:
+                                                    bridge_buffer = ""
+                                                    async for raw_line in resp.aiter_lines():
+                                                        if await is_disconnected():
+                                                            logger.warning(
+                                                                "sse_client_disconnected",
+                                                                session_id=str(session_id),
+                                                            )
+                                                            finish_reason = "interrupted"
+                                                            break
+                                                        line = raw_line.strip()
+                                                        if (
+                                                            line.startswith("data: ")
+                                                            and line != "data: [DONE]"
+                                                        ):
+                                                            try:
+                                                                chunk_json = json.loads(line[6:])
+                                                                if (
+                                                                    "usage" in chunk_json
+                                                                    and chunk_json["usage"]
+                                                                ):
+                                                                    stream_usage = chunk_json[
+                                                                        "usage"
+                                                                    ]
+
+                                                                choices = (
+                                                                    chunk_json.get("choices") or []
+                                                                )
+                                                                if choices:
+                                                                    delta_obj = choices[0].get(
+                                                                        "delta", {}
+                                                                    )
+
+                                                                    # 1. Capture Native Thought
+                                                                    thought = (
+                                                                        delta_obj.get(
+                                                                            "reasoning_content"
+                                                                        )
+                                                                        or delta_obj.get("thought")
+                                                                        or ""
+                                                                    )
+                                                                    if thought:
+                                                                        thought_parts.append(
+                                                                            thought
+                                                                        )
+                                                                        if stream_reasoning:
+                                                                            th_data = {
+                                                                                "thought": thought
+                                                                            }
+                                                                            evt_thought = emit(
+                                                                                "reasoning",
+                                                                                th_data,
+                                                                            )
+                                                                            if evt_thought:
+                                                                                yield evt_thought
+
+                                                                    # 2. Capture Content Tokens
+                                                                    delta = delta_obj.get(
+                                                                        "content", ""
+                                                                    )
+                                                                    if delta:
+                                                                        (
+                                                                            bridge_buffer,
+                                                                            hint_cand,
+                                                                            tok_to_emit,
+                                                                        ) = consume_delta(
+                                                                            delta,
+                                                                            bridge_buffer,
+                                                                        )
+                                                                        has_new_hint = bool(
+                                                                            hint_cand
+                                                                            and not (
+                                                                                bridge_hint_payload
+                                                                            )
+                                                                        )
+                                                                        if has_new_hint:
+                                                                            bridge_hint_payload = (
+                                                                                hint_cand
+                                                                            )
+                                                                        if tok_to_emit:
+                                                                            answer_parts.append(
+                                                                                tok_to_emit
+                                                                            )
+                                                                            tok_data = {
+                                                                                "token": tok_to_emit
+                                                                            }
+                                                                            tok_evt = emit(
+                                                                                "token",
+                                                                                tok_data,
+                                                                            )
+                                                                            if tok_evt:
+                                                                                yield tok_evt
+                                                            except Exception:
+                                                                continue
+
+                                                    if bridge_buffer:
+                                                        (
+                                                            cleaned_buf,
+                                                            hint_streaming,
+                                                        ) = extract_and_strip_bridge_hint(
+                                                            bridge_buffer
+                                                        )
+                                                        if (
+                                                            hint_streaming
+                                                            and not bridge_hint_payload
+                                                        ):
+                                                            bridge_hint_payload = hint_streaming
+                                                        if cleaned_buf:
+                                                            answer_parts.append(cleaned_buf)
+                                                            tok_evt = emit(
+                                                                "token", {"token": cleaned_buf}
+                                                            )
+                                                            if tok_evt:
+                                                                yield tok_evt
+                                                        bridge_buffer = ""
+                                                else:
+                                                    err_body = await resp.aread()
+                                                    err_text = err_body.decode(errors="ignore")
+                                                    logger.warning(
+                                                        "llm_chat_stream_bad_status",
+                                                        status=resp.status_code,
+                                                        text=err_text,
+                                                    )
+                                                    err_msg = (
+                                                        f"OpenAI HTTP {resp.status_code}: "
+                                                        f"{err_text[:150]}"
+                                                    )
+                                                    gen_span.update(
+                                                        level="ERROR",
+                                                        status_message=err_msg,
+                                                    )
+                                    except Exception as e:
+                                        logger.warning(
+                                            "llm_chat_stream_failed_fallback", error=str(e)
+                                        )
+                                        stream_err = (
+                                            f"Stream Exception: {type(e).__name__}: {str(e)}"
+                                        )
+                                        gen_span.update(
+                                            level="ERROR",
+                                            status_message=stream_err,
+                                        )
+                                else:
+                                    with self.ai_tracing.span(
+                                        name="POST",
+                                        input={"model": model_name, "stream": False},
+                                        output={"status": "completed"},
+                                        as_type="span",
+                                    ):
+                                        pass
+
+                                # Fallback or Test Environment or crag_abstain: Socratic Response
+                                if not answer_parts and finish_reason != "interrupted":
+                                    full_text, _ = self._generate_answer_by_intent(
+                                        intent=intent,
+                                        question=request.question,
+                                        citations=citations,
+                                        target_doc_ids=target_doc_ids,
+                                        abstract_only_docs=abstract_only_docs,
+                                        crag_abstain=crag_abstain,
+                                        active_documents=active_documents,
+                                    )
+                                    clean_full_text, hint_fallback = extract_and_strip_bridge_hint(
+                                        full_text
+                                    )
+                                    if hint_fallback and not bridge_hint_payload:
+                                        bridge_hint_payload = hint_fallback
+                                    tokens = clean_full_text.split(" ")
+                                    for token in tokens:
+                                        if await is_disconnected():
+                                            logger.warning(
+                                                "sse_client_disconnected",
+                                                session_id=str(session_id),
+                                            )
+                                            finish_reason = "interrupted"
+                                            break
+
+                                        token_chunk = token + " "
+                                        answer_parts.append(token_chunk)
+                                        evt_token = emit("token", {"token": token_chunk})
+                                        if evt_token:
+                                            yield evt_token
+                                        await asyncio.sleep(0.01)
+
+                                final_answer = "".join(answer_parts).strip()
+                                cleaned_final, hint_final = extract_and_strip_bridge_hint(
+                                    final_answer
+                                )
+                                if hint_final and not bridge_hint_payload:
+                                    bridge_hint_payload = hint_final
+                                final_answer = cleaned_final
+
+                                latency_ms = (time.perf_counter() - start_time) * 1000
+                                full_thought = "".join(thought_parts) if thought_parts else None
+
+                                if stream_usage:
+                                    prompt_tokens = int(stream_usage.get("prompt_tokens") or 0)
+                                    completion_tokens = int(
+                                        stream_usage.get("completion_tokens") or 0
+                                    )
+                                    total_tokens = int(
+                                        stream_usage.get("total_tokens")
+                                        or (prompt_tokens + completion_tokens)
+                                    )
+                                    reasoning_tokens = int(
+                                        (stream_usage.get("completion_tokens_details") or {}).get(
+                                            "reasoning_tokens"
+                                        )
+                                        or 0
+                                    )
+                                else:
+                                    prompt_tokens = len(request.question.split()) * 2
+                                    completion_tokens = max(1, len(final_answer.split()))
+                                    reasoning_tokens = (
+                                        len(full_thought.split()) * 2 if full_thought else 0
+                                    )
+                                    total_tokens = (
+                                        prompt_tokens + completion_tokens + reasoning_tokens
+                                    )
+
+                                done_payload = {
+                                    "type": "done",
+                                    "finish_reason": finish_reason,
+                                    "prompt_tokens": prompt_tokens,
+                                    "completion_tokens": completion_tokens,
+                                    "reasoning_tokens": reasoning_tokens,
+                                    "total_tokens": total_tokens,
+                                    "latency_ms": round(latency_ms, 1),
+                                    "citations_count": len(citations),
+                                    "intent": intent.value,
+                                    "ambiguity_type": ambiguity.value,
+                                }
+
+                                gen_span.set_output(final_answer)
+                                gen_span.set_usage(
+                                    prompt_tokens=prompt_tokens,
+                                    completion_tokens=completion_tokens,
+                                    total_tokens=total_tokens,
+                                    reasoning_tokens=reasoning_tokens,
+                                )
+                                gen_span.set_metadata(
+                                    {
+                                        "finish_reason": finish_reason,
+                                        "latency_ms": round(latency_ms, 1),
+                                        "thought_preview": full_thought[:200]
+                                        if full_thought
+                                        else None,
+                                    }
+                                )
+                                gen_span.__exit__(None, None, None)
+                                specific_synth_span.set_output({"final_answer": final_answer})
+                                synth_chain_span.set_output({"final_answer": final_answer})
+
+            # 4. Closing Turn: Bridge hint resolver, output guardrail, persist session turn
             with self.ai_tracing.span(
-                name="output_grounding_guardrail",
-                input={"answer_length": len(final_answer), "citations_count": len(citations)},
-                as_type="guardrail",
-            ) as out_guard_span:
-                valid_cids = [c["citation_id"] for c in citations]
-                out_guard = AIGuardrailsService.verify_output_grounding(final_answer, valid_cids)
-                if not out_guard.is_grounded:
-                    logger.warning(
-                        "chat_output_guardrail_unfounded_claims",
-                        session_id=str(session_id),
-                        warning=out_guard.warning,
-                        hallucinated=out_guard.hallucinated_citations,
-                        has_leak=out_guard.has_system_leak,
+                name="turn.closing",
+                input={"turn_id": str(turn_id), "citations_count": len(citations)},
+                as_type="chain",
+            ) as closing_span:
+                hint_event_data = None
+                with self.ai_tracing.span(
+                    name="bridge_hint_resolver",
+                    input={"has_bridge_hint": bridge_hint_payload is not None},
+                    as_type="span",
+                ) as hint_span:
+                    if bridge_hint_payload is not None:
+                        paper_title = f"Reference [{bridge_hint_payload.ref_index}]"
+                        authors: list[str] = []
+                        year: int | None = None
+                        doi: str | None = None
+                        arxiv_id: str | None = None
+
+                        try:
+                            ref_stmt = select(ReferenceItemModel).where(
+                                ReferenceItemModel.ref_index == bridge_hint_payload.ref_index,
+                            )
+                            if target_doc_ids:
+                                ref_stmt = ref_stmt.where(
+                                    ReferenceItemModel.document_id.in_(target_doc_ids)
+                                )
+                            ref_res = await self.db.execute(ref_stmt)
+                            ref_item = ref_res.scalars().first()
+                            if ref_item:
+                                if ref_item.parsed_title:
+                                    paper_title = ref_item.parsed_title
+                                if ref_item.parsed_authors:
+                                    authors = ref_item.parsed_authors
+                                year = ref_item.parsed_year
+                                doi = ref_item.doi
+                                arxiv_id = ref_item.arxiv_id
+                        except Exception as ref_err:
+                            logger.warning(
+                                "failed_to_lookup_bridge_hint_reference", error=str(ref_err)
+                            )
+
+                        hint_event_data = {
+                            "ref_index": bridge_hint_payload.ref_index,
+                            "concept_name": bridge_hint_payload.concept_name,
+                            "paper_title": paper_title,
+                            "authors": authors,
+                            "year": year,
+                            "doi": doi,
+                            "arxiv_id": arxiv_id,
+                            "reason": bridge_hint_payload.reason,
+                            "can_ingest": True,
+                        }
+                        evt_hint = emit("bridge_hint", hint_event_data)
+                        if evt_hint:
+                            yield evt_hint
+                    hint_span.set_output({"hint_data": hint_event_data})
+
+                with self.ai_tracing.span(
+                    name="output_grounding_guardrail",
+                    input={"answer_length": len(final_answer), "citations_count": len(citations)},
+                    as_type="guardrail",
+                ) as out_guard_span:
+                    valid_cids = [c["citation_id"] for c in citations]
+                    out_guard = AIGuardrailsService.verify_output_grounding(
+                        final_answer, valid_cids
                     )
-                    final_answer = out_guard.sanitized_output
-                out_guard_span.set_output(
-                    {
-                        "is_grounded": out_guard.is_grounded,
-                        "warning": out_guard.warning,
-                        "hallucinated": out_guard.hallucinated_citations,
-                    }
-                )
-                out_guard_span.score(
-                    name="groundedness", value=1.0 if out_guard.is_grounded else 0.0
-                )
+                    if not out_guard.is_grounded:
+                        logger.warning(
+                            "chat_output_guardrail_unfounded_claims",
+                            session_id=str(session_id),
+                            warning=out_guard.warning,
+                            hallucinated=out_guard.hallucinated_citations,
+                            has_leak=out_guard.has_system_leak,
+                        )
+                        final_answer = out_guard.sanitized_output
+                    out_guard_span.set_output(
+                        {
+                            "is_grounded": out_guard.is_grounded,
+                            "warning": out_guard.warning,
+                            "hallucinated": out_guard.hallucinated_citations,
+                        }
+                    )
+                    out_guard_span.score(
+                        name="groundedness", value=1.0 if out_guard.is_grounded else 0.0
+                    )
 
-            with self.ai_tracing.span(
-                name="persist_session_turn",
-                input={
-                    "turn_id": str(turn_id),
+                with self.ai_tracing.span(
+                    name="persist_session_turn",
+                    input={
+                        "turn_id": str(turn_id),
+                        "prompt_tokens": done_payload["prompt_tokens"],
+                        "completion_tokens": done_payload["completion_tokens"],
+                    },
+                    as_type="span",
+                ) as persist_span:
+                    cited_indices = extract_citation_markers(final_answer)
+                    if cited_indices:
+                        active_cids = {f"cit_{idx}" for idx in cited_indices}
+                        persisted_citations = [
+                            c for c in citations if c.get("citation_id") in active_cids
+                        ]
+                        if not persisted_citations:
+                            persisted_citations = citations
+                    else:
+                        persisted_citations = citations
+
+                    turn_model = SessionTurnModel(
+                        id=turn_id,
+                        user_id=user_id,
+                        session_id=session_id,
+                        question=request.question,
+                        answer=final_answer,
+                        citations=persisted_citations,
+                        prompt_tokens=done_payload["prompt_tokens"],
+                        completion_tokens=done_payload["completion_tokens"],
+                        latency_ms=int(done_payload["latency_ms"]),
+                        finish_reason=finish_reason,
+                        created_at=datetime.now(UTC),
+                    )
+                    self.db.add(turn_model)
+                    try:
+                        await self.db.commit()
+                        persist_span.set_output({"status": "persisted", "turn_id": str(turn_id)})
+                    except Exception as db_err:
+                        logger.error("failed_to_persist_session_turn", error=str(db_err))
+                        await self.db.rollback()
+                        persist_span.set_output({"status": "failed", "error": str(db_err)})
+
+                closing_span.set_output({"status": "completed"})
+
+            evt_done = emit("done", done_payload)
+            if evt_done:
+                yield evt_done
+            yield "data: [DONE]\n\n"
+
+            trace_span.set_output(final_answer)
+            trace_span.set_metadata(
+                {
+                    "finish_reason": finish_reason,
                     "prompt_tokens": done_payload["prompt_tokens"],
                     "completion_tokens": done_payload["completion_tokens"],
-                },
-                as_type="span",
-            ) as persist_span:
-                cited_indices = extract_citation_markers(final_answer)
-                if cited_indices:
-                    active_cids = {f"cit_{idx}" for idx in cited_indices}
-                    persisted_citations = [
-                        c for c in citations if c.get("citation_id") in active_cids
-                    ]
-                    if not persisted_citations:
-                        persisted_citations = citations
-                else:
-                    persisted_citations = citations
-
-                turn_model = SessionTurnModel(
-                    id=turn_id,
-                    user_id=user_id,
-                    session_id=session_id,
-                    question=request.question,
-                    answer=final_answer,
-                    citations=persisted_citations,
-                    prompt_tokens=done_payload["prompt_tokens"],
-                    completion_tokens=done_payload["completion_tokens"],
-                    latency_ms=int(done_payload["latency_ms"]),
-                    finish_reason=finish_reason,
-                    created_at=datetime.now(UTC),
-                )
-                self.db.add(turn_model)
-                try:
-                    await self.db.commit()
-                    persist_span.set_output({"status": "persisted", "turn_id": str(turn_id)})
-                except Exception as db_err:
-                    logger.error("failed_to_persist_session_turn", error=str(db_err))
-                    await self.db.rollback()
-                    persist_span.set_output({"status": "failed", "error": str(db_err)})
-
-            closing_span.set_output({"status": "completed"})
-
-        evt_done = emit("done", done_payload)
-        if evt_done:
-            yield evt_done
-        yield "data: [DONE]\n\n"
-
-        trace_span.set_output(final_answer)
-        trace_span.set_metadata(
-            {
-                "finish_reason": finish_reason,
-                "prompt_tokens": done_payload["prompt_tokens"],
-                "completion_tokens": done_payload["completion_tokens"],
-                "total_tokens": done_payload["total_tokens"],
-                "citations_count": len(citations),
-                "intent": intent.value,
-                "ambiguity_type": ambiguity.value,
-                "latency_ms": done_payload["latency_ms"],
-                "selected_skill": selected_skill,
-            }
-        )
-        trace_span.score(name="groundedness", value=1.0 if out_guard.is_grounded else 0.0)
-        trace_span.score(name="citations_count", value=float(len(citations)))
-        trace_span.__exit__(None, None, None)
+                    "total_tokens": done_payload["total_tokens"],
+                    "citations_count": len(citations),
+                    "intent": intent.value,
+                    "ambiguity_type": ambiguity.value,
+                    "latency_ms": done_payload["latency_ms"],
+                    "selected_skill": selected_skill,
+                }
+            )
+            trace_span.score(name="groundedness", value=1.0 if out_guard.is_grounded else 0.0)
+            trace_span.score(name="citations_count", value=float(len(citations)))
+        finally:
+            trace_span.__exit__(None, None, None)
 
 
 # Module-level aliases for direct imports and backward compatibility

@@ -472,13 +472,15 @@ async def star_document(
         False,
         description="Nếu True, đảo ngược trạng thái star (đã star -> unstar, chưa star -> star)",
     ),
-    background_tasks: BackgroundTasks = BackgroundTasks(),
+    background_tasks: BackgroundTasks = None,  # type: ignore[assignment]
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: DocumentService = Depends(get_document_service),
     graph_extraction_service: GraphExtractionService = Depends(get_graph_extraction_service),
 ) -> DocumentStarEnvelope:
     """Promote a document to persistent user library retention (Star) or toggle status."""
+    if background_tasks is None:
+        background_tasks = BackgroundTasks()
     folder_id = payload.folder_id if payload else None
     should_toggle = toggle or (payload.toggle if payload and payload.toggle is not None else False)
     data = await service.star_document(
@@ -685,12 +687,14 @@ async def toggle_star_document(
             },
         },
     ),
-    background_tasks: BackgroundTasks = BackgroundTasks(),
+    background_tasks: BackgroundTasks = None,  # type: ignore[assignment]
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     graph_extraction_service: GraphExtractionService = Depends(get_graph_extraction_service),
 ) -> DocumentToggleStarEnvelope:
     """Toggle persistent library retention status of a document."""
+    if background_tasks is None:
+        background_tasks = BackgroundTasks()
     # 1. Query document with multi-tenant scoping
     doc_stmt = select(DocumentModel).where(
         DocumentModel.id == document_id,

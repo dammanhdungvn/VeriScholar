@@ -731,6 +731,8 @@ async def test_subflow_3_graph_rag_5_mode_routing_folder_scoping_and_community_i
         # Verify folder scoping: Folder B entities must NEVER appear
         subgraph = res["subgraph"]
         nodes = subgraph.get("nodes", [])
+        if m in ("local", "hybrid"):
+            assert len(nodes) > 0
         for n in nodes:
             # Check community_id is present
             assert "community_id" in n
