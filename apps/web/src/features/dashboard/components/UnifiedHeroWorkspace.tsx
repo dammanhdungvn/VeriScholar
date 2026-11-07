@@ -1,4 +1,5 @@
 import { useState, useRef, useMemo, useCallback, useEffect } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Search,
   Sparkles,
@@ -49,7 +50,13 @@ export function UnifiedHeroWorkspace({
   const { theme } = useTheme();
   const isDark = theme === "dark";
 
-  const [mode, setMode] = useState<"search" | "chat">("search");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get("tab") || searchParams.get("mode");
+  const queryParam = searchParams.get("q") || "";
+
+  const [mode, setMode] = useState<"search" | "chat">(() => {
+    return tabParam === "research" || tabParam === "chat" ? "chat" : "search";
+  });
   const [viewMode, setViewMode] = useState<"cards" | "list">("cards");
   const [isSearching, setIsSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<ScholarlyPaper[]>([]);
@@ -60,6 +67,7 @@ export function UnifiedHeroWorkspace({
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const carouselRef = useRef<HTMLDivElement>(null);
+  const lastSearchedQueryRef = useRef<string | null>(null);
 
   const updateScrollButtons = useCallback(() => {
     const el = carouselRef.current;
@@ -103,7 +111,56 @@ export function UnifiedHeroWorkspace({
     };
   }, [displayedResults, updateScrollButtons]);
 
-  const handleResetSearch = () => {
+  const executeSearch = useCallback(
+    async (query: string, updateUrl: boolean = true) => {
+      const raw = query.trim();
+      if (!raw) return;
+
+      lastSearchedQueryRef.current = raw;
+
+      if (updateUrl) {
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev);
+            next.set("tab", "search");
+            next.set("q", raw);
+            return next;
+          },
+          { replace: true }
+        );
+      }
+
+      const parsed = parseScholarlyInput(raw);
+      if (parsed.type === "invalid_url") {
+        setSearchError(parsed.message);
+        setSearchResults([]);
+        setHasSearched(false);
+        return;
+      }
+
+      setIsSearching(true);
+      setSearchError(null);
+      setFilterMode("all");
+
+      const searchQuery =
+        parsed.type === "scholarly_url" ? parsed.identifier : parsed.query;
+
+      try {
+        const results = await discoveryApi.search(searchQuery, 8);
+        setSearchResults(results);
+        setHasSearched(true);
+      } catch {
+        setSearchError("Unable to connect to scholarly search servers. Please try again later.");
+        setHasSearched(true);
+      } finally {
+        setIsSearching(false);
+      }
+    },
+    [setSearchParams]
+  );
+
+  const handleResetSearch = useCallback(() => {
+    lastSearchedQueryRef.current = null;
     setSearchResults([]);
     setHasSearched(false);
     setSearchError(null);
@@ -111,45 +168,46 @@ export function UnifiedHeroWorkspace({
     setCanScrollLeft(false);
     setCanScrollRight(false);
     onChangeText("");
-  };
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("q");
+        return next;
+      },
+      { replace: true }
+    );
+  }, [onChangeText, setSearchParams]);
 
-  const executeSearch = async (query: string) => {
-    const raw = query.trim();
-    if (!raw) return;
+  // Synchronize URL query params on mount or back/forward browser navigation
+  useEffect(() => {
+    if (tabParam === "research" || tabParam === "chat") {
+      setMode("chat");
+    } else if (tabParam === "search" || queryParam) {
+      setMode("search");
+    }
 
-    const parsed = parseScholarlyInput(raw);
-    if (parsed.type === "invalid_url") {
-      setSearchError(parsed.message);
+    const trimmedQuery = queryParam.trim();
+    if (trimmedQuery) {
+      if (trimmedQuery !== inputText) {
+        onChangeText(trimmedQuery);
+      }
+      if (lastSearchedQueryRef.current !== trimmedQuery) {
+        executeSearch(trimmedQuery, false);
+      }
+    } else if (!queryParam && lastSearchedQueryRef.current !== null) {
+      lastSearchedQueryRef.current = null;
       setSearchResults([]);
       setHasSearched(false);
-      return;
+      setSearchError(null);
     }
-
-    setIsSearching(true);
-    setSearchError(null);
-    setFilterMode("all");
-
-    const searchQuery =
-      parsed.type === "scholarly_url" ? parsed.identifier : parsed.query;
-
-    try {
-      const results = await discoveryApi.search(searchQuery, 8);
-      setSearchResults(results);
-      setHasSearched(true);
-    } catch {
-      setSearchError("Unable to connect to scholarly search servers. Please try again later.");
-      setHasSearched(true);
-    } finally {
-      setIsSearching(false);
-    }
-  };
+  }, [tabParam, queryParam, inputText, onChangeText, executeSearch]);
 
   const handleSend = (textToSend?: string) => {
     const text = textToSend || inputText;
     if (!text.trim()) return;
 
     if (mode === "search") {
-      executeSearch(text);
+      executeSearch(text, true);
     } else {
       onSendChat(text);
     }
@@ -214,7 +272,14 @@ export function UnifiedHeroWorkspace({
           type="button"
           onClick={() => {
             setMode("search");
-            handleResetSearch();
+            setSearchParams(
+              (prev) => {
+                const next = new URLSearchParams(prev);
+                next.set("tab", "search");
+                return next;
+              },
+              { replace: true }
+            );
           }}
           className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer ${
             mode === "search"
@@ -231,6 +296,15 @@ export function UnifiedHeroWorkspace({
           onClick={() => {
             setMode("chat");
             handleResetSearch();
+            setSearchParams(
+              (prev) => {
+                const next = new URLSearchParams(prev);
+                next.set("tab", "research");
+                next.delete("q");
+                return next;
+              },
+              { replace: true }
+            );
           }}
           className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer ${
             mode === "chat"

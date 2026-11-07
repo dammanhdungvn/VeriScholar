@@ -1,11 +1,17 @@
+import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { UnifiedHeroWorkspace } from "../components/UnifiedHeroWorkspace";
 import { discoveryApi } from "@/features/discovery/api/discoveryApi";
 
+function renderWithRouter(ui: React.ReactElement, initialEntries: string[] = ["/dashboard"]) {
+  return render(<MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>);
+}
+
 describe("UnifiedHeroWorkspace Component", () => {
   it("renders centered heading, mode switchers, topic chips, and upload trigger", () => {
-    render(
+    renderWithRouter(
       <UnifiedHeroWorkspace
         inputText=""
         onChangeText={vi.fn()}
@@ -26,7 +32,7 @@ describe("UnifiedHeroWorkspace Component", () => {
   });
 
   it("renders workspace logo horizontally aligned with the Workspace title", () => {
-    const { container } = render(
+    const { container } = renderWithRouter(
       <UnifiedHeroWorkspace
         inputText=""
         onChangeText={vi.fn()}
@@ -41,7 +47,7 @@ describe("UnifiedHeroWorkspace Component", () => {
   });
 
   it("switches to chat mode and renders reasoning control button", () => {
-    render(
+    renderWithRouter(
       <UnifiedHeroWorkspace
         inputText=""
         onChangeText={vi.fn()}
@@ -74,7 +80,7 @@ describe("UnifiedHeroWorkspace Component", () => {
     ]);
 
     const onOpenPaper = vi.fn();
-    render(
+    renderWithRouter(
       <UnifiedHeroWorkspace
         inputText=""
         onChangeText={vi.fn()}
@@ -116,7 +122,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       },
     ]);
 
-    render(
+    renderWithRouter(
       <UnifiedHeroWorkspace
         inputText="Transformer"
         onChangeText={vi.fn()}
@@ -158,7 +164,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       },
     ]);
 
-    render(
+    renderWithRouter(
       <UnifiedHeroWorkspace
         inputText="Transformer"
         onChangeText={vi.fn()}
@@ -216,7 +222,7 @@ describe("UnifiedHeroWorkspace Component", () => {
     });
     vi.spyOn(discoveryApi, "search").mockReturnValue(searchPromise as any);
 
-    render(
+    renderWithRouter(
       <UnifiedHeroWorkspace
         inputText="Attention"
         onChangeText={vi.fn()}
@@ -268,7 +274,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       },
     ]);
 
-    render(
+    renderWithRouter(
       <UnifiedHeroWorkspace
         inputText="Transformers"
         onChangeText={vi.fn()}
@@ -309,7 +315,7 @@ describe("UnifiedHeroWorkspace Component", () => {
     it("blocks untrusted URL without calling search API and displays polite notice", async () => {
       const searchSpy = vi.spyOn(discoveryApi, "search");
 
-      render(
+      renderWithRouter(
         <UnifiedHeroWorkspace
           inputText="https://pornhub.com/video"
           onChangeText={vi.fn()}
@@ -335,7 +341,7 @@ describe("UnifiedHeroWorkspace Component", () => {
         .spyOn(discoveryApi, "search")
         .mockResolvedValue([]);
 
-      render(
+      renderWithRouter(
         <UnifiedHeroWorkspace
           inputText="https://arxiv.org/abs/2305.18290"
           onChangeText={vi.fn()}
@@ -356,7 +362,7 @@ describe("UnifiedHeroWorkspace Component", () => {
         .spyOn(discoveryApi, "search")
         .mockResolvedValue([]);
 
-      render(
+      renderWithRouter(
         <UnifiedHeroWorkspace
           inputText="https://doi.org/10.1145/3805774"
           onChangeText={vi.fn()}
@@ -376,7 +382,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       vi.spyOn(discoveryApi, "search").mockResolvedValue([]);
       const onChangeText = vi.fn();
 
-      render(
+      renderWithRouter(
         <UnifiedHeroWorkspace
           inputText="Unknown Query 12345"
           onChangeText={onChangeText}
@@ -424,7 +430,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       ]);
 
       const onOpenPaper = vi.fn();
-      render(
+      renderWithRouter(
         <UnifiedHeroWorkspace
           inputText=""
           onChangeText={vi.fn()}
@@ -464,6 +470,78 @@ describe("UnifiedHeroWorkspace Component", () => {
       await waitFor(() => {
         expect(screen.getByTestId("scholarly-carousel-track")).toBeInTheDocument();
         expect(screen.queryByTestId("scholarly-list-track")).not.toBeInTheDocument();
+      });
+    });
+
+    it("automatically syncs search query from URL params and executes search on mount", async () => {
+      const searchSpy = vi.spyOn(discoveryApi, "search").mockResolvedValue([
+        {
+          title: "Graph RAG Paper",
+          authors: ["Darren Edge et al."],
+          publication_year: 2024,
+          venue: "arXiv",
+          doi: null,
+          arxiv_id: "2404.16130",
+          abstract: "Graph RAG paper abstract.",
+          access_status: "open_access_pdf",
+          pdf_url: "https://arxiv.org/pdf/2404.16130.pdf",
+          is_peer_reviewed: false,
+        },
+      ]);
+
+      const onChangeText = vi.fn();
+      renderWithRouter(
+        <UnifiedHeroWorkspace
+          inputText=""
+          onChangeText={onChangeText}
+          onSendChat={vi.fn()}
+          onIngestFile={vi.fn()}
+          onOpenPaper={vi.fn()}
+        />,
+        ["/dashboard?tab=search&q=Graph+RAG"]
+      );
+
+      await waitFor(() => {
+        expect(searchSpy).toHaveBeenCalledWith("Graph RAG", 8);
+        expect(screen.getByText("Graph RAG Paper")).toBeInTheDocument();
+        expect(onChangeText).toHaveBeenCalledWith("Graph RAG");
+      });
+    });
+
+    it("updates URL search params when switching tabs", async () => {
+      let currentLocation = { search: "" };
+      function LocationTracker() {
+        const loc = useLocation();
+        currentLocation = loc;
+        return null;
+      }
+
+      render(
+        <MemoryRouter initialEntries={["/dashboard?tab=search&q=Attention"]}>
+          <LocationTracker />
+          <UnifiedHeroWorkspace
+            inputText="Attention"
+            onChangeText={vi.fn()}
+            onSendChat={vi.fn()}
+            onIngestFile={vi.fn()}
+            onOpenPaper={vi.fn()}
+          />
+        </MemoryRouter>
+      );
+
+      const researchBtn = screen.getByText(/Research/i);
+      fireEvent.click(researchBtn);
+
+      await waitFor(() => {
+        expect(currentLocation.search).toContain("tab=research");
+        expect(currentLocation.search).not.toContain("q=Attention");
+      });
+
+      const paperSearchBtn = screen.getByText(/Paper Search/i);
+      fireEvent.click(paperSearchBtn);
+
+      await waitFor(() => {
+        expect(currentLocation.search).toContain("tab=search");
       });
     });
   });
