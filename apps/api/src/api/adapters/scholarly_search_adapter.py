@@ -443,6 +443,41 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
         return results
 
     @classmethod
+    def _get_tier(cls, p: ScholarlyPaperSearchResult) -> int:
+        """Categorize paper into strict 6-tier academic priority hierarchy.
+
+        Bậc 1: Peer-Reviewed + arXiv Open Access PDF
+        Bậc 2: Peer-Reviewed + Publisher Open Access PDF
+        Bậc 3: High-Relevance arXiv Preprints (Open Access PDF)
+        Bậc 4: Peer-Reviewed Abstract-Only (Closed Access)
+        Bậc 5: General Open Access PDF (Unvetted, requiring author, year, abstract >= 150)
+        Bậc 6: LOẠI BỎ TRIỆT ĐỂ (Filtered Out / Blacklisted)
+        """
+        has_oa_pdf = p.access_status == "open_access_pdf" and bool(p.pdf_url)
+        is_peer_reviewed = bool(p.is_peer_reviewed)
+        is_arxiv_oa = has_oa_pdf and bool(
+            p.arxiv_id or (p.pdf_url and "arxiv.org" in p.pdf_url.lower())
+        )
+
+        if is_peer_reviewed and is_arxiv_oa:
+            return 1
+        elif is_peer_reviewed and has_oa_pdf:
+            return 2
+        elif not is_peer_reviewed and is_arxiv_oa:
+            return 3
+        elif is_peer_reviewed and not has_oa_pdf:
+            return 4
+        elif has_oa_pdf and not is_peer_reviewed:
+            has_authors = bool(p.authors and len(p.authors) > 0)
+            has_year = bool(p.publication_year and p.publication_year > 1900)
+            has_academic_abstract = bool(len((p.abstract or "").strip()) >= 150)
+            if has_authors and has_year and has_academic_abstract:
+                return 5
+            return 6
+        else:
+            return 6
+
+    @classmethod
     def _is_blacklisted_or_junk(cls, p: ScholarlyPaperSearchResult) -> bool:
         """Filter out Tier 6 junk: blog posts, reviews, and unverified stubs."""
         norm_title = (p.title or "").strip().lower()
@@ -880,6 +915,9 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                                 merged.doi = existing.doi
                             if not merged.arxiv_id and existing.arxiv_id:
                                 merged.arxiv_id = existing.arxiv_id
+                            if not merged.pdf_url and existing.pdf_url:
+                                merged.pdf_url = existing.pdf_url
+                                merged.access_status = existing.access_status
                             if not merged.venue and existing.venue:
                                 merged.venue = existing.venue
                             if not merged.publication_year and existing.publication_year:
@@ -901,6 +939,8 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                                 existing.venue = p.venue
                             if not existing.publication_year and p.publication_year:
                                 existing.publication_year = p.publication_year
+                            if not existing.authors and p.authors:
+                                existing.authors = list(p.authors)
                             if not existing.is_peer_reviewed and p.is_peer_reviewed:
                                 existing.is_peer_reviewed = True
 
@@ -913,26 +953,7 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                 clean_q_lower = clean_query.strip().lower()
 
                 def _rank_key(p: ScholarlyPaperMetadata) -> tuple:
-                    has_oa_pdf = p.access_status == "open_access_pdf" and bool(p.pdf_url)
-                    is_peer_reviewed = bool(p.is_peer_reviewed)
-                    is_arxiv_oa = has_oa_pdf and bool(
-                        p.arxiv_id or (p.pdf_url and "arxiv.org" in p.pdf_url.lower())
-                    )
-
-                    # Strict 6-Tier Hierarchy:
-                    if is_peer_reviewed and is_arxiv_oa:
-                        tier = 1  # Bậc 1: Peer-Reviewed + arXiv Open Access PDF
-                    elif is_peer_reviewed and has_oa_pdf:
-                        tier = 2  # Bậc 2: Peer-Reviewed + Publisher Open Access PDF
-                    elif not is_peer_reviewed and is_arxiv_oa:
-                        tier = 3  # Bậc 3: High-Relevance arXiv Preprints (Open Access PDF)
-                    elif is_peer_reviewed and not has_oa_pdf:
-                        tier = 4  # Bậc 4: Peer-Reviewed Abstract-Only (Closed Access)
-                    elif has_oa_pdf and not is_peer_reviewed:
-                        tier = 5  # Bậc 5: General Open Access PDF (Unvetted)
-                    else:
-                        tier = 6  # Bậc 6: Other / Filtered
-
+                    tier = self._get_tier(p)
                     cand_title_lower = (p.title or "").strip().lower()
                     is_exact_match = (
                         0
@@ -962,7 +983,9 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                     [p.model_copy(deep=True) for p in results],
                 )
                 filtered_results = [
-                    p for p in results if not is_peer_reviewed_only or p.is_peer_reviewed
+                    p
+                    for p in results
+                    if (not is_peer_reviewed_only or p.is_peer_reviewed) and self._get_tier(p) < 6
                 ]
                 final_results = filtered_results[:limit]
 

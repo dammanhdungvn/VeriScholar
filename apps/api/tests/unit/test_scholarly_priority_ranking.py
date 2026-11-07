@@ -175,6 +175,124 @@ async def test_scholarly_deduplication_preserves_curated_peer_reviewed(
 
 
 @pytest.mark.asyncio
+async def test_scholarly_deduplication_merges_arxiv_pdf_with_peer_reviewed_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Verifies that when an arXiv candidate (having open access PDF) is merged with a
+    subsequent peer-reviewed metadata record (lacking PDF), the resulting paper preserves
+    both the peer-reviewed status AND the open access PDF URL, promoting it to Tier 1."""
+    adapter = ScholarlySearchAdapter(timeout_seconds=5.0, exa_api_key="mock-key")
+
+    arxiv_candidate = ScholarlyPaperSearchResult(
+        title="Emergent Abilities of Large Language Models",
+        authors=["Jason Wei"],
+        publication_year=2022,
+        venue="arXiv",
+        doi=None,
+        arxiv_id="2206.07682",
+        abstract="Large language models exhibit emergent abilities that are not present in smaller models.",
+        access_status="open_access_pdf",
+        pdf_url="https://arxiv.org/pdf/2206.07682.pdf",
+        is_peer_reviewed=False,
+    )
+
+    peer_reviewed_exa = ScholarlyPaperSearchResult(
+        title="Emergent Abilities of Large Language Models",
+        authors=["Jason Wei", "Yi Tay", "Rishi Bommasani"],
+        publication_year=2022,
+        venue="Transactions on Machine Learning Research",
+        doi="10.48550/arXiv.2206.07682",
+        arxiv_id="2206.07682",
+        abstract="Large language models exhibit emergent abilities that are not present in smaller models.",
+        access_status="abstract_only",
+        pdf_url=None,
+        is_peer_reviewed=True,
+    )
+
+    async def mock_search_arxiv(query: str, limit: int = 10, *args, **kwargs):
+        return [arxiv_candidate]
+
+    async def mock_search_exa(query: str, limit: int = 10, **kwargs):
+        return [peer_reviewed_exa]
+
+    monkeypatch.setattr(adapter, "_search_arxiv_api", mock_search_arxiv, raising=False)
+    monkeypatch.setattr(adapter, "_search_exa", mock_search_exa)
+
+    results = await adapter.search("Emergent Abilities of Large Language Models", limit=5)
+
+    assert len(results) == 1
+    top = results[0]
+    assert top.title == "Emergent Abilities of Large Language Models"
+    assert top.is_peer_reviewed is True
+    assert top.venue == "Transactions on Machine Learning Research"
+    assert top.arxiv_id == "2206.07682"
+    # PDF URL and open_access_pdf status must NOT be dropped!
+    assert top.pdf_url == "https://arxiv.org/pdf/2206.07682.pdf"
+    assert top.access_status == "open_access_pdf"
+    assert adapter._get_tier(top) == 1
+
+
+@pytest.mark.asyncio
+async def test_scholarly_tier6_candidates_are_filtered_out(monkeypatch: pytest.MonkeyPatch):
+    """Verifies that candidates categorized under Tier 6 (e.g. non-peer-reviewed abstract-only
+    or unvetted web PDFs with abstract < 150 chars or missing authors) are excluded from final results."""
+    adapter = ScholarlySearchAdapter(timeout_seconds=5.0, exa_api_key="mock-key")
+
+    tier6_candidate1 = ScholarlyPaperSearchResult(
+        title="Unverified Web Note on Optimization",
+        authors=[],  # Missing authors -> fails Tier 5
+        publication_year=2023,
+        venue="Web",
+        doi=None,
+        arxiv_id=None,
+        abstract="A short blog note about Adam optimizer." * 5,  # > 150 chars but no author
+        access_status="open_access_pdf",
+        pdf_url="https://personalblog.org/opt.pdf",
+        is_peer_reviewed=False,
+    )
+
+    tier6_candidate2 = ScholarlyPaperSearchResult(
+        title="Short Abstract Web Scraping",
+        authors=["John Doe"],
+        publication_year=2024,
+        venue="Web",
+        doi=None,
+        arxiv_id=None,
+        abstract="Very short abstract.",  # < 150 chars -> fails Tier 5
+        access_status="open_access_pdf",
+        pdf_url="https://randomweb.org/short.pdf",
+        is_peer_reviewed=False,
+    )
+
+    tier6_candidate3 = ScholarlyPaperSearchResult(
+        title="Closed Access Unreviewed Note",
+        authors=["John Doe"],
+        publication_year=2024,
+        venue="Web",
+        doi=None,
+        arxiv_id=None,
+        abstract="A valid length abstract for an unreviewed note without any PDF link." * 4,
+        access_status="abstract_only",
+        pdf_url=None,
+        is_peer_reviewed=False,
+    )
+
+    async def mock_search_arxiv(query: str, limit: int = 10, *args, **kwargs):
+        return []
+
+    async def mock_search_exa(query: str, limit: int = 10, **kwargs):
+        return [tier6_candidate1, tier6_candidate2, tier6_candidate3]
+
+    monkeypatch.setattr(adapter, "_search_arxiv_api", mock_search_arxiv, raising=False)
+    monkeypatch.setattr(adapter, "_search_exa", mock_search_exa)
+
+    results = await adapter.search("optimization", limit=5)
+    # None of the Tier 6 candidates should leak into the final results
+    for p in results:
+        assert adapter._get_tier(p) < 6
+
+
+@pytest.mark.asyncio
 async def test_scholarly_tier3_relevance_beats_newest_year(monkeypatch: pytest.MonkeyPatch):
     """In Tier 3 (arXiv preprints), papers with higher title relevance must rank
     above newly published irrelevant/tangential papers, terminating blind 'year desc' ordering."""

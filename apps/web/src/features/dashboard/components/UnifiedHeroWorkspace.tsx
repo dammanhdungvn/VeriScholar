@@ -16,6 +16,7 @@ import { ScholarlyResultCard } from "@/features/discovery/components/ScholarlyRe
 import { ScholarlySkeletonList } from "@/features/discovery/components/ScholarlySkeletonList";
 import { discoveryApi, type ScholarlyPaper } from "@/features/discovery/api/discoveryApi";
 import { parseScholarlyInput } from "@/features/discovery/lib/urlGuardrail";
+import { compareScholarlyPriority } from "@/features/discovery/lib/scholarlyRanking";
 import type { ReasoningEffortLevel } from "@/features/dashboard/stores/useDashboardStore";
 
 interface UnifiedHeroWorkspaceProps {
@@ -35,29 +36,6 @@ const TOPIC_CHIPS = [
   { label: "Deep Residual Learning", query: "Deep Residual Learning for Image Recognition" },
   { label: "Diffusion Models", query: "Denoising Diffusion Probabilistic Models" },
 ];
-
-function getPaperTier(paper: ScholarlyPaper): number {
-  const hasOa =
-    paper.access_status === "open_access_pdf" && (paper.pdf_url === undefined || Boolean(paper.pdf_url));
-  const isPeer = Boolean(paper.is_peer_reviewed);
-  const isArxivOa =
-    hasOa && Boolean(paper.arxiv_id || (paper.pdf_url && paper.pdf_url.toLowerCase().includes("arxiv.org")));
-
-  if (isPeer && isArxivOa) return 1; // Bậc 1: Peer-Reviewed + arXiv Open Access PDF
-  if (isPeer && hasOa) return 2; // Bậc 2: Peer-Reviewed + Publisher Open Access PDF
-  if (!isPeer && isArxivOa) return 3; // Bậc 3: High-Relevance arXiv Preprints (Open Access PDF)
-  if (isPeer && !hasOa) return 4; // Bậc 4: Peer-Reviewed Abstract-Only (Closed Access)
-  if (hasOa && !isPeer) return 5; // Bậc 5: General Open Access PDF (Unvetted)
-  return 6; // Bậc 6: Other / Filtered
-}
-
-function compareScholarlyPriority(a: ScholarlyPaper, b: ScholarlyPaper): number {
-  const tierA = getPaperTier(a);
-  const tierB = getPaperTier(b);
-  if (tierA !== tierB) return tierA - tierB;
-  // Within the same tier, preserve backend relevance ordering
-  return 0;
-}
 
 export function UnifiedHeroWorkspace({
   inputText,
@@ -407,7 +385,7 @@ export function UnifiedHeroWorkspace({
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {paper.is_peer_reviewed && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-purple-500/10 text-purple-700 dark:text-purple-400 border border-purple-500/20">
-                            Peer-Reviewed
+                            Đã bình duyệt
                           </span>
                         )}
                         {paper.access_status === "open_access_pdf" ? (
