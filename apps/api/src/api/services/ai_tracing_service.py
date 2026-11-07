@@ -15,7 +15,7 @@ import random
 import re
 import time
 from collections.abc import Mapping, Sequence
-from contextlib import AbstractAsyncContextManager, AbstractContextManager
+from contextlib import AbstractAsyncContextManager, AbstractContextManager, nullcontext
 from typing import Any
 from uuid import UUID
 
@@ -800,20 +800,22 @@ class AITracingService:
         self,
         client: Any,
         url: str,
-        *,
         headers: dict[str, str] | None = None,
         json_payload: dict[str, Any] | None = None,
+        span: Any = None,
+        *,
         parent_span: Any = None,
         timeout: float | None = None,
         **kwargs: Any,
     ) -> Any:
         """Execute HTTP POST wrapped in a child span named 'POST'."""
+        target_span = span if span is not None else (parent_span or self)
         return await traced_post(
             client=client,
             url=url,
             headers=headers,
             json_payload=json_payload,
-            parent_span=parent_span or self,
+            span=target_span,
             timeout=timeout,
             **kwargs,
         )
@@ -1052,18 +1054,21 @@ def format_ragflow_retrieval_io(
 async def traced_post(
     client: Any,
     url: str,
-    *,
     headers: dict[str, str] | None = None,
     json_payload: dict[str, Any] | None = None,
+    span: Any = None,
+    *,
     parent_span: Any = None,
     timeout: float | None = None,
     **kwargs: Any,
 ) -> Any:
     """Async helper executing HTTP POST wrapped in a child span named 'POST'.
 
-    Records url and sanitized payload as input, measures elapsed_ms, and
-    records status_code, elapsed_ms, and response summary in span output.
+    Records url and sanitized payload as input, measures elapsed_ms, extracts
+    token usage if present, and records status_code, elapsed_ms, and response
+    summary in span output.
     """
+    target_span = span if span is not None else parent_span
     clean_url = scrub_sensitive_text(url)
     clean_payload = (
         mask_payload(json_payload, mask_enabled=False) if json_payload is not None else {}
@@ -1071,11 +1076,11 @@ async def traced_post(
     span_input = {"url": clean_url, "payload": clean_payload}
 
     child_span = None
-    if parent_span is not None:
-        if hasattr(parent_span, "span") and callable(parent_span.span):
-            child_span = parent_span.span(name="POST", input=span_input)
+    if target_span is not None:
+        if hasattr(target_span, "span") and callable(target_span.span):
+            child_span = target_span.span(name="POST", input=span_input)
         else:
-            child_span = parent_span
+            child_span = target_span
             if hasattr(child_span, "set_input"):
                 child_span.set_input(span_input)
 
@@ -1087,65 +1092,24 @@ async def traced_post(
         post_kwargs["json"] = json_payload
     if timeout is not None:
         post_kwargs["timeout"] = timeout
-    post_kwargs.update(kwargs)
+    post_kwargs.update({k: v for k, v in kwargs.items() if k not in ("span", "parent_span")})
 
     is_managed_span = (
         child_span is not None
-        and child_span is not parent_span
+        and child_span is not target_span
         and hasattr(child_span, "__enter__")
         and hasattr(child_span, "__exit__")
     )
 
-    if is_managed_span:
-        with child_span:
-            try:
-                resp = await client.post(url, **post_kwargs)
-                elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
-                status_code = getattr(resp, "status_code", 200)
+    ctx = child_span if is_managed_span else nullcontext(child_span)
 
-                body: Any = None
-                if hasattr(resp, "json") and callable(resp.json):
-                    try:
-                        body = resp.json()
-                    except Exception:
-                        body = getattr(resp, "text", "")[:500]
-                elif hasattr(resp, "text"):
-                    body = resp.text[:500]
-
-                out_payload = {
-                    "status_code": status_code,
-                    "elapsed_ms": elapsed_ms,
-                    "url": clean_url,
-                    "payload": clean_payload,
-                    "body": body,
-                }
-                if hasattr(child_span, "set_output"):
-                    child_span.set_output(out_payload)
-                if hasattr(child_span, "update") and status_code >= 400:
-                    child_span.update(level="ERROR", status_message=f"HTTP {status_code}")
-                return resp
-            except Exception as ex:
-                elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
-                if hasattr(child_span, "record_exception"):
-                    child_span.record_exception(ex)
-                if hasattr(child_span, "set_output"):
-                    child_span.set_output(
-                        {
-                            "status_code": 500,
-                            "elapsed_ms": elapsed_ms,
-                            "url": clean_url,
-                            "payload": clean_payload,
-                            "error": scrub_sensitive_text(str(ex)),
-                        }
-                    )
-                raise
-    else:
+    with ctx:
         try:
             resp = await client.post(url, **post_kwargs)
             elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
             status_code = getattr(resp, "status_code", 200)
 
-            body = None
+            body: Any = None
             if hasattr(resp, "json") and callable(resp.json):
                 try:
                     body = resp.json()
@@ -1154,18 +1118,51 @@ async def traced_post(
             elif hasattr(resp, "text"):
                 body = resp.text[:500]
 
-            out_payload = {
+            out_payload: dict[str, Any] = {
                 "status_code": status_code,
                 "elapsed_ms": elapsed_ms,
                 "url": clean_url,
                 "payload": clean_payload,
                 "body": body,
             }
+
+            if isinstance(body, dict) and "usage" in body and isinstance(body["usage"], dict):
+                usage_dict = body["usage"]
+                out_payload["usage"] = usage_dict
+                prompt_tokens = (
+                    usage_dict.get("prompt_tokens") or usage_dict.get("input_tokens") or 0
+                )
+                completion_tokens = (
+                    usage_dict.get("completion_tokens") or usage_dict.get("output_tokens") or 0
+                )
+                total_tokens = usage_dict.get("total_tokens") or (prompt_tokens + completion_tokens)
+                reasoning_tokens = usage_dict.get("reasoning_tokens") or 0
+
+                if child_span is not None and hasattr(child_span, "set_usage"):
+                    child_span.set_usage(
+                        prompt_tokens=prompt_tokens,
+                        completion_tokens=completion_tokens,
+                        total_tokens=total_tokens,
+                        reasoning_tokens=reasoning_tokens,
+                    )
+                if (
+                    target_span is not None
+                    and target_span is not child_span
+                    and hasattr(target_span, "set_usage")
+                ):
+                    target_span.set_usage(
+                        prompt_tokens=prompt_tokens,
+                        completion_tokens=completion_tokens,
+                        total_tokens=total_tokens,
+                        reasoning_tokens=reasoning_tokens,
+                    )
+
             if child_span is not None:
                 if hasattr(child_span, "set_output"):
                     child_span.set_output(out_payload)
                 if hasattr(child_span, "update") and status_code >= 400:
                     child_span.update(level="ERROR", status_message=f"HTTP {status_code}")
+
             return resp
         except Exception as ex:
             elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)

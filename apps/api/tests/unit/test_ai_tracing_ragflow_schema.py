@@ -276,3 +276,140 @@ async def test_traced_post_without_parent_span():
     )
     assert resp == mock_response
     mock_client.post.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_traced_post_positional_arguments_and_usage_extraction():
+    """Verify positional invocation `traced_post(client, url, headers, payload, span)` and usage extraction."""
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {
+        "code": 0,
+        "choices": [{"message": {"content": "Answer"}}],
+        "usage": {
+            "prompt_tokens": 15,
+            "completion_tokens": 42,
+            "total_tokens": 57,
+            "reasoning_tokens": 5,
+        },
+    }
+    mock_response.text = '{"code": 0}'
+
+    mock_client = AsyncMock()
+    mock_client.post.return_value = mock_response
+
+    mock_child_span = MagicMock()
+    mock_child_span.__enter__.return_value = mock_child_span
+    mock_child_span.__exit__.return_value = False
+
+    mock_parent_span = MagicMock()
+    mock_parent_span.span.return_value = mock_child_span
+
+    url = "https://api.openai.com/v1/chat/completions"
+    headers = {"Authorization": "Bearer sk-test-key"}
+    payload = {"model": "gpt-4o", "messages": [{"role": "user", "content": "Query"}]}
+
+    # Positional call: traced_post(client, url, headers, payload, span)
+    resp = await traced_post(mock_client, url, headers, payload, mock_parent_span)
+
+    assert resp == mock_response
+    # Verify span was NOT forwarded into client.post kwargs
+    mock_client.post.assert_awaited_once_with(url, headers=headers, json=payload)
+
+    # Verify set_usage was called on child span and parent span
+    mock_child_span.set_usage.assert_called_once_with(
+        prompt_tokens=15,
+        completion_tokens=42,
+        total_tokens=57,
+        reasoning_tokens=5,
+    )
+    mock_parent_span.set_usage.assert_called_once_with(
+        prompt_tokens=15,
+        completion_tokens=42,
+        total_tokens=57,
+        reasoning_tokens=5,
+    )
+
+    # Verify usage is included in out_payload
+    mock_child_span.set_output.assert_called_once()
+    out_payload = mock_child_span.set_output.call_args[0][0]
+    assert out_payload["usage"] == {
+        "prompt_tokens": 15,
+        "completion_tokens": 42,
+        "total_tokens": 57,
+        "reasoning_tokens": 5,
+    }
+
+
+@pytest.mark.asyncio
+async def test_traced_post_keyword_span_argument_compatibility():
+    """Verify `span=` keyword argument is accepted and not forwarded to client.post."""
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {"ok": True}
+
+    mock_client = AsyncMock()
+    mock_client.post.return_value = mock_response
+
+    mock_child_span = MagicMock()
+    mock_child_span.__enter__.return_value = mock_child_span
+    mock_child_span.__exit__.return_value = False
+
+    mock_span = MagicMock()
+    mock_span.span.return_value = mock_child_span
+
+    url = "https://example.com/chat"
+    payload = {"data": "test"}
+
+    resp = await traced_post(
+        mock_client,
+        url=url,
+        json_payload=payload,
+        span=mock_span,
+        timeout=5.0,
+    )
+
+    assert resp == mock_response
+    # Verify neither span nor parent_span passed into client.post
+    mock_client.post.assert_awaited_once_with(url, json=payload, timeout=5.0)
+    mock_span.span.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_ai_tracing_service_traced_post_supports_positional_and_span_keyword():
+    """Verify AITracingService.traced_post supports positional arguments and `span=` keyword."""
+    service = AITracingService(enabled=False)
+
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {"ok": True}
+
+    mock_client = AsyncMock()
+    mock_client.post.return_value = mock_response
+
+    mock_span = MagicMock()
+    mock_child = MagicMock()
+    mock_child.__enter__.return_value = mock_child
+    mock_child.__exit__.return_value = False
+    mock_span.span.return_value = mock_child
+
+    # 1. With span keyword
+    await service.traced_post(
+        mock_client,
+        "https://example.com/1",
+        headers={"h": "1"},
+        json_payload={"p": 1},
+        span=mock_span,
+    )
+    mock_client.post.assert_awaited_with("https://example.com/1", headers={"h": "1"}, json={"p": 1})
+
+    # 2. Positional
+    mock_client.reset_mock()
+    await service.traced_post(
+        mock_client,
+        "https://example.com/2",
+        {"h": "2"},
+        {"p": 2},
+        mock_span,
+    )
+    mock_client.post.assert_awaited_with("https://example.com/2", headers={"h": "2"}, json={"p": 2})
