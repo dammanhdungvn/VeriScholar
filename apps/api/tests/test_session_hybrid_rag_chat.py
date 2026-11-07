@@ -525,7 +525,9 @@ async def setup_attention_session(
         ),
         embedding=[0.08] * 1536,
         bounding_boxes=[[50.0, 100.0, 450.0, 200.0, 1]],
-        content_tsv=func.to_tsvector("simple", "Abstract Transformer architecture recurrence self attention"),
+        content_tsv=func.to_tsvector(
+            "simple", "Abstract Transformer architecture recurrence self attention"
+        ),
     )
     chunk_results = DocumentChunkModel(
         id=uuid4(),
@@ -539,7 +541,9 @@ async def setup_attention_session(
         ),
         embedding=[0.08] * 1536,
         bounding_boxes=[[50.0, 300.0, 450.0, 400.0, 8]],
-        content_tsv=func.to_tsvector("simple", "WMT translation task big transformer achieves 28.4 BLEU"),
+        content_tsv=func.to_tsvector(
+            "simple", "WMT translation task big transformer achieves 28.4 BLEU"
+        ),
     )
     db_session.add(doc)
     await db_session.flush()
@@ -564,14 +568,14 @@ async def test_session_chat_abstract_query_grounded_extractive_synthesis_and_rea
     session_id, doc_id = setup_attention_session
     chat_service = SessionChatService(db=db_session)
 
-    # Simulate OpenAI API returning HTTP 401 Unauthorized
-    class Mock401Response:
-        status_code = 401
+    # Simulate OpenAI API returning HTTP 500 Server Error triggering extractive fallback
+    class Mock500Response:
+        status_code = 500
 
         async def aread(self):
-            return b'{"error": {"message": "Invalid API key provided", "type": "invalid_request_error"}}'
+            return b'{"error": {"message": "Internal server error", "type": "server_error"}}'
 
-    class MockAsyncClient401:
+    class MockAsyncClient500:
         def __init__(self, *args, **kwargs):
             pass
 
@@ -584,14 +588,14 @@ async def test_session_chat_abstract_query_grounded_extractive_synthesis_and_rea
         def stream(self, *args, **kwargs):
             class StreamContext:
                 async def __aenter__(self_ctx):
-                    return Mock401Response()
+                    return Mock500Response()
 
                 async def __aexit__(self_ctx, exc_type, exc_val, exc_tb):
                     return False
 
             return StreamContext()
 
-    monkeypatch.setattr("httpx.AsyncClient", MockAsyncClient401)
+    monkeypatch.setattr("httpx.AsyncClient", MockAsyncClient500)
 
     req = SessionChatMessageRequest(
         question="Abstract trong paper đang nói về điều gì?",
@@ -683,4 +687,3 @@ async def test_session_chat_byok_resolution_from_user_api_key_repo(
     assert api_key == raw_byok_key, f"Expected decrypted BYOK key {raw_byok_key}, got {api_key}"
     assert model == "gpt-4o"
     assert base_url == settings.OPENAI_BASE_URL
-

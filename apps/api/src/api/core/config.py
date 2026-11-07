@@ -126,20 +126,18 @@ def resolve_openai_model(requested_model: str | None) -> str:
 
 def is_reasoning_first_model(model: str) -> bool:
     """Check if model requires reasoning tokens and omits temperature."""
-    m = (model or "").strip().lower()
-    return (
-        m in OPENAI_REASONING_FIRST_MODELS
-        or m.startswith(("gpt-6-astra", "gpt-6.1-sol", "o1", "o3"))
+    canonical = resolve_openai_model(model)
+    m = canonical.lower()
+    return m in OPENAI_REASONING_FIRST_MODELS or m.startswith(
+        ("gpt-6-astra", "gpt-6.1-sol", "o1", "o3")
     )
 
 
 def is_dual_mode_model(model: str) -> bool:
     """Check if model supports both reasoning and temperature depending on effort."""
-    m = (model or "").strip().lower()
-    return (
-        m in OPENAI_DUAL_MODE_MODELS
-        or m.startswith(("gpt-6-luna", "gpt-6.1-terra"))
-    )
+    canonical = resolve_openai_model(model)
+    m = canonical.lower()
+    return m in OPENAI_DUAL_MODE_MODELS or m.startswith(("gpt-6-luna", "gpt-6.1-terra"))
 
 
 def get_openai_dispatch_params(
@@ -160,7 +158,8 @@ def get_openai_dispatch_params(
     - Standard/legacy models (gpt-4o, gpt-4o-mini, etc.):
       Pass default_temperature, omit reasoning_effort.
     """
-    m = (model or "").strip().lower()
+    canonical_model = resolve_openai_model(model)
+    m = canonical_model.lower()
     effort_raw = ""
     if reasoning_effort is not None:
         if hasattr(reasoning_effort, "value"):
@@ -368,5 +367,3 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
-
-

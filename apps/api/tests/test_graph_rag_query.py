@@ -755,6 +755,8 @@ async def test_query_graph_model_selector_reasoning_effort_and_byok(
     user_a: UserModel,
 ) -> None:
     """Verify GraphRAGService supports model, reasoning_effort, query_write_assist, and BYOK resolution."""
+    from unittest.mock import AsyncMock, patch
+
     from api.core.config import settings
     from api.core.crypto import encrypt_byok_key
 
@@ -767,14 +769,20 @@ async def test_query_graph_model_selector_reasoning_effort_and_byok(
     service = GraphRAGService(embedding_service=None)
 
     # 2. Query graph with model override & reasoning effort
-    res = await service.query_graph(
-        db=db_session,
-        user_id=user_a.id,
-        query="So sánh Transformer và Attention",
-        mode="hybrid",
-        model="gpt-4o-mini",
-        reasoning_effort="high",
-    )
+    with patch.object(
+        service,
+        "_call_openai_synthesis",
+        new_callable=AsyncMock,
+        return_value="Nghiên cứu so sánh Transformer và Attention cho thấy cơ chế tự chú ý giúp xử lý phụ thuộc tầm xa tốt hơn.",
+    ):
+        res = await service.query_graph(
+            db=db_session,
+            user_id=user_a.id,
+            query="So sánh Transformer và Attention",
+            mode="hybrid",
+            model="gpt-4o-mini",
+            reasoning_effort="high",
+        )
 
     assert res["mode_used"] == "hybrid"
     assert "answer" in res
@@ -787,17 +795,22 @@ async def test_query_graph_model_selector_reasoning_effort_and_byok(
         assert res["meta"]["byok_used"] is True
 
     # 3. Test query_write_assist method
-    write_res = await service.query_write_assist(
-        db=db_session,
-        user_id=user_a.id,
-        query="Viết đoạn mở đầu về Attention",
-        context_text="Chúng tôi khảo sát kiến trúc Transformer cho dịch máy.",
-        model="o3-mini",
-        reasoning_effort="medium",
-    )
+    with patch.object(
+        service,
+        "_call_openai_synthesis",
+        new_callable=AsyncMock,
+        return_value="Cơ chế Attention trong kiến trúc Transformer đã tạo bước đột phá trong xử lý ngôn ngữ tự nhiên.",
+    ):
+        write_res = await service.query_write_assist(
+            db=db_session,
+            user_id=user_a.id,
+            query="Viết đoạn mở đầu về Attention",
+            context_text="Chúng tôi khảo sát kiến trúc Transformer cho dịch máy.",
+            model="o3-mini",
+            reasoning_effort="medium",
+        )
     assert write_res["mode_used"] == "hybrid"
     assert "answer" in write_res
     assert write_res["meta"]["model_used"] == "o3-mini"
     assert write_res["meta"]["reasoning_effort"] == "medium"
     assert "reasoning_trace" in write_res
-

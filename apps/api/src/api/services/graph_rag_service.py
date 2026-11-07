@@ -17,11 +17,12 @@ from uuid import UUID, uuid4
 
 import httpx
 import structlog
-from api.core.config import resolve_openai_model, settings
+from api.core.config import get_openai_dispatch_params, resolve_openai_model, settings
 from api.db.models.graph import FolderCommunitySummaryModel
 from api.services.ai_tracing_service import AITracingService
 from api.services.embedding_service import EmbeddingService
 from api.services.graph_community_service import GraphCommunityService
+from fastapi import HTTPException, status
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1372,7 +1373,32 @@ class GraphRAGService:
                         evidence=evidence,
                     )
                     return llm_answer.strip(), trace
+            except HTTPException:
+                raise
             except Exception as err:
+                is_auth_error = (
+                    type(err).__name__ in ("AuthenticationError", "PermissionDeniedError")
+                    or getattr(err, "status_code", None) == 401
+                    or (
+                        isinstance(err, httpx.HTTPStatusError)
+                        and getattr(err.response, "status_code", None) == 401
+                    )
+                    or (
+                        "401" in str(err)
+                        and any(
+                            term in str(err).lower()
+                            for term in ("unauthorized", "auth", "api key", "error code: 401")
+                        )
+                    )
+                )
+                if is_auth_error:
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail={
+                            "code": "OPENAI_AUTH_FAILED",
+                            "message": "API Key không hợp lệ hoặc hết hạn (HTTP 401).",
+                        },
+                    ) from err
                 logger.warning("llm_answer_synthesis_failed", error=str(err))
 
         fallback_answer = self._deterministic_template_synthesis(
@@ -1448,44 +1474,56 @@ class GraphRAGService:
             ],
         }
 
-        if effective_model.startswith(("o1", "o3")):
+        dispatch_params = get_openai_dispatch_params(
+            model=effective_model,
+            reasoning_effort=reasoning_effort,
+            default_temperature=0.2,
+        )
+        payload.update(dispatch_params)
+        if effective_model.startswith(("o1", "o3", "gpt-6-astra", "gpt-6.1-sol")):
             payload["max_completion_tokens"] = 2048
-            if reasoning_effort:
-                effort_val = (
-                    reasoning_effort.value
-                    if hasattr(reasoning_effort, "value")
-                    else str(reasoning_effort)
-                )
-                if effort_val in ("low", "medium", "high"):
-                    payload["reasoning_effort"] = effort_val
-        else:
-            payload["temperature"] = 0.2
 
         headers = {"Authorization": f"Bearer {resolved_key}"}
 
         if self.openai_client is not None:
-            if hasattr(self.openai_client, "post"):
-                resp = await self.openai_client.post(
-                    f"{base_url}/chat/completions",
-                    headers=headers,
-                    json=payload,
-                )
-                data = resp.json() if callable(resp.json) else resp.json
-                return data["choices"][0]["message"]["content"]
-            elif hasattr(self.openai_client, "chat") and hasattr(
+            if hasattr(self.openai_client, "chat") and hasattr(
                 self.openai_client.chat, "completions"
             ):
                 call_kwargs: dict[str, Any] = {
                     "model": effective_model,
                     "messages": payload["messages"],
                 }
-                if not effective_model.startswith(("o1", "o3")):
-                    call_kwargs["temperature"] = 0.2
-                else:
-                    if payload.get("reasoning_effort"):
-                        call_kwargs["reasoning_effort"] = payload["reasoning_effort"]
+                call_kwargs.update(dispatch_params)
                 res = await self.openai_client.chat.completions.create(**call_kwargs)
-                return res.choices[0].message.content
+                choices = getattr(res, "choices", None) or (
+                    res.get("choices") if isinstance(res, dict) else []
+                )
+                if choices:
+                    first = choices[0]
+                    msg = getattr(first, "message", None) or (
+                        first.get("message") if isinstance(first, dict) else None
+                    )
+                    content = getattr(msg, "content", None) or (
+                        msg.get("content") if isinstance(msg, dict) else None
+                    )
+                    return content or ""
+                return ""
+            elif hasattr(self.openai_client, "post"):
+                resp = await self.openai_client.post(
+                    f"{base_url}/chat/completions",
+                    headers=headers,
+                    json=payload,
+                )
+                if getattr(resp, "status_code", 200) == 401:
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail={
+                            "code": "OPENAI_AUTH_FAILED",
+                            "message": "API Key không hợp lệ hoặc hết hạn (HTTP 401).",
+                        },
+                    )
+                data = resp.json() if callable(resp.json) else resp.json
+                return data["choices"][0]["message"]["content"]
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.post(
@@ -1493,6 +1531,14 @@ class GraphRAGService:
                 headers=headers,
                 json=payload,
             )
+            if resp.status_code == 401:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail={
+                        "code": "OPENAI_AUTH_FAILED",
+                        "message": "API Key không hợp lệ hoặc hết hạn (HTTP 401).",
+                    },
+                )
             resp.raise_for_status()
             data = resp.json()
             return data["choices"][0]["message"]["content"]
@@ -1672,3 +1718,7 @@ class GraphRAGService:
         if combined:
             return "\n\n".join(combined)
         return "Không tìm thấy thông tin tri thức phù hợp trong kho lưu trữ của bạn."
+
+
+# Ergonomic alias matching task interfaces
+GraphRagService = GraphRAGService

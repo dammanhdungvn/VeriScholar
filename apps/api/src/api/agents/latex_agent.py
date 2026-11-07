@@ -842,6 +842,37 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
                                 "new_events": new_events,
                             }
             except Exception as exc:
+                is_auth_error = (
+                    type(exc).__name__ in ("AuthenticationError", "PermissionDeniedError")
+                    or getattr(exc, "status_code", None) == 401
+                    or (
+                        "401" in str(exc)
+                        and any(
+                            term in str(exc).lower()
+                            for term in ("unauthorized", "auth", "api key", "error code: 401")
+                        )
+                    )
+                )
+                if is_auth_error:
+                    auth_msg = (
+                        "⚠️ Lỗi xác thực mô hình: API Key không hợp lệ hoặc đã hết hạn "
+                        "(HTTP 401 Unauthorized). Vui lòng kiểm tra cấu hình OPENAI_API_KEY trong file .env."
+                    )
+                    logger.error("latex_agent_openai_auth_failed", error=str(exc))
+                    new_events = [
+                        {
+                            "event": "error",
+                            "type": "error",
+                            "message": auth_msg,
+                            "data": {"error": auth_msg, "code": "OPENAI_AUTH_FAILED"},
+                        }
+                    ]
+                    return {
+                        "tool_to_call": None,
+                        "tool_input": None,
+                        "new_events": new_events,
+                        "final_answer": auth_msg,
+                    }
                 logger.warning(
                     "Dynamic tool calling failed, falling back to heuristic planner",
                     error=str(exc),

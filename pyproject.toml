@@ -26,6 +26,7 @@ dependencies = [
     "langgraph>=1.2.18",
     "networkx>=3.4.0",
     "flashrank>=0.2.9",
+    "openai>=1.50.0",
 ]
 
 [dependency-groups]
