@@ -152,7 +152,7 @@ export function GraphRagAssistantFab({ folderId, className }: GraphRagAssistantF
                   <option value="gpt-4o-mini">GPT-4o Mini</option>
                   <option value="o3-mini">o3-mini</option>
                   <option value="o1-mini">o1-mini</option>
-                  <option value="claude-3-5-sonnet">Claude 3.5 Sonnet</option>
+                  <option value="o1">o1</option>
                 </select>
                 <ChevronDown className="w-2.5 h-2.5 absolute right-1 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
               </div>
@@ -257,9 +257,10 @@ export function GraphRagAssistantFab({ folderId, className }: GraphRagAssistantF
                         data-testid="reasoning-trace-content"
                         className="px-3.5 pb-3 pt-1 space-y-1 text-[11px] text-zinc-600 dark:text-zinc-400 border-t border-sky-500/10 font-mono whitespace-pre-wrap leading-relaxed"
                       >
-                        {typeof (result.reasoning_trace || result.meta?.reasoning_trace) === "string"
-                          ? (result.reasoning_trace || result.meta?.reasoning_trace)
-                          : (result.reasoning_trace || result.meta?.reasoning_trace)?.join("\n")}
+                        {(() => {
+                          const trace = result.reasoning_trace ?? result.meta?.reasoning_trace;
+                          return Array.isArray(trace) ? trace.join("\n") : trace;
+                        })()}
                       </div>
                     )}
                   </div>

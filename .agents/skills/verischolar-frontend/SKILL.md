@@ -98,3 +98,24 @@ Tài liệu này là cẩm nang bắt buộc khi phát triển giao diện ngư�
   * Schema `DocumentListItem` cung cấp trường `folder_id`, `is_starred`, và `starred_at`.
   * Giao diện cập nhật phản hồi lạc quan (Optimistic UI) khi người dùng đánh dấu sao hoặc chuyển thư mục, trong khi backend tự động kích hoạt bóc tách tri thức đồ thị (Graph Extraction) ở chế độ nền.
 
+---
+
+## 7. Tuyến Đường Ngữ Nghĩa & Trải Nghiệm Tìm Kiếm Tập Trung
+* **Tuyến đường Định danh Ngữ nghĩa (Dedicated Semantic Routes):**
+  * `/reading/:sessionId`: Đường dẫn trực tiếp cho phiên đọc sâu tài liệu khoa học, kích hoạt theo dõi `loadedSessionIdRef` tại `DashboardContainer` để tải phiên mượt mà không gây vòng lặp render.
+  * `/search`: Không gian tìm kiếm bài báo tập trung (`DiscoveryPage`), hỗ trợ đồng bộ từ khóa với URLSearchParams `?q=...` và bộ lọc bình duyệt `is_peer_reviewed_only`.
+* **Hiển thị Kết Quả Tìm Kiếm (`ScholarlyResultCard`):**
+  * Làm nổi bật nhãn `Bình duyệt (Peer-Reviewed)` cho các bài báo xuất bản từ tạp chí/hội nghị uy tín.
+  * Phân biệt rõ liên kết `PDF Mở (Open Access)` so với `Chỉ có Tóm tắt (Abstract Only)`, cho phép học giả đọc nhanh hoặc nhập trực tiếp bài báo vào kho thư viện cá nhân.
+
+---
+
+## 8. Popover Chọn Mô Hình Tinh Tuyển & Khối Lập Luận Socratic
+* **Menu Chọn Mô Hình Chọn Lọc (`ModelSelectorPopover`):**
+  * Giới hạn danh mục mô hình OpenAI chính ngạch: Nhóm chính (`gpt-4o-mini`, `gpt-4o`, `o3-mini`, `o1`) và Nhóm phụ (`gpt-4.1`, `gpt-4.1-mini`, `o1-mini`, `gpt-4-turbo`).
+  * Tích hợp popover cấu hình mức độ suy luận `ReasoningPopover` (`off`, `low`, `medium`, `high`), tự động điều chỉnh hiển thị dựa trên năng lực của mô hình đã chọn.
+* **Khối Lập Luận Socratic (`SocraticThinkingBlock`):**
+  * Tiếp nhận dòng sự kiện SSE `thought` hoặc `reasoning` và kết xuất giao diện suy luận dạng gập mở.
+  * Phân tích regex tự động để trích xuất huy hiệu mô hình và mức suy luận (ví dụ: `o3-mini • high`), hỗ trợ học giả theo dõi trực quan từng mắt xích phân tích trước khi nhận câu trả lời cuối cùng.
+
+

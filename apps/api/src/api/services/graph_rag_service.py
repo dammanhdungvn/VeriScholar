@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import structlog
-from api.core.config import settings
+from api.core.config import resolve_openai_model, settings
 from api.db.models.graph import FolderCommunitySummaryModel
 from api.services.ai_tracing_service import AITracingService
 from api.services.embedding_service import EmbeddingService
@@ -109,7 +109,7 @@ class GraphRAGService:
             except Exception as err:
                 logger.warning("graphrag_byok_lookup_failed", user_id=str(user_id), error=str(err))
 
-        effective_model = model or getattr(settings, "OPENAI_MODEL", "gpt-4o")
+        effective_model = resolve_openai_model(model or getattr(settings, "OPENAI_MODEL", "gpt-4o"))
         effective_effort = (
             reasoning_effort.value
             if hasattr(reasoning_effort, "value")
@@ -398,10 +398,13 @@ class GraphRAGService:
         api_key: str | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        """Specialized GraphRAG query for draft writing assistance with citation grounding and reasoning trace."""
+        """Specialized GraphRAG query for draft writing assistance with citation grounding
+        and reasoning trace."""
         augmented_query = query
         if context_text and context_text.strip():
-            augmented_query = f"{query}\n\nNgữ cảnh bản thảo đang viết:\n{context_text.strip()[:600]}"
+            augmented_query = (
+                f"{query}\n\nNgữ cảnh bản thảo đang viết:\n{context_text.strip()[:600]}"
+            )
 
         return await self.query_graph(
             db=db,
@@ -1303,10 +1306,23 @@ class GraphRAGService:
         metrics = [n for n in nodes if n.get("type") == "MetricResult"]
 
         steps = [
-            f"[Bước 1 - Phân tích truy vấn]: Đánh giá ý định nghiên cứu '{query}' theo chiến lược '{mode}' (Model: {model}, Reasoning: {reasoning_effort}).",
-            f"[Bước 2 - Duyệt Đồ thị Tri thức]: Đã đối chiếu {len(nodes)} thực thể học thuật ({len(papers)} bài báo, {len(methods)} phương pháp, {len(metrics)} chỉ số) và {len(edges)} liên kết trích dẫn trong kho cá nhân.",
-            f"[Bước 3 - Kiểm chứng Minh chứng]: Trích xuất và xác thực {len(evidence)} đoạn trích minh chứng thực nghiệm từ các trang tài liệu gốc.",
-            f"[Bước 4 - Tổng hợp Học thuật & Dẫn nguồn]: Xây dựng câu trả lời học thuật đối chiếu đa tài liệu kèm căn cứ số trang và trích dẫn chuẩn hóa.",
+            (
+                f"[Bước 1 - Phân tích truy vấn]: Đánh giá ý định nghiên cứu '{query}' "
+                f"theo chiến lược '{mode}' (Model: {model}, Reasoning: {reasoning_effort})."
+            ),
+            (
+                f"[Bước 2 - Duyệt Đồ thị Tri thức]: Đã đối chiếu {len(nodes)} thực thể học thuật "
+                f"({len(papers)} bài báo, {len(methods)} phương pháp, {len(metrics)} chỉ số) "
+                f"và {len(edges)} liên kết trích dẫn trong kho cá nhân."
+            ),
+            (
+                f"[Bước 3 - Kiểm chứng Minh chứng]: Trích xuất và xác thực {len(evidence)} "
+                "đoạn trích minh chứng thực nghiệm từ các trang tài liệu gốc."
+            ),
+            (
+                "[Bước 4 - Tổng hợp Học thuật & Dẫn nguồn]: Xây dựng câu trả lời học thuật "
+                "đối chiếu đa tài liệu kèm căn cứ số trang và trích dẫn chuẩn hóa."
+            ),
         ]
         return "\n".join(steps)
 
@@ -1323,8 +1339,9 @@ class GraphRAGService:
         model: str | None = None,
         reasoning_effort: str | None = None,
     ) -> tuple[str, str]:
-        """Synthesize answers via LLM when available, or deterministic template fallback with reasoning trace."""
-        effective_model = model or getattr(settings, "OPENAI_MODEL", "gpt-4o")
+        """Synthesize answers via LLM when available, or deterministic template fallback with
+        reasoning trace."""
+        effective_model = resolve_openai_model(model or getattr(settings, "OPENAI_MODEL", "gpt-4o"))
         effective_effort = reasoning_effort or getattr(settings, "REASONING_EFFORT", "medium")
 
         has_key = bool(api_key) or (
@@ -1394,7 +1411,7 @@ class GraphRAGService:
             settings.OPENAI_API_KEY.get_secret_value() if settings.OPENAI_API_KEY else ""
         )
         base_url = (settings.OPENAI_BASE_URL or "https://api.openai.com/v1").rstrip("/")
-        effective_model = model or settings.OPENAI_MODEL
+        effective_model = resolve_openai_model(model or settings.OPENAI_MODEL)
 
         context_data = {
             "mode": mode,

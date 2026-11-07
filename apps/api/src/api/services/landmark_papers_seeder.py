@@ -1205,7 +1205,8 @@ async def repair_corrupted_landmark_wiki_pages(
     db: AsyncSession,
     user_id: UUID | None = None,
 ) -> int:
-    """Repair any existing WikiPageModel rows that contain '922233' or control chars with canonical content."""
+    """Repair any existing WikiPageModel rows that contain '922233' or control chars
+    with canonical content."""
     canonical_by_slug = {p["slug"]: p for p in LANDMARK_WIKI_PAGES}
     slugs = list(canonical_by_slug.keys())
 
@@ -1223,7 +1224,8 @@ async def repair_corrupted_landmark_wiki_pages(
             continue
 
         content = page.markdown_content or ""
-        # Check if content contains bash PID expansion '922233', ASCII control chars, or broken unescaped tokens
+        # Check if content contains bash PID expansion '922233', ASCII control chars,
+        # or broken unescaped tokens
         is_corrupted = (
             "922233" in content
             or "\x07" in content

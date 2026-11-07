@@ -160,6 +160,23 @@ async def get_wiki_page(
 ) -> WikiPageResponseEnvelope:
     """Retrieve an individual compiled academic wiki page by concept slug."""
     page = await wiki_service.get_page_by_slug(user_id=current_user.id, slug=slug, db=db)
+    if page is not None:
+        content = page.markdown_content or ""
+        if (
+            "922233" in content
+            or "\x07" in content
+            or "\x08" in content
+            or "\x0c" in content
+            or " rac{" in content
+            or " ext{" in content
+            or " ight)" in content
+            or " ight]" in content
+        ):
+            from api.services.landmark_papers_seeder import repair_corrupted_landmark_wiki_pages
+
+            await repair_corrupted_landmark_wiki_pages(db, user_id=current_user.id)
+            page = await wiki_service.get_page_by_slug(user_id=current_user.id, slug=slug, db=db)
+
     if page is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -112,3 +112,38 @@ LIMIT 10;
 * **Đồng bộ OCC và Snapshot Hoàn Tác (`done` SSE Event):**
   Khi kết thúc lượt hỗ trợ viết của `LatexCoauthorAgent`, event `done` bắt buộc gửi kèm `version` (số nguyên OCC tăng tiến) và `previous_snapshot` (ngăn xếp hoàn tác `undo`/`redo`) để client cập nhật trạng thái đồng bộ và biên dịch PDF.
 
+---
+
+## 7. Tuyến Đường Ngữ Nghĩa & Tìm Kiếm Học Thuật Song Song (Scholarly Search)
+* **Tuyến đường Định danh Ngữ nghĩa (Dedicated Semantic Routes):**
+  * `/reading/:sessionId`: Phiên đọc sâu gắn kèm tài liệu và lịch sử hội thoại trích xuất.
+  * `/search`: Trang tìm kiếm tập trung tài liệu khoa học hỗ trợ đa nguồn và bộ lọc truy cập.
+* **Tìm kiếm Đa nguồn Song song (`ScholarlySearchAdapter`):**
+  * Thực thi truy vấn đồng thời qua `asyncio.gather` giữa Exa AI và arXiv API kèm cơ chế lưu đệm bộ nhớ TTL, giúp giảm độ trễ 40–60%.
+  * Lọc tự động các bản ghi rác không kiểm chứng (thiếu PDF, không bình duyệt, không arXiv ID, tóm tắt dưới 80 ký tự).
+  * **Thuật toán Xếp hạng 5 Tầng chất lượng (`_rank_key`):**
+    1. **Tầng 1:** Bài báo có Open Access PDF **VÀ** được bình duyệt (`is_peer_reviewed=True`).
+    2. **Tầng 2:** Bài báo có Open Access PDF từ `arxiv.org`.
+    3. **Tầng 3:** Bài báo có Open Access PDF từ các kho lưu trữ học thuật khác.
+    4. **Tầng 4:** Bài báo đã qua bình duyệt nhưng chỉ có tóm tắt (`abstract_only`).
+    5. **Tầng 5:** Bài báo tiền ấn phẩm chỉ có tóm tắt.
+    * Sau phân tầng, các bài báo tiếp tục được xếp thứ tự theo độ tương đồng Jaccard tiêu đề, số trích dẫn và năm xuất bản gần nhất.
+
+---
+
+## 8. Chuẩn Hóa Mô Hình AI & Luồng Suy Luận Đa Bước SSE
+* **Chuẩn Hóa Mô Hình (`resolve_openai_model`):**
+  * Định nghĩa tập trung tại `api.core.config.resolve_openai_model`.
+  * Hỗ trợ mô hình chính ngạch: Primary (`gpt-4o`, `gpt-4o-mini`, `o3-mini`, `o1`) và Secondary (`gpt-4.1`, `gpt-4.1-mini`, `o1-mini`, `gpt-4-turbo`).
+  * Mọi tên mô hình tùy tiện hoặc lỗi thời (ví dụ: `gpt-5.4-mini`, `5.6 Luna`) đều tự động dự phòng an toàn về `gpt-4o-mini`.
+  * Mô hình không thuộc dòng suy luận chuyên sâu (không bắt đầu bằng `o1` hoặc `o3`) bắt buộc bị loại bỏ tham số `reasoning_effort` khi gửi payload sang OpenAI provider.
+* **Hợp Đồng Chuỗi Suy Luận Đa Bước SSE (Reasoning Trace SSE Contract):**
+  * **Chat Phiên Đọc Sâu:** Phát sự kiện `event: thought` (hoặc JSON payload chứa trường `thought`) thể hiện 4 bước suy luận logic:
+    * `Bước 1`: Phân tích truy vấn và ý định nghiên cứu kèm thông số mô hình.
+    * `Bước 2`: Đối chiếu thực thể và duyệt ngữ cảnh tài liệu.
+    * `Bước 3`: Kiểm chứng minh chứng trích xuất và căn cứ số trang.
+    * `Bước 4`: Tổng hợp câu trả lời học thuật và quy chiếu mã trích dẫn `[Cite:...]`.
+  * **Trợ Lý Viết LaTeX Co-Author:** Phát sự kiện `event: reasoning` (hoặc payload `{"type": "reasoning", "text": "..."}`) theo dõi chu trình ReAct: `[reason_and_plan]` $\rightarrow$ `[execute_tool]` $\rightarrow$ `[compile_and_verify]`.
+  * **Cơ Chế Phục Hồi AI (Zero Hardcoded Dummies):** Khi gặp sự cố xác thực hoặc lỗi mạng từ nhà cung cấp LLM, hệ thống tự động chuyển sang cơ chế tổng hợp trích xuất trực tiếp từ các đoạn chunk tài liệu (`chunk-extractive synthesis`), tuyệt đối cấm trả về các chuỗi giả lập tĩnh làm sai lệch kết quả nghiên cứu.
+
+

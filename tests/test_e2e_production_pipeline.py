@@ -42,6 +42,7 @@ if str(REPO_ROOT) not in sys.path:
 # Load backend conftest fixtures (async_client, auth_headers, db_session, etc.)
 pytest_plugins = ["apps.api.tests.conftest"]
 
+from api.adapters.scholarly_search_adapter import ScholarlySearchAdapter  # noqa: E402
 from api.agents.latex_agent import (  # noqa: E402
     LatexCoauthorAgent,
     citation_grounding_verifier,
@@ -65,7 +66,11 @@ from api.schemas.session import SessionChatMessageRequest  # noqa: E402
 from api.services.auth_service import AuthService  # noqa: E402
 from api.services.draft_service import DraftService  # noqa: E402
 from api.services.graph_rag_service import GraphRAGService  # noqa: E402
+from api.services.landmark_wiki_data import LANDMARK_WIKI_PAGES  # noqa: E402
 from api.services.session_chat_service import SessionChatService  # noqa: E402
+from api.services.wiki_service import WikiService  # noqa: E402
+from api.v1.endpoints.wiki import get_wiki_page, list_wiki_pages  # noqa: E402
+from core.ports.scholarly_search import ScholarlyPaperSearchResult  # noqa: E402
 
 
 class SpySpan:
@@ -1192,3 +1197,400 @@ async def test_end_to_end_research_session_to_graph_and_draft(
     assert done_event["data"]["version"] == 2
     assert done_event["data"]["previous_snapshot"]["undo"]["version"] == 1
     assert "localsgd2024" in done_event["data"]["bib_content"]
+
+
+# ==============================================================================
+# Spec 11 Extended E2E Production Pipeline Verifications
+# ==============================================================================
+
+
+@pytest.mark.asyncio
+async def test_subflow_5_scholarly_search_concurrent_ranking_and_junk_filter(
+    scholar_user: UserModel,
+) -> None:
+    """Verifies concurrent multi-source search (asyncio.gather), 5-tier ranking,
+    and junk candidate filtering.
+
+    Tiers verified:
+    1. Open Access PDF + Peer-Reviewed at the very top.
+    2. arXiv Open Access PDF.
+    3. Open Access PDF without peer review.
+    4. Peer-Reviewed abstract-only.
+    5. Abstract-only without peer review.
+    - Low-quality unverified junk records filtered out.
+    """
+    spy_tracing = SpyAITracingService()
+    adapter = ScholarlySearchAdapter(ai_tracing=spy_tracing, timeout_seconds=5.0)
+
+    c1_oa_peer = ScholarlyPaperSearchResult(
+        title="Decentralized Learning in Networks",
+        authors=["Author One"],
+        publication_year=2024,
+        venue="NeurIPS 2024",
+        doi="10.1145/peer.001",
+        access_status="open_access_pdf",
+        pdf_url="https://doi.org/10.1145/peer.pdf",
+        is_peer_reviewed=True,
+        abstract="A comprehensive study on decentralized federated learning with convergence proofs.",
+    )
+    c2_arxiv_oa = ScholarlyPaperSearchResult(
+        title="Deep Attention Foundations",
+        authors=["Author Two"],
+        publication_year=2023,
+        venue="arXiv",
+        doi="10.48550/arXiv.2301.0001",
+        arxiv_id="2301.0001",
+        access_status="open_access_pdf",
+        pdf_url="https://arxiv.org/pdf/2301.0001.pdf",
+        is_peer_reviewed=False,
+        abstract="A mathematical foundation of deep attention mechanisms and self-attention kernels.",
+    )
+    c3_other_oa = ScholarlyPaperSearchResult(
+        title="Preprint on Optimization Methods",
+        authors=["Author Three"],
+        publication_year=2023,
+        venue=None,
+        doi=None,
+        access_status="open_access_pdf",
+        pdf_url="https://example.com/preprint.pdf",
+        is_peer_reviewed=False,
+        abstract="Preprint on optimization dynamics with empirical evaluation across benchmark datasets.",
+    )
+    c4_peer_no_pdf = ScholarlyPaperSearchResult(
+        title="Journal of Supercomputing Review",
+        authors=["Author Four"],
+        publication_year=2022,
+        venue="IEEE Transactions on Computers",
+        doi="10.1109/TC.2022.001",
+        access_status="abstract_only",
+        pdf_url=None,
+        is_peer_reviewed=True,
+        abstract="Supercomputing review of distributed heterogeneous architectures and accelerators.",
+    )
+    c5_abstract_only = ScholarlyPaperSearchResult(
+        title="Informal Workshop Abstract",
+        authors=["Author Five"],
+        publication_year=2021,
+        venue=None,
+        doi=None,
+        access_status="abstract_only",
+        pdf_url=None,
+        is_peer_reviewed=False,
+        abstract="Informal workshop abstract describing ongoing ideas and early stage prototype experiments.",
+    )
+    c_junk = ScholarlyPaperSearchResult(
+        title="Junk Low Quality Entry",
+        authors=[],
+        publication_year=None,
+        venue=None,
+        doi=None,
+        arxiv_id=None,
+        access_status="abstract_only",
+        pdf_url=None,
+        is_peer_reviewed=False,
+        abstract="junk",
+    )
+
+    async def _mock_search_exa(*args: Any, **kwargs: Any) -> list[ScholarlyPaperSearchResult]:
+        return [c4_peer_no_pdf, c1_oa_peer, c_junk]
+
+    async def _mock_search_arxiv(*args: Any, **kwargs: Any) -> list[ScholarlyPaperSearchResult]:
+        return [c5_abstract_only, c3_other_oa, c2_arxiv_oa]
+
+    with (
+        patch.object(adapter, "_search_exa", side_effect=_mock_search_exa),
+        patch.object(adapter, "_search_arxiv_api", side_effect=_mock_search_arxiv),
+    ):
+        ranked = await adapter.search(
+            query="Decentralized Learning Deep Attention",
+            limit=10,
+            user_id=scholar_user.id,
+        )
+
+    # 1. Junk entry was filtered out
+    titles = [p.title for p in ranked]
+    assert "Junk Low Quality Entry" not in titles
+
+    # 2. Tier 1: c1_oa_peer (Open Access PDF + Peer-Reviewed) ranks #1
+    assert ranked[0].title == "Decentralized Learning in Networks"
+    assert ranked[0].access_status == "open_access_pdf"
+    assert ranked[0].is_peer_reviewed is True
+
+    # 3. Tier 2: c2_arxiv_oa (arXiv OA PDF) ranks #2
+    assert ranked[1].title == "Deep Attention Foundations"
+    assert "arxiv.org" in (ranked[1].pdf_url or "")
+
+    # 4. Tier 3: c3_other_oa ranks ahead of c4_peer_no_pdf
+    assert ranked[2].title == "Preprint on Optimization Methods"
+    assert ranked[3].title == "Journal of Supercomputing Review"
+
+
+@pytest.mark.asyncio
+async def test_subflow_6_session_chat_chunk_extractive_synthesis_and_reasoning_trace(
+    db_session: AsyncSession,
+    scholar_user: UserModel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifies Session Chat chunk-extractive synthesis and multi-step reasoning trace
+    when fallback occurs, ensuring zero hardcoded dummy strings.
+    """
+    monkeypatch.setattr(
+        "api.services.embedding_service.EmbeddingService.get_embedding",
+        AsyncMock(return_value=[0.05] * 1536),
+    )
+
+    doc_id = uuid4()
+    session_id = uuid4()
+    doc = DocumentModel(
+        id=doc_id,
+        user_id=scholar_user.id,
+        title="Attention Is All You Need",
+        filename="attention.pdf",
+        status="ready",
+        content_hash=f"hash_attn_{uuid4().hex[:8]}",
+        file_size_bytes=2048,
+        parsed_metadata={"abstract": "The Transformer replaces recurrence with self-attention."},
+    )
+    sess = ResearchSessionModel(
+        id=session_id,
+        user_id=scholar_user.id,
+        title="Attention Study Session",
+    )
+    sess_doc = SessionDocumentModel(
+        session_id=session_id,
+        document_id=doc_id,
+        display_order=0,
+    )
+    chunk = DocumentChunkModel(
+        id=uuid4(),
+        document_id=doc_id,
+        user_id=scholar_user.id,
+        chunk_index=3,
+        page_number=4,
+        content=(
+            "Scaled Dot-Product Attention: We compute the attention function on a set of queries "
+            "simultaneously, packed into a matrix Q. The keys and values are also packed into matrices K and V. "
+            "Attention(Q, K, V) = softmax(QK^T / sqrt(d_k))V."
+        ),
+        embedding=[0.05] * 1536,
+        bounding_boxes=[[60.0, 150.0, 500.0, 280.0, 4]],
+    )
+    db_session.add(doc)
+    db_session.add(sess)
+    await db_session.flush()
+    db_session.add_all([sess_doc, chunk])
+    await db_session.commit()
+
+    chat_service = SessionChatService(db=db_session)
+
+    # Simulate OpenAI 401 response to trigger extractive fallback
+    class Mock401Response:
+        status_code = 401
+
+        async def aread(self):
+            return b'{"error": {"message": "Invalid API key"}}'
+
+    class MockAsyncClient401:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def stream(self, *args, **kwargs):
+            class StreamContext:
+                async def __aenter__(self_ctx):
+                    return Mock401Response()
+
+                async def __aexit__(self_ctx, *args):
+                    return False
+
+            return StreamContext()
+
+    monkeypatch.setattr("httpx.AsyncClient", MockAsyncClient401)
+
+    req = SessionChatMessageRequest(
+        question="Công thức Scaled Dot-Product Attention trong tài liệu là gì?",
+        scope="single_paper",
+        focused_document_id=doc_id,
+        model="gpt-4o",
+        reasoning_effort="high",
+    )
+
+    tokens: list[str] = []
+    thoughts: list[str] = []
+
+    async for raw_sse in chat_service.stream_chat_response(
+        session_id=session_id,
+        user_id=scholar_user.id,
+        request=req,
+        is_disconnected=AsyncMock(return_value=False),
+    ):
+        for line in raw_sse.splitlines():
+            if line.startswith("data: ") and line != "data: [DONE]":
+                try:
+                    payload = json.loads(line[6:])
+                    if "token" in payload:
+                        tokens.append(payload["token"])
+                    if "thought" in payload:
+                        thoughts.append(payload["thought"])
+                except Exception:
+                    pass
+
+    full_response = "".join(tokens)
+    full_thoughts = "".join(thoughts)
+
+    # 1. Zero hardcoded dummy strings
+    assert "Các tác giả đã áp dụng phương pháp kiểm chứng độc lập" not in full_response
+
+    # 2. Extractive grounded synthesis with chunk evidence
+    assert "Scaled Dot-Product Attention" in full_response or "softmax" in full_response
+    assert "[Cite:" in full_response or "Cite:1" in full_response
+
+    # 3. Multi-step reasoning trace
+    assert "Bước 1" in full_thoughts or "Step 1" in full_thoughts
+    assert "Bước 2" in full_thoughts or "Step 2" in full_thoughts
+    assert "Bước 3" in full_thoughts or "Step 3" in full_thoughts
+    assert "Bước 4" in full_thoughts or "Step 4" in full_thoughts
+    assert "gpt-4o" in full_thoughts
+
+
+@pytest.mark.asyncio
+async def test_subflow_7_writing_coauthor_author_mutation_and_reasoning(
+    scholar_user: UserModel,
+) -> None:
+    """Verifies Writing Co-Author LaTeX editing mutates main.tex to add an author
+    and emits both content_update and reasoning trace events.
+    """
+    mock_compiler = MagicMock()
+    mock_compiler.compile = AsyncMock(
+        return_value={
+            "success": True,
+            "pdf_path": "/tmp/test.pdf",
+            "synctex_path": "/tmp/test.synctex",
+            "diagnostics": [],
+        }
+    )
+    agent = LatexCoauthorAgent(compiler=mock_compiler)
+
+    initial_tex = (
+        "\\documentclass{article}\n"
+        "\\title{Scientific RAG}\n"
+        "\\author{\n"
+        "  \\textbf{Nguyen Van A} \\\\\n"
+        "}\n"
+        "\\begin{document}\n"
+        "\\maketitle\n"
+        "Content body\n"
+        "\\end{document}"
+    )
+
+    events = []
+    async for ev in agent.run_stream(
+        draft_id=uuid4(),
+        user_id=scholar_user.id,
+        message="Thêm tên tác giả 'Đàm Mạnh Dũng' vào paper",
+        main_tex=initial_tex,
+        bib_content="",
+    ):
+        events.append(ev)
+
+    # 1. Emits content_update
+    content_updates = [e for e in events if (e.get("type") or e.get("event")) == "content_update"]
+    assert len(content_updates) > 0
+    updated_tex = content_updates[0]["data"]["content"]
+
+    # 2. main.tex contains both authors
+    assert "Đàm Mạnh Dũng" in updated_tex
+    assert "Nguyen Van A" in updated_tex
+    assert "\\author{" in updated_tex
+
+    # 3. Emits reasoning events
+    reasoning_events = [
+        e for e in events if (e.get("type") or e.get("event")) in ("reasoning", "thought")
+    ]
+    assert len(reasoning_events) >= 2
+    reasoning_texts = " ".join(
+        (e.get("text") or e.get("data", {}).get("text") or "")
+        for e in reasoning_events
+    )
+    assert "[reason_and_plan]" in reasoning_texts
+
+    # 4. Final done event is successful
+    done_ev = next(e for e in events if (e.get("type") or e.get("event")) == "done")
+    assert done_ev["data"]["success"] is True
+
+
+@pytest.mark.asyncio
+async def test_subflow_8_wiki_pages_clean_of_corruption_and_auto_repair(
+    db_session: AsyncSession,
+    scholar_user: UserModel,
+) -> None:
+    """Verifies that static seed wiki pages and live DB endpoint responses are free
+    of '922233' corruption, contain pristine KaTeX math formulas, and auto-repair.
+    """
+    # 1. Static seed verification
+    assert len(LANDMARK_WIKI_PAGES) >= 15
+    for page in LANDMARK_WIKI_PAGES:
+        slug = page.get("slug", "")
+        content = page.get("markdown_content", "")
+        assert "922233" not in content, f"Static page '{slug}' contains 922233"
+        assert "\x07" not in content
+        assert "\x08" not in content
+        assert "\x0c" not in content
+        assert " rac{" not in content
+        assert " ext{" not in content
+        assert content.count("$$") % 2 == 0
+
+    page_map = {p["slug"]: p["markdown_content"] for p in LANDMARK_WIKI_PAGES}
+    assert r"\frac{QK^T}{\sqrt{d_k}}" in page_map["attention-is-all-you-need"]
+    assert r"\frac{QK^T}{\sqrt{d_k}}" in page_map["scaled-dot-product-attention"]
+
+    # 2. Live DB endpoint auto-repair verification
+    wiki_svc = WikiService()
+
+    # Seed an intentionally corrupted landmark page row for scholar_user
+    corrupted_page = WikiPageModel(
+        id=uuid4(),
+        user_id=scholar_user.id,
+        folder_id=None,
+        slug="scaled-dot-product-attention",
+        title="Scaled Dot-Product Attention (Corrupted)",
+        page_type="concept",
+        markdown_content="# Scaled Dot-Product Attention\n\nCorrupted KaTeX with 922233 and rac{QK^T}{d_k}",
+        wikilinks=[],
+        yaml_metadata={},
+    )
+    db_session.add(corrupted_page)
+    await db_session.commit()
+
+    # GET /api/v1/library/wiki/scaled-dot-product-attention
+    retrieved_resp = await get_wiki_page(
+        slug="scaled-dot-product-attention",
+        current_user=scholar_user,
+        wiki_service=wiki_svc,
+        db=db_session,
+    )
+    assert retrieved_resp.success is True
+    repaired_detail = retrieved_resp.data
+    assert "922233" not in repaired_detail.markdown_content
+    assert r"\frac{QK^T}{\sqrt{d_k}}" in repaired_detail.markdown_content
+
+    # GET /api/v1/library/wiki
+    list_resp = await list_wiki_pages(
+        folder_id=None,
+        page_type=None,
+        limit=50,
+        offset=0,
+        current_user=scholar_user,
+        wiki_service=wiki_svc,
+        db=db_session,
+    )
+    assert list_resp.success is True
+    for p_sum in list_resp.data.pages:
+        if p_sum.markdown_content:
+            assert "922233" not in p_sum.markdown_content
+

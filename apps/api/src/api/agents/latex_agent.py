@@ -796,7 +796,9 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
                     "tool_choice": "auto",
                 }
                 if model_name.startswith(("o1", "o3")) and state.get("reasoning_effort"):
-                    effort_params = map_reasoning_effort_to_provider("openai", state["reasoning_effort"])
+                    effort_params = map_reasoning_effort_to_provider(
+                        "openai", state["reasoning_effort"]
+                    )
                     call_kwargs.update(effort_params)
 
                 resp = await create_fn(**call_kwargs)
@@ -824,7 +826,9 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
                                     "event": "reasoning",
                                     "type": "reasoning",
                                     "text": f"[reason_and_plan] Lập kế hoạch: Gọi công cụ '{tool_name}'.",
-                                    "data": {"text": f"[reason_and_plan] Lập kế hoạch: Gọi công cụ '{tool_name}'."},
+                                    "data": {
+                                        "text": f"[reason_and_plan] Lập kế hoạch: Gọi công cụ '{tool_name}'."
+                                    },
                                 },
                                 {
                                     "event": "thinking",
@@ -856,7 +860,9 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
                 "event": "reasoning",
                 "type": "reasoning",
                 "text": "[reason_and_plan] Lập kế hoạch: Đã tiếp nhận tri thức GraphRAG, bổ sung bằng chứng vào main.tex.",
-                "data": {"text": "[reason_and_plan] Lập kế hoạch: Đã tiếp nhận tri thức GraphRAG, bổ sung bằng chứng vào main.tex."},
+                "data": {
+                    "text": "[reason_and_plan] Lập kế hoạch: Đã tiếp nhận tri thức GraphRAG, bổ sung bằng chứng vào main.tex."
+                },
             },
             {
                 "event": "thinking",
@@ -994,9 +1000,16 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
 
     if add_author_m and last_tool != "edit_latex_files":
         new_author = add_author_m.group(1).strip().strip("'\"«»")
-        new_author = re.sub(
-            r"\s+vào\s+(?:paper|bài\s*báo|bản\s*thảo|tài\s*liệu).*$", "", new_author, flags=re.IGNORECASE
-        ).strip().strip("'\"«»")
+        new_author = (
+            re.sub(
+                r"\s+vào\s+(?:paper|bài\s*báo|bản\s*thảo|tài\s*liệu).*$",
+                "",
+                new_author,
+                flags=re.IGNORECASE,
+            )
+            .strip()
+            .strip("'\"«»")
+        )
         curr_tex = state.get("main_tex", "")
         patched_tex = _format_author_add(curr_tex, new_author)
         new_events = [
@@ -1004,7 +1017,9 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
                 "event": "reasoning",
                 "type": "reasoning",
                 "text": f"[reason_and_plan] Lập kế hoạch: Bổ sung tác giả '{new_author}' vào \\author trong main.tex.",
-                "data": {"text": f"[reason_and_plan] Lập kế hoạch: Bổ sung tác giả '{new_author}' vào \\author trong main.tex."},
+                "data": {
+                    "text": f"[reason_and_plan] Lập kế hoạch: Bổ sung tác giả '{new_author}' vào \\author trong main.tex."
+                },
             },
             {
                 "event": "thinking",
@@ -1033,9 +1048,16 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
 
     if replace_author_m and last_tool != "edit_latex_files":
         new_author = replace_author_m.group(1).strip().strip("'\"«»")
-        new_author = re.sub(
-            r"\s+vào\s+(?:paper|bài\s*báo|bản\s*thảo|tài\s*liệu).*$", "", new_author, flags=re.IGNORECASE
-        ).strip().strip("'\"«»")
+        new_author = (
+            re.sub(
+                r"\s+vào\s+(?:paper|bài\s*báo|bản\s*thảo|tài\s*liệu).*$",
+                "",
+                new_author,
+                flags=re.IGNORECASE,
+            )
+            .strip()
+            .strip("'\"«»")
+        )
         curr_tex = state.get("main_tex", "")
         patched_tex = _format_author_replace(curr_tex, new_author)
         new_events = [
@@ -1043,7 +1065,9 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
                 "event": "reasoning",
                 "type": "reasoning",
                 "text": f"[reason_and_plan] Lập kế hoạch: Thay đổi tác giả thành '{new_author}' trong main.tex.",
-                "data": {"text": f"[reason_and_plan] Lập kế hoạch: Thay đổi tác giả thành '{new_author}' trong main.tex."},
+                "data": {
+                    "text": f"[reason_and_plan] Lập kế hoạch: Thay đổi tác giả thành '{new_author}' trong main.tex."
+                },
             },
             {
                 "event": "thinking",
@@ -1065,9 +1089,16 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
     )
     if section_m and last_tool != "edit_latex_files":
         section_title = section_m.group(1).strip().strip("'\"«»")
-        section_title = re.sub(
-            r"\s+vào\s+(?:paper|bài\s*báo|bản\s*thảo|tài\s*liệu).*$", "", section_title, flags=re.IGNORECASE
-        ).strip().strip("'\"«»")
+        section_title = (
+            re.sub(
+                r"\s+vào\s+(?:paper|bài\s*báo|bản\s*thảo|tài\s*liệu).*$",
+                "",
+                section_title,
+                flags=re.IGNORECASE,
+            )
+            .strip()
+            .strip("'\"«»")
+        )
         curr_tex = state.get("main_tex", "")
         patched_tex = _format_section_add(curr_tex, section_title)
         new_events = [
@@ -1075,7 +1106,9 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
                 "event": "reasoning",
                 "type": "reasoning",
                 "text": f"[reason_and_plan] Lập kế hoạch: Thêm section '{section_title}' vào main.tex.",
-                "data": {"text": f"[reason_and_plan] Lập kế hoạch: Thêm section '{section_title}' vào main.tex."},
+                "data": {
+                    "text": f"[reason_and_plan] Lập kế hoạch: Thêm section '{section_title}' vào main.tex."
+                },
             },
             {
                 "event": "thinking",
@@ -1107,7 +1140,9 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
                 "event": "reasoning",
                 "type": "reasoning",
                 "text": "[reason_and_plan] Lập kế hoạch: Cập nhật nội dung abstract trong main.tex.",
-                "data": {"text": "[reason_and_plan] Lập kế hoạch: Cập nhật nội dung abstract trong main.tex."},
+                "data": {
+                    "text": "[reason_and_plan] Lập kế hoạch: Cập nhật nội dung abstract trong main.tex."
+                },
             },
             {
                 "event": "thinking",
@@ -1144,7 +1179,9 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
                 "event": "reasoning",
                 "type": "reasoning",
                 "text": f"[reason_and_plan] Lập kế hoạch: Cập nhật tiêu đề: '{new_title}'...",
-                "data": {"text": f"[reason_and_plan] Lập kế hoạch: Cập nhật tiêu đề: '{new_title}'..."},
+                "data": {
+                    "text": f"[reason_and_plan] Lập kế hoạch: Cập nhật tiêu đề: '{new_title}'..."
+                },
             },
             {
                 "event": "thinking",
@@ -1206,7 +1243,9 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
                 "event": "reasoning",
                 "type": "reasoning",
                 "text": "[reason_and_plan] Lập kế hoạch: Biên dịch bản thảo qua Overleaf CLSI để kiểm tra và sinh PDF.",
-                "data": {"text": "[reason_and_plan] Lập kế hoạch: Biên dịch bản thảo qua Overleaf CLSI để kiểm tra và sinh PDF."},
+                "data": {
+                    "text": "[reason_and_plan] Lập kế hoạch: Biên dịch bản thảo qua Overleaf CLSI để kiểm tra và sinh PDF."
+                },
             },
             {
                 "event": "thinking",
@@ -1228,7 +1267,9 @@ async def reason_and_plan(state: LatexAgentState) -> dict[str, Any]:
                 "event": "reasoning",
                 "type": "reasoning",
                 "text": "[reason_and_plan] Đã hoàn thành các bước kế hoạch, chuyển sang tổng hợp kết quả.",
-                "data": {"text": "[reason_and_plan] Đã hoàn thành các bước kế hoạch, chuyển sang tổng hợp kết quả."},
+                "data": {
+                    "text": "[reason_and_plan] Đã hoàn thành các bước kế hoạch, chuyển sang tổng hợp kết quả."
+                },
             }
         ],
     }
@@ -1281,7 +1322,9 @@ async def tool_execution(state: LatexAgentState) -> dict[str, Any]:
                 "event": "reasoning",
                 "type": "reasoning",
                 "text": f"[execute_tool] Đã cập nhật tệp {target_file} ({res.get('bytes_written', 0)} bytes).",
-                "data": {"text": f"[execute_tool] Đã cập nhật tệp {target_file} ({res.get('bytes_written', 0)} bytes)."},
+                "data": {
+                    "text": f"[execute_tool] Đã cập nhật tệp {target_file} ({res.get('bytes_written', 0)} bytes)."
+                },
             }
         )
         new_events.append(
@@ -1567,7 +1610,9 @@ async def healing_router(state: LatexAgentState) -> dict[str, Any]:
                     "event": "reasoning",
                     "type": "reasoning",
                     "text": "[compile_and_verify] Anti-Oscillation Guard: Phát hiện trạng thái cũ lặp lại. Dừng an toàn.",
-                    "data": {"text": "[compile_and_verify] Anti-Oscillation Guard: Phát hiện trạng thái cũ lặp lại. Dừng an toàn."},
+                    "data": {
+                        "text": "[compile_and_verify] Anti-Oscillation Guard: Phát hiện trạng thái cũ lặp lại. Dừng an toàn."
+                    },
                 }
             )
             new_events.append(
@@ -1596,7 +1641,9 @@ async def healing_router(state: LatexAgentState) -> dict[str, Any]:
                 "event": "reasoning",
                 "type": "reasoning",
                 "text": "[compile_and_verify] Mã nguồn đã cập nhật hợp lệ. Tiếp tục kiểm tra bước kế tiếp.",
-                "data": {"text": "[compile_and_verify] Mã nguồn đã cập nhật hợp lệ. Tiếp tục kiểm tra bước kế tiếp."},
+                "data": {
+                    "text": "[compile_and_verify] Mã nguồn đã cập nhật hợp lệ. Tiếp tục kiểm tra bước kế tiếp."
+                },
             }
         )
         return {
@@ -1617,7 +1664,9 @@ async def healing_router(state: LatexAgentState) -> dict[str, Any]:
                     "event": "reasoning",
                     "type": "reasoning",
                     "text": f"[compile_and_verify] Biên dịch thành công tại lần thử {compile_count}. Chuyển sang tổng hợp câu trả lời.",
-                    "data": {"text": f"[compile_and_verify] Biên dịch thành công tại lần thử {compile_count}. Chuyển sang tổng hợp câu trả lời."},
+                    "data": {
+                        "text": f"[compile_and_verify] Biên dịch thành công tại lần thử {compile_count}. Chuyển sang tổng hợp câu trả lời."
+                    },
                 }
             )
             return {
@@ -1631,7 +1680,9 @@ async def healing_router(state: LatexAgentState) -> dict[str, Any]:
                     "event": "reasoning",
                     "type": "reasoning",
                     "text": f"[compile_and_verify] Đã đạt giới hạn tối đa {max_attempts} lần biên dịch. Chuyển sang báo cáo lỗi.",
-                    "data": {"text": f"[compile_and_verify] Đã đạt giới hạn tối đa {max_attempts} lần biên dịch. Chuyển sang báo cáo lỗi."},
+                    "data": {
+                        "text": f"[compile_and_verify] Đã đạt giới hạn tối đa {max_attempts} lần biên dịch. Chuyển sang báo cáo lỗi."
+                    },
                 }
             )
             return {
@@ -1646,7 +1697,9 @@ async def healing_router(state: LatexAgentState) -> dict[str, Any]:
                     "event": "reasoning",
                     "type": "reasoning",
                     "text": f"[compile_and_verify] Biên dịch chưa thành công (lần {compile_count}/{max_attempts}). Tiếp tục vòng tự sửa lỗi.",
-                    "data": {"text": f"[compile_and_verify] Biên dịch chưa thành công (lần {compile_count}/{max_attempts}). Tiếp tục vòng tự sửa lỗi."},
+                    "data": {
+                        "text": f"[compile_and_verify] Biên dịch chưa thành công (lần {compile_count}/{max_attempts}). Tiếp tục vòng tự sửa lỗi."
+                    },
                 }
             )
             return {
@@ -1667,7 +1720,9 @@ async def healing_router(state: LatexAgentState) -> dict[str, Any]:
                 "event": "reasoning",
                 "type": "reasoning",
                 "text": f"[compile_and_verify] Hoàn tất công cụ '{last_tool}', quay lại lập kế hoạch.",
-                "data": {"text": f"[compile_and_verify] Hoàn tất công cụ '{last_tool}', quay lại lập kế hoạch."},
+                "data": {
+                    "text": f"[compile_and_verify] Hoàn tất công cụ '{last_tool}', quay lại lập kế hoạch."
+                },
             }
         )
         return {
@@ -1749,7 +1804,9 @@ async def generate_final_answer(state: LatexAgentState) -> dict[str, Any]:
             "event": "reasoning",
             "type": "reasoning",
             "text": f"[generate_final_answer] Tổng kết chu trình ReAct: files_modified={files_modified}, compile_count={compile_count}.",
-            "data": {"text": f"[generate_final_answer] Tổng kết chu trình ReAct: files_modified={files_modified}, compile_count={compile_count}."},
+            "data": {
+                "text": f"[generate_final_answer] Tổng kết chu trình ReAct: files_modified={files_modified}, compile_count={compile_count}."
+            },
         },
         {
             "event": "done",
