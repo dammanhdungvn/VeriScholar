@@ -10,6 +10,11 @@ import {
 import { libraryApi } from "../api/libraryApi";
 import type { GraphQueryMode, GraphQueryResponseData } from "../types";
 import { cn } from "@/lib/utils";
+import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
+import {
+  ModelSelectorPopover,
+  getModelDisplayName,
+} from "@/components/shared/ModelSelectorPopover";
 
 export interface GraphRagAssistantFabProps {
   folderId?: string | null;
@@ -26,7 +31,8 @@ export function GraphRagAssistantFab({ folderId, className }: GraphRagAssistantF
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<GraphQueryMode>("auto");
-  const [model, setModel] = useState<string>("");
+  const selectedModel = useDashboardStore((s) => s.selectedModel);
+  const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
   const [reasoningEffort, setReasoningEffort] = useState<string>("");
   const [isReasoningExpanded, setIsReasoningExpanded] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
@@ -53,8 +59,8 @@ export function GraphRagAssistantFab({ folderId, className }: GraphRagAssistantF
         mode,
         folder_id: folderId || null,
         top_k: 5,
+        model: selectedModel || "gpt-6-luna",
       };
-      if (model) queryPayload.model = model;
       if (reasoningEffort) queryPayload.reasoning_effort = reasoningEffort;
 
       const res = await libraryApi.queryGraph(queryPayload);
@@ -136,25 +142,29 @@ export function GraphRagAssistantFab({ folderId, className }: GraphRagAssistantF
           </div>
 
           {/* Model and Reasoning Effort Selector Bar */}
-          <div className="px-5 py-2 border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#f9f8f4] dark:bg-[#191816] flex items-center justify-between gap-2 flex-wrap">
+          <div className="px-5 py-2 border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#f9f8f4] dark:bg-[#191816] flex items-center justify-between gap-2 flex-wrap relative z-20">
             <div className="flex items-center gap-1.5">
               <span className="text-[10px] text-muted">Mô hình:</span>
               <div className="relative">
-                <select
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
+                <button
+                  type="button"
+                  onClick={() => setIsModelSelectorOpen((prev) => !prev)}
                   data-testid="graphrag-model-select"
-                  aria-label="Chọn mô hình AI"
-                  className="h-6 text-[10px] pl-2 pr-5 rounded bg-white dark:bg-[#252320] border border-border text-ink dark:text-zinc-200 outline-none cursor-pointer appearance-none"
+                  aria-label={`Chọn mô hình AI (hiện tại: ${selectedModel || "gpt-6-luna"})`}
+                  title={`Mô hình: ${selectedModel || "gpt-6-luna"}. Nhấp để đổi.`}
+                  className="h-6 text-[10px] px-2 rounded bg-white dark:bg-[#252320] border border-border text-ink dark:text-zinc-200 outline-none cursor-pointer flex items-center gap-1 hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
                 >
-                  <option value="">Mặc định (Auto)</option>
-                  <option value="gpt-4o">GPT-4o</option>
-                  <option value="gpt-4o-mini">GPT-4o Mini</option>
-                  <option value="o3-mini">o3-mini</option>
-                  <option value="o1-mini">o1-mini</option>
-                  <option value="o1">o1</option>
-                </select>
-                <ChevronDown className="w-2.5 h-2.5 absolute right-1 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
+                  <span className="truncate max-w-[100px]">
+                    {getModelDisplayName(selectedModel || "gpt-6-luna")}
+                  </span>
+                  <ChevronDown className="w-2.5 h-2.5 text-muted pointer-events-none" />
+                </button>
+                <ModelSelectorPopover
+                  isOpen={isModelSelectorOpen}
+                  onClose={() => setIsModelSelectorOpen(false)}
+                  align="left"
+                  position="bottom"
+                />
               </div>
             </div>
 

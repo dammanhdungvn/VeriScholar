@@ -154,7 +154,10 @@ export function WritingAssistantPane({
     setAssisting(true);
 
     try {
-      await draftsApi.streamDraftChat(
+      const streamAssistantChat =
+        draftsApi.streamCoauthorChat || draftsApi.streamDraftChat;
+      await streamAssistantChat.call(
+        draftsApi,
         activeDraftId,
         p,
         {

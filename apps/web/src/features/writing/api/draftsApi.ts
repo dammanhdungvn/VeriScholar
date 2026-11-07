@@ -394,5 +394,32 @@ export const draftsApi = {
       },
     });
   },
+
+  /**
+   * POST /api/v1/drafts/{id}/chat:stream
+   * Stream unbuffered SSE responses for AI Co-Author assistant (alias for streamDraftChat).
+   */
+  async streamCoauthorChat(
+    id: string,
+    prompt: string,
+    callbacks: {
+      onToken?: (token: string) => void;
+      onBadge?: (badge: string) => void;
+      onReasoning?: (text: string) => void;
+      onComplete?: (data: any) => void;
+      onError?: (err: any) => void;
+      signal?: AbortSignal;
+      model?: string;
+      reasoningEffort?: string;
+    },
+    options?: {
+      model?: string;
+      reasoningEffort?: string;
+    }
+  ): Promise<void> {
+    return options !== undefined
+      ? this.streamDraftChat(id, prompt, callbacks, options)
+      : this.streamDraftChat(id, prompt, callbacks);
+  },
 };
 

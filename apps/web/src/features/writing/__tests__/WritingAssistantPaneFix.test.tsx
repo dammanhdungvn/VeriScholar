@@ -213,16 +213,16 @@ describe("WritingAssistantPaneFix", () => {
         activeDraftId: "draft-123",
       });
       useDashboardStore.setState({
-        selectedModel: "o3-mini",
-        reasoningEffort: "high",
+        selectedModel: "gpt-6-luna",
+        reasoningEffort: "medium",
       });
 
       render(<WritingAssistantPane />);
 
-      // Verify Model Selector button exists and shows current model
+      // Verify Model Selector button exists and shows current flagship model
       const modelBtn = screen.getByTestId("model-selector-btn");
       expect(modelBtn).toBeInTheDocument();
-      expect(modelBtn).toHaveTextContent(/o3-mini/i);
+      expect(modelBtn).toHaveTextContent(/GPT-6 Luna/i);
 
       // Verify Reasoning toggle button exists
       const reasoningBtn = screen.getByTestId("toggle-reasoning-btn");
@@ -235,6 +235,40 @@ describe("WritingAssistantPaneFix", () => {
       // Click reasoning button opens ReasoningPopover
       fireEvent.click(reasoningBtn);
       expect(screen.getByTestId("reasoning-slider")).toBeInTheDocument();
+    });
+
+    it("WritingAssistantPane forwards selectedModel from useDashboardStore to draftsApi coauthor stream", async () => {
+      useWritingStore.setState({
+        activeDraftId: "draft-123",
+      });
+      useDashboardStore.setState({
+        selectedModel: "gpt-6.1-terra",
+        reasoningEffort: "medium",
+      });
+
+      const streamSpy = vi.spyOn(draftsApi, "streamDraftChat").mockImplementation(
+        async (_id, _prompt, callbacks) => {
+          callbacks.onComplete?.({ final_answer: "Done" });
+        }
+      );
+
+      render(<WritingAssistantPane />);
+
+      const input = screen.getByPlaceholderText(/Yêu cầu AI viết tiếp/i);
+      fireEvent.change(input, { target: { value: "Viết tóm tắt mở đầu" } });
+      const submitBtn = screen.getByTitle("Gửi prompt");
+      fireEvent.click(submitBtn);
+
+      await waitFor(() => {
+        expect(streamSpy).toHaveBeenCalledWith(
+          "draft-123",
+          "Viết tóm tắt mở đầu",
+          expect.objectContaining({
+            model: "gpt-6.1-terra",
+            reasoningEffort: "medium",
+          })
+        );
+      });
     });
 
     it("streamDraftChat forwards model and reasoning_effort in request payload", async () => {
@@ -254,14 +288,14 @@ describe("WritingAssistantPaneFix", () => {
           onComplete: vi.fn(),
         },
         {
-          model: "gpt-4o",
+          model: "gpt-6-luna",
           reasoningEffort: "high",
         }
       );
 
       expect(capturedBody).toMatchObject({
         prompt: "Thêm tác giả Đàm Mạnh Dũng",
-        model: "gpt-4o",
+        model: "gpt-6-luna",
         reasoning_effort: "high",
       });
     });

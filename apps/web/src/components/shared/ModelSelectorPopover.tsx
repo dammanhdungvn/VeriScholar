@@ -96,6 +96,7 @@ export interface ModelSelectorPopoverProps {
   selectedModel?: string;
   onSelectModel?: (modelId: string) => void;
   align?: "left" | "right" | "center";
+  position?: "top" | "bottom";
   className?: string;
 }
 
@@ -105,6 +106,7 @@ export function ModelSelectorPopover({
   selectedModel: controlledSelectedModel,
   onSelectModel,
   align = "right",
+  position = "top",
   className = "",
 }: ModelSelectorPopoverProps) {
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -160,13 +162,15 @@ export function ModelSelectorPopover({
       ? "left-1/2 -translate-x-1/2"
       : "right-0";
 
+  const posClass = position === "bottom" ? "top-full mt-2" : "bottom-full mb-3";
+
   return (
     <div
       ref={popoverRef}
       role="dialog"
       aria-label="Chọn mô hình AI"
       data-testid="model-selector-popover"
-      className={`absolute bottom-full mb-3 ${alignClass} z-50 w-80 p-2.5 rounded-2xl bg-[#212120] text-white border border-[#38342e] shadow-[0_12px_36px_rgba(0,0,0,0.5)] select-none animate-in fade-in zoom-in-95 duration-150 ${className}`}
+      className={`absolute ${posClass} ${alignClass} z-50 w-80 p-2.5 rounded-2xl bg-[#212120] text-white border border-[#38342e] shadow-[0_12px_36px_rgba(0,0,0,0.5)] select-none animate-in fade-in zoom-in-95 duration-150 ${className}`}
     >
       {/* Header */}
       <div className="px-2.5 py-1.5 mb-1.5 flex items-center justify-between border-b border-white/5">

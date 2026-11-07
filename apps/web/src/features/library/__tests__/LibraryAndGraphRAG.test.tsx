@@ -252,12 +252,15 @@ describe("LibraryWorkspaceView GraphRAG Search", () => {
     fireEvent.click(submitBtn);
 
     await waitFor(() => {
-      expect(querySpy).toHaveBeenCalledWith({
-        query: "Transformer BLEU accuracy",
-        mode: "auto",
-        folder_id: null,
-        top_k: 5,
-      });
+      expect(querySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: "Transformer BLEU accuracy",
+          mode: "auto",
+          folder_id: null,
+          top_k: 5,
+          model: "gpt-6-luna",
+        })
+      );
     });
 
     // Check synthesized answer is displayed
