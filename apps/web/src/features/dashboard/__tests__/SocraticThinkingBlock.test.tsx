@@ -143,4 +143,48 @@ describe("SocraticThinkingBlock Component", () => {
     const { container } = render(<SocraticThinkingBlock message={message} />);
     expect(container.firstChild).toBeNull();
   });
+
+  it("renders multi-step reasoning trace with step titles and model/effort badges", () => {
+    const multiStepThought = [
+      "• [Bước 1 — Phân tích ý định & câu hỏi]: Xác định trọng tâm (Model: gpt-4o, Reasoning: medium)",
+      "• [Bước 2 — Truy xuất ngữ cảnh tài liệu (Hybrid RAG)]: Đã đối chiếu 1 bài báo",
+      "• [Bước 3 — Kiểm chứng dẫn chứng & tọa độ PDF]: Xác thực nội dung tại Trang 1, 8",
+      "• [Bước 4 — Tổng hợp phản hồi học thuật]: Đóng gói câu trả lời kèm trích dẫn [Cite:N].",
+    ].join("\n");
+
+    const message: ChatMessage = {
+      id: "asst-5",
+      session_id: "s-1",
+      role: "assistant",
+      content: "Complete response",
+      created_at: new Date().toISOString(),
+      is_streaming: false,
+      thought: multiStepThought,
+      thought_duration_seconds: 5,
+    };
+
+    render(<SocraticThinkingBlock message={message} />);
+
+    // Expand thought
+    const header = screen.getByRole("button", { name: /Thought for 5s >/i });
+    fireEvent.click(header);
+
+    // Verify step titles are rendered
+    expect(
+      screen.getByText(/\[Bước 1 — Phân tích ý định & câu hỏi\]/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/\[Bước 2 — Truy xuất ngữ cảnh tài liệu \(Hybrid RAG\)\]/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/\[Bước 3 — Kiểm chứng dẫn chứng & tọa độ PDF\]/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/\[Bước 4 — Tổng hợp phản hồi học thuật\]/i)
+    ).toBeInTheDocument();
+
+    // Verify model and effort badges
+    expect(screen.getByText("gpt-4o")).toBeInTheDocument();
+    expect(screen.getByText(/effort: medium/i)).toBeInTheDocument();
+  });
 });

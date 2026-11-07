@@ -471,3 +471,214 @@ async def test_stream_chat_generator_always_closes_trace_span_on_early_disconnec
     # Simulate abrupt SSE client disconnect closing the async generator mid-turn
     await gen.aclose()
     assert mock_trace_span.__exit__.call_count == 1
+
+
+@pytest_asyncio.fixture
+async def setup_attention_session(
+    db_session: AsyncSession, test_user: UserModel, monkeypatch: pytest.MonkeyPatch
+):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(
+        "api.services.embedding_service.EmbeddingService.get_embedding",
+        AsyncMock(return_value=[0.08] * 1536),
+    )
+
+    doc_id = uuid4()
+    session_id = uuid4()
+    doc = DocumentModel(
+        id=doc_id,
+        user_id=test_user.id,
+        title="Attention Is All You Need",
+        filename="attention.pdf",
+        status="ready",
+        content_hash=f"hash_attention_{uuid4().hex[:8]}",
+        file_size_bytes=4096,
+        parsed_metadata={
+            "abstract": (
+                "The dominant sequence transduction models are based on complex recurrent "
+                "or convolutional neural networks. We propose the Transformer, a model architecture "
+                "eschewing recurrence and instead relying entirely on an attention mechanism."
+            )
+        },
+    )
+    sess = ResearchSessionModel(
+        id=session_id,
+        user_id=test_user.id,
+        title="Attention Paper Deep Dive",
+    )
+    sess_doc = SessionDocumentModel(
+        session_id=session_id,
+        document_id=doc_id,
+        display_order=0,
+    )
+    chunk_abstract = DocumentChunkModel(
+        id=uuid4(),
+        document_id=doc_id,
+        user_id=test_user.id,
+        chunk_index=0,
+        page_number=1,
+        content=(
+            "Abstract: We propose the Transformer, a model architecture eschewing recurrence "
+            "and relying entirely on self-attention mechanisms to compute representations of its input and output."
+        ),
+        embedding=[0.08] * 1536,
+        bounding_boxes=[[50.0, 100.0, 450.0, 200.0, 1]],
+        content_tsv=func.to_tsvector("simple", "Abstract Transformer architecture recurrence self attention"),
+    )
+    chunk_results = DocumentChunkModel(
+        id=uuid4(),
+        document_id=doc_id,
+        user_id=test_user.id,
+        chunk_index=8,
+        page_number=8,
+        content=(
+            "On the WMT 2014 English-to-German translation task, the big transformer model achieves 28.4 BLEU, "
+            "improving over the existing best results by over 2.0 BLEU."
+        ),
+        embedding=[0.08] * 1536,
+        bounding_boxes=[[50.0, 300.0, 450.0, 400.0, 8]],
+        content_tsv=func.to_tsvector("simple", "WMT translation task big transformer achieves 28.4 BLEU"),
+    )
+    db_session.add(doc)
+    await db_session.flush()
+    db_session.add(sess)
+    await db_session.flush()
+    db_session.add_all([sess_doc, chunk_abstract, chunk_results])
+    await db_session.commit()
+    return session_id, doc_id
+
+
+@pytest.mark.asyncio
+async def test_session_chat_abstract_query_grounded_extractive_synthesis_and_reasoning_trace(
+    db_session: AsyncSession,
+    test_user: UserModel,
+    setup_attention_session,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import json
+    from api.schemas.session import SessionChatMessageRequest
+
+    session_id, doc_id = setup_attention_session
+    chat_service = SessionChatService(db=db_session)
+
+    # Simulate OpenAI API returning HTTP 401 Unauthorized
+    class Mock401Response:
+        status_code = 401
+
+        async def aread(self):
+            return b'{"error": {"message": "Invalid API key provided", "type": "invalid_request_error"}}'
+
+    class MockAsyncClient401:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc_val, exc_tb):
+            return False
+
+        def stream(self, *args, **kwargs):
+            class StreamContext:
+                async def __aenter__(self_ctx):
+                    return Mock401Response()
+
+                async def __aexit__(self_ctx, exc_type, exc_val, exc_tb):
+                    return False
+
+            return StreamContext()
+
+    monkeypatch.setattr("httpx.AsyncClient", MockAsyncClient401)
+
+    req = SessionChatMessageRequest(
+        question="Abstract trong paper đang nói về điều gì?",
+        scope="single_paper",
+        focused_document_id=doc_id,
+        model="gpt-4o",
+        reasoning_effort="medium",
+    )
+
+    events: list[dict[str, Any]] = []
+    tokens: list[str] = []
+    thoughts: list[str] = []
+
+    async def mock_disconnected():
+        return False
+
+    # stream_chat_response MUST be supported
+    async for raw_sse in chat_service.stream_chat_response(
+        session_id=session_id,
+        user_id=test_user.id,
+        request=req,
+        is_disconnected=mock_disconnected,
+    ):
+        for line in raw_sse.splitlines():
+            if line.startswith("data: ") and line != "data: [DONE]":
+                try:
+                    payload = json.loads(line[6:])
+                    events.append(payload)
+                    if "token" in payload:
+                        tokens.append(payload["token"])
+                    if "thought" in payload:
+                        thoughts.append(payload["thought"])
+                except Exception:
+                    pass
+
+    full_response = "".join(tokens)
+    full_thoughts = "".join(thoughts)
+
+    # 1. MUST NEVER return the hardcoded dummy string
+    assert "Các tác giả đã áp dụng phương pháp kiểm chứng độc lập" not in full_response, (
+        "Dummy string 'Các tác giả đã áp dụng phương pháp kiểm chứng độc lập' must NEVER be returned!"
+    )
+
+    # 2. Extracts and synthesizes actual content from chunks/abstract
+    assert "Transformer" in full_response
+    assert "[Cite:1]" in full_response or "Cite:1" in full_response or "[Cite:" in full_response
+    assert "Trang" in full_response or "page" in full_response.lower()
+
+    # 3. Multi-step Reasoning Trace via thought events (Step 1, Step 2, Step 3, Step 4)
+    assert "Bước 1" in full_thoughts or "Step 1" in full_thoughts
+    assert "Bước 2" in full_thoughts or "Step 2" in full_thoughts
+    assert "Bước 3" in full_thoughts or "Step 3" in full_thoughts
+    assert "Bước 4" in full_thoughts or "Step 4" in full_thoughts
+    assert "gpt-4o" in full_thoughts
+
+
+@pytest.mark.asyncio
+async def test_session_chat_byok_resolution_from_user_api_key_repo(
+    db_session: AsyncSession,
+    test_user: UserModel,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from api.core.config import settings
+    from api.core.crypto import encrypt_byok_key
+    from api.db.models.user_api_key import UserApiKeyModel
+
+    # Master encryption key
+    master_key = settings.BYOK_ENCRYPTION_KEY
+    raw_byok_key = "sk-proj-byok-test-user-secret-key-12345678"
+    enc_byok = encrypt_byok_key(raw_byok_key, master_key)
+
+    # Insert active BYOK key for test_user
+    user_key = UserApiKeyModel(
+        user_id=test_user.id,
+        provider="openai",
+        encrypted_key=enc_byok,
+        key_hint="...5678",
+        is_active=True,
+    )
+    db_session.add(user_key)
+    await db_session.commit()
+
+    chat_service = SessionChatService(db=db_session)
+    api_key, model, base_url = await chat_service._resolve_effective_openai_credentials(
+        user_id=test_user.id,
+        requested_model="gpt-4o",
+    )
+
+    assert api_key == raw_byok_key, f"Expected decrypted BYOK key {raw_byok_key}, got {api_key}"
+    assert model == "gpt-4o"
+    assert base_url == settings.OPENAI_BASE_URL
+

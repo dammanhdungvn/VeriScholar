@@ -6,6 +6,76 @@ export interface SocraticThinkingBlockProps {
   message: ChatMessage;
 }
 
+function renderReasoningTrace(thought: string) {
+  const lines = thought.split("\n").filter((l) => l.trim().length > 0);
+  const isMultiStep = lines.some((l) => /^[•\-*]?\s*\[Bước\s*\d+/i.test(l.trim()));
+
+  if (!isMultiStep) {
+    return <span className="whitespace-pre-wrap">{thought}</span>;
+  }
+
+  return (
+    <div className="space-y-1.5 not-italic">
+      {lines.map((line, idx) => {
+        const trimmed = line.trim();
+        const stepMatch = trimmed.match(/^[•\-*]?\s*\[(Bước\s*\d+[^\]]*)\]:\s*(.*)$/i);
+        if (stepMatch) {
+          const stepTitle = stepMatch[1];
+          let body = stepMatch[2];
+
+          // Parse optional badges: (Model: ..., Reasoning: ...)
+          const modelBadgeMatch = body.match(
+            /\((?:Model:\s*([^,)]+))?(?:,\s*)?(?:Reasoning:\s*([^)]+))?\)$/i
+          );
+          let modelName: string | null = null;
+          let reasoningEffort: string | null = null;
+          if (modelBadgeMatch) {
+            modelName = modelBadgeMatch[1]?.trim() || null;
+            reasoningEffort = modelBadgeMatch[2]?.trim() || null;
+            body = body.slice(0, modelBadgeMatch.index).trim();
+          }
+
+          return (
+            <div
+              key={idx}
+              className="p-2 rounded-lg bg-black/[0.02] dark:bg-white/[0.02] border border-[#e5dfd4]/60 dark:border-zinc-800/80 text-3xs space-y-1"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="font-semibold text-coral-600 dark:text-coral-400 font-mono">
+                  [{stepTitle}]
+                </span>
+                {(modelName || reasoningEffort) && (
+                  <div className="flex items-center gap-1.5 text-4xs font-mono">
+                    {modelName && (
+                      <span className="px-1.5 py-0.5 rounded bg-zinc-200/70 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-medium">
+                        {modelName}
+                      </span>
+                    )}
+                    {reasoningEffort && (
+                      <span className="px-1.5 py-0.5 rounded bg-coral-100/70 dark:bg-coral-950/60 text-coral-700 dark:text-coral-300 font-medium">
+                        effort: {reasoningEffort}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+              <p className="text-zinc-600 dark:text-zinc-400 leading-relaxed font-sans">
+                {body}
+              </p>
+            </div>
+          );
+        }
+
+        return (
+          <p key={idx} className="text-zinc-600 dark:text-zinc-400 leading-relaxed">
+            {line}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 /**
  * SocraticThinkingBlock:
  * Minimalist AI reasoning presentation modeled after leading AI research platforms
@@ -82,9 +152,9 @@ export function SocraticThinkingBlock({ message }: SocraticThinkingBlockProps) {
         {message.thought && (
           <div
             data-testid="socratic-thought-content"
-            className="pt-2 border-t border-hairline/60 dark:border-zinc-800 text-3xs font-sans leading-relaxed whitespace-pre-wrap text-zinc-600 dark:text-zinc-400 italic pl-2 border-l-2 border-coral-500/40"
+            className="pt-2 border-t border-hairline/60 dark:border-zinc-800 text-3xs font-sans leading-relaxed text-zinc-600 dark:text-zinc-400 italic pl-2 border-l-2 border-coral-500/40"
           >
-            {message.thought}
+            {renderReasoningTrace(message.thought)}
           </div>
         )}
       </div>
@@ -127,9 +197,9 @@ export function SocraticThinkingBlock({ message }: SocraticThinkingBlockProps) {
       {isExpanded && message.thought && (
         <div
           data-testid="socratic-thought-content"
-          className="mt-2 pt-2 border-t border-[#e5dfd4]/60 dark:border-zinc-800 text-3xs font-sans leading-relaxed whitespace-pre-wrap text-zinc-600 dark:text-zinc-400 italic pl-2 border-l-2 border-coral-500/40"
+          className="mt-2 pt-2 border-t border-[#e5dfd4]/60 dark:border-zinc-800 text-3xs font-sans leading-relaxed text-zinc-600 dark:text-zinc-400 italic pl-2 border-l-2 border-coral-500/40"
         >
-          {message.thought}
+          {renderReasoningTrace(message.thought)}
         </div>
       )}
     </div>
