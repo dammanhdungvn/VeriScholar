@@ -11,7 +11,6 @@ import { router } from "@/app/routes";
 import { AppLayout } from "@/features/dashboard/components/AppLayout";
 import { DashboardContainer } from "@/features/dashboard/components/DashboardContainer";
 import { DashboardTaskbar } from "@/features/dashboard/components/DashboardTaskbar";
-import { UnifiedHeroWorkspace } from "@/features/dashboard/components/UnifiedHeroWorkspace";
 import { DiscoveryPage } from "@/features/discovery/components/DiscoveryPage";
 import { LibraryPage } from "@/features/library/components/LibraryPage";
 import { WikiGraphPage } from "@/features/wiki/components/WikiGraphPage";
@@ -433,27 +432,19 @@ describe("Semantic Frontend Routes (/reading/:sessionId & /search)", () => {
     unmountWriting();
   });
 
-  it("navigates to /search from UnifiedHeroWorkspace full search trigger", async () => {
+  it("navigates to /search when Paper Search tab is clicked in DashboardTaskbar", async () => {
     render(
       <MemoryRouter initialEntries={["/dashboard"]}>
-        <UnifiedHeroWorkspace
-          inputText="Direct Preference Optimization"
-          onChangeText={vi.fn()}
-          onSendChat={vi.fn()}
-          onIngestFile={vi.fn()}
-          onOpenPaper={vi.fn()}
-        />
+        <DashboardTaskbar />
         <Locationprobe />
       </MemoryRouter>
     );
 
-    const openSearchBtn = screen.getByTestId("open-full-search-btn");
-    fireEvent.click(openSearchBtn);
+    const paperSearchBtn = screen.getByRole("button", { name: "Paper Search" });
+    fireEvent.click(paperSearchBtn);
 
     await waitFor(() => {
-      expect(screen.getByTestId("location-probe")).toHaveTextContent(
-        "/search?q=Direct%20Preference%20Optimization"
-      );
+      expect(screen.getByTestId("location-probe")).toHaveTextContent("/search");
     });
   });
 });

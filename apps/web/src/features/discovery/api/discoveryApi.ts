@@ -11,6 +11,7 @@ export interface ScholarlyPaper {
   access_status: "open_access_pdf" | "abstract_only";
   pdf_url?: string | null;
   is_peer_reviewed?: boolean;
+  citation_count?: number | null;
 }
 
 export interface OpenReadingPayload {

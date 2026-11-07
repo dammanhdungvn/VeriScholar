@@ -16,8 +16,8 @@ describe("UnifiedHeroWorkspace Component", () => {
     );
 
     expect(screen.getByRole("heading", { name: "Workspace" })).toBeInTheDocument();
-    expect(screen.getByText(/Tìm bài báo/i)).toBeInTheDocument();
-    expect(screen.getByText(/Nghiên cứu/i)).toBeInTheDocument();
+    expect(screen.getByText(/Paper Search/i)).toBeInTheDocument();
+    expect(screen.getByText(/Research/i)).toBeInTheDocument();
     expect(screen.getByText(/Attention Mechanism/i)).toBeInTheDocument();
     // Standalone dropzone is removed (Rule Item 9)
     expect(screen.queryByText(/Kéo thả tệp PDF bài báo vào đây/i)).not.toBeInTheDocument();
@@ -50,11 +50,11 @@ describe("UnifiedHeroWorkspace Component", () => {
       />
     );
 
-    const chatModeBtn = screen.getByText(/Nghiên cứu/i);
+    const chatModeBtn = screen.getByText(/Research/i);
     fireEvent.click(chatModeBtn);
 
     expect(
-      screen.getByPlaceholderText(/Đặt câu hỏi nghiên cứu, kéo thả PDF hoặc yêu cầu tóm tắt/i)
+      screen.getByPlaceholderText(/Ask research questions, drag & drop PDF, or request literature synthesis/i)
     ).toBeInTheDocument();
     expect(screen.getByTestId("toggle-reasoning-btn")).toBeInTheDocument();
   });
@@ -124,7 +124,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       />
     );
 
-    const searchInput = screen.getByPlaceholderText(/Tìm kiếm bài báo khoa học/i);
+    const searchInput = screen.getByPlaceholderText(/(?:Search academic papers|Tìm kiếm bài báo)/i);
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
     await waitFor(() => {
@@ -166,7 +166,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       />
     );
 
-    const searchInput = screen.getByPlaceholderText(/Tìm kiếm bài báo khoa học/i);
+    const searchInput = screen.getByPlaceholderText(/(?:Search academic papers|Tìm kiếm bài báo)/i);
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
     await waitFor(() => {
@@ -224,7 +224,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       />
     );
 
-    const searchInput = screen.getByPlaceholderText(/Tìm kiếm bài báo khoa học/i);
+    const searchInput = screen.getByPlaceholderText(/(?:Search academic papers|Tìm kiếm bài báo)/i);
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
     // Skeleton list is rendered with data-testid="scholarly-skeleton-list"
@@ -276,7 +276,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       />
     );
 
-    const searchInput = screen.getByPlaceholderText(/Tìm kiếm bài báo khoa học/i);
+    const searchInput = screen.getByPlaceholderText(/(?:Search academic papers|Tìm kiếm bài báo)/i);
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
     await waitFor(() => {
@@ -286,9 +286,9 @@ describe("UnifiedHeroWorkspace Component", () => {
 
     // Pill filter buttons
     const peerReviewedBtn = screen.getByTestId("filter-peer-reviewed-btn");
-    expect(peerReviewedBtn).toHaveTextContent("Đã bình duyệt (1)");
+    expect(peerReviewedBtn).toHaveTextContent(/(?:Peer-Reviewed|Đã bình duyệt)\s*\(1\)/i);
     const allBtn = screen.getByTestId("filter-all-btn");
-    expect(allBtn).toHaveTextContent("Tất cả (2)");
+    expect(allBtn).toHaveTextContent(/(?:All|Tất cả)\s*\(2\)/i);
 
     // Switch to peer-reviewed
     fireEvent.click(peerReviewedBtn);
@@ -317,7 +317,7 @@ describe("UnifiedHeroWorkspace Component", () => {
         />
       );
 
-      const searchInput = screen.getByPlaceholderText(/Tìm kiếm bài báo khoa học/i);
+      const searchInput = screen.getByPlaceholderText(/(?:Search academic papers|Tìm kiếm bài báo)/i);
       fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
       expect(searchSpy).not.toHaveBeenCalled();
@@ -343,7 +343,7 @@ describe("UnifiedHeroWorkspace Component", () => {
         />
       );
 
-      const searchInput = screen.getByPlaceholderText(/Tìm kiếm bài báo khoa học/i);
+      const searchInput = screen.getByPlaceholderText(/(?:Search academic papers|Tìm kiếm bài báo)/i);
       fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
       expect(searchSpy).toHaveBeenCalledWith("2305.18290", 8);
@@ -364,7 +364,7 @@ describe("UnifiedHeroWorkspace Component", () => {
         />
       );
 
-      const searchInput = screen.getByPlaceholderText(/Tìm kiếm bài báo khoa học/i);
+      const searchInput = screen.getByPlaceholderText(/Search academic papers by title/i);
       fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
       expect(searchSpy).toHaveBeenCalledWith("10.1145/3805774", 8);
@@ -384,27 +384,85 @@ describe("UnifiedHeroWorkspace Component", () => {
         />
       );
 
-      const searchInput = screen.getByPlaceholderText(/Tìm kiếm bài báo khoa học/i);
+      const searchInput = screen.getByPlaceholderText(/Search academic papers by title/i);
       fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
       await waitFor(() => {
         expect(
-          screen.getByText("Không tìm thấy bài báo phù hợp với yêu cầu này.")
+          screen.getByText("No papers found matching your query.")
         ).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Làm mới" })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Reset" })).toBeInTheDocument();
       });
 
-      // Click "Làm mới"
-      const resetBtn = screen.getByRole("button", { name: "Làm mới" });
+      // Click "Reset"
+      const resetBtn = screen.getByRole("button", { name: "Reset" });
       fireEvent.click(resetBtn);
 
       await waitFor(() => {
         expect(
-          screen.queryByText("Không tìm thấy bài báo phù hợp với yêu cầu này.")
+          screen.queryByText("No papers found matching your query.")
         ).not.toBeInTheDocument();
         expect(screen.getByText(/Attention Mechanism/i)).toBeInTheDocument();
       });
       expect(onChangeText).toHaveBeenCalledWith("");
+    });
+
+    it("toggles between Cards view and List view for search results", async () => {
+      vi.spyOn(discoveryApi, "search").mockResolvedValue([
+        {
+          title: "Graph Neural Networks in Action",
+          authors: ["Kipf et al."],
+          publication_year: 2022,
+          venue: "ICLR",
+          access_status: "open_access_pdf",
+          pdf_url: "https://arxiv.org/pdf/2201.00001.pdf",
+          citation_count: 320,
+          abstract: "A survey of graph neural networks and node representation learning.",
+        },
+      ]);
+
+      const onOpenPaper = vi.fn();
+      render(
+        <UnifiedHeroWorkspace
+          inputText=""
+          onChangeText={vi.fn()}
+          onSendChat={vi.fn()}
+          onIngestFile={vi.fn()}
+          onOpenPaper={onOpenPaper}
+        />
+      );
+
+      const chip = screen.getByText(/Graph Neural Networks/i);
+      fireEvent.click(chip);
+
+      await waitFor(() => {
+        expect(screen.getByTestId("scholarly-carousel-track")).toBeInTheDocument();
+        expect(screen.getByTestId("view-cards-btn")).toBeInTheDocument();
+        expect(screen.getByTestId("view-list-btn")).toBeInTheDocument();
+      });
+
+      // Switch to List view
+      fireEvent.click(screen.getByTestId("view-list-btn"));
+
+      await waitFor(() => {
+        expect(screen.getByTestId("scholarly-list-track")).toBeInTheDocument();
+        expect(screen.getByTestId("scholarly-list-item")).toBeInTheDocument();
+        expect(screen.getByText("Graph Neural Networks in Action")).toBeInTheDocument();
+        expect(screen.getByText(/320 citations/i)).toBeInTheDocument();
+      });
+
+      // Click Deep Read button in list view
+      fireEvent.click(screen.getByTestId("list-item-deep-read-btn"));
+      expect(onOpenPaper).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Graph Neural Networks in Action" })
+      );
+
+      // Switch back to Cards view
+      fireEvent.click(screen.getByTestId("view-cards-btn"));
+      await waitFor(() => {
+        expect(screen.getByTestId("scholarly-carousel-track")).toBeInTheDocument();
+        expect(screen.queryByTestId("scholarly-list-track")).not.toBeInTheDocument();
+      });
     });
   });
 });
