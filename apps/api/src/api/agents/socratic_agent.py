@@ -451,7 +451,7 @@ class SocraticAgent:
                             t_args, session_id=session_id, document_ids=document_ids
                         )
 
-                        new_citations: list[dict[str, Any]] = []
+                        turn_citations: list[dict[str, Any]] = []
                         for item in raw_chunks:
                             if isinstance(item, dict):
                                 bboxes = (
@@ -490,23 +490,52 @@ class SocraticAgent:
                                 concept_name = getattr(item, "concept_name", None) or doc_title
                                 score = getattr(item, "score", 1.0)
 
-                            idx = len(all_citations) + len(new_citations) + 1
+                            doc_id_str = str(doc_id) if doc_id else ""
+                            page_num_int = int(page_num) if page_num else 1
+                            snippet_str = str(snippet)
+                            snippet_prefix = snippet_str[:100]
+
+                            # Check if citation with same (document_id, page_number, snippet[:100])
+                            # already exists in all_citations
+                            existing_cit = None
+                            for existing in all_citations:
+                                if (
+                                    existing["document_id"] == doc_id_str
+                                    and existing["page_number"] == page_num_int
+                                    and existing["snippet"][:100] == snippet_prefix
+                                ):
+                                    existing_cit = existing
+                                    break
+
+                            if not existing_cit:
+                                for existing in turn_citations:
+                                    if (
+                                        existing["document_id"] == doc_id_str
+                                        and existing["page_number"] == page_num_int
+                                        and existing["snippet"][:100] == snippet_prefix
+                                    ):
+                                        existing_cit = existing
+                                        break
+
+                            if existing_cit:
+                                turn_citations.append(existing_cit)
+                                continue
+
+                            idx = len(all_citations) + 1
                             assigned_cid = f"cit_{idx}"
 
-                            new_citations.append(
-                                {
-                                    "citation_id": assigned_cid,
-                                    "document_id": str(doc_id) if doc_id else "",
-                                    "document_title": str(doc_title),
-                                    "page_number": int(page_num) if page_num else 1,
-                                    "bounding_boxes": list(bboxes),
-                                    "score": float(score) if score is not None else 1.0,
-                                    "snippet": str(snippet),
-                                    "concept_name": str(concept_name),
-                                }
-                            )
-
-                        all_citations.extend(new_citations)
+                            cit_entry = {
+                                "citation_id": assigned_cid,
+                                "document_id": doc_id_str,
+                                "document_title": str(doc_title),
+                                "page_number": page_num_int,
+                                "bounding_boxes": list(bboxes),
+                                "score": float(score) if score is not None else 1.0,
+                                "snippet": snippet_str,
+                                "concept_name": str(concept_name),
+                            }
+                            all_citations.append(cit_entry)
+                            turn_citations.append(cit_entry)
 
                         # Emit citations event immediately
                         yield {
@@ -514,10 +543,15 @@ class SocraticAgent:
                             "citations": list(all_citations),
                         }
 
-                        if new_citations:
+                        if turn_citations:
                             lines = []
-                            for cit in new_citations:
-                                num = cit["citation_id"].replace("cit_", "")
+                            seen_cids = set()
+                            for cit in turn_citations:
+                                cid = cit["citation_id"]
+                                if cid in seen_cids:
+                                    continue
+                                seen_cids.add(cid)
+                                num = cid.replace("cit_", "")
                                 doc_lbl = cit["document_title"]
                                 p_lbl = cit["page_number"]
                                 snip_lbl = cit["snippet"]

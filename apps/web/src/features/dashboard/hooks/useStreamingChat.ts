@@ -343,7 +343,12 @@ export function useStreamingChat({
                   ? [parsed.citation]
                   : [];
                 const newCites: CitationBadgeData[] = rawCites.map(normalizeCitation);
-                citationsList = [...citationsList, ...newCites];
+                const merged = new Map<string, CitationBadgeData>();
+                for (const c of [...citationsList, ...newCites]) {
+                  const key = c.citation_id || `${c.paper_id}:${c.page}:${c.snippet?.slice(0, 50)}`;
+                  merged.set(key, c);
+                }
+                citationsList = Array.from(merged.values());
                 setMessages((prev) =>
                   prev.map((msg) =>
                     msg.id === assistantMsgId

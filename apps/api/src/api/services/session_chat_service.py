@@ -2758,12 +2758,24 @@ class SessionChatService:
         self,
         user_id: str | UUID | None = None,
         requested_model: str | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
     ) -> tuple[str, Any]:
         """Resolve active OpenAI model and client for the user/session."""
-        api_key, resolved_model, base_url = await self._resolve_effective_openai_credentials(
-            user_id=user_id,
-            requested_model=requested_model,
-        )
+        if api_key is None or base_url is None:
+            (
+                resolved_key,
+                resolved_model,
+                resolved_url,
+            ) = await self._resolve_effective_openai_credentials(
+                user_id=user_id,
+                requested_model=requested_model,
+            )
+            api_key = resolved_key
+            base_url = resolved_url
+        else:
+            resolved_model = self._normalize_model_name(requested_model)
+
         if self.openai_client is not None:
             return resolved_model, self.openai_client
 
@@ -3464,6 +3476,8 @@ class SessionChatService:
         resolved_model, client = await self._resolve_active_model_and_client(
             user_id=user_id,
             requested_model=getattr(request, "model", None),
+            api_key=effective_api_key,
+            base_url=effective_base_url,
         )
         effort_val = (
             getattr(request, "reasoning_effort", None) or settings.REASONING_EFFORT or "medium"

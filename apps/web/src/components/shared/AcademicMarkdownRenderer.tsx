@@ -47,6 +47,19 @@ function findBestCitationMatch(
 ): CitationBadgeData | null {
   if (!citations || citations.length === 0) return null;
 
+  // 0. Purely numeric index mapping (e.g. [Cite:2], [Cite:3])
+  const trimmedConcept = conceptName.trim();
+  if (/^\d+$/.test(trimmedConcept) && citations.length > 0) {
+    const idx = parseInt(trimmedConcept, 10) - 1;
+    if (idx >= 0 && idx < citations.length) {
+      return citations[idx];
+    }
+    // Check if any citation has citation_id === "cit_" + trimmedConcept
+    const byCitId = citations.find((c) => c.citation_id === `cit_${trimmedConcept}`);
+    if (byCitId) return byCitId;
+    return null;
+  }
+
   // 1. Direct chunk ID / citation ID match
   if (chunkId) {
     const byId = citations.find(
@@ -242,7 +255,11 @@ function parseInlineCitationsAndMath(
       const conceptName = segments[segments.length - 1].trim();
       const pageStr = segments.length >= 2 ? segments[segments.length - 2] : "";
       const pageNum = parseInt(pageStr, 10);
-      const chunkId = segments.length >= 3 ? segments[0] : "";
+      let chunkId = segments.length >= 3 ? segments[0] : "";
+
+      if (!chunkId && /^\d+$/.test(conceptName)) {
+        chunkId = `cit_${conceptName}`;
+      }
 
       const matched = findBestCitationMatch(
         conceptName,
@@ -251,12 +268,21 @@ function parseInlineCitationsAndMath(
         citations
       );
 
+      // If numeric citation index is ungrounded (out of bounds), preserve as plain text
+      if (!matched && /^\d+$/.test(conceptName)) {
+        return part;
+      }
+
       const citId = matched?.citation_id || chunkId || "cit_1";
+      const resolvedConcept =
+        matched?.concept_name ||
+        matched?.paper_title ||
+        (/^\d+$/.test(conceptName) ? `Tài liệu ${conceptName}` : conceptName);
 
       return (
         <ConceptPill
           key={index}
-          concept={matched?.concept_name || conceptName}
+          concept={resolvedConcept}
           citation={matched}
           citId={citId}
           onClick={onCitationClick}

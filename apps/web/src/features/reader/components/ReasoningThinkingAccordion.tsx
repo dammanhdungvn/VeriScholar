@@ -40,7 +40,8 @@ export function ReasoningThinkingAccordion({
         type="button"
         onClick={toggleOpen}
         aria-expanded={isOpen}
-        className="group inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors select-none py-1 px-1.5 -ml-1.5 rounded cursor-pointer"
+        aria-controls="reasoning-thought-content"
+        className="group inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors select-none py-1 px-1.5 -ml-1.5 rounded cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400"
       >
         {isStreaming ? (
           <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-medium">
@@ -71,6 +72,7 @@ export function ReasoningThinkingAccordion({
       {/* Collapsible Chain-of-Thought Content */}
       {isOpen && (
         <div
+          id="reasoning-thought-content"
           data-testid="reasoning-thought-content"
           className="border-l-2 border-stone-200 dark:border-stone-800 pl-3.5 my-2 text-xs text-zinc-600 dark:text-zinc-400 font-sans leading-relaxed whitespace-pre-wrap"
         >

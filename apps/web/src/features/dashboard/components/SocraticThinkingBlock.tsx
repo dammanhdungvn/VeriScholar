@@ -168,7 +168,8 @@ export function SocraticThinkingBlock({ message }: SocraticThinkingBlockProps) {
         onClick={() => setIsExpanded((prev) => !prev)}
         data-testid="socratic-thinking-header"
         aria-expanded={isExpanded}
-        className="group inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors select-none py-1 px-1.5 -ml-1.5 rounded cursor-pointer"
+        aria-controls={`socratic-thought-${message.id}`}
+        className="group inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors select-none py-1 px-1.5 -ml-1.5 rounded cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400"
       >
         <Brain className="w-3.5 h-3.5 text-coral-500/80 group-hover:text-coral-600 transition-colors shrink-0" />
         <span className="font-mono text-xs">{`Thought for ${duration}s`}</span>
@@ -183,6 +184,7 @@ export function SocraticThinkingBlock({ message }: SocraticThinkingBlockProps) {
       {/* Expanded Thought Monologue */}
       {isExpanded && message.thought && (
         <div
+          id={`socratic-thought-${message.id}`}
           data-testid="socratic-thought-content"
           className="border-l-2 border-stone-200 dark:border-stone-800 pl-3.5 my-2 text-xs text-zinc-600 dark:text-zinc-400 font-sans leading-relaxed whitespace-pre-wrap"
         >

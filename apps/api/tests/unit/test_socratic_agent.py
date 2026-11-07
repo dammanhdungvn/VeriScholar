@@ -399,3 +399,85 @@ async def test_socratic_agent_sequential_citation_ids_across_multi_step_iteratio
 
     cids = [c["citation_id"] for c in all_cits]
     assert cids == ["cit_1", "cit_2", "cit_3", "cit_4"], f"Expected sequential IDs, got {cids}"
+
+
+@pytest.mark.asyncio
+async def test_socratic_agent_deduplicates_citations_across_tool_calls():
+    """Verify duplicate chunks across turns reuse existing citation and avoid duplicate IDs."""
+    mock_openai = MagicMock()
+
+    call1 = MagicMock()
+    call1.id = "call_step1"
+    call1.function.name = "retrieve_paper_evidence"
+    call1.function.arguments = '{"query": "attention mechanism"}'
+    chunk1 = MagicMock()
+    chunk1.choices = [MagicMock(delta=MagicMock(tool_calls=[call1], content=None))]
+
+    call2 = MagicMock()
+    call2.id = "call_step2"
+    call2.function.name = "retrieve_paper_evidence"
+    call2.function.arguments = '{"query": "multi-head attention"}'
+    chunk2 = MagicMock()
+    chunk2.choices = [MagicMock(delta=MagicMock(tool_calls=[call2], content=None))]
+
+    chunk3 = MagicMock()
+    chunk3.choices = [
+        MagicMock(delta=MagicMock(tool_calls=None, content="Cả hai phần đều trích từ tài liệu."))
+    ]
+
+    mock_openai.chat.completions.create = AsyncMock(
+        side_effect=[
+            AsyncMock(__aiter__=AsyncMock(return_value=iter([chunk1])))(),
+            AsyncMock(__aiter__=AsyncMock(return_value=iter([chunk2])))(),
+            AsyncMock(__aiter__=AsyncMock(return_value=iter([chunk3])))(),
+        ]
+    )
+
+    shared_chunk = {
+        "document_id": "doc-shared",
+        "title": "Attention Paper",
+        "page_number": 1,
+        "content": "Self-attention connects all positions with a constant number of operations.",
+        "bounding_boxes": [[0.1, 0.1, 0.5, 0.3, 1]],
+    }
+    new_chunk = {
+        "document_id": "doc-shared",
+        "title": "Attention Paper",
+        "page_number": 2,
+        "content": "Multi-head attention allows the model to jointly attend to information.",
+        "bounding_boxes": [[0.1, 0.4, 0.5, 0.6, 2]],
+    }
+
+    retrieval_func = AsyncMock(
+        side_effect=[
+            [shared_chunk],
+            [shared_chunk, new_chunk],  # Second call returns shared_chunk again + new_chunk
+        ]
+    )
+
+    agent = SocraticAgent(openai_client=mock_openai, retrieve_evidence_fn=retrieval_func)
+    events = []
+    async for event in agent.execute_turn(
+        user_query="Giải thích cơ chế attention",
+        session_id="sess-dedup",
+        model="gpt-6-luna",
+    ):
+        events.append(event)
+
+    done_evt = next(e for e in events if e["type"] == "done")
+    all_cits = done_evt.get("citations", [])
+    # Should only have 2 unique citations, not 3
+    assert len(all_cits) == 2
+    assert [c["citation_id"] for c in all_cits] == ["cit_1", "cit_2"]
+
+    # Verify tool call 2 received message referring to [Cite:1] and [Cite:2]
+    create_calls = mock_openai.chat.completions.create.call_args_list
+    assert len(create_calls) == 3
+    turn2_messages = create_calls[2].kwargs["messages"]
+    tool2_message = next(
+        m
+        for m in turn2_messages
+        if m.get("role") == "tool" and m.get("tool_call_id") == "call_step2"
+    )
+    assert "[Cite:1]" in tool2_message["content"]
+    assert "[Cite:2]" in tool2_message["content"]

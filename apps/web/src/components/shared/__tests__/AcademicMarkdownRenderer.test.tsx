@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { describe, it, expect } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
 import { AcademicMarkdownRenderer } from "../AcademicMarkdownRenderer";
 import { TypingWaveIndicator } from "../TypingWaveIndicator";
 
@@ -146,5 +146,77 @@ describe("AcademicMarkdownRenderer isStreaming caret", () => {
     expect(screen.getByText(/GRU \[7\]/)).toBeDefined();
     expect(screen.queryByRole("button", { name: "[13]" })).toBeNull();
     expect(screen.queryByRole("button", { name: "[7]" })).toBeNull();
+  });
+
+  it("resolves [Cite:2] to citation index 1 (cit_2), NOT citation 0 (cit_1)", () => {
+    const mockCitations = [
+      {
+        citation_id: "cit_1",
+        paper_id: "doc-1",
+        page: 1,
+        paper_title: "Paper One",
+        concept_name: "Self-Attention",
+        bbox: [0.1, 0.2, 0.8, 0.4, 1] as [number, number, number, number, number],
+      },
+      {
+        citation_id: "cit_2",
+        paper_id: "doc-2",
+        page: 2,
+        paper_title: "Paper Two",
+        concept_name: "Feed-Forward Networks",
+        bbox: [0.1, 0.2, 0.8, 0.4, 2] as [number, number, number, number, number],
+      },
+      {
+        citation_id: "cit_3",
+        paper_id: "doc-3",
+        page: 3,
+        paper_title: "Paper Three",
+        concept_name: "Positional Encoding",
+        bbox: [0.1, 0.2, 0.8, 0.4, 3] as [number, number, number, number, number],
+      },
+    ];
+
+    const handleClick = vi.fn();
+
+    render(
+      <AcademicMarkdownRenderer
+        content="Theo phân tích trong [Cite:2], cấu trúc FFN giúp biến đổi biểu diễn."
+        citations={mockCitations}
+        onCitationClick={handleClick}
+        isStreaming={false}
+      />
+    );
+
+    const pill = screen.getByTestId("concept-pill");
+    expect(pill).toBeInTheDocument();
+    expect(pill.getAttribute("data-citation-id")).toBe("cit_2");
+    expect(pill.textContent).toContain("Feed-Forward Networks");
+
+    fireEvent.click(pill);
+    expect(handleClick).toHaveBeenCalledWith(mockCitations[1], "cit_2");
+  });
+
+  it("renders ungrounded [Cite:99] as plain text instead of falling through to citation 0", () => {
+    const mockCitations = [
+      {
+        citation_id: "cit_1",
+        paper_id: "doc-1",
+        page: 1,
+        paper_title: "Paper One",
+        concept_name: "Self-Attention",
+        bbox: [0.1, 0.2, 0.8, 0.4, 1] as [number, number, number, number, number],
+      },
+    ];
+
+    render(
+      <AcademicMarkdownRenderer
+        content="Tham chiếu không tồn tại [Cite:99] phải giữ nguyên dạng văn bản."
+        citations={mockCitations}
+        isStreaming={false}
+      />
+    );
+
+    expect(screen.queryByTestId("concept-pill")).toBeNull();
+    expect(screen.getByText(/\[Cite:99\]/)).toBeInTheDocument();
   });
 });
