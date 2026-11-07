@@ -320,8 +320,18 @@ class SocraticAgent:
                     usage_cand = getattr(chunk, "usage", None) or (
                         chunk.get("usage") if isinstance(chunk, dict) else None
                     )
-                    if usage_cand:
-                        current_usage = usage_cand
+                    if usage_cand is not None:
+                        if hasattr(usage_cand, "model_dump"):
+                            current_usage = usage_cand.model_dump()
+                        elif isinstance(usage_cand, dict):
+                            current_usage = usage_cand
+                        else:
+                            current_usage = {
+                                "prompt_tokens": getattr(usage_cand, "prompt_tokens", 0) or 0,
+                                "completion_tokens": getattr(usage_cand, "completion_tokens", 0)
+                                or 0,
+                                "total_tokens": getattr(usage_cand, "total_tokens", 0) or 0,
+                            }
 
                     choices = getattr(chunk, "choices", None) or (
                         chunk.get("choices") if isinstance(chunk, dict) else None
@@ -461,7 +471,6 @@ class SocraticAgent:
                                 snippet = item.get("snippet") or item.get("content") or ""
                                 concept_name = item.get("concept_name") or doc_title
                                 score = item.get("score") or item.get("rrf_score") or 1.0
-                                cid = item.get("citation_id")
                             else:
                                 bboxes = (
                                     getattr(item, "bounding_boxes", [])
@@ -480,10 +489,9 @@ class SocraticAgent:
                                 )
                                 concept_name = getattr(item, "concept_name", None) or doc_title
                                 score = getattr(item, "score", 1.0)
-                                cid = getattr(item, "citation_id", None)
 
                             idx = len(all_citations) + len(new_citations) + 1
-                            assigned_cid = cid if cid else f"cit_{idx}"
+                            assigned_cid = f"cit_{idx}"
 
                             new_citations.append(
                                 {

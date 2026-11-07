@@ -4375,17 +4375,42 @@ class SessionChatService:
                                 full_thought = "".join(thought_parts) if thought_parts else None
 
                                 if stream_usage:
-                                    prompt_tokens = int(stream_usage.get("prompt_tokens") or 0)
+                                    prompt_tokens = int(
+                                        (
+                                            stream_usage.get("prompt_tokens")
+                                            if isinstance(stream_usage, dict)
+                                            else getattr(stream_usage, "prompt_tokens", 0)
+                                        )
+                                        or 0
+                                    )
                                     completion_tokens = int(
-                                        stream_usage.get("completion_tokens") or 0
+                                        (
+                                            stream_usage.get("completion_tokens")
+                                            if isinstance(stream_usage, dict)
+                                            else getattr(stream_usage, "completion_tokens", 0)
+                                        )
+                                        or 0
                                     )
                                     total_tokens = int(
-                                        stream_usage.get("total_tokens")
+                                        (
+                                            stream_usage.get("total_tokens")
+                                            if isinstance(stream_usage, dict)
+                                            else getattr(stream_usage, "total_tokens", 0)
+                                        )
                                         or (prompt_tokens + completion_tokens)
                                     )
+                                    details = (
+                                        stream_usage.get("completion_tokens_details")
+                                        if isinstance(stream_usage, dict)
+                                        else getattr(
+                                            stream_usage, "completion_tokens_details", None
+                                        )
+                                    ) or {}
                                     reasoning_tokens = int(
-                                        (stream_usage.get("completion_tokens_details") or {}).get(
-                                            "reasoning_tokens"
+                                        (
+                                            details.get("reasoning_tokens")
+                                            if isinstance(details, dict)
+                                            else getattr(details, "reasoning_tokens", 0)
                                         )
                                         or 0
                                     )

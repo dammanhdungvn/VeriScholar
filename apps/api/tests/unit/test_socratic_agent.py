@@ -270,3 +270,132 @@ async def test_socratic_agent_handles_empty_retrieval_politely():
     assert cit_event["citations"] == []
     token_events = [e for e in events if e["type"] == "token"]
     assert "tính toán lượng tử" in token_events[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_socratic_agent_normalizes_pydantic_completion_usage():
+    """Verify that chunk.usage with .model_dump() (Pydantic v2) is normalized into dict."""
+    mock_openai = MagicMock()
+
+    class MockCompletionUsage:
+        def __init__(self, prompt: int, completion: int, total: int):
+            self.prompt_tokens = prompt
+            self.completion_tokens = completion
+            self.total_tokens = total
+
+        def model_dump(self):
+            return {
+                "prompt_tokens": self.prompt_tokens,
+                "completion_tokens": self.completion_tokens,
+                "total_tokens": self.total_tokens,
+                "completion_tokens_details": {"reasoning_tokens": 15},
+            }
+
+    chunk = MagicMock()
+    chunk.choices = [MagicMock(delta=MagicMock(tool_calls=None, content="Hoàn thành phân tích."))]
+    chunk.usage = MockCompletionUsage(prompt=120, completion=45, total=165)
+
+    mock_openai.chat.completions.create = AsyncMock(
+        return_value=AsyncMock(__aiter__=AsyncMock(return_value=iter([chunk])))()
+    )
+
+    agent = SocraticAgent(openai_client=mock_openai)
+    events = []
+    async for event in agent.execute_turn(
+        user_query="Câu hỏi kiểm tra usage",
+        session_id="sess-usage",
+        model="gpt-6-luna",
+    ):
+        events.append(event)
+
+    done_evt = next(e for e in events if e["type"] == "done")
+    assert isinstance(done_evt.get("usage"), dict)
+    assert done_evt["usage"]["prompt_tokens"] == 120
+    assert done_evt["usage"]["completion_tokens"] == 45
+    assert done_evt["usage"]["total_tokens"] == 165
+
+
+@pytest.mark.asyncio
+async def test_socratic_agent_sequential_citation_ids_across_multi_step_iterations():
+    """Verify citations across multi-step tool calls receive strictly unique sequential IDs."""
+    mock_openai = MagicMock()
+
+    # Tool call 1
+    call1 = MagicMock()
+    call1.id = "call_step1"
+    call1.function.name = "retrieve_paper_evidence"
+    call1.function.arguments = '{"query": "phương pháp 1"}'
+    chunk1 = MagicMock()
+    chunk1.choices = [MagicMock(delta=MagicMock(tool_calls=[call1], content=None))]
+
+    # Tool call 2
+    call2 = MagicMock()
+    call2.id = "call_step2"
+    call2.function.name = "retrieve_paper_evidence"
+    call2.function.arguments = '{"query": "phương pháp 2"}'
+    chunk2 = MagicMock()
+    chunk2.choices = [MagicMock(delta=MagicMock(tool_calls=[call2], content=None))]
+
+    # Final answer
+    chunk3 = MagicMock()
+    chunk3.choices = [
+        MagicMock(delta=MagicMock(tool_calls=None, content="Tổng hợp cả hai phương pháp."))
+    ]
+
+    mock_openai.chat.completions.create = AsyncMock(
+        side_effect=[
+            AsyncMock(__aiter__=AsyncMock(return_value=iter([chunk1])))(),
+            AsyncMock(__aiter__=AsyncMock(return_value=iter([chunk2])))(),
+            AsyncMock(__aiter__=AsyncMock(return_value=iter([chunk3])))(),
+        ]
+    )
+
+    # Retrieval func returns citations with identical preexisting citation_id="cit_1"
+    retrieval_func = AsyncMock(
+        side_effect=[
+            [
+                {
+                    "citation_id": "cit_1",
+                    "content": "Bằng chứng đợt 1 - đoạn A",
+                    "page_number": 1,
+                    "bounding_boxes": [[0.1, 0.1, 0.5, 0.3, 1]],
+                },
+                {
+                    "citation_id": "cit_2",
+                    "content": "Bằng chứng đợt 1 - đoạn B",
+                    "page_number": 2,
+                    "bounding_boxes": [[0.1, 0.4, 0.5, 0.6, 2]],
+                },
+            ],
+            [
+                {
+                    "citation_id": "cit_1",  # Same preexisting ID, must be reindexed
+                    "content": "Bằng chứng đợt 2 - đoạn C",
+                    "page_number": 3,
+                    "bounding_boxes": [[0.2, 0.1, 0.6, 0.3, 3]],
+                },
+                {
+                    "citation_id": "cit_2",  # Same preexisting ID, must be reindexed
+                    "content": "Bằng chứng đợt 2 - đoạn D",
+                    "page_number": 4,
+                    "bounding_boxes": [[0.2, 0.4, 0.6, 0.6, 4]],
+                },
+            ],
+        ]
+    )
+
+    agent = SocraticAgent(openai_client=mock_openai, retrieve_evidence_fn=retrieval_func)
+    events = []
+    async for event in agent.execute_turn(
+        user_query="So sánh phương pháp",
+        session_id="sess-multistep",
+        model="gpt-6-luna",
+    ):
+        events.append(event)
+
+    done_evt = next(e for e in events if e["type"] == "done")
+    all_cits = done_evt.get("citations", [])
+    assert len(all_cits) == 4
+
+    cids = [c["citation_id"] for c in all_cits]
+    assert cids == ["cit_1", "cit_2", "cit_3", "cit_4"], f"Expected sequential IDs, got {cids}"
