@@ -141,6 +141,30 @@ describe("ModelSelectorPopover with Flagship Models", () => {
     expect(screen.queryByTestId("model-selector-popover")).not.toBeInTheDocument();
   });
 
+  it("renders with scrollable max height and z-50 to prevent clipping", () => {
+    render(<ModelSelectorPopover isOpen={true} onClose={vi.fn()} />);
+    const popover = screen.getByTestId("model-selector-popover");
+    expect(popover).toHaveClass("z-50");
+    expect(popover.className).toContain("max-h-[min(480px,calc(100vh-140px))]");
+    expect(popover).toHaveClass("overflow-y-auto");
+  });
+
+  it("preserves existing reasoning effort setting when switching to another reasoning model", () => {
+    useDashboardStore.setState({
+      selectedModel: "gpt-6.1-sol",
+      isReasoningEnabled: true,
+      reasoningEffort: "high",
+    });
+
+    render(<ModelSelectorPopover isOpen={true} onClose={vi.fn()} />);
+    const astraBtn = screen.getByRole("button", { name: /GPT-6 Astra/i });
+    fireEvent.click(astraBtn);
+
+    expect(useDashboardStore.getState().selectedModel).toBe("gpt-6-astra");
+    expect(useDashboardStore.getState().isReasoningEnabled).toBe(true);
+    expect(useDashboardStore.getState().reasoningEffort).toBe("high");
+  });
+
   it("store reset() restores selectedModel to gpt-6-luna", () => {
     useDashboardStore.setState({ selectedModel: "gpt-6-astra" });
     expect(useDashboardStore.getState().selectedModel).toBe("gpt-6-astra");

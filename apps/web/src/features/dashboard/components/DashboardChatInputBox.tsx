@@ -305,7 +305,6 @@ export function DashboardChatInputBox({
                   }}
                   data-testid="model-selector-btn"
                   aria-label={`Chọn mô hình AI (hiện tại: ${selectedModel})`}
-                  title={`Mô hình: ${selectedModel}. Nhấp để đổi.`}
                   className="h-8 px-2.5 rounded-full flex items-center gap-1 text-xs font-medium bg-black/[0.04] dark:bg-white/[0.05] text-muted dark:text-zinc-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.08] hover:text-ink dark:hover:text-white transition-colors cursor-pointer"
                 >
                   <span data-testid="model-selector-label" className="max-w-[100px] truncate">
@@ -333,7 +332,6 @@ export function DashboardChatInputBox({
                   onClick={handleReasoningButtonClick}
                   data-testid="toggle-reasoning-btn"
                   aria-label={`Cài đặt mức độ suy luận (${getModelDisplayName(selectedModel)})`}
-                  title={`Mức độ Suy luận: ${reasoningEffort.toUpperCase()}. Nhấp để tinh chỉnh.`}
                   className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer relative ${
                     reasoningEffort !== "light" && reasoningEffort !== "off"
                       ? "bg-sky-500/15 dark:bg-sky-400/20 text-sky-600 dark:text-sky-300 ring-1 ring-sky-400/40 shadow-2xs"

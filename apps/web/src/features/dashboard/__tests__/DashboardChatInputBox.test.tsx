@@ -89,6 +89,22 @@ describe("DashboardChatInputBox Component", () => {
     expect(screen.getByTestId("model-selector-btn")).toBeInTheDocument();
   });
 
+  it("does not render conflicting native browser title attributes on model and reasoning buttons", () => {
+    render(
+      <DashboardChatInputBox
+        inputText=""
+        onChangeText={vi.fn()}
+        onSend={vi.fn()}
+        isGenerating={false}
+      />
+    );
+    const modelBtn = screen.getByTestId("model-selector-btn");
+    expect(modelBtn).not.toHaveAttribute("title");
+
+    const reasoningBtn = screen.getByTestId("toggle-reasoning-btn");
+    expect(reasoningBtn).not.toHaveAttribute("title");
+  });
+
   it("stages dropped PDF files, displays dismissible chips, and submits files with prompt", () => {
     const handleSend = vi.fn();
     const handleSendWithFiles = vi.fn();

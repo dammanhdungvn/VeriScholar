@@ -251,7 +251,10 @@ export function DashboardChatStreamView({
       </div>
 
       {/* 2. Floating Bottom Input Area & Stop Button */}
-      <div className="shrink-0 pb-5 pt-2 bg-gradient-to-t from-[#faf9f5] via-[#faf9f5]/90 to-transparent dark:from-[#181715] dark:via-[#181715]/90">
+      <div
+        data-testid="chat-composer-container"
+        className="shrink-0 pb-5 pt-2 bg-gradient-to-t from-[#faf9f5] via-[#faf9f5]/90 to-transparent dark:from-[#181715] dark:via-[#181715]/90 overflow-visible max-w-full"
+      >
         {isGenerating && (
           <div className="flex justify-center mb-2.5">
             <button
