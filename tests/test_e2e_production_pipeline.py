@@ -1383,14 +1383,14 @@ async def test_subflow_6_session_chat_chunk_extractive_synthesis_and_reasoning_t
 
     chat_service = SessionChatService(db=db_session)
 
-    # Simulate OpenAI 401 response to trigger extractive fallback
-    class Mock401Response:
-        status_code = 401
+    # Simulate OpenAI 500 response to trigger extractive fallback
+    class Mock500Response:
+        status_code = 500
 
         async def aread(self):
-            return b'{"error": {"message": "Invalid API key"}}'
+            return b'{"error": {"message": "Internal server error", "type": "server_error"}}'
 
-    class MockAsyncClient401:
+    class MockAsyncClient500:
         def __init__(self, *args, **kwargs):
             pass
 
@@ -1403,14 +1403,14 @@ async def test_subflow_6_session_chat_chunk_extractive_synthesis_and_reasoning_t
         def stream(self, *args, **kwargs):
             class StreamContext:
                 async def __aenter__(self_ctx):
-                    return Mock401Response()
+                    return Mock500Response()
 
                 async def __aexit__(self_ctx, *args):
                     return False
 
             return StreamContext()
 
-    monkeypatch.setattr("httpx.AsyncClient", MockAsyncClient401)
+    monkeypatch.setattr("httpx.AsyncClient", MockAsyncClient500)
 
     req = SessionChatMessageRequest(
         question="Công thức Scaled Dot-Product Attention trong tài liệu là gì?",
