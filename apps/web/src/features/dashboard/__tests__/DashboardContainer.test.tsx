@@ -144,8 +144,8 @@ describe("DashboardContainer handleNewSession", () => {
       </QueryClientProvider>
     );
 
-    // Switch to 'Nghiên cứu' (chat) mode tab
-    const researchTab = screen.getByRole("button", { name: /Nghiên cứu/i });
+    // Switch to 'Research' (chat) mode tab
+    const researchTab = screen.getByRole("button", { name: /Research|Nghiên cứu/i });
     fireEvent.click(researchTab);
 
     // Drop 3 PDF files onto the input container
@@ -161,7 +161,7 @@ describe("DashboardContainer handleNewSession", () => {
     });
 
     // Enter prompt "summay these paper"
-    const textarea = screen.getByPlaceholderText(/Đặt câu hỏi nghiên cứu/i);
+    const textarea = screen.getByPlaceholderText(/Ask research questions|Đặt câu hỏi nghiên cứu/i);
     fireEvent.change(textarea, { target: { value: "summay these paper" } });
 
     // Verify queryClient invalidated session list
