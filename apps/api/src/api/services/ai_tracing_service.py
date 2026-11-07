@@ -8,6 +8,7 @@ Features:
 - Async & Sync Context Manager support: Compatible with both `with` and `async with`.
 """
 
+import contextvars
 import hashlib
 import hmac
 import os
@@ -23,6 +24,17 @@ import structlog
 from api.core.config import settings
 
 logger = structlog.get_logger("api.services.ai_tracing")
+
+# Active trace context propagation across asynchronous / nested execution
+_active_trace_context: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "_active_trace_context", default=None
+)
+
+
+def get_active_trace_context() -> dict[str, Any] | None:
+    """Return active trace context dictionary if currently inside a trace."""
+    return _active_trace_context.get()
+
 
 # Sensitive text scrubbing patterns
 _BEARER_PATTERN = re.compile(r"Bearer\s+[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE)
@@ -85,6 +97,18 @@ def mask_payload(data: Any, mask_enabled: bool = True) -> Any:
 
 class BaseTraceSpan(AbstractContextManager, AbstractAsyncContextManager):
     """Abstract base protocol for trace and span execution contexts."""
+
+    def __init__(
+        self,
+        session_id: str | None = None,
+        user_id: str | None = None,
+        tags: list[str] | None = None,
+        version: str | None = None,
+    ) -> None:
+        self.session_id = session_id
+        self.user_id = user_id
+        self.tags = tags
+        self.version = version
 
     def set_input(self, input_data: Any) -> None:
         pass
@@ -150,6 +174,11 @@ class BaseTraceSpan(AbstractContextManager, AbstractAsyncContextManager):
         output: Any = None,
         metadata: dict[str, Any] | None = None,
         as_type: str = "span",
+        session_id: str | None = None,
+        user_id: str | None = None,
+        tags: list[str] | None = None,
+        version: str | None = None,
+        **kwargs: Any,
     ) -> "BaseTraceSpan":
         return self
 
@@ -157,17 +186,39 @@ class BaseTraceSpan(AbstractContextManager, AbstractAsyncContextManager):
 class NoOpTraceSpan(BaseTraceSpan):
     """No-Op span returned when Langfuse is disabled or sampled out."""
 
+    def __init__(
+        self,
+        context: dict[str, Any] | None = None,
+        session_id: str | None = None,
+        user_id: str | None = None,
+        tags: list[str] | None = None,
+        version: str | None = None,
+    ) -> None:
+        super().__init__(
+            session_id=session_id,
+            user_id=user_id,
+            tags=tags,
+            version=version,
+        )
+        self.context = context
+        self._token: Any = None
+
     def __enter__(self) -> "NoOpTraceSpan":
+        if self.context is not None:
+            self._token = _active_trace_context.set(self.context)
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> bool:
+        if self._token is not None:
+            _active_trace_context.reset(self._token)
+            self._token = None
         return False
 
     async def __aenter__(self) -> "NoOpTraceSpan":
-        return self
+        return self.__enter__()
 
     async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> bool:
-        return False
+        return self.__exit__(exc_type, exc_val, exc_tb)
 
     def span(
         self,
@@ -176,8 +227,21 @@ class NoOpTraceSpan(BaseTraceSpan):
         output: Any = None,
         metadata: dict[str, Any] | None = None,
         as_type: str = "span",
+        session_id: str | None = None,
+        user_id: str | None = None,
+        tags: list[str] | None = None,
+        version: str | None = None,
+        **kwargs: Any,
     ) -> "BaseTraceSpan":
-        return NoOpTraceSpan()
+        active = _active_trace_context.get()
+        return NoOpTraceSpan(
+            session_id=session_id
+            or self.session_id
+            or (active.get("session_id") if active else None),
+            user_id=user_id or self.user_id or (active.get("user_id") if active else None),
+            tags=tags or self.tags or (active.get("tags") if active else None),
+            version=version or self.version or (active.get("version") if active else None),
+        )
 
 
 class LangfuseTraceSpan(BaseTraceSpan):
@@ -199,7 +263,14 @@ class LangfuseTraceSpan(BaseTraceSpan):
         session_id: str | None = None,
         tags: list[str] | None = None,
         version: str | None = None,
+        context: dict[str, Any] | None = None,
     ) -> None:
+        super().__init__(
+            session_id=session_id,
+            user_id=user_id,
+            tags=tags,
+            version=version,
+        )
         self.client = client
         self.name = name
         self.as_type = as_type
@@ -207,17 +278,17 @@ class LangfuseTraceSpan(BaseTraceSpan):
         self.model = model
         self.model_parameters = model_parameters
         self.usage_details = usage_details
-        self.user_id = user_id
-        self.session_id = session_id
-        self.tags = tags
-        self.version = version
+        self.context = context
         self.initial_input = mask_payload(input_data, mask_enabled=mask_enabled)
         self.initial_output = mask_payload(output_data, mask_enabled=mask_enabled)
         self.metadata = metadata or {}
         self._cm: Any = None
         self._raw_span: Any = None
+        self._token: Any = None
 
     def __enter__(self) -> "LangfuseTraceSpan":
+        if self.context is not None:
+            self._token = _active_trace_context.set(self.context)
         try:
             self._cm = self.client.start_as_current_observation(
                 name=self.name,
@@ -280,6 +351,9 @@ class LangfuseTraceSpan(BaseTraceSpan):
                 error=scrub_sensitive_text(str(ex)),
             )
         finally:
+            if hasattr(self, "_token") and self._token is not None:
+                _active_trace_context.reset(self._token)
+                self._token = None
             self._cm = None
             self._raw_span = None
         return False
@@ -442,10 +516,41 @@ class LangfuseTraceSpan(BaseTraceSpan):
         output: Any = None,
         metadata: dict[str, Any] | None = None,
         as_type: str = "span",
+        session_id: str | None = None,
+        user_id: str | None = None,
+        tags: list[str] | None = None,
+        version: str | None = None,
+        **kwargs: Any,
     ) -> BaseTraceSpan:
+        active = _active_trace_context.get()
+        inherited_session = (
+            str(session_id)
+            if session_id
+            else (self.session_id or (active.get("session_id") if active else None))
+        )
+        inherited_user = (
+            str(user_id)
+            if user_id
+            else (self.user_id or (active.get("user_id") if active else None))
+        )
+        inherited_tags = tags or self.tags or (active.get("tags") if active else None)
+        inherited_version = version or self.version or (active.get("version") if active else None)
+
         if not self.client:
-            return NoOpTraceSpan()
+            return NoOpTraceSpan(
+                session_id=inherited_session,
+                user_id=inherited_user,
+                tags=inherited_tags,
+                version=inherited_version,
+            )
         meta = dict(metadata or {})
+        if inherited_session and "session_id" not in meta:
+            meta["session_id"] = inherited_session
+        if inherited_user and "user_id_hash" not in meta:
+            meta["user_id_hash"] = pseudonymize_user_id(inherited_user)
+        if inherited_tags and "tags" not in meta:
+            meta["tags"] = inherited_tags
+
         return LangfuseTraceSpan(
             client=self.client,
             name=name,
@@ -454,6 +559,13 @@ class LangfuseTraceSpan(BaseTraceSpan):
             output_data=output,
             metadata=meta,
             mask_enabled=self.mask_enabled,
+            user_id=inherited_user,
+            session_id=inherited_session,
+            tags=inherited_tags,
+            version=inherited_version,
+            model=kwargs.get("model"),
+            model_parameters=kwargs.get("model_parameters"),
+            usage_details=kwargs.get("usage_details"),
         )
 
 
@@ -574,8 +686,22 @@ class AITracingService:
         Returns:
             A BaseTraceSpan supporting both `with` and `async with`.
         """
+        ctx = {
+            "session_id": str(session_id) if session_id else None,
+            "user_id": str(user_id) if user_id else None,
+            "tags": tags,
+            "version": version or getattr(settings, "VERSION", "0.1.0"),
+            "trace_name": name,
+        }
+
         if not self.client or not self._should_sample(sample_rate):
-            return NoOpTraceSpan()
+            return NoOpTraceSpan(
+                context=ctx,
+                session_id=ctx["session_id"],
+                user_id=ctx["user_id"],
+                tags=tags,
+                version=ctx["version"],
+            )
 
         meta = dict(metadata or {})
         pseudonymized_user = pseudonymize_user_id(user_id)
@@ -600,7 +726,8 @@ class AITracingService:
             user_id=str(user_id) if user_id else None,
             session_id=str(session_id) if session_id else None,
             tags=tags,
-            version=version or getattr(settings, "VERSION", "0.1.0"),
+            version=ctx["version"],
+            context=ctx,
         )
 
     def span(
@@ -610,12 +737,40 @@ class AITracingService:
         output: Any = None,
         metadata: dict[str, Any] | None = None,
         as_type: str = "span",
+        session_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+        tags: list[str] | None = None,
+        version: str | None = None,
+        model: str | None = None,
+        model_parameters: dict[str, Any] | None = None,
+        usage_details: dict[str, int] | None = None,
+        **kwargs: Any,
     ) -> BaseTraceSpan:
         """Start a nested span context within an active trace."""
+        active = _active_trace_context.get()
+        inherited_session = (
+            str(session_id) if session_id else (active.get("session_id") if active else None)
+        )
+        inherited_user = str(user_id) if user_id else (active.get("user_id") if active else None)
+        inherited_tags = tags or (active.get("tags") if active else None)
+        inherited_version = version or (active.get("version") if active else None)
+
         if not self.client:
-            return NoOpTraceSpan()
+            return NoOpTraceSpan(
+                session_id=inherited_session,
+                user_id=inherited_user,
+                tags=inherited_tags,
+                version=inherited_version,
+            )
 
         meta = dict(metadata or {})
+        if inherited_session and "session_id" not in meta:
+            meta["session_id"] = inherited_session
+        if inherited_user and "user_id_hash" not in meta:
+            meta["user_id_hash"] = pseudonymize_user_id(inherited_user)
+        if inherited_tags and "tags" not in meta:
+            meta["tags"] = inherited_tags
+
         return LangfuseTraceSpan(
             client=self.client,
             name=name,
@@ -624,6 +779,13 @@ class AITracingService:
             output_data=output,
             metadata=meta,
             mask_enabled=self.mask_input_output,
+            model=model,
+            model_parameters=model_parameters,
+            usage_details=usage_details,
+            user_id=inherited_user,
+            session_id=inherited_session,
+            tags=inherited_tags,
+            version=inherited_version,
         )
 
     def retriever(
@@ -632,6 +794,10 @@ class AITracingService:
         input: Any = None,
         output: Any = None,
         metadata: dict[str, Any] | None = None,
+        session_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+        tags: list[str] | None = None,
+        version: str | None = None,
     ) -> BaseTraceSpan:
         """Start a specialized retriever observation for vector/chunk retrieval."""
         return self.span(
@@ -640,6 +806,10 @@ class AITracingService:
             output=output,
             metadata=metadata,
             as_type="retriever",
+            session_id=session_id,
+            user_id=user_id,
+            tags=tags,
+            version=version,
         )
 
     def guardrail(
@@ -648,6 +818,10 @@ class AITracingService:
         input: Any = None,
         output: Any = None,
         metadata: dict[str, Any] | None = None,
+        session_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+        tags: list[str] | None = None,
+        version: str | None = None,
     ) -> BaseTraceSpan:
         """Start a specialized guardrail observation for safety and grounding checks."""
         return self.span(
@@ -656,6 +830,10 @@ class AITracingService:
             output=output,
             metadata=metadata,
             as_type="guardrail",
+            session_id=session_id,
+            user_id=user_id,
+            tags=tags,
+            version=version,
         )
 
     def tool(
@@ -664,6 +842,10 @@ class AITracingService:
         input: Any = None,
         output: Any = None,
         metadata: dict[str, Any] | None = None,
+        session_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+        tags: list[str] | None = None,
+        version: str | None = None,
     ) -> BaseTraceSpan:
         """Start a specialized tool observation for deterministic compute and external tools."""
         return self.span(
@@ -672,6 +854,10 @@ class AITracingService:
             output=output,
             metadata=metadata,
             as_type="tool",
+            session_id=session_id,
+            user_id=user_id,
+            tags=tags,
+            version=version,
         )
 
     def generation(
@@ -683,20 +869,22 @@ class AITracingService:
         output: Any = None,
         usage_details: dict[str, int] | None = None,
         metadata: dict[str, Any] | None = None,
+        session_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+        tags: list[str] | None = None,
+        version: str | None = None,
     ) -> BaseTraceSpan:
         """Start a nested generation span for LLM calls."""
-        if not self.client:
-            return NoOpTraceSpan()
-
-        meta = dict(metadata or {})
-        return LangfuseTraceSpan(
-            client=self.client,
+        return self.span(
             name=name,
+            input=input,
+            output=output,
+            metadata=metadata,
             as_type="generation",
-            input_data=input,
-            output_data=output,
-            metadata=meta,
-            mask_enabled=self.mask_input_output,
+            session_id=session_id,
+            user_id=user_id,
+            tags=tags,
+            version=version,
             model=model,
             model_parameters=model_parameters,
             usage_details=usage_details,

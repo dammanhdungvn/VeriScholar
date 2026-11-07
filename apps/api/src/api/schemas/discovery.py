@@ -14,6 +14,10 @@ class DiscoverySearchRequest(BaseModel):
         default=False,
         description="Filter to only return peer-reviewed publications",
     )
+    session_id: UUID | None = Field(
+        default=None,
+        description="Optional session identifier for tracing and context",
+    )
 
 
 class OpenReadingRequest(BaseModel):

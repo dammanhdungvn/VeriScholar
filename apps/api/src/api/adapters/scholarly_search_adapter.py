@@ -9,6 +9,7 @@ import re
 import time
 import xml.etree.ElementTree as ET
 from typing import Any
+from uuid import UUID
 
 import httpx
 import structlog
@@ -551,7 +552,7 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
         elif has_oa_pdf and not is_peer_reviewed:
             has_authors = bool(p.authors and len(p.authors) > 0)
             has_year = bool(p.publication_year and p.publication_year > 1900)
-            has_academic_abstract = bool(len((p.abstract or "").strip()) >= 150)
+            has_academic_abstract = bool(len((p.abstract or "").strip()) >= 80)
             if has_authors and has_year and has_academic_abstract:
                 return 5
             return 6
@@ -697,6 +698,7 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
         source: str | None = None,
         is_peer_reviewed_only: bool = False,
         user_id: object | None = None,
+        session_id: UUID | str | None = None,
     ) -> list[ScholarlyPaperMetadata]:
         """Search academic papers with concurrent retrieval, TTL cache, and 5-tier ranking."""
         return await self.search(
@@ -704,6 +706,7 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
             limit=limit,
             is_peer_reviewed_only=is_peer_reviewed_only,
             user_id=user_id,
+            session_id=session_id,
             year_from=year_from,
             open_access_only=open_access_only,
             source=source,
@@ -715,6 +718,7 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
         limit: int = 10,
         is_peer_reviewed_only: bool = False,
         user_id: object | None = None,
+        session_id: UUID | str | None = None,
         year_from: int | None = None,
         open_access_only: bool = False,
         source: str | None = None,
@@ -740,11 +744,13 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
 
         with self.ai_tracing.trace(
             name="discovery_search",
+            session_id=session_id,
             user_id=pseudonymize_user_id(user_id),
             metadata={
                 "limit": limit,
                 "is_peer_reviewed_only": is_peer_reviewed_only,
             },
+            input={"raw_query": clean_query},
         ) as root_trace:
             # Node 1 Span: query_decomposition
             with self.ai_tracing.span(
@@ -753,7 +759,19 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
             ) as decomp_span:
                 decomp_span.set_input({"raw_query": clean_query})
                 decomposed = QueryDecomposer.decompose(clean_query)
-                decomp_span.set_output(decomposed.model_dump())
+                decomp_span.set_output(
+                    {
+                        **decomposed.model_dump(),
+                        "normalized_query": decomposed.normalized_query,
+                    }
+                )
+
+            root_trace.set_input(
+                {
+                    "raw_query": clean_query,
+                    "normalized_query": decomposed.normalized_query,
+                }
+            )
 
             candidates: list[ScholarlyPaperSearchResult] = []
 
@@ -1097,7 +1115,21 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                     }
                 )
 
-            root_trace.set_output({"total_results": len(final_results)})
+            root_trace.set_output(
+                {
+                    "total_results": len(final_results),
+                    "papers": [
+                        {
+                            "title": p.title,
+                            "arxiv_id": p.arxiv_id,
+                            "doi": p.doi,
+                            "tier": self._get_tier(p),
+                            "pdf_url": p.pdf_url,
+                        }
+                        for p in final_results
+                    ],
+                }
+            )
             return final_results
 
     @classmethod

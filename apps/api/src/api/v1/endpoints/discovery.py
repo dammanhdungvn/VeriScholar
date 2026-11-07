@@ -66,6 +66,7 @@ async def search_scholarly_literature(
         limit=payload.limit,
         is_peer_reviewed_only=payload.is_peer_reviewed_only,
         user_id=current_user.id,
+        session_id=payload.session_id,
     )
     return SingleResponseEnvelope(
         data=results,

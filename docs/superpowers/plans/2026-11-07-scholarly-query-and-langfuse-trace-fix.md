@@ -55,12 +55,12 @@
 - Test: `apps/api/tests/unit/test_discovery_langfuse_tracing.py`
 
 **Steps:**
-- [ ] Step 1: Write TDD tests in `apps/api/tests/unit/test_discovery_langfuse_tracing.py` asserting `session_id` propagation to child spans and `input`/`output` logging on `discovery_search`.
-- [ ] Step 2: Run `uv run pytest apps/api/tests/unit/test_discovery_langfuse_tracing.py` to confirm failure (RED).
-- [ ] Step 3: Implement `_active_trace_context` via `contextvars.ContextVar` in `ai_tracing_service.py` so all child spans inherit `session_id`, `user_id`, and `tags`.
-- [ ] Step 4: Update `scholarly_search_adapter.py` to pass `input={"raw_query": clean_query, "limit": limit}` to `discovery_search` root trace and set final output.
-- [ ] Step 5: Run `uv run pytest apps/api/tests/unit/test_discovery_langfuse_tracing.py` to confirm pass (GREEN).
-- [ ] Step 6: Commit changes and run VPS sync script.
+- [x] Step 1: Write TDD tests in `apps/api/tests/unit/test_discovery_langfuse_tracing.py` asserting `session_id` propagation to child spans and `input`/`output` logging on `discovery_search`.
+- [x] Step 2: Run `uv run pytest apps/api/tests/unit/test_discovery_langfuse_tracing.py` to confirm failure (RED).
+- [x] Step 3: Implement `_active_trace_context` via `contextvars.ContextVar` in `ai_tracing_service.py` so all child spans inherit `session_id`, `user_id`, and `tags`.
+- [x] Step 4: Update `scholarly_search_adapter.py` to pass `input={"raw_query": clean_query, "limit": limit}` to `discovery_search` root trace and set final output.
+- [x] Step 5: Run `uv run pytest apps/api/tests/unit/test_discovery_langfuse_tracing.py` to confirm pass (GREEN).
+- [x] Step 6: Commit changes and run VPS sync script.
 
 ---
 
