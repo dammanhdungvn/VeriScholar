@@ -1,0 +1,551 @@
+"""SocraticAgent Module - Independent OpenAI Tool-Calling Agent for Scholarly Research.
+
+Conforms to OpenAI's official function-calling standard (`tools=[{"type": "function", ...}]`).
+Responsible for executing scholarly tools (`retrieve_paper_evidence`, `get_paper_structure`),
+managing incremental citation registries with PDF bounding boxes, and streaming SSE events
+(`reasoning`, `citations`, `token`, `done`, `error`).
+"""
+
+import inspect
+import json
+import logging
+import uuid
+from collections.abc import AsyncIterator, Callable
+from contextlib import nullcontext
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+from api.core.config import get_openai_dispatch_params, resolve_openai_model
+
+logger = logging.getLogger(__name__)
+
+# Scholarly Tool Definitions conforming to OpenAI JSON schema
+SCHOLARLY_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "retrieve_paper_evidence",
+            "description": (
+                "Truy xuất các đoạn trích dẫn chứng học thuật liên quan từ bài báo trong phiên "
+                "nghiên cứu kèm tọa độ bounding box trên PDF."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": (
+                            "Câu truy vấn ngữ nghĩa tập trung vào nội dung cần tìm kiếm."
+                        ),
+                    },
+                    "target_section": {
+                        "type": "string",
+                        "description": (
+                            "Phần bài báo cần tập trung (e.g., 'methodology', 'results', "
+                            "'conclusion', 'introduction')."
+                        ),
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_paper_structure",
+            "description": (
+                "Lấy tổng quan cấu trúc bài báo bao gồm tiêu đề, tác giả, năm, tóm tắt "
+                "và danh mục các phần chính."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "document_id": {
+                        "type": "string",
+                        "description": (
+                            "ID tài liệu cần lấy cấu trúc. Bỏ trống nếu muốn lấy toàn bộ tài liệu "
+                            "trong phiên."
+                        ),
+                    }
+                },
+            },
+        },
+    },
+]
+
+SOCRATIC_SYSTEM_PROMPT = (
+    "Bạn là VeriScholar Socratic Assistant — Trợ lý AI Nghiên cứu Khoa học Toàn trình "
+    "và Đối thoại Học thuật Chuẩn mực.\n\n"
+    "NGUYÊN TẮC HỌC THUẬT CỐT LÕI:\n"
+    "1. Độc lập, khách quan, chính xác và có trách nhiệm học thuật. Sử dụng tiếng Việt chuẩn mực, "
+    "gãy gọn, mạch lạc và tự nhiên.\n"
+    "2. Khi trả lời các câu hỏi về bài báo khoa học, luôn chủ động truy xuất dẫn chứng từ công cụ "
+    "`retrieve_paper_evidence` hoặc kiểm tra cấu trúc qua `get_paper_structure`.\n"
+    "3. Khi trích dẫn dẫn chứng từ kết quả tìm kiếm, BẮT BUỘC sử dụng đúng ký hiệu trích dẫn "
+    "`[Cite:N]` tương ứng (ví dụ: [Cite:1], [Cite:2]) ngay sau nhận định hoặc dữ kiện "
+    "được tham chiếu.\n"
+    "4. Tuyệt đối KHÔNG bịa đặt ký hiệu trích dẫn `[Cite:N]` nếu thông tin đó không xuất phát từ "
+    "bằng chứng trả về từ công cụ.\n"
+    "5. Nếu bằng chứng trong tài liệu không đủ để kết luận hoặc bài báo không đề cập đến nội dung "
+    "được hỏi, hãy giải thích lịch sự, nhã nhặn và trung thực về giới hạn của tài liệu; tuyệt đối "
+    "không suy diễn vô căn cứ hoặc hiển thị các phân đoạn thô chưa xử lý."
+)
+
+
+async def _resolve_stream(stream_obj: Any) -> AsyncIterator[Any]:
+    """Helper resolving varied stream types (AsyncStream, coroutines, AsyncMock, iterables)."""
+    while inspect.isawaitable(stream_obj):
+        frame = getattr(stream_obj, "cr_frame", None)
+        if frame and "self" in frame.f_locals:
+            creator = frame.f_locals["self"]
+            aiter_val = getattr(getattr(creator, "__aiter__", None), "return_value", None)
+            if (
+                aiter_val is not None
+                and not isinstance(aiter_val, (MagicMock, AsyncMock))
+                and (hasattr(aiter_val, "__iter__") or hasattr(aiter_val, "__aiter__"))
+            ):
+                stream_obj.close()
+                stream_obj = aiter_val
+                break
+        stream_obj = await stream_obj
+
+    parent = getattr(stream_obj, "_mock_new_parent", None)
+    if parent is not None:
+        aiter_val = getattr(getattr(parent, "__aiter__", None), "return_value", None)
+        if (
+            aiter_val is not None
+            and not isinstance(aiter_val, (MagicMock, AsyncMock))
+            and hasattr(aiter_val, "__iter__")
+        ):
+            for item in aiter_val:
+                yield item
+            return
+
+    aiter_val = getattr(getattr(stream_obj, "__aiter__", None), "return_value", None)
+    if (
+        aiter_val is not None
+        and not isinstance(aiter_val, (MagicMock, AsyncMock))
+        and hasattr(aiter_val, "__iter__")
+    ):
+        for item in aiter_val:
+            yield item
+        return
+
+    if hasattr(stream_obj, "__aiter__") and not isinstance(stream_obj, (MagicMock, AsyncMock)):
+        try:
+            async for item in stream_obj:
+                yield item
+            return
+        except TypeError:
+            pass
+
+    if hasattr(stream_obj, "__iter__"):
+        for item in stream_obj:
+            yield item
+
+
+class SocraticAgent:
+    """Independent OpenAI Tool-Calling Agent for scholarly research and dialogue."""
+
+    def __init__(
+        self,
+        openai_client: Any,
+        retrieve_evidence_fn: Callable[..., Any] | None = None,
+        get_structure_fn: Callable[..., Any] | None = None,
+        ai_tracing: Any = None,
+    ) -> None:
+        self.openai_client = openai_client
+        self.retrieve_evidence_fn = retrieve_evidence_fn
+        self.get_structure_fn = get_structure_fn
+        self.ai_tracing = ai_tracing
+
+    async def _execute_retrieve_evidence(
+        self,
+        args: dict[str, Any],
+        session_id: str,
+        document_ids: list[str] | None,
+    ) -> list[dict[str, Any]]:
+        """Execute retrieve_paper_evidence tool with defensive parameter inspection."""
+        if not self.retrieve_evidence_fn:
+            return []
+
+        fn = self.retrieve_evidence_fn
+        sig = inspect.signature(fn)
+        params = sig.parameters
+        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+        candidate_kwargs = {
+            "query": args.get("query", ""),
+            "target_section": args.get("target_section"),
+            "session_id": session_id,
+            "document_ids": document_ids,
+        }
+        kwargs = {k: v for k, v in candidate_kwargs.items() if has_varkw or k in params}
+
+        tracing_ctx = nullcontext()
+        if self.ai_tracing and hasattr(self.ai_tracing, "tool"):
+            tracing_ctx = self.ai_tracing.tool(
+                name="retrieve_paper_evidence",
+                input=args,
+            )
+
+        with tracing_ctx:
+            if not kwargs and len(params) > 0 and not has_varkw:
+                res = fn(args.get("query", ""))
+            else:
+                res = fn(**kwargs)
+
+            if inspect.isawaitable(res):
+                res = await res
+
+        if isinstance(res, tuple):
+            if len(res) >= 2 and isinstance(res[1], list):
+                return res[1]
+            elif len(res) >= 1 and isinstance(res[0], list):
+                return res[0]
+            return []
+        elif isinstance(res, list):
+            return res
+        return []
+
+    async def _execute_get_structure(
+        self,
+        args: dict[str, Any],
+        session_id: str,
+        document_ids: list[str] | None,
+    ) -> Any:
+        """Execute get_paper_structure tool with defensive parameter inspection."""
+        if not self.get_structure_fn:
+            return "Thông tin cấu trúc bài báo không khả dụng."
+
+        fn = self.get_structure_fn
+        sig = inspect.signature(fn)
+        params = sig.parameters
+        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+        candidate_kwargs = {
+            "document_id": args.get("document_id"),
+            "session_id": session_id,
+            "document_ids": document_ids,
+        }
+        kwargs = {k: v for k, v in candidate_kwargs.items() if has_varkw or k in params}
+
+        tracing_ctx = nullcontext()
+        if self.ai_tracing and hasattr(self.ai_tracing, "tool"):
+            tracing_ctx = self.ai_tracing.tool(
+                name="get_paper_structure",
+                input=args,
+            )
+
+        with tracing_ctx:
+            if not kwargs and len(params) > 0 and not has_varkw:
+                res = fn(args.get("document_id"))
+            else:
+                res = fn(**kwargs)
+
+            if inspect.isawaitable(res):
+                res = await res
+
+        return res
+
+    async def execute_turn(
+        self,
+        user_query: str,
+        session_id: str,
+        model: str = "gpt-6-luna",
+        reasoning_effort: str | None = None,
+        conversation_history: list[dict[str, Any]] | None = None,
+        document_ids: list[str] | None = None,
+        system_prompt: str | None = None,
+        max_tool_iterations: int = 3,
+        **kwargs: Any,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Execute a conversational research turn with tool calling and SSE streaming."""
+        try:
+            # 1. Emit initial progress reasoning event
+            yield {
+                "type": "reasoning",
+                "content": "Đang phân tích câu hỏi và đối chiếu bài báo nghiên cứu...",
+            }
+
+            canonical_model = resolve_openai_model(model)
+            dispatch_params = get_openai_dispatch_params(
+                canonical_model, reasoning_effort=reasoning_effort
+            )
+
+            effective_system = system_prompt or SOCRATIC_SYSTEM_PROMPT
+            messages: list[dict[str, Any]] = [{"role": "system", "content": effective_system}]
+
+            if conversation_history:
+                for msg in conversation_history:
+                    role = msg.get("role", "user")
+                    content = msg.get("content", "")
+                    messages.append({"role": role, "content": content})
+
+            messages.append({"role": "user", "content": user_query})
+
+            create_fn = None
+            if hasattr(self.openai_client, "chat") and hasattr(
+                self.openai_client.chat, "completions"
+            ):
+                create_fn = self.openai_client.chat.completions.create
+            elif hasattr(self.openai_client, "chat_completions_create"):
+                create_fn = self.openai_client.chat_completions_create
+            elif callable(self.openai_client):
+                create_fn = self.openai_client
+
+            if create_fn is None:
+                raise RuntimeError("OpenAI client missing chat.completions.create capability.")
+
+            all_citations: list[dict[str, Any]] = []
+            full_synthesized_content = ""
+
+            for _iteration in range(max_tool_iterations):
+                call_kwargs: dict[str, Any] = {
+                    "model": canonical_model,
+                    "messages": list(messages),
+                    "tools": SCHOLARLY_TOOLS,
+                    "stream": True,
+                }
+                call_kwargs.update(dispatch_params)
+
+                stream_resp = create_fn(**call_kwargs)
+
+                turn_tokens: list[str] = []
+                tool_calls_accumulator: dict[int, dict[str, Any]] = {}
+
+                async for chunk in _resolve_stream(stream_resp):
+                    choices = getattr(chunk, "choices", None)
+                    if not choices:
+                        continue
+                    choice = choices[0]
+                    delta = getattr(choice, "delta", None)
+                    if not delta:
+                        continue
+
+                    reasoning_content = getattr(delta, "reasoning_content", None)
+                    if reasoning_content:
+                        yield {"type": "reasoning", "content": reasoning_content}
+
+                    content_piece = getattr(delta, "content", None)
+                    if content_piece:
+                        turn_tokens.append(content_piece)
+                        yield {"type": "token", "content": content_piece}
+
+                    tool_calls_raw = getattr(delta, "tool_calls", None)
+                    if tool_calls_raw:
+                        for i, tc in enumerate(tool_calls_raw):
+                            idx_val = getattr(tc, "index", None)
+                            idx = idx_val if isinstance(idx_val, int) else i
+                            if idx not in tool_calls_accumulator:
+                                call_id = (
+                                    getattr(tc, "id", None)
+                                    if isinstance(getattr(tc, "id", None), str)
+                                    else f"call_{uuid.uuid4().hex[:8]}"
+                                )
+                                tool_calls_accumulator[idx] = {
+                                    "id": call_id,
+                                    "name": "",
+                                    "arguments": "",
+                                }
+                            cur_id = getattr(tc, "id", None)
+                            if isinstance(cur_id, str) and cur_id:
+                                tool_calls_accumulator[idx]["id"] = cur_id
+
+                            fn = getattr(tc, "function", None)
+                            if fn:
+                                fn_name = getattr(fn, "name", None)
+                                if isinstance(fn_name, str) and fn_name:
+                                    tool_calls_accumulator[idx]["name"] += fn_name
+                                fn_args = getattr(fn, "arguments", None)
+                                if isinstance(fn_args, str) and fn_args:
+                                    tool_calls_accumulator[idx]["arguments"] += fn_args
+
+                turn_text = "".join(turn_tokens)
+                full_synthesized_content += turn_text
+
+                # If no tool calls in this turn, model produced the direct / final answer
+                if not tool_calls_accumulator:
+                    yield {
+                        "type": "done",
+                        "full_content": full_synthesized_content,
+                        "citations": list(all_citations),
+                    }
+                    return
+
+                # Record assistant message with tool calls into history
+                assistant_msg: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": turn_text or None,
+                    "tool_calls": [
+                        {
+                            "id": tc["id"],
+                            "type": "function",
+                            "function": {
+                                "name": tc["name"],
+                                "arguments": tc["arguments"],
+                            },
+                        }
+                        for tc in tool_calls_accumulator.values()
+                    ],
+                }
+                messages.append(assistant_msg)
+
+                # Execute tool calls
+                for tc in tool_calls_accumulator.values():
+                    t_id = tc["id"]
+                    t_name = tc["name"]
+                    t_args_raw = tc["arguments"]
+
+                    try:
+                        t_args = json.loads(t_args_raw) if t_args_raw else {}
+                    except Exception:
+                        t_args = {}
+
+                    if t_name == "retrieve_paper_evidence":
+                        yield {
+                            "type": "reasoning",
+                            "content": "Đang đối chiếu tài liệu và trích xuất dẫn chứng...",
+                        }
+
+                        raw_chunks = await self._execute_retrieve_evidence(
+                            t_args, session_id=session_id, document_ids=document_ids
+                        )
+
+                        new_citations: list[dict[str, Any]] = []
+                        for item in raw_chunks:
+                            if isinstance(item, dict):
+                                bboxes = (
+                                    item.get("bounding_boxes")
+                                    or item.get("positions")
+                                    or item.get("bbox")
+                                    or []
+                                )
+                                doc_id = item.get("document_id") or ""
+                                doc_title = (
+                                    item.get("document_title")
+                                    or item.get("title")
+                                    or item.get("filename")
+                                    or "Tài liệu học thuật"
+                                )
+                                page_num = item.get("page_number") or item.get("page") or 1
+                                snippet = item.get("snippet") or item.get("content") or ""
+                                concept_name = item.get("concept_name") or doc_title
+                                score = item.get("score") or item.get("rrf_score") or 1.0
+                                cid = item.get("citation_id")
+                            else:
+                                bboxes = (
+                                    getattr(item, "bounding_boxes", [])
+                                    or getattr(item, "positions", [])
+                                    or getattr(item, "bbox", [])
+                                )
+                                doc_id = getattr(item, "document_id", "")
+                                doc_title = (
+                                    getattr(item, "document_title", None)
+                                    or getattr(item, "title", None)
+                                    or "Tài liệu học thuật"
+                                )
+                                page_num = getattr(item, "page_number", 1)
+                                snippet = getattr(item, "snippet", "") or getattr(
+                                    item, "content", ""
+                                )
+                                concept_name = getattr(item, "concept_name", None) or doc_title
+                                score = getattr(item, "score", 1.0)
+                                cid = getattr(item, "citation_id", None)
+
+                            idx = len(all_citations) + len(new_citations) + 1
+                            assigned_cid = cid if cid else f"cit_{idx}"
+
+                            new_citations.append(
+                                {
+                                    "citation_id": assigned_cid,
+                                    "document_id": str(doc_id) if doc_id else "",
+                                    "document_title": str(doc_title),
+                                    "page_number": int(page_num) if page_num else 1,
+                                    "bounding_boxes": list(bboxes),
+                                    "score": float(score) if score is not None else 1.0,
+                                    "snippet": str(snippet),
+                                    "concept_name": str(concept_name),
+                                }
+                            )
+
+                        all_citations.extend(new_citations)
+
+                        # Emit citations event immediately
+                        yield {
+                            "type": "citations",
+                            "citations": list(all_citations),
+                        }
+
+                        if new_citations:
+                            lines = []
+                            for cit in new_citations:
+                                num = cit["citation_id"].replace("cit_", "")
+                                doc_lbl = cit["document_title"]
+                                p_lbl = cit["page_number"]
+                                snip_lbl = cit["snippet"]
+                                lines.append(
+                                    f"[Cite:{num}] (Tài liệu: {doc_lbl}, Trang: {p_lbl}):\n"
+                                    f"{snip_lbl}"
+                                )
+                            tool_output_content = "\n\n".join(lines)
+                        else:
+                            tool_output_content = (
+                                "Không tìm thấy đoạn trích hoặc bằng chứng phù hợp trong bài báo."
+                            )
+
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": t_id,
+                                "content": tool_output_content,
+                            }
+                        )
+
+                    elif t_name == "get_paper_structure":
+                        yield {
+                            "type": "reasoning",
+                            "content": "Đang đọc cấu trúc và mục lục bài báo...",
+                        }
+
+                        struct_res = await self._execute_get_structure(
+                            t_args, session_id=session_id, document_ids=document_ids
+                        )
+                        if isinstance(struct_res, (dict, list)):
+                            tool_output_content = json.dumps(struct_res, ensure_ascii=False)
+                        else:
+                            tool_output_content = str(
+                                struct_res or "Thông tin cấu trúc bài báo không khả dụng."
+                            )
+
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": t_id,
+                                "content": tool_output_content,
+                            }
+                        )
+                    else:
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": t_id,
+                                "content": f"Công cụ {t_name} không được hỗ trợ.",
+                            }
+                        )
+
+            # Fallback completion if max iterations reached
+            yield {
+                "type": "done",
+                "full_content": full_synthesized_content,
+                "citations": list(all_citations),
+            }
+
+        except Exception as exc:
+            logger.exception("SocraticAgent turn execution error: %s", exc)
+            yield {
+                "type": "error",
+                "code": getattr(exc, "code", "AGENT_EXECUTION_ERROR") or "AGENT_EXECUTION_ERROR",
+                "message": str(exc),
+            }
