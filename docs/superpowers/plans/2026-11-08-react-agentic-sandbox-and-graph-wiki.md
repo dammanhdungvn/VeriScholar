@@ -71,7 +71,7 @@
 - Create: `apps/api/src/api/agents/sandbox_tools.py`
 - Test: `apps/api/tests/unit/test_sandbox_tools.py`
 
-- [ ] **Step 1:** Write the failing Pytest test in `apps/api/tests/unit/test_sandbox_tools.py` verifying all 8 sandbox tools in a temporary directory:
+- [x] **Step 1:** Write the failing Pytest test in `apps/api/tests/unit/test_sandbox_tools.py` verifying all 8 sandbox tools in a temporary directory:
   1. `read_file(path, start_line, end_line)`
   2. `write_file(path, content)`
   3. `edit_file_block(path, target_block, replacement_block)`
@@ -80,11 +80,11 @@
   6. `inspect_compiler_log(filter)`
   7. `search_bibtex_keys(query)`
   8. `query_library_evidence(query)`
-- [ ] **Step 2:** Run `uv run pytest apps/api/tests/unit/test_sandbox_tools.py -q` to confirm failure.
-- [ ] **Step 3:** Implement `SandboxWorkspace` and tool handlers in `apps/api/src/api/agents/sandbox_tools.py` with boundary checks preventing path traversal outside the sandbox directory.
-- [ ] **Step 4:** Re-run `uv run pytest apps/api/tests/unit/test_sandbox_tools.py -q` to ensure all 8 tool tests pass.
-- [ ] **Step 5:** Run Ruff check and format check.
-- [ ] **Step 6:** Commit with message: `feat(agent): implement ReAct sandbox filesystem actuators and compiler tools`
+- [x] **Step 2:** Run `uv run pytest apps/api/tests/unit/test_sandbox_tools.py -q` to confirm failure.
+- [x] **Step 3:** Implement `SandboxWorkspace` and tool handlers in `apps/api/src/api/agents/sandbox_tools.py` with boundary checks preventing path traversal outside the sandbox directory.
+- [x] **Step 4:** Re-run `uv run pytest apps/api/tests/unit/test_sandbox_tools.py -q` to ensure all 8 tool tests pass.
+- [x] **Step 5:** Run Ruff check and format check.
+- [x] **Step 6:** Commit with message: `feat(agent): implement ReAct sandbox filesystem actuators and compiler tools`
 
 ---
 
