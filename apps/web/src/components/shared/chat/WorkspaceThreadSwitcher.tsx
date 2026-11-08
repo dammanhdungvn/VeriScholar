@@ -1,5 +1,5 @@
-import React, { useState, useRef, useEffect } from "react";
-import { MessageSquare, Plus, Check, ChevronDown, Clock } from "lucide-react";
+import { useState, useRef, useEffect } from "react";
+import { MessageSquare, Plus, Check, ChevronDown, Clock, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export interface WorkspaceThread {
@@ -86,7 +86,14 @@ export function WorkspaceThreadSwitcher({
         aria-expanded={isOpen}
         className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#e5dfd4] dark:border-[#38342e] bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 hover:border-coral-500/50 hover:bg-[#fcfaf7] dark:hover:bg-[#252320] transition-colors cursor-pointer text-xs font-medium max-w-[240px] shadow-2xs select-none"
       >
-        <MessageSquare className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400 shrink-0" />
+        {isLoading ? (
+          <Loader2
+            data-testid="thread-switcher-loading"
+            className="w-3.5 h-3.5 animate-spin text-coral-500 shrink-0"
+          />
+        ) : (
+          <MessageSquare className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400 shrink-0" />
+        )}
         <span className="truncate flex-1 text-left">{displayTitle}</span>
         {messageCount > 0 && (
           <span className="shrink-0 px-1.5 py-0.2 rounded-full text-3xs font-mono bg-black/5 dark:bg-white/10 text-muted dark:text-zinc-400">

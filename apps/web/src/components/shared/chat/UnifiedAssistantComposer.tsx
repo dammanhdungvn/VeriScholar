@@ -3,7 +3,6 @@ import { ArrowUp, Loader2, ChevronDown, Brain } from "lucide-react";
 import {
   ModelSelectorPopover,
   getModelDisplayName,
-  type OpenAIModelId,
 } from "@/components/shared/ModelSelectorPopover";
 import { ReasoningPopover } from "@/features/dashboard/components/ReasoningPopover";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
@@ -20,8 +19,8 @@ export interface UnifiedAssistantComposerProps {
   leftToolbarSlot?: React.ReactNode;
   showModelSelector?: boolean;
   showReasoning?: boolean;
-  selectedModel?: OpenAIModelId;
-  onSelectModel?: (model: OpenAIModelId) => void;
+  selectedModel?: string;
+  onSelectModel?: (model: string) => void;
   popoverAlign?: "left" | "right" | "center";
   sendAriaLabel?: string;
   sendTitle?: string;
@@ -58,7 +57,7 @@ export function UnifiedAssistantComposer({
   const reasoningEffort = useDashboardStore((s) => s.reasoningEffort);
   const setStoreModel = useDashboardStore((s) => s.setSelectedModel);
 
-  const activeModel: OpenAIModelId = (controlledModel || storeModel) as OpenAIModelId;
+  const activeModel: string = controlledModel || storeModel;
 
   // Auto-resize textarea height
   useEffect(() => {
@@ -85,7 +84,7 @@ export function UnifiedAssistantComposer({
     onSend(trimmed);
   };
 
-  const handleSelectModel = (modelId: OpenAIModelId) => {
+  const handleSelectModel = (modelId: string) => {
     if (onSelectModel) {
       onSelectModel(modelId);
     } else {
@@ -150,7 +149,7 @@ export function UnifiedAssistantComposer({
                   isOpen={isModelSelectorOpen}
                   onClose={() => setIsModelSelectorOpen(false)}
                   align={popoverAlign}
-                  activeModel={activeModel}
+                  selectedModel={activeModel}
                   onSelectModel={handleSelectModel}
                 />
               </div>
@@ -187,7 +186,7 @@ export function UnifiedAssistantComposer({
                 <ReasoningPopover
                   isOpen={isReasoningOpen}
                   onClose={() => setIsReasoningOpen(false)}
-                  align={popoverAlign}
+                  align={popoverAlign === "center" ? "right" : popoverAlign}
                 />
               </div>
             )}
@@ -198,7 +197,7 @@ export function UnifiedAssistantComposer({
               data-testid="send-msg-btn"
               onClick={handleSend}
               disabled={!canSend && !isGenerating}
-              aria-label={sendAriaLabel || (isGenerating ? "Đang xử lý..." : "Gửi yêu cầu")}
+              aria-label={isGenerating ? "Đang xử lý..." : (sendAriaLabel || "Gửi yêu cầu")}
               title={
                 sendTitle ||
                 (isGenerating

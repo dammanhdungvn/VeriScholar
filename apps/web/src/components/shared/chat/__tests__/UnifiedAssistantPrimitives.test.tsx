@@ -387,6 +387,46 @@ describe("UnifiedAssistantComposer", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it("renders controlled selectedModel and updates model selection cleanly", () => {
+    const onSelectModel = vi.fn();
+    render(
+      <UnifiedAssistantComposer
+        value=""
+        onChange={vi.fn()}
+        onSend={vi.fn()}
+        selectedModel="gpt-6.1-terra"
+        onSelectModel={onSelectModel}
+        showModelSelector={true}
+      />
+    );
+
+    const modelLabel = screen.getByTestId("model-selector-label");
+    expect(modelLabel).toHaveTextContent("GPT-6.1 Terra");
+
+    const modelBtn = screen.getByTestId("model-selector-btn");
+    fireEvent.click(modelBtn);
+
+    const optionBtn = screen.getByTestId("model-option-gpt-6-luna");
+    fireEvent.click(optionBtn);
+
+    expect(onSelectModel).toHaveBeenCalledWith("gpt-6-luna");
+  });
+
+  it("updates send button aria-label when isGenerating is true", () => {
+    render(
+      <UnifiedAssistantComposer
+        value="Testing"
+        onChange={vi.fn()}
+        onSend={vi.fn()}
+        isGenerating={true}
+        sendAriaLabel="Gửi prompt"
+      />
+    );
+
+    const sendBtn = screen.getByRole("button", { name: "Đang xử lý..." });
+    expect(sendBtn).toBeInTheDocument();
+  });
+
   it("renders quickActionsSlot and leftToolbarSlot when provided", () => {
     render(
       <UnifiedAssistantComposer
@@ -483,5 +523,19 @@ describe("WorkspaceThreadSwitcher", () => {
     fireEvent.click(newThreadBtn);
     expect(onNewThread).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("thread-switcher-popover")).toBeNull();
+  });
+
+  it("renders loading spinner when isLoading is true", () => {
+    render(
+      <WorkspaceThreadSwitcher
+        threads={mockThreads}
+        activeThreadId="thread-1"
+        onSelectThread={vi.fn()}
+        onNewThread={vi.fn()}
+        isLoading={true}
+      />
+    );
+
+    expect(screen.getByTestId("thread-switcher-loading")).toBeInTheDocument();
   });
 });

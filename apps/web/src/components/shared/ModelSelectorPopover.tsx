@@ -24,6 +24,7 @@ export interface FlagshipModelOption {
 
 // Backward-compatibility alias
 export type OpenAIModelOption = FlagshipModelOption;
+export type OpenAIModelId = string;
 
 export const FLAGSHIP_MODELS: FlagshipModelOption[] = [
   {
