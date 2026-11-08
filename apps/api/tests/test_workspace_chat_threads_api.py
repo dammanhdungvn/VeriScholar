@@ -377,13 +377,17 @@ async def test_graph_chat_stream_persistence_and_metadata(
             "event": "observation",
             "data": {
                 "name": "search_academic_web_arxiv",
-                "result": [
-                    {
-                        "arxiv_id": "1706.03762",
-                        "title": "Attention Is All You Need",
-                        "authors": ["Ashish Vaswani"],
-                    }
-                ],
+                "result": {
+                    "status": "success",
+                    "count": 1,
+                    "papers": [
+                        {
+                            "arxiv_id": "1706.03762",
+                            "title": "Attention Is All You Need",
+                            "authors": ["Ashish Vaswani"],
+                        }
+                    ],
+                },
             },
         },
         {"event": "delta", "data": {"content": "Attention is the key breakthrough."}},
@@ -449,15 +453,20 @@ async def test_graph_chat_stream_persistence_and_metadata(
     assert assistant_msg["spotlight_data"] is not None
     assert "paper_vaswani" in str(assistant_msg["spotlight_data"])
     assert assistant_msg["arxiv_candidates"] is not None
-    assert "1706.03762" in str(assistant_msg["arxiv_candidates"])
+    assert isinstance(assistant_msg["arxiv_candidates"], list)
+    assert len(assistant_msg["arxiv_candidates"]) == 1
+    assert assistant_msg["arxiv_candidates"][0]["arxiv_id"] == "1706.03762"
 
-    # 4. Post follow-up turn passing explicit thread_id
+    # 4. Post follow-up turn passing explicit thread_id but omitting folder_id
     follow_up_events = [
         {"event": "delta", "data": {"content": "Multi-head attention allows joint attending."}},
         {"event": "done", "data": {"answer": "Multi-head attention allows joint attending."}},
     ]
+    captured_followup_folder_id = None
 
     async def _mock_followup(*args, **kwargs):
+        nonlocal captured_followup_folder_id
+        captured_followup_folder_id = kwargs.get("folder_id")
         for ev in follow_up_events:
             yield ev
 
@@ -469,7 +478,7 @@ async def test_graph_chat_stream_persistence_and_metadata(
             json={
                 "message": "What about multi-head attention?",
                 "thread_id": graph_thread_id,
-                "folder_id": folder_id,
+                "folder_id": None,
             },
         ) as follow_resp:
             assert follow_resp.status_code == 200
@@ -477,7 +486,10 @@ async def test_graph_chat_stream_persistence_and_metadata(
             async for chunk in follow_resp.aiter_text():
                 follow_raw += chunk
 
-    # 5. Check thread messages count is now 4
+    # Assert agent.stream_chat inherited the thread's original folder_id
+    assert str(captured_followup_folder_id) == str(folder_id)
+
+    # 5. Check thread messages count is now 4 and folder_id was preserved on messages
     res_msgs2 = await async_client.get(
         f"/api/v1/library/graph/threads/{graph_thread_id}/messages",
         headers=auth_headers,
@@ -487,4 +499,6 @@ async def test_graph_chat_stream_persistence_and_metadata(
     assert len(msgs2) == 4
     assert msgs2[2]["role"] == "user"
     assert msgs2[2]["content"] == "What about multi-head attention?"
+    assert str(msgs2[2]["folder_id"]) == str(folder_id)
     assert msgs2[3]["role"] == "assistant"
+    assert str(msgs2[3]["folder_id"]) == str(folder_id)

@@ -754,6 +754,10 @@ async def stream_graph_chat(
         if not is_mock and hasattr(db, "refresh"):
             await db.refresh(thread)
 
+    effective_folder_id = (
+        request.folder_id if request.folder_id is not None else thread.folder_id
+    )
+
     agent = GraphAgent(
         graph_rag_service=graph_rag_service,
         model=request.model,
@@ -766,7 +770,7 @@ async def stream_graph_chat(
             "thread_id": str(thread.id),
             "title": thread.title,
             "workspace_type": "graph",
-            "folder_id": str(thread.folder_id) if thread.folder_id else None,
+            "folder_id": str(effective_folder_id) if effective_folder_id else None,
         }
         yield f"event: thread\ndata: {json.dumps(thread_payload, ensure_ascii=False)}\n\n"
 
@@ -782,7 +786,7 @@ async def stream_graph_chat(
                 user_id=current_user.id,
                 message=request.message,
                 conversation_history=request.history,
-                folder_id=request.folder_id,
+                folder_id=effective_folder_id,
                 model=request.model,
                 reasoning_effort=request.reasoning_effort,
                 db=db,
@@ -806,7 +810,13 @@ async def stream_graph_chat(
                 elif ev_name == "observation":
                     if ev_data.get("name") == "search_academic_web_arxiv":
                         res = ev_data.get("result")
-                        if isinstance(res, list):
+                        if (
+                            isinstance(res, dict)
+                            and "papers" in res
+                            and isinstance(res["papers"], list)
+                        ):
+                            arxiv_candidates.extend(res["papers"])
+                        elif isinstance(res, list):
                             arxiv_candidates.extend(res)
                         elif res:
                             arxiv_candidates.append(res)
@@ -823,7 +833,7 @@ async def stream_graph_chat(
             user_msg = GraphMessageModel(
                 user_id=current_user.id,
                 thread_id=thread.id,
-                folder_id=thread.folder_id,
+                folder_id=effective_folder_id,
                 role="user",
                 content=request.message,
             )
@@ -835,7 +845,7 @@ async def stream_graph_chat(
             assistant_msg = GraphMessageModel(
                 user_id=current_user.id,
                 thread_id=thread.id,
-                folder_id=thread.folder_id,
+                folder_id=effective_folder_id,
                 role="assistant",
                 content=buffered_content,
                 reasoning_trace=buffered_reasoning,
