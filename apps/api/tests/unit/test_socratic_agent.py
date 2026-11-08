@@ -24,6 +24,22 @@ def test_scholarly_tools_schema_definition():
     assert "document_id" in structure_tool["function"]["parameters"]["properties"]
 
 
+def test_responses_scholarly_tools_flat_schema_definition():
+    from api.agents.socratic_agent import RESPONSES_SCHOLARLY_TOOLS
+
+    tool_names = [t["name"] for t in RESPONSES_SCHOLARLY_TOOLS]
+    assert "retrieve_paper_evidence" in tool_names
+    assert "get_paper_structure" in tool_names
+
+    evidence_tool = next(
+        t for t in RESPONSES_SCHOLARLY_TOOLS if t["name"] == "retrieve_paper_evidence"
+    )
+    assert evidence_tool["type"] == "function"
+    assert "function" not in evidence_tool  # Must be flat, not nested
+    assert "parameters" in evidence_tool
+    assert "query" in evidence_tool["parameters"]["required"]
+
+
 @pytest.mark.asyncio
 async def test_socratic_agent_executes_tool_and_yields_citations_and_tokens():
     mock_openai = MagicMock()

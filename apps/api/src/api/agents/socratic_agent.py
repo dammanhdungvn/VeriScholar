@@ -74,6 +74,17 @@ SCHOLARLY_TOOLS: list[dict[str, Any]] = [
     },
 ]
 
+# Scholarly Tool Definitions conforming to OpenAI Responses API flat schema
+RESPONSES_SCHOLARLY_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "name": tool["function"]["name"],
+        "description": tool["function"]["description"],
+        "parameters": tool["function"]["parameters"],
+    }
+    for tool in SCHOLARLY_TOOLS
+]
+
 SOCRATIC_SYSTEM_PROMPT = (
     "Bạn là VeriScholar Socratic Assistant — Trợ lý AI Nghiên cứu Khoa học Toàn trình "
     "và Đối thoại Học thuật Chuẩn mực.\n\n"
