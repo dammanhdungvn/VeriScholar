@@ -212,12 +212,12 @@ export function ScholarlyResultCard({
           ) : isOpenAccess ? (
             <>
               <BookOpen className="w-3.5 h-3.5" />
-              <span>Mở Đọc Sâu</span>
+              <span>Đọc sâu</span>
             </>
           ) : (
             <>
               <FileText className="w-3.5 h-3.5" />
-              <span>Xem Tóm Tắt</span>
+              <span>Xem tóm tắt</span>
             </>
           )}
         </button>

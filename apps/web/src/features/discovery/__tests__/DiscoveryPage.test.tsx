@@ -68,7 +68,7 @@ describe("DiscoveryPage Component", () => {
 
     renderWithProviders(<DiscoveryPage />);
 
-    const searchInput = screen.getByPlaceholderText(/tìm kiếm bài báo/i);
+    const searchInput = screen.getByPlaceholderText(/từ khóa|tiêu đề|doi/i);
     expect(searchInput).toBeInTheDocument();
 
     fireEvent.change(searchInput, { target: { value: "Transformer language models" } });
@@ -76,9 +76,9 @@ describe("DiscoveryPage Component", () => {
 
     await waitFor(() => {
       expect(screen.getByText(/Attention Is All You Need/i)).toBeInTheDocument();
-      expect(screen.getByText(/Mở Đọc Sâu/i)).toBeInTheDocument();
+      expect(screen.getByText(/Đọc sâu/i)).toBeInTheDocument();
       expect(screen.getByText(/Scaling Laws for Neural Language Models/i)).toBeInTheDocument();
-      expect(screen.getByText(/Xem Tóm Tắt/i)).toBeInTheDocument();
+      expect(screen.getByText(/Xem tóm tắt/i)).toBeInTheDocument();
     });
   });
 
@@ -93,7 +93,7 @@ describe("DiscoveryPage Component", () => {
 
     renderWithProviders(<DiscoveryPage />);
 
-    const searchInput = screen.getByPlaceholderText(/tìm kiếm bài báo/i);
+    const searchInput = screen.getByPlaceholderText(/từ khóa|tiêu đề|doi/i);
     fireEvent.change(searchInput, { target: { value: "Transformer" } });
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
@@ -101,7 +101,7 @@ describe("DiscoveryPage Component", () => {
       expect(screen.getByText(/Attention Is All You Need/i)).toBeInTheDocument();
     });
 
-    const openReadingBtn = screen.getByText(/Mở Đọc Sâu/i);
+    const openReadingBtn = screen.getByText(/Đọc sâu/i);
     fireEvent.click(openReadingBtn);
 
     await waitFor(() => {
@@ -120,19 +120,19 @@ describe("DiscoveryPage Component", () => {
 
     // Hero title & subtitle
     expect(
-      screen.getByText(/Khám phá bài báo mở & bắt đầu phiên nghiên cứu/i)
+      screen.getByText(/Tra cứu bài báo khoa học/i)
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Truy vấn hàng triệu bài báo mở trên arXiv/i)
+      screen.getByText(/Truy vấn dữ liệu mở từ arXiv/i)
     ).toBeInTheDocument();
 
     // Suggestion chips
     expect(screen.getByText("Direct Preference Optimization")).toBeInTheDocument();
-    expect(screen.getByText("Transformer language models")).toBeInTheDocument();
+    expect(screen.getAllByText("Transformer").length).toBeGreaterThanOrEqual(1);
 
     // Landmark Papers Showcase
     expect(
-      screen.getByText(/Bài báo Kinh điển Khuyên đọc/i)
+      screen.getByText(/Bài báo tiêu biểu/i)
     ).toBeInTheDocument();
     expect(screen.getByText("Attention Is All You Need")).toBeInTheDocument();
     expect(
@@ -145,12 +145,12 @@ describe("DiscoveryPage Component", () => {
 
     renderWithProviders(<DiscoveryPage />);
 
-    const searchInput = screen.getByPlaceholderText(/tìm kiếm bài báo/i);
+    const searchInput = screen.getByPlaceholderText(/từ khóa|tiêu đề|doi/i);
     fireEvent.change(searchInput, { target: { value: "Language Models" } });
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
     await waitFor(() => {
-      expect(screen.getByText(/Hiển thị/i)).toBeInTheDocument();
+      expect(screen.getByText(/2 kết quả/i)).toBeInTheDocument();
     });
 
     // Both results initially shown
@@ -158,7 +158,7 @@ describe("DiscoveryPage Component", () => {
     expect(screen.getByText(/Scaling Laws for Neural Language Models/i)).toBeInTheDocument();
 
     // Filter to Open Access PDF only
-    const openAccessPill = screen.getByText(/Open Access PDF \(1\)/i);
+    const openAccessPill = screen.getByText(/Open Access \(1\)/i);
     fireEvent.click(openAccessPill);
 
     expect(screen.getByText(/Attention Is All You Need/i)).toBeInTheDocument();
@@ -169,7 +169,7 @@ describe("DiscoveryPage Component", () => {
     fireEvent.click(clearBtn);
 
     expect(
-      screen.getByText(/Khám phá bài báo mở & bắt đầu phiên nghiên cứu/i)
+      screen.getByText(/Tra cứu bài báo khoa học/i)
     ).toBeInTheDocument();
   });
 
@@ -183,8 +183,8 @@ describe("DiscoveryPage Component", () => {
 
     renderWithProviders(<DiscoveryPage />);
 
-    // Find Landmark cards and click first "Mở Đọc Sâu"
-    const openBtns = screen.getAllByText(/Mở Đọc Sâu/i);
+    // Find Landmark cards and click first "Đọc sâu"
+    const openBtns = screen.getAllByText(/Đọc sâu/i);
     expect(openBtns.length).toBeGreaterThan(0);
     fireEvent.click(openBtns[0]);
 

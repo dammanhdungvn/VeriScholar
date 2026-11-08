@@ -150,7 +150,7 @@ describe("Semantic Frontend Routes (/reading/:sessionId & /search)", () => {
 
     await waitFor(() => {
       expect(testRouter.state.location.pathname).toBe("/search");
-      expect(screen.getByText(/Khám phá Đề tài & Bài báo/i)).toBeInTheDocument();
+      expect(screen.getByText(/^Khám phá$/i)).toBeInTheDocument();
     });
   });
 
@@ -281,14 +281,14 @@ describe("Semantic Frontend Routes (/reading/:sessionId & /search)", () => {
       </QueryClientProvider>
     );
 
-    const searchInput = screen.getByPlaceholderText(/tìm kiếm bài báo/i);
+    const searchInput = screen.getByPlaceholderText(/từ khóa|tiêu đề|doi|tìm/i);
     fireEvent.change(searchInput, { target: { value: "Attention" } });
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
     await waitFor(() => {
-      expect(screen.getByText(/Mở Đọc Sâu/i)).toBeInTheDocument();
+      expect(screen.getByText(/Đọc sâu/i)).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByText(/Mở Đọc Sâu/i));
+    fireEvent.click(screen.getByText(/Đọc sâu/i));
 
     await waitFor(() => {
       expect(screen.getByTestId("location-probe")).toHaveTextContent("/reading/sess-opened-999");

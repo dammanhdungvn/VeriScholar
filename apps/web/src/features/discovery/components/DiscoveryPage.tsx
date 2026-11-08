@@ -25,11 +25,11 @@ import { compareScholarlyPriority } from "../lib/scholarlyRanking";
 
 const SUGGESTED_TOPICS = [
   "Direct Preference Optimization",
-  "Transformer language models",
-  "Retrieval Augmented Generation",
-  "Deep Learning in Bioinformatics",
+  "Transformer",
+  "Retrieval-Augmented Generation",
   "Diffusion Models",
-  "State Space Models Mamba",
+  "Mamba SSM",
+  "Bioinformatics",
 ];
 
 interface LandmarkPaper extends ScholarlyPaper {
@@ -48,8 +48,8 @@ const LANDMARK_PAPERS: LandmarkPaper[] = [
     access_status: "open_access_pdf",
     is_peer_reviewed: true,
     pdf_url: "https://arxiv.org/pdf/1706.03762.pdf",
-    tag: "Architecture • Transformer",
-    oneLineSummary: "Đề xuất kiến trúc Transformer thay thế hoàn toàn mạng tuần tự RNN/LSTM bằng cơ chế tự chú ý (Self-Attention).",
+    tag: "Transformer",
+    oneLineSummary: "Kiến trúc Self-Attention thay thế hoàn toàn mạng tuần tự RNN và LSTM.",
     abstract: "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks. We propose the Transformer, a model architecture eschewing recurrence and entirely relying on an attention mechanism.",
   },
   {
@@ -62,8 +62,8 @@ const LANDMARK_PAPERS: LandmarkPaper[] = [
     access_status: "open_access_pdf",
     is_peer_reviewed: true,
     pdf_url: "https://arxiv.org/pdf/2305.18290.pdf",
-    tag: "Alignment • RLHF",
-    oneLineSummary: "Căn chỉnh mô hình ngôn ngữ trực tiếp bằng cross-entropy loss từ dữ liệu sở thích, loại bỏ sự phức tạp của Reward Model.",
+    tag: "RLHF / DPO",
+    oneLineSummary: "Tối ưu hóa trực tiếp từ dữ liệu sở thích, loại bỏ Reward Model.",
     abstract: "While reinforcement learning from human feedback (RLHF) has achieved impressive performance, it is complex and unstable. We propose Direct Preference Optimization (DPO), which implicitly optimizes the reward function with a simple cross-entropy loss.",
   },
   {
@@ -76,8 +76,8 @@ const LANDMARK_PAPERS: LandmarkPaper[] = [
     access_status: "open_access_pdf",
     is_peer_reviewed: true,
     pdf_url: "https://arxiv.org/pdf/2005.11401.pdf",
-    tag: "GraphRAG • Knowledge",
-    oneLineSummary: "Kết hợp bộ nhớ tham số của LLM với bộ nhớ phi tham số qua cơ chế truy xuất dữ liệu ngoài để giảm ảo giác.",
+    tag: "RAG",
+    oneLineSummary: "Kết hợp LLM với truy xuất ngoài nhằm giảm thiểu ảo giác.",
     abstract: "Large pre-trained language models store factual knowledge in their parameters. We explore general-purpose fine-tuning recipes for retrieval-augmented generation (RAG) models which combine pre-trained parametric and non-parametric memory.",
   },
   {
@@ -90,8 +90,8 @@ const LANDMARK_PAPERS: LandmarkPaper[] = [
     access_status: "open_access_pdf",
     is_peer_reviewed: true,
     pdf_url: "https://arxiv.org/pdf/1512.03385.pdf",
-    tag: "Vision • Deep Learning",
-    oneLineSummary: "Đột phá kiến trúc mạng nơ-ron cực sâu hàng trăm tầng nhờ kỹ thuật kết nối tắt Residual (Skip Connections).",
+    tag: "Computer Vision",
+    oneLineSummary: "Kết nối tắt Residual giải quyết suy giảm gradient ở mạng cực sâu.",
     abstract: "Deeper neural networks are more difficult to train. We present a residual learning framework to ease the training of networks that are substantially deeper than those used previously.",
   },
 ];
@@ -239,17 +239,15 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
             </div>
             <div>
               <h1 className="text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100 flex items-center gap-2">
-                Khám phá Đề tài & Bài báo
+                Khám phá
                 {hasResults && (
                   <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-muted dark:text-zinc-400 font-normal">
-                    {searchResults.length} kết quả
+                    {searchResults.length}
                   </span>
                 )}
               </h1>
               <p className="text-[11px] text-muted dark:text-zinc-400 font-sans">
-                {hasResults
-                  ? "Danh sách bài báo học thuật đối chiếu đa nguồn (arXiv, Semantic Scholar, Exa)"
-                  : "Tìm kiếm bài báo mở và bắt đầu phiên nghiên cứu chỉ với một cú nhấp"}
+                arXiv • Semantic Scholar • Exa
               </p>
             </div>
           </div>
@@ -261,10 +259,10 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
                 onClick={handleClearSearch}
                 aria-label="Trang khám phá"
                 className="h-8 px-2.5 rounded-lg text-xs font-medium border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#252320] text-muted hover:text-ink dark:hover:text-zinc-200 flex items-center gap-1.5 transition-colors cursor-pointer"
-                title="Quay lại trang khám phá chính"
+                title="Đặt lại tìm kiếm"
               >
                 <X className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Trang khám phá</span>
+                <span className="hidden sm:inline">Đặt lại</span>
               </button>
             )}
             <button
@@ -294,7 +292,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
                       handleSearch();
                     }
                   }}
-                  placeholder="Tìm kiếm bài báo học thuật theo chủ đề, tiêu đề, DOI hoặc arXiv ID..."
+                  placeholder="Từ khóa, tiêu đề, DOI hoặc arXiv ID..."
                   className="w-full pl-10 pr-4 py-2 rounded-xl bg-white dark:bg-[#22201c] border border-hairline text-xs outline-none focus:border-coral-500 text-ink dark:text-zinc-100 font-sans shadow-xs transition-all"
                 />
               </div>
@@ -320,7 +318,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
             {/* Filter Pills */}
             {hasResults && (
               <div className="max-w-4xl mx-auto flex items-center gap-2 pt-0.5 text-xs">
-                <span className="text-[11px] text-muted font-medium mr-1">Bộ lọc:</span>
+                <span className="text-[11px] text-muted font-medium mr-1">Lọc:</span>
                 <button
                   type="button"
                   onClick={() => setFilterMode("all")}
@@ -342,7 +340,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
                   }`}
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  <span>Open Access PDF ({openAccessCount})</span>
+                  <span>Open Access ({openAccessCount})</span>
                 </button>
                 {peerReviewedCount > 0 && (
                   <button
@@ -381,7 +379,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
               <div className="space-y-4">
                 <div className="py-4 flex items-center gap-2 text-xs text-muted font-sans">
                   <Loader2 className="w-4 h-4 animate-spin text-coral-600" />
-                  <span>Đang truy vấn các cơ sở dữ liệu học thuật mở (arXiv, Semantic Scholar, Exa)...</span>
+                  <span>Đang tìm kiếm...</span>
                 </div>
                 <ScholarlySkeletonList />
               </div>
@@ -389,10 +387,10 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
               /* 2. Results List View */
               <div className="space-y-4 pb-12">
                 <div className="flex items-center justify-between text-xs text-muted">
-                  <span>
-                    Hiển thị <strong>{filteredResults.length}</strong> bài báo khoa học phù hợp
+                  <span className="font-medium text-ink dark:text-zinc-200">
+                    {filteredResults.length} kết quả
                   </span>
-                  <span className="text-[11px] italic">Sắp xếp theo độ phù hợp học thuật</span>
+                  <span className="text-[11px] italic">Độ phù hợp cao nhất</span>
                 </div>
                 {filteredResults.map((paper, idx) => (
                   <div
@@ -411,17 +409,17 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
               /* 3. Option 1: Warm Academic Minimalist Hero View (Zero-Query State) */
               <div className="py-6 sm:py-10 flex flex-col items-center">
                 {/* Visual Header Pill */}
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-[#c15f3e]/10 text-[#c15f3e] border border-[#c15f3e]/20 mb-5 shadow-2xs">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-[#c15f3e]/10 text-[#c15f3e] border border-[#c15f3e]/20 mb-5 shadow-2xs">
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>Khám phá Học thuật & Sàng lọc Đề tài</span>
+                  <span>Kho tài liệu mở</span>
                 </div>
 
                 {/* Hero Title & Subtitle */}
-                <h2 className="text-2xl sm:text-3xl font-serif font-bold text-ink dark:text-zinc-100 tracking-tight text-center leading-snug mb-3 max-w-2xl">
-                  Khám phá bài báo mở & bắt đầu phiên nghiên cứu
+                <h2 className="text-2xl sm:text-3xl font-serif font-bold text-ink dark:text-zinc-100 tracking-tight text-center leading-snug mb-2 max-w-2xl">
+                  Tra cứu bài báo khoa học
                 </h2>
                 <p className="text-xs sm:text-sm text-muted dark:text-zinc-400 font-sans text-center max-w-xl leading-relaxed mb-8">
-                  Truy vấn hàng triệu bài báo mở trên arXiv & kho tri thức khoa học. Socratic AI đã sẵn sàng hỗ trợ giải phẫu công thức, liên kết đồ thị và kiểm chứng luận điểm.
+                  Truy vấn dữ liệu mở từ arXiv và Semantic Scholar với trợ lý Socratic AI.
                 </p>
 
                 {/* Big Center Search Bar */}
@@ -441,7 +439,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
                           handleSearch();
                         }
                       }}
-                      placeholder="Tìm kiếm bài báo học thuật theo chủ đề, tiêu đề, DOI hoặc arXiv ID..."
+                      placeholder="Từ khóa, tiêu đề, DOI hoặc arXiv ID..."
                       className="w-full px-3 py-4 text-xs sm:text-sm bg-transparent outline-none text-ink dark:text-zinc-100 placeholder:text-muted/70 font-sans"
                     />
                     <button
@@ -480,12 +478,9 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
                         <BookOpen className="w-3 h-3" />
                       </div>
                       <h3 className="text-xs font-semibold uppercase tracking-wider text-ink dark:text-zinc-200">
-                        Bài báo Kinh điển Khuyên đọc (Landmark Papers)
+                        Bài báo tiêu biểu
                       </h3>
                     </div>
-                    <span className="text-[11px] text-muted">
-                      Nhấp mở phiên đọc giải phẫu ngay với Socratic AI
-                    </span>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -529,7 +524,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
                             className="text-[11px] text-muted hover:text-ink dark:hover:text-zinc-200 font-medium transition-colors cursor-pointer flex items-center gap-1"
                           >
                             <Layers className="w-3 h-3" />
-                            <span>Xem liên quan</span>
+                            <span>Liên quan</span>
                           </button>
                           <button
                             type="button"
@@ -544,7 +539,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
                               </>
                             ) : (
                               <>
-                                <span>Mở Đọc Sâu</span>
+                                <span>Đọc sâu</span>
                                 <ArrowRight className="w-3 h-3" />
                               </>
                             )}
