@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import structlog
 from api.db.models.document import DocumentModel
+from api.db.models.draft import DraftModel
+from api.db.models.draft_message import DraftMessageModel
+from api.db.models.folder import FolderModel
+from api.db.models.graph_message import GraphMessageModel
 from api.db.models.reference import ReferenceItemModel
 from api.db.models.session import (
     ResearchSessionModel,
@@ -16,6 +20,7 @@ from api.db.models.session import (
 )
 from api.schemas.session import (
     IngestedReferenceItem,
+    SessionBatchActionResponse,
     SessionDocumentItem,
     SessionHistoryItem,
     SessionIngestReferencesResponseData,
@@ -36,13 +41,29 @@ from core.services.citation_parser import (
 )
 from core.services.exa_resolver import InMemoryAcademicResolverAdapter
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
     from api.services.document_service import DocumentService
 
 logger = structlog.get_logger("api.services.session")
+
+
+def compute_target_route(session: ResearchSessionModel | Any) -> str:
+    """Compute client navigation route for research session based on workspace type."""
+    workspace_type = getattr(session, "workspace_type", "reading")
+    session_id = getattr(session, "id", None)
+    draft_id = getattr(session, "draft_id", None)
+    folder_id = getattr(session, "folder_id", None)
+
+    if workspace_type == "writing" and draft_id:
+        return f"/writing/{draft_id}?thread={session_id}"
+    elif workspace_type == "graph":
+        folder_str = str(folder_id) if folder_id else "all"
+        return f"/graph?folder={folder_str}&thread={session_id}"
+    else:
+        return f"/reading/{session_id}"
 
 
 class SessionService:
@@ -62,12 +83,60 @@ class SessionService:
         title: str | None = None,
         initial_document_ids: list[UUID] | None = None,
         include_documents: bool = False,
+        workspace_type: str = "reading",
+        draft_id: UUID | None = None,
+        folder_id: UUID | None = None,
     ) -> SessionResponseData:
         """Create a new research session and associate initial documents."""
+        draft: DraftModel | None = None
+        if draft_id is not None:
+            draft_stmt = select(DraftModel).where(
+                DraftModel.id == draft_id,
+                DraftModel.user_id == user_id,
+            )
+            draft = (await self.db.execute(draft_stmt)).scalar_one_or_none()
+            if not draft:
+                logger.warning(
+                    "session_create_draft_not_found",
+                    user_id=str(user_id),
+                    draft_id=str(draft_id),
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail={
+                        "code": "DRAFT_NOT_FOUND",
+                        "message": "Bản thảo không tồn tại hoặc bạn không có quyền truy cập.",
+                        "action": "Ensure draft_id belongs to current user.",
+                    },
+                )
+
+        folder: FolderModel | None = None
+        if folder_id is not None:
+            folder_stmt = select(FolderModel).where(
+                FolderModel.id == folder_id,
+                FolderModel.user_id == user_id,
+            )
+            folder = (await self.db.execute(folder_stmt)).scalar_one_or_none()
+            if not folder:
+                logger.warning(
+                    "session_create_folder_not_found",
+                    user_id=str(user_id),
+                    folder_id=str(folder_id),
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail={
+                        "code": "FOLDER_NOT_FOUND",
+                        "message": "Thư mục không tồn tại hoặc bạn không có quyền truy cập.",
+                        "action": "Ensure folder_id belongs to current user.",
+                    },
+                )
+
         raw_ids = initial_document_ids or []
         cleaned_doc_ids: list[UUID] = list(dict.fromkeys(raw_ids))
 
-        if len(cleaned_doc_ids) > MAX_SESSION_DOCUMENTS:
+        # Enforce document capacity only for reading sessions
+        if workspace_type == "reading" and len(cleaned_doc_ids) > MAX_SESSION_DOCUMENTS:
             logger.warning(
                 "session_capacity_exceeded",
                 user_id=str(user_id),
@@ -134,9 +203,18 @@ class SessionService:
             first_doc = docs_by_id[cleaned_doc_ids[0]]
             doc_label = first_doc.title or first_doc.filename
             resolved_title = f"Nghiên cứu: {doc_label}"[:255]
+        elif workspace_type == "writing" and draft:
+            resolved_title = f"Viết: {draft.title}"[:255]
+        elif workspace_type == "graph" and folder:
+            resolved_title = f"Đồ thị: {folder.name}"[:255]
         else:
             now_str = datetime.now(UTC).strftime("%d/%m/%Y %H:%M")
-            resolved_title = f"Phiên nghiên cứu {now_str}"
+            if workspace_type == "writing":
+                resolved_title = f"Phiên viết {now_str}"
+            elif workspace_type == "graph":
+                resolved_title = f"Phiên đồ thị {now_str}"
+            else:
+                resolved_title = f"Phiên nghiên cứu {now_str}"
 
         session_id = uuid4()
         active_doc_id = cleaned_doc_ids[0] if cleaned_doc_ids else None
@@ -152,6 +230,9 @@ class SessionService:
             is_archived=False,
             archived_at=None,
             version=1,
+            workspace_type=workspace_type,
+            draft_id=draft_id,
+            folder_id=folder_id,
         )
         self.db.add(session_model)
         await self.db.flush()
@@ -175,6 +256,7 @@ class SessionService:
             user_id=str(user_id),
             title=resolved_title,
             document_count=len(cleaned_doc_ids),
+            workspace_type=workspace_type,
         )
 
         embedded_docs: list[SessionDocumentItem] | None = None
@@ -204,6 +286,11 @@ class SessionService:
             active_tab=session_model.active_tab,
             is_archived=session_model.is_archived,
             version=session_model.version,
+            message_count=0,
+            workspace_type=session_model.workspace_type,
+            draft_id=session_model.draft_id,
+            folder_id=session_model.folder_id,
+            target_route=compute_target_route(session_model),
             documents=embedded_docs,
             warnings=warnings,
             created_at=session_model.created_at,
@@ -217,13 +304,22 @@ class SessionService:
         per_page: int = 20,
         include_archived: bool = False,
         query: str | None = None,
+        workspace_type: str = "all",
+        draft_id: UUID | None = None,
+        folder_id: UUID | None = None,
     ) -> tuple[list[SessionHistoryItem], int]:
-        """List sessions belonging to user for sidebar history with pagination and search."""
+        """List sessions belonging to user with pagination, search, and workspace filters."""
         stmt = select(ResearchSessionModel).where(ResearchSessionModel.user_id == user_id)
         if not include_archived:
             stmt = stmt.where(ResearchSessionModel.is_archived.is_(False))
         if query and query.strip():
             stmt = stmt.where(ResearchSessionModel.title.ilike(f"%{query.strip()}%"))
+        if workspace_type and workspace_type != "all":
+            stmt = stmt.where(ResearchSessionModel.workspace_type == workspace_type)
+        if draft_id is not None:
+            stmt = stmt.where(ResearchSessionModel.draft_id == draft_id)
+        if folder_id is not None:
+            stmt = stmt.where(ResearchSessionModel.folder_id == folder_id)
 
         count_stmt = select(func.count()).select_from(stmt.subquery())
         total_result = await self.db.execute(count_stmt)
@@ -249,6 +345,27 @@ class SessionService:
         doc_counts_res = await self.db.execute(doc_count_stmt)
         counts_map = dict(doc_counts_res.all())
 
+        turn_counts_res = await self.db.execute(
+            select(SessionTurnModel.session_id, func.count(SessionTurnModel.id))
+            .where(SessionTurnModel.session_id.in_(session_ids))
+            .group_by(SessionTurnModel.session_id)
+        )
+        turn_counts_map = dict(turn_counts_res.all())
+
+        draft_msg_counts_res = await self.db.execute(
+            select(DraftMessageModel.thread_id, func.count(DraftMessageModel.id))
+            .where(DraftMessageModel.thread_id.in_(session_ids))
+            .group_by(DraftMessageModel.thread_id)
+        )
+        draft_msg_counts_map = dict(draft_msg_counts_res.all())
+
+        graph_msg_counts_res = await self.db.execute(
+            select(GraphMessageModel.thread_id, func.count(GraphMessageModel.id))
+            .where(GraphMessageModel.thread_id.in_(session_ids))
+            .group_by(GraphMessageModel.thread_id)
+        )
+        graph_msg_counts_map = dict(graph_msg_counts_res.all())
+
         items = [
             SessionHistoryItem(
                 id=s.id,
@@ -258,6 +375,15 @@ class SessionService:
                 is_archived=s.is_archived,
                 created_at=s.created_at,
                 updated_at=s.updated_at,
+                workspace_type=s.workspace_type,
+                draft_id=s.draft_id,
+                folder_id=s.folder_id,
+                target_route=compute_target_route(s),
+                message_count=(
+                    turn_counts_map.get(s.id, 0)
+                    + draft_msg_counts_map.get(s.id, 0)
+                    + graph_msg_counts_map.get(s.id, 0)
+                ),
             )
             for s in sessions
         ]
@@ -308,11 +434,26 @@ class SessionService:
             for sd, d in pairs
         ]
 
-        msg_count_stmt = select(func.count(SessionTurnModel.id)).where(
-            SessionTurnModel.session_id == session_id
+        turn_count_res = await self.db.execute(
+            select(func.count(SessionTurnModel.id)).where(SessionTurnModel.session_id == session_id)
         )
-        msg_res = await self.db.execute(msg_count_stmt)
-        msg_count = msg_res.scalar_one() or 0
+        turn_count = turn_count_res.scalar_one() or 0
+
+        draft_msg_count_res = await self.db.execute(
+            select(func.count(DraftMessageModel.id)).where(
+                DraftMessageModel.thread_id == session_id
+            )
+        )
+        draft_msg_count = draft_msg_count_res.scalar_one() or 0
+
+        graph_msg_count_res = await self.db.execute(
+            select(func.count(GraphMessageModel.id)).where(
+                GraphMessageModel.thread_id == session_id
+            )
+        )
+        graph_msg_count = graph_msg_count_res.scalar_one() or 0
+
+        total_messages = turn_count + draft_msg_count + graph_msg_count
 
         return SessionResponseData(
             id=session.id,
@@ -323,7 +464,11 @@ class SessionService:
             active_tab=session.active_tab,
             is_archived=session.is_archived,
             version=session.version,
-            message_count=msg_count,
+            message_count=total_messages,
+            workspace_type=session.workspace_type,
+            draft_id=session.draft_id,
+            folder_id=session.folder_id,
+            target_route=compute_target_route(session),
             documents=documents,
             created_at=session.created_at,
             updated_at=session.updated_at,
@@ -494,9 +639,119 @@ class SessionService:
                 },
             )
 
+        # Explicit child deletes for SQLite cascade safety
+        await self.db.execute(
+            delete(SessionDocumentModel).where(SessionDocumentModel.session_id == session_id)
+        )
+        await self.db.execute(
+            delete(SessionTurnModel).where(SessionTurnModel.session_id == session_id)
+        )
+        await self.db.execute(
+            delete(DraftMessageModel).where(DraftMessageModel.thread_id == session_id)
+        )
+        await self.db.execute(
+            delete(GraphMessageModel).where(GraphMessageModel.thread_id == session_id)
+        )
+
         await self.db.delete(session)
         await self.db.commit()
         logger.info("session_deleted", session_id=str(session_id), user_id=str(user_id))
+
+    async def batch_delete_sessions(
+        self,
+        user_id: UUID,
+        session_ids: list[UUID],
+    ) -> SessionBatchActionResponse:
+        """Batch delete research sessions owned by user with explicit child cascade safety."""
+        if not session_ids:
+            return SessionBatchActionResponse(affected_count=0, ids=[])
+
+        stmt = select(ResearchSessionModel.id).where(
+            ResearchSessionModel.id.in_(session_ids),
+            ResearchSessionModel.user_id == user_id,
+        )
+        res = await self.db.execute(stmt)
+        owned_ids = list(res.scalars().all())
+
+        if not owned_ids:
+            return SessionBatchActionResponse(affected_count=0, ids=[])
+
+        # Explicit child deletes for SQLite cascade safety
+        await self.db.execute(
+            delete(SessionDocumentModel).where(SessionDocumentModel.session_id.in_(owned_ids))
+        )
+        await self.db.execute(
+            delete(SessionTurnModel).where(SessionTurnModel.session_id.in_(owned_ids))
+        )
+        await self.db.execute(
+            delete(DraftMessageModel).where(DraftMessageModel.thread_id.in_(owned_ids))
+        )
+        await self.db.execute(
+            delete(GraphMessageModel).where(GraphMessageModel.thread_id.in_(owned_ids))
+        )
+
+        # Bulk delete ResearchSessionModel scoped strictly by user_id
+        await self.db.execute(
+            delete(ResearchSessionModel).where(
+                ResearchSessionModel.id.in_(owned_ids),
+                ResearchSessionModel.user_id == user_id,
+            )
+        )
+        await self.db.commit()
+
+        logger.info(
+            "sessions_batch_deleted",
+            user_id=str(user_id),
+            affected_count=len(owned_ids),
+            session_ids=[str(i) for i in owned_ids],
+        )
+        return SessionBatchActionResponse(affected_count=len(owned_ids), ids=owned_ids)
+
+    async def batch_archive_sessions(
+        self,
+        user_id: UUID,
+        session_ids: list[UUID],
+        is_archived: bool = True,
+    ) -> SessionBatchActionResponse:
+        """Batch archive or unarchive research sessions owned strictly by current user."""
+        if not session_ids:
+            return SessionBatchActionResponse(affected_count=0, ids=[])
+
+        stmt = select(ResearchSessionModel.id).where(
+            ResearchSessionModel.id.in_(session_ids),
+            ResearchSessionModel.user_id == user_id,
+        )
+        res = await self.db.execute(stmt)
+        owned_ids = list(res.scalars().all())
+
+        if not owned_ids:
+            return SessionBatchActionResponse(affected_count=0, ids=[])
+
+        now = datetime.now(UTC)
+        archived_at_val = now if is_archived else None
+        update_stmt = (
+            update(ResearchSessionModel)
+            .where(
+                ResearchSessionModel.id.in_(owned_ids),
+                ResearchSessionModel.user_id == user_id,
+            )
+            .values(
+                is_archived=is_archived,
+                archived_at=archived_at_val,
+                updated_at=now,
+            )
+        )
+        await self.db.execute(update_stmt)
+        await self.db.commit()
+
+        logger.info(
+            "sessions_batch_archived",
+            user_id=str(user_id),
+            affected_count=len(owned_ids),
+            is_archived=is_archived,
+            session_ids=[str(i) for i in owned_ids],
+        )
+        return SessionBatchActionResponse(affected_count=len(owned_ids), ids=owned_ids)
 
     async def add_document_to_session(
         self,

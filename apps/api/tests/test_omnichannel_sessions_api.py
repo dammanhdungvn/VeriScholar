@@ -1,0 +1,440 @@
+"""Integration tests for Omnichannel Research Sessions REST API.
+
+Covers:
+1. Creating sessions for reading, writing (draft_id), and graph (folder_id) with target_route calculation.
+2. Filtering GET /api/v1/sessions by workspace_type ("all", "reading", "writing", "graph"), draft_id, and folder_id.
+3. POST /api/v1/sessions:batch-delete (user scoping, child cascade safety, DraftModel preservation).
+4. POST /api/v1/sessions:batch-archive (archive and unarchive).
+5. Ownership validation for draft_id and folder_id on creation.
+"""
+
+from uuid import uuid4
+
+import pytest
+from api.db.models.draft import DraftModel
+from api.db.models.draft_message import DraftMessageModel
+from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+
+@pytest.mark.asyncio
+async def test_create_sessions_across_workspaces_and_routes(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+):
+    """Test 1: Creating sessions for reading, writing, and graph generates valid target_routes."""
+    # 1. Reading session (default)
+    res_reading = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={"title": "Attention Paper Reading", "workspace_type": "reading"},
+    )
+    assert res_reading.status_code == 201
+    reading_data = res_reading.json()["data"]
+    reading_id = reading_data["id"]
+    assert reading_data["workspace_type"] == "reading"
+    assert reading_data["draft_id"] is None
+    assert reading_data["folder_id"] is None
+    assert reading_data["target_route"] == f"/reading/{reading_id}"
+
+    # Verify detail restoration matches
+    res_detail = await async_client.get(f"/api/v1/sessions/{reading_id}", headers=auth_headers)
+    assert res_detail.status_code == 200
+    assert res_detail.json()["data"]["target_route"] == f"/reading/{reading_id}"
+    assert res_detail.json()["data"]["workspace_type"] == "reading"
+
+    # 2. Writing session linked to draft_id
+    res_draft = await async_client.post(
+        "/api/v1/drafts",
+        headers=auth_headers,
+        json={"title": "Draft On Attention"},
+    )
+    assert res_draft.status_code == 201
+    draft_id = res_draft.json()["data"]["id"]
+
+    res_writing = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={
+            "title": "Draft Writing Thread",
+            "workspace_type": "writing",
+            "draft_id": draft_id,
+        },
+    )
+    assert res_writing.status_code == 201
+    writing_data = res_writing.json()["data"]
+    writing_id = writing_data["id"]
+    assert writing_data["workspace_type"] == "writing"
+    assert writing_data["draft_id"] == draft_id
+    assert writing_data["target_route"] == f"/writing/{draft_id}?thread={writing_id}"
+
+    # 3. Graph session linked to folder_id
+    res_folder = await async_client.post(
+        "/api/v1/folders",
+        headers=auth_headers,
+        json={"name": "Graph Neural Networks"},
+    )
+    assert res_folder.status_code == 201
+    folder_id = res_folder.json()["data"]["id"]
+
+    res_graph = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={
+            "title": "Folder Graph Session",
+            "workspace_type": "graph",
+            "folder_id": folder_id,
+        },
+    )
+    assert res_graph.status_code == 201
+    graph_data = res_graph.json()["data"]
+    graph_id = graph_data["id"]
+    assert graph_data["workspace_type"] == "graph"
+    assert graph_data["folder_id"] == folder_id
+    assert graph_data["target_route"] == f"/graph?folder={folder_id}&thread={graph_id}"
+
+    # 4. Graph session with no folder_id defaults folder to 'all'
+    res_graph_all = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={
+            "title": "Global Graph Session",
+            "workspace_type": "graph",
+        },
+    )
+    assert res_graph_all.status_code == 201
+    graph_all_data = res_graph_all.json()["data"]
+    graph_all_id = graph_all_data["id"]
+    assert graph_all_data["target_route"] == f"/graph?folder=all&thread={graph_all_id}"
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_omnichannel_filtering(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+):
+    """Test 2: GET /api/v1/sessions filters by workspace_type, draft_id, and folder_id."""
+    # Create draft
+    res_draft = await async_client.post(
+        "/api/v1/drafts",
+        headers=auth_headers,
+        json={"title": "Draft Filter Test"},
+    )
+    draft_id = res_draft.json()["data"]["id"]
+
+    # Create folder
+    res_folder = await async_client.post(
+        "/api/v1/folders",
+        headers=auth_headers,
+        json={"name": "Folder Filter Test"},
+    )
+    folder_id = res_folder.json()["data"]["id"]
+
+    # Create 1 reading, 1 writing, 1 graph
+    res_r = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={"title": "Reading Thread 1", "workspace_type": "reading"},
+    )
+    reading_id = res_r.json()["data"]["id"]
+
+    res_w = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={"title": "Writing Thread 1", "workspace_type": "writing", "draft_id": draft_id},
+    )
+    writing_id = res_w.json()["data"]["id"]
+
+    res_g = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={"title": "Graph Thread 1", "workspace_type": "graph", "folder_id": folder_id},
+    )
+    graph_id = res_g.json()["data"]["id"]
+
+    # Filter: workspace_type=writing
+    res_list_w = await async_client.get(
+        "/api/v1/sessions?workspace_type=writing",
+        headers=auth_headers,
+    )
+    assert res_list_w.status_code == 200
+    items_w = res_list_w.json()["data"]
+    item_ids_w = [item["id"] for item in items_w]
+    assert writing_id in item_ids_w
+    assert reading_id not in item_ids_w
+    assert graph_id not in item_ids_w
+    assert all(item["workspace_type"] == "writing" for item in items_w)
+
+    # Filter: workspace_type=reading
+    res_list_r = await async_client.get(
+        "/api/v1/sessions?workspace_type=reading",
+        headers=auth_headers,
+    )
+    assert res_list_r.status_code == 200
+    items_r = res_list_r.json()["data"]
+    item_ids_r = [item["id"] for item in items_r]
+    assert reading_id in item_ids_r
+    assert writing_id not in item_ids_r
+    assert graph_id not in item_ids_r
+
+    # Filter: workspace_type=graph
+    res_list_g = await async_client.get(
+        "/api/v1/sessions?workspace_type=graph",
+        headers=auth_headers,
+    )
+    assert res_list_g.status_code == 200
+    items_g = res_list_g.json()["data"]
+    item_ids_g = [item["id"] for item in items_g]
+    assert graph_id in item_ids_g
+    assert reading_id not in item_ids_g
+    assert writing_id not in item_ids_g
+
+    # Filter: workspace_type=all
+    res_list_all = await async_client.get(
+        "/api/v1/sessions?workspace_type=all",
+        headers=auth_headers,
+    )
+    assert res_list_all.status_code == 200
+    item_ids_all = [item["id"] for item in res_list_all.json()["data"]]
+    assert reading_id in item_ids_all
+    assert writing_id in item_ids_all
+    assert graph_id in item_ids_all
+
+    # Filter by draft_id
+    res_list_draft = await async_client.get(
+        f"/api/v1/sessions?draft_id={draft_id}",
+        headers=auth_headers,
+    )
+    assert res_list_draft.status_code == 200
+    items_draft = res_list_draft.json()["data"]
+    assert len(items_draft) >= 1
+    assert all(item["draft_id"] == draft_id for item in items_draft)
+
+    # Filter by folder_id
+    res_list_folder = await async_client.get(
+        f"/api/v1/sessions?folder_id={folder_id}",
+        headers=auth_headers,
+    )
+    assert res_list_folder.status_code == 200
+    items_folder = res_list_folder.json()["data"]
+    assert len(items_folder) >= 1
+    assert all(item["folder_id"] == folder_id for item in items_folder)
+
+
+@pytest.mark.asyncio
+async def test_batch_delete_sessions_and_ownership(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+):
+    """Test 3: POST /api/v1/sessions:batch-delete deletes only owned sessions and preserves DraftModel."""
+    # User B
+    res_user_b = await async_client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": f"user_b_{uuid4().hex[:8]}@vnu.edu.vn",
+            "password": "Password123!",
+            "full_name": "TS. User B",
+        },
+    )
+    b_body = res_user_b.json()
+    b_data = b_body.get("data", b_body)
+    token_b = b_data.get("access_token") or b_data.get("tokens", {}).get("access_token", "")
+    auth_headers_b = {"Authorization": f"Bearer {token_b}"}
+
+    # User B creates a session
+    res_b_sess = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers_b,
+        json={"title": "User B Session"},
+    )
+    user_b_sess_id = res_b_sess.json()["data"]["id"]
+
+    # User A creates a draft and 2 sessions
+    res_draft = await async_client.post(
+        "/api/v1/drafts",
+        headers=auth_headers,
+        json={"title": "Important Dissertation Draft"},
+    )
+    draft_id = res_draft.json()["data"]["id"]
+
+    res_a_sess1 = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={"title": "User A Writing Session", "workspace_type": "writing", "draft_id": draft_id},
+    )
+    sess_a_1_id = res_a_sess1.json()["data"]["id"]
+
+    res_a_sess2 = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={"title": "User A Reading Session", "workspace_type": "reading"},
+    )
+    sess_a_2_id = res_a_sess2.json()["data"]["id"]
+
+    # Insert a child message under sess_a_1 to test SQLite cascade deletion
+    draft_msg = DraftMessageModel(
+        user_id=uuid4(),  # placeholder, updated below
+        draft_id=uuid4(),
+        thread_id=uuid4(),
+        role="assistant",
+        content="Test message in thread",
+    )
+    # Get user A's user_id from db
+    draft_row = (
+        await db_session.execute(select(DraftModel).where(DraftModel.id == draft_id))
+    ).scalar_one()
+    draft_msg.user_id = draft_row.user_id
+    draft_msg.draft_id = draft_row.id
+    draft_msg.thread_id = sess_a_1_id
+    db_session.add(draft_msg)
+    await db_session.commit()
+
+    # User A calls batch delete with sess_a_1 and user_b_sess_id (should ignore user B's session)
+    res_batch_del = await async_client.post(
+        "/api/v1/sessions:batch-delete",
+        headers=auth_headers,
+        json={"ids": [sess_a_1_id, user_b_sess_id]},
+    )
+    assert res_batch_del.status_code == 200
+    del_data = res_batch_del.json().get("data", res_batch_del.json())
+    assert del_data["affected_count"] == 1
+    assert sess_a_1_id in del_data["ids"]
+    assert user_b_sess_id not in del_data["ids"]
+
+    # Check sess_a_1 is deleted
+    res_check_del = await async_client.get(
+        f"/api/v1/sessions/{sess_a_1_id}",
+        headers=auth_headers,
+    )
+    assert res_check_del.status_code == 404
+
+    # Check sess_a_2 still exists for User A
+    res_check_a2 = await async_client.get(
+        f"/api/v1/sessions/{sess_a_2_id}",
+        headers=auth_headers,
+    )
+    assert res_check_a2.status_code == 200
+
+    # Check User B's session still exists
+    res_check_b = await async_client.get(
+        f"/api/v1/sessions/{user_b_sess_id}",
+        headers=auth_headers_b,
+    )
+    assert res_check_b.status_code == 200
+
+    # Check DraftModel was NEVER deleted
+    stmt = select(DraftModel).where(DraftModel.id == draft_id)
+    draft_exists = (await db_session.execute(stmt)).scalar_one_or_none()
+    assert draft_exists is not None
+    assert draft_exists.id == draft_row.id
+
+    # Check validation on empty ids
+    res_empty = await async_client.post(
+        "/api/v1/sessions:batch-delete",
+        headers=auth_headers,
+        json={"ids": []},
+    )
+    assert res_empty.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_batch_archive_and_unarchive_sessions(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+):
+    """Test 4: POST /api/v1/sessions:batch-archive archives and unarchives sessions."""
+    # Create two sessions
+    res1 = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={"title": "Session to Archive 1"},
+    )
+    id1 = res1.json()["data"]["id"]
+
+    res2 = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={"title": "Session to Archive 2"},
+    )
+    id2 = res2.json()["data"]["id"]
+
+    # Batch archive both
+    res_archive = await async_client.post(
+        "/api/v1/sessions:batch-archive",
+        headers=auth_headers,
+        json={"ids": [id1, id2], "is_archived": True},
+    )
+    assert res_archive.status_code == 200
+    arch_data = res_archive.json().get("data", res_archive.json())
+    assert arch_data["affected_count"] == 2
+    assert id1 in arch_data["ids"]
+    assert id2 in arch_data["ids"]
+
+    # Default list excludes archived
+    res_list = await async_client.get("/api/v1/sessions", headers=auth_headers)
+    assert res_list.status_code == 200
+    active_ids = [item["id"] for item in res_list.json()["data"]]
+    assert id1 not in active_ids
+    assert id2 not in active_ids
+
+    # With include_archived=true they appear
+    res_list_arch = await async_client.get(
+        "/api/v1/sessions?include_archived=true",
+        headers=auth_headers,
+    )
+    assert res_list_arch.status_code == 200
+    all_items = {item["id"]: item for item in res_list_arch.json()["data"]}
+    assert id1 in all_items and all_items[id1]["is_archived"] is True
+    assert id2 in all_items and all_items[id2]["is_archived"] is True
+
+    # Batch unarchive id1
+    res_unarchive = await async_client.post(
+        "/api/v1/sessions:batch-archive",
+        headers=auth_headers,
+        json={"ids": [id1], "is_archived": False},
+    )
+    assert res_unarchive.status_code == 200
+    unarch_data = res_unarchive.json().get("data", res_unarchive.json())
+    assert unarch_data["affected_count"] == 1
+
+    # Now id1 is in active list, id2 is not
+    res_list_after = await async_client.get("/api/v1/sessions", headers=auth_headers)
+    assert res_list_after.status_code == 200
+    new_active_ids = [item["id"] for item in res_list_after.json()["data"]]
+    assert id1 in new_active_ids
+    assert id2 not in new_active_ids
+
+
+@pytest.mark.asyncio
+async def test_session_creation_ownership_validation(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+):
+    """Test 5: Creating sessions with foreign or non-existent draft_id or folder_id returns 404."""
+    random_uuid = uuid4()
+
+    # Nonexistent draft_id
+    res_draft_missing = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={
+            "title": "Invalid Draft Session",
+            "workspace_type": "writing",
+            "draft_id": str(random_uuid),
+        },
+    )
+    assert res_draft_missing.status_code == 404
+
+    # Nonexistent folder_id
+    res_folder_missing = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={
+            "title": "Invalid Folder Session",
+            "workspace_type": "graph",
+            "folder_id": str(random_uuid),
+        },
+    )
+    assert res_folder_missing.status_code == 404
