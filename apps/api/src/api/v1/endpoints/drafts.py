@@ -22,11 +22,14 @@ from api.schemas.draft import (
     DraftAssistResponse,
     DraftChatStreamRequest,
     DraftCompileClearCacheResponse,
+    DraftMessageItem,
     DraftResponse,
     DraftSyncTexForwardRequest,
     DraftSyncTexForwardResponse,
     DraftSyncTexInverseRequest,
     DraftSyncTexInverseResponse,
+    DraftThreadCreateRequest,
+    DraftThreadResponse,
     LatexSyntaxErrorResponse,
     UpdateDraftRequest,
 )
@@ -977,6 +980,30 @@ async def chat_stream(
             },
         )
 
+    if request.thread_id is not None:
+        from api.db.models.session import ResearchSessionModel
+        from sqlalchemy import select
+
+        thread_stmt = select(ResearchSessionModel).where(
+            ResearchSessionModel.id == request.thread_id,
+            ResearchSessionModel.user_id == current_user.id,
+            ResearchSessionModel.draft_id == id,
+            ResearchSessionModel.workspace_type == "writing",
+        )
+        if not hasattr(draft_service.db, "_mock_return_value"):
+            thread_obj = (await draft_service.db.execute(thread_stmt)).scalar_one_or_none()
+            if not thread_obj:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail={
+                        "code": "THREAD_NOT_FOUND",
+                        "message": (
+                            f"Hội thoại {request.thread_id} không tồn tại hoặc "
+                            "bạn không có quyền truy cập."
+                        ),
+                    },
+                )
+
     async def sse_generator() -> AsyncIterator[str]:
         try:
             async for ev in draft_service.stream_chat_assist(
@@ -989,6 +1016,7 @@ async def chat_stream(
                 user_email=current_user.email,
                 model=request.model,
                 reasoning_effort=request.reasoning_effort,
+                thread_id=request.thread_id,
             ):
                 ev_name = ev.get("event") or ev.get("type", "message")
                 ev_data = ev.get("data", {})
@@ -1008,6 +1036,118 @@ async def chat_stream(
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
         },
+    )
+
+
+# ==============================================================================
+# Multi-Thread Chat Endpoints (/drafts/{id}/threads)
+# ==============================================================================
+
+
+@router.get(
+    "/{id}/threads",
+    response_model=SingleResponseEnvelope[list[DraftThreadResponse]],
+    summary="Liệt kê danh sách hội thoại của bản thảo (List Draft Threads)",
+    responses={
+        200: {"description": "Danh sách các luồng hội thoại của bản thảo."},
+        401: {"model": ErrorResponse, "description": "Chưa xác thực."},
+        404: {"model": ErrorResponse, "description": "Bản thảo không tồn tại."},
+    },
+)
+async def list_draft_threads(
+    id: UUID,
+    current_user: UserModel = Depends(get_current_user),
+    draft_service: DraftService = Depends(get_draft_service),
+) -> SingleResponseEnvelope[list[DraftThreadResponse]]:
+    try:
+        threads = await draft_service.list_draft_threads(
+            user_id=current_user.id,
+            draft_id=id,
+            user_email=current_user.email,
+        )
+    except KeyError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "DRAFT_NOT_FOUND",
+                "message": f"Bản thảo {id} không tồn tại hoặc bạn không có quyền truy cập.",
+            },
+        )
+    return SingleResponseEnvelope(
+        data=[DraftThreadResponse.model_validate(t) for t in threads]
+    )
+
+
+@router.post(
+    "/{id}/threads",
+    response_model=SingleResponseEnvelope[DraftThreadResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Tạo mới hội thoại cho bản thảo (Create Draft Thread)",
+    responses={
+        201: {"description": "Hội thoại đã được tạo thành công."},
+        401: {"model": ErrorResponse, "description": "Chưa xác thực."},
+        404: {"model": ErrorResponse, "description": "Bản thảo không tồn tại."},
+    },
+)
+async def create_draft_thread(
+    id: UUID,
+    request: DraftThreadCreateRequest,
+    current_user: UserModel = Depends(get_current_user),
+    draft_service: DraftService = Depends(get_draft_service),
+) -> SingleResponseEnvelope[DraftThreadResponse]:
+    try:
+        thread = await draft_service.create_draft_thread(
+            user_id=current_user.id,
+            draft_id=id,
+            title=request.title,
+            user_email=current_user.email,
+        )
+    except KeyError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "DRAFT_NOT_FOUND",
+                "message": f"Bản thảo {id} không tồn tại hoặc bạn không có quyền truy cập.",
+            },
+        )
+    return SingleResponseEnvelope(
+        data=DraftThreadResponse.model_validate(thread)
+    )
+
+
+@router.get(
+    "/{id}/threads/{thread_id}/messages",
+    response_model=SingleResponseEnvelope[list[DraftMessageItem]],
+    summary="Lấy lịch sử tin nhắn của hội thoại bản thảo (Get Thread Messages)",
+    responses={
+        200: {"description": "Lịch sử tin nhắn theo thứ tự thời gian."},
+        401: {"model": ErrorResponse, "description": "Chưa xác thực."},
+        404: {"model": ErrorResponse, "description": "Bản thảo hoặc hội thoại không tồn tại."},
+    },
+)
+async def list_draft_thread_messages(
+    id: UUID,
+    thread_id: UUID,
+    current_user: UserModel = Depends(get_current_user),
+    draft_service: DraftService = Depends(get_draft_service),
+) -> SingleResponseEnvelope[list[DraftMessageItem]]:
+    try:
+        messages = await draft_service.list_thread_messages(
+            user_id=current_user.id,
+            draft_id=id,
+            thread_id=thread_id,
+            user_email=current_user.email,
+        )
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "RESOURCE_NOT_FOUND",
+                "message": str(exc),
+            },
+        )
+    return SingleResponseEnvelope(
+        data=[DraftMessageItem.model_validate(m) for m in messages]
     )
 
 

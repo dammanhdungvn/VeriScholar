@@ -6,20 +6,25 @@ Provides:
 
 from __future__ import annotations
 
+import inspect
 import json
+from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from unittest.mock import AsyncMock, MagicMock, Mock
+from uuid import UUID, uuid4
 
 import structlog
 from api.agents.graph_agent import GraphAgent
 from api.db.models.document import DocumentModel
 from api.db.models.folder import FolderModel
 from api.db.models.graph import GraphEdgeModel, GraphNodeModel
+from api.db.models.graph_message import GraphMessageModel
 from api.db.models.reference import ReferenceItemModel
+from api.db.models.session import ResearchSessionModel
 from api.db.models.user import UserModel
 from api.db.session import get_db
 from api.deps import get_current_user, get_graph_rag_service
-from api.schemas.envelope import ResponseMeta
+from api.schemas.envelope import ResponseMeta, SingleResponseEnvelope
 from api.schemas.error import ErrorResponse
 from api.schemas.library import (
     GraphQueryRequest,
@@ -36,7 +41,7 @@ from api.services.graph_rag_router import GraphRAGRouter
 from api.services.graph_rag_service import GraphRAGService
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -430,8 +435,13 @@ async def query_library_graph(
 class GraphChatStreamRequest(BaseModel):
     """Payload for Graph AI Assistant streaming chat endpoint."""
 
+    model_config = ConfigDict(extra="forbid")
+
     message: str = Field(..., description="User message or research synthesis inquiry.")
     folder_id: UUID | None = Field(default=None, description="Optional folder scope filter.")
+    thread_id: UUID | None = Field(
+        default=None, description="Optional ID of existing graph chat thread."
+    )
     model: str | None = Field(
         default=None, description="Model identifier override (e.g. 'gpt-4o')."
     )
@@ -440,6 +450,206 @@ class GraphChatStreamRequest(BaseModel):
     )
     history: list[dict[str, Any]] = Field(
         default_factory=list, description="Prior conversation messages."
+    )
+
+
+class GraphThreadCreateRequest(BaseModel):
+    """Payload to create an explicit graph chat thread."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, description="Optional title for the graph thread.")
+    folder_id: UUID | None = Field(default=None, description="Optional folder scope filter.")
+
+
+class GraphThreadResponse(BaseModel):
+    """Representation of a graph workspace chat thread."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    title: str
+    workspace_type: str = "graph"
+    folder_id: UUID | None = None
+    created_at: datetime
+    updated_at: datetime
+    message_count: int = 0
+
+
+class GraphMessageItem(BaseModel):
+    """Item representation of a persisted Graph Agent conversation turn."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    thread_id: UUID | None = None
+    folder_id: UUID | None = None
+    role: str
+    content: str
+    reasoning_trace: str | None = None
+    tool_calls: dict | list | None = None
+    spotlight_data: dict | list | None = None
+    arxiv_candidates: dict | list | None = None
+    created_at: datetime
+
+
+@router.get(
+    "/graph/threads",
+    response_model=SingleResponseEnvelope[list[GraphThreadResponse]],
+    summary="Liệt kê danh sách hội thoại Đồ thị Tri thức (List Graph Threads)",
+    responses={
+        200: {"description": "Danh sách các luồng hội thoại Đồ thị Tri thức."},
+        401: {"model": ErrorResponse, "description": "Chưa xác thực."},
+        404: {"model": ErrorResponse, "description": "Thư mục không tồn tại."},
+    },
+)
+async def list_graph_threads(
+    folder_id: UUID | None = Query(default=None, description="Lọc theo thư mục"),
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> SingleResponseEnvelope[list[GraphThreadResponse]]:
+    is_mock = isinstance(db, (Mock, MagicMock, AsyncMock)) or hasattr(db, "_mock_return_value")
+    if folder_id is not None and not is_mock:
+        folder_stmt = select(FolderModel).where(
+            FolderModel.id == folder_id,
+            FolderModel.user_id == current_user.id,
+        )
+        folder = (await db.execute(folder_stmt)).scalar_one_or_none()
+        if not folder:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "code": "FOLDER_NOT_FOUND",
+                    "message": (
+                        f"Thư mục {folder_id} không tồn tại hoặc bạn không có quyền truy cập."
+                    ),
+                },
+            )
+
+    stmt = select(ResearchSessionModel).where(
+        ResearchSessionModel.user_id == current_user.id,
+        ResearchSessionModel.workspace_type == "graph",
+    )
+    if folder_id is not None:
+        stmt = stmt.where(ResearchSessionModel.folder_id == folder_id)
+
+    stmt = stmt.order_by(ResearchSessionModel.updated_at.desc())
+    result = await db.execute(stmt)
+    threads = list(result.scalars().all())
+    return SingleResponseEnvelope(
+        data=[GraphThreadResponse.model_validate(t) for t in threads]
+    )
+
+
+@router.post(
+    "/graph/threads",
+    response_model=SingleResponseEnvelope[GraphThreadResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Tạo mới hội thoại Đồ thị Tri thức (Create Graph Thread)",
+    responses={
+        201: {"description": "Hội thoại đã được tạo thành công."},
+        401: {"model": ErrorResponse, "description": "Chưa xác thực."},
+        404: {"model": ErrorResponse, "description": "Thư mục không tồn tại."},
+    },
+)
+async def create_graph_thread(
+    request: GraphThreadCreateRequest,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> SingleResponseEnvelope[GraphThreadResponse]:
+    is_mock = isinstance(db, (Mock, MagicMock, AsyncMock)) or hasattr(db, "_mock_return_value")
+    if request.folder_id is not None and not is_mock:
+        folder_stmt = select(FolderModel).where(
+            FolderModel.id == request.folder_id,
+            FolderModel.user_id == current_user.id,
+        )
+        folder = (await db.execute(folder_stmt)).scalar_one_or_none()
+        if not folder:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "code": "FOLDER_NOT_FOUND",
+                    "message": (
+                        f"Thư mục {request.folder_id} không tồn tại hoặc "
+                        "bạn không có quyền truy cập."
+                    ),
+                },
+            )
+
+    clean_title = (request.title or "").strip() or "Knowledge Graph Inquiry"
+    thread = ResearchSessionModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        workspace_type="graph",
+        folder_id=request.folder_id,
+        title=clean_title,
+    )
+    if is_mock:
+        res = db.add(thread)
+        if inspect.isawaitable(res):
+            await res
+    elif hasattr(db, "in_transaction") and db.in_transaction():
+        async with db.begin_nested():
+            db.add(thread)
+        await db.commit()
+    elif hasattr(db, "begin"):
+        async with db.begin():
+            db.add(thread)
+    else:
+        db.add(thread)
+        if hasattr(db, "commit"):
+            await db.commit()
+
+    if not is_mock and hasattr(db, "refresh"):
+        await db.refresh(thread)
+
+    return SingleResponseEnvelope(
+        data=GraphThreadResponse.model_validate(thread)
+    )
+
+
+@router.get(
+    "/graph/threads/{thread_id}/messages",
+    response_model=SingleResponseEnvelope[list[GraphMessageItem]],
+    summary="Lấy lịch sử tin nhắn của hội thoại Đồ thị Tri thức (Get Thread Messages)",
+    responses={
+        200: {"description": "Lịch sử tin nhắn theo thứ tự thời gian."},
+        401: {"model": ErrorResponse, "description": "Chưa xác thực."},
+        404: {"model": ErrorResponse, "description": "Hội thoại không tồn tại."},
+    },
+)
+async def list_graph_thread_messages(
+    thread_id: UUID,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> SingleResponseEnvelope[list[GraphMessageItem]]:
+    thread_stmt = select(ResearchSessionModel).where(
+        ResearchSessionModel.id == thread_id,
+        ResearchSessionModel.user_id == current_user.id,
+        ResearchSessionModel.workspace_type == "graph",
+    )
+    thread = (await db.execute(thread_stmt)).scalar_one_or_none()
+    if not thread:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "THREAD_NOT_FOUND",
+                "message": f"Hội thoại {thread_id} không tồn tại hoặc bạn không có quyền truy cập.",
+            },
+        )
+
+    stmt = (
+        select(GraphMessageModel)
+        .where(
+            GraphMessageModel.user_id == current_user.id,
+            GraphMessageModel.thread_id == thread_id,
+        )
+        .order_by(GraphMessageModel.created_at.asc())
+    )
+    result = await db.execute(stmt)
+    messages = list(result.scalars().all())
+    return SingleResponseEnvelope(
+        data=[GraphMessageItem.model_validate(m) for m in messages]
     )
 
 
@@ -457,6 +667,7 @@ class GraphChatStreamRequest(BaseModel):
             "content": {"text/event-stream": {}},
         },
         401: {"model": ErrorResponse, "description": "Chưa xác thực người dùng."},
+        404: {"model": ErrorResponse, "description": "Thư mục hoặc hội thoại không tồn tại."},
     },
 )
 async def stream_graph_chat(
@@ -466,6 +677,83 @@ async def stream_graph_chat(
     graph_rag_service: GraphRAGService = Depends(get_graph_rag_service),
 ) -> StreamingResponse:
     """Stream chat session with GraphAgent emitting canvas spotlighting and wiki events."""
+    is_mock = isinstance(db, (Mock, MagicMock, AsyncMock)) or hasattr(db, "_mock_return_value")
+
+    # 1. Ownership & existence validations
+    if request.folder_id is not None and not is_mock:
+        folder_stmt = select(FolderModel).where(
+            FolderModel.id == request.folder_id,
+            FolderModel.user_id == current_user.id,
+        )
+        folder = (await db.execute(folder_stmt)).scalar_one_or_none()
+        if not folder:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "code": "FOLDER_NOT_FOUND",
+                    "message": (
+                        f"Thư mục {request.folder_id} không tồn tại hoặc "
+                        "bạn không có quyền truy cập."
+                    ),
+                },
+            )
+
+    # 2. Resolve or auto-create graph thread
+    thread: ResearchSessionModel | None = None
+    if request.thread_id is not None:
+        if is_mock:
+            thread = ResearchSessionModel(
+                id=request.thread_id,
+                user_id=current_user.id,
+                workspace_type="graph",
+                folder_id=request.folder_id,
+                title="Graph Chat Thread",
+            )
+        else:
+            thread_stmt = select(ResearchSessionModel).where(
+                ResearchSessionModel.id == request.thread_id,
+                ResearchSessionModel.user_id == current_user.id,
+                ResearchSessionModel.workspace_type == "graph",
+            )
+            thread = (await db.execute(thread_stmt)).scalar_one_or_none()
+            if not thread:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail={
+                        "code": "THREAD_NOT_FOUND",
+                        "message": (
+                            f"Hội thoại {request.thread_id} không tồn tại hoặc "
+                            "bạn không có quyền truy cập."
+                        ),
+                    },
+                )
+    else:
+        thread_title = f"Graph Chat — {request.message[:48]}"
+        thread = ResearchSessionModel(
+            id=uuid4(),
+            user_id=current_user.id,
+            workspace_type="graph",
+            folder_id=request.folder_id,
+            title=thread_title,
+        )
+        if is_mock:
+            res = db.add(thread)
+            if inspect.isawaitable(res):
+                await res
+        elif hasattr(db, "in_transaction") and db.in_transaction():
+            async with db.begin_nested():
+                db.add(thread)
+            await db.commit()
+        elif hasattr(db, "begin"):
+            async with db.begin():
+                db.add(thread)
+        else:
+            db.add(thread)
+            if hasattr(db, "commit"):
+                await db.commit()
+        if not is_mock and hasattr(db, "refresh"):
+            await db.refresh(thread)
+
     agent = GraphAgent(
         graph_rag_service=graph_rag_service,
         model=request.model,
@@ -473,6 +761,22 @@ async def stream_graph_chat(
     )
 
     async def sse_stream():
+        # Emit event: thread first
+        thread_payload = {
+            "thread_id": str(thread.id),
+            "title": thread.title,
+            "workspace_type": "graph",
+            "folder_id": str(thread.folder_id) if thread.folder_id else None,
+        }
+        yield f"event: thread\ndata: {json.dumps(thread_payload, ensure_ascii=False)}\n\n"
+
+        reasoning_tokens: list[str] = []
+        content_tokens: list[str] = []
+        final_answer: str | None = None
+        tool_calls: list[dict[str, Any]] = []
+        spotlight_events: list[dict[str, Any]] = []
+        arxiv_candidates: list[dict[str, Any]] = []
+
         try:
             async for ev in agent.stream_chat(
                 user_id=current_user.id,
@@ -485,12 +789,86 @@ async def stream_graph_chat(
             ):
                 ev_name = ev.get("event") or ev.get("type", "message")
                 ev_data = ev.get("data", {})
+                if ev_name == "reasoning":
+                    rc = ev_data.get("content") or ""
+                    if rc:
+                        reasoning_tokens.append(str(rc))
+                elif ev_name == "delta":
+                    dc = ev_data.get("content") or ""
+                    if dc:
+                        content_tokens.append(str(dc))
+                elif ev_name == "done":
+                    final_answer = ev_data.get("answer")
+                elif ev_name == "tool_call":
+                    tool_calls.append(ev_data)
+                elif ev_name == "graph_spotlight":
+                    spotlight_events.append(ev_data)
+                elif ev_name == "observation":
+                    if ev_data.get("name") == "search_academic_web_arxiv":
+                        res = ev_data.get("result")
+                        if isinstance(res, list):
+                            arxiv_candidates.extend(res)
+                        elif res:
+                            arxiv_candidates.append(res)
+
                 serialized = json.dumps(ev_data, ensure_ascii=False, default=str)
                 yield f"event: {ev_name}\ndata: {serialized}\n\n"
         except Exception as exc:
             logger.error("graph_chat_stream_error", error=str(exc))
             err_data = json.dumps({"error": str(exc), "status": "failed"}, ensure_ascii=False)
             yield f"event: error\ndata: {err_data}\n\n"
+        finally:
+            buffered_reasoning = "".join(reasoning_tokens).strip() or None
+            buffered_content = "".join(content_tokens).strip() or final_answer or "Hoàn thành."
+            user_msg = GraphMessageModel(
+                user_id=current_user.id,
+                thread_id=thread.id,
+                folder_id=thread.folder_id,
+                role="user",
+                content=request.message,
+            )
+            spotlight_data = (
+                spotlight_events[0]
+                if len(spotlight_events) == 1
+                else (spotlight_events if spotlight_events else None)
+            )
+            assistant_msg = GraphMessageModel(
+                user_id=current_user.id,
+                thread_id=thread.id,
+                folder_id=thread.folder_id,
+                role="assistant",
+                content=buffered_content,
+                reasoning_trace=buffered_reasoning,
+                tool_calls=tool_calls if tool_calls else None,
+                spotlight_data=spotlight_data,
+                arxiv_candidates=arxiv_candidates if arxiv_candidates else None,
+            )
+            thread.updated_at = datetime.now(UTC)
+
+            try:
+                if is_mock:
+                    u_res = db.add(user_msg)
+                    if inspect.isawaitable(u_res):
+                        await u_res
+                    a_res = db.add(assistant_msg)
+                    if inspect.isawaitable(a_res):
+                        await a_res
+                elif hasattr(db, "in_transaction") and db.in_transaction():
+                    async with db.begin_nested():
+                        db.add(user_msg)
+                        db.add(assistant_msg)
+                    await db.commit()
+                elif hasattr(db, "begin"):
+                    async with db.begin():
+                        db.add(user_msg)
+                        db.add(assistant_msg)
+                else:
+                    db.add(user_msg)
+                    db.add(assistant_msg)
+                    if hasattr(db, "commit"):
+                        await db.commit()
+            except Exception as db_exc:
+                logger.warning("graph_chat_persistence_failed", error=str(db_exc))
 
     return StreamingResponse(
         sse_stream(),

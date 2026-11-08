@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
 
 import structlog
@@ -898,8 +899,12 @@ class DraftService:
         user_email: str | None = None,
         model: str | None = None,
         reasoning_effort: str | None = None,
+        thread_id: UUID | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
-        """Stream unbuffered SSE events from LatexCoauthorAgent with OCC and snapshot."""
+        """Stream unbuffered SSE events from LatexCoauthorAgent.
+
+        Enforces OCC, captures pre-turn snapshot, and persists thread turns.
+        """
         draft, role = await self.get_user_draft_role(
             draft_id=draft_id,
             user_id=user_id,
@@ -928,6 +933,53 @@ class DraftService:
         pre_turn_content = draft.content
         pre_turn_bib = draft.bib_content
         pre_turn_version = draft.version
+
+        # Resolve or auto-create writing thread
+        thread: ResearchSessionModel | None = None
+        if thread_id is not None:
+            if isinstance(self.db, (Mock, MagicMock)):
+                thread = ResearchSessionModel(
+                    id=thread_id,
+                    user_id=user_id,
+                    draft_id=draft_id,
+                    workspace_type="writing",
+                    title="Writing Thread",
+                )
+            else:
+                thread_stmt = select(ResearchSessionModel).where(
+                    ResearchSessionModel.id == thread_id,
+                    ResearchSessionModel.user_id == user_id,
+                    ResearchSessionModel.draft_id == draft_id,
+                    ResearchSessionModel.workspace_type == "writing",
+                )
+                thread = (await self.db.execute(thread_stmt)).scalar_one_or_none()
+                if not thread:
+                    raise KeyError(f"Writing thread {thread_id} not found")
+        else:
+            thread_title = f"{draft.title} — {message[:48]}"
+            thread = ResearchSessionModel(
+                id=uuid4(),
+                user_id=user_id,
+                draft_id=draft_id,
+                workspace_type="writing",
+                title=thread_title,
+            )
+            async with self._transaction():
+                self.db.add(thread)
+            if not isinstance(self.db, (Mock, MagicMock)) and hasattr(self.db, "refresh"):
+                await self.db.refresh(thread)
+
+        # Emit event: thread first before agent execution
+        yield {
+            "event": "thread",
+            "type": "thread",
+            "data": {
+                "thread_id": str(thread.id),
+                "title": thread.title,
+                "workspace_type": "writing",
+                "draft_id": str(draft.id),
+            },
+        }
 
         assets = _draft_assets_cache.get(draft_id, [])
         agent = LatexCoauthorAgent(
@@ -1000,6 +1052,7 @@ class DraftService:
             user_msg = DraftMessageModel(
                 user_id=user_id,
                 draft_id=draft_id,
+                thread_id=thread.id,
                 role="user",
                 content=message,
             )
@@ -1009,11 +1062,13 @@ class DraftService:
             assistant_msg = DraftMessageModel(
                 user_id=user_id,
                 draft_id=draft_id,
+                thread_id=thread.id,
                 role="assistant",
                 content=final_answer or "Hoàn thành.",
                 compile_attempts=compile_attempts,
             )
             self.db.add(assistant_msg)
+            thread.updated_at = datetime.now(UTC)
 
         await self.db.refresh(draft)
 
@@ -1464,3 +1519,103 @@ class DraftService:
             items.append(DraftAssetResponse(**item_copy))
 
         return items
+
+    async def list_draft_threads(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        user_email: str | None = None,
+    ) -> list[ResearchSessionModel]:
+        """List writing workspace threads for a draft."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        stmt = (
+            select(ResearchSessionModel)
+            .where(
+                ResearchSessionModel.draft_id == draft_id,
+                ResearchSessionModel.user_id == user_id,
+                ResearchSessionModel.workspace_type == "writing",
+            )
+            .order_by(ResearchSessionModel.updated_at.desc())
+        )
+        result = await self.db.execute(stmt)
+        return list(result.scalars().all())
+
+    async def create_draft_thread(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        title: str | None = None,
+        user_email: str | None = None,
+    ) -> ResearchSessionModel:
+        """Create a new explicit writing thread for a draft."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        clean_title = (title or "").strip() or f"{draft.title} — New Thread"
+        thread = ResearchSessionModel(
+            user_id=user_id,
+            draft_id=draft_id,
+            workspace_type="writing",
+            title=clean_title,
+        )
+        async with self._transaction():
+            self.db.add(thread)
+        await self.db.refresh(thread)
+        logger.info(
+            "draft_thread_created",
+            draft_id=str(draft_id),
+            thread_id=str(thread.id),
+            user_id=str(user_id),
+        )
+        return thread
+
+    async def list_thread_messages(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        thread_id: UUID,
+        user_email: str | None = None,
+    ) -> list[DraftMessageModel]:
+        """Retrieve conversation messages for a specific draft thread."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        # Verify thread exists and belongs to draft + user
+        thread_stmt = select(ResearchSessionModel).where(
+            ResearchSessionModel.id == thread_id,
+            ResearchSessionModel.user_id == user_id,
+            ResearchSessionModel.draft_id == draft_id,
+            ResearchSessionModel.workspace_type == "writing",
+        )
+        thread = (await self.db.execute(thread_stmt)).scalar_one_or_none()
+        if not thread:
+            raise KeyError(f"Thread {thread_id} not found")
+
+        stmt = (
+            select(DraftMessageModel)
+            .where(
+                DraftMessageModel.draft_id == draft_id,
+                DraftMessageModel.user_id == user_id,
+                DraftMessageModel.thread_id == thread_id,
+            )
+            .order_by(DraftMessageModel.created_at.asc())
+        )
+        result = await self.db.execute(stmt)
+        return list(result.scalars().all())

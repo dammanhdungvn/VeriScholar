@@ -310,6 +310,49 @@ class DraftChatStreamRequest(BaseModel):
         default="medium",
         description="Reasoning effort level (off, low, medium, high, light, extra_high).",
     )
+    thread_id: UUID | None = Field(
+        default=None,
+        description="Optional ID of existing writing session/thread.",
+    )
+
+
+class DraftThreadCreateRequest(BaseModel):
+    """Payload to create an explicit writing workspace chat thread."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(
+        default=None,
+        description="Optional title for the writing thread.",
+    )
+
+
+class DraftThreadResponse(BaseModel):
+    """Public representation of a writing workspace chat thread."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    title: str
+    workspace_type: str = "writing"
+    draft_id: UUID | None = None
+    created_at: datetime
+    updated_at: datetime
+    message_count: int = 0
+
+
+class DraftMessageItem(BaseModel):
+    """Item representation of a persisted Writing Agent conversation turn."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    thread_id: UUID | None = None
+    role: str
+    content: str
+    tool_calls: dict | list | None = None
+    compile_attempts: int = 0
+    created_at: datetime
 
 
 class DraftSyncTexForwardRequest(BaseModel):
