@@ -68,7 +68,11 @@ export function WritingAssistantPane({
 
   // 1. Immediately restore chat history from localStorage on activeDraftId change
   useEffect(() => {
-    if (!activeDraftId) return;
+    if (!activeDraftId) {
+      setMessages([]);
+      setThreads([]);
+      return;
+    }
     try {
       const storageKey = `verischolar_writing_chat_${activeDraftId}`;
       const saved = localStorage.getItem(storageKey);
@@ -76,10 +80,13 @@ export function WritingAssistantPane({
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
           setMessages(parsed);
+          return;
         }
       }
+      setMessages([]);
     } catch (e) {
       console.warn("Failed to load writing assistant chat history from localStorage", e);
+      setMessages([]);
     }
   }, [activeDraftId]);
 
@@ -107,11 +114,14 @@ export function WritingAssistantPane({
             workspaceType: "writing",
           }));
           setThreads(mappedThreads);
+        } else {
+          setThreads([]);
         }
       } catch (err) {
-        // In unit test or offline environments where listDraftThreads rejects, keep pre-existing messages
+        // In unit test or offline environments where listDraftThreads rejects, reset threads
         if (isMounted) {
           console.warn("Failed to list draft threads", err);
+          setThreads([]);
         }
       } finally {
         if (isMounted) {
@@ -135,6 +145,7 @@ export function WritingAssistantPane({
     const loadThreadMessages = async () => {
       if (typeof draftsApi.listThreadMessages !== "function") return;
       try {
+        setMessages([]);
         const msgs = await draftsApi.listThreadMessages(
           activeDraftId,
           activeThreadIdState
@@ -212,6 +223,7 @@ export function WritingAssistantPane({
   };
 
   const handleSelectThread = (threadId: string) => {
+    setMessages([]);
     setStoreThreadId(threadId);
     onSelectThread?.(threadId);
   };

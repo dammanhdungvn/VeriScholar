@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { WritingAssistantPane } from "../components/WritingAssistantPane";
@@ -197,6 +198,119 @@ describe("WritingAssistantPaneMultiThread", () => {
       expect(
         screen.getByText(/Chương 2 trình bày kiến trúc mô hình/i)
       ).toBeInTheDocument();
+    });
+  });
+
+  it("5. clears messages and threads when switching to another draft with no saved chat history", async () => {
+    // Draft A has messages in localStorage
+    localStorage.setItem(
+      "verischolar_writing_chat_draft-A",
+      JSON.stringify([
+        {
+          id: "msg-draft-A",
+          role: "assistant",
+          content: "Nội dung của Draft A",
+        },
+      ])
+    );
+
+    useWritingStore.setState({ activeDraftId: "draft-A" });
+    const { rerender } = render(<WritingAssistantPane key="draft-A" />);
+
+    expect(screen.getByText("Nội dung của Draft A")).toBeInTheDocument();
+
+    // Switch to Draft B (no localStorage messages)
+    useWritingStore.setState({ activeDraftId: "draft-B", activeThreadId: null });
+    rerender(<WritingAssistantPane key="draft-B" />);
+
+    await waitFor(() => {
+      expect(screen.queryByText("Nội dung của Draft A")).toBeNull();
+    });
+  });
+
+  it("6. clears visible messages immediately on thread selection to prevent message flicker", async () => {
+    const thread1 = {
+      id: "thread-10",
+      title: "Thread 10",
+      workspace_type: "writing",
+      draft_id: "draft-multi-123",
+      created_at: "2026-11-08T00:00:00Z",
+      updated_at: "2026-11-08T00:00:00Z",
+      message_count: 1,
+    };
+    const thread2 = {
+      id: "thread-20",
+      title: "Thread 20",
+      workspace_type: "writing",
+      draft_id: "draft-multi-123",
+      created_at: "2026-11-08T00:00:00Z",
+      updated_at: "2026-11-08T00:00:00Z",
+      message_count: 1,
+    };
+
+    vi.mocked(draftsApi.listDraftThreads).mockResolvedValue([thread1, thread2]);
+
+    let resolveThread2Messages: ((value: any) => void) | null = null;
+    vi.mocked(draftsApi.listThreadMessages).mockImplementation(
+      (_draftId: string, threadId: string) => {
+        if (threadId === "thread-10") {
+          return Promise.resolve([
+            {
+              id: "msg-th-10",
+              thread_id: "thread-10",
+              role: "user",
+              content: "Tin nhắn Thread 10",
+              created_at: "2026-11-08T00:00:00Z",
+            },
+          ]);
+        }
+        return new Promise((resolve) => {
+          resolveThread2Messages = resolve;
+        });
+      }
+    );
+
+    function ThreadTestHarness() {
+      const [currentTh, setCurrentTh] = useState<string | null>("thread-10");
+      return (
+        <WritingAssistantPane
+          threadId={currentTh}
+          onSelectThread={(t) => setCurrentTh(t)}
+        />
+      );
+    }
+
+    render(<ThreadTestHarness />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Tin nhắn Thread 10")).toBeInTheDocument();
+    });
+
+    // Switch to thread 20
+    fireEvent.click(screen.getByTestId("thread-switcher-trigger"));
+    fireEvent.click(screen.getByTestId("thread-item-thread-20"));
+
+    // Messages should be cleared immediately even though thread 20 is still fetching
+    expect(screen.queryByText("Tin nhắn Thread 10")).toBeNull();
+
+    // Wait for listThreadMessages to be invoked for thread 20
+    await waitFor(() => {
+      expect(resolveThread2Messages).not.toBeNull();
+    });
+
+    // Now resolve thread 20 fetch
+    resolveThread2Messages!([
+      {
+        id: "msg-th-20",
+        thread_id: "thread-20",
+        role: "user",
+        content: "Tin nhắn Thread 20",
+        created_at: "2026-11-08T00:01:00Z",
+      },
+    ]);
+
+    await waitFor(() => {
+      expect(screen.getByText("Tin nhắn Thread 20")).toBeInTheDocument();
     });
   });
 });

@@ -53,8 +53,8 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
 
   // Sync URL ?thread= to activeThreadId in store
   useEffect(() => {
-    if (urlThreadId && urlThreadId !== activeThreadId) {
-      setActiveThreadId(urlThreadId);
+    if (urlThreadId !== activeThreadId) {
+      setActiveThreadId(urlThreadId ?? null);
     }
   }, [urlThreadId, activeThreadId, setActiveThreadId]);
 
@@ -531,6 +531,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
             </div>
 
             <WritingAssistantPane
+              key={activeDraftId ?? "draft"}
               threadId={activeThreadId}
               onSelectThread={handleSelectThread}
               onClose={() => {
