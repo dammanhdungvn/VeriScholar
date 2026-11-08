@@ -131,19 +131,17 @@ LIMIT 10;
 
 ---
 
-## 8. Chuẩn Hóa Mô Hình AI & Luồng Suy Luận Đa Bước SSE
-* **Chuẩn Hóa Mô Hình (`resolve_openai_model`):**
-  * Định nghĩa tập trung tại `api.core.config.resolve_openai_model`.
-  * Hỗ trợ mô hình chính ngạch: Primary (`gpt-4o`, `gpt-4o-mini`, `o3-mini`, `o1`) và Secondary (`gpt-4.1`, `gpt-4.1-mini`, `o1-mini`, `gpt-4-turbo`).
-  * Mọi tên mô hình tùy tiện hoặc lỗi thời (ví dụ: `gpt-5.4-mini`, `5.6 Luna`) đều tự động dự phòng an toàn về `gpt-4o-mini`.
-  * Mô hình không thuộc dòng suy luận chuyên sâu (không bắt đầu bằng `o1` hoặc `o3`) bắt buộc bị loại bỏ tham số `reasoning_effort` khi gửi payload sang OpenAI provider.
+## 8. Chuẩn Hóa Mô Hình AI, Responses API & Luồng Suy Luận Đa Bước SSE
+* **4 Mô Hình Chính Thức (`OPENAI_FLAGSHIP_MODELS` & `resolve_openai_model`):**
+  * Định nghĩa tập trung tại `api.core.config`: **duy nhất 4 Flagship GPT-6 models** — `gpt-6-luna` **(Mặc định toàn hệ thống)**, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra` (cùng alias `'luna'`, `'terra'`, `'sol'`, `'astra'`).
+  * Mọi tên mô hình không hợp lệ hoặc trống đều tự động chuẩn hóa về `gpt-6-luna` (chỉ giữ vài tên cũ ở `VALID_OPENAI_MODELS` để tương thích ngược môi trường; **cấm** dùng `gpt-4o`/`gpt-4o-mini` làm mặc định trong Agent hay UI).
+  * Quy tắc `get_openai_dispatch_params`: Nhóm Reasoning-first (`gpt-6-astra`, `gpt-6.1-sol`) luôn bỏ `temperature` và dùng `reasoning_effort` (`low`/`medium`/`high`). Nhóm Dual-mode (`gpt-6-luna`, `gpt-6.1-terra`) bỏ `temperature` khi bật `reasoning_effort`, ngược lại dùng `temperature=1.0`.
+* **Hợp Đồng Tool Schema Phẳng Cho OpenAI Responses API:**
+  * Mọi Agent gọi `client.responses.create` (`SocraticAgent`, `GraphAgent`, `LatexCoauthorAgent`) **bắt buộc dùng schema phẳng**: `{"type": "function", "name": "...", "description": "...", "parameters": {...}}`. Tuyệt đối **cấm** bọc lồng `"function": {...}` (gây `HTTP 400 Missing required parameter: 'tools[0].name'`), và dùng `AsyncOpenAI` client chuẩn.
 * **Hợp Đồng Chuỗi Suy Luận Đa Bước SSE (Reasoning Trace SSE Contract):**
-  * **Chat Phiên Đọc Sâu:** Phát sự kiện `event: thought` (hoặc JSON payload chứa trường `thought`) thể hiện 4 bước suy luận logic:
-    * `Bước 1`: Phân tích truy vấn và ý định nghiên cứu kèm thông số mô hình.
-    * `Bước 2`: Đối chiếu thực thể và duyệt ngữ cảnh tài liệu.
-    * `Bước 3`: Kiểm chứng minh chứng trích xuất và căn cứ số trang.
-    * `Bước 4`: Tổng hợp câu trả lời học thuật và quy chiếu mã trích dẫn `[Cite:...]`.
-  * **Trợ Lý Viết LaTeX Co-Author:** Phát sự kiện `event: reasoning` (hoặc payload `{"type": "reasoning", "text": "..."}`) theo dõi chu trình ReAct: `[reason_and_plan]` $\rightarrow$ `[execute_tool]` $\rightarrow$ `[compile_and_verify]`.
-  * **Cơ Chế Phục Hồi AI (Zero Hardcoded Dummies):** Khi gặp sự cố xác thực hoặc lỗi mạng từ nhà cung cấp LLM, hệ thống tự động chuyển sang cơ chế tổng hợp trích xuất trực tiếp từ các đoạn chunk tài liệu (`chunk-extractive synthesis`), tuyệt đối cấm trả về các chuỗi giả lập tĩnh làm sai lệch kết quả nghiên cứu.
+  * **Chat Phiên Đọc Sâu (`SocraticAgent`):** Phát sự kiện `event: thought` thể hiện 4 bước suy luận (`Bước 1` phân tích $\rightarrow$ `Bước 2` duyệt ngữ cảnh $\rightarrow$ `Bước 3` kiểm chứng trang/bbox $\rightarrow$ `Bước 4` tổng hợp `[Cite:...]`).
+  * **Trợ Lý Kho Tri Thức (`GraphAgent`):** Phát `event: spotlight`, `event: navigate_wiki`, và kết quả `GraphRAG ⇄ GraphWiki`.
+  * **Trợ Lý Viết LaTeX Co-Author (`LatexCoauthorAgent`):** Phát sự kiện `event: reasoning` theo dõi chu trình ReAct `[reason_and_plan]` $\rightarrow$ `[execute_tool]` $\rightarrow$ `[compile_and_verify]` và sự kiện `done` kèm OCC `version` + `previous_snapshot`.
+  * **Cơ Chế Phục Hồi AI (Zero Hardcoded Dummies):** Khi gặp sự cố xác thực hoặc lỗi mạng từ nhà cung cấp LLM, hệ thống tự động chuyển sang cơ chế tổng hợp trích xuất từ ngữ cảnh tài liệu, tuyệt đối cấm trả về chuỗi giả lập tĩnh.
 
 

@@ -110,12 +110,13 @@ Tài liệu này là cẩm nang bắt buộc khi phát triển giao diện ngư�
 
 ---
 
-## 8. Popover Chọn Mô Hình Tinh Tuyển & Khối Lập Luận Socratic
-* **Menu Chọn Mô Hình Chọn Lọc (`ModelSelectorPopover`):**
-  * Giới hạn danh mục mô hình OpenAI chính ngạch: Nhóm chính (`gpt-4o-mini`, `gpt-4o`, `o3-mini`, `o1`) và Nhóm phụ (`gpt-4.1`, `gpt-4.1-mini`, `o1-mini`, `gpt-4-turbo`).
-  * Tích hợp popover cấu hình mức độ suy luận `ReasoningPopover` (`off`, `low`, `medium`, `high`), tự động điều chỉnh hiển thị dựa trên năng lực của mô hình đã chọn.
+## 8. Popover Chọn 4 Mô Hình Chính Thức, Vỏ UI Thống Nhất & Khối Lập Luận
+* **Menu Chọn Mô Hình Chính Thức (`ModelSelectorPopover`):**
+  * Chỉ hiển thị **đúng 4 mô hình Flagship GPT-6**: `gpt-6-luna` **(Mặc định toàn hệ thống)**, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`. **Tuyệt đối cấm** thêm lại `gpt-4o`, `gpt-4o-mini`, `Claude` hay danh sách phụ cũ lên giao diện.
+  * Tích hợp popover cấu hình mức độ suy luận `ReasoningPopover` (`none`/`off`, `low`, `medium`, `high`, `xhigh`, `max`) và kiểm soát hướng căn lề (`align="left" | "right"`) để không bị cắt mép viewport ở thanh sidebar hẹp (`/writing`, `/graph`).
+* **Đồng Bộ Vỏ Giao Diện 3 Trợ Lý (`/reading`, `/graph`, `/writing`):**
+  * Ba khung trợ lý dùng chung Header nhất quán, nút `✕` thu gọn thành bong bóng nổi (FAB), `ModelSelectorPopover`, `ReasoningPopover`, và `AcademicMarkdownRenderer` (KaTeX) nhưng gọi đúng API & trạng thái chuyên biệt từng workspace và giữ bền vững lịch sử chat.
 * **Khối Lập Luận Socratic (`SocraticThinkingBlock`):**
-  * Tiếp nhận dòng sự kiện SSE `thought` hoặc `reasoning` và kết xuất giao diện suy luận dạng gập mở.
-  * Phân tích regex tự động để trích xuất huy hiệu mô hình và mức suy luận (ví dụ: `o3-mini • high`), hỗ trợ học giả theo dõi trực quan từng mắt xích phân tích trước khi nhận câu trả lời cuối cùng.
+  * Tiếp nhận dòng sự kiện SSE `thought` hoặc `reasoning` và kết xuất giao diện suy luận dạng gập mở (ví dụ: `GPT-6 Luna • medium`), hỗ trợ học giả theo dõi trực quan từng mắt xích phân tích trước khi nhận câu trả lời cuối cùng.
 
 

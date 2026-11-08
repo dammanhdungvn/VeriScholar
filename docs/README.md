@@ -2,6 +2,10 @@
 
 Chào mừng bạn đến với Cổng tài liệu kỹ thuật chính thức của nền tảng **VeriScholar** — Hệ thống Phân tích & Trợ lý Nghiên cứu Khoa học dành cho Học giả và Nghiên cứu sinh (Phiên bản Cloud-Native MVP).
 
+> **Tài liệu Kim chỉ nam & Bàn giao Phiên làm việc (Đọc trước mọi Task):**
+> - **[`PRODUCT_NORTH_STAR.md`](PRODUCT_NORTH_STAR.md):** Bản đồ đầy đủ Painpoint thực tế (Giai đoạn 0 → 3), triết lý 3 Trợ lý AI và danh mục 4 Flagship GPT-6 models.
+> - **[`HANDOFF.md`](HANDOFF.md):** Trạng thái sống hiện tại của nhánh code, bất biến cần bảo vệ và việc kế tiếp cho mỗi session / model mới.
+
 ---
 
 ## 🏛️ SƠ ĐỒ CẤU TRÚC PHÂN TẦNG TÀI LIỆU (DOCUMENTATION TAXONOMY)
