@@ -1,4 +1,4 @@
-"""Database models re-export (20 PostgreSQL 16 + pgvector models)."""
+"""Database models re-export (21 PostgreSQL 16 + pgvector models)."""
 
 from api.db.models.base import Base, IdentifiableTimestampedModel
 from api.db.models.blob import DocumentStorageBlobModel
@@ -13,6 +13,7 @@ from api.db.models.graph import (
     GraphEdgeModel,
     GraphNodeModel,
 )
+from api.db.models.graph_message import GraphMessageModel
 from api.db.models.note import ResearchNoteModel
 from api.db.models.reference import ReferenceItemModel
 from api.db.models.scholar_profile import ScholarProfileModel
@@ -25,6 +26,11 @@ from api.db.models.summary import DocumentSummaryModel
 from api.db.models.user import UserModel
 from api.db.models.user_api_key import UserApiKeyModel
 from api.db.models.wiki import WikiPageModel
+from sqlalchemy.orm import relationship
+
+# Configure relationship for FolderModel -> UserModel for topological UOW dependency resolution
+if not hasattr(FolderModel, "user"):
+    FolderModel.user = relationship("UserModel", foreign_keys=[FolderModel.user_id])
 
 __all__ = [
     "Base",
@@ -48,5 +54,6 @@ __all__ = [
     "DraftModel",
     "DraftAssetModel",
     "DraftMessageModel",
+    "GraphMessageModel",
     "WikiPageModel",
 ]
