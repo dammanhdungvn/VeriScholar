@@ -228,17 +228,17 @@ describe("WritingAssistantPaneFix", () => {
       const reasoningBtn = screen.getByTestId("toggle-reasoning-btn");
       expect(reasoningBtn).toBeInTheDocument();
 
-      // Click model button opens ModelSelectorPopover with left-0 alignment
+      // Click model button opens ModelSelectorPopover with right-0 alignment
       fireEvent.click(modelBtn);
       const modelPopover = screen.getByTestId("model-selector-popover");
       expect(modelPopover).toBeInTheDocument();
-      expect(modelPopover).toHaveClass("left-0");
+      expect(modelPopover).toHaveClass("right-0");
 
-      // Click reasoning button opens ReasoningPopover with left-0 alignment
+      // Click reasoning button opens ReasoningPopover with right-0 alignment
       fireEvent.click(reasoningBtn);
       const reasoningPopover = screen.getByTestId("reasoning-popover");
       expect(reasoningPopover).toBeInTheDocument();
-      expect(reasoningPopover).toHaveClass("left-0");
+      expect(reasoningPopover).toHaveClass("right-0");
       expect(screen.getByTestId("reasoning-slider")).toBeInTheDocument();
     });
 
@@ -383,7 +383,7 @@ describe("WritingAssistantPaneFix", () => {
 
       // Verify reasoning trace is rendered
       await waitFor(() => {
-        expect(screen.getByText(/Thought for/i)).toBeInTheDocument();
+        expect(screen.getAllByText(/Suy luận/i)[0]).toBeInTheDocument();
       });
     });
   });

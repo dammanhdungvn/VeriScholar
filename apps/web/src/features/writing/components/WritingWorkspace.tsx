@@ -1,5 +1,6 @@
-import { useEffect, useCallback, useState, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useCallback, useState, useRef, useContext } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { QueryClientContext } from "@tanstack/react-query";
 import { WritingHeaderBar } from "./WritingHeaderBar";
 import { WritingEditorPane } from "./WritingEditorPane";
 import { WritingPreviewPane } from "./WritingPreviewPane";
@@ -21,6 +22,8 @@ interface WritingWorkspaceProps {
 export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorkspaceProps = {}) {
   const {
     activeDraftId,
+    activeThreadId,
+    setActiveThreadId,
     draft,
     editorTitle,
     editorContent,
@@ -44,6 +47,35 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
   } = useWritingStore();
 
   const navigate = useNavigate();
+  const queryClient = useContext(QueryClientContext);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlThreadId = searchParams.get("thread");
+
+  // Sync URL ?thread= to activeThreadId in store
+  useEffect(() => {
+    if (urlThreadId && urlThreadId !== activeThreadId) {
+      setActiveThreadId(urlThreadId);
+    }
+  }, [urlThreadId, activeThreadId, setActiveThreadId]);
+
+  // Handler for thread change from assistant pane
+  const handleSelectThread = useCallback(
+    (newThreadId: string | null) => {
+      setActiveThreadId(newThreadId);
+      const nextParams = new URLSearchParams(searchParams);
+      if (newThreadId) {
+        nextParams.set("thread", newThreadId);
+      } else {
+        nextParams.delete("thread");
+      }
+      setSearchParams(nextParams, { replace: true });
+
+      queryClient?.invalidateQueries({ queryKey: ["sessions"] });
+      queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+      queryClient?.invalidateQueries({ queryKey: ["sessions", "list"] });
+    },
+    [searchParams, setSearchParams, setActiveThreadId, queryClient]
+  );
 
   // Overleaf-style draggable splitters & navigation
   const [sidebarWidth, setSidebarWidth] = useState(240);
@@ -152,6 +184,8 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     }
   }, [
     activeDraftId,
+    activeThreadId,
+    setActiveThreadId,
     draft,
     editorTitle,
     editorContent,
@@ -497,6 +531,8 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
             </div>
 
             <WritingAssistantPane
+              threadId={activeThreadId}
+              onSelectThread={handleSelectThread}
               onClose={() => {
                 setIsAssistantOpen(false);
                 if (mobileActiveTab === "assistant") {

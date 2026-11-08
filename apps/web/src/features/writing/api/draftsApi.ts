@@ -19,6 +19,8 @@ import type {
   DraftAssetListResponse,
   SyncTexForwardResult,
   SyncTexInverseResult,
+  DraftThreadResponse,
+  DraftMessageItem,
 } from "../types";
 
 export const draftsApi = {
@@ -247,6 +249,46 @@ export const draftsApi = {
   },
 
   /**
+   * GET /api/v1/drafts/{id}/threads
+   * List conversation threads for a writing draft.
+   */
+  async listDraftThreads(draftId: string): Promise<DraftThreadResponse[]> {
+    return apiClient<DraftThreadResponse[]>(`/drafts/${draftId}/threads`, {
+      method: "GET",
+    });
+  },
+
+  /**
+   * POST /api/v1/drafts/{id}/threads
+   * Create a new conversation thread for a writing draft.
+   */
+  async createDraftThread(
+    draftId: string,
+    title?: string
+  ): Promise<DraftThreadResponse> {
+    return apiClient<DraftThreadResponse>(`/drafts/${draftId}/threads`, {
+      method: "POST",
+      body: JSON.stringify(title ? { title } : {}),
+    });
+  },
+
+  /**
+   * GET /api/v1/drafts/{id}/threads/{thread_id}/messages
+   * List persisted messages for a specific draft conversation thread.
+   */
+  async listThreadMessages(
+    draftId: string,
+    threadId: string
+  ): Promise<DraftMessageItem[]> {
+    return apiClient<DraftMessageItem[]>(
+      `/drafts/${draftId}/threads/${threadId}/messages`,
+      {
+        method: "GET",
+      }
+    );
+  },
+
+  /**
    * POST /api/v1/drafts/{id}/chat:stream
    * Stream unbuffered SSE responses for AI Co-Author assistant.
    */
@@ -259,13 +301,27 @@ export const draftsApi = {
       onReasoning?: (text: string) => void;
       onComplete?: (data: any) => void;
       onError?: (err: any) => void;
+      onThreadCreated?: (payload: {
+        thread_id: string;
+        title: string;
+        workspace_type?: string;
+      }) => void;
       signal?: AbortSignal;
       model?: string;
       reasoningEffort?: string;
+      threadId?: string | null;
+      thread_id?: string | null;
     },
     options?: {
       model?: string;
       reasoningEffort?: string;
+      threadId?: string | null;
+      thread_id?: string | null;
+      onThreadCreated?: (payload: {
+        thread_id: string;
+        title: string;
+        workspace_type?: string;
+      }) => void;
     }
   ): Promise<void> {
     const url = resolveApiUrl(`/drafts/${id}/chat:stream`);
@@ -287,6 +343,11 @@ export const draftsApi = {
 
     const effectiveModel = options?.model ?? callbacks.model;
     const effectiveReasoningEffort = options?.reasoningEffort ?? callbacks.reasoningEffort;
+    const effectiveThreadId =
+      options?.thread_id ??
+      options?.threadId ??
+      callbacks.thread_id ??
+      callbacks.threadId;
 
     const bodyPayload: Record<string, any> = {
       prompt,
@@ -297,6 +358,9 @@ export const draftsApi = {
     }
     if (effectiveReasoningEffort) {
       bodyPayload.reasoning_effort = effectiveReasoningEffort;
+    }
+    if (effectiveThreadId) {
+      bodyPayload.thread_id = effectiveThreadId;
     }
 
     let hasStreamedTokens = false;
@@ -316,6 +380,22 @@ export const draftsApi = {
         try {
           const parsed = JSON.parse(event.data);
           const evName = event.event || parsed.type || parsed.event;
+
+          // Multi-thread notification
+          if (evName === "thread") {
+            const threadPayload = {
+              thread_id:
+                parsed.thread_id ||
+                parsed.data?.thread_id ||
+                parsed.id ||
+                parsed.data?.id,
+              title: parsed.title || parsed.data?.title || "",
+              workspace_type:
+                parsed.workspace_type || parsed.data?.workspace_type || "writing",
+            };
+            callbacks.onThreadCreated?.(threadPayload);
+            options?.onThreadCreated?.(threadPayload);
+          }
 
           // Reasoning trace detection
           if (evName === "reasoning" || evName === "thought") {
@@ -408,13 +488,27 @@ export const draftsApi = {
       onReasoning?: (text: string) => void;
       onComplete?: (data: any) => void;
       onError?: (err: any) => void;
+      onThreadCreated?: (payload: {
+        thread_id: string;
+        title: string;
+        workspace_type?: string;
+      }) => void;
       signal?: AbortSignal;
       model?: string;
       reasoningEffort?: string;
+      threadId?: string | null;
+      thread_id?: string | null;
     },
     options?: {
       model?: string;
       reasoningEffort?: string;
+      threadId?: string | null;
+      thread_id?: string | null;
+      onThreadCreated?: (payload: {
+        thread_id: string;
+        title: string;
+        workspace_type?: string;
+      }) => void;
     }
   ): Promise<void> {
     return options !== undefined
