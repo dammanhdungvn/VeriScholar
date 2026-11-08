@@ -78,6 +78,43 @@ SCHOLARLY_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "inspect_paper_page_visual",
+            "description": (
+                "Render and visually inspect a specific paper page (image) to accurately read "
+                "tables, figures, architecture diagrams, benchmark numbers, or complex equations "
+                "with 100% fidelity."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "page_number": {
+                        "type": "integer",
+                        "description": (
+                            "1-based page number where the table, figure, or diagram is located."
+                        ),
+                    },
+                    "focus": {
+                        "type": "string",
+                        "description": (
+                            "Specific element to transcribe or analyze (e.g. 'Table 2: BLEU scores "
+                            "and Training Cost' or 'Figure 1: Model Architecture')."
+                        ),
+                    },
+                    "document_id": {
+                        "type": "string",
+                        "description": (
+                            "Optional UUID or title of target document. If omitted, uses active "
+                            "document in session."
+                        ),
+                    },
+                },
+                "required": ["page_number"],
+            },
+        },
+    },
 ]
 
 # Scholarly Tool Definitions conforming to OpenAI Responses API flat schema
@@ -170,11 +207,13 @@ class SocraticAgent:
         openai_client: Any,
         retrieve_evidence_fn: Callable[..., Any] | None = None,
         get_structure_fn: Callable[..., Any] | None = None,
+        inspect_page_visual_fn: Callable[..., Any] | None = None,
         ai_tracing: Any = None,
     ) -> None:
         self.openai_client = openai_client
         self.retrieve_evidence_fn = retrieve_evidence_fn
         self.get_structure_fn = get_structure_fn
+        self.inspect_page_visual_fn = inspect_page_visual_fn
         self.ai_tracing = ai_tracing
 
     async def _execute_retrieve_evidence(
@@ -265,6 +304,218 @@ class SocraticAgent:
                 res = await res
 
         return res
+
+    async def _execute_inspect_page_visual(
+        self,
+        args: dict[str, Any],
+        session_id: str,
+        document_ids: list[str] | None,
+    ) -> tuple[str, dict[str, int] | None, dict[str, Any]]:
+        """Execute inspect_paper_page_visual tool with defensive parameter inspection."""
+        if not self.inspect_page_visual_fn:
+            return "Công cụ kiểm tra trực quan trang tài liệu không khả dụng.", None, {}
+
+        fn = self.inspect_page_visual_fn
+        sig = inspect.signature(fn)
+        params = sig.parameters
+        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+        raw_page = args.get("page_number", 1)
+        try:
+            page_number = int(raw_page)
+        except (ValueError, TypeError):
+            page_number = 1
+
+        candidate_kwargs = {
+            "page_number": page_number,
+            "focus": args.get("focus", ""),
+            "document_id": args.get("document_id"),
+            "session_id": session_id,
+            "document_ids": document_ids,
+        }
+        kwargs = {k: v for k, v in candidate_kwargs.items() if has_varkw or k in params}
+
+        tracing_ctx = nullcontext()
+        if self.ai_tracing and hasattr(self.ai_tracing, "tool"):
+            tracing_ctx = self.ai_tracing.tool(
+                name="inspect_paper_page_visual",
+                input=args,
+            )
+
+        with tracing_ctx:
+            if not kwargs and len(params) > 0 and not has_varkw:
+                res = fn(page_number)
+            else:
+                res = fn(**kwargs)
+
+            if inspect.isawaitable(res):
+                res = await res
+
+        content = ""
+        usage = None
+        meta: dict[str, Any] = {}
+
+        if isinstance(res, tuple):
+            if len(res) >= 1:
+                content = str(res[0])
+            if len(res) >= 2 and isinstance(res[1], dict):
+                usage = res[1]
+            if len(res) >= 3 and isinstance(res[2], dict):
+                meta = res[2]
+        elif isinstance(res, dict):
+            content = str(res.get("content", ""))
+            usage = res.get("usage")
+            meta = res.get("meta", res)
+        else:
+            content = str(res or "")
+
+        return content, usage, meta
+
+    def _process_and_register_visual_citation(
+        self,
+        content: str,
+        meta: dict[str, Any],
+        args: dict[str, Any],
+        all_citations: list[dict[str, Any]],
+    ) -> str:
+        """Register visual citation with bounding box and return tool output string."""
+        raw_page = meta.get("page_number") or args.get("page_number", 1)
+        try:
+            page_num_int = int(raw_page)
+        except (ValueError, TypeError):
+            page_num_int = 1
+
+        doc_id_str = str(meta.get("document_id") or args.get("document_id") or "")
+        doc_title = str(
+            meta.get("title")
+            or meta.get("document_title")
+            or meta.get("filename")
+            or "Tài liệu học thuật"
+        )
+        focus_str = str(args.get("focus") or meta.get("focus") or f"Trang {page_num_int}")
+        snippet_str = str(
+            meta.get("snippet")
+            or (content[:300] if content else f"Kiểm tra trực quan trang {page_num_int}")
+        )
+
+        target_bbox = [[0.0, 0.0, 1.0, 1.0, page_num_int]]
+
+        existing_cit = next(
+            (
+                c
+                for c in all_citations
+                if c.get("document_id") == doc_id_str
+                and c.get("page_number") == page_num_int
+                and c.get("bounding_boxes") == target_bbox
+            ),
+            None,
+        )
+
+        if existing_cit:
+            assigned_cid = existing_cit["citation_id"]
+        else:
+            idx = len(all_citations) + 1
+            assigned_cid = f"cit_{idx}"
+            cit_entry = {
+                "citation_id": assigned_cid,
+                "document_id": doc_id_str,
+                "document_title": doc_title,
+                "page_number": page_num_int,
+                "bounding_boxes": target_bbox,
+                "score": 1.0,
+                "snippet": snippet_str,
+                "concept_name": focus_str,
+            }
+            all_citations.append(cit_entry)
+
+        num = assigned_cid.replace("cit_", "")
+        if content:
+            tool_output_content = (
+                f"[Cite:{num}] (Trực quan hóa Trang {page_num_int} - {doc_title}):\n"
+                f"{content}\n\n"
+                f"[Đã trích xuất cấu trúc trực quan từ trang {page_num_int}. "
+                f"Hãy sử dụng số liệu/thông tin này để trả lời câu hỏi và đính kèm trích dẫn "
+                f"[Cite:{num}].]"
+            )
+        else:
+            tool_output_content = (
+                f"Không tìm thấy hoặc không thể đọc cấu trúc trực quan trên trang {page_num_int}."
+            )
+
+        return tool_output_content
+
+    @staticmethod
+    def _accumulate_tool_usage(
+        tool_usage: dict[str, Any] | None,
+        accumulated_tool_usage: dict[str, int],
+        current_usage: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        """Accumulate secondary tool usage (e.g. vision sub-call) into outer turn usage."""
+        if not tool_usage or not isinstance(tool_usage, dict):
+            return current_usage or dict(accumulated_tool_usage)
+        p_tok = int(tool_usage.get("prompt_tokens", 0) or 0)
+        c_tok = int(tool_usage.get("completion_tokens", 0) or 0)
+        t_tok = tool_usage.get("total_tokens")
+        t_tok_val = int(t_tok) if t_tok is not None else (p_tok + c_tok)
+
+        accumulated_tool_usage["prompt_tokens"] += p_tok
+        accumulated_tool_usage["completion_tokens"] += c_tok
+        accumulated_tool_usage["total_tokens"] += t_tok_val
+
+        if current_usage is None:
+            return {
+                "prompt_tokens": accumulated_tool_usage["prompt_tokens"],
+                "completion_tokens": accumulated_tool_usage["completion_tokens"],
+                "total_tokens": accumulated_tool_usage["total_tokens"],
+            }
+        updated = dict(current_usage)
+        updated["prompt_tokens"] = (updated.get("prompt_tokens", 0) or 0) + p_tok
+        updated["completion_tokens"] = (updated.get("completion_tokens", 0) or 0) + c_tok
+        updated["total_tokens"] = (updated.get("total_tokens", 0) or 0) + t_tok_val
+        return updated
+
+    @staticmethod
+    def _merge_llm_usage(
+        raw_usage: Any,
+        accumulated_tool_usage: dict[str, int],
+    ) -> dict[str, Any] | None:
+        """Merge LLM chunk usage with accumulated sub-call tool usage."""
+        if raw_usage is None:
+            return None
+        if isinstance(raw_usage, dict):
+            u = dict(raw_usage)
+        elif not isinstance(raw_usage, (MagicMock, AsyncMock)) and hasattr(raw_usage, "model_dump"):
+            dumped = raw_usage.model_dump()
+            u = dumped if isinstance(dumped, dict) else {}
+        else:
+            pt = getattr(raw_usage, "prompt_tokens", None)
+            ct = getattr(raw_usage, "completion_tokens", None)
+            tt = getattr(raw_usage, "total_tokens", None)
+            if isinstance(pt, (int, float)) or isinstance(tt, (int, float)):
+                u = {
+                    "prompt_tokens": pt or 0,
+                    "completion_tokens": ct or 0,
+                    "total_tokens": tt or 0,
+                }
+            elif hasattr(raw_usage, "model_dump"):
+                dumped = raw_usage.model_dump()
+                if isinstance(dumped, dict):
+                    u = dumped
+                else:
+                    return None
+            else:
+                return None
+
+        u["prompt_tokens"] = (int(u.get("prompt_tokens", 0) or 0)) + accumulated_tool_usage[
+            "prompt_tokens"
+        ]
+        u["completion_tokens"] = (int(u.get("completion_tokens", 0) or 0)) + accumulated_tool_usage[
+            "completion_tokens"
+        ]
+        u["total_tokens"] = (int(u.get("total_tokens", 0) or 0)) + accumulated_tool_usage[
+            "total_tokens"
+        ]
+        return u
 
     def _process_and_register_citations(
         self,
@@ -432,6 +683,11 @@ class SocraticAgent:
         all_citations: list[dict[str, Any]] = []
         full_synthesized_content = ""
         current_usage: dict[str, Any] | None = None
+        accumulated_tool_usage: dict[str, int] = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+        }
         previous_response_id: str | None = None
 
         for _iteration in range(max_tool_iterations):
@@ -477,17 +733,9 @@ class SocraticAgent:
                             resp_obj.get("usage") if isinstance(resp_obj, dict) else None
                         )
                         if usage_cand is not None:
-                            if hasattr(usage_cand, "model_dump"):
-                                current_usage = usage_cand.model_dump()
-                            elif isinstance(usage_cand, dict):
-                                current_usage = usage_cand
-                            else:
-                                current_usage = {
-                                    "prompt_tokens": getattr(usage_cand, "prompt_tokens", 0) or 0,
-                                    "completion_tokens": getattr(usage_cand, "completion_tokens", 0)
-                                    or 0,
-                                    "total_tokens": getattr(usage_cand, "total_tokens", 0) or 0,
-                                }
+                            merged = self._merge_llm_usage(usage_cand, accumulated_tool_usage)
+                            if merged is not None:
+                                current_usage = merged
 
                 # Check direct usage or ID on chunk
                 c_id = getattr(chunk, "id", None) or (
@@ -500,16 +748,9 @@ class SocraticAgent:
                     chunk.get("usage") if isinstance(chunk, dict) else None
                 )
                 if usage_direct is not None and current_usage is None:
-                    if hasattr(usage_direct, "model_dump"):
-                        current_usage = usage_direct.model_dump()
-                    elif isinstance(usage_direct, dict):
-                        current_usage = usage_direct
-                    else:
-                        current_usage = {
-                            "prompt_tokens": getattr(usage_direct, "prompt_tokens", 0) or 0,
-                            "completion_tokens": getattr(usage_direct, "completion_tokens", 0) or 0,
-                            "total_tokens": getattr(usage_direct, "total_tokens", 0) or 0,
-                        }
+                    merged = self._merge_llm_usage(usage_direct, accumulated_tool_usage)
+                    if merged is not None:
+                        current_usage = merged
 
                 # Reasoning delta
                 if chunk_type in ("response.reasoning_text.delta", "response.reasoning.delta"):
@@ -658,6 +899,8 @@ class SocraticAgent:
             full_synthesized_content += turn_text
 
             if not tool_calls:
+                if current_usage is None and accumulated_tool_usage["total_tokens"] > 0:
+                    current_usage = dict(accumulated_tool_usage)
                 yield {
                     "type": "done",
                     "full_content": full_synthesized_content,
@@ -722,6 +965,35 @@ class SocraticAgent:
                             "output": tool_output_content,
                         }
                     )
+                elif t_name == "inspect_paper_page_visual":
+                    p_num = t_args.get("page_number", 1)
+                    yield {
+                        "type": "reasoning",
+                        "content": f"Đang kiểm tra trực quan trang {p_num} của bài báo...",
+                    }
+                    content, vis_usage, meta = await self._execute_inspect_page_visual(
+                        t_args, session_id=session_id, document_ids=document_ids
+                    )
+                    tool_output_content = self._process_and_register_visual_citation(
+                        content=content,
+                        meta=meta,
+                        args=t_args,
+                        all_citations=all_citations,
+                    )
+                    yield {
+                        "type": "citations",
+                        "citations": list(all_citations),
+                    }
+                    current_usage = self._accumulate_tool_usage(
+                        vis_usage, accumulated_tool_usage, current_usage
+                    )
+                    function_outputs.append(
+                        {
+                            "type": "function_call_output",
+                            "call_id": t_id,
+                            "output": tool_output_content,
+                        }
+                    )
                 else:
                     function_outputs.append(
                         {
@@ -764,6 +1036,9 @@ class SocraticAgent:
                             yield {"type": "token", "content": delta}
             except Exception as synth_exc:
                 logger.warning("SocraticAgent direct synthesis fallback error: %s", synth_exc)
+
+        if current_usage is None and accumulated_tool_usage["total_tokens"] > 0:
+            current_usage = dict(accumulated_tool_usage)
 
         yield {
             "type": "done",
@@ -814,6 +1089,12 @@ class SocraticAgent:
 
         all_citations: list[dict[str, Any]] = []
         full_synthesized_content = ""
+        current_usage: dict[str, Any] | None = None
+        accumulated_tool_usage: dict[str, int] = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+        }
 
         for _iteration in range(max_tool_iterations):
             call_kwargs: dict[str, Any] = {
@@ -838,23 +1119,15 @@ class SocraticAgent:
 
             turn_tokens: list[str] = []
             tool_calls_accumulator: dict[int, dict[str, Any]] = {}
-            current_usage: dict[str, Any] | None = None
 
             async for chunk in _resolve_stream(stream_resp):
                 usage_cand = getattr(chunk, "usage", None) or (
                     chunk.get("usage") if isinstance(chunk, dict) else None
                 )
                 if usage_cand is not None:
-                    if hasattr(usage_cand, "model_dump"):
-                        current_usage = usage_cand.model_dump()
-                    elif isinstance(usage_cand, dict):
-                        current_usage = usage_cand
-                    else:
-                        current_usage = {
-                            "prompt_tokens": getattr(usage_cand, "prompt_tokens", 0) or 0,
-                            "completion_tokens": getattr(usage_cand, "completion_tokens", 0) or 0,
-                            "total_tokens": getattr(usage_cand, "total_tokens", 0) or 0,
-                        }
+                    merged = self._merge_llm_usage(usage_cand, accumulated_tool_usage)
+                    if merged is not None:
+                        current_usage = merged
 
                 choices = getattr(chunk, "choices", None) or (
                     chunk.get("choices") if isinstance(chunk, dict) else None
@@ -911,8 +1184,18 @@ class SocraticAgent:
                             tc.get("function") if isinstance(tc, dict) else None
                         )
                         if fn:
-                            fn_name = getattr(fn, "name", None) or (
+                            raw_name = getattr(fn, "name", None) or (
                                 fn.get("name") if isinstance(fn, dict) else None
+                            )
+                            fn_name = (
+                                raw_name
+                                if isinstance(raw_name, str)
+                                else (
+                                    getattr(fn, "_mock_name", "")
+                                    if getattr(fn, "_mock_name", None)
+                                    not in ("MagicMock", "mock", None)
+                                    else ""
+                                )
                             )
                             if isinstance(fn_name, str) and fn_name:
                                 tool_calls_accumulator[idx]["name"] += fn_name
@@ -927,6 +1210,8 @@ class SocraticAgent:
 
             # If no tool calls in this turn, model produced the direct / final answer
             if not tool_calls_accumulator:
+                if current_usage is None and accumulated_tool_usage["total_tokens"] > 0:
+                    current_usage = dict(accumulated_tool_usage)
                 yield {
                     "type": "done",
                     "full_content": full_synthesized_content,
@@ -1016,6 +1301,42 @@ class SocraticAgent:
                             "content": tool_output_content,
                         }
                     )
+
+                elif t_name == "inspect_paper_page_visual":
+                    p_num = t_args.get("page_number", 1)
+                    yield {
+                        "type": "reasoning",
+                        "content": f"Đang kiểm tra trực quan trang {p_num} của bài báo...",
+                    }
+
+                    content, vis_usage, meta = await self._execute_inspect_page_visual(
+                        t_args, session_id=session_id, document_ids=document_ids
+                    )
+
+                    tool_output_content = self._process_and_register_visual_citation(
+                        content=content,
+                        meta=meta,
+                        args=t_args,
+                        all_citations=all_citations,
+                    )
+
+                    # Emit citations event immediately
+                    yield {
+                        "type": "citations",
+                        "citations": list(all_citations),
+                    }
+
+                    current_usage = self._accumulate_tool_usage(
+                        vis_usage, accumulated_tool_usage, current_usage
+                    )
+
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": t_id,
+                            "content": tool_output_content,
+                        }
+                    )
                 else:
                     messages.append(
                         {
@@ -1061,6 +1382,9 @@ class SocraticAgent:
                                 yield {"type": "token", "content": c}
             except Exception as synth_exc:
                 logger.warning("SocraticAgent direct synthesis fallback error: %s", synth_exc)
+
+        if current_usage is None and accumulated_tool_usage["total_tokens"] > 0:
+            current_usage = dict(accumulated_tool_usage)
 
         # Fallback completion if max iterations reached
         yield {

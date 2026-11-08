@@ -724,3 +724,129 @@ async def test_socratic_agent_responses_api_404_dynamically_falls_back_to_chat_c
         "Responses API endpoint not found (404). Falling back transparently to Chat Completions."
         in caplog.text
     )
+
+
+@pytest.mark.asyncio
+async def test_socratic_agent_registers_and_executes_visual_page_inspection():
+    from api.agents.socratic_agent import RESPONSES_SCHOLARLY_TOOLS, SCHOLARLY_TOOLS, SocraticAgent
+
+    # 1. Verify schema definitions
+    responses_tool_names = [
+        t["name"] for t in RESPONSES_SCHOLARLY_TOOLS if t.get("type") == "function"
+    ]
+    assert "inspect_paper_page_visual" in responses_tool_names
+
+    chat_tool_names = [
+        t["function"]["name"] for t in SCHOLARLY_TOOLS if t.get("type") == "function"
+    ]
+    assert "inspect_paper_page_visual" in chat_tool_names
+
+    # 2. Verify agent execution calling visual inspection
+    mock_visual_fn = AsyncMock(
+        return_value=(
+            "| Model | BLEU |\n|---|---|\n| Transformer | 28.4 |",
+            {"prompt_tokens": 1500, "completion_tokens": 120},
+            {"page_number": 8, "title": "Attention Paper", "document_id": "doc-123"},
+        )
+    )
+    mock_openai = MagicMock()
+    mock_fc = MagicMock(id="call_vis_1")
+    mock_fc.function.name = "inspect_paper_page_visual"
+    mock_fc.function.arguments = '{"page_number": 8, "focus": "Table 2"}'
+    chunk_call = MagicMock(choices=[MagicMock(delta=MagicMock(tool_calls=[mock_fc], content=None))])
+    chunk_synth = MagicMock(
+        choices=[MagicMock(delta=MagicMock(tool_calls=None, content="Bảng số liệu Table 2:"))]
+    )
+    mock_openai.chat.completions.create = AsyncMock(
+        side_effect=[
+            AsyncMock(__aiter__=AsyncMock(return_value=iter([chunk_call])))(),
+            AsyncMock(__aiter__=AsyncMock(return_value=iter([chunk_synth])))(),
+        ]
+    )
+
+    agent = SocraticAgent(openai_client=mock_openai, inspect_page_visual_fn=mock_visual_fn)
+    events = []
+    async for evt in agent.execute_turn(
+        user_query="Số liệu Table 2", session_id="s1", model="gpt-6-luna"
+    ):
+        events.append(evt)
+
+    types = [e["type"] for e in events]
+    assert "citations" in types
+    assert "token" in types
+    assert mock_visual_fn.called
+
+    cit_event = next(e for e in events if e["type"] == "citations")
+    assert cit_event["citations"][0]["bounding_boxes"] == [[0.0, 0.0, 1.0, 1.0, 8]]
+    assert cit_event["citations"][0]["page_number"] == 8
+    assert cit_event["citations"][0]["document_id"] == "doc-123"
+
+    done_event = next(e for e in events if e["type"] == "done")
+    assert done_event["usage"] is not None
+    assert done_event["usage"]["prompt_tokens"] >= 1500
+    assert done_event["usage"]["completion_tokens"] >= 120
+
+
+@pytest.mark.asyncio
+async def test_socratic_agent_executes_visual_page_inspection_responses_api():
+    from api.agents.socratic_agent import SocraticAgent
+
+    mock_visual_fn = AsyncMock(
+        return_value=(
+            "| Model | BLEU |\n|---|---|\n| Transformer | 28.4 |",
+            {"prompt_tokens": 1500, "completion_tokens": 120},
+            {"page_number": 8, "title": "Attention Paper", "document_id": "doc-123"},
+        )
+    )
+    mock_openai = MagicMock()
+    mock_item_fc = MagicMock(
+        type="function_call",
+        call_id="call_resp_vis_1",
+        name="inspect_paper_page_visual",
+        arguments='{"page_number": 8, "focus": "Table 2"}',
+    )
+    chunk_item_added = MagicMock(type="response.output_item.added", item=mock_item_fc)
+    chunk_item_done = MagicMock(type="response.output_item.done", item=mock_item_fc)
+
+    chunk_token = MagicMock(
+        type="response.output_text.delta", delta="Bảng số liệu Table 2: BLEU 28.4 [Cite:1]"
+    )
+    chunk_completed = MagicMock(
+        type="response.completed",
+        response=MagicMock(
+            usage={"prompt_tokens": 300, "completion_tokens": 50, "total_tokens": 350},
+            id="resp_vis_1",
+        ),
+    )
+
+    mock_openai.responses.create = AsyncMock(
+        side_effect=[
+            AsyncMock(
+                __aiter__=AsyncMock(return_value=iter([chunk_item_added, chunk_item_done]))
+            )(),
+            AsyncMock(__aiter__=AsyncMock(return_value=iter([chunk_token, chunk_completed])))(),
+        ]
+    )
+
+    agent = SocraticAgent(openai_client=mock_openai, inspect_page_visual_fn=mock_visual_fn)
+    events = []
+    async for evt in agent.execute_turn(
+        user_query="Số liệu Table 2", session_id="s1", model="gpt-6-luna"
+    ):
+        events.append(evt)
+
+    types = [e["type"] for e in events]
+    assert "citations" in types
+    assert "token" in types
+    assert mock_visual_fn.called
+
+    cit_event = next(e for e in events if e["type"] == "citations")
+    assert cit_event["citations"][0]["bounding_boxes"] == [[0.0, 0.0, 1.0, 1.0, 8]]
+    assert cit_event["citations"][0]["page_number"] == 8
+
+    done_event = next(e for e in events if e["type"] == "done")
+    assert done_event["usage"] is not None
+    # 300 + 1500 = 1800 prompt tokens
+    assert done_event["usage"]["prompt_tokens"] == 1800
+    # 50 + 120 = 170 completion tokens
+    assert done_event["usage"]["completion_tokens"] == 170
