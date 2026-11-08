@@ -6,8 +6,24 @@ from typing import Any
 from uuid import UUID
 
 import pymupdf
+from api.core.config import resolve_openai_model
 
 logger = logging.getLogger(__name__)
+
+TEXT_ONLY_MODELS: frozenset[str] = frozenset(
+    {
+        "o3-mini",
+        "o1-mini",
+        "o1-preview",
+        "o1",
+    }
+)
+
+
+def supports_vision(model: str) -> bool:
+    """Check if model supports image inputs in chat completions."""
+    canonical = resolve_openai_model(model).lower()
+    return canonical not in TEXT_ONLY_MODELS
 
 
 def render_pdf_page_to_png_base64(pdf_bytes: bytes, page_number: int, dpi: int = 150) -> str:
@@ -117,3 +133,74 @@ def resolve_session_document(
         return session_documents[0]
 
     return None
+
+
+async def execute_vision_extraction(
+    openai_client: Any,
+    image_data_url: str,
+    model: str = "gpt-6-luna",
+    focus: str | None = None,
+    system_prompt: str | None = None,
+) -> tuple[str, dict[str, int]]:
+    """Execute focused multimodal vision extraction on a rendered page image.
+
+    Args:
+        openai_client: Async OpenAI client instance.
+        image_data_url: Base64 data URL string (data:image/png;base64,...).
+        model: Requested model name. If text-only (e.g. o3-mini), routes to gpt-6-luna.
+        focus: Specific element or question to inspect (e.g. 'Table 2', 'Figure 1').
+        system_prompt: Custom system prompt instructions.
+
+    Returns:
+        Tuple of (extracted_markdown_content, usage_tokens_dict).
+    """
+    vision_model = model if supports_vision(model) else "gpt-6-luna"
+
+    sys_content = system_prompt or (
+        "You are an expert scientific document visual analyst. "
+        "Transcribe tables, figures, formulas, or diagrams on this page "
+        "with 100% precision into clean GitHub-Flavored Markdown. "
+        "Preserve all numbers, symbols, column alignments, and scientific "
+        "notations exactly as shown."
+    )
+    user_text = focus or "Transcribe tables, figures, formulas on this page into clean Markdown."
+
+    messages = [
+        {
+            "role": "system",
+            "content": sys_content,
+        },
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": user_text,
+                },
+                {
+                    "type": "image_url",
+                    "image_url": {"url": image_data_url},
+                },
+            ],
+        },
+    ]
+
+    response = await openai_client.chat.completions.create(
+        model=vision_model,
+        messages=messages,
+    )
+
+    content = ""
+    if response and hasattr(response, "choices") and response.choices:
+        choice = response.choices[0]
+        msg = getattr(choice, "message", None)
+        if msg and hasattr(msg, "content"):
+            content = msg.content or ""
+
+    usage_dict = {"prompt_tokens": 0, "completion_tokens": 0}
+    if response and hasattr(response, "usage") and response.usage:
+        usage = response.usage
+        usage_dict["prompt_tokens"] = getattr(usage, "prompt_tokens", 0) or 0
+        usage_dict["completion_tokens"] = getattr(usage, "completion_tokens", 0) or 0
+
+    return content, usage_dict

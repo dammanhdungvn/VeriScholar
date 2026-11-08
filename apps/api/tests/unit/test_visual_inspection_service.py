@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
@@ -51,3 +51,53 @@ def test_resolve_session_document_fallback_single_doc():
     assert resolve_session_document("non-existent-query", [doc1]) == doc1
     # Multiple docs fallback when query does not match and no default provided
     assert resolve_session_document("non-existent-query", [doc1, MagicMock(id=uuid4())]) is None
+
+
+@pytest.mark.asyncio
+async def test_execute_vision_extraction_routes_and_transcribes():
+    from api.services.visual_inspection_service import execute_vision_extraction
+
+    mock_client = MagicMock()
+    mock_resp = MagicMock()
+    mock_resp.choices = [
+        MagicMock(
+            message=MagicMock(content="| Model | BLEU |\n|---|---|\n| Transformer (big) | 28.4 |")
+        )
+    ]
+    mock_resp.usage = MagicMock(prompt_tokens=1200, completion_tokens=150)
+    mock_client.chat.completions.create = AsyncMock(return_value=mock_resp)
+
+    content, usage = await execute_vision_extraction(
+        openai_client=mock_client,
+        image_data_url="data:image/png;base64,dummy",
+        model="gpt-6-luna",
+        focus="Table 2",
+    )
+    assert "Transformer (big)" in content
+    assert usage["prompt_tokens"] == 1200
+    assert usage["completion_tokens"] == 150
+    # Verify vision model call payload includes image_url
+    call_args = mock_client.chat.completions.create.call_args.kwargs
+    messages = call_args["messages"]
+    assert any("image_url" in str(m) for m in messages)
+
+
+@pytest.mark.asyncio
+async def test_execute_vision_extraction_routes_text_only_model_to_gpt6_luna():
+    from api.services.visual_inspection_service import execute_vision_extraction
+
+    mock_client = MagicMock()
+    mock_resp = MagicMock()
+    mock_resp.choices = [MagicMock(message=MagicMock(content="Figure 1 extracted"))]
+    mock_resp.usage = MagicMock(prompt_tokens=800, completion_tokens=100)
+    mock_client.chat.completions.create = AsyncMock(return_value=mock_resp)
+
+    content, usage = await execute_vision_extraction(
+        openai_client=mock_client,
+        image_data_url="data:image/png;base64,dummy",
+        model="o3-mini",
+        focus="Figure 1",
+    )
+    assert content == "Figure 1 extracted"
+    call_args = mock_client.chat.completions.create.call_args.kwargs
+    assert call_args["model"] == "gpt-6-luna"

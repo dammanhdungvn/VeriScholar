@@ -641,7 +641,7 @@ class SocraticAgent:
         conversation_history: list[dict[str, Any]] | None = None,
         document_ids: list[str] | None = None,
         system_prompt: str | None = None,
-        max_tool_iterations: int = 3,
+        max_tool_iterations: int = 4,
         **kwargs: Any,
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute a conversational research turn using native OpenAI Responses API."""
@@ -1056,7 +1056,7 @@ class SocraticAgent:
         conversation_history: list[dict[str, Any]] | None = None,
         document_ids: list[str] | None = None,
         system_prompt: str | None = None,
-        max_tool_iterations: int = 3,
+        max_tool_iterations: int = 4,
         **kwargs: Any,
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute a conversational research turn using Chat Completions API with tool calling."""
@@ -1403,7 +1403,7 @@ class SocraticAgent:
         conversation_history: list[dict[str, Any]] | None = None,
         document_ids: list[str] | None = None,
         system_prompt: str | None = None,
-        max_tool_iterations: int = 3,
+        max_tool_iterations: int = 4,
         **kwargs: Any,
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute a conversational research turn with tool calling and SSE streaming."""

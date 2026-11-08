@@ -483,6 +483,7 @@ async def test_socratic_agent_deduplicates_citations_across_tool_calls():
         user_query="Giải thích cơ chế attention",
         session_id="sess-dedup",
         model="gpt-6-luna",
+        max_tool_iterations=3,
     ):
         events.append(event)
 

@@ -3,11 +3,14 @@
 import asyncio
 import inspect
 import json
+import os
 import re
 import time
 from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from enum import Enum
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -36,6 +39,12 @@ from api.services.ai_tracing_service import (
 )
 from api.services.embedding_service import EmbeddingService
 from api.services.semantic_reranker_service import SemanticRerankerService
+from api.services.visual_inspection_service import (
+    execute_vision_extraction,
+    render_pdf_page_to_png_base64,
+    resolve_session_document,
+)
+from core.ports.storage import IBlobStoragePort
 from core.services.citation_parser import extract_citation_markers
 from core.services.guardrails import AIGuardrailsService
 from core.services.socratic_roadmap import extract_and_strip_bridge_hint
@@ -187,11 +196,20 @@ class SessionChatService:
         embedding_service: EmbeddingService | None = None,
         reranker_service: SemanticRerankerService | None = None,
         openai_client: Any | None = None,
+        storage: IBlobStoragePort | None = None,
     ) -> None:
         self.db = db
         self.ai_tracing = ai_tracing or AITracingService()
         self.reranker_service = reranker_service or SemanticRerankerService()
         self.openai_client = openai_client
+        self.storage = storage
+        if self.storage is None:
+            try:
+                from core.adapters.storage.local import LocalStorageAdapter
+
+                self.storage = LocalStorageAdapter(base_directory=settings.STORAGE_DIR)
+            except Exception:
+                self.storage = None
         if embedding_service is not None:
             self.embedding_service = embedding_service
         else:
@@ -2511,9 +2529,178 @@ class SessionChatService:
             "hãy giải thích trực quan khái niệm, đồng thời xuất thẻ gợi ý ở cuối câu "
             "theo đúng cú pháp:\n"
             '<bridge_hint ref_index="k" concept="Tên khái niệm" '
-            'reason="Lý do cần đọc bài tham khảo trước" />'
+            'reason="Lý do cần đọc bài tham khảo trước" />\n'
+            "9. Kiểm tra trực quan trang tài liệu (Visual Page Inspection): Khi người dùng "
+            "yêu cầu xem, trích xuất hoặc phân tích chi tiết bảng số liệu (table), biểu đồ, "
+            "hình vẽ kiến trúc (architecture diagram), sơ đồ thực nghiệm hoặc công thức phức tạp "
+            "trên một trang cụ thể, hãy chủ động gọi công cụ `inspect_paper_page_visual` với "
+            "số trang tương ứng. Công cụ này sẽ đọc trực quan hình ảnh trang để trích xuất bảng "
+            "Markdown hoặc phân tích chi tiết với độ chính xác 100%, thay vì phỏng đoán từ "
+            "văn bản thô."
             f"{abstract_warning}"
         )
+
+    async def _inspect_page_visual_for_agent(
+        self,
+        active_documents: list[Any],
+        client: Any,
+        resolved_model: str,
+        document_id: str | None = None,
+        page_number: int = 1,
+        focus: str | None = None,
+        **kwargs: Any,
+    ) -> tuple[str, dict[str, int], dict[str, Any]]:
+        """Render and extract visual content from a paper page for SocraticAgent."""
+        target_doc = resolve_session_document(
+            document_id_or_title=document_id,
+            session_documents=active_documents,
+        )
+        if not target_doc:
+            return (
+                "Tài liệu không xác định. Vui lòng cung cấp tên hoặc ID tài liệu hợp lệ.",
+                {"prompt_tokens": 0, "completion_tokens": 0},
+                {},
+            )
+
+        doc_id_str = str(getattr(target_doc, "id", ""))
+        doc_title_str = getattr(target_doc, "title", None) or getattr(target_doc, "filename", "")
+        meta_dict = {
+            "page_number": page_number,
+            "document_id": doc_id_str,
+            "title": doc_title_str,
+        }
+
+        # 1. Resolve PDF bytes
+        pdf_bytes: bytes | None = None
+        if hasattr(target_doc, "content_bytes") and isinstance(target_doc.content_bytes, bytes):
+            pdf_bytes = target_doc.content_bytes
+
+        if pdf_bytes is None:
+            content_hash = getattr(target_doc, "content_hash", None)
+            if content_hash:
+                storage_inst = self.storage
+                if storage_inst is None:
+                    try:
+                        from core.adapters.storage.local import LocalStorageAdapter
+
+                        storage_inst = LocalStorageAdapter(base_directory=settings.STORAGE_DIR)
+                    except Exception:
+                        storage_inst = None
+
+                if storage_inst and hasattr(storage_inst, "read_blob"):
+                    try:
+                        if hasattr(storage_inst, "blob_exists"):
+                            exists = await storage_inst.blob_exists(content_hash)
+                            if inspect.isawaitable(exists):
+                                exists = await exists
+                            if exists:
+                                res = storage_inst.read_blob(content_hash)
+                                if inspect.isawaitable(res):
+                                    res = await res
+                                pdf_bytes = res
+                        else:
+                            res = storage_inst.read_blob(content_hash)
+                            if inspect.isawaitable(res):
+                                res = await res
+                            pdf_bytes = res
+                    except Exception as e:
+                        logger.warning(
+                            "failed_reading_blob_from_storage",
+                            content_hash=content_hash,
+                            error=str(e),
+                        )
+
+        if pdf_bytes is None:
+            storage_path = getattr(target_doc, "storage_path", None)
+            if storage_path and os.path.isfile(storage_path):
+                try:
+                    with open(storage_path, "rb") as f:
+                        pdf_bytes = f.read()
+                except Exception as e:
+                    logger.warning(
+                        "failed_reading_file_from_storage_path",
+                        storage_path=storage_path,
+                        error=str(e),
+                    )
+
+        if pdf_bytes is None and getattr(target_doc, "content_hash", None):
+            c_hash = target_doc.content_hash
+            direct_path = Path(settings.STORAGE_DIR) / c_hash[:2] / c_hash[2:4] / c_hash
+            if direct_path.is_file():
+                pdf_bytes = direct_path.read_bytes()
+            else:
+                pdf_direct_path = direct_path.with_suffix(".pdf")
+                if pdf_direct_path.is_file():
+                    pdf_bytes = pdf_direct_path.read_bytes()
+
+        if pdf_bytes is None:
+            return (
+                f"Không tìm thấy tệp PDF vật lý cho tài liệu '{doc_title_str}'.",
+                {"prompt_tokens": 0, "completion_tokens": 0},
+                meta_dict,
+            )
+
+        # 2. Render page to PNG base64
+        try:
+            image_data_url = render_pdf_page_to_png_base64(
+                pdf_bytes, page_number=page_number, dpi=150
+            )
+        except Exception as e:
+            logger.warning(
+                "render_pdf_page_failed",
+                page=page_number,
+                error=str(e),
+            )
+            return (
+                f"Không thể kết xuất trang {page_number} thành hình ảnh: {e}",
+                {"prompt_tokens": 0, "completion_tokens": 0},
+                meta_dict,
+            )
+
+        # 3. Vision extraction with tracing
+        tracing_ctx = nullcontext()
+        if self.ai_tracing and hasattr(self.ai_tracing, "span"):
+            try:
+                tracing_ctx = self.ai_tracing.span(
+                    name="inspect_paper_page_visual",
+                    input={
+                        "page_number": page_number,
+                        "focus": focus,
+                        "document_id": doc_id_str,
+                    },
+                    as_type="generation",
+                )
+            except Exception:
+                tracing_ctx = nullcontext()
+
+        with tracing_ctx as sp:
+            try:
+                markdown_text, usage_dict = await execute_vision_extraction(
+                    openai_client=client,
+                    image_data_url=image_data_url,
+                    model=resolved_model,
+                    focus=focus,
+                )
+                if sp and hasattr(sp, "set_output"):
+                    try:
+                        sp.set_output({"content": markdown_text, "usage": usage_dict})
+                    except Exception:
+                        pass
+            except Exception as e:
+                logger.warning(
+                    "vision_extraction_failed",
+                    document_id=doc_id_str,
+                    page=page_number,
+                    error=str(e),
+                    exc_info=True,
+                )
+                return (
+                    f"Không thể phân tích thị giác trang {page_number}: {e}",
+                    {"prompt_tokens": 0, "completion_tokens": 0},
+                    meta_dict,
+                )
+
+        return markdown_text, usage_dict, meta_dict
 
     def _score_and_rank_chunks(self, chunks: list[Any], question: str) -> list[tuple[Any, float]]:
         """Rank document chunks dynamically using SemanticRerankerService (FlashRank ONNX).
@@ -4206,10 +4393,27 @@ class SessionChatService:
                                                 )
                                             )
 
+                                        async def _inspect_page_visual_callback(
+                                            document_id: str | None = None,
+                                            page_number: int = 1,
+                                            focus: str | None = None,
+                                            **kwargs: Any,
+                                        ) -> tuple[str, dict[str, int], dict[str, Any]]:
+                                            return await self._inspect_page_visual_for_agent(
+                                                active_documents=active_documents,
+                                                client=client,
+                                                resolved_model=resolved_model,
+                                                document_id=document_id,
+                                                page_number=page_number,
+                                                focus=focus,
+                                                **kwargs,
+                                            )
+
                                         agent = SocraticAgent(
                                             openai_client=client,
                                             retrieve_evidence_fn=_retrieve_evidence_for_agent,
                                             get_structure_fn=_get_structure_for_agent,
+                                            inspect_page_visual_fn=_inspect_page_visual_callback,
                                             ai_tracing=self.ai_tracing,
                                         )
 
@@ -4231,6 +4435,7 @@ class SessionChatService:
                                             conversation_history=chat_history_for_transform,
                                             document_ids=[str(d) for d in target_doc_ids],
                                             system_prompt=system_prompt,
+                                            max_tool_iterations=4,
                                         ):
                                             if await is_disconnected():
                                                 logger.warning(
