@@ -19,10 +19,10 @@ VeriScholar's current implementation suffers from architectural bottlenecks acro
 ### 1.2 Goals, Non-Goals, and Anti-Goals
 - **Goals:**
   - Make `/library` default to `List` view with `localStorage` persistence, clear bulk actions, and eliminate the floating AI FAB.
-  - Establish a unified **ReAct Agentic Sandbox Architecture** for `/writing`: equip the agent with real filesystem actuators (`read_file`, `write_file`, `edit_file_block`, `list_directory`, `run_latex_compiler`, `inspect_compiler_log`) running inside an isolated sandbox with self-healing compilation.
+  - Establish a unified **ReAct Agentic Sandbox Architecture** for `/writing`: equip the agent with real filesystem actuators (`read_file`, `write_file`, `edit_file_block`, `list_directory`, `run_latex_compiler`, `inspect_compiler_log`, `search_bibtex_keys`, `query_library_evidence`) running inside an isolated sandbox with self-healing compilation.
   - Implement a **Modular Skills Management System** where specialized markdown skills (`typography`, `tables-figures`, `bibtex`, `clsi-healing`, `literature-synthesis`) are loaded dynamically on demand.
-  - Unify `/graph` with a dedicated AI Research Sidebar supporting semantic discovery, Cytoscape Canvas Spotlight & Camera Auto-Fit (GraphRAG), and synchronized Article Navigation with smooth section anchor scrolling (GraphWiki).
-  - Migrate all AI services to the modern **OpenAI Responses API (`POST /v1/responses`)** with native function calling, streaming `reasoning` thoughts, structured tool call cycles, and robust error handling.
+  - Unify `/graph` with a dedicated AI Research Sidebar supporting semantic discovery, Knowledge Graph Canvas Spotlight & Camera Auto-Fit (extending existing high-performance D3-force canvas in `KnowledgeGraphCanvas.tsx`), and synchronized Article Navigation with smooth section anchor scrolling (GraphWiki).
+  - Migrate interactive conversational AI agents (`LatexCoauthorAgent` in `/writing` and `GraphAgent` in `/graph`, complementing the existing `SocraticAgent`) to the modern **OpenAI Responses API (`POST /v1/responses`)** with native function calling, streaming `reasoning` thoughts, structured tool call cycles, and robust error handling.
   - Pass all 4 Monorepo Verification Gates (Ruff, Pytest, Vitest, Vite Build) at every phase.
 - **Non-Goals:**
   - Rewriting the core PDF viewer canvas (`PdfPageCanvas`).
@@ -57,26 +57,26 @@ VeriScholar's current implementation suffers from architectural bottlenecks acro
 ## 3. Pillar 2: `/graph` Dual-View & AI Orchestrator
 
 ### 3.1 Understanding GraphRAG vs GraphWiki
-- **GraphRAG View (Spatial / Relational Canvas):** An interactive network visualization (Cytoscape 2D/3D) rendering papers, seminal concepts, and citations as nodes and edges. Best for understanding structural topology, bridges, and citation clusters.
+- **GraphRAG View (Spatial / Relational Canvas):** An interactive network visualization built on high-performance HTML5 Canvas with `d3-force` simulation (`KnowledgeGraphCanvas.tsx`), rendering papers, seminal concepts, and citations as nodes and edges with halo communities. Best for understanding structural topology, bridges, and citation clusters.
 - **GraphWiki View (Narrative / Deep Read):** A structured academic encyclopedia rendering synthesized Markdown articles, formula derivations, and interlinked concepts with `[[wikilinks]]`. Best for deep comprehension and linear reading.
 - **Core Principle:** Both views are two synchronized lenses onto the **same underlying Knowledge Graph**.
 
 ### 3.2 Solving the "Hairball" Problem with Hundreds of Papers
 When a user library contains 100–500+ papers, force-directed graphs degrade into an unreadable "hairball".
-1. **Hierarchical Community Clustering (Louvain Algorithm):**
+1. **Hierarchical Community Clustering (Louvain Algorithm in D3):**
    - At zoom level `< 0.6`, collapse individual paper nodes into high-level Thematic Community Metanodes (e.g., `Attention & Transformers`, `Generative Diffusion`, `Graph Representation Learning`).
-   - Clicking a metanode or zooming in (`>= 0.6`) expands the community into individual paper and concept nodes.
+   - Clicking a metanode or zooming in (`>= 0.6`) smoothly expands the community into individual paper and concept nodes.
 2. **Directed Evolutionary Graph Walk:**
    - When a user asks about historical origins (e.g. *"What paper or formula led to modern LLMs?"*), the agent does not merely highlight disjointed nodes.
    - The agent returns a chronological directed path:
      `Bahdanau Attention (2014) ──[1]──> Vaswani Transformer (2017) ──[2]──> Radfort GPT-1 (2018) ──[3]──> Kaplan Scaling Laws (2020)`.
-   - Canvas animates glowing directional edges numbered `1 -> 2 -> 3`.
+   - Canvas animates glowing directional edges numbered `1 -> 2 -> 3` using the existing D3 simulation render loop.
 
 ### 3.3 Bidirectional View Navigation & State Preservation
 1. **GraphRAG ➔ GraphWiki:**
    - Double-clicking or clicking "Read Wiki Article" on any node opens the GraphWiki tab, automatically loading the corresponding article (e.g. `slug: attention-is-all-you-need` or `slug: scaled-dot-product`).
 2. **GraphWiki ➔ GraphRAG:**
-   - Clicking a `[[wikilink]]` in any article offers an inline option "Show on Graph" which switches view to GraphRAG, highlights the node, and centers the camera.
+   - Clicking a `[[wikilink]]` in any article offers an inline option "Show on Graph" which switches view to GraphRAG, highlights the node, and smoothly pans/zooms the camera.
 3. **Cross-View Search State:**
    - If the AI Assistant highlights a subgraph while in GraphRAG view, switching to GraphWiki view **pins the highlighted entities to the top of the Wiki sidebar** so the user does not lose their search context.
 
@@ -89,7 +89,7 @@ Replace the floating bubble with a dedicated, collapsible **Right Sidebar AI Ass
   4. `search_academic_web_arxiv(query)`: If the library lacks the relevant seminal paper, queries ArXiv/Semantic Scholar and returns metadata with a `[+ Import to Library & Graph]` one-click trigger.
 - **Frontend Event Transport Architecture:**
   - Graph Agent tool execution emits typed SSE event: `event: graph_spotlight` with `{ node_ids: string[], edge_ids: string[], path_order?: string[] }`.
-  - Handled by a shared Zustand store (`useWikiGraphStore`) which calls Cytoscape instance methods: `cy.$('#' + id).addClass('spotlight')` and `cy.animate({ fit: { eles: targetNodes, padding: 60 }, duration: 600 })`.
+  - Handled by a shared Zustand store (`useWikiGraphStore`) which updates `spotlightNodeIds` in `KnowledgeGraphCanvas`, triggering alpha dimming and smooth camera tweening (`pan`/`zoom` interpolation) within the canvas render loop.
   - Cross-view behavior: When the user is on the `Wiki` view tab and AI triggers a spotlight, a floating banner/pill appears: `[ 🗺️ Xem cụm liên quan trên đồ thị (N nút) ]`. Clicking it smoothly switches to `graph` mode and focuses the camera.
   - ArXiv Import trigger: When user clicks `[+ Import to Library & Graph]`, frontend invokes the existing `documentsApi.ingestDocument({ source_type: "arxiv_id", url_or_doi: arxiv_id })` pipeline, automatically triggering background chunking, embedding, and node generation.
 
@@ -122,9 +122,10 @@ flowchart TD
     Agent -->|"SSE Stream: reasoning, tool_call, observation, token"| Client["Frontend WritingWorkspace"]
 ```
 
-### 4.2 Actuator Tool Definitions (OpenAI Function Calling Schemas)
+### 4.2 Actuator Tool Definitions & 2-File Draft Scope
+The draft model maintains a clean, robust 2-file persistence model (`DraftModel.content` = `main.tex`, `DraftModel.bib_content` = `references.bib`) plus associated figure assets.
 1. `read_file`:
-   - `path: str` (relative to draft workspace, e.g. `main.tex`, `references.bib`, `sections/intro.tex`)
+   - `path: str` (`main.tex` or `references.bib`)
    - `start_line: int | null`
    - `end_line: int | null`
 2. `write_file`:
@@ -135,7 +136,7 @@ flowchart TD
    - `target_block: str` (exact contiguous string to replace)
    - `replacement_block: str` (drop-in replacement content)
 4. `list_directory`:
-   - `path: str` (default `"."`)
+   - `path: str` (default `"."`, lists `main.tex`, `references.bib`, and asset images in `figures/`)
 5. `run_latex_compiler`:
    - `engine: "pdflatex" | "xelatex" | "auto"`
    - `synctex: bool` (default `True`)
@@ -143,6 +144,8 @@ flowchart TD
    - `filter: "errors_only" | "all" | "warnings"`
 7. `search_bibtex_keys`:
    - `query: str` (returns existing keys in `references.bib` to prevent undefined citations)
+8. `query_library_evidence`:
+   - `query: str` (queries the user's personal scholar library knowledge graph to retrieve evidence, author insights, and BibTeX snippets for cross-referencing)
 
 ### 4.4 Sandbox State Lifecycle & Database Synchronization Contract
 To guarantee consistency across asynchronous user editing in CodeMirror and agent execution:
