@@ -138,18 +138,18 @@
 - Modify: `apps/web/src/features/library/components/KnowledgeGraphCanvas.tsx:150-300`
 - Test: `apps/web/src/features/wiki/__tests__/GraphAssistantAndSpotlight.test.tsx`
 
-- [ ] **Step 1:** Write the failing Vitest test in `GraphAssistantAndSpotlight.test.tsx` verifying:
+- [x] **Step 1:** Write the failing Vitest test in `GraphAssistantAndSpotlight.test.tsx` verifying:
   - Collapsible `GraphAssistantPane` renders in `/graph`.
   - When `graph_spotlight` event is received, `spotlightNodeIds` updates on canvas.
   - Camera animation is triggered to focus on spotlighted nodes.
   - Floating pill `[ 🗺️ Xem cụm liên quan trên đồ thị ]` appears when on Wiki tab.
-- [ ] **Step 2:** Run `npm --prefix apps/web run test -- src/features/wiki/__tests__/GraphAssistantAndSpotlight.test.tsx` to confirm failure.
-- [ ] **Step 3:** In `KnowledgeGraphCanvas.tsx`, add `spotlightNodeIds?: string[]` prop; in the render loop, set `ctx.globalAlpha = 0.15` for non-spotlighted nodes and draw glowing halos on spotlighted nodes; add camera tweening (`pan`/`zoom` interpolation).
-- [ ] **Step 4:** Build `GraphAssistantPane.tsx` with streaming chat UI, model selector, and event handling for spotlighting and wiki anchor navigation.
-- [ ] **Step 5:** Integrate `GraphAssistantPane` into `WikiGraphWorkspaceView.tsx`.
-- [ ] **Step 6:** Re-run Vitest test to ensure 100% pass.
-- [ ] **Step 7:** Run `npm --prefix apps/web run build` to verify clean build.
-- [ ] **Step 8:** Commit with message: `feat(web): add GraphAssistantPane, D3 canvas spotlighting, and bidirectional wiki sync`
+- [x] **Step 2:** Run `npm --prefix apps/web run test -- src/features/wiki/__tests__/GraphAssistantAndSpotlight.test.tsx` to confirm failure.
+- [x] **Step 3:** In `KnowledgeGraphCanvas.tsx`, add `spotlightNodeIds?: string[]` prop; in the render loop, set `ctx.globalAlpha = 0.15` for non-spotlighted nodes and draw glowing halos on spotlighted nodes; add camera tweening (`pan`/`zoom` interpolation).
+- [x] **Step 4:** Build `GraphAssistantPane.tsx` with streaming chat UI, model selector, and event handling for spotlighting and wiki anchor navigation.
+- [x] **Step 5:** Integrate `GraphAssistantPane` into `WikiGraphWorkspaceView.tsx`.
+- [x] **Step 6:** Re-run Vitest test to ensure 100% pass.
+- [x] **Step 7:** Run `npm --prefix apps/web run build` to verify clean build.
+- [x] **Step 8:** Commit with message: `feat(graph): add GraphAssistantPane with canvas spotlighting and bidirectional wiki sync`
 
 ---
 

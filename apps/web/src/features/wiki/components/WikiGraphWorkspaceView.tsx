@@ -13,6 +13,7 @@ import {
 import { KnowledgeGraphCanvas } from "@/features/library/components/KnowledgeGraphCanvas";
 import { PaperInspectionDrawer } from "@/features/library/components/PaperInspectionDrawer";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
+import { GraphAssistantPane } from "./GraphAssistantPane";
 import { libraryApi } from "@/features/library/api/libraryApi";
 import { useFoldersListQuery } from "@/features/library/hooks/useFolderQueries";
 import type {
@@ -44,6 +45,12 @@ export function WikiGraphWorkspaceView({
   const [selectedNode, setSelectedNode] = useState<LibraryGraphNode | null>(null);
   const [selectedWikiSlug, setSelectedWikiSlug] = useState<string | null>(null);
   const [wikiSearch, setWikiSearch] = useState("");
+  const [isAssistantOpen, setIsAssistantOpen] = useState(true);
+  const [spotlightState, setSpotlightState] = useState<{
+    nodeIds: string[];
+    edgeIds: string[];
+    pathOrder?: string[];
+  } | null>(null);
 
   // Folders list
   const { data: folders = [] } = useFoldersListQuery();
@@ -248,21 +255,41 @@ export function WikiGraphWorkspaceView({
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
+
+          <button
+            type="button"
+            onClick={() => setIsAssistantOpen((prev) => !prev)}
+            className={cn(
+              "px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer",
+              isAssistantOpen
+                ? "bg-[#c15f3e]/10 border-[#c15f3e]/30 text-[#c15f3e]"
+                : "bg-white dark:bg-[#201e1a] border-[#e2dcd2] dark:border-[#322f2a] text-muted hover:text-ink"
+            )}
+            title="Trợ lý AI Graph"
+            aria-label="Trợ lý AI Graph"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#c15f3e]" />
+            <span className="hidden sm:inline">Trợ lý AI Graph</span>
+          </button>
         </div>
       </header>
 
       {/* 2. Workspace Body */}
-      <div className="flex-1 relative overflow-hidden">
-        {/* MODE 1: KNOWLEDGE GRAPH CANVAS */}
-        {mode === "graph" && (
-          <div className="h-full w-full relative">
-            <KnowledgeGraphCanvas
-              graphData={graphData || null}
-              isLoading={isLoadingGraph}
-              focusNodeId={selectedNode?.id || null}
-              onSelectNode={(node) => setSelectedNode(node)}
-              onSelectDocument={onSelectDocument}
-            />
+      <div className="flex-1 flex min-h-0 overflow-hidden relative">
+        <div className="flex-1 flex flex-col min-w-0 relative h-full overflow-hidden">
+          {/* MODE 1: KNOWLEDGE GRAPH CANVAS */}
+          {mode === "graph" && (
+            <div className="h-full w-full relative">
+              <KnowledgeGraphCanvas
+                graphData={graphData || null}
+                isLoading={isLoadingGraph}
+                focusNodeId={selectedNode?.id || null}
+                spotlightNodeIds={spotlightState?.nodeIds || null}
+                spotlightEdgeIds={spotlightState?.edgeIds || null}
+                pathOrder={spotlightState?.pathOrder || null}
+                onSelectNode={(node) => setSelectedNode(node)}
+                onSelectDocument={onSelectDocument}
+              />
 
             {/* Paper / Entity Inspection Drawer */}
             <div
@@ -616,7 +643,44 @@ export function WikiGraphWorkspaceView({
             )}
           </div>
         )}
+
+        {/* Floating pill for active spotlight in wiki mode */}
+        {mode === "wiki" && spotlightState && spotlightState.nodeIds && spotlightState.nodeIds.length > 0 && (
+          <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-30 animate-in fade-in slide-in-from-bottom-2 duration-200">
+            <button
+              type="button"
+              onClick={() => setMode("graph")}
+              className="px-4 py-2 rounded-full bg-[#1c1b18] text-[#fdfcf9] dark:bg-[#fdfcf9] dark:text-[#1c1b18] shadow-lg border border-[#e2dcd2]/20 dark:border-[#322f2a] text-xs font-medium flex items-center gap-2 hover:scale-105 transition-all cursor-pointer"
+              aria-label={`Xem cụm liên quan trên đồ thị (${spotlightState.nodeIds.length} nút)`}
+            >
+              <span>🗺️</span>
+              <span>Xem cụm liên quan trên đồ thị ({spotlightState.nodeIds.length} nút)</span>
+            </button>
+          </div>
+        )}
       </div>
+
+      {/* Right AI Assistant Sidebar */}
+      <GraphAssistantPane
+        isOpen={isAssistantOpen}
+        onToggleOpen={() => setIsAssistantOpen((prev) => !prev)}
+        folderId={selectedFolderId}
+        onSpotlight={(payload) => {
+          setSpotlightState({
+            nodeIds: payload.node_ids,
+            edgeIds: payload.edge_ids,
+            pathOrder: payload.path_order,
+          });
+        }}
+        onOpenWiki={(payload) => {
+          setMode("wiki");
+          setWikiSubTab("pages");
+          if (payload.slug) {
+            setSelectedWikiSlug(payload.slug);
+          }
+        }}
+      />
     </div>
-  );
+  </div>
+);
 }

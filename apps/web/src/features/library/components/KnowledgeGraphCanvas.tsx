@@ -26,6 +26,9 @@ export interface KnowledgeGraphCanvasProps {
   graphData: LibraryGraphResponseData | null;
   isLoading?: boolean;
   focusNodeId?: string | null;
+  spotlightNodeIds?: string[] | null;
+  spotlightEdgeIds?: string[] | null;
+  pathOrder?: string[] | null;
   onSelectDocument?: (doc: { id: string; title?: string; filename: string }) => void;
   onSelectNode?: (node: LibraryGraphNode | null) => void;
   onSelectCommunity?: (community: LibraryCommunity) => void;
@@ -90,6 +93,9 @@ export function KnowledgeGraphCanvas({
   graphData,
   isLoading = false,
   focusNodeId = null,
+  spotlightNodeIds = null,
+  spotlightEdgeIds = null,
+  pathOrder = null,
   onSelectDocument,
   onSelectNode,
   onSelectCommunity,
@@ -250,6 +256,75 @@ export function KnowledgeGraphCanvas({
     }
   }, [focusNodeId]);
 
+  // Camera tweening and auto-pan when spotlightNodeIds is provided
+  useEffect(() => {
+    if (!spotlightNodeIds || spotlightNodeIds.length === 0 || !containerRef.current) return;
+    const targetNodes = simNodesRef.current.filter(
+      (n) => spotlightNodeIds.includes(n.id) && n.x !== undefined && n.y !== undefined
+    );
+    if (targetNodes.length === 0) return;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+
+    targetNodes.forEach((n) => {
+      if (n.x! < minX) minX = n.x!;
+      if (n.x! > maxX) maxX = n.x!;
+      if (n.y! < minY) minY = n.y!;
+      if (n.y! > maxY) maxY = n.y!;
+    });
+
+    const rect = containerRef.current.getBoundingClientRect();
+    const w = rect.width || 800;
+    const h = rect.height || 600;
+
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const spanX = Math.max(maxX - minX + 160, 200);
+    const spanY = Math.max(maxY - minY + 160, 200);
+
+    const fitZoom = Math.min(
+      Math.max(Math.min((w * 0.75) / spanX, (h * 0.75) / spanY), 0.4),
+      2.0
+    );
+    const targetPanX = w / 2 - cx * fitZoom;
+    const targetPanY = h / 2 - cy * fitZoom;
+
+    const startPanX = panRef.current.x;
+    const startPanY = panRef.current.y;
+    const startZoom = zoomRef.current;
+    const startTime = performance.now();
+    const duration = 400;
+
+    let animId: number;
+    const stepTween = (now: number) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(elapsed / duration, 1);
+      const ease =
+        progress < 0.5
+          ? 4 * progress * progress * progress
+          : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+
+      const currentPanX = startPanX + (targetPanX - startPanX) * ease;
+      const currentPanY = startPanY + (targetPanY - startPanY) * ease;
+      const currentZoom = startZoom + (fitZoom - startZoom) * ease;
+
+      setPan({ x: currentPanX, y: currentPanY });
+      setZoom(currentZoom);
+
+      if (progress < 1) {
+        animId = requestAnimationFrame(stepTween);
+      }
+    };
+
+    animId = requestAnimationFrame(stepTween);
+    return () => {
+      cancelAnimationFrame(animId);
+    };
+  }, [spotlightNodeIds]);
+
   // 60fps HTML5 Canvas Render Loop
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -285,6 +360,10 @@ export function KnowledgeGraphCanvas({
 
       const activeHoverId = hoveredNodeId || focusNodeId;
       const spotlightNeighbors = activeHoverId ? adjacencyMap.get(activeHoverId) : null;
+      const hasSpotlight = Boolean(spotlightNodeIds && spotlightNodeIds.length > 0);
+      const spotlightNodeSet = new Set(spotlightNodeIds || []);
+      const spotlightEdgeSet = new Set(spotlightEdgeIds || []);
+      const effectivePathOrder = pathOrder || [];
 
       // 1. Render Community Soft Halos
       const nodes = simNodesRef.current;
@@ -297,10 +376,11 @@ export function KnowledgeGraphCanvas({
 
         const matchesEntity =
           selectedEntityType === "all" || n.type === selectedEntityType;
-        const isDimmed =
-          !matchesEntity ||
-          (selectedCommunityId !== null && n.community_id !== selectedCommunityId) ||
-          (activeHoverId && activeHoverId !== n.id && !spotlightNeighbors?.has(n.id));
+        const isDimmed = hasSpotlight
+          ? !spotlightNodeSet.has(n.id)
+          : !matchesEntity ||
+            (selectedCommunityId !== null && n.community_id !== selectedCommunityId) ||
+            (activeHoverId && activeHoverId !== n.id && !spotlightNeighbors?.has(n.id));
 
         if (!isDimmed) {
           ctx.beginPath();
@@ -318,16 +398,51 @@ export function KnowledgeGraphCanvas({
         if (s.x === undefined || s.y === undefined || t.x === undefined || t.y === undefined)
           return;
 
+        const isDark =
+          typeof document !== "undefined" &&
+          document.documentElement.classList.contains("dark");
+
+        if (hasSpotlight) {
+          const linkId = (link as any).id || `${s.id}-${t.id}`;
+          const isEdgeSpotlighted =
+            spotlightEdgeSet.has(linkId) ||
+            spotlightEdgeSet.has(`${t.id}-${s.id}`) ||
+            spotlightEdgeSet.has(link.label) ||
+            spotlightEdgeSet.has(link.relation) ||
+            (spotlightNodeSet.has(s.id) && spotlightNodeSet.has(t.id));
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(s.x, s.y);
+          ctx.lineTo(t.x, t.y);
+
+          if (isEdgeSpotlighted) {
+            ctx.strokeStyle = "#c15f3e";
+            ctx.lineWidth = 3.0;
+            ctx.stroke();
+
+            const midX = (s.x + t.x) / 2;
+            const midY = (s.y + t.y) / 2;
+            ctx.font = "bold 10px 'Anthropic Mono', ui-monospace, monospace";
+            ctx.fillStyle = "#c15f3e";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(link.label || link.relation, midX, midY - 6);
+          } else {
+            ctx.strokeStyle = isDark ? "#37415115" : "#e5e7eb15";
+            ctx.lineWidth = 1.0;
+            ctx.stroke();
+          }
+          ctx.restore();
+          return;
+        }
+
         const sMatches = selectedEntityType === "all" || s.type === selectedEntityType;
         const tMatches = selectedEntityType === "all" || t.type === selectedEntityType;
         const isLinkActive =
           activeHoverId && (s.id === activeHoverId || t.id === activeHoverId);
         const isDimmed =
           (!sMatches && !tMatches) || (activeHoverId && !isLinkActive);
-
-        const isDark =
-          typeof document !== "undefined" &&
-          document.documentElement.classList.contains("dark");
 
         ctx.save();
         ctx.beginPath();
@@ -374,6 +489,94 @@ export function KnowledgeGraphCanvas({
         const isFocus = n.id === focusNodeId;
         const isHovered = n.id === hoveredNodeId;
         const isNeighbor = activeHoverId ? spotlightNeighbors?.has(n.id) : false;
+
+        if (hasSpotlight) {
+          const isSpotlighted = spotlightNodeSet.has(n.id);
+          const alpha = isSpotlighted ? 1.0 : 0.15;
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+
+          if (isSpotlighted) {
+            // Glowing circular aura
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, n.radius * 2.2, 0, 2 * Math.PI);
+            ctx.fillStyle = "rgba(193, 95, 62, 0.22)";
+            ctx.fill();
+
+            // Outer border ring in accent color
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, n.radius + 3, 0, 2 * Math.PI);
+            ctx.strokeStyle = "#c15f3e";
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+          }
+
+          // Node circle body
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, n.radius, 0, 2 * Math.PI);
+          ctx.fillStyle = isSpotlighted || isHovered ? nodeColor : `${nodeColor}44`;
+          ctx.fill();
+          ctx.lineWidth = isSpotlighted ? 2.5 : 1.5;
+          ctx.strokeStyle = isSpotlighted ? "#c15f3e" : nodeColor;
+          ctx.stroke();
+
+          // Step badge if pathOrder includes n.id
+          if (effectivePathOrder.includes(n.id)) {
+            const stepIdx = effectivePathOrder.indexOf(n.id) + 1;
+            const badgeRadius = 9;
+            const badgeX = n.x + n.radius + 2;
+            const badgeY = n.y - n.radius - 2;
+
+            ctx.beginPath();
+            ctx.arc(badgeX, badgeY, badgeRadius, 0, 2 * Math.PI);
+            ctx.fillStyle = "#c15f3e";
+            ctx.fill();
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+
+            ctx.font = "bold 9px 'Anthropic Sans', system-ui, sans-serif";
+            ctx.fillStyle = "#ffffff";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(String(stepIdx), badgeX, badgeY);
+          }
+
+          // Label
+          const icon = ENTITY_ICONS[n.type] || "•";
+          const truncatedText =
+            n.label.length > 22 ? `${n.label.slice(0, 20)}…` : n.label;
+          const displayLabel = `${icon} ${truncatedText}`;
+          ctx.font = `${
+            isSpotlighted ? "bold 11px" : "10px"
+          } 'Anthropic Sans', system-ui, sans-serif`;
+          const textMetrics = ctx.measureText(displayLabel);
+          const textWidth = textMetrics.width;
+
+          ctx.fillStyle = isDark
+            ? "rgba(24, 23, 21, 0.88)"
+            : "rgba(253, 252, 249, 0.92)";
+          ctx.fillRect(
+            n.x - textWidth / 2 - 4,
+            n.y + n.radius + 3,
+            textWidth + 8,
+            14
+          );
+
+          ctx.fillStyle = isSpotlighted
+            ? "#c15f3e"
+            : isDark
+            ? "#d1d5db"
+            : "#374151";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          ctx.fillText(displayLabel, n.x, n.y + n.radius + 4);
+
+          ctx.restore();
+          return;
+        }
+
         const matchesEntity =
           selectedEntityType === "all" || n.type === selectedEntityType;
         const matchesCommunity =
@@ -455,7 +658,7 @@ export function KnowledgeGraphCanvas({
     return () => {
       cancelAnimationFrame(animationFrameId);
     };
-  }, [hoveredNodeId, focusNodeId, selectedCommunityId, selectedEntityType, searchQuery, adjacencyMap]);
+  }, [hoveredNodeId, focusNodeId, selectedCommunityId, selectedEntityType, searchQuery, adjacencyMap, spotlightNodeIds, spotlightEdgeIds, pathOrder]);
 
   // Coordinate conversion helper: client pos -> simulation graph pos
   const clientToGraphPos = useCallback(
@@ -783,6 +986,7 @@ export function KnowledgeGraphCanvas({
         <canvas
           ref={canvasRef}
           data-testid="knowledge-graph-canvas"
+          data-spotlight-nodes={spotlightNodeIds && spotlightNodeIds.length > 0 ? spotlightNodeIds.join(",") : undefined}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}

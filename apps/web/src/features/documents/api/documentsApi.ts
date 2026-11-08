@@ -404,5 +404,25 @@ export const documentsApi = {
   ): Promise<void> {
     return this.streamSummary(documentId, callbacks, requestId);
   },
+
+  /**
+   * Ingest a scholarly paper candidate (e.g. from arXiv) into personal library.
+   */
+  async ingestDocument(payload: {
+    title: string;
+    arxiv_id?: string | null;
+    doi?: string | null;
+    pdf_url?: string | null;
+    abstract?: string | null;
+    authors?: string[];
+    publication_year?: number | null;
+    folder_id?: string | null;
+  }): Promise<any> {
+    return apiClient("/discovery/open-reading", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  },
 };
 
