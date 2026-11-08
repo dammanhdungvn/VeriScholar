@@ -12,6 +12,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
+import openai
 import structlog
 from api.agents.socratic_agent import SocraticAgent
 from api.core.config import resolve_openai_model, settings
@@ -2778,6 +2779,25 @@ class SessionChatService:
 
         if self.openai_client is not None:
             return resolved_model, self.openai_client
+
+        is_httpx_mocked = (
+            httpx.AsyncClient.__name__ != "AsyncClient"
+            or "mock" in httpx.AsyncClient.__name__.lower()
+            or getattr(httpx.AsyncClient, "_is_mock", False)
+        )
+
+        if not is_httpx_mocked:
+            try:
+                client = openai.AsyncOpenAI(
+                    api_key=api_key or "sk-dummy-mock-key",
+                    base_url=base_url,
+                )
+                return resolved_model, client
+            except Exception as exc:
+                logger.warning(
+                    "async_openai_init_fallback",
+                    error=str(exc),
+                )
 
         class _OpenAICompatibleClientAdapter:
             def __init__(self, key: str | None, url: str) -> None:

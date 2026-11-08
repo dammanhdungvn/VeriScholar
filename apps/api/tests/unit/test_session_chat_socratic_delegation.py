@@ -86,3 +86,17 @@ async def test_session_chat_service_handles_pydantic_completion_usage_object():
             assert done_payload["prompt_tokens"] == 210
             assert done_payload["completion_tokens"] == 75
             assert done_payload["total_tokens"] == 285
+
+
+@pytest.mark.asyncio
+async def test_resolve_active_model_and_client_instantiates_async_openai():
+    from openai import AsyncOpenAI
+
+    service = SessionChatService(db=MagicMock())
+    model, client = await service._resolve_active_model_and_client(
+        user_id=uuid4(), requested_model="gpt-6-luna"
+    )
+    assert isinstance(client, AsyncOpenAI)
+    assert hasattr(client, "responses")
+    assert hasattr(client, "chat")
+
