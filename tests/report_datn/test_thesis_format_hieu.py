@@ -241,6 +241,21 @@ def test_no_line_compression_setstretch_1241():
         assert "1.241" not in content, f"Found 1.241 compression in {tex_file}"
 
 
+def test_paragraph_spacing_zero_and_line_spacing_15():
+    preamble = (REPORT_DIR / "config/preamble.tex").read_text(encoding="utf-8")
+    assert "\\setlength{\\parskip}{0pt}" in preamble, (
+        "Preamble must define \\setlength{\\parskip}{0pt} (Before=After=0pt)"
+    )
+    assert "\\setstretch{1.45}" in preamble, (
+        "Preamble must define \\setstretch{1.45} (Word 1.5 lines)"
+    )
+    agents_md = (REPORT_DIR / "AGENTS.md").read_text(encoding="utf-8")
+    assert "\\setlength{\\parskip}{0pt}" in agents_md, (
+        "AGENTS.md must document \\setlength{\\parskip}{0pt}"
+    )
+    assert "1.5 lines" in agents_md, "AGENTS.md must document 1.5 lines"
+
+
 def test_no_small_fonts_in_tables_and_forms():
     rel_paths = [
         "frontmatter/de_cuong_datn.tex",

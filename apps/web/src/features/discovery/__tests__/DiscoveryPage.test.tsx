@@ -114,6 +114,90 @@ describe("DiscoveryPage Component", () => {
       expect(mockNavigate).toHaveBeenCalledWith("/reading/session-abc-123");
     });
   });
+
+  it("renders Warm Academic Minimalist Hero view when no query is typed", () => {
+    renderWithProviders(<DiscoveryPage />);
+
+    // Hero title & subtitle
+    expect(
+      screen.getByText(/Khám phá bài báo mở & bắt đầu phiên nghiên cứu/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Truy vấn hàng triệu bài báo mở trên arXiv/i)
+    ).toBeInTheDocument();
+
+    // Suggestion chips
+    expect(screen.getByText("Direct Preference Optimization")).toBeInTheDocument();
+    expect(screen.getByText("Transformer language models")).toBeInTheDocument();
+
+    // Landmark Papers Showcase
+    expect(
+      screen.getByText(/Bài báo Kinh điển Khuyên đọc/i)
+    ).toBeInTheDocument();
+    expect(screen.getByText("Attention Is All You Need")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Direct Preference Optimization: Your Language Model is Secretly a Reward Model/i)
+    ).toBeInTheDocument();
+  });
+
+  it("filters search results using filter pills and allows returning to Hero view", async () => {
+    vi.spyOn(discoveryApi, "search").mockResolvedValue(mockPapers);
+
+    renderWithProviders(<DiscoveryPage />);
+
+    const searchInput = screen.getByPlaceholderText(/tìm kiếm bài báo/i);
+    fireEvent.change(searchInput, { target: { value: "Language Models" } });
+    fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Hiển thị/i)).toBeInTheDocument();
+    });
+
+    // Both results initially shown
+    expect(screen.getByText(/Attention Is All You Need/i)).toBeInTheDocument();
+    expect(screen.getByText(/Scaling Laws for Neural Language Models/i)).toBeInTheDocument();
+
+    // Filter to Open Access PDF only
+    const openAccessPill = screen.getByText(/Open Access PDF \(1\)/i);
+    fireEvent.click(openAccessPill);
+
+    expect(screen.getByText(/Attention Is All You Need/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Scaling Laws for Neural Language Models/i)).not.toBeInTheDocument();
+
+    // Clear search and return to Hero view
+    const clearBtn = screen.getByRole("button", { name: /Trang khám phá/i });
+    fireEvent.click(clearBtn);
+
+    expect(
+      screen.getByText(/Khám phá bài báo mở & bắt đầu phiên nghiên cứu/i)
+    ).toBeInTheDocument();
+  });
+
+  it("clicking Mở Đọc Sâu on a Landmark card directly initiates openReading", async () => {
+    vi.spyOn(discoveryApi, "openReading").mockResolvedValue({
+      session_id: "session-landmark-999",
+      document_id: "doc-landmark-999",
+      status: "parsing",
+      access_status: "open_access_pdf",
+    });
+
+    renderWithProviders(<DiscoveryPage />);
+
+    // Find Landmark cards and click first "Mở Đọc Sâu"
+    const openBtns = screen.getAllByText(/Mở Đọc Sâu/i);
+    expect(openBtns.length).toBeGreaterThan(0);
+    fireEvent.click(openBtns[0]);
+
+    await waitFor(() => {
+      expect(discoveryApi.openReading).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Attention Is All You Need",
+          arxiv_id: "1706.03762",
+        })
+      );
+      expect(mockNavigate).toHaveBeenCalledWith("/reading/session-landmark-999");
+    });
+  });
 });
 
 describe("DocumentUploadModal Component", () => {

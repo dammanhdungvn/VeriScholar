@@ -1,7 +1,7 @@
 # NGUYÊN TẮC BẮT BUỘC LUÔN LUÔN PHẢI TUÂN THEO:
 - KHÔNG ĐƯỢC PHÉP TỰ ĐỘNG SÁNG TẠO KHI CHƯA ĐƯỢC PHÉP EX: TỰ Ý SÁNG TẠO BẰNG CÁCH IN ĐẬM NỘI DUNG TRONG BÁO CÁO, TỰ Ý THU NHỎ HÌNH ẢNH OR CỠ CHỮ NỘI DUNG KHI CHƯA CHO PHÉP ĐỂ CHỐNG ĐỐI VỚI REQUIREMENT CỦA USER.
 - KHÔNG BIẾT VẤN ĐỀ GÌ HAY CÒN MƠ HỒ HÃY THỰC HIỆN BẰNG CÁCH HỎI LẠI USER ĐỂ VERIFIED LẠI YÊU CẦU CỦA USER.
-- TUÂN THỦ 100% NGUYÊN TẮC FORMAT BÁO CÁO, KHÔNG ĐƯỢC PHÉP GIAN LẬN EX: YÊU CẦU BÁO CÁO CÓ CỠ CHỮ 13PT, DÃN DÒNG 1.5 LINES NGOẠI TRỪ CÁC HEADER, NHƯNG AI VẪN ĐỂ CHO NỘI DUNG TRONG BẢNG 12PT, VÀ MỤC LỤC KHÔNG DÃN DÒNG ĐÚNG 1.5 LINES MÀ CHỈ 1.0 LINES.
+- TUÂN THỦ 100% NGUYÊN TẮC FORMAT BÁO CÁO, KHÔNG ĐƯỢC PHÉP GIAN LẬN EX: YÊU CẦU BÁO CÁO CÓ CỠ CHỮ 13PT, DÃN DÒNG 1.5 LINES, KHOẢNG CÁCH ĐOẠN BEFORE = AFTER = 0PT NGOẠI TRỪ CÁC HEADER, NHƯNG AI VẪN ĐỂ CHO NỘI DUNG TRONG BẢNG 12PT, VÀ MỤC LỤC KHÔNG DÃN DÒNG ĐÚNG 1.5 LINES MÀ CHỈ 1.0 LINES.
 
 # CẨM NANG VẬN HÀNH AI AGENT BIÊN SOẠN BÁO CÁO ĐỒ ÁN TỐT NGHIỆP (AGENTS.md)
 
@@ -31,7 +31,7 @@ Báo cáo đồ án tốt nghiệp đại học không phải là một tập t�
 3. **Tuân thủ thể thức tuyệt đối (Layout Compliance):** Mọi trang in, bảng biểu, hình vẽ và công thức toán học phải chuẩn xác theo từng milimét theo quy định của Khoa CNTT — Trường Đại học Mỏ - Địa chất.
 
 ### NGUYÊN TẮC TỐI CAO: BẢO TOÀN ĐỊNH DẠNG 100% THEO `guide/HIeu.pdf` VÀ TUYỆT ĐỐI KHÔNG TỰ Ý SÁNG TẠO
-- Tài liệu mẫu đối chiếu chuẩn: `report-datn/guide/HIeu.pdf` (106 trang, do sinh viên **Phạm Quốc Bảo**, MSSV: 2221050555, Lớp: DCCTCT67-09B, Cán bộ hướng dẫn: ThS. Vũ Lan Phương thực hiện) là **Nguồn chân lý tối cao và Thước đo đối chiếu chuẩn mực duy nhất (Supreme Invariant & Gold Standard)** cho mọi khía cạnh hình thức: Bìa ngoài có sườn/gáy dọc xoay 90°, Bìa phụ, Phiếu giao đề tài, Đề cương, Lời cảm ơn, Mục lục không đậm, đánh số trang Ả Rập bắt đầu từ Mục lục, tỷ lệ lề trang 2.5 - 2.5 - 3.5 - 2.5 cm, phông chữ Times New Roman 13pt cho toàn văn bản và bảng biểu, dãn dòng 1.5 Word (`\setstretch{1.45}`).
+- Tài liệu mẫu đối chiếu chuẩn: `report-datn/guide/HIeu.pdf` (106 trang, do sinh viên **Phạm Quốc Bảo**, MSSV: 2221050555, Lớp: DCCTCT67-09B, Cán bộ hướng dẫn: ThS. Vũ Lan Phương thực hiện) là **Nguồn chân lý tối cao và Thước đo đối chiếu chuẩn mực duy nhất (Supreme Invariant & Gold Standard)** cho mọi khía cạnh hình thức: Bìa ngoài có sườn/gáy dọc xoay 90°, Bìa phụ, Phiếu giao đề tài, Đề cương, Lời cảm ơn, Mục lục không đậm, đánh số trang Ả Rập bắt đầu từ Mục lục, tỷ lệ lề trang 2.5 - 2.5 - 3.5 - 2.5 cm, phông chữ Times New Roman 13pt cho toàn văn bản và bảng biểu, dãn dòng 1.5 Word (`\setstretch{1.45}`), khoảng cách đoạn Before = After = 0pt (`\setlength{\parskip}{0pt}`).
 - Mọi điểm chưa rõ hoặc phát sinh trong quá trình biên soạn: AI Agent **BẮT BUỘC** phải mở tệp `HIeu.pdf` ra đối chiếu trực tiếp và làm theo y hệt. Mọi sửa đổi trên văn bản báo cáo đồ án tốt nghiệp đều phải lấy `guide/HIeu.pdf` (Phạm Quốc Bảo) làm căn cứ đối chiếu chân lý tối cao.
 - **NGHIÊM CẤM TUYỆT ĐỐI** tự ý bịa thêm sáng kiến, hướng làm, tự ý sáng tạo kiểu dáng bảng biểu, tự ý đổi màu sắc, tự ý ngắt trang hoặc tự áp đặt các phong cách soạn thảo khác ngoài khuôn khổ chuẩn mực của `HIeu.pdf`.
 
@@ -311,16 +311,20 @@ Mọi tệp cấu hình và chế bản XeLaTeX trong `report-datn/` phải tuâ
    - **Lề trái (Left — gáy sách):** đúng **$3{,}5\,\text{cm}$** (chừa khoảng cách bắt buộc để đóng gáy bìa cứng mạ nhũ vàng không bị che khuất văn bản).
    - **Lề phải (Right):** đúng **$2{,}5\,\text{cm}$**.
    - $\rightarrow$ **Chiều rộng thân bài khả dụng:** Đúng **$15{,}0\,\text{cm}$** ($21{,}0 - 3{,}5 - 2{,}5 = 15{,}0\,\text{cm}$).
-2. **Phông chữ, dãn dòng và thụt lề:**
+2. **Phông chữ, dãn dòng, khoảng cách đoạn và thụt lề (Paragraph Typography Standards):**
    - Phông chữ tiêu chuẩn: `Times New Roman` (nhúng qua `fontspec` hỗ trợ đầy đủ 144 biến thể dấu tiếng Việt Unicode UTF-8).
    - Cỡ chữ thân bài (Body text) VÀ TẤT CẢ CÁC BẢNG BIỂU: Đúng **13pt** (`\usepackage[fontsize=13pt]{scrextend}`). Tuyệt đối cấm sử dụng `\small` (11pt), `\footnotesize` (10pt), hoặc các lệnh ép cỡ cục bộ (`\fontsize{8.5pt}`, `\fontsize{9pt}`) trong môi trường bảng biểu; toàn bộ nội dung trong bảng phải đồng nhất cỡ chữ 13pt.
    - Mật độ chữ: Bình thường, tuyệt đối **không được nén hoặc kéo dãn khoảng cách giữa các chữ**.
-   - Dãn dòng (Line spacing): Đặt hệ số **`\setstretch{1.45}`** (qua gói `setspace`) tại cả `config/preamble.tex` và `main.tex:83` để đạt khoảng cách dòng cơ sở (Baseline Skip) chuẩn Word 1.5 của tài liệu mẫu `HIeu.pdf` ($22{,}54\,\text{pt} - 23{,}22\,\text{pt}$).
+   - **Dãn dòng (Line spacing):** Đặt đúng chuẩn Word **`1.5 lines`** bằng hệ số **`\setstretch{1.45}`** (qua gói `setspace`) tại cả `config/preamble.tex` và `main.tex:83` để đạt khoảng cách dòng cơ sở (Baseline Skip) chuẩn Word 1.5 của tài liệu mẫu `HIeu.pdf` ($22{,}54\,\text{pt} - 23{,}22\,\text{pt}$).
      + Tuyệt đối CẤM sử dụng hệ số nén `\setstretch{1.241}` hoặc `\onehalfspacing` mặc định trong LaTeX (vốn chỉ đạt $19{,}43\,\text{pt}$, nén chặt hơn ~15%).
      + **Dãn dòng Danh mục Hình ảnh và Danh mục Bảng biểu:** Áp dụng đồng bộ `\setstretch{1.45}` (dãn dòng 1.5), TUYỆT ĐỐI CẤM bọc bằng `singlespace`. Cho phép danh mục trải tự nhiên qua 2 trang in theo đúng hồ sơ `HIeu.pdf`, không áp dụng các thủ thuật nén trang nhân tạo.
      + Đối với các biểu mẫu hành chính (Phiếu giao đề tài, Đề cương), sử dụng cấu trúc `tabularx` với đệm lề chuẩn xác để cố định phân trang tự nhiên theo đúng `HIeu.pdf`.
-   - Thụt lề đầu dòng (First-line Indent): Chuẩn **$1{,}0\,\text{cm}$** (`\setlength{\parindent}{1.0cm}`).
-   - Căn lề đoạn văn: Căn đều hai bên lề (Justified).
+   - **Khoảng cách đoạn văn (Paragraph Spacing — Before / After):**
+     + Đặt đúng chuẩn Word: **`Before = 0 pt`**, **`After = 0 pt`** (khớp 100% hộp thoại Paragraph trong Microsoft Word).
+     + Cấu hình kỹ thuật bắt buộc trong XeLaTeX: Khai báo **`\setlength{\parskip}{0pt}`** tại `config/preamble.tex`.
+     + **Quy tắc ngăn cách đoạn văn:** Tuyệt đối **CẤM** chèn thêm dòng trắng hoặc giãn khoảng cách dòng rời rạc giữa các đoạn văn liên tiếp trong cùng mục (`parskip = 0pt`). Sự phân biệt rõ ràng giữa các đoạn văn được xác định hoàn toàn qua **thụt lề dòng đầu ($1{,}0\,\text{cm}$)**.
+   - **Thụt lề đầu dòng (First-line Indent):** Chuẩn **$1{,}0\,\text{cm}$** (`\setlength{\parindent}{1.0cm}` kết hợp bắt buộc gói `\usepackage{indentfirst}` để thụt lề cả đoạn văn đầu tiên ngay sau tiêu đề mục).
+   - **Căn lề đoạn văn:** Căn đều hai bên lề (Justified).
 3. **Quy tắc đánh số trang và Tiêu đề trang (Chuẩn form Khoa CNTT — HUMG & HIeu.pdf):**
    - **Header (Tiêu đề đầu trang):** **ĐỂ TRỐNG HOÀN TOÀN**, không có chữ chạy, không có tên đồ án, không có đường kẻ ngang (`\headrulewidth = 0pt`).
    - **Footer (Tiêu đề chân trang):** **KHÔNG CÓ TÊN SINH VIÊN**, không có thông tin lớp, không có đường kẻ chân trang (`\footrulewidth = 0pt`).
@@ -348,7 +352,7 @@ Mọi tệp cấu hình và chế bản XeLaTeX trong `report-datn/` phải tuâ
 | **Mục cấp 1 (`\section` X.Y)** | 14pt | In đậm | Trái | Trước 12pt, Sau 6pt | `\titleformat{\section}` |
 | **Tiểu mục cấp 2 (`\subsection` X.Y.Z)** | 13pt | In đậm | Trái | Trước 9pt, Sau 4pt | `\titleformat{\subsection}` |
 | **Tiểu mục cấp 3 (`\subsubsection` X.Y.Z.W)** | 13pt | In đậm nghiêng | Trái | Trước 6pt, Sau 3pt | `\titleformat{\subsubsection}` |
-| **Thân bài (Body text)** | **13pt** | Thường, dãn dòng 1.5 | Đều 2 bên | Thụt lề 1.0cm | `\usepackage[fontsize=13pt]{scrextend}` |
+| **Thân bài (Body text)** | **13pt** | Thường, dãn dòng 1.5, thụt lề 1.0cm | Đều 2 bên | Trước 0pt, Sau 0pt (Before = 0pt, After = 0pt) | `\usepackage[fontsize=13pt]{scrextend}`, `\setlength{\parskip}{0pt}`, `\setstretch{1.45}`, `\setlength{\parindent}{1.0cm}` |
 | **Tiêu đề Bảng (`\caption` trên)** | 13pt | Nhãn Đậm, Tên Nghiêng | Giữa | Trên bảng, cách 6pt | `\captionsetup[table]{position=top}` |
 | **Tiêu đề Hình (`\caption` dưới)** | 13pt | Nhãn Đậm, Tên Nghiêng | Giữa | Dưới hình, cách 6pt | `\captionsetup[figure]{position=bottom}` |
 | **Số trang báo cáo** | 10pt | Footer Đứng (không in nghiêng) | Phải | Góc dưới bên phải | `\fontsize{10}{12}\selectfont\normalfont\upshape` |
@@ -631,7 +635,7 @@ Nhằm vận hành quy trình phát triển và hoàn thiện đồ án tốt ng
 - **Hàng rào tuân thủ:** Từ chối thông qua bất kỳ bản thảo nào có trích dẫn mồ côi, vi phạm trần 20 tài liệu tham khảo hoặc số liệu không có căn cứ thực nghiệm.
 
 ### 6. `thesis-formatter` (Tác tử chế bản và kỹ nghệ định dạng XeLaTeX)
-- **Trách nhiệm chính:** Chịu trách nhiệm về hình thức thẩm mỹ trang in và sự toàn vẹn của mã XeLaTeX; kiểm soát căn lề 2.5-2.5-3.5-2.5cm, phông chữ Times New Roman 13pt, dãn dòng 1.5; kiểm soát tỷ lệ scale của TikZ không quá 15cm; định dạng bảng `tabularx` khép kín viền ngoài; triệt tiêu trang trắng mồ côi và tiêu đề mồ côi; biên dịch XeLaTeX 2 lần để cập nhật số trang và mục lục không lỗi.
+- **Trách nhiệm chính:** Chịu trách nhiệm về hình thức thẩm mỹ trang in và sự toàn vẹn của mã XeLaTeX; kiểm soát căn lề 2.5-2.5-3.5-2.5cm, phông chữ Times New Roman 13pt, dãn dòng 1.5 Word (\setstretch{1.45}), khoảng cách đoạn Before = After = 0pt (\setlength{\parskip}{0pt}); kiểm soát tỷ lệ scale của TikZ không quá 15cm; định dạng bảng `tabularx` khép kín viền ngoài; triệt tiêu trang trắng mồ côi và tiêu đề mồ côi; biên dịch XeLaTeX 2 lần để cập nhật số trang và mục lục không lỗi.
 - **Hàng rào tuân thủ:** Bắt buộc `main.log` không có cảnh báo undefined references và `main.pdf` được sinh ra hoàn chỉnh.
 
 ---

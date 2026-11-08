@@ -86,7 +86,7 @@ Chu trình hỏi đáp tăng cường truy xuất Hybrid RAG (kết hợp vector
     msglbl/.style={font=\fontsize{6.8pt}{8.0pt}\selectfont, fill=white, inner sep=1.2pt}
 ]
     % 4 Đối tượng tham gia
-    \coordinate (p1) at (0.8, 0);
+    \coordinate (p1) at (0.8, 0.25);
     \pic at (p1) {umlactor};
     \node[font=\fontsize{7.5pt}{9pt}\selectfont\bfseries, below=0.65cm of p1] (p1lbl) {Học giả};
 
@@ -100,23 +100,32 @@ Chu trình hỏi đáp tăng cường truy xuất Hybrid RAG (kết hợp vector
     \draw[lifeline] (p3.south) -- (9.4, -5.8);
     \draw[lifeline] (p4.south) -- (13.8, -5.8);
 
-    % Thông điệp tuần tự
-    \draw[msg] (0.8, -1.3) -- node[above, msglbl] {1: Nhập câu hỏi nghiên cứu về tài liệu} (4.8, -1.3);
-    \draw[msg] (4.8, -1.9) -- node[above, msglbl] {2: Khởi tạo luồng hỏi đáp sự kiện SSE} (9.4, -1.9);
-    \draw[msg] (9.4, -2.5) -- node[above, msglbl] {3: Truy xuất Hybrid RRF (Vector HNSW + BM25)} (13.8, -2.5);
-    \draw[retmsg] (13.8, -3.1) -- node[above, msglbl] {4: Trả tập đoạn trích (Chunks) kèm Bounding Box} (9.4, -3.1);
+    % Thông điệp tuần tự (Nhãn vẽ trước, mũi tên vẽ sau đè lên trên để hiển thị trọn vẹn đầu mũi tên)
+    \path (0.8, -1.3) -- node[above=2.2pt, msglbl] {1: Nhập câu hỏi nghiên cứu về tài liệu} (4.8, -1.3);
+    \draw[msg] (0.8, -1.3) -- (4.8, -1.3);
+
+    \path (4.8, -1.9) -- node[above=2.2pt, msglbl] {2: Khởi tạo luồng hỏi đáp sự kiện SSE} (9.4, -1.9);
+    \draw[msg] (4.8, -1.9) -- (9.4, -1.9);
+
+    \path (9.4, -2.5) -- node[above=2.2pt, msglbl] {3: Truy xuất Hybrid RRF (Vector HNSW + BM25)} (13.8, -2.5);
+    \draw[msg] (9.4, -2.5) -- (13.8, -2.5);
+
+    \path (13.8, -3.1) -- node[above=2.2pt, msglbl] {4: Trả tập đoạn trích (Chunks) kèm Bounding Box} (9.4, -3.1);
+    \draw[retmsg] (13.8, -3.1) -- (9.4, -3.1);
 
     % Tự gọi: Cổng CRAG
     \draw[selfmsg] (9.4, -3.6) -- ++(0.7, 0) -- ++(0, -0.4) -- ++(-0.7, 0);
     \node[right, msglbl] at (10.1, -3.8) {5: Cổng CRAG ($\tau \ge 0{,}35$) \& Reranker};
 
-    \draw[retmsg] (9.4, -4.5) -- node[above, msglbl] {6: Truyền luồng SSE (Stream tokens \& thẻ BBox)} (4.8, -4.5);
+    \path (9.4, -4.5) -- node[above=2.2pt, msglbl] {6: Truyền luồng SSE (Stream tokens \& thẻ BBox)} (4.8, -4.5);
+    \draw[retmsg] (9.4, -4.5) -- (4.8, -4.5);
 
     % Tự gọi: Vẽ BBox
     \draw[selfmsg] (4.8, -4.9) -- ++(0.6, 0) -- ++(0, -0.35) -- ++(-0.6, 0);
     \node[right, msglbl] at (5.4, -5.1) {7: Ánh xạ tọa độ chuẩn hóa $[0..1000]$};
 
-    \draw[retmsg] (4.8, -5.6) -- node[above, msglbl] {8: Hiển thị phản hồi \& tô sáng viền vàng ($\text{IoU} \ge 0{,}85$)} (0.8, -5.6);
+    \path (4.8, -5.6) -- node[above=2.2pt, msglbl] {8: Hiển thị phản hồi \& tô sáng viền vàng ($\text{IoU} \ge 0{,}85$)} (0.8, -5.6);
+    \draw[retmsg] (4.8, -5.6) -- (0.8, -5.6);
 \end{tikzpicture}
 \caption{Biểu đồ tuần tự Use Case Hỏi đáp đọc sâu và kiểm chứng trích dẫn tọa độ}
 \label{fig:seq_doc_sau}
@@ -148,7 +157,7 @@ Chu trình trích xuất 4 thực thể học thuật (\texttt{Paper}, \texttt{M
     msglbl/.style={font=\fontsize{6.8pt}{8.0pt}\selectfont, fill=white, inner sep=1.2pt}
 ]
     % 4 Đối tượng tham gia
-    \coordinate (p1) at (0.8, 0);
+    \coordinate (p1) at (0.8, 0.25);
     \pic at (p1) {umlactor};
     \node[font=\fontsize{7.5pt}{9pt}\selectfont\bfseries, below=0.65cm of p1] (p1lbl) {Học giả};
 
@@ -162,19 +171,31 @@ Chu trình trích xuất 4 thực thể học thuật (\texttt{Paper}, \texttt{M
     \draw[lifeline] (p3.south) -- (9.4, -5.8);
     \draw[lifeline] (p4.south) -- (13.8, -5.8);
 
-    % Thông điệp tuần tự
-    \draw[msg] (0.8, -1.3) -- node[above, msglbl] {1: Yêu cầu phân tích Đồ thị tri thức cho thư mục} (4.8, -1.3);
-    \draw[msg] (4.8, -1.9) -- node[above, msglbl] {2: Kích hoạt đường ống trích xuất mạng tri thức} (9.4, -1.9);
-    \draw[msg] (9.4, -2.5) -- node[above, msglbl] {3: Bóc tách 4 thực thể \& quan hệ có cấu trúc} (13.8, -2.5);
-    \draw[retmsg] (13.8, -3.1) -- node[above, msglbl] {4: Trả danh sách thực thể và cạnh quan hệ} (9.4, -3.1);
+    % Thông điệp tuần tự (Nhãn vẽ trước, mũi tên vẽ sau đè lên trên để hiển thị trọn vẹn đầu mũi tên)
+    \path (0.8, -1.3) -- node[above=2.2pt, msglbl] {1: Yêu cầu phân tích Đồ thị tri thức cho thư mục} (4.8, -1.3);
+    \draw[msg] (0.8, -1.3) -- (4.8, -1.3);
+
+    \path (4.8, -1.9) -- node[above=2.2pt, msglbl] {2: Kích hoạt đường ống trích xuất mạng tri thức} (9.4, -1.9);
+    \draw[msg] (4.8, -1.9) -- (9.4, -1.9);
+
+    \path (9.4, -2.5) -- node[above=2.2pt, msglbl] {3: Bóc tách 4 thực thể \& quan hệ có cấu trúc} (13.8, -2.5);
+    \draw[msg] (9.4, -2.5) -- (13.8, -2.5);
+
+    \path (13.8, -3.1) -- node[above=2.2pt, msglbl] {4: Trả danh sách thực thể và cạnh quan hệ} (9.4, -3.1);
+    \draw[retmsg] (13.8, -3.1) -- (9.4, -3.1);
 
     % Tự gọi: Khử trùng lặp & Louvain
     \draw[selfmsg] (9.4, -3.6) -- ++(0.7, 0) -- ++(0, -0.4) -- ++(-0.7, 0);
     \node[right, msglbl] at (10.1, -3.8) {5: Khử trùng ($\text{Cosine} \ge 0{,}90$) \& Louvain};
 
-    \draw[msg] (9.4, -4.5) -- node[above, msglbl] {6: Ghi CSDL \& truy vấn SQL CTE bắc cầu 2-hop} (13.8, -4.5);
-    \draw[retmsg] (9.4, -5.1) -- node[above, msglbl] {7: Trả dữ liệu trực quan đồ thị và trang Wiki} (4.8, -5.1);
-    \draw[retmsg] (4.8, -5.6) -- node[above, msglbl] {8: Hiển thị Đồ thị tương tác và Academic Wiki} (0.8, -5.6);
+    \path (9.4, -4.5) -- node[above=2.2pt, msglbl] {6: Ghi CSDL \& truy vấn SQL CTE bắc cầu 2-hop} (13.8, -4.5);
+    \draw[msg] (9.4, -4.5) -- (13.8, -4.5);
+
+    \path (9.4, -5.1) -- node[above=2.2pt, msglbl] {7: Trả dữ liệu trực quan đồ thị và trang Wiki} (4.8, -5.1);
+    \draw[retmsg] (9.4, -5.1) -- (4.8, -5.1);
+
+    \path (4.8, -5.6) -- node[above=2.2pt, msglbl] {8: Hiển thị Đồ thị tương tác và Academic Wiki} (0.8, -5.6);
+    \draw[retmsg] (4.8, -5.6) -- (0.8, -5.6);
 \end{tikzpicture}
 \caption{Biểu đồ tuần tự Use Case Khai phá Đồ thị tri thức và truy vấn liên tài liệu}
 \label{fig:seq_graphrag}
@@ -207,7 +228,7 @@ Cơ chế phối hợp khép kín giữa trình soạn thảo Monaco, hộp cát
     altlbl/.style={font=\fontsize{6.5pt}{7.5pt}\selectfont\bfseries, fill=orange!12, draw=black!70, inner sep=1.8pt}
 ]
     % 4 Đối tượng tham gia
-    \coordinate (p1) at (0.8, 0);
+    \coordinate (p1) at (0.8, 0.25);
     \pic at (p1) {umlactor};
     \node[font=\fontsize{7.5pt}{9pt}\selectfont\bfseries, below=0.65cm of p1] (p1lbl) {Học giả};
 
@@ -221,18 +242,28 @@ Cơ chế phối hợp khép kín giữa trình soạn thảo Monaco, hộp cát
     \draw[lifeline] (p3.south) -- (9.4, -7.6);
     \draw[lifeline] (p4.south) -- (13.8, -7.6);
 
-    % Thông điệp khởi tạo biên dịch
-    \draw[msg] (0.8, -1.2) -- node[above, msglbl] {1: Nhấp nút ``Biên dịch bản thảo''} (4.8, -1.2);
-    \draw[msg] (4.8, -1.7) -- node[above, msglbl] {2: Chuyển toàn bộ mã nguồn \LaTeX} (9.4, -1.7);
-    \draw[msg] (9.4, -2.2) -- node[above, msglbl] {3: Nạp tệp \& thực thi lệnh \texttt{xelatex}} (13.8, -2.2);
-    \draw[retmsg] (13.8, -2.7) -- node[above, msglbl] {4: Trả kết quả thực thi (\texttt{ExitCode}, nhật ký .log)} (9.4, -2.7);
+    % Thông điệp khởi tạo biên dịch (Nhãn vẽ trước, mũi tên vẽ sau đè lên trên để hiển thị trọn vẹn đầu mũi tên)
+    \path (0.8, -1.2) -- node[above=2.2pt, msglbl] {1: Nhấp nút ``Biên dịch bản thảo''} (4.8, -1.2);
+    \draw[msg] (0.8, -1.2) -- (4.8, -1.2);
+
+    \path (4.8, -1.7) -- node[above=2.2pt, msglbl] {2: Chuyển toàn bộ mã nguồn \LaTeX} (9.4, -1.7);
+    \draw[msg] (4.8, -1.7) -- (9.4, -1.7);
+
+    \path (9.4, -2.2) -- node[above=2.2pt, msglbl] {3: Nạp tệp \& thực thi lệnh \texttt{xelatex}} (13.8, -2.2);
+    \draw[msg] (9.4, -2.2) -- (13.8, -2.2);
+
+    \path (13.8, -2.7) -- node[above=2.2pt, msglbl] {4: Trả kết quả thực thi (\texttt{ExitCode}, nhật ký .log)} (9.4, -2.7);
+    \draw[retmsg] (13.8, -2.7) -- (9.4, -2.7);
 
     % Khung alt (Rẽ nhánh điều kiện)
     \draw[altframe] (0.3, -3.1) rectangle (14.5, -7.4);
     \node[altlbl, anchor=north west] at (0.3, -3.1) {\textbf{alt} [Nhánh 1: ExitCode = 0 -- Biên dịch thành công]};
 
-    \draw[retmsg] (9.4, -3.6) -- node[above, msglbl] {5a: Trả về tệp PDF bản in kết xuất thành công} (4.8, -3.6);
-    \draw[retmsg] (4.8, -4.1) -- node[above, msglbl] {6a: Hiển thị bản xem trước PDF trực tiếp} (0.8, -4.1);
+    \path (9.4, -3.6) -- node[above=2.2pt, msglbl] {5a: Trả về tệp PDF bản in kết xuất thành công} (4.8, -3.6);
+    \draw[retmsg] (9.4, -3.6) -- (4.8, -3.6);
+
+    \path (4.8, -4.1) -- node[above=2.2pt, msglbl] {6a: Hiển thị bản xem trước PDF trực tiếp} (0.8, -4.1);
+    \draw[retmsg] (4.8, -4.1) -- (0.8, -4.1);
 
     % Vạch phân cách nhánh lỗi
     \draw[altframe, dashed] (0.3, -4.5) -- (14.5, -4.5);
@@ -241,9 +272,14 @@ Cơ chế phối hợp khép kín giữa trình soạn thảo Monaco, hộp cát
     \draw[selfmsg] (9.4, -5.0) -- ++(0.7, 0) -- ++(0, -0.35) -- ++(-0.7, 0);
     \node[right, msglbl] at (10.1, -5.2) {5b: Bóc tách lỗi .log \& ReAct sinh bản vá};
 
-    \draw[msg] (9.4, -5.8) -- node[above, msglbl] {6b: Tái biên dịch kiểm thử trong MicroVM (vòng lặp $N \le 3$)} (13.8, -5.8);
-    \draw[retmsg] (9.4, -6.4) -- node[above, msglbl] {7b: Đồng bộ mã nguồn đã vá lỗi kèm giải trình vi phẫu} (4.8, -6.4);
-    \draw[retmsg] (4.8, -7.0) -- node[above, msglbl] {8b: Cập nhật trình soạn thảo Monaco \& hiển thị PDF đã sửa} (0.8, -7.0);
+    \path (9.4, -5.8) -- node[above=2.2pt, msglbl] {6b: Tái biên dịch kiểm thử trong MicroVM (vòng lặp $N \le 3$)} (13.8, -5.8);
+    \draw[msg] (9.4, -5.8) -- (13.8, -5.8);
+
+    \path (9.4, -6.4) -- node[above=2.2pt, msglbl] {7b: Đồng bộ mã nguồn đã vá lỗi kèm giải trình vi phẫu} (4.8, -6.4);
+    \draw[retmsg] (9.4, -6.4) -- (4.8, -6.4);
+
+    \path (4.8, -7.0) -- node[above=2.2pt, msglbl] {8b: Cập nhật trình soạn thảo Monaco \& hiển thị PDF đã sửa} (0.8, -7.0);
+    \draw[retmsg] (4.8, -7.0) -- (0.8, -7.0);
 \end{tikzpicture}
 \caption{Biểu đồ tuần tự Use Case Biên soạn bản thảo và tự phục hồi lỗi LaTeX}
 \label{fig:seq_bien_soan}
