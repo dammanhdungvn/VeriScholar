@@ -26,11 +26,6 @@ from api.db.models.summary import DocumentSummaryModel
 from api.db.models.user import UserModel
 from api.db.models.user_api_key import UserApiKeyModel
 from api.db.models.wiki import WikiPageModel
-from sqlalchemy.orm import relationship
-
-# Configure relationship for FolderModel -> UserModel for topological UOW dependency resolution
-if not hasattr(FolderModel, "user"):
-    FolderModel.user = relationship("UserModel", foreign_keys=[FolderModel.user_id])
 
 __all__ = [
     "Base",

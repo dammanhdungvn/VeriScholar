@@ -67,13 +67,11 @@ class ResearchSessionModel(IdentifiableTimestampedModel):
         "DraftMessageModel",
         foreign_keys="DraftMessageModel.thread_id",
         cascade="all, delete-orphan",
-        passive_deletes=True,
     )
     graph_messages: Mapped[list["GraphMessageModel"]] = relationship(
         "GraphMessageModel",
         foreign_keys="GraphMessageModel.thread_id",
         cascade="all, delete-orphan",
-        passive_deletes=True,
     )
 
     __table_args__ = (

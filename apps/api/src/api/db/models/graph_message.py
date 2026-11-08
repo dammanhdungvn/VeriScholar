@@ -48,5 +48,4 @@ class GraphMessageModel(IdentifiableTimestampedModel):
     )
 
     def __init__(self, **kwargs: Any) -> None:
-        for k, v in kwargs.items():
-            setattr(self, k, v)
+        super().__init__(**kwargs)
