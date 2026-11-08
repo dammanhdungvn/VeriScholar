@@ -15,7 +15,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import structlog
-from api.agents.latex_agent import LatexCoauthorAgent
+from api.agents.latex_coauthor_agent import LatexCoauthorAgent
 from api.core.config import settings
 from api.db.models.document import DocumentModel
 from api.db.models.draft import DraftModel

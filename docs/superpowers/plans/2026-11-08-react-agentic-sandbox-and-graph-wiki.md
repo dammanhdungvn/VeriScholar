@@ -95,17 +95,17 @@
 - Modify: `apps/api/src/api/services/draft_service.py:930-1010`
 - Test: `apps/api/tests/unit/test_latex_coauthor_agent.py`
 
-- [ ] **Step 1:** Write the failing Pytest test in `apps/api/tests/unit/test_latex_coauthor_agent.py` testing the full ReAct turn:
+- [x] **Step 1:** Write the failing Pytest test in `apps/api/tests/unit/test_latex_coauthor_agent.py` testing the full ReAct turn:
   - Agent receives user edit instruction.
   - Agent calls `read_file` -> `edit_file_block` -> `run_latex_compiler`.
   - Self-healing scenario: first compile fails, agent reads compiler log, fixes error via `edit_file_block`, second compile succeeds.
   - Emits SSE events (`reasoning`, `tool_call`, `observation`, `content_update`, `done`).
-- [ ] **Step 2:** Run `uv run pytest apps/api/tests/unit/test_latex_coauthor_agent.py -q` to confirm failure.
-- [ ] **Step 3:** Implement `LatexCoauthorAgent` in `latex_coauthor_agent.py` conforming to OpenAI Responses API (`POST /v1/responses` with function calling, tool execution loop, and skill injection).
-- [ ] **Step 4:** Wire `LatexCoauthorAgent` into `DraftService.stream_chat_assist` in `draft_service.py` to create the ephemeral turn sandbox `/tmp/verischolar_sandboxes/{draft_id}_{turn_id}` and commit updated `content` and `bib_content` on completion.
-- [ ] **Step 5:** Re-run Pytest test to verify 100% pass.
-- [ ] **Step 6:** Run monorepo Ruff checks.
-- [ ] **Step 7:** Commit with message: `feat(writing): implement LatexCoauthorAgent using OpenAI Responses API and self-healing compile loop`
+- [x] **Step 2:** Run `uv run pytest apps/api/tests/unit/test_latex_coauthor_agent.py -q` to confirm failure.
+- [x] **Step 3:** Implement `LatexCoauthorAgent` in `latex_coauthor_agent.py` conforming to OpenAI Responses API (`POST /v1/responses` with function calling, tool execution loop, and skill injection).
+- [x] **Step 4:** Wire `LatexCoauthorAgent` into `DraftService.stream_chat_assist` in `draft_service.py` to create the ephemeral turn sandbox `/tmp/verischolar_sandboxes/{draft_id}_{turn_id}` and commit updated `content` and `bib_content` on completion.
+- [x] **Step 5:** Re-run Pytest test to verify 100% pass.
+- [x] **Step 6:** Run monorepo Ruff checks.
+- [x] **Step 7:** Commit with message: `feat(writing): implement LatexCoauthorAgent using OpenAI Responses API and self-healing compile loop`
 
 ---
 
