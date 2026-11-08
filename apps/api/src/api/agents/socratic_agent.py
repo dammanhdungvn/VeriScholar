@@ -15,6 +15,8 @@ from contextlib import nullcontext
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import openai
+
 from api.core.config import (
     get_openai_dispatch_params,
     is_reasoning_first_model,
@@ -770,6 +772,304 @@ class SocraticAgent:
             "usage": current_usage,
         }
 
+    async def _execute_turn_chat_completions(
+        self,
+        user_query: str,
+        session_id: str,
+        model: str = "gpt-6-luna",
+        reasoning_effort: str | None = None,
+        conversation_history: list[dict[str, Any]] | None = None,
+        document_ids: list[str] | None = None,
+        system_prompt: str | None = None,
+        max_tool_iterations: int = 3,
+        **kwargs: Any,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Execute a conversational research turn using Chat Completions API with tool calling."""
+        canonical_model = resolve_openai_model(model)
+        dispatch_params = get_openai_dispatch_params(
+            canonical_model, reasoning_effort=reasoning_effort
+        )
+
+        effective_system = system_prompt or SOCRATIC_SYSTEM_PROMPT
+        messages: list[dict[str, Any]] = [{"role": "system", "content": effective_system}]
+
+        if conversation_history:
+            for msg in conversation_history:
+                role = msg.get("role", "user")
+                content = msg.get("content", "")
+                messages.append({"role": role, "content": content})
+
+        messages.append({"role": "user", "content": user_query})
+
+        create_fn = None
+        if hasattr(self.openai_client, "chat") and hasattr(self.openai_client.chat, "completions"):
+            create_fn = self.openai_client.chat.completions.create
+        elif hasattr(self.openai_client, "chat_completions_create"):
+            create_fn = self.openai_client.chat_completions_create
+        elif callable(self.openai_client):
+            create_fn = self.openai_client
+
+        if create_fn is None:
+            raise RuntimeError("OpenAI client missing chat.completions.create capability.")
+
+        all_citations: list[dict[str, Any]] = []
+        full_synthesized_content = ""
+
+        for _iteration in range(max_tool_iterations):
+            call_kwargs: dict[str, Any] = {
+                "model": canonical_model,
+                "messages": list(messages),
+                "tools": SCHOLARLY_TOOLS,
+                "stream": True,
+            }
+            # On the final iteration, prevent further tool calls and force synthesis
+            if _iteration == max_tool_iterations - 1:
+                call_kwargs["tool_choice"] = "none"
+
+            call_kwargs.update(dispatch_params)
+
+            # In OpenAI /v1/chat/completions, reasoning models reject reasoning_effort != "none"
+            # when tools are provided (returns HTTP 400). To use tools without error,
+            # reasoning_effort must be explicitly "none" in chat.completions.
+            if call_kwargs.get("tools"):
+                call_kwargs["reasoning_effort"] = "none"
+
+            stream_resp = create_fn(**call_kwargs)
+
+            turn_tokens: list[str] = []
+            tool_calls_accumulator: dict[int, dict[str, Any]] = {}
+            current_usage: dict[str, Any] | None = None
+
+            async for chunk in _resolve_stream(stream_resp):
+                usage_cand = getattr(chunk, "usage", None) or (
+                    chunk.get("usage") if isinstance(chunk, dict) else None
+                )
+                if usage_cand is not None:
+                    if hasattr(usage_cand, "model_dump"):
+                        current_usage = usage_cand.model_dump()
+                    elif isinstance(usage_cand, dict):
+                        current_usage = usage_cand
+                    else:
+                        current_usage = {
+                            "prompt_tokens": getattr(usage_cand, "prompt_tokens", 0) or 0,
+                            "completion_tokens": getattr(usage_cand, "completion_tokens", 0) or 0,
+                            "total_tokens": getattr(usage_cand, "total_tokens", 0) or 0,
+                        }
+
+                choices = getattr(chunk, "choices", None) or (
+                    chunk.get("choices") if isinstance(chunk, dict) else None
+                )
+                if not choices:
+                    continue
+                choice = choices[0]
+                delta = getattr(choice, "delta", None) or (
+                    choice.get("delta") if isinstance(choice, dict) else None
+                )
+                if not delta:
+                    continue
+
+                reasoning_content = getattr(delta, "reasoning_content", None) or (
+                    delta.get("reasoning_content") if isinstance(delta, dict) else None
+                )
+                if reasoning_content:
+                    yield {"type": "reasoning", "content": reasoning_content}
+
+                content_piece = getattr(delta, "content", None) or (
+                    delta.get("content") if isinstance(delta, dict) else None
+                )
+                if content_piece:
+                    turn_tokens.append(content_piece)
+                    yield {"type": "token", "content": content_piece}
+
+                tool_calls_raw = getattr(delta, "tool_calls", None) or (
+                    delta.get("tool_calls") if isinstance(delta, dict) else None
+                )
+                if tool_calls_raw:
+                    for i, tc in enumerate(tool_calls_raw):
+                        idx_val = getattr(tc, "index", None) or (
+                            tc.get("index") if isinstance(tc, dict) else None
+                        )
+                        idx = idx_val if isinstance(idx_val, int) else i
+                        if idx not in tool_calls_accumulator:
+                            call_id = (
+                                getattr(tc, "id", None)
+                                or (tc.get("id") if isinstance(tc, dict) else None)
+                                or f"call_{uuid.uuid4().hex[:8]}"
+                            )
+                            tool_calls_accumulator[idx] = {
+                                "id": call_id,
+                                "name": "",
+                                "arguments": "",
+                            }
+                        cur_id = getattr(tc, "id", None) or (
+                            tc.get("id") if isinstance(tc, dict) else None
+                        )
+                        if isinstance(cur_id, str) and cur_id:
+                            tool_calls_accumulator[idx]["id"] = cur_id
+
+                        fn = getattr(tc, "function", None) or (
+                            tc.get("function") if isinstance(tc, dict) else None
+                        )
+                        if fn:
+                            fn_name = getattr(fn, "name", None) or (
+                                fn.get("name") if isinstance(fn, dict) else None
+                            )
+                            if isinstance(fn_name, str) and fn_name:
+                                tool_calls_accumulator[idx]["name"] += fn_name
+                            fn_args = getattr(fn, "arguments", None) or (
+                                fn.get("arguments") if isinstance(fn, dict) else None
+                            )
+                            if isinstance(fn_args, str) and fn_args:
+                                tool_calls_accumulator[idx]["arguments"] += fn_args
+
+            turn_text = "".join(turn_tokens)
+            full_synthesized_content += turn_text
+
+            # If no tool calls in this turn, model produced the direct / final answer
+            if not tool_calls_accumulator:
+                yield {
+                    "type": "done",
+                    "full_content": full_synthesized_content,
+                    "citations": list(all_citations),
+                    "usage": current_usage,
+                }
+                return
+
+            # Record assistant message with tool calls into history
+            assistant_msg: dict[str, Any] = {
+                "role": "assistant",
+                "content": turn_text or None,
+                "tool_calls": [
+                    {
+                        "id": tc["id"],
+                        "type": "function",
+                        "function": {
+                            "name": tc["name"],
+                            "arguments": tc["arguments"],
+                        },
+                    }
+                    for tc in tool_calls_accumulator.values()
+                ],
+            }
+            messages.append(assistant_msg)
+
+            # Execute tool calls
+            for tc in tool_calls_accumulator.values():
+                t_id = tc["id"]
+                t_name = tc["name"]
+                t_args_raw = tc["arguments"]
+
+                try:
+                    t_args = json.loads(t_args_raw) if t_args_raw else {}
+                except Exception:
+                    t_args = {}
+
+                if t_name == "retrieve_paper_evidence":
+                    yield {
+                        "type": "reasoning",
+                        "content": "Đang đối chiếu tài liệu và trích xuất dẫn chứng...",
+                    }
+
+                    raw_chunks = await self._execute_retrieve_evidence(
+                        t_args, session_id=session_id, document_ids=document_ids
+                    )
+
+                    tool_output_content = self._process_and_register_citations(
+                        raw_chunks=raw_chunks,
+                        all_citations=all_citations,
+                    )
+
+                    # Emit citations event immediately
+                    yield {
+                        "type": "citations",
+                        "citations": list(all_citations),
+                    }
+
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": t_id,
+                            "content": tool_output_content,
+                        }
+                    )
+
+                elif t_name == "get_paper_structure":
+                    yield {
+                        "type": "reasoning",
+                        "content": "Đang đọc cấu trúc và mục lục bài báo...",
+                    }
+
+                    struct_res = await self._execute_get_structure(
+                        t_args, session_id=session_id, document_ids=document_ids
+                    )
+                    if isinstance(struct_res, (dict, list)):
+                        tool_output_content = json.dumps(struct_res, ensure_ascii=False)
+                    else:
+                        tool_output_content = str(
+                            struct_res or "Thông tin cấu trúc bài báo không khả dụng."
+                        )
+
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": t_id,
+                            "content": tool_output_content,
+                        }
+                    )
+                else:
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": t_id,
+                            "content": f"Công cụ {t_name} không được hỗ trợ.",
+                        }
+                    )
+
+        # Direct synthesis safeguard if iterations exhausted but citations exist
+        if not full_synthesized_content and all_citations:
+            try:
+                synthesis_messages = list(messages)
+                synthesis_messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "Dựa trên các bằng chứng tài liệu học thuật đã trích xuất ở trên, "
+                            "hãy tổng hợp câu trả lời mạch lạc, hoàn chỉnh bằng tiếng Việt, "
+                            "kèm các trích dẫn [Cite:N] tương ứng."
+                        ),
+                    }
+                )
+                synth_stream = create_fn(
+                    model=canonical_model,
+                    messages=synthesis_messages,
+                    stream=True,
+                )
+                async for chunk in _resolve_stream(synth_stream):
+                    choices = getattr(chunk, "choices", None) or (
+                        chunk.get("choices") if isinstance(chunk, dict) else None
+                    )
+                    if choices:
+                        delta = getattr(choices[0], "delta", None) or (
+                            choices[0].get("delta") if isinstance(choices[0], dict) else None
+                        )
+                        if delta:
+                            c = getattr(delta, "content", None) or (
+                                delta.get("content") if isinstance(delta, dict) else None
+                            )
+                            if c:
+                                full_synthesized_content += c
+                                yield {"type": "token", "content": c}
+            except Exception as synth_exc:
+                logger.warning("SocraticAgent direct synthesis fallback error: %s", synth_exc)
+
+        # Fallback completion if max iterations reached
+        yield {
+            "type": "done",
+            "full_content": full_synthesized_content,
+            "citations": list(all_citations),
+            "usage": current_usage,
+        }
+
     async def execute_turn(
         self,
         user_query: str,
@@ -820,313 +1120,44 @@ class SocraticAgent:
                     return
                 except Exception as exc:
                     is_404 = (
-                        getattr(exc, "status_code", None) == 404
+                        isinstance(exc, openai.NotFoundError)
+                        or getattr(exc, "status_code", None) == 404
                         or getattr(exc, "code", None) == 404
                         or "404" in str(exc)
                         or "NotFoundError" in exc.__class__.__name__
                     )
-                    if is_404 and (
-                        (
-                            hasattr(self.openai_client, "chat")
-                            and hasattr(self.openai_client.chat, "completions")
-                        )
-                        or hasattr(self.openai_client, "chat_completions_create")
-                    ):
+                    if is_404:
                         logger.warning(
-                            "Responses API returned 404 Not Found; "
-                            "falling back to Chat Completions: %s",
-                            exc,
+                            "Responses API endpoint not found (404). "
+                            "Falling back transparently to Chat Completions."
                         )
-                    else:
-                        raise
+                        async for event in self._execute_turn_chat_completions(
+                            user_query=user_query,
+                            session_id=session_id,
+                            model=model,
+                            reasoning_effort=reasoning_effort,
+                            conversation_history=conversation_history,
+                            document_ids=document_ids,
+                            system_prompt=system_prompt,
+                            max_tool_iterations=max_tool_iterations,
+                            **kwargs,
+                        ):
+                            yield event
+                        return
+                    raise
 
-            canonical_model = resolve_openai_model(model)
-            dispatch_params = get_openai_dispatch_params(
-                canonical_model, reasoning_effort=reasoning_effort
-            )
-
-            effective_system = system_prompt or SOCRATIC_SYSTEM_PROMPT
-            messages: list[dict[str, Any]] = [{"role": "system", "content": effective_system}]
-
-            if conversation_history:
-                for msg in conversation_history:
-                    role = msg.get("role", "user")
-                    content = msg.get("content", "")
-                    messages.append({"role": role, "content": content})
-
-            messages.append({"role": "user", "content": user_query})
-
-            create_fn = None
-            if hasattr(self.openai_client, "chat") and hasattr(
-                self.openai_client.chat, "completions"
+            async for event in self._execute_turn_chat_completions(
+                user_query=user_query,
+                session_id=session_id,
+                model=model,
+                reasoning_effort=reasoning_effort,
+                conversation_history=conversation_history,
+                document_ids=document_ids,
+                system_prompt=system_prompt,
+                max_tool_iterations=max_tool_iterations,
+                **kwargs,
             ):
-                create_fn = self.openai_client.chat.completions.create
-            elif hasattr(self.openai_client, "chat_completions_create"):
-                create_fn = self.openai_client.chat_completions_create
-            elif callable(self.openai_client):
-                create_fn = self.openai_client
-
-            if create_fn is None:
-                raise RuntimeError("OpenAI client missing chat.completions.create capability.")
-
-            all_citations: list[dict[str, Any]] = []
-            full_synthesized_content = ""
-
-            for _iteration in range(max_tool_iterations):
-                call_kwargs: dict[str, Any] = {
-                    "model": canonical_model,
-                    "messages": list(messages),
-                    "tools": SCHOLARLY_TOOLS,
-                    "stream": True,
-                }
-                # On the final iteration, prevent further tool calls and force synthesis
-                if _iteration == max_tool_iterations - 1:
-                    call_kwargs["tool_choice"] = "none"
-
-                call_kwargs.update(dispatch_params)
-
-                # In OpenAI /v1/chat/completions, reasoning models reject reasoning_effort != "none"
-                # when tools are provided (returns HTTP 400). To use tools without error,
-                # reasoning_effort must be explicitly "none" in chat.completions.
-                if call_kwargs.get("tools"):
-                    call_kwargs["reasoning_effort"] = "none"
-
-                stream_resp = create_fn(**call_kwargs)
-
-                turn_tokens: list[str] = []
-                tool_calls_accumulator: dict[int, dict[str, Any]] = {}
-                current_usage: dict[str, Any] | None = None
-
-                async for chunk in _resolve_stream(stream_resp):
-                    usage_cand = getattr(chunk, "usage", None) or (
-                        chunk.get("usage") if isinstance(chunk, dict) else None
-                    )
-                    if usage_cand is not None:
-                        if hasattr(usage_cand, "model_dump"):
-                            current_usage = usage_cand.model_dump()
-                        elif isinstance(usage_cand, dict):
-                            current_usage = usage_cand
-                        else:
-                            current_usage = {
-                                "prompt_tokens": getattr(usage_cand, "prompt_tokens", 0) or 0,
-                                "completion_tokens": getattr(usage_cand, "completion_tokens", 0)
-                                or 0,
-                                "total_tokens": getattr(usage_cand, "total_tokens", 0) or 0,
-                            }
-
-                    choices = getattr(chunk, "choices", None) or (
-                        chunk.get("choices") if isinstance(chunk, dict) else None
-                    )
-                    if not choices:
-                        continue
-                    choice = choices[0]
-                    delta = getattr(choice, "delta", None) or (
-                        choice.get("delta") if isinstance(choice, dict) else None
-                    )
-                    if not delta:
-                        continue
-
-                    reasoning_content = getattr(delta, "reasoning_content", None) or (
-                        delta.get("reasoning_content") if isinstance(delta, dict) else None
-                    )
-                    if reasoning_content:
-                        yield {"type": "reasoning", "content": reasoning_content}
-
-                    content_piece = getattr(delta, "content", None) or (
-                        delta.get("content") if isinstance(delta, dict) else None
-                    )
-                    if content_piece:
-                        turn_tokens.append(content_piece)
-                        yield {"type": "token", "content": content_piece}
-
-                    tool_calls_raw = getattr(delta, "tool_calls", None) or (
-                        delta.get("tool_calls") if isinstance(delta, dict) else None
-                    )
-                    if tool_calls_raw:
-                        for i, tc in enumerate(tool_calls_raw):
-                            idx_val = getattr(tc, "index", None) or (
-                                tc.get("index") if isinstance(tc, dict) else None
-                            )
-                            idx = idx_val if isinstance(idx_val, int) else i
-                            if idx not in tool_calls_accumulator:
-                                call_id = (
-                                    getattr(tc, "id", None)
-                                    or (tc.get("id") if isinstance(tc, dict) else None)
-                                    or f"call_{uuid.uuid4().hex[:8]}"
-                                )
-                                tool_calls_accumulator[idx] = {
-                                    "id": call_id,
-                                    "name": "",
-                                    "arguments": "",
-                                }
-                            cur_id = getattr(tc, "id", None) or (
-                                tc.get("id") if isinstance(tc, dict) else None
-                            )
-                            if isinstance(cur_id, str) and cur_id:
-                                tool_calls_accumulator[idx]["id"] = cur_id
-
-                            fn = getattr(tc, "function", None) or (
-                                tc.get("function") if isinstance(tc, dict) else None
-                            )
-                            if fn:
-                                fn_name = getattr(fn, "name", None) or (
-                                    fn.get("name") if isinstance(fn, dict) else None
-                                )
-                                if isinstance(fn_name, str) and fn_name:
-                                    tool_calls_accumulator[idx]["name"] += fn_name
-                                fn_args = getattr(fn, "arguments", None) or (
-                                    fn.get("arguments") if isinstance(fn, dict) else None
-                                )
-                                if isinstance(fn_args, str) and fn_args:
-                                    tool_calls_accumulator[idx]["arguments"] += fn_args
-
-                turn_text = "".join(turn_tokens)
-                full_synthesized_content += turn_text
-
-                # If no tool calls in this turn, model produced the direct / final answer
-                if not tool_calls_accumulator:
-                    yield {
-                        "type": "done",
-                        "full_content": full_synthesized_content,
-                        "citations": list(all_citations),
-                        "usage": current_usage,
-                    }
-                    return
-
-                # Record assistant message with tool calls into history
-                assistant_msg: dict[str, Any] = {
-                    "role": "assistant",
-                    "content": turn_text or None,
-                    "tool_calls": [
-                        {
-                            "id": tc["id"],
-                            "type": "function",
-                            "function": {
-                                "name": tc["name"],
-                                "arguments": tc["arguments"],
-                            },
-                        }
-                        for tc in tool_calls_accumulator.values()
-                    ],
-                }
-                messages.append(assistant_msg)
-
-                # Execute tool calls
-                for tc in tool_calls_accumulator.values():
-                    t_id = tc["id"]
-                    t_name = tc["name"]
-                    t_args_raw = tc["arguments"]
-
-                    try:
-                        t_args = json.loads(t_args_raw) if t_args_raw else {}
-                    except Exception:
-                        t_args = {}
-
-                    if t_name == "retrieve_paper_evidence":
-                        yield {
-                            "type": "reasoning",
-                            "content": "Đang đối chiếu tài liệu và trích xuất dẫn chứng...",
-                        }
-
-                        raw_chunks = await self._execute_retrieve_evidence(
-                            t_args, session_id=session_id, document_ids=document_ids
-                        )
-
-                        tool_output_content = self._process_and_register_citations(
-                            raw_chunks=raw_chunks,
-                            all_citations=all_citations,
-                        )
-
-                        # Emit citations event immediately
-                        yield {
-                            "type": "citations",
-                            "citations": list(all_citations),
-                        }
-
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": t_id,
-                                "content": tool_output_content,
-                            }
-                        )
-
-                    elif t_name == "get_paper_structure":
-                        yield {
-                            "type": "reasoning",
-                            "content": "Đang đọc cấu trúc và mục lục bài báo...",
-                        }
-
-                        struct_res = await self._execute_get_structure(
-                            t_args, session_id=session_id, document_ids=document_ids
-                        )
-                        if isinstance(struct_res, (dict, list)):
-                            tool_output_content = json.dumps(struct_res, ensure_ascii=False)
-                        else:
-                            tool_output_content = str(
-                                struct_res or "Thông tin cấu trúc bài báo không khả dụng."
-                            )
-
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": t_id,
-                                "content": tool_output_content,
-                            }
-                        )
-                    else:
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": t_id,
-                                "content": f"Công cụ {t_name} không được hỗ trợ.",
-                            }
-                        )
-
-            # Direct synthesis safeguard if iterations exhausted but citations exist
-            if not full_synthesized_content and all_citations:
-                try:
-                    synthesis_messages = list(messages)
-                    synthesis_messages.append(
-                        {
-                            "role": "user",
-                            "content": (
-                                "Dựa trên các bằng chứng tài liệu học thuật đã trích xuất ở trên, "
-                                "hãy tổng hợp câu trả lời mạch lạc, hoàn chỉnh bằng tiếng Việt, "
-                                "kèm các trích dẫn [Cite:N] tương ứng."
-                            ),
-                        }
-                    )
-                    synth_stream = create_fn(
-                        model=canonical_model,
-                        messages=synthesis_messages,
-                        stream=True,
-                    )
-                    async for chunk in _resolve_stream(synth_stream):
-                        choices = getattr(chunk, "choices", None) or (
-                            chunk.get("choices") if isinstance(chunk, dict) else None
-                        )
-                        if choices:
-                            delta = getattr(choices[0], "delta", None) or (
-                                choices[0].get("delta") if isinstance(choices[0], dict) else None
-                            )
-                            if delta:
-                                c = getattr(delta, "content", None) or (
-                                    delta.get("content") if isinstance(delta, dict) else None
-                                )
-                                if c:
-                                    full_synthesized_content += c
-                                    yield {"type": "token", "content": c}
-                except Exception as synth_exc:
-                    logger.warning("SocraticAgent direct synthesis fallback error: %s", synth_exc)
-
-            # Fallback completion if max iterations reached
-            yield {
-                "type": "done",
-                "full_content": full_synthesized_content,
-                "citations": list(all_citations),
-                "usage": current_usage,
-            }
+                yield event
 
         except Exception as exc:
             logger.exception("SocraticAgent turn execution error: %s", exc)

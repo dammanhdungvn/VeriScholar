@@ -669,3 +669,58 @@ async def test_socratic_agent_responses_api_fallback_to_chat_completions_on_404(
         "Fallback thành công." in e.get("content", "") for e in events if e["type"] == "token"
     )
     assert mock_openai.chat.completions.create.called
+
+
+@pytest.mark.asyncio
+async def test_socratic_agent_responses_api_404_dynamically_falls_back_to_chat_completions(caplog):
+    import logging
+
+    import openai
+
+    mock_openai = MagicMock()
+    # responses.create raises NotFoundError (HTTP 404: /v1/responses not supported on proxy)
+    mock_openai.responses.create = AsyncMock(
+        side_effect=openai.NotFoundError(
+            "Endpoint /v1/responses not found",
+            response=MagicMock(status_code=404),
+            body={},
+        )
+    )
+    # chat.completions.create succeeds
+    chunk = MagicMock()
+    chunk.choices = [
+        MagicMock(
+            delta=MagicMock(
+                tool_calls=None,
+                content="Fallback chat completion success.",
+            )
+        )
+    ]
+    mock_openai.chat.completions.create = AsyncMock(
+        side_effect=[
+            AsyncMock(__aiter__=AsyncMock(return_value=iter([chunk])))(),
+        ]
+    )
+
+    agent = SocraticAgent(openai_client=mock_openai)
+    events = []
+    with caplog.at_level(logging.WARNING):
+        async for event in agent.execute_turn(
+            user_query="Kiểm tra fallback 404",
+            session_id="sess-fallback-404",
+            model="gpt-6-luna",
+        ):
+            events.append(event)
+
+    types = [e["type"] for e in events]
+    assert "token" in types
+    assert any(
+        "Fallback chat completion success." in e.get("content", "")
+        for e in events
+        if e["type"] == "token"
+    )
+    assert mock_openai.chat.completions.create.called
+    assert (
+        "Responses API endpoint not found (404). Falling back transparently to Chat Completions."
+        in caplog.text
+    )
