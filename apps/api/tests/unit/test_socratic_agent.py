@@ -1,7 +1,11 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from api.agents.socratic_agent import SCHOLARLY_TOOLS, SocraticAgent
+from api.agents.socratic_agent import (
+    RESPONSES_SCHOLARLY_TOOLS,
+    SCHOLARLY_TOOLS,
+    SocraticAgent,
+)
 
 
 def test_scholarly_tools_schema_definition():
@@ -504,3 +508,164 @@ async def test_socratic_agent_deduplicates_citations_across_tool_calls():
     assert create_calls[2].kwargs.get("reasoning_effort") == "none"
     assert "[Cite:1]" in tool2_message["content"]
     assert "[Cite:2]" in tool2_message["content"]
+
+
+@pytest.mark.asyncio
+async def test_socratic_agent_executes_responses_api_with_native_reasoning_and_tools():
+    mock_openai = MagicMock()
+    # Mock responses.create
+    mock_item_fc = MagicMock(
+        type="function_call", call_id="resp_call_1", name="retrieve_paper_evidence"
+    )
+    chunk_item_added = MagicMock(type="response.output_item.added", item=mock_item_fc)
+    chunk_arg_delta = MagicMock(
+        type="response.function_call_arguments.delta", delta='{"query": "mục tiêu"}'
+    )
+    chunk_arg_done = MagicMock(type="response.function_call_arguments.done")
+    chunk_item_done = MagicMock(type="response.output_item.done", item=mock_item_fc)
+
+    chunk_token = MagicMock(
+        type="response.output_text.delta", delta="Khung đánh giá Ragas [Cite:1]"
+    )
+    chunk_completed = MagicMock(
+        type="response.completed",
+        response=MagicMock(usage={"total_tokens": 100}, id="resp_123"),
+    )
+
+    mock_openai.responses.create = AsyncMock(
+        side_effect=[
+            AsyncMock(
+                __aiter__=AsyncMock(
+                    return_value=iter(
+                        [chunk_item_added, chunk_arg_delta, chunk_arg_done, chunk_item_done]
+                    )
+                )
+            )(),
+            AsyncMock(__aiter__=AsyncMock(return_value=iter([chunk_token, chunk_completed])))(),
+        ]
+    )
+
+    retrieval_func = AsyncMock(
+        return_value=[
+            {
+                "content": "Ragas framework evaluates RAG pipelines.",
+                "document_id": "doc-1",
+                "page_number": 1,
+                "bounding_boxes": [[0.1, 0.1, 0.9, 0.3, 1]],
+                "title": "Ragas: Automated Evaluation",
+            }
+        ]
+    )
+
+    agent = SocraticAgent(openai_client=mock_openai, retrieve_evidence_fn=retrieval_func)
+    events = []
+    async for event in agent.execute_turn(
+        user_query="Tóm tắt bài báo Ragas",
+        session_id="sess-resp-1",
+        model="gpt-6-luna",
+        reasoning_effort="low",
+    ):
+        events.append(event)
+
+    types = [e["type"] for e in events]
+    assert "citations" in types
+    assert "token" in types
+    assert "done" in types
+    assert any(
+        "Khung đánh giá Ragas [Cite:1]" in e.get("content", "")
+        for e in events
+        if e["type"] == "token"
+    )
+    # Verify responses.create was called with reasoning effort
+    first_call_kwargs = mock_openai.responses.create.call_args_list[0].kwargs
+    assert first_call_kwargs.get("reasoning") == {"effort": "low"}
+    assert first_call_kwargs.get("tools") == RESPONSES_SCHOLARLY_TOOLS
+
+
+@pytest.mark.asyncio
+async def test_socratic_agent_responses_api_chains_previous_response_id():
+    mock_openai = MagicMock()
+    mock_item_fc = MagicMock(
+        type="function_call", call_id="resp_call_1", name="retrieve_paper_evidence"
+    )
+    chunk_item_added = MagicMock(type="response.output_item.added", item=mock_item_fc)
+    chunk_arg_delta = MagicMock(
+        type="response.function_call_arguments.delta", delta='{"query": "mục tiêu"}'
+    )
+    chunk_item_done = MagicMock(type="response.output_item.done", item=mock_item_fc)
+    chunk_completed_1 = MagicMock(
+        type="response.completed",
+        response=MagicMock(usage={"total_tokens": 50}, id="resp_prev_999"),
+    )
+
+    chunk_token = MagicMock(type="response.output_text.delta", delta="Kết quả nghiên cứu.")
+    chunk_completed_2 = MagicMock(
+        type="response.completed",
+        response=MagicMock(usage={"total_tokens": 100}, id="resp_final_1000"),
+    )
+
+    mock_openai.responses.create = AsyncMock(
+        side_effect=[
+            AsyncMock(
+                __aiter__=AsyncMock(
+                    return_value=iter(
+                        [chunk_item_added, chunk_arg_delta, chunk_item_done, chunk_completed_1]
+                    )
+                )
+            )(),
+            AsyncMock(__aiter__=AsyncMock(return_value=iter([chunk_token, chunk_completed_2])))(),
+        ]
+    )
+
+    retrieval_func = AsyncMock(return_value=[])
+
+    agent = SocraticAgent(openai_client=mock_openai, retrieve_evidence_fn=retrieval_func)
+    async for _ in agent.execute_turn(
+        user_query="Câu hỏi kiểm tra chaining",
+        session_id="sess-chain",
+        model="gpt-6-luna",
+    ):
+        pass
+
+    assert mock_openai.responses.create.call_count == 2
+    second_call_kwargs = mock_openai.responses.create.call_args_list[1].kwargs
+    assert second_call_kwargs.get("previous_response_id") == "resp_prev_999"
+    assert second_call_kwargs.get("input") == [
+        {
+            "type": "function_call_output",
+            "call_id": "resp_call_1",
+            "output": "Không tìm thấy đoạn trích hoặc bằng chứng phù hợp trong bài báo.",
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_socratic_agent_responses_api_fallback_to_chat_completions_on_404():
+    mock_openai = MagicMock()
+
+    class Mock404Error(Exception):
+        status_code = 404
+
+    mock_openai.responses.create = AsyncMock(side_effect=Mock404Error("Endpoint not found (404)"))
+
+    chunk = MagicMock()
+    chunk.choices = [MagicMock(delta=MagicMock(tool_calls=None, content="Fallback thành công."))]
+    mock_openai.chat.completions.create = AsyncMock(
+        return_value=AsyncMock(__aiter__=AsyncMock(return_value=iter([chunk])))()
+    )
+
+    agent = SocraticAgent(openai_client=mock_openai)
+    events = []
+    async for event in agent.execute_turn(
+        user_query="Kiểm tra fallback 404",
+        session_id="sess-404",
+        model="gpt-6-luna",
+    ):
+        events.append(event)
+
+    types = [e["type"] for e in events]
+    assert "token" in types
+    assert any(
+        "Fallback thành công." in e.get("content", "") for e in events if e["type"] == "token"
+    )
+    assert mock_openai.chat.completions.create.called
