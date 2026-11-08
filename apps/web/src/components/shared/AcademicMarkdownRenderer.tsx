@@ -11,6 +11,7 @@ export interface AcademicMarkdownRendererProps {
   className?: string;
   citations?: CitationBadgeData[];
   onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void;
+  onWikilinkClick?: (target: string) => void;
   isStreaming?: boolean;
 }
 
@@ -269,9 +270,11 @@ function normalizeMathAndDelimiters(content: string): string {
 function parseInlineCitationsAndMath(
   text: string,
   citations?: CitationBadgeData[],
-  onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void
+  onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void,
+  onWikilinkClick?: (target: string) => void
 ): React.ReactNode {
   // Regex matches:
+  // 0. [[concept-or-slug]] (wikilink)
   // 1. [cite:concept_name] or [cite:chunk_id:page:concept_name]
   // 2. [ ↪ concept_name ]
   // 3. [1], [2], [^1], [^2], [^cit_x], [cit_x]
@@ -279,12 +282,34 @@ function parseInlineCitationsAndMath(
   // 5. $...$ (inline math)
   // 6. \(...\) (LaTeX inline math)
   const regex =
-    /(\[(?:cite|Cite):[^\]]+\]|\[\s*↪\s*[^\]]+\]|\[\^?\d+\]|\[\^(?:cit_)?[\w-]+\]|\[cit_[\w-]+\]|\[[A-Z][\w\s-]{1,50}\]|\$(?:\\.|[^$\n])+\$|\\\((?:\\.|[^)\n])+\\\))/g;
+    /(\[\[[^\]]+\]\]|\[(?:cite|Cite):[^\]]+\]|\[\s*↪\s*[^\]]+\]|\[\^?\d+\]|\[\^(?:cit_)?[\w-]+\]|\[cit_[\w-]+\]|\[[A-Z][\w\s-]{1,50}\]|\$(?:\\.|[^$\n])+\$|\\\((?:\\.|[^)\n])+\\\))/g;
   const parts = text.split(regex);
   if (parts.length === 1) return text;
 
   return parts.map((part, index) => {
     if (!part) return null;
+
+    // 0. Wikilink [[concept-or-slug]]
+    if (part.startsWith("[[") && part.endsWith("]]") && part.length > 4) {
+      const slug = part.slice(2, -2).trim();
+      return (
+        <button
+          key={index}
+          type="button"
+          data-testid="wikilink-pill"
+          data-slug={slug}
+          onClick={(e) => {
+            e.stopPropagation();
+            onWikilinkClick?.(slug);
+          }}
+          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 mx-0.5 rounded text-xs font-mono font-medium bg-amber-500/10 text-amber-700 dark:text-amber-400 hover:bg-amber-500/20 border border-amber-500/30 transition-colors cursor-pointer select-none"
+        >
+          <span>[[</span>
+          <span className="underline underline-offset-2">{slug}</span>
+          <span>]]</span>
+        </button>
+      );
+    }
 
     // 1. Explicit [cite:...] concept tag
     if ((part.startsWith("[cite:") || part.startsWith("[Cite:")) && part.endsWith("]")) {
@@ -426,13 +451,16 @@ function parseInlineCitationsAndMath(
 function renderFormattedNode(
   node: React.ReactNode,
   citations?: CitationBadgeData[],
-  onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void
+  onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void,
+  onWikilinkClick?: (target: string) => void
 ): React.ReactNode {
   if (typeof node === "string") {
-    return parseInlineCitationsAndMath(node, citations, onCitationClick);
+    return parseInlineCitationsAndMath(node, citations, onCitationClick, onWikilinkClick);
   }
   if (Array.isArray(node)) {
-    return React.Children.map(node, (child) => renderFormattedNode(child, citations, onCitationClick));
+    return React.Children.map(node, (child) =>
+      renderFormattedNode(child, citations, onCitationClick, onWikilinkClick)
+    );
   }
   return node;
 }
@@ -446,6 +474,7 @@ export function AcademicMarkdownRenderer({
   className,
   citations,
   onCitationClick,
+  onWikilinkClick,
   isStreaming = false,
 }: AcademicMarkdownRendererProps) {
   // 1. Split block math ($$...$$) so KaTeX renders blocks cleanly without markdown interference
@@ -485,27 +514,27 @@ export function AcademicMarkdownRenderer({
             components={{
               h1: ({ children }) => (
                 <h1 className="font-serif text-lg sm:text-xl font-medium tracking-tight text-[#141413] dark:text-zinc-100 mt-4 mb-2 first:mt-0">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </h1>
               ),
               h2: ({ children }) => (
                 <h2 className="font-serif text-base sm:text-lg font-medium tracking-tight text-[#141413] dark:text-zinc-100 mt-3.5 mb-2 first:mt-0 pb-1 border-b border-hairline/60 dark:border-zinc-800">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </h2>
               ),
               h3: ({ children }) => (
                 <h3 className="font-serif text-sm sm:text-base font-medium text-[#141413] dark:text-zinc-100 mt-3 mb-1.5 first:mt-0">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </h3>
               ),
               h4: ({ children }) => (
                 <h4 className="font-serif text-xs sm:text-sm font-semibold text-[#141413] dark:text-zinc-200 mt-2.5 mb-1 first:mt-0">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </h4>
               ),
               p: ({ children }) => (
                 <p className="my-2 leading-[1.55] text-[#3d3d3a] dark:text-zinc-200">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </p>
               ),
               ul: ({ children }) => (
@@ -520,22 +549,22 @@ export function AcademicMarkdownRenderer({
               ),
               li: ({ children }) => (
                 <li className="leading-[1.55] pl-1 text-[#3d3d3a] dark:text-zinc-200">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </li>
               ),
               strong: ({ children }) => (
                 <strong className="font-semibold text-[#141413] dark:text-zinc-100">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </strong>
               ),
               em: ({ children }) => (
                 <em className="italic text-[#3d3d3a] dark:text-zinc-200">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </em>
               ),
               blockquote: ({ children }) => (
                 <blockquote className="border-l-2 border-primary/60 dark:border-primary/40 pl-3.5 py-1 my-3 italic text-muted dark:text-zinc-400 bg-surface-soft/40 dark:bg-[#201e1b]/40 rounded-r-md">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </blockquote>
               ),
               code: ({ className: codeClassName, children, ...props }) => {
@@ -661,12 +690,12 @@ export function AcademicMarkdownRenderer({
               ),
               th: ({ children }) => (
                 <th className="px-3 py-2 font-semibold text-ink dark:text-zinc-100 border-r border-hairline/60 dark:border-[#38332c] last:border-r-0">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </th>
               ),
               td: ({ children }) => (
                 <td className="px-3 py-2 border-b border-hairline/60 dark:border-[#38332c] border-r border-hairline/40 dark:border-[#38332c] last:border-r-0 text-[#3d3d3a] dark:text-zinc-200">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </td>
               ),
               a: ({ href, children, ...props }) => {

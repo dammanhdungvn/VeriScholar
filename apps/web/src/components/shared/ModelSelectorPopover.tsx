@@ -170,7 +170,7 @@ export function ModelSelectorPopover({
       role="dialog"
       aria-label="Chọn mô hình AI"
       data-testid="model-selector-popover"
-      className={`absolute ${posClass} ${alignClass} z-50 w-80 max-h-[min(480px,calc(100vh-140px))] overflow-y-auto scrollbar-thin p-2.5 rounded-2xl bg-[#212120] text-white border border-[#38342e] shadow-[0_12px_36px_rgba(0,0,0,0.5)] select-none animate-in fade-in zoom-in-95 duration-150 ${className}`}
+      className={`absolute ${posClass} ${alignClass} z-50 w-80 max-w-[min(320px,calc(100vw-24px))] max-h-[min(480px,calc(100vh-140px))] overflow-y-auto scrollbar-thin p-2.5 rounded-2xl bg-[#212120] text-white border border-[#38342e] shadow-[0_12px_36px_rgba(0,0,0,0.5)] select-none animate-in fade-in zoom-in-95 duration-150 ${className}`}
     >
       {/* Header */}
       <div className="px-2.5 py-1.5 mb-1.5 flex items-center justify-between border-b border-white/5">
