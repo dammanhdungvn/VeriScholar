@@ -80,13 +80,18 @@ When a user library contains 100–500+ papers, force-directed graphs degrade in
 3. **Cross-View Search State:**
    - If the AI Assistant highlights a subgraph while in GraphRAG view, switching to GraphWiki view **pins the highlighted entities to the top of the Wiki sidebar** so the user does not lose their search context.
 
-### 3.4 AI Research Assistant in `/graph`
+### 3.4 AI Research Assistant in `/graph` & Canvas Event Transport
 Replace the floating bubble with a dedicated, collapsible **Right Sidebar AI Assistant** (`GraphAssistantPane`):
 - **Tools Available to Graph Agent:**
   1. `search_knowledge_graph(query, mode="hybrid")`: Semantic vector search + Cypher graph traversal.
   2. `spotlight_canvas_subgraph(node_ids, edge_ids, path_order)`: Sends structured UI events to dim unrelated nodes to 15% opacity, glow target nodes, and smoothly pan/zoom camera to fit.
   3. `open_wiki_section(slug, heading_anchor)`: Commands the Wiki viewer to load an article and smooth-scroll to a specific formula or heading.
   4. `search_academic_web_arxiv(query)`: If the library lacks the relevant seminal paper, queries ArXiv/Semantic Scholar and returns metadata with a `[+ Import to Library & Graph]` one-click trigger.
+- **Frontend Event Transport Architecture:**
+  - Graph Agent tool execution emits typed SSE event: `event: graph_spotlight` with `{ node_ids: string[], edge_ids: string[], path_order?: string[] }`.
+  - Handled by a shared Zustand store (`useWikiGraphStore`) which calls Cytoscape instance methods: `cy.$('#' + id).addClass('spotlight')` and `cy.animate({ fit: { eles: targetNodes, padding: 60 }, duration: 600 })`.
+  - Cross-view behavior: When the user is on the `Wiki` view tab and AI triggers a spotlight, a floating banner/pill appears: `[ 🗺️ Xem cụm liên quan trên đồ thị (N nút) ]`. Clicking it smoothly switches to `graph` mode and focuses the camera.
+  - ArXiv Import trigger: When user clicks `[+ Import to Library & Graph]`, frontend invokes the existing `documentsApi.ingestDocument({ source_type: "arxiv_id", url_or_doi: arxiv_id })` pipeline, automatically triggering background chunking, embedding, and node generation.
 
 ---
 
@@ -139,15 +144,20 @@ flowchart TD
 7. `search_bibtex_keys`:
    - `query: str` (returns existing keys in `references.bib` to prevent undefined citations)
 
-### 4.3 Self-Healing Compile Loop
-1. When user requests a modification, the agent reads relevant file portions.
-2. The agent edits using `edit_file_block`.
-3. The agent calls `run_latex_compiler`.
-4. If status is `ERROR`:
-   - The agent calls `inspect_compiler_log(filter="errors_only")`.
-   - The agent analyzes the line number and error message (e.g. `Missing \begin{document}`, `Undefined control sequence \bm`, `Underfull \hbox`).
-   - The agent applies a targeted fix and recompiles (up to 3 autonomous healing iterations).
-5. Only when compilation succeeds (or max iterations are exhausted with detailed diagnostic explanations) does the agent deliver its final conversational response to the user.
+### 4.4 Sandbox State Lifecycle & Database Synchronization Contract
+To guarantee consistency across asynchronous user editing in CodeMirror and agent execution:
+1. **Turn Initialization (Ephemeral Sandbox Isolation):**
+   - At turn start, `DraftService` pulls current `content` and `bib_content` (or accepts unsaved client buffer if newer) and unpacks all draft assets into an isolated directory `/tmp/verischolar_sandboxes/{draft_id}_{turn_id}`.
+2. **Tool Execution Phase:**
+   - Agent executes ReAct cycles exclusively within this sandbox filesystem boundary.
+   - Any edits made via `edit_file_block` or `write_file` modify the sandbox directory directly.
+   - Compilations (`run_latex_compiler`) execute against the real filesystem in this directory.
+3. **Turn Finalization & Atomic Commit:**
+   - Once the agent succeeds and verifies compilation, `DraftService` reads back `main.tex` and `references.bib` from the sandbox.
+   - Commits changes to PostgreSQL (`DraftModel`) with OCC version increment (`version = version + 1`).
+   - Emits SSE event `content_update` / `done` containing `{ main_tex: str, bib_content: str, version: int }`.
+   - Frontend `WritingAssistantPane` receives the event and updates CodeMirror editor buffers and triggers re-rendering of the PDF preview.
+   - The ephemeral directory is cleaned up.
 
 ---
 
@@ -171,13 +181,21 @@ apps/api/src/api/skills/
     └── literature_synthesis.md      # Methodological gap identification, cross-paper comparison matrix
 ```
 
-### 5.2 Dynamic Skill Manager
+### 5.2 Dynamic Skill Manager & Prompt Assembly
 A dedicated service `SkillManagerService` in `apps/api/src/api/services/skill_manager.py`:
-- Caches markdown skills in memory.
+- Caches markdown skills in memory, loaded via `pathlib.Path(__file__).parent.parent / "skills"` for reliable container packaging.
 - Exposes `get_skills_for_task(task_type: str, requested_skills: list[str]) -> str`.
 - When `/writing` requests co-authoring: automatically loads `academic_typography`, `tables_and_figures`, `bibtex_standard`, and `clsi_self_healing`.
 - When `/graph` requests research synthesis: loads `literature_synthesis`.
-- Injects skill content as clean, high-priority instructional guidelines into the OpenAI Responses API `instructions` parameter without bloating token budgets.
+- **Responses API Assembly:**
+  - For `POST /v1/responses`, the `instructions` field receives:
+    ```
+    base_system_prompt
+    
+    ## ACTIVE SPECIALIZED SKILLS & CONSTRAINTS
+    {concatenated_markdown_skills}
+    ```
+  - Eliminates token bloat while giving the agent clear, structured guidance on line spacing, equation numbering, and compiler healing.
 
 ---
 
