@@ -147,7 +147,9 @@ async def test_socratic_agent_parameter_dispatch_flagship():
     call_kwargs = mock_openai.chat.completions.create.call_args.kwargs
     # For gpt-6-luna with reasoning_effort="low", temperature must NOT be 0.3
     assert call_kwargs.get("temperature") != 0.3
-    assert call_kwargs.get("reasoning_effort") == "low"
+    # For flagship reasoning models in /v1/chat/completions with function tools,
+    # OpenAI strictly requires reasoning_effort="none" to prevent HTTP 400 errors.
+    assert call_kwargs.get("reasoning_effort") == "none"
     assert call_kwargs.get("tools") == SCHOLARLY_TOOLS
 
 
@@ -479,5 +481,10 @@ async def test_socratic_agent_deduplicates_citations_across_tool_calls():
         for m in turn2_messages
         if m.get("role") == "tool" and m.get("tool_call_id") == "call_step2"
     )
+    assert "[Cite:1]" in tool2_message["content"]
+    assert "[Cite:2]" in tool2_message["content"]
+    # Final iteration must force tool_choice="none" and set reasoning_effort="none" to prevent OpenAI 400
+    assert create_calls[2].kwargs.get("tool_choice") == "none"
+    assert create_calls[2].kwargs.get("reasoning_effort") == "none"
     assert "[Cite:1]" in tool2_message["content"]
     assert "[Cite:2]" in tool2_message["content"]

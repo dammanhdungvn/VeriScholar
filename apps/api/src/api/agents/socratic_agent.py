@@ -308,7 +308,17 @@ class SocraticAgent:
                     "tools": SCHOLARLY_TOOLS,
                     "stream": True,
                 }
+                # On the final iteration, prevent further tool calls and force synthesis
+                if _iteration == max_tool_iterations - 1:
+                    call_kwargs["tool_choice"] = "none"
+
                 call_kwargs.update(dispatch_params)
+
+                # In OpenAI /v1/chat/completions, reasoning models reject reasoning_effort != "none"
+                # when tools are provided (returns HTTP 400). To use tools without error,
+                # reasoning_effort must be explicitly "none" in chat.completions.
+                if call_kwargs.get("tools"):
+                    call_kwargs["reasoning_effort"] = "none"
 
                 stream_resp = create_fn(**call_kwargs)
 
@@ -560,6 +570,12 @@ class SocraticAgent:
                                     f"{snip_lbl}"
                                 )
                             tool_output_content = "\n\n".join(lines)
+                            tool_output_content += (
+                                "\n\n[Đã cung cấp đủ bằng chứng từ bài báo. Hãy tổng hợp "
+                                "câu trả lời hoàn chỉnh, mạch lạc bằng tiếng Việt, giải thích "
+                                "rõ mục tiêu, phương pháp và kết luận nếu câu hỏi yêu cầu, "
+                                "kèm trích dẫn [Cite:N]. Tuyệt đối không lặp lại nguyên văn.]"
+                            )
                         else:
                             tool_output_content = (
                                 "Không tìm thấy đoạn trích hoặc bằng chứng phù hợp trong bài báo."
@@ -604,6 +620,43 @@ class SocraticAgent:
                                 "content": f"Công cụ {t_name} không được hỗ trợ.",
                             }
                         )
+
+            # Direct synthesis safeguard if iterations exhausted but citations exist
+            if not full_synthesized_content and all_citations:
+                try:
+                    synthesis_messages = list(messages)
+                    synthesis_messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "Dựa trên các bằng chứng tài liệu học thuật đã trích xuất ở trên, "
+                                "hãy tổng hợp câu trả lời mạch lạc, hoàn chỉnh bằng tiếng Việt, "
+                                "kèm các trích dẫn [Cite:N] tương ứng."
+                            ),
+                        }
+                    )
+                    synth_stream = create_fn(
+                        model=canonical_model,
+                        messages=synthesis_messages,
+                        stream=True,
+                    )
+                    async for chunk in _resolve_stream(synth_stream):
+                        choices = getattr(chunk, "choices", None) or (
+                            chunk.get("choices") if isinstance(chunk, dict) else None
+                        )
+                        if choices:
+                            delta = getattr(choices[0], "delta", None) or (
+                                choices[0].get("delta") if isinstance(choices[0], dict) else None
+                            )
+                            if delta:
+                                c = getattr(delta, "content", None) or (
+                                    delta.get("content") if isinstance(delta, dict) else None
+                                )
+                                if c:
+                                    full_synthesized_content += c
+                                    yield {"type": "token", "content": c}
+                except Exception as synth_exc:
+                    logger.warning("SocraticAgent direct synthesis fallback error: %s", synth_exc)
 
             # Fallback completion if max iterations reached
             yield {

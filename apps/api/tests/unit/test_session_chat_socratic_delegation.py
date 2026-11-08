@@ -37,6 +37,7 @@ async def test_session_chat_service_delegates_to_socratic_agent_without_raw_chun
             raw_text = "".join(events)
             assert "Dựa trên đối chiếu" not in raw_text
             assert "tổng hợp trực tiếp từ các phân đoạn nguồn" not in raw_text
+            assert "Theo ghi nhận tại Trang" not in raw_text
             assert "Bài báo đề xuất khung đánh giá Ragas." in raw_text
 
 

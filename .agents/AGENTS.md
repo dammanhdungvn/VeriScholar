@@ -22,6 +22,7 @@ Toàn bộ mã nguồn phải bám sát 100% tài liệu nghiệp vụ tại [`d
 7. **Quy Chuẩn Đồng Bộ VPS Tự Động Sau Mỗi Task (In-Plan VPS Sync Protocol):**
    Khi thực thi các Task trong Implementation Plan (trên bất kỳ nhánh nào), sau mỗi bước `git commit` thành công, agent bắt buộc chạy `bash scripts/deploy_to_vps.sh --fast`. Nếu máy chủ VPS đang bật, thay đổi sẽ được cập nhật trực tiếp lên `https://verischolar.duckdns.org` để người dùng kiểm tra từ xa mà không cần đẩy vào nhánh `main`; nếu VPS đang tắt (để tiết kiệm chi phí), script tự động nhận diện trong 1 giây và bỏ qua an toàn với exit code 0.
 8. Tuyệt đối không sử dụng đường dẫn tuyệt đối máy cá nhân
+9. **Chính Sách Tra Cứu Tài Liệu OpenAI (Docs MCP):** Luôn chủ động sử dụng OpenAI developer documentation MCP server (`https://developers.openai.com/mcp`) khi làm việc với OpenAI API, SDKs, models và prompt upgrades mà không cần người dùng yêu cầu rõ ràng, nhằm loại bỏ hoàn toàn hiện tượng ảo giác (hallucination) về cú pháp hay tham số.
 ---
 
 ## 3. Bộ Định Tuyến Kỹ Năng (Skill Router - Progressive Disclosure)
@@ -32,6 +33,7 @@ Trước khi bắt đầu tác vụ chuyên biệt, nạp hướng dẫn kỹ th
 | **Backend / API / DB** | `verischolar-backend` | [`.agents/skills/verischolar-backend/SKILL.md`](./skills/verischolar-backend/SKILL.md) |
 | **Frontend / PDF / SSE** | `verischolar-frontend` | [`.agents/skills/verischolar-frontend/SKILL.md`](./skills/verischolar-frontend/SKILL.md) |
 | **Unit & Integration Test** | `verischolar-tdd` | [`.agents/skills/verischolar-tdd/SKILL.md`](./skills/verischolar-tdd/SKILL.md) |
+| **OpenAI API & Docs** | `openai-docs` | [`.agents/skills/openai-docs/SKILL.md`](./skills/openai-docs/SKILL.md) |
 | **Bảo trì / Sửa quy tắc / Học từ lỗi (`/learn`)** | `agent-maintenance` | [`.agents/skills/agent-maintenance/SKILL.md`](./skills/agent-maintenance/SKILL.md) |
 | **UI/UX & Design** | `ui-ux-pro-max`, `ui-styling` | [`.agents/skills/ui-ux-pro-max/SKILL.md`](./skills/ui-ux-pro-max/SKILL.md) |
 
