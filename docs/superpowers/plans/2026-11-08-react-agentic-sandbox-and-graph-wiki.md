@@ -160,9 +160,9 @@
 - Modify: Update any tests or imports referencing deprecated classes
 - Verification: Monorepo 4 Gates check
 
-- [ ] **Step 1:** Remove dead legacy classes from `latex_agent.py` while ensuring all endpoints now cleanly route to `latex_coauthor_agent.py`.
-- [ ] **Step 2:** Gate 1: Run `uv run ruff check . && uv run ruff format --check .` and ensure 0 errors.
-- [ ] **Step 3:** Gate 2: Run `uv run pytest -q` across all backend tests and ensure 100% pass.
-- [ ] **Step 4:** Gate 3: Run `npm --prefix apps/web run test` across all frontend tests and ensure 100% pass.
-- [ ] **Step 5:** Gate 4: Run `npm --prefix apps/web run build` and ensure production build completes with 0 TypeScript/bundler errors.
-- [ ] **Step 6:** Commit with message: `refactor(cleanup): deprecate legacy monolithic latex agent and verify all 4 gates`
+- [x] **Step 1:** Remove dead legacy classes from `latex_agent.py` while ensuring all endpoints now cleanly route to `latex_coauthor_agent.py`.
+- [x] **Step 2:** Gate 1: Run `uv run ruff check . && uv run ruff format --check .` and ensure 0 errors.
+- [x] **Step 3:** Gate 2: Run `uv run pytest -q` across all backend tests and ensure 100% pass.
+- [x] **Step 4:** Gate 3: Run `npm --prefix apps/web run test` across all frontend tests and ensure 100% pass.
+- [x] **Step 5:** Gate 4: Run `npm --prefix apps/web run build` and ensure production build completes with 0 TypeScript/bundler errors.
+- [x] **Step 6:** Commit with message: `refactor(cleanup): deprecate legacy monolithic latex agent and verify all 4 gates`
