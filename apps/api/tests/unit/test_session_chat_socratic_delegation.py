@@ -99,4 +99,3 @@ async def test_resolve_active_model_and_client_instantiates_async_openai():
     assert isinstance(client, AsyncOpenAI)
     assert hasattr(client, "responses")
     assert hasattr(client, "chat")
-
