@@ -1,7 +1,7 @@
 # Design Specification: On-Demand Visual Page Inspection for Socratic Research Agent
 
 - **Date:** 2026-11-08
-- **Status:** Proposed
+- **Status:** Approved (Builder-Checked)
 - **Author:** Socratic Agent Engineering Team
 - **Location:** `docs/superpowers/specs/2026-11-08-visual-page-inspection-socratic-agent-design.md`
 - **Related Issues / PRs:** Feature branch `feat/production-rag-langfuse-graphrag-coauthor`
@@ -30,6 +30,7 @@ Rather than adding brittle, maintenance-heavy regex rules or heavy server-side d
 3. **Sub-100ms Rendering Performance:** Render any PDF page into a high-DPI image in `< 100ms` using the already installed C-based `pymupdf` library, incurring 0% GPU requirement and zero RAM bloat on VPS.
 4. **100% Canvas Highlight Preservation:** Preserve PDF bounding box coordinates (`[ymin, xmin, ymax, xmax, page]`) and automatically emit SSE `citations` events so the frontend PDF reader immediately navigates to and highlights the inspected page.
 5. **Full Multi-Turn Responses API & Chat Completions Compatibility:** Work seamlessly with the newly migrated OpenAI Responses API (`/v1/responses`) and preserve fallback to Chat Completions.
+6. **Robust Multi-Doc & Non-Vision Model Resiliency:** Handle title-based paper resolution, text-only model fallback to `gpt-6-luna`, and unified token accounting.
 
 ### Non-Goals
 1. **Full-Document Pre-Rasterization:** We do not render all pages of a PDF to images during upload. Upload remains instantaneous (`< 1s`).
@@ -51,7 +52,7 @@ Rather than adding brittle, maintenance-heavy regex rules or heavy server-side d
 
 ---
 
-## 4. Architectural & System Design
+## 4. Architectural & System Design (Builder-Refined)
 
 ### 4.1 Tool Schema Definition
 
@@ -76,7 +77,7 @@ Add `inspect_paper_page_visual` to `SCHOLARLY_TOOLS` (nested schema for Chat Com
       },
       "document_id": {
         "type": "string",
-        "description": "Optional UUID of target document. If omitted, uses active document in session."
+        "description": "Optional UUID or title of target document. If omitted, uses active document in session."
       }
     },
     "required": ["page_number"]
@@ -84,12 +85,43 @@ Add `inspect_paper_page_visual` to `SCHOLARLY_TOOLS` (nested schema for Chat Com
 }
 ```
 
-### 4.2 Backend Visual Page Renderer & Inspection Service
+### 4.2 Document Resolution Strategy (Builder Ruling)
+To resolve `document_id` safely without crashes:
+1. **Direct UUID Match:** If `document_id` is a valid UUID matching a session document, select it.
+2. **Title / Filename Fuzzy Match:** If `document_id` is a string (e.g., `"Attention Is All You Need"`), case-insensitively match against `session_documents.title` and `filename`.
+3. **Turn Citations Context:** If omitted or unmatched, inspect the preceding citations collected during the current turn and adopt the referenced `document_id`.
+4. **Session Active Document Fallback:** Fallback to `session.active_document_id` or the first session document if only 1 document is attached.
+5. If no document can be resolved, return a structured tool error: `"Tài liệu không xác định. Vui lòng cung cấp tên hoặc ID tài liệu hợp lệ."`
+
+### 4.3 Vision Model Routing & Resiliency (Builder Ruling)
+1. **Vision Capability Check:**
+   - Check if `model` supports vision (`gpt-6-luna`, `gpt-6-terra`, `gpt-6-sol`, `gpt-6-astra`, `gpt-4o`, `gpt-4o-mini`).
+   - If the active session model is text-only (e.g., `o3-mini`, `o1-mini`, or text-only BYOK endpoint), automatically route the visual sub-call to `gpt-6-luna` (or `settings.OPENAI_MODEL`).
+2. **Safe Fallback:**
+   - If rendering or vision call fails, catch the exception, log a warning, and return an explanatory tool output so the Socratic Agent synthesizes using available text chunks without breaking the SSE stream.
+
+### 4.4 Token Accounting & Tracing (Builder Ruling)
+1. **Unified Token Accumulation:**
+   - The visual extraction helper returns `(content_markdown: str, usage: dict[str, int])`.
+   - `SocraticAgent` adds the nested vision call's prompt and completion tokens to `current_usage["prompt_tokens"]` and `current_usage["completion_tokens"]`.
+   - The SSE `done` event and persisted `SessionTurnModel` record 100% accurate turn token metrics.
+2. **Langfuse Tracing:**
+   - The vision sub-call is wrapped in an `ai_tracing.span(name="inspect_paper_page_visual", as_type="generation")` block, capturing input image metadata and token usage.
+
+### 4.5 Turn Iteration Budget Adjustment (Builder Ruling)
+- Increase `max_tool_iterations` default from `3` to `4` in `SocraticAgent.execute_turn` and `SessionChatService`.
+- This provides ample budget for:
+  - Iteration 1: `retrieve_paper_evidence` (discovers target page).
+  - Iteration 2: `inspect_paper_page_visual` (extracts table/diagram).
+  - Iteration 3: Optional follow-up search or verification.
+  - Iteration 4: Forced synthesis (`tool_choice="none"`).
+
+### 4.6 Backend Visual Page Renderer Implementation
 
 In `apps/api/src/api/services/session_chat_service.py` (via `inspect_page_visual_fn` injected into `SocraticAgent`):
 
-1. **Resolve Document & Binary:**
-   - Retrieve document record and fetch raw PDF bytes from CAS Storage (`storage/blobs/...`).
+1. **Retrieve Binary from CAS Storage:**
+   - Query `DocumentModel.storage_path` or blob hash, read bytes from storage.
 2. **Render Page Image (Sub-100ms):**
    ```python
    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
@@ -101,7 +133,7 @@ In `apps/api/src/api/services/session_chat_service.py` (via `inspect_page_visual
    image_url = f"data:image/png;base64,{base64_data}"
    ```
 3. **Execute Focused Visual Extraction with Active Model:**
-   - Call OpenAI Vision using the user's active model (`gpt-6-luna`, `gpt-6-terra`, etc.):
+   - Call OpenAI Vision:
      - System: *"You are an expert scientific document visual analyst. Transcribe the requested table into a clean GitHub-Flavored Markdown table with complete rows, columns, exact numbers, and mathematical notations. If asked about a diagram/figure, provide a rigorous structural explanation."*
      - Prompt: `focus` or `"Transcribe all tables and figures on this page with exact values."`
      - Image: `image_url`.
@@ -113,27 +145,6 @@ In `apps/api/src/api/services/session_chat_service.py` (via `inspect_page_visual
      - `snippet`: Extracted Markdown table title / preview.
    - Immediately emit SSE `citations` event so frontend PDF canvas updates instantly.
 
-### 4.3 Agent Reasoning & Execution Flow
-
-```text
-User Question: "Hãy lấy ra toàn bộ số liệu trong table 2 và format yêu cầu giống hệt với trong table 2"
-  │
-  ▼
-SocraticAgent.execute_turn
-  │
-  ├─► Iteration 1: Calls `retrieve_paper_evidence(query="Table 2")`
-  │     └─► Evidence indicates Table 2 is on Page 8.
-  │
-  ├─► Iteration 2: Agent recognizes visual table query on Page 8
-  │     └─► Calls `inspect_paper_page_visual(page_number=8, focus="Table 2")`
-  │     └─► Backend renders Page 8 PNG (63ms), calls GPT-6 Vision.
-  │     └─► Receives complete GFM Markdown Table.
-  │     └─► Emits SSE `citations` event with Page 8 bounding box.
-  │
-  └─► Final Iteration:
-        └─► Streams complete, beautifully formatted Markdown Table with [~ Attention Is All You Need] citation.
-```
-
 ---
 
 ## 5. Verification & Testing Strategy
@@ -141,6 +152,8 @@ SocraticAgent.execute_turn
 1. **Unit Tests (`apps/api/tests/unit/test_visual_page_inspection.py`):**
    - Test tool schema definitions in `SCHOLARLY_TOOLS` and `RESPONSES_SCHOLARLY_TOOLS`.
    - Test `inspect_paper_page_visual` handler with mocked PDF bytes and mocked Vision client.
+   - Test document resolution by UUID, title, and turn citation context.
+   - Test token usage aggregation into `current_usage`.
    - Verify citation registration with exact `page_number` and bounding box format.
 2. **Integration Test with Live PDF:**
    - Test rendering `data/papers/Attention Is All You Need.pdf` page 8 into PNG within `< 100ms`.
