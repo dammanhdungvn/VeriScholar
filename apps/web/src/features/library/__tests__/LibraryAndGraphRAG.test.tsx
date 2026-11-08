@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { KnowledgeSubgraphViewer } from "../components/KnowledgeSubgraphViewer";
 import { BibliometricsPriorWorksCard } from "../components/BibliometricsPriorWorksCard";
-import { LibraryWorkspaceView } from "../components/LibraryWorkspaceView";
+import { GraphRagAssistantFab } from "../components/GraphRagAssistantFab";
 import { libraryApi } from "../api/libraryApi";
 import type { GraphSubgraph, BibliometricsResponseData } from "../types";
 
@@ -236,7 +236,7 @@ describe("LibraryWorkspaceView GraphRAG Search", () => {
       meta: { matched_entities: 6 },
     });
 
-    renderWithProviders(<LibraryWorkspaceView />);
+    renderWithProviders(<GraphRagAssistantFab folderId={null} />);
 
     // Open floating GraphRAG assistant
     const fab = screen.getByRole("button", { name: /Trợ lý GraphRAG/i });

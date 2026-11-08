@@ -35,12 +35,12 @@
 - Modify: `apps/web/src/features/library/components/LibraryWorkspaceView.tsx:40-60,520-530`
 - Test: `apps/web/src/features/library/__tests__/LibraryWorkspaceViewFix.test.tsx`
 
-- [ ] **Step 1:** Write the failing Vitest test in `LibraryWorkspaceViewFix.test.tsx` checking that `LibraryWorkspaceView` defaults to List view layout (reading from `localStorage`), toggling layout persists to `localStorage`, and `GraphRagAssistantFab` is not present in the DOM.
-- [ ] **Step 2:** Run `npm --prefix apps/web run test -- src/features/library/__tests__/LibraryWorkspaceViewFix.test.tsx` to confirm failure.
-- [ ] **Step 3:** In `LibraryWorkspaceView.tsx`, remove `import { GraphRagAssistantFab }` and its JSX element; update `viewLayout` state initialization to read from `localStorage.getItem("verischolar:library:layout") || "list"`; persist on toggle.
-- [ ] **Step 4:** Re-run Vitest test to ensure it passes.
-- [ ] **Step 5:** Run `npm --prefix apps/web run test` and `npm --prefix apps/web run build` to ensure no regressions.
-- [ ] **Step 6:** Commit with message: `feat(library): default to list view with localStorage persistence and remove floating AI assistant`
+- [x] **Step 1:** Write the failing Vitest test in `LibraryWorkspaceViewFix.test.tsx` checking that `LibraryWorkspaceView` defaults to List view layout (reading from `localStorage`), toggling layout persists to `localStorage`, and `GraphRagAssistantFab` is not present in the DOM.
+- [x] **Step 2:** Run `npm --prefix apps/web run test -- src/features/library/__tests__/LibraryWorkspaceViewFix.test.tsx` to confirm failure.
+- [x] **Step 3:** In `LibraryWorkspaceView.tsx`, remove `import { GraphRagAssistantFab }` and its JSX element; update `viewLayout` state initialization to read from `localStorage.getItem("verischolar:library:layout") || "list"`; persist on toggle.
+- [x] **Step 4:** Re-run Vitest test to ensure it passes.
+- [x] **Step 5:** Run `npm --prefix apps/web run test` and `npm --prefix apps/web run build` to ensure no regressions.
+- [x] **Step 6:** Commit with message: `feat(library): default to list view with localStorage persistence and remove floating AI assistant`
 
 ---
 

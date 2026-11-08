@@ -60,6 +60,7 @@ describe("LibraryWorkspaceViewFix (Task 6)", () => {
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    localStorage.clear();
   });
 
   it("calculates accurate paper counts per folder from doc.folder_id in Folders tab", async () => {
@@ -216,5 +217,112 @@ describe("LibraryWorkspaceViewFix (Task 6)", () => {
 
     // Move to Folder modal should NOT be opened by clicking star
     expect(screen.queryByText(/Di chuyển bài báo vào thư mục/i)).not.toBeInTheDocument();
+  });
+
+  describe("Task 1 Refinement: Default List View, LocalStorage Persistence & Remove AI Assistant FAB", () => {
+    const mockSingleDocList = {
+      data: [
+        {
+          id: "doc-sample-1",
+          filename: "attention_is_all_you_need.pdf",
+          title: "Attention Is All You Need",
+          authors: ["Vaswani et al."],
+          publication_year: 2017,
+          status: "completed",
+          is_persistent: true,
+          created_at: "2026-11-01T00:00:00Z",
+        },
+      ],
+      meta: {
+        total: 1,
+        page: 1,
+        per_page: 24,
+        total_pages: 1,
+        request_id: "req-1",
+        timestamp: "2026-11-01T00:00:00Z",
+      },
+      links: mockLinks,
+    };
+
+    it("defaults to 'list' layout on first render when no localStorage value is present and renders table view", async () => {
+      vi.spyOn(documentsApi, "listDocuments").mockResolvedValue(mockSingleDocList);
+      vi.spyOn(foldersApi, "listFolders").mockResolvedValue([]);
+
+      expect(localStorage.getItem("verischolar:library:layout")).toBeNull();
+
+      renderWithProviders(<LibraryWorkspaceView />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Attention Is All You Need")).toBeInTheDocument();
+      });
+
+      // Active button check
+      const listBtn = screen.getByTitle("List");
+      expect(listBtn).toHaveClass("text-[#c15f3e]");
+
+      // Table should be rendered in list view
+      expect(screen.getByRole("table")).toBeInTheDocument();
+      expect(screen.getByText("Document")).toBeInTheDocument();
+      expect(screen.getByText("Authors")).toBeInTheDocument();
+      expect(screen.getByText("Year")).toBeInTheDocument();
+    });
+
+    it("persists viewLayout to localStorage when toggling to 'grid' and back to 'list'", async () => {
+      vi.spyOn(documentsApi, "listDocuments").mockResolvedValue(mockSingleDocList);
+      vi.spyOn(foldersApi, "listFolders").mockResolvedValue([]);
+
+      renderWithProviders(<LibraryWorkspaceView />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Attention Is All You Need")).toBeInTheDocument();
+      });
+
+      const gridBtn = screen.getByTitle("Grid");
+      const listBtn = screen.getByTitle("List");
+
+      // Toggle to grid
+      fireEvent.click(gridBtn);
+      expect(localStorage.getItem("verischolar:library:layout")).toBe("grid");
+      expect(gridBtn).toHaveClass("text-[#c15f3e]");
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+
+      // Toggle back to list
+      fireEvent.click(listBtn);
+      expect(localStorage.getItem("verischolar:library:layout")).toBe("list");
+      expect(listBtn).toHaveClass("text-[#c15f3e]");
+      expect(screen.getByRole("table")).toBeInTheDocument();
+    });
+
+    it("restores initial layout from localStorage if already saved as 'grid'", async () => {
+      localStorage.setItem("verischolar:library:layout", "grid");
+      vi.spyOn(documentsApi, "listDocuments").mockResolvedValue(mockSingleDocList);
+      vi.spyOn(foldersApi, "listFolders").mockResolvedValue([]);
+
+      renderWithProviders(<LibraryWorkspaceView />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Attention Is All You Need")).toBeInTheDocument();
+      });
+
+      const gridBtn = screen.getByTitle("Grid");
+      expect(gridBtn).toHaveClass("text-[#c15f3e]");
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    });
+
+    it("verifies GraphRagAssistantFab is completely absent from the DOM", async () => {
+      vi.spyOn(documentsApi, "listDocuments").mockResolvedValue(mockSingleDocList);
+      vi.spyOn(foldersApi, "listFolders").mockResolvedValue([]);
+
+      renderWithProviders(<LibraryWorkspaceView />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Attention Is All You Need")).toBeInTheDocument();
+      });
+
+      // Floating button should not exist
+      expect(screen.queryByRole("button", { name: /Trợ lý GraphRAG/i })).not.toBeInTheDocument();
+      expect(screen.queryByText(/Trợ lý GraphRAG/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Hỏi đáp Đồ thị Tri thức GraphRAG/i)).not.toBeInTheDocument();
+    });
   });
 });

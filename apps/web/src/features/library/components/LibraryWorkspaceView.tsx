@@ -37,7 +37,6 @@ import {
 } from "../hooks/useFolderQueries";
 import type { FolderItem } from "../types";
 import { useDocumentIngestion } from "@/features/dashboard/hooks/useDocumentIngestion";
-import { GraphRagAssistantFab } from "./GraphRagAssistantFab";
 import { BibliometricsPriorWorksCard } from "./BibliometricsPriorWorksCard";
 import { libraryApi } from "../api/libraryApi";
 import type {
@@ -55,7 +54,13 @@ type ViewLayout = "grid" | "list";
 export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewProps) {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<LibraryFilterTab>("all");
-  const [viewLayout, setViewLayout] = useState<ViewLayout>("grid");
+  const [viewLayout, setViewLayout] = useState<ViewLayout>(() => {
+    try {
+      const saved = localStorage.getItem("verischolar:library:layout");
+      if (saved === "grid" || saved === "list") return saved;
+    } catch {}
+    return "list";
+  });
   const [searchQuery, setSearchQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
@@ -250,7 +255,12 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
           <div className="flex items-center bg-[#eae5db] dark:bg-[#24221e] p-0.5 rounded-lg border border-[#ded8cc] dark:border-[#302d28]">
             <button
               type="button"
-              onClick={() => setViewLayout("grid")}
+              onClick={() => {
+                setViewLayout("grid");
+                try {
+                  localStorage.setItem("verischolar:library:layout", "grid");
+                } catch {}
+              }}
               className={cn(
                 "p-1 rounded-md transition-colors cursor-pointer",
                 viewLayout === "grid"
@@ -263,7 +273,12 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
             </button>
             <button
               type="button"
-              onClick={() => setViewLayout("list")}
+              onClick={() => {
+                setViewLayout("list");
+                try {
+                  localStorage.setItem("verischolar:library:layout", "list");
+                } catch {}
+              }}
               className={cn(
                 "p-1 rounded-md transition-colors cursor-pointer",
                 viewLayout === "list"
@@ -517,9 +532,6 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
         </div>
       </div>
     </div>
-
-    {/* Floating GraphRAG Assistant Bubble */}
-      <GraphRagAssistantFab folderId={selectedFolderId} />
 
       {/* Create Folder Modal */}
       <CreateFolderModal

@@ -219,8 +219,8 @@ describe("LibraryWorkspaceView Persistence & Minimalist Icons (Task 5)", () => {
     expect(screen.getByRole("button", { name: /All Papers/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Folders/i })).toBeInTheDocument();
 
-    // FAB exists
-    expect(screen.getByRole("button", { name: /Trợ lý GraphRAG/i })).toBeInTheDocument();
+    // FAB is removed in library view
+    expect(screen.queryByRole("button", { name: /Trợ lý GraphRAG/i })).not.toBeInTheDocument();
 
     // Header has Graph Hub navigation button
     expect(screen.getByTitle("Mở Không gian Graph & Wiki")).toBeInTheDocument();
