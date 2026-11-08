@@ -468,7 +468,7 @@ async def stream_graph_chat(
     """Stream chat session with GraphAgent emitting canvas spotlighting and wiki events."""
     agent = GraphAgent(
         graph_rag_service=graph_rag_service,
-        model=request.model or "gpt-4o",
+        model=request.model,
         reasoning_effort=request.reasoning_effort,
     )
 

@@ -680,6 +680,21 @@ export function WikiGraphWorkspaceView({
           }
         }}
       />
+
+      {/* Floating FAB to reopen assistant if collapsed */}
+      {!isAssistantOpen && (
+        <button
+          type="button"
+          data-testid="graph-assistant-fab"
+          onClick={() => setIsAssistantOpen(true)}
+          className="fixed bottom-6 right-6 z-30 px-3.5 py-2.5 rounded-full bg-[#1c1b18] text-[#fdfcf9] dark:bg-[#fdfcf9] dark:text-[#1c1b18] shadow-lg border border-[#e2dcd2]/20 dark:border-[#322f2a] text-xs font-medium flex items-center gap-2 hover:scale-105 active:scale-95 transition-all cursor-pointer"
+          aria-label="Mở Trợ lý AI Đồ thị"
+          title="Mở Trợ lý AI Đồ thị Tri thức"
+        >
+          <Sparkles className="w-4 h-4 text-[#c15f3e]" />
+          <span>Trợ lý Đồ thị AI</span>
+        </button>
+      )}
     </div>
   </div>
 );

@@ -232,14 +232,14 @@ def get_draft_service(
     """Dependency providing DraftService bound to request database session."""
     openai_client = None
     if settings.OPENAI_API_KEY and settings.ENVIRONMENT != "test":
-        from api.agents.latex_agent import OpenAIChatCompletionsAdapter
+        from openai import AsyncOpenAI
 
         raw_api_key = (
             settings.OPENAI_API_KEY.get_secret_value()
             if hasattr(settings.OPENAI_API_KEY, "get_secret_value")
             else str(settings.OPENAI_API_KEY)
         )
-        openai_client = OpenAIChatCompletionsAdapter(
+        openai_client = AsyncOpenAI(
             api_key=raw_api_key,
             base_url=settings.OPENAI_BASE_URL,
         )

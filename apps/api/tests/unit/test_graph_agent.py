@@ -79,7 +79,7 @@ def test_graph_agent_initialization():
 
     # Default initialization
     default_agent = GraphAgent()
-    assert default_agent.model == "gpt-4o"
+    assert default_agent.model == "gpt-6-luna"
     assert default_agent.reasoning_effort is None
     assert default_agent.max_react_turns == 6
     assert default_agent.skill_manager is get_skill_manager()
@@ -358,22 +358,28 @@ async def test_graph_chat_stream_endpoint():
 
 
 def test_graph_agent_tool_definitions():
-    """Verify tool definitions contain all 4 required tools with proper JSON schema."""
+    """Verify tool definitions contain all 4 required tools with proper Responses API and Chat Completions schema."""
     agent = GraphAgent()
-    tools = agent.get_openai_tool_definitions()
-    tool_names = [t["function"]["name"] for t in tools]
 
+    # Flat schema for OpenAI Responses API
+    responses_tools = agent.get_openai_tool_definitions(flat=True)
+    tool_names = [t["name"] for t in responses_tools]
     assert "search_knowledge_graph" in tool_names
     assert "spotlight_canvas_subgraph" in tool_names
     assert "open_wiki_section" in tool_names
     assert "search_academic_web_arxiv" in tool_names
 
-    spotlight_def = next(t for t in tools if t["function"]["name"] == "spotlight_canvas_subgraph")
-    props = spotlight_def["function"]["parameters"]["properties"]
+    spotlight_def = next(t for t in responses_tools if t["name"] == "spotlight_canvas_subgraph")
+    props = spotlight_def["parameters"]["properties"]
     assert "node_ids" in props
     assert "edge_ids" in props
     assert "path_order" in props
-    assert "node_ids" in spotlight_def["function"]["parameters"]["required"]
+    assert "node_ids" in spotlight_def["parameters"]["required"]
+
+    # Nested schema for OpenAI Chat Completions fallback
+    chat_tools = agent.get_chat_completions_tool_definitions()
+    chat_tool_names = [t["function"]["name"] for t in chat_tools]
+    assert set(chat_tool_names) == set(tool_names)
 
 
 @pytest.mark.asyncio

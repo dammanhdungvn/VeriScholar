@@ -292,10 +292,11 @@ async def test_query_library_evidence(tmp_path: Path):
 
 
 def test_get_openai_tool_definitions():
-    """Verify tool definitions conform to OpenAI schema with all 8 functions."""
-    tools = get_openai_tool_definitions()
-    assert isinstance(tools, list)
-    assert len(tools) == 8
+    """Verify tool definitions conform to flat Responses API schema and nested Chat Completions schema."""
+    # 1. Flat schema (OpenAI Responses API)
+    flat_tools = get_openai_tool_definitions(flat=True)
+    assert isinstance(flat_tools, list)
+    assert len(flat_tools) == 8
 
     expected_names = {
         "read_file",
@@ -308,8 +309,25 @@ def test_get_openai_tool_definitions():
         "query_library_evidence",
     }
 
-    discovered_names = set()
-    for tool in tools:
+    discovered_flat_names = set()
+    for tool in flat_tools:
+        assert tool["type"] == "function"
+        assert "name" in tool
+        assert "description" in tool
+        assert "parameters" in tool
+        assert tool["parameters"]["type"] == "object"
+        assert "properties" in tool["parameters"]
+        discovered_flat_names.add(tool["name"])
+
+    assert discovered_flat_names == expected_names
+
+    # 2. Nested schema (OpenAI Chat Completions fallback)
+    nested_tools = get_openai_tool_definitions(flat=False)
+    assert isinstance(nested_tools, list)
+    assert len(nested_tools) == 8
+
+    discovered_nested_names = set()
+    for tool in nested_tools:
         assert tool["type"] == "function"
         fn = tool["function"]
         assert "name" in fn
@@ -317,9 +335,11 @@ def test_get_openai_tool_definitions():
         assert "parameters" in fn
         assert fn["parameters"]["type"] == "object"
         assert "properties" in fn["parameters"]
-        discovered_names.add(fn["name"])
+        discovered_nested_names.add(fn["name"])
 
-    assert discovered_names == expected_names
+    assert discovered_nested_names == expected_names
+    assert SandboxWorkspace.get_responses_tool_definitions() == flat_tools
+    assert SandboxWorkspace.get_chat_completions_tool_definitions() == nested_tools
 
 
 @pytest.mark.asyncio

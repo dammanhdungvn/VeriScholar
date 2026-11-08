@@ -13,7 +13,12 @@ from uuid import UUID, uuid4
 import structlog
 
 from api.agents.sandbox_tools import SandboxWorkspace
-from api.core.config import settings
+from api.core.config import (
+    get_openai_dispatch_params,
+    is_reasoning_first_model,
+    resolve_openai_model,
+    settings,
+)
 from api.services.skill_manager import SkillManagerService, get_skill_manager
 
 if TYPE_CHECKING:
@@ -148,7 +153,7 @@ class LatexCoauthorAgent:
         self.openai_client = openai_client
         self.ai_tracing = ai_tracing
         self.skill_manager = skill_manager if skill_manager is not None else get_skill_manager()
-        self.model = model or "gpt-4o"
+        self.model = resolve_openai_model(model)
         self.reasoning_effort = reasoning_effort
         self.max_react_turns = max_react_turns
 
@@ -277,12 +282,13 @@ class LatexCoauthorAgent:
                     api_key = getattr(settings, "OPENAI_API_KEY", "")
                     if hasattr(api_key, "get_secret_value"):
                         api_key = api_key.get_secret_value()
-                    client = AsyncOpenAI(api_key=str(api_key))
+                    base_url = getattr(settings, "OPENAI_BASE_URL", None)
+                    client = AsyncOpenAI(api_key=str(api_key), base_url=base_url)
                 except Exception as init_exc:
                     logger.warning("failed_to_initialize_openai_client", error=str(init_exc))
                     client = None
 
-            canonical_model = model or self.model or "gpt-4o"
+            canonical_model = resolve_openai_model(model or self.model)
             effective_reasoning = reasoning_effort or self.reasoning_effort
             instructions = self.build_system_instructions()
 
@@ -354,7 +360,31 @@ class LatexCoauthorAgent:
         bib_content: str,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute ReAct turns with OpenAI Responses API."""
-        tools = workspace.get_openai_tool_definitions()
+        tools = workspace.get_responses_tool_definitions()
+
+        effort_raw = ""
+        if effective_reasoning is not None:
+            if hasattr(effective_reasoning, "value"):
+                effort_raw = str(effective_reasoning.value).strip().lower()
+            else:
+                effort_raw = str(effective_reasoning).strip().lower()
+
+        effort_norm: str | None = None
+        if effort_raw in ("extra_high", "xhigh", "max", "high"):
+            effort_norm = "high"
+        elif effort_raw in ("low", "light"):
+            effort_norm = "low"
+        elif effort_raw == "medium":
+            effort_norm = "medium"
+        elif effort_raw in ("off", "none"):
+            effort_norm = "off"
+
+        reasoning_param: dict[str, Any] | None = None
+        if effort_norm in ("low", "medium", "high"):
+            reasoning_param = {"effort": effort_norm}
+        elif is_reasoning_first_model(canonical_model):
+            reasoning_param = {"effort": "medium"}
+
         current_input: Any = message
         previous_response_id: str | None = None
         compile_count = 0
@@ -370,8 +400,8 @@ class LatexCoauthorAgent:
             }
             if previous_response_id:
                 call_kwargs["previous_response_id"] = previous_response_id
-            if effective_reasoning:
-                call_kwargs["reasoning"] = {"effort": effective_reasoning}
+            if reasoning_param:
+                call_kwargs["reasoning"] = reasoning_param
             if _iteration == self.max_react_turns - 1:
                 call_kwargs["tool_choice"] = "none"
 
@@ -663,7 +693,10 @@ class LatexCoauthorAgent:
             elif callable(client):
                 create_fn = client
 
-        tools = workspace.get_openai_tool_definitions()
+        tools = workspace.get_chat_completions_tool_definitions()
+        dispatch_params = get_openai_dispatch_params(
+            canonical_model, reasoning_effort=effective_reasoning
+        )
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": instructions},
             {"role": "user", "content": message},
@@ -681,6 +714,7 @@ class LatexCoauthorAgent:
                 "messages": list(messages),
                 "tools": tools,
                 "stream": True,
+                **dispatch_params,
             }
             if _iteration == self.max_react_turns - 1:
                 call_kwargs["tool_choice"] = "none"

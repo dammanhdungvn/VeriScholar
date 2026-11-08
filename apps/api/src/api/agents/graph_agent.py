@@ -10,7 +10,12 @@ from uuid import UUID, uuid4
 
 import structlog
 
-from api.core.config import settings
+from api.core.config import (
+    get_openai_dispatch_params,
+    is_reasoning_first_model,
+    resolve_openai_model,
+    settings,
+)
 from api.services.skill_manager import SkillManagerService, get_skill_manager
 
 if TYPE_CHECKING:
@@ -127,6 +132,135 @@ async def _resolve_stream(stream_obj: Any) -> AsyncIterator[Any]:
             yield item
 
 
+CHAT_COMPLETIONS_GRAPH_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "search_knowledge_graph",
+            "description": (
+                "Search the scholar's personal knowledge graph using hybrid vector "
+                "and graph traversal retrieval."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": (
+                            "Natural language research query or concept name to search."
+                        ),
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["hybrid", "local", "global", "wiki"],
+                        "description": "Retrieval mode (default: hybrid).",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotlight_canvas_subgraph",
+            "description": (
+                "Spotlight, dim unrelated nodes to 15% opacity, and focus camera on "
+                "a specific subgraph or evolutionary trajectory on the knowledge "
+                "graph canvas."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "node_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "List of node IDs to highlight and center in the canvas view."
+                        ),
+                    },
+                    "edge_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "Optional list of edge IDs connecting the highlighted nodes."
+                        ),
+                    },
+                    "path_order": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "Optional chronological or conceptual path order of node IDs "
+                            "(e.g. ['node_bahdanau', 'node_vaswani', 'node_gpt'])."
+                        ),
+                    },
+                },
+                "required": ["node_ids"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "open_wiki_section",
+            "description": (
+                "Open a synthesized GraphWiki article and navigate/smooth-scroll "
+                "to a specific heading or equation anchor."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "slug": {
+                        "type": "string",
+                        "description": (
+                            "URL slug of the wiki article (e.g. 'attention-is-all-you-need')."
+                        ),
+                    },
+                    "heading_anchor": {
+                        "type": "string",
+                        "description": (
+                            "Optional heading ID or formula anchor to scroll to "
+                            "(e.g. 'scaled-dot-product')."
+                        ),
+                    },
+                },
+                "required": ["slug"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_academic_web_arxiv",
+            "description": (
+                "Search arXiv and open-access academic repositories for seminal papers "
+                "to import into the library and knowledge graph."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Search query, author, paper title, or arXiv ID.",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+]
+
+RESPONSES_GRAPH_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "name": tool["function"]["name"],
+        "description": tool["function"]["description"],
+        "parameters": tool["function"]["parameters"],
+    }
+    for tool in CHAT_COMPLETIONS_GRAPH_TOOLS
+]
+
+
 class GraphAgent:
     """AI Research Assistant for /graph knowledge graph and literature synthesis."""
 
@@ -135,14 +269,14 @@ class GraphAgent:
         graph_rag_service: GraphRAGService | Any | None = None,
         openai_client: Any | None = None,
         skill_manager: SkillManagerService | None = None,
-        model: str = "gpt-4o",
+        model: str | None = None,
         reasoning_effort: str | None = None,
         max_react_turns: int = 6,
     ) -> None:
         self.graph_rag_service = graph_rag_service
         self.openai_client = openai_client
         self.skill_manager = skill_manager if skill_manager is not None else get_skill_manager()
-        self.model = model or "gpt-4o"
+        self.model = resolve_openai_model(model)
         self.reasoning_effort = reasoning_effort
         self.max_react_turns = max_react_turns
 
@@ -153,126 +287,21 @@ class GraphAgent:
             return f"{DEFAULT_GRAPH_AGENT_SYSTEM}\n\n{skills_text}"
         return DEFAULT_GRAPH_AGENT_SYSTEM
 
-    def get_openai_tool_definitions(self) -> list[dict[str, Any]]:
-        """Return OpenAI tool schemas for all 4 research assistant tools."""
-        return [
-            {
-                "type": "function",
-                "function": {
-                    "name": "search_knowledge_graph",
-                    "description": (
-                        "Search the scholar's personal knowledge graph using hybrid vector "
-                        "and graph traversal retrieval."
-                    ),
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "query": {
-                                "type": "string",
-                                "description": (
-                                    "Natural language research query or concept name to search."
-                                ),
-                            },
-                            "mode": {
-                                "type": "string",
-                                "enum": ["hybrid", "local", "global", "wiki"],
-                                "description": "Retrieval mode (default: hybrid).",
-                            },
-                        },
-                        "required": ["query"],
-                    },
-                },
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "spotlight_canvas_subgraph",
-                    "description": (
-                        "Spotlight, dim unrelated nodes to 15% opacity, and focus camera on "
-                        "a specific subgraph or evolutionary trajectory on the knowledge "
-                        "graph canvas."
-                    ),
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "node_ids": {
-                                "type": "array",
-                                "items": {"type": "string"},
-                                "description": (
-                                    "List of node IDs to highlight and center in the canvas view."
-                                ),
-                            },
-                            "edge_ids": {
-                                "type": "array",
-                                "items": {"type": "string"},
-                                "description": (
-                                    "Optional list of edge IDs connecting the highlighted nodes."
-                                ),
-                            },
-                            "path_order": {
-                                "type": "array",
-                                "items": {"type": "string"},
-                                "description": (
-                                    "Optional chronological or conceptual path order of node IDs "
-                                    "(e.g. ['node_bahdanau', 'node_vaswani', 'node_gpt'])."
-                                ),
-                            },
-                        },
-                        "required": ["node_ids"],
-                    },
-                },
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "open_wiki_section",
-                    "description": (
-                        "Open a synthesized GraphWiki article and navigate/smooth-scroll "
-                        "to a specific heading or equation anchor."
-                    ),
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "slug": {
-                                "type": "string",
-                                "description": (
-                                    "URL slug of the wiki article "
-                                    "(e.g. 'attention-is-all-you-need')."
-                                ),
-                            },
-                            "heading_anchor": {
-                                "type": "string",
-                                "description": (
-                                    "Optional heading ID or formula anchor to scroll to "
-                                    "(e.g. 'scaled-dot-product')."
-                                ),
-                            },
-                        },
-                        "required": ["slug"],
-                    },
-                },
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "search_academic_web_arxiv",
-                    "description": (
-                        "Search arXiv and open-access academic repositories for seminal papers "
-                        "to import into the library and knowledge graph."
-                    ),
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "query": {
-                                "type": "string",
-                                "description": "Search query, author, paper title, or arXiv ID.",
-                            },
-                        },
-                        "required": ["query"],
-                    },
-                },
-            },
-        ]
+    def get_responses_tool_definitions(self) -> list[dict[str, Any]]:
+        """Return OpenAI tool schemas conforming to flat Responses API format."""
+        return RESPONSES_GRAPH_TOOLS
+
+    def get_chat_completions_tool_definitions(self) -> list[dict[str, Any]]:
+        """Return OpenAI tool schemas conforming to nested Chat Completions format."""
+        return CHAT_COMPLETIONS_GRAPH_TOOLS
+
+    def get_openai_tool_definitions(self, flat: bool = True) -> list[dict[str, Any]]:
+        """Return OpenAI tool schemas (flat by default for Responses API)."""
+        return (
+            self.get_responses_tool_definitions()
+            if flat
+            else self.get_chat_completions_tool_definitions()
+        )
 
     async def search_knowledge_graph(
         self,
@@ -402,12 +431,13 @@ class GraphAgent:
                 api_key = getattr(settings, "OPENAI_API_KEY", "")
                 if hasattr(api_key, "get_secret_value"):
                     api_key = api_key.get_secret_value()
-                client = AsyncOpenAI(api_key=str(api_key))
+                base_url = getattr(settings, "OPENAI_BASE_URL", None)
+                client = AsyncOpenAI(api_key=str(api_key), base_url=base_url)
             except Exception as init_exc:
                 logger.warning("failed_to_initialize_openai_client", error=str(init_exc))
                 client = None
 
-        canonical_model = model or self.model or "gpt-4o"
+        canonical_model = resolve_openai_model(model or self.model)
         effective_reasoning = reasoning_effort or self.reasoning_effort
         instructions = self.build_system_instructions()
 
@@ -470,7 +500,30 @@ class GraphAgent:
         db: Any,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute turns via OpenAI Responses API."""
-        tools = self.get_openai_tool_definitions()
+        tools = self.get_responses_tool_definitions()
+
+        effort_raw = ""
+        if effective_reasoning is not None:
+            if hasattr(effective_reasoning, "value"):
+                effort_raw = str(effective_reasoning.value).strip().lower()
+            else:
+                effort_raw = str(effective_reasoning).strip().lower()
+
+        effort_norm: str | None = None
+        if effort_raw in ("extra_high", "xhigh", "max", "high"):
+            effort_norm = "high"
+        elif effort_raw in ("low", "light"):
+            effort_norm = "low"
+        elif effort_raw == "medium":
+            effort_norm = "medium"
+        elif effort_raw in ("off", "none"):
+            effort_norm = "off"
+
+        reasoning_param: dict[str, Any] | None = None
+        if effort_norm in ("low", "medium", "high"):
+            reasoning_param = {"effort": effort_norm}
+        elif is_reasoning_first_model(canonical_model):
+            reasoning_param = {"effort": "medium"}
 
         if conversation_history:
             history_inputs = []
@@ -499,8 +552,8 @@ class GraphAgent:
             }
             if previous_response_id:
                 call_kwargs["previous_response_id"] = previous_response_id
-            if effective_reasoning:
-                call_kwargs["reasoning"] = {"effort": effective_reasoning}
+            if reasoning_param:
+                call_kwargs["reasoning"] = reasoning_param
             if _iteration == self.max_react_turns - 1:
                 call_kwargs["tool_choice"] = "none"
 
@@ -785,7 +838,10 @@ class GraphAgent:
             elif callable(client):
                 create_fn = client
 
-        tools = self.get_openai_tool_definitions()
+        tools = self.get_chat_completions_tool_definitions()
+        dispatch_params = get_openai_dispatch_params(
+            canonical_model, reasoning_effort=effective_reasoning
+        )
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": instructions},
         ]
@@ -812,6 +868,7 @@ class GraphAgent:
                 "messages": list(messages),
                 "tools": tools,
                 "stream": True,
+                **dispatch_params,
             }
             if _iteration == self.max_react_turns - 1:
                 call_kwargs["tool_choice"] = "none"

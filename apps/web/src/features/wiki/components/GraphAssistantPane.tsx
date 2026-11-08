@@ -11,11 +11,19 @@ import {
   ChevronDown,
   ChevronUp,
   X,
+  Brain,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { resolveApiUrl } from "@/lib/api-client";
 import { AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
 import { documentsApi } from "@/features/documents/api/documentsApi";
+import {
+  ModelSelectorPopover,
+  getModelDisplayName,
+} from "@/components/shared/ModelSelectorPopover";
+import { ReasoningPopover } from "@/features/dashboard/components/ReasoningPopover";
+import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
+import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 
 export interface GraphAssistantPaneProps {
   isOpen: boolean;
@@ -56,13 +64,6 @@ export interface ChatMessage {
   createdAt: Date;
 }
 
-const AVAILABLE_MODELS = [
-  { id: "gpt-6-luna", label: "GPT-6 Luna (Recommended)" },
-  { id: "gpt-6-tera", label: "GPT-6 Tera" },
-  { id: "gpt-4o", label: "GPT-4o" },
-  { id: "claude-3-5-sonnet", label: "Claude 3.5 Sonnet" },
-];
-
 function getToolDisplayInfo(name: string): string {
   switch (name) {
     case "search_knowledge_graph":
@@ -86,7 +87,12 @@ export function GraphAssistantPane({
   onOpenWiki,
   className,
 }: GraphAssistantPaneProps) {
-  const [model, setModel] = useState("gpt-6-luna");
+  const storeSelectedModel = useDashboardStore((s) => s.selectedModel);
+  const reasoningEffort = useDashboardStore((s) => s.reasoningEffort);
+
+  const [model, setModel] = useState(storeSelectedModel || "gpt-6-luna");
+  const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
+  const [isReasoningOpen, setIsReasoningOpen] = useState(false);
   const [inputPrompt, setInputPrompt] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [isReasoningExpanded, setIsReasoningExpanded] = useState<Record<string, boolean>>({});
@@ -101,6 +107,39 @@ export function GraphAssistantPane({
       createdAt: new Date(),
     },
   ]);
+
+  // Restore persisted chat messages for this folder
+  useEffect(() => {
+    try {
+      const storageKey = `verischolar_graph_chat_${folderId || "root"}`;
+      const saved = localStorage.getItem(storageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setMessages(
+            parsed.map((m: any) => ({
+              ...m,
+              createdAt: m.createdAt ? new Date(m.createdAt) : new Date(),
+            }))
+          );
+        }
+      }
+    } catch (e) {
+      console.warn("Failed to load graph assistant chat history from localStorage", e);
+    }
+  }, [folderId]);
+
+  // Persist chat messages for this folder
+  useEffect(() => {
+    try {
+      const storageKey = `verischolar_graph_chat_${folderId || "root"}`;
+      if (messages.length > 1 || (messages.length === 1 && messages[0].id !== "welcome-1")) {
+        localStorage.setItem(storageKey, JSON.stringify(messages));
+      }
+    } catch (e) {
+      console.warn("Failed to persist graph assistant chat history to localStorage", e);
+    }
+  }, [messages, folderId]);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -198,6 +237,7 @@ export function GraphAssistantPane({
         body: JSON.stringify({
           message: prompt,
           model,
+          reasoning_effort: reasoningEffort,
           folder_id: folderId || null,
           history: messages
             .filter((m) => m.role === "user" || m.role === "assistant")
@@ -406,19 +446,61 @@ export function GraphAssistantPane({
         </div>
 
         <div className="flex items-center gap-1.5">
-          {/* Model selector dropdown */}
-          <select
-            aria-label="Chọn mô hình AI"
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            className="text-[11px] bg-white dark:bg-[#252320] border border-[#e2dcd2] dark:border-[#322f2a] rounded px-1.5 py-0.5 text-ink dark:text-zinc-200 outline-none cursor-pointer"
-          >
-            {AVAILABLE_MODELS.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
+          {/* Model Selector Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setIsModelSelectorOpen((prev) => !prev);
+                setIsReasoningOpen(false);
+              }}
+              data-testid="model-selector-btn"
+              aria-label={`Chọn mô hình AI (hiện tại: ${model})`}
+              title={`Mô hình: ${model}. Nhấp để đổi.`}
+              className="h-6 px-2 rounded-md flex items-center gap-1 text-[11px] font-medium bg-black/[0.04] dark:bg-white/[0.05] text-muted dark:text-zinc-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.08] hover:text-ink dark:hover:text-white transition-colors cursor-pointer"
+            >
+              <span data-testid="model-selector-label" className="max-w-[80px] truncate">
+                {getModelDisplayName(model)}
+              </span>
+              <ChevronDown className="w-3 h-3 opacity-60" />
+            </button>
+            <ModelSelectorPopover
+              isOpen={isModelSelectorOpen}
+              onClose={() => setIsModelSelectorOpen(false)}
+              selectedModel={model}
+              onSelectModel={(m) => setModel(m)}
+              align="right"
+              position="bottom"
+            />
+          </div>
+
+          {/* Socratic Reasoning Trigger */}
+          <div className="relative">
+            <ReasoningPopover
+              isOpen={isReasoningOpen}
+              onClose={() => setIsReasoningOpen(false)}
+              align="right"
+              position="bottom"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setIsReasoningOpen((prev) => !prev);
+                setIsModelSelectorOpen(false);
+              }}
+              data-testid="toggle-reasoning-btn"
+              aria-label="Cài đặt mức độ suy luận"
+              title={`Mức độ Suy luận: ${reasoningEffort.toUpperCase()}. Nhấp để tinh chỉnh.`}
+              className={cn(
+                "h-6 px-1.5 rounded-md flex items-center gap-1 text-[11px] font-medium transition-colors cursor-pointer",
+                reasoningEffort !== "light" && reasoningEffort !== "off"
+                  ? "bg-sky-500/15 dark:bg-sky-400/20 text-sky-600 dark:text-sky-300 ring-1 ring-sky-400/40"
+                  : "bg-black/[0.04] dark:bg-white/[0.05] text-muted dark:text-zinc-500 hover:bg-black/[0.08] dark:hover:bg-white/[0.08]"
+              )}
+            >
+              <Brain className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+            </button>
+          </div>
 
           {/* Close / Collapse button */}
           <button
@@ -438,7 +520,7 @@ export function GraphAssistantPane({
         ref={scrollContainerRef}
         className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs"
       >
-        {messages.map((msg) => (
+        {messages.map((msg, index) => (
           <div
             key={msg.id}
             className={cn(
@@ -521,7 +603,16 @@ export function GraphAssistantPane({
               )}
 
               {/* Message text content */}
-              <div className="whitespace-pre-wrap">{msg.content}</div>
+              <div className="leading-relaxed font-sans">
+                {msg.role === "assistant" ? (
+                  <AcademicMarkdownRenderer
+                    content={msg.content}
+                    isStreaming={isStreaming && index === messages.length - 1}
+                  />
+                ) : (
+                  <div className="whitespace-pre-wrap">{msg.content}</div>
+                )}
+              </div>
 
               {/* ArXiv Paper Candidates Cards */}
               {msg.arxivPapers && msg.arxivPapers.length > 0 && (

@@ -228,13 +228,39 @@ describe("WritingAssistantPaneFix", () => {
       const reasoningBtn = screen.getByTestId("toggle-reasoning-btn");
       expect(reasoningBtn).toBeInTheDocument();
 
-      // Click model button opens ModelSelectorPopover
+      // Click model button opens ModelSelectorPopover with left-0 alignment
       fireEvent.click(modelBtn);
-      expect(screen.getByTestId("model-selector-popover")).toBeInTheDocument();
+      const modelPopover = screen.getByTestId("model-selector-popover");
+      expect(modelPopover).toBeInTheDocument();
+      expect(modelPopover).toHaveClass("left-0");
 
-      // Click reasoning button opens ReasoningPopover
+      // Click reasoning button opens ReasoningPopover with left-0 alignment
       fireEvent.click(reasoningBtn);
+      const reasoningPopover = screen.getByTestId("reasoning-popover");
+      expect(reasoningPopover).toBeInTheDocument();
+      expect(reasoningPopover).toHaveClass("left-0");
       expect(screen.getByTestId("reasoning-slider")).toBeInTheDocument();
+    });
+
+    it("persists and restores chat messages from localStorage keyed by activeDraftId", () => {
+      const draftId = "draft-persist-test";
+      const storageKey = `verischolar_writing_chat_${draftId}`;
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify([
+          {
+            id: "msg-persisted",
+            role: "assistant",
+            content: "Nội dung học thuật được giữ bền vững.",
+          },
+        ])
+      );
+
+      useWritingStore.setState({ activeDraftId: draftId });
+      render(<WritingAssistantPane />);
+
+      expect(screen.getByText("Nội dung học thuật được giữ bền vững.")).toBeInTheDocument();
+      localStorage.removeItem(storageKey);
     });
 
     it("WritingAssistantPane forwards selectedModel from useDashboardStore to draftsApi coauthor stream", async () => {

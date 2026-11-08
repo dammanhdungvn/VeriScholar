@@ -76,7 +76,7 @@ def test_agent_initialization():
     default_agent = LatexCoauthorAgent()
     assert default_agent.skill_manager is get_skill_manager()
     assert default_agent.max_react_turns == 8
-    assert default_agent.model in ("gpt-4o", "gpt-4.5-preview")
+    assert default_agent.model == "gpt-6-luna"
 
 
 def test_agent_instructions_include_skills():

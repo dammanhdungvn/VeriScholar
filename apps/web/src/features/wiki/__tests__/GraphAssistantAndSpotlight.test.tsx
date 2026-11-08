@@ -405,4 +405,71 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
       expect(screen.getByText(/Đã nhập/i)).toBeInTheDocument();
     });
   });
+
+  it("renders ModelSelectorPopover and ReasoningPopover in GraphAssistantPane header", async () => {
+    renderWithProviders(<GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />);
+
+    // Model trigger button
+    const modelBtn = screen.getByTestId("model-selector-btn");
+    expect(modelBtn).toBeInTheDocument();
+    expect(screen.getByTestId("model-selector-label")).toHaveTextContent("GPT-6 Luna");
+
+    // Click to open popover
+    fireEvent.click(modelBtn);
+    expect(screen.getByTestId("model-selector-popover")).toBeInTheDocument();
+    expect(screen.getByText("GPT-6.1 Terra")).toBeInTheDocument();
+    expect(screen.getByText("GPT-6.1 Sol")).toBeInTheDocument();
+    expect(screen.getByText("GPT-6 Astra")).toBeInTheDocument();
+
+    // Select GPT-6.1 Terra
+    fireEvent.click(screen.getByText("GPT-6.1 Terra"));
+    expect(screen.getByTestId("model-selector-label")).toHaveTextContent("GPT-6.1 Terra");
+
+    // Reasoning trigger button
+    const reasoningBtn = screen.getByTestId("toggle-reasoning-btn");
+    expect(reasoningBtn).toBeInTheDocument();
+    fireEvent.click(reasoningBtn);
+    expect(screen.getByTestId("reasoning-popover")).toBeInTheDocument();
+  });
+
+  it("renders floating FAB button when assistant is collapsed and clicking reopens it", async () => {
+    renderWithProviders(<WikiGraphWorkspaceView />);
+
+    // Collapse assistant via header button
+    const assistantToggleBtn = screen.getByRole("button", { name: /Trợ lý AI Graph/i });
+    fireEvent.click(assistantToggleBtn);
+    expect(screen.queryByTestId("graph-assistant-pane")).not.toBeInTheDocument();
+
+    // Floating FAB is visible
+    const fabBtn = screen.getByTestId("graph-assistant-fab");
+    expect(fabBtn).toBeInTheDocument();
+
+    // Clicking FAB reopens assistant
+    fireEvent.click(fabBtn);
+    expect(screen.getByTestId("graph-assistant-pane")).toBeInTheDocument();
+    expect(screen.queryByTestId("graph-assistant-fab")).not.toBeInTheDocument();
+  });
+
+  it("persists chat messages to localStorage and reloads on remount", async () => {
+    const testFolderId = "folder-test-123";
+    const storageKey = `verischolar_graph_chat_${testFolderId}`;
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify([
+        {
+          id: "persisted-msg-1",
+          role: "assistant",
+          content: "Đoạn văn học thuật được lưu từ trước.",
+          createdAt: new Date().toISOString(),
+        },
+      ])
+    );
+
+    renderWithProviders(
+      <GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} folderId={testFolderId} />
+    );
+
+    expect(await screen.findByText("Đoạn văn học thuật được lưu từ trước.")).toBeInTheDocument();
+    localStorage.removeItem(storageKey);
+  });
 });

@@ -206,9 +206,30 @@ SANDBOX_TOOL_DEFINITIONS: list[dict[str, Any]] = [
 ]
 
 
-def get_openai_tool_definitions() -> list[dict[str, Any]]:
-    """Return all 8 sandbox actuator and inspection tool definitions in OpenAI function schema."""
+RESPONSES_SANDBOX_TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "name": tool["function"]["name"],
+        "description": tool["function"]["description"],
+        "parameters": tool["function"]["parameters"],
+    }
+    for tool in SANDBOX_TOOL_DEFINITIONS
+]
+
+
+def get_responses_tool_definitions() -> list[dict[str, Any]]:
+    """Return all 8 sandbox tool definitions conforming to flat OpenAI Responses API format."""
+    return RESPONSES_SANDBOX_TOOL_DEFINITIONS
+
+
+def get_chat_completions_tool_definitions() -> list[dict[str, Any]]:
+    """Return all 8 sandbox tool definitions conforming to nested Chat Completions format."""
     return SANDBOX_TOOL_DEFINITIONS
+
+
+def get_openai_tool_definitions(flat: bool = True) -> list[dict[str, Any]]:
+    """Return all 8 sandbox tool definitions (flat by default for Responses API)."""
+    return RESPONSES_SANDBOX_TOOL_DEFINITIONS if flat else SANDBOX_TOOL_DEFINITIONS
 
 
 class SandboxWorkspace:
@@ -557,9 +578,19 @@ class SandboxWorkspace:
             return {"success": False, "query": query, "error": str(exc), "evidence": []}
 
     @staticmethod
-    def get_openai_tool_definitions() -> list[dict[str, Any]]:
-        """Return tool definitions schema."""
-        return get_openai_tool_definitions()
+    def get_responses_tool_definitions() -> list[dict[str, Any]]:
+        """Return tool definitions conforming to flat Responses API schema."""
+        return get_responses_tool_definitions()
+
+    @staticmethod
+    def get_chat_completions_tool_definitions() -> list[dict[str, Any]]:
+        """Return tool definitions conforming to nested Chat Completions schema."""
+        return get_chat_completions_tool_definitions()
+
+    @staticmethod
+    def get_openai_tool_definitions(flat: bool = True) -> list[dict[str, Any]]:
+        """Return tool definitions schema (flat by default for Responses API)."""
+        return get_openai_tool_definitions(flat=flat)
 
     async def execute_tool(
         self,

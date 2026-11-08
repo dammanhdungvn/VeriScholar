@@ -84,6 +84,36 @@ export function WritingAssistantPane({
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isAssisting]);
 
+  // Restore persisted chat messages for this draft
+  useEffect(() => {
+    if (!activeDraftId) return;
+    try {
+      const storageKey = `verischolar_writing_chat_${activeDraftId}`;
+      const saved = localStorage.getItem(storageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setMessages(parsed);
+        }
+      }
+    } catch (e) {
+      console.warn("Failed to load writing assistant chat history from localStorage", e);
+    }
+  }, [activeDraftId]);
+
+  // Persist chat messages for this draft
+  useEffect(() => {
+    if (!activeDraftId) return;
+    try {
+      const storageKey = `verischolar_writing_chat_${activeDraftId}`;
+      if (messages.length > 0) {
+        localStorage.setItem(storageKey, JSON.stringify(messages));
+      }
+    } catch (e) {
+      console.warn("Failed to persist writing assistant chat history to localStorage", e);
+    }
+  }, [messages, activeDraftId]);
+
   // Zero-Click Focus when selection context buffer is passed
   useEffect(() => {
     const promptToSet = externalPrompt !== undefined ? externalPrompt : assistantPrompt;
@@ -533,6 +563,7 @@ export function WritingAssistantPane({
                 <ModelSelectorPopover
                   isOpen={isModelSelectorOpen}
                   onClose={() => setIsModelSelectorOpen(false)}
+                  align="left"
                 />
               </div>
 
@@ -541,6 +572,7 @@ export function WritingAssistantPane({
                 <ReasoningPopover
                   isOpen={isPopoverOpen}
                   onClose={() => setIsPopoverOpen(false)}
+                  align="left"
                 />
                 <button
                   type="button"
