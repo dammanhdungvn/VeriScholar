@@ -23,16 +23,54 @@ export interface ConceptPillProps {
 
 /**
  * Formats a concept title by separating PascalCase/camelCase into human-readable words with spaces,
- * replacing underscores with spaces, and normalizing whitespace.
+ * replacing underscores with spaces, sanitizing verbose prompt instructions (e.g. from visual inspection tools),
+ * and normalizing whitespace.
  * e.g. "SelectiveAttention" -> "Selective Attention"
- * e.g. "ContextNoise" -> "Context Noise"
+ * e.g. "Table 3: transcribe all contents..." -> "Table 3"
  */
 export function formatConceptTitle(raw: string): string {
   if (!raw) return "";
-  let formatted = raw.replace(/_+/g, " ").trim();
+  let text = raw.trim();
+
+  // 1. Academic entity prefix (e.g. "Table 3: transcribe...", "Figure 1: architecture...")
+  const entityMatch = text.match(
+    /^(Table\s*\d+|Figure\s*\d+|Bảng\s*\d+|Hình\s*\d+|Eq(?:uation)?\.?\s*\d+)/i
+  );
+  if (entityMatch && (text.includes(":") || text.includes("\n") || text.length > 25)) {
+    const matched = entityMatch[1].trim();
+    const parts = matched.split(/\s+/);
+    if (parts.length === 2) {
+      const prefix = parts[0];
+      const normalizedPrefix = prefix.charAt(0).toUpperCase() + prefix.slice(1).toLowerCase();
+      return `${normalizedPrefix} ${parts[1]}`;
+    }
+    return matched;
+  }
+
+  // 2. Strip prompt directives like ": transcribe...", ": extract...", ": trích xuất..."
+  text = text.replace(
+    /\s*:\s*(?:transcribe|extract|trích xuất|lấy|chi tiết|read|xem|đọc|analyze)[\s\S]*/i,
+    ""
+  );
+
+  // 3. Take first line if multiline
+  text = text.split("\n")[0].trim();
+
+  // 4. If there's a colon and left side is concise (<= 30 chars), keep the entity name
+  if (text.includes(":") && text.split(":")[0].trim().length <= 30) {
+    text = text.split(":")[0].trim();
+  }
+
+  let formatted = text.replace(/_+/g, " ").trim();
   formatted = formatted.replace(/([a-z\d])([A-Z])/g, "$1 $2");
   formatted = formatted.replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2");
-  return formatted.replace(/\s+/g, " ").trim();
+  formatted = formatted.replace(/\s+/g, " ").trim();
+
+  if (formatted.length > 40) {
+    formatted = formatted.slice(0, 37) + "...";
+  }
+
+  return formatted;
 }
 
 function normalizeKey(str: string): string {
@@ -623,7 +661,7 @@ export function AcademicMarkdownRenderer({
               ),
               th: ({ children }) => (
                 <th className="px-3 py-2 font-semibold text-ink dark:text-zinc-100 border-r border-hairline/60 dark:border-[#38332c] last:border-r-0">
-                  {children}
+                  {renderFormattedNode(children, citations, onCitationClick)}
                 </th>
               ),
               td: ({ children }) => (

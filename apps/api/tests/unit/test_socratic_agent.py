@@ -851,3 +851,35 @@ async def test_socratic_agent_executes_visual_page_inspection_responses_api():
     assert done_event["usage"]["prompt_tokens"] == 1800
     # 50 + 120 = 170 completion tokens
     assert done_event["usage"]["completion_tokens"] == 170
+
+
+def test_process_and_register_visual_citation_sanitizes_verbose_prompt_focus():
+    """Verify that verbose prompt directives in focus argument are sanitized into concise concept names."""
+    agent = SocraticAgent(openai_client=MagicMock())
+    citations = []
+
+    # 1. Verbose prompt instruction with Table 3
+    agent._process_and_register_visual_citation(
+        content="| N | d_model |\n|---|---|\n| 6 | 512 |",
+        meta={"page_number": 8, "title": "Attention Paper"},
+        args={
+            "page_number": 8,
+            "focus": "Table 3: transcribe all contents, values, row and column labels exactly as displayed",
+        },
+        all_citations=citations,
+    )
+    assert len(citations) == 1
+    assert citations[0]["concept_name"] == "Table 3"
+
+    # 2. Vietnamese prompt instruction with Bảng 2
+    agent._process_and_register_visual_citation(
+        content="| BLEU |\n|---|\n| 28.4 |",
+        meta={"page_number": 9, "title": "Attention Paper"},
+        args={
+            "page_number": 9,
+            "focus": "Bảng 2: trích xuất toàn bộ số liệu BLEU chính xác",
+        },
+        all_citations=citations,
+    )
+    assert len(citations) == 2
+    assert citations[1]["concept_name"] == "Bảng 2"

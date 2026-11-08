@@ -9,6 +9,7 @@ managing incremental citation registries with PDF bounding boxes, and streaming 
 import inspect
 import json
 import logging
+import re
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import nullcontext
@@ -371,6 +372,57 @@ class SocraticAgent:
 
         return content, usage, meta
 
+    @staticmethod
+    def _sanitize_visual_concept_name(focus: str | None, page_num: int) -> str:
+        """Sanitize visual inspection focus into a concise, readable concept title."""
+        if not focus:
+            return f"Trang {page_num}"
+
+        text = focus.strip()
+
+        # 1. Match common academic entities like Table X, Figure X, Bảng X, Hình X
+        m = re.match(
+            r"^(Table\s*\d+|Figure\s*\d+|Bảng\s*\d+|Hình\s*\d+|Eq(?:uation)?\.?\s*\d+)",
+            text,
+            re.IGNORECASE,
+        )
+        if m:
+            matched = m.group(1).strip()
+            parts = matched.split()
+            if len(parts) == 2:
+                return f"{parts[0].capitalize()} {parts[1]}"
+            return matched
+
+        # 2. If it has delimiters like colon, newline, or dash, take prefix if concise
+        for delim in [":", "\n", " - ", "—"]:
+            if delim in text:
+                prefix = text.split(delim)[0].strip()
+                if 2 <= len(prefix) <= 40:
+                    return prefix
+
+        # 3. Strip prompt directives
+        cleaned = re.sub(
+            r"\s*:\s*(?:transcribe|extract|trích xuất|lấy|chi tiết|read|xem|đọc|analyze).*$",
+            "",
+            text,
+            flags=re.IGNORECASE,
+        ).strip()
+
+        prompt_keywords = [
+            "transcribe",
+            "extract",
+            "trích xuất",
+            "lấy",
+            "đọc",
+            "inspect",
+            "show me",
+            "hãy",
+        ]
+        if 2 <= len(cleaned) <= 35 and not any(kw in cleaned.lower() for kw in prompt_keywords):
+            return cleaned
+
+        return f"Trang {page_num}"
+
     def _process_and_register_visual_citation(
         self,
         content: str,
@@ -416,6 +468,7 @@ class SocraticAgent:
         else:
             idx = len(all_citations) + 1
             assigned_cid = f"cit_{idx}"
+            clean_concept = self._sanitize_visual_concept_name(focus_str, page_num_int)
             cit_entry = {
                 "citation_id": assigned_cid,
                 "document_id": doc_id_str,
@@ -424,7 +477,7 @@ class SocraticAgent:
                 "bounding_boxes": target_bbox,
                 "score": 1.0,
                 "snippet": snippet_str,
-                "concept_name": focus_str,
+                "concept_name": clean_concept,
             }
             all_citations.append(cit_entry)
 

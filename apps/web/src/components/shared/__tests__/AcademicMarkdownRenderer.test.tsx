@@ -1,6 +1,6 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
-import { AcademicMarkdownRenderer } from "../AcademicMarkdownRenderer";
+import { AcademicMarkdownRenderer, formatConceptTitle } from "../AcademicMarkdownRenderer";
 import { TypingWaveIndicator } from "../TypingWaveIndicator";
 
 describe("TypingWaveIndicator", () => {
@@ -218,5 +218,46 @@ describe("AcademicMarkdownRenderer isStreaming caret", () => {
 
     expect(screen.queryByTestId("concept-pill")).toBeNull();
     expect(screen.getByText(/\[Cite:99\]/)).toBeInTheDocument();
+  });
+
+  describe("formatConceptTitle", () => {
+    it("sanitizes verbose prompt directives from visual inspection tools", () => {
+      expect(
+        formatConceptTitle("Table 3: transcribe all contents, values, row and column labels exactly as displayed")
+      ).toBe("Table 3");
+      expect(
+        formatConceptTitle("Figure 1: Attention mechanisms in Transformer architecture")
+      ).toBe("Figure 1");
+      expect(
+        formatConceptTitle("Bảng 2: trích xuất toàn bộ số liệu BLEU")
+      ).toBe("Bảng 2");
+    });
+
+    it("formats normal camelCase / PascalCase and handles clean titles", () => {
+      expect(formatConceptTitle("SelectiveAttention")).toBe("Selective Attention");
+      expect(formatConceptTitle("Attention Is All You Need")).toBe("Attention Is All You Need");
+    });
+  });
+
+  describe("Markdown table math rendering", () => {
+    it("renders LaTeX math formulas in table headers (th) and data cells (td) via KaTeX", () => {
+      const tableMarkdown = `
+| $N$ | $d_{\\mathrm{model}}$ | BLEU |
+| --- | --- | --- |
+| 6 | 512 | 28.4 |
+`;
+      const { container } = render(
+        <AcademicMarkdownRenderer content={tableMarkdown} isStreaming={false} />
+      );
+
+      const thElements = container.querySelectorAll("th");
+      expect(thElements.length).toBe(3);
+
+      const katexNodes = container.querySelectorAll(".katex");
+      expect(katexNodes.length).toBeGreaterThanOrEqual(2);
+
+      expect(container.textContent).not.toContain("$N$");
+      expect(container.textContent).not.toContain("$d_{\\mathrm{model}}$");
+    });
   });
 });
