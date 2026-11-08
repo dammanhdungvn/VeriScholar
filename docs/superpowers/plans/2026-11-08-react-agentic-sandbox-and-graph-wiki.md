@@ -116,17 +116,17 @@
 - Modify: `apps/api/src/api/v1/endpoints/library.py` (add `/graph/chat:stream` route)
 - Test: `apps/api/tests/unit/test_graph_agent.py`
 
-- [ ] **Step 1:** Write the failing Pytest test in `apps/api/tests/unit/test_graph_agent.py` testing `GraphAgent`:
+- [x] **Step 1:** Write the failing Pytest test in `apps/api/tests/unit/test_graph_agent.py` testing `GraphAgent`:
   - `search_knowledge_graph` tool call.
   - `spotlight_canvas_subgraph` emitting `event: graph_spotlight` with node/edge IDs and chronological path order.
   - `open_wiki_section` emitting `event: open_wiki` with slug and heading anchor.
   - `search_academic_web_arxiv` returning paper metadata for import.
-- [ ] **Step 2:** Run `uv run pytest apps/api/tests/unit/test_graph_agent.py -q` to confirm failure.
-- [ ] **Step 3:** Implement `GraphAgent` in `graph_agent.py` with OpenAI Responses API and the `literature_synthesis` skill.
-- [ ] **Step 4:** Add streaming endpoint `POST /api/v1/library/graph/chat:stream` in `library.py` (or dedicated router).
-- [ ] **Step 5:** Re-run Pytest test to ensure all tests pass.
-- [ ] **Step 6:** Run monorepo Ruff check and format check.
-- [ ] **Step 7:** Commit with message: `feat(graph): implement GraphAgent with canvas spotlighting and wiki navigation tools`
+- [x] **Step 2:** Run `uv run pytest apps/api/tests/unit/test_graph_agent.py -q` to confirm failure.
+- [x] **Step 3:** Implement `GraphAgent` in `graph_agent.py` with OpenAI Responses API and the `literature_synthesis` skill.
+- [x] **Step 4:** Add streaming endpoint `POST /api/v1/library/graph/chat:stream` in `library.py` (or dedicated router).
+- [x] **Step 5:** Re-run Pytest test to ensure all tests pass.
+- [x] **Step 6:** Run monorepo Ruff check and format check.
+- [x] **Step 7:** Commit with message: `feat(graph): implement GraphAgent with canvas spotlighting and wiki navigation tools`
 
 ---
 

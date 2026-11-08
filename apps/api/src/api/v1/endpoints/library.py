@@ -6,9 +6,12 @@ Provides:
 
 from __future__ import annotations
 
+import json
+from typing import Any
 from uuid import UUID
 
 import structlog
+from api.agents.graph_agent import GraphAgent
 from api.db.models.document import DocumentModel
 from api.db.models.folder import FolderModel
 from api.db.models.graph import GraphEdgeModel, GraphNodeModel
@@ -32,6 +35,8 @@ from api.services.graph_community_service import GraphCommunityService
 from api.services.graph_rag_router import GraphRAGRouter
 from api.services.graph_rag_service import GraphRAGService
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -419,4 +424,80 @@ async def query_library_graph(
         subgraph=result["subgraph"],
         reasoning_trace=result.get("reasoning_trace"),
         meta=ResponseMeta(),
+    )
+
+
+class GraphChatStreamRequest(BaseModel):
+    """Payload for Graph AI Assistant streaming chat endpoint."""
+
+    message: str = Field(..., description="User message or research synthesis inquiry.")
+    folder_id: UUID | None = Field(default=None, description="Optional folder scope filter.")
+    model: str | None = Field(
+        default=None, description="Model identifier override (e.g. 'gpt-4o')."
+    )
+    reasoning_effort: str | None = Field(
+        default=None, description="Reasoning effort override ('low', 'medium', 'high')."
+    )
+    history: list[dict[str, Any]] = Field(
+        default_factory=list, description="Prior conversation messages."
+    )
+
+
+@router.post(
+    "/graph/chat:stream",
+    summary="Luồng hội thoại Trợ lý AI Đồ thị Tri thức (/graph Research Assistant)",
+    description=(
+        "Stream SSE cho Trợ lý Nghiên cứu Đồ thị Tri thức (/graph AI Research Assistant).\n"
+        "Hỗ trợ tổng hợp tài liệu, spotlight các cụm/đường tiến hóa trên Canvas D3, "
+        "điều hướng bài viết GraphWiki, và tìm kiếm bổ sung bài báo trên ArXiv."
+    ),
+    responses={
+        200: {
+            "description": "Luồng sự kiện Server-Sent Events (SSE) theo thời gian thực.",
+            "content": {"text/event-stream": {}},
+        },
+        401: {"model": ErrorResponse, "description": "Chưa xác thực người dùng."},
+    },
+)
+async def stream_graph_chat(
+    request: GraphChatStreamRequest,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    graph_rag_service: GraphRAGService = Depends(get_graph_rag_service),
+) -> StreamingResponse:
+    """Stream chat session with GraphAgent emitting canvas spotlighting and wiki events."""
+    agent = GraphAgent(
+        graph_rag_service=graph_rag_service,
+        model=request.model or "gpt-4o",
+        reasoning_effort=request.reasoning_effort,
+    )
+
+    async def sse_stream():
+        try:
+            async for ev in agent.stream_chat(
+                user_id=current_user.id,
+                message=request.message,
+                conversation_history=request.history,
+                folder_id=request.folder_id,
+                model=request.model,
+                reasoning_effort=request.reasoning_effort,
+                db=db,
+            ):
+                ev_name = ev.get("event") or ev.get("type", "message")
+                ev_data = ev.get("data", {})
+                serialized = json.dumps(ev_data, ensure_ascii=False, default=str)
+                yield f"event: {ev_name}\ndata: {serialized}\n\n"
+        except Exception as exc:
+            logger.error("graph_chat_stream_error", error=str(exc))
+            err_data = json.dumps({"error": str(exc), "status": "failed"}, ensure_ascii=False)
+            yield f"event: error\ndata: {err_data}\n\n"
+
+    return StreamingResponse(
+        sse_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
