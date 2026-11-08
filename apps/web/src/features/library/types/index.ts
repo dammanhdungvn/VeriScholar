@@ -242,3 +242,36 @@ export interface ResearchGapsResponseData {
   recommended_directions: string[];
   synthesized_matrix_markdown: string;
 }
+
+// =============================================================================
+// Multi-Thread Chat Types (/library/graph/threads)
+// =============================================================================
+
+export interface GraphThreadResponse {
+  id: string;
+  title: string;
+  workspace_type: "graph" | string;
+  folder_id?: string | null;
+  created_at: string;
+  updated_at: string;
+  message_count?: number;
+}
+
+export interface GraphMessageItem {
+  id: string;
+  thread_id?: string | null;
+  folder_id?: string | null;
+  role: "user" | "assistant" | "system" | string;
+  content: string;
+  reasoning_trace?: string | null;
+  tool_calls?: any;
+  spotlight_data?: {
+    node_ids?: string[];
+    edge_ids?: string[];
+    path_order?: string[];
+    [key: string]: any;
+  } | null;
+  arxiv_candidates?: any;
+  created_at: string;
+}
+

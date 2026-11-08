@@ -1,4 +1,5 @@
-import { apiClient } from "@/lib/api-client";
+import { apiClient, resolveApiUrl } from "@/lib/api-client";
+import { AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
 import type {
   GraphQueryRequest,
   GraphQueryResponseData,
@@ -6,6 +7,8 @@ import type {
   LibraryGraphResponseData,
   WikiPageItem,
   ResearchGapsResponseData,
+  GraphThreadResponse,
+  GraphMessageItem,
 } from "../types";
 
 export const libraryApi = {
@@ -91,5 +94,194 @@ export const libraryApi = {
         top_k: topK,
       }),
     });
+  },
+
+  /**
+   * GET /api/v1/library/graph/threads
+   * List conversation threads for graph workspace.
+   */
+  async listGraphThreads(folderId?: string | null): Promise<GraphThreadResponse[]> {
+    try {
+      const params = folderId ? `?folder_id=${encodeURIComponent(folderId)}` : "";
+      const res = await apiClient<GraphThreadResponse[]>(`/library/graph/threads${params}`, {
+        method: "GET",
+      });
+      return Array.isArray(res) ? res : [];
+    } catch {
+      return [];
+    }
+  },
+
+  /**
+   * POST /api/v1/library/graph/threads
+   * Create a new conversation thread for graph workspace.
+   */
+  async createGraphThread(
+    title?: string,
+    folderId?: string | null
+  ): Promise<GraphThreadResponse> {
+    return apiClient<GraphThreadResponse>("/library/graph/threads", {
+      method: "POST",
+      body: JSON.stringify({
+        title: title || undefined,
+        folder_id: folderId || null,
+      }),
+    });
+  },
+
+  /**
+   * GET /api/v1/library/graph/threads/{thread_id}/messages
+   * List persisted messages for a graph conversation thread.
+   */
+  async listGraphThreadMessages(threadId: string): Promise<GraphMessageItem[]> {
+    return apiClient<GraphMessageItem[]>(
+      `/library/graph/threads/${encodeURIComponent(threadId)}/messages`,
+      {
+        method: "GET",
+      }
+    );
+  },
+
+  /**
+   * POST /api/v1/library/graph/chat:stream
+   * Stream chat session with GraphAgent emitting canvas spotlighting, wiki, and thread events.
+   */
+  async streamGraphChat(
+    payload: {
+      message: string;
+      model?: string | null;
+      reasoning_effort?: string | null;
+      folder_id?: string | null;
+      thread_id?: string | null;
+      history?: Array<{ role: string; content: string }>;
+    },
+    callbacks: {
+      onThreadCreated?: (payload: {
+        thread_id: string;
+        title: string;
+        workspace_type?: string;
+        folder_id?: string | null;
+      }) => void;
+      onReasoning?: (content: string) => void;
+      onToolCall?: (data: { name: string; arguments?: Record<string, unknown> }) => void;
+      onObservation?: (data: { name: string; result?: any }) => void;
+      onSpotlight?: (payload: { node_ids: string[]; edge_ids: string[]; path_order?: string[] }) => void;
+      onOpenWiki?: (payload: { slug: string; heading_anchor?: string }) => void;
+      onDelta?: (content: string) => void;
+      onDone?: (data: any) => void;
+      onError?: (err: any) => void;
+      signal?: AbortSignal;
+    }
+  ): Promise<void> {
+    const url = resolveApiUrl("/library/graph/chat:stream");
+    let token: string | null = null;
+    try {
+      token = typeof window !== "undefined" ? localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) : null;
+    } catch {
+      // Ignore storage errors
+    }
+
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+      signal: callbacks.signal,
+    });
+
+    if (!response.ok) {
+      throw new Error(`Chat stream request failed: ${response.status} ${response.statusText}`);
+    }
+
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("No response body readable stream");
+
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+
+      let currentEvent = "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          currentEvent = "";
+          continue;
+        }
+        if (trimmed.startsWith("event:")) {
+          currentEvent = trimmed.slice(6).trim();
+        } else if (trimmed.startsWith("data:")) {
+          const dataStr = trimmed.slice(5).trim();
+          try {
+            const data = JSON.parse(dataStr);
+            switch (currentEvent) {
+              case "thread": {
+                const threadPayload = {
+                  thread_id: data.thread_id || data.id,
+                  title: data.title || "",
+                  workspace_type: data.workspace_type || "graph",
+                  folder_id: data.folder_id ?? null,
+                };
+                callbacks.onThreadCreated?.(threadPayload);
+                break;
+              }
+              case "reasoning": {
+                if (data.content) callbacks.onReasoning?.(data.content);
+                break;
+              }
+              case "tool_call": {
+                callbacks.onToolCall?.(data);
+                break;
+              }
+              case "observation": {
+                callbacks.onObservation?.(data);
+                break;
+              }
+              case "graph_spotlight": {
+                const nodeIds = Array.isArray(data.node_ids) ? data.node_ids : [];
+                const edgeIds = Array.isArray(data.edge_ids) ? data.edge_ids : [];
+                const pathOrder = Array.isArray(data.path_order) ? data.path_order : undefined;
+                callbacks.onSpotlight?.({
+                  node_ids: nodeIds,
+                  edge_ids: edgeIds,
+                  path_order: pathOrder,
+                });
+                break;
+              }
+              case "open_wiki": {
+                callbacks.onOpenWiki?.({
+                  slug: data.slug,
+                  heading_anchor: data.heading_anchor,
+                });
+                break;
+              }
+              case "delta": {
+                if (data.content) callbacks.onDelta?.(data.content);
+                break;
+              }
+              case "done": {
+                callbacks.onDone?.(data);
+                break;
+              }
+              case "error": {
+                callbacks.onError?.(data.error || "Không thể hoàn thành yêu cầu");
+                break;
+              }
+            }
+          } catch (err) {
+            console.warn("SSE json parse error:", err, dataStr);
+          }
+        }
+      }
+    }
   },
 };

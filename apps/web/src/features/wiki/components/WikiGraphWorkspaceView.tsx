@@ -16,6 +16,7 @@ import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRe
 import { GraphAssistantPane } from "./GraphAssistantPane";
 import { libraryApi } from "@/features/library/api/libraryApi";
 import { useFoldersListQuery } from "@/features/library/hooks/useFolderQueries";
+import { useWikiGraphStore } from "../stores/useWikiGraphStore";
 import type {
   LibraryGraphNode,
   WikiPageItem,
@@ -33,9 +34,32 @@ type WikiSubTab = "pages" | "gaps";
 export function WikiGraphWorkspaceView({
   onSelectDocument,
 }: WikiGraphWorkspaceViewProps) {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const focusParam = searchParams.get("focus");
   const modeParam = searchParams.get("mode");
+  const urlThreadId = searchParams.get("thread");
+
+  const activeThreadId = useWikiGraphStore((s) => s.activeThreadId);
+  const setActiveThreadId = useWikiGraphStore((s) => s.setActiveThreadId);
+
+  useEffect(() => {
+    if (urlThreadId !== activeThreadId) {
+      setActiveThreadId(urlThreadId ?? null);
+    }
+  }, [urlThreadId, activeThreadId, setActiveThreadId]);
+
+  const handleSelectThread = (threadId: string | null) => {
+    setActiveThreadId(threadId);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (threadId) {
+        next.set("thread", threadId);
+      } else {
+        next.delete("thread");
+      }
+      return next;
+    });
+  };
 
   const [mode, setMode] = useState<ViewMode>(
     modeParam === "wiki" ? "wiki" : "graph"
@@ -662,9 +686,12 @@ export function WikiGraphWorkspaceView({
 
       {/* Right AI Assistant Sidebar */}
       <GraphAssistantPane
+        key={selectedFolderId ?? "all"}
         isOpen={isAssistantOpen}
         onToggleOpen={() => setIsAssistantOpen((prev) => !prev)}
         folderId={selectedFolderId}
+        threadId={activeThreadId}
+        onSelectThread={handleSelectThread}
         onSpotlight={(payload) => {
           setSpotlightState({
             nodeIds: payload.node_ids,
