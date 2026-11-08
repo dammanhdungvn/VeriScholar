@@ -55,13 +55,13 @@
 - Create: `apps/api/src/api/services/skill_manager.py`
 - Test: `apps/api/tests/unit/test_skill_manager.py`
 
-- [ ] **Step 1:** Write the failing Pytest test in `apps/api/tests/unit/test_skill_manager.py` verifying `SkillManagerService` loads skills from the skills directory, caches them, assembles structured prompt text with `## ACTIVE SPECIALIZED SKILLS`, and handles unknown skill names gracefully.
-- [ ] **Step 2:** Run `uv run pytest apps/api/tests/unit/test_skill_manager.py -q` to confirm failure.
-- [ ] **Step 3:** Create the 5 markdown skill files with concise, high-impact academic rules (spacing, `booktabs`, BibTeX formatting, compiler error patterns, and literature gap analysis).
-- [ ] **Step 4:** Implement `SkillManagerService` in `skill_manager.py` using `pathlib.Path(__file__).parent.parent / "skills"` and in-memory dict caching.
-- [ ] **Step 5:** Re-run `uv run pytest apps/api/tests/unit/test_skill_manager.py -q` to ensure all tests pass.
-- [ ] **Step 6:** Run `uv run ruff check apps/api/src/api/services/skill_manager.py && uv run ruff format --check apps/api/src/api/services/skill_manager.py`.
-- [ ] **Step 7:** Commit with message: `feat(skills): implement modular academic skills repository and SkillManagerService`
+- [x] **Step 1:** Write the failing Pytest test in `apps/api/tests/unit/test_skill_manager.py` verifying `SkillManagerService` loads skills from the skills directory, caches them, assembles structured prompt text with `## ACTIVE SPECIALIZED SKILLS`, and handles unknown skill names gracefully.
+- [x] **Step 2:** Run `uv run pytest apps/api/tests/unit/test_skill_manager.py -q` to confirm failure.
+- [x] **Step 3:** Create the 5 markdown skill files with concise, high-impact academic rules (spacing, `booktabs`, BibTeX formatting, compiler error patterns, and literature gap analysis).
+- [x] **Step 4:** Implement `SkillManagerService` in `skill_manager.py` using `pathlib.Path(__file__).parent.parent / "skills"` and in-memory dict caching.
+- [x] **Step 5:** Re-run `uv run pytest apps/api/tests/unit/test_skill_manager.py -q` to ensure all tests pass.
+- [x] **Step 6:** Run `uv run ruff check apps/api/src/api/services/skill_manager.py && uv run ruff format --check apps/api/src/api/services/skill_manager.py`.
+- [x] **Step 7:** Commit with message: `feat(skills): implement modular academic skills repository and SkillManagerService`
 
 ---
 
