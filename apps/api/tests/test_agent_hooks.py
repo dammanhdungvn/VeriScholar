@@ -138,30 +138,34 @@ def test_pre_invocation_normal_question_does_not_flag_correction(tmp_path: Path)
         tmp_path,
     )
 
-    rc, out, _ = _run_hook(
-        f"{sys.executable} ./hooks/pre_invocation.py",
-        {
-            "conversationId": "conv-normal",
-            "invocationNum": 0,
-            "modelName": "gpt-6-luna",
-            "lastUserInput": "Giải thích ý nghĩa hình học của hàm mất mát trong Attention Is All You Need.",
-        },
-        tmp_path,
-    )
-    assert rc == 0
-    assert out.get("injectSteps", []) == []
+    for q in (
+        "Giải thích ý nghĩa hình học của hàm mất mát trong Attention Is All You Need.",
+        "Bài báo này giải quyết bài toán gì và vì sao lại loại bỏ mạng RNN?",
+    ):
+        rc, out, _ = _run_hook(
+            f"{sys.executable} ./hooks/pre_invocation.py",
+            {
+                "conversationId": "conv-normal",
+                "invocationNum": 0,
+                "modelName": "gpt-6-luna",
+                "lastUserInput": q,
+            },
+            tmp_path,
+        )
+        assert rc == 0
+        assert out.get("injectSteps", []) == [], f"Unexpected injection for normal query: {q}"
 
-    rc_stop, stop_out, _ = _run_hook(
-        f"{sys.executable} ./hooks/stop_guard.py",
-        {
-            "conversationId": "conv-normal",
-            "terminationReason": "NO_TOOL_CALL",
-            "lastUserInput": "Giải thích ý nghĩa hình học của hàm mất mát trong Attention Is All You Need.",
-        },
-        tmp_path,
-    )
-    assert rc_stop == 0
-    assert stop_out == {}
+        rc_stop, stop_out, _ = _run_hook(
+            f"{sys.executable} ./hooks/stop_guard.py",
+            {
+                "conversationId": "conv-normal",
+                "terminationReason": "NO_TOOL_CALL",
+                "lastUserInput": q,
+            },
+            tmp_path,
+        )
+        assert rc_stop == 0
+        assert stop_out == {}
 
 
 def test_correction_turn_enforces_doc_sync_once_and_allows_after_edit(tmp_path: Path):
@@ -406,3 +410,65 @@ def test_post_tool_use_supports_ide_tool_variants_and_direct_shebang(tmp_path: P
         tmp_path,
     )
     assert stop_out == {}
+
+
+def test_painpoint_invalidation_and_supersede_triggers_auto_doc_sync(tmp_path: Path):
+    """Changing or invalidating a painpoint must trigger doc-sync directive and stop guard."""
+    for idx, prompt in enumerate(
+        (
+            "Thay đổi painpoint P1.3 đi vì cách làm này không còn đúng nữa.",
+            "Bỏ paintpoint đó đi, yêu cầu này lỗi thời rồi, thay bằng luồng mới.",
+            "Cập nhật lại mục tiêu trong north star và spec cho đúng hướng mới.",
+        )
+    ):
+        conv_id = f"conv-painpoint-{idx}"
+        rc, pre_out, _ = _run_hook(
+            f"{sys.executable} ./hooks/pre_invocation.py",
+            {
+                "conversationId": conv_id,
+                "invocationNum": 0,
+                "modelName": "gpt-6-luna",
+                "lastUserInput": prompt,
+            },
+            tmp_path,
+        )
+        assert rc == 0
+        steps = pre_out.get("injectSteps", [])
+        combined = "\n".join(s["systemMessage"]["systemMessage"] for s in steps)
+        assert "AUTO-LEARN" in combined, f"Failed to detect painpoint change in: {prompt}"
+
+        # Without updating PRODUCT_NORTH_STAR / docs, Stop must block once
+        _, stop1, _ = _run_hook(
+            f"{sys.executable} ./hooks/stop_guard.py",
+            {
+                "conversationId": conv_id,
+                "terminationReason": "NO_TOOL_CALL",
+                "lastUserInput": prompt,
+            },
+            tmp_path,
+        )
+        assert stop1.get("decision") == "continue"
+
+        # After superseding docs/PRODUCT_NORTH_STAR.md, Stop allows completion
+        _run_hook(
+            f"{sys.executable} ./hooks/post_tool_use.py",
+            {
+                "conversationId": conv_id,
+                "toolCall": {
+                    "name": "edit_file",
+                    "args": {"Path": str(ROOT_DIR / "docs" / "PRODUCT_NORTH_STAR.md")},
+                },
+                "lastUserInput": prompt,
+            },
+            tmp_path,
+        )
+        _, stop2, _ = _run_hook(
+            f"{sys.executable} ./hooks/stop_guard.py",
+            {
+                "conversationId": conv_id,
+                "terminationReason": "NO_TOOL_CALL",
+                "lastUserInput": prompt,
+            },
+            tmp_path,
+        )
+        assert stop2 == {}

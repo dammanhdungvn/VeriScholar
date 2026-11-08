@@ -19,12 +19,12 @@ from _common import (
 )
 
 AUTO_LEARN_DIRECTIVE = (
-    "[AUTO-LEARN & DOC-SYNC ACTIVE]: Phản hồi của người dùng có chứa chỉnh sửa, review kỹ thuật "
-    "hoặc nhắc quy tắc. Ngoài việc sửa lỗi trực tiếp, BẮT BUỘC tự động (không chờ /learn): "
-    "(1) Ghi 1 dòng ngắn gọn 'Cấm X -> Phải Y' vào AGENTS.md (hoặc apps/api/AGENTS.md / "
-    "apps/web/AGENTS.md) theo nguyên tắc 'Supersede, Don't Append' (xóa dòng cũ sai nếu có); "
-    "(2) Cập nhật docs/PRODUCT_NORTH_STAR.md hoặc docs/HANDOFF.md nếu liên quan kiến trúc; "
-    "(3) Báo ngắn gọn ở cuối câu trả lời tên các file quy tắc/tài liệu vừa tự động đồng bộ."
+    "[AUTO-LEARN & DOC-SYNC ACTIVE]: Phản hồi của người dùng có chứa chỉnh sửa, review kỹ thuật, "
+    "hoặc thay đổi painpoint/yêu cầu/quy tắc. Ngoài việc sửa code/câu trả lời, BẮT BUỘC tự động: "
+    "(1) Ghi đè hoặc xóa bỏ mục lỗi thời theo nguyên tắc 'Supersede, Don't Append' trong "
+    "docs/PRODUCT_NORTH_STAR.md, AGENTS.md (hoặc apps/api|web/AGENTS.md), docs/specs/ và skills; "
+    "(2) Cập nhật trạng thái mới tại docs/HANDOFF.md nếu đổi phạm vi triển khai; "
+    "(3) Báo ngắn gọn ở cuối câu trả lời tên các file vừa tự động sửa đè."
 )
 
 

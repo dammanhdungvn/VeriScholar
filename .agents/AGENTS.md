@@ -20,11 +20,11 @@ VeriScholar là nền tảng Nghiên cứu Khoa học Toàn trình giải phóng
 ---
 
 ## 2. Giao Thức Tự Học Lỗi & Đồng Bộ Tài Liệu (Zero-Tag Auto-Learn)
-Khi User phản hồi sai sót kỹ thuật, review code, chỉ trích quên mục tiêu, hoặc đổi quy chuẩn — **tự động thực hiện ngay không cần chờ gõ `/learn`**:
-1. **Sửa triệt để vấn đề** trong code hoặc câu trả lời theo đúng quy chuẩn.
-2. **Ghi – Thay thế, không chỉ Nối đuôi (Supersede, Don't Append):** Phân loại đúng nơi lưu:
-   * *Lỗi quy tắc kỹ thuật / lệnh cấm lặp lại* $\rightarrow$ ghi 1 dòng súc tích `Cấm X -> Phải Y` vào `.agents/AGENTS.md` (hoặc `apps/api/AGENTS.md` / `apps/web/AGENTS.md`), **xóa dòng cũ mâu thuẫn**; ưu tiên viết test chặn cơ học vào `test_architecture_boundary.py`.
-   * *Thay đổi painpoint / luồng sản phẩm* $\rightarrow$ sửa đè trực tiếp mục tương ứng trong [`PRODUCT_NORTH_STAR.md`](../docs/PRODUCT_NORTH_STAR.md) hoặc spec liên quan.
+Khi User phản hồi sai sót kỹ thuật, review code, **hoặc thay đổi/hủy bỏ painpoint & yêu cầu sản phẩm** — **tự động thực hiện ngay không cần chờ gõ `/learn`**:
+1. **Sửa triệt để vấn đề** trong code hoặc câu trả lời theo đúng quy chuẩn mới.
+2. **Ghi – Thay thế, không chỉ Nối đuôi (Supersede, Don't Append):** Phân loại đúng nơi lưu và **xóa/sửa đè phần cũ lỗi thời** để tránh mâu thuẫn:
+   * *Lỗi quy tắc kỹ thuật / lệnh cấm lặp lại* $\rightarrow$ ghi 1 dòng súc tích `Cấm X -> Phải Y` vào `.agents/AGENTS.md` (hoặc `apps/api/AGENTS.md` / `apps/web/AGENTS.md`), **xóa dòng cũ sai**; ưu tiên viết test chặn cơ học vào `test_architecture_boundary.py`.
+   * *Thay đổi hoặc loại bỏ painpoint / luồng sản phẩm* $\rightarrow$ sửa đè hoặc xóa bỏ mục cũ trực tiếp trong [`PRODUCT_NORTH_STAR.md`](../docs/PRODUCT_NORTH_STAR.md) và đồng bộ lại `docs/specs/`, `.agents/skills/`, code/test liên quan.
    * *Trạng thái làm dở / bug đang xử lý* $\rightarrow$ cập nhật [`HANDOFF.md`](../docs/HANDOFF.md).
 3. **Báo cáo cuối lượt:** Nêu ngắn gọn trong 1–2 dòng những file quy tắc/tài liệu vừa tự động cập nhật.
 

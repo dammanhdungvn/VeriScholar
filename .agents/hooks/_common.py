@@ -19,15 +19,38 @@ CORRECTION_PATTERNS = (
     r"\bsai\s+(?:rồi|api|model|mô\s*hình|ui|giao\s*diện|logic|schema|hết|cách|luồng|hướng)\b",
     r"\b(?:làm|code|hiểu|lệch|viết)\s+sai\b",
     r"\b(?:nhầm\s+rồi|bị\s+sai|lung\s+tung|bị\s+quên|lại\s+quên)\b",
-    r"\bquên\s+(?:mất|mục\s+tiêu|vai\s+trò|quy\s+tắc|luật|painpoint)\b",
-    r"\b(?:không\s+đúng|tuyệt\s+đối\s+không|tuyệt\s+đối\s+cấm)\b",
+    r"\bquên\s+(?:mất|mục\s+tiêu|vai\s+trò|quy\s+tắc|luật|pain\s*point|paint\s*point)\b",
+    r"\b(?:không|chẳng)\s+(?:còn\s+)?(?:đúng|phù\s*hợp|chính\s*xác|cần\s+nữa)\b",
+    r"\b(?:không\s+được\s+(?:dùng|phép)|tuyệt\s+đối\s+không|tuyệt\s+đối\s+cấm)\b",
     r"\bcấm\s+(?:dùng|làm|sửa|xóa|thêm|bịa)\b",
     r"\bđừng\s+(?:dùng|làm|thêm|xóa|bịa|bỏ)\b",
     r"\bphải\s+(?:luôn|nhớ|sửa|dùng|cập\s+nhật|đồng\s+bộ)\b",
     r"\b(?:nhớ\s+lấy|nhớ\s+kỹ|ghi\s+nhớ|tự\s+học|tự\s+động\s+sửa|cập\s+nhật\s+quy\s+tắc|sửa\s+tài\s+liệu)\b",
     r"\b(?:code\s+review|review\s+lại|nhận\s+xét|phản\s+hồi\s+lỗi|/learn)\b",
-    # English correction / review / rule signals
-    r"\b(?:wrong|incorrect|you\s+forgot|forgot\s+the\s+goal|out\s+of\s+sync|must\s+always|never\s+use|do\s+not\s+use|stop\s+using|code\s+review|review\s+feedback|anti-pattern|rule\s+violation|update\s+(?:the\s+)?docs)\b",
+    # Vietnamese painpoint / product-direction change & superseding signals
+    (
+        r"\b(?:thay\s+đổi|sửa(?:\s+lại)?|đổi(?:\s+lại)?|cập\s+nhật(?:\s+lại)?|"
+        r"bỏ(?:\s+đi)?|gỡ\s+bỏ|xóa\s+bỏ|loại\s+bỏ|bổ\s+sung|chốt\s+lại)\s+"
+        r"(?:lại\s+)?(?:cái\s+|các\s+)?(?:pain\s*point|paint\s*point|nỗi\s+đau|"
+        r"yêu\s+cầu|mục\s+tiêu|vai\s+trò|quy\s+tắc|luật|luồng|spec|đặc\s+tả|"
+        r"tài\s+liệu|north\s+star|handoff)\b"
+    ),
+    (
+        r"\b(?:pain\s*point|paint\s*point|nỗi\s+đau|yêu\s+cầu|quy\s+tắc|"
+        r"luật|mục\s+tiêu|north\s+star)\b.{0,80}\b(?:sai|đổi|sửa|bỏ|xóa|thay|"
+        r"lỗi\s+thời|không\s+(?:còn\s+)?(?:đúng|phù\s*hợp|cần)|deprecate|supersede)\b"
+    ),
+    # English correction / review / rule & spec-superseding signals
+    (
+        r"\b(?:wrong|incorrect|you\s+forgot|forgot\s+the\s+goal|out\s+of\s+sync|"
+        r"must\s+always|never\s+use|do\s+not\s+use|stop\s+using|code\s+review|"
+        r"review\s+feedback|anti-pattern|rule\s+violation|no\s+longer\s+"
+        r"(?:valid|true|relevant|needed|accurate)|supersede|"
+        r"replace\s+(?:this|the)\s+(?:pain\s*point|requirement|rule)|"
+        r"change\s+(?:the\s+)?(?:pain\s*point|requirement|goal|north\s+star)|"
+        r"deprecate\s+(?:this\s+)?(?:pain\s*point|requirement|rule)|"
+        r"update\s+(?:the\s+)?(?:docs|north\s+star|spec|handoff|rules?))\b"
+    ),
 )
 
 _COMPILED_PATTERNS = tuple(re.compile(p, re.IGNORECASE | re.UNICODE) for p in CORRECTION_PATTERNS)
