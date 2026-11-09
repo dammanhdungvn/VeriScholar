@@ -204,7 +204,7 @@ export function WikiGraphWorkspaceView({
     () => folders.find((f) => f.id === selectedFolderId) || null,
     [folders, selectedFolderId]
   );
-  const displayFolderName = selectedFolder ? selectedFolder.name : "Toàn bộ thư viện";
+  const displayFolderName = selectedFolder ? selectedFolder.name : "All Library Papers";
   const dotColor = selectedFolder?.color || "#c15f3e";
 
   const handleSelectFolder = (newFolderId: string | null) => {
@@ -382,7 +382,7 @@ export function WikiGraphWorkspaceView({
         <div className="flex items-center gap-3">
           {/* Mode Switcher Tabs (2 Modes) */}
           <nav
-            aria-label="Chế độ xem Graph"
+            aria-label="Graph Mode"
             className="flex items-center gap-1 bg-[#ede8df]/70 dark:bg-[#252320] p-0.5 rounded-lg border border-[#e2dcd2]/70 dark:border-[#322f2a]"
           >
             <button
@@ -424,16 +424,16 @@ export function WikiGraphWorkspaceView({
               type="button"
               data-testid="folder-scope-pill"
               onClick={() => setIsFolderDropdownOpen((prev) => !prev)}
-              className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] flex items-center gap-2 transition-colors cursor-pointer shadow-2xs"
+              className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] flex items-center gap-2 transition-colors cursor-pointer shadow-2xs font-sans"
               aria-haspopup="listbox"
               aria-expanded={isFolderDropdownOpen}
-              title="Phạm vi không gian làm việc"
+              title="Workspace Scope"
             >
               <span
                 className="w-2.5 h-2.5 rounded-full shrink-0"
                 style={{ backgroundColor: dotColor }}
               />
-              <span className="truncate max-w-[140px] font-medium">{displayFolderName}</span>
+              <span className="truncate max-w-[140px] font-medium font-sans">{displayFolderName}</span>
               <ChevronDown
                 className={cn(
                   "w-3.5 h-3.5 text-muted transition-transform",
@@ -447,24 +447,24 @@ export function WikiGraphWorkspaceView({
                 data-testid="folder-scope-dropdown"
                 className="absolute left-0 top-full mt-1.5 w-64 max-h-80 overflow-y-auto scrollbar-thin z-50 p-1.5 rounded-2xl bg-white dark:bg-[#212120] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl animate-in fade-in zoom-in-95 duration-150"
               >
-                <div className="px-2.5 py-1 text-3xs font-semibold uppercase tracking-wider text-muted dark:text-zinc-500 font-mono">
-                  Phạm vi không gian làm việc
+                <div className="px-2.5 py-1 text-3xs font-semibold uppercase tracking-wider text-muted dark:text-zinc-500 font-sans">
+                  Workspace Scope
                 </div>
 
-                {/* Option: Toàn bộ thư viện */}
+                {/* Option: All Library Papers */}
                 <button
                   type="button"
                   data-testid="folder-scope-option-all"
                   onClick={() => handleSelectFolder(null)}
                   className={cn(
-                    "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors text-left",
+                    "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors text-left font-sans",
                     selectedFolderId === null
                       ? "bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
                       : "hover:bg-black/5 dark:hover:bg-white/5 text-ink dark:text-zinc-200"
                   )}
                 >
                   <span className="w-2.5 h-2.5 rounded-full bg-[#c15f3e]/40 shrink-0" />
-                  <span className="flex-1 truncate">Toàn bộ thư viện</span>
+                  <span className="flex-1 truncate">All Library Papers</span>
                   {selectedFolderId === null && <Check className="w-3.5 h-3.5 text-[#c15f3e]" />}
                 </button>
 
@@ -479,7 +479,7 @@ export function WikiGraphWorkspaceView({
                       onClick={() => handleSelectFolder(folderNode.id)}
                       style={{ paddingLeft: `${folderNode.depth * 14 + 10}px` }}
                       className={cn(
-                        "w-full flex items-center gap-2 pr-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors text-left",
+                        "w-full flex items-center gap-2 pr-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors text-left font-sans",
                         isSelected
                           ? "bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
                           : "hover:bg-black/5 dark:hover:bg-white/5 text-ink dark:text-zinc-200"
@@ -500,11 +500,11 @@ export function WikiGraphWorkspaceView({
 
                 {/* Include subfolders toggle */}
                 <label
-                  className="flex items-center justify-between px-2.5 py-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer text-xs"
+                  className="flex items-center justify-between px-2.5 py-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer text-xs font-sans"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <span className="text-muted dark:text-zinc-400 select-none">
-                    Bao gồm thư mục con
+                    Include subfolders
                   </span>
                   <input
                     type="checkbox"
@@ -531,7 +531,7 @@ export function WikiGraphWorkspaceView({
               }
             }}
             className="p-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] hover:bg-[#f5f2eb] dark:hover:bg-[#282622] text-muted hover:text-ink transition-colors cursor-pointer"
-            title="Làm mới dữ liệu"
+            title="Refresh"
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
@@ -625,19 +625,19 @@ export function WikiGraphWorkspaceView({
             {/* Sub-tab Switcher for Wiki Graph */}
             <div className="h-10 px-4 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f8f6f0] dark:bg-[#1c1b18] flex items-center justify-between shrink-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-muted font-medium mr-1">Chuyên mục:</span>
+                <span className="text-[11px] text-muted font-medium mr-1 font-sans">Category:</span>
                 <button
                   type="button"
                   onClick={() => setWikiSubTab("all")}
                   className={cn(
-                    "px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer",
+                    "px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer font-sans",
                     wikiSubTab === "all"
                       ? "bg-white dark:bg-[#252320] text-[#c15f3e] shadow-2xs font-semibold border border-[#e2dcd2] dark:border-[#322f2a]"
                       : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
                   )}
                 >
                   <BookOpen className="w-3.5 h-3.5" />
-                  <span>Tất cả</span>
+                  <span>All</span>
                   {wikiPages.length > 0 && (
                     <span className="text-[10px] opacity-75 font-mono">({wikiPages.length})</span>
                   )}
@@ -646,7 +646,7 @@ export function WikiGraphWorkspaceView({
                   type="button"
                   onClick={() => setWikiSubTab("paper")}
                   className={cn(
-                    "px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer",
+                    "px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer font-sans",
                     wikiSubTab === "paper"
                       ? "bg-white dark:bg-[#252320] text-[#c15f3e] shadow-2xs font-semibold border border-[#e2dcd2] dark:border-[#322f2a]"
                       : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
@@ -661,13 +661,13 @@ export function WikiGraphWorkspaceView({
                   type="button"
                   onClick={() => setWikiSubTab("formula")}
                   className={cn(
-                    "px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer",
+                    "px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer font-sans",
                     wikiSubTab === "formula"
                       ? "bg-white dark:bg-[#252320] text-[#c15f3e] shadow-2xs font-semibold border border-[#e2dcd2] dark:border-[#322f2a]"
                       : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
                   )}
                 >
-                  <span>Công thức & Khái niệm</span>
+                  <span>Formulas & Concepts</span>
                   {formulaPagesCount > 0 && (
                     <span className="text-[10px] opacity-75 font-mono">({formulaPagesCount})</span>
                   )}
@@ -676,14 +676,14 @@ export function WikiGraphWorkspaceView({
                   type="button"
                   onClick={() => setWikiSubTab("gaps")}
                   className={cn(
-                    "px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer",
+                    "px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer font-sans",
                     wikiSubTab === "gaps"
                       ? "bg-white dark:bg-[#252320] text-[#c15f3e] shadow-2xs font-semibold border border-[#e2dcd2] dark:border-[#322f2a]"
                       : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
                   )}
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>Khoảng trống nghiên cứu</span>
+                  <span>Research Gaps</span>
                 </button>
               </div>
 
@@ -693,19 +693,19 @@ export function WikiGraphWorkspaceView({
                 data-testid="compile-wiki-toolbar-btn"
                 onClick={handleCompileWiki}
                 disabled={isCompiling}
-                className="px-2.5 py-1 rounded-lg bg-[#c15f3e] text-white text-xs font-medium hover:bg-[#a54f33] transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs disabled:opacity-50"
+                className="px-2.5 py-1 rounded-lg bg-[#c15f3e] text-white text-xs font-medium hover:bg-[#a54f33] transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs disabled:opacity-50 font-sans"
               >
                 <RefreshCw className={cn("w-3 h-3", isCompiling && "animate-spin")} />
-                <span>{isCompiling ? "Đang biên soạn..." : "Biên soạn Wiki từ Thư viện"}</span>
+                <span>{isCompiling ? "Compiling..." : "Compile Wiki from Library"}</span>
               </button>
             </div>
 
             {/* Sub-view 1: Compiled Pages */}
             {wikiSubTab !== "gaps" && (
-              <div className="flex-1 flex overflow-hidden">
+              <div className="flex-1 flex overflow-hidden font-sans">
                 {/* Left: Wiki Pages Sidebar List */}
                 <aside
-                  aria-label="Danh sách trang wiki"
+                  aria-label="Wiki Pages List"
                   className="w-72 border-r border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fcfbf7] dark:bg-[#1a1916] flex flex-col shrink-0"
                 >
                   <div className="p-2.5 border-b border-[#ece8df] dark:border-[#2a2824]">
@@ -715,20 +715,20 @@ export function WikiGraphWorkspaceView({
                         type="text"
                         value={wikiSearch}
                         onChange={(e) => setWikiSearch(e.target.value)}
-                        placeholder="Tìm kiếm trang wiki..."
-                        className="w-full h-7 pl-8 pr-2 rounded-md bg-white dark:bg-[#22201d] border border-[#e2dcd2] dark:border-[#322f2a] text-xs text-ink dark:text-zinc-100 placeholder:text-muted outline-none focus:border-[#c15f3e]"
+                        placeholder="Search wiki pages..."
+                        className="w-full h-7 pl-8 pr-2 rounded-md bg-white dark:bg-[#22201d] border border-[#e2dcd2] dark:border-[#322f2a] text-xs text-ink dark:text-zinc-100 placeholder:text-muted outline-none focus:border-[#c15f3e] font-sans"
                       />
                     </div>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto p-2 space-y-1 scrollbar-none">
+                  <div className="flex-1 overflow-y-auto p-2 space-y-1 scrollbar-none font-sans">
                     {isLoadingWiki ? (
                       <div className="p-4 text-center text-xs text-muted">
-                        Đang tải danh sách wiki...
+                        Loading wiki pages...
                       </div>
                     ) : filteredWikiPages.length === 0 ? (
                       <div className="p-4 text-center text-xs text-muted">
-                        Chưa có trang wiki nào được biên soạn.
+                        No compiled wiki pages found.
                       </div>
                     ) : (
                       filteredWikiPages.map((page) => {
@@ -834,24 +834,24 @@ export function WikiGraphWorkspaceView({
                               );
                               if (matched) setSelectedNode(matched);
                             }}
-                            className="px-2.5 py-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] hover:bg-[#f5f2eb] dark:hover:bg-[#282622] text-xs font-medium text-ink dark:text-zinc-200 flex items-center gap-1.5 cursor-pointer"
-                            title="Xem trên đồ thị"
+                            className="px-2.5 py-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] hover:bg-[#f5f2eb] dark:hover:bg-[#282622] text-xs font-medium text-ink dark:text-zinc-200 flex items-center gap-1.5 cursor-pointer font-sans"
+                            title="View in Graph"
                           >
                             <Network className="w-3.5 h-3.5 text-[#c15f3e]" />
-                            <span>Xem đồ thị</span>
+                            <span>View in Graph</span>
                           </button>
                         </header>
 
                         {/* Wikilinks references */}
                         {activeWikiPage.wikilinks.length > 0 && (
-                          <div className="flex items-center gap-1.5 flex-wrap text-xs text-muted">
-                            <span className="font-medium">Liên kết wiki:</span>
+                          <div className="flex items-center gap-1.5 flex-wrap text-xs text-muted font-sans">
+                            <span className="font-medium">Wikilinks:</span>
                             {activeWikiPage.wikilinks.map((link) => (
                               <button
                                 key={link}
                                 type="button"
                                 onClick={() => handleSelectWikilink(link)}
-                                className="px-2 py-0.5 rounded bg-surface dark:bg-[#22201d] border border-[#e2dcd2] dark:border-[#322f2a] text-[#c15f3e] hover:underline cursor-pointer font-mono text-[11px]"
+                                className="px-2 py-0.5 rounded bg-surface dark:bg-[#22201d] border border-[#e2dcd2] dark:border-[#322f2a] text-[#c15f3e] hover:underline cursor-pointer font-sans text-[11px]"
                               >
                                 [[{link}]]
                               </button>
@@ -862,8 +862,8 @@ export function WikiGraphWorkspaceView({
                         {/* Markdown Content */}
                         <div className="pt-2 text-ink dark:text-zinc-100 text-sm leading-relaxed">
                           {isLoadingPage && !activeMarkdownContent ? (
-                            <div className="py-8 text-center text-xs text-muted">
-                              Đang tải toàn văn trang wiki...
+                            <div className="py-8 text-center text-xs text-muted font-sans">
+                              Loading wiki article content...
                             </div>
                           ) : (
                             <AcademicMarkdownRenderer content={activeMarkdownContent} />
@@ -872,22 +872,22 @@ export function WikiGraphWorkspaceView({
                       </article>
                     )
                   ) : filteredWikiPages.length === 0 ? (
-                    <div className="h-full flex flex-col items-center justify-center p-8 text-center max-w-md mx-auto space-y-4">
+                    <div className="h-full flex flex-col items-center justify-center p-8 text-center max-w-md mx-auto space-y-4 font-sans">
                       <div className="w-12 h-12 rounded-2xl bg-[#c15f3e]/10 flex items-center justify-center text-[#c15f3e]">
                         <BookOpen className="w-6 h-6" />
                       </div>
                       <div className="space-y-1">
                         <h3 className="font-serif font-bold text-base text-ink dark:text-zinc-100">
-                          Chưa có trang Wiki tri thức nào
+                          No Knowledge Wiki Pages Yet
                         </h3>
-                        <p className="text-xs text-muted leading-relaxed">
-                          Biên soạn các khái niệm học thuật, công thức toán học và liên kết [[wikilinks]] từ các bài báo trong thư viện.
+                        <p className="text-xs text-muted leading-relaxed font-sans">
+                          Compile academic concepts, mathematical formulations, and [[wikilinks]] from library papers.
                         </p>
                       </div>
                     </div>
                   ) : (
-                    <div className="h-full flex items-center justify-center text-xs text-muted">
-                      Chọn một trang wiki để xem nội dung chi tiết.
+                    <div className="h-full flex items-center justify-center text-xs text-muted font-sans">
+                      Select a wiki page to view detailed analysis.
                     </div>
                   )}
                 </main>
@@ -896,29 +896,29 @@ export function WikiGraphWorkspaceView({
 
             {/* Sub-view 2: Research Gaps Synthesis Matrix */}
             {wikiSubTab === "gaps" && (
-              <div className="flex-1 overflow-y-auto p-6 bg-white dark:bg-[#161513]">
+              <div className="flex-1 overflow-y-auto p-6 bg-white dark:bg-[#161513] font-sans">
                 <div className="max-w-4xl mx-auto space-y-6">
                   <header className="pb-3 border-b border-[#ece8df] dark:border-[#2a2824] flex items-center justify-between">
                     <div>
                       <div className="flex items-center gap-2 mb-1">
                         <Sparkles className="w-4 h-4 text-[#c15f3e]" />
-                        <span className="text-xs font-semibold text-[#c15f3e] uppercase tracking-wider">
-                          Ma trận khoảng trống nghiên cứu
+                        <span className="text-xs font-semibold text-[#c15f3e] uppercase tracking-wider font-sans">
+                          Research Gaps Matrix
                         </span>
                       </div>
                       <h2 className="font-serif font-bold text-xl text-[#1a1918] dark:text-[#f4f1ea]">
-                        Tổng hợp rào cản & Hướng đi tiềm năng
+                        Synthesized Bottlenecks & Frontiers
                       </h2>
                     </div>
 
-                    <span className="text-xs text-muted font-mono">
-                      {gapsData?.total_papers_analyzed || 0} bài báo phân tích
+                    <span className="text-xs text-muted font-sans">
+                      {gapsData?.total_papers_analyzed || 0} papers analyzed
                     </span>
                   </header>
 
                   {isLoadingGaps ? (
-                    <div className="py-12 text-center text-xs text-muted">
-                      Đang phân tích khoảng trống nghiên cứu từ thư viện...
+                    <div className="py-12 text-center text-xs text-muted font-sans">
+                      Analyzing research gaps from library papers...
                     </div>
                   ) : gapsData ? (
                     <div className="space-y-6">
@@ -927,30 +927,30 @@ export function WikiGraphWorkspaceView({
                         gapsData.unsolved_frontiers.length > 0 && (
                           <div className="space-y-3">
                             <h3 className="font-serif font-semibold text-xs text-muted uppercase tracking-wider">
-                              Điểm nghẽn học thuật chưa giải quyết ({gapsData.unsolved_frontiers.length})
+                              Unresolved Frontiers & Bottlenecks ({gapsData.unsolved_frontiers.length})
                             </h3>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                               {gapsData.unsolved_frontiers.map((f, idx) => (
                                 <div
                                   key={idx}
-                                  className="p-3.5 rounded-xl bg-[#fdfcf9] dark:bg-[#1f1e1a] border border-[#ece8df] dark:border-[#2a2824] space-y-2 flex flex-col justify-between shadow-2xs"
+                                  className="p-3.5 rounded-xl bg-[#fdfcf9] dark:bg-[#1f1e1a] border border-[#ece8df] dark:border-[#2a2824] space-y-2 flex flex-col justify-between shadow-2xs font-sans"
                                 >
                                   <div className="space-y-1.5">
-                                    <span className="inline-block px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-[#c15f3e]/10 text-[#c15f3e]">
+                                    <span className="inline-block px-2 py-0.5 rounded text-[10px] font-sans font-medium bg-[#c15f3e]/10 text-[#c15f3e]">
                                       {f.domain}
                                     </span>
-                                    <p className="text-xs text-ink dark:text-zinc-100 font-medium leading-snug">
+                                    <p className="text-xs text-ink dark:text-zinc-100 font-medium leading-snug font-sans">
                                       {f.bottleneck_description}
                                     </p>
                                     {f.acknowledged_by && f.acknowledged_by.length > 0 && (
-                                      <p className="text-[10px] text-muted font-mono">
-                                        Ghi nhận bởi: {f.acknowledged_by.join(", ")}
+                                      <p className="text-[10px] text-muted font-sans">
+                                        Reported by: {f.acknowledged_by.join(", ")}
                                       </p>
                                     )}
                                   </div>
                                   {f.potential_solution && (
-                                    <div className="pt-2 border-t border-[#f0ede6] dark:border-[#282622] text-[11px] text-muted">
-                                      <span className="font-semibold text-ink dark:text-zinc-200">Gợi ý: </span>
+                                    <div className="pt-2 border-t border-[#f0ede6] dark:border-[#282622] text-[11px] text-muted font-sans">
+                                      <span className="font-semibold text-ink dark:text-zinc-200">Recommendation: </span>
                                       {f.potential_solution}
                                     </div>
                                   )}
@@ -963,12 +963,12 @@ export function WikiGraphWorkspaceView({
                       {/* Recommended Directions */}
                       {Array.isArray(gapsData.recommended_directions) &&
                         gapsData.recommended_directions.length > 0 && (
-                          <div className="p-4 rounded-xl bg-[#c15f3e]/5 border border-[#c15f3e]/20 space-y-2">
+                          <div className="p-4 rounded-xl bg-[#c15f3e]/5 border border-[#c15f3e]/20 space-y-2 font-sans">
                             <h3 className="font-serif font-semibold text-xs text-[#c15f3e] uppercase tracking-wider flex items-center gap-1.5">
                               <ArrowRight className="w-3.5 h-3.5" />
-                              Hướng phát triển khuyến nghị
+                              Recommended Directions
                             </h3>
-                            <ul className="space-y-1.5 text-xs text-ink dark:text-zinc-200">
+                            <ul className="space-y-1.5 text-xs text-ink dark:text-zinc-200 font-sans">
                               {gapsData.recommended_directions.map((dir, idx) => (
                                 <li key={idx} className="flex items-start gap-2">
                                   <span className="text-[#c15f3e] font-bold">•</span>
@@ -989,8 +989,8 @@ export function WikiGraphWorkspaceView({
                       )}
                     </div>
                   ) : (
-                    <div className="py-12 text-center text-xs text-muted">
-                      Chưa có dữ liệu khoảng trống nghiên cứu. Hãy đánh dấu sao ⭐ bài báo để kích hoạt bóc tách.
+                    <div className="py-12 text-center text-xs text-muted font-sans">
+                      No research gap data available. Star ⭐ library papers to activate causal gap synthesis.
                     </div>
                   )}
                 </div>
@@ -1004,12 +1004,13 @@ export function WikiGraphWorkspaceView({
           <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-30 animate-in fade-in slide-in-from-bottom-2 duration-200">
             <button
               type="button"
+              data-testid="spotlight-return-pill"
               onClick={() => setMode("graph")}
-              className="px-4 py-2 rounded-full bg-[#1c1b18] text-[#fdfcf9] dark:bg-[#fdfcf9] dark:text-[#1c1b18] shadow-lg border border-[#e2dcd2]/20 dark:border-[#322f2a] text-xs font-medium flex items-center gap-2 hover:scale-105 transition-all cursor-pointer"
-              aria-label={`Xem cụm liên quan trên đồ thị (${spotlightState.nodeIds.length} nút)`}
+              className="px-4 py-2 rounded-full bg-[#1c1b18] text-[#fdfcf9] dark:bg-[#fdfcf9] dark:text-[#1c1b18] shadow-lg border border-[#e2dcd2]/20 dark:border-[#322f2a] text-xs font-medium flex items-center gap-2 hover:scale-105 transition-all cursor-pointer font-sans"
+              aria-label={`View subgraph in canvas (${spotlightState.nodeIds.length} nodes) / Xem cụm liên quan trên đồ thị (${spotlightState.nodeIds.length} nút)`}
             >
               <span>🗺️</span>
-              <span>Xem cụm liên quan trên đồ thị ({spotlightState.nodeIds.length} nút)</span>
+              <span>View subgraph in canvas ({spotlightState.nodeIds.length} nodes)</span>
             </button>
           </div>
         )}

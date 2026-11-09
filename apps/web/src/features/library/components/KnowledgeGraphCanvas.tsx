@@ -90,10 +90,10 @@ export const ENTITY_ICONS: Record<string, string> = {
 };
 
 const ENTITY_TYPE_FILTERS = [
-  { id: "all", label: "Tất cả", countKey: "all" },
-  { id: "Paper", label: "Bài báo", countKey: "Paper" },
-  { id: "Method", label: "Phương pháp & Khái niệm", countKey: "Method" },
-  { id: "Formula", label: "Công thức", countKey: "Formula" },
+  { id: "all", label: "All", countKey: "all" },
+  { id: "Paper", label: "Papers", countKey: "Paper" },
+  { id: "Method", label: "Methods & Concepts", countKey: "Method" },
+  { id: "Formula", label: "Formulas", countKey: "Formula" },
 ] as const;
 
 function distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number) {
@@ -963,8 +963,8 @@ export function KnowledgeGraphCanvas({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Lọc thực thể theo tên..."
-              className="w-full h-7 pl-8 pr-3 rounded-md bg-white dark:bg-[#22201d] border border-[#e2dcd2] dark:border-[#322f2a] text-xs text-ink dark:text-zinc-100 placeholder:text-muted outline-none focus:border-primary transition-colors"
+              placeholder="Filter nodes by name..."
+              className="w-full h-7 pl-8 pr-3 rounded-md bg-white dark:bg-[#22201d] border border-[#e2dcd2] dark:border-[#322f2a] text-xs text-ink dark:text-zinc-100 placeholder:text-muted outline-none focus:border-primary transition-colors font-sans"
             />
           </div>
 
@@ -978,7 +978,7 @@ export function KnowledgeGraphCanvas({
                   type="button"
                   onClick={() => setSelectedEntityType(f.id)}
                   className={cn(
-                    "px-2.5 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer flex items-center gap-1",
+                    "px-2.5 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer flex items-center gap-1 font-sans",
                     selectedEntityType === f.id
                       ? "bg-[#c15f3e] text-white shadow-2xs font-semibold"
                       : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
@@ -1004,17 +1004,17 @@ export function KnowledgeGraphCanvas({
             <button
               type="button"
               onClick={() => setShowBenchmarks((prev) => !prev)}
-              aria-label={showBenchmarks ? "Ẩn Benchmark (Dataset & Chỉ số)" : "Hiện Benchmark (Dataset & Chỉ số)"}
-              title="Dataset & Chỉ số"
+              aria-label={showBenchmarks ? "Hide Benchmarks (Datasets & Metrics)" : "Show Benchmarks (Datasets & Metrics)"}
+              title="Datasets & Metrics"
               className={cn(
-                "px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer flex items-center gap-1",
+                "px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer flex items-center gap-1 font-sans",
                 showBenchmarks
                   ? "bg-amber-600/15 text-amber-700 dark:text-amber-400 font-semibold"
                   : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
               )}
             >
               <span className="text-[10px]">📊</span>
-              <span>{showBenchmarks ? "Ẩn Benchmark" : "Hiện Benchmark"}</span>
+              <span>{showBenchmarks ? "Hide Benchmarks" : "Show Benchmarks"}</span>
               <span
                 className={cn(
                   "text-[9px] px-1 py-0.2 rounded-full font-mono",
@@ -1030,10 +1030,10 @@ export function KnowledgeGraphCanvas({
 
           {/* Compact Community Selector Dropdown */}
           {communities.length > 0 && (
-            <div className="flex items-center gap-1 bg-[#ede8df]/60 dark:bg-[#252320] px-2 py-0.5 rounded-lg border border-[#e2dcd2]/70 dark:border-[#322f2a] text-[11px]">
+            <div className="flex items-center gap-1 bg-[#ede8df]/60 dark:bg-[#252320] px-2 py-0.5 rounded-lg border border-[#e2dcd2]/70 dark:border-[#322f2a] text-[11px] font-sans">
               <Filter className="w-3 h-3 text-muted shrink-0" />
               <select
-                aria-label="Lọc theo cụm cộng đồng"
+                aria-label="Filter by community"
                 value={selectedCommunityId === null ? "all" : String(selectedCommunityId)}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -1044,10 +1044,10 @@ export function KnowledgeGraphCanvas({
                     if (match) onSelectCommunity?.(match);
                   }
                 }}
-                className="bg-transparent text-ink dark:text-zinc-200 outline-none cursor-pointer text-[11px] font-medium"
+                className="bg-transparent text-ink dark:text-zinc-200 outline-none cursor-pointer text-[11px] font-medium font-sans"
               >
                 <option value="all" className="bg-white dark:bg-[#201e1b] text-ink dark:text-zinc-200">
-                  Tất cả cộng đồng ({communities.length})
+                  All Communities ({communities.length})
                 </option>
                 {communities.map((c) => (
                   <option
@@ -1055,7 +1055,7 @@ export function KnowledgeGraphCanvas({
                     value={c.id}
                     className="bg-white dark:bg-[#201e1b] text-ink dark:text-zinc-200"
                   >
-                    {c.label} ({c.paper_count} bài)
+                    {c.label} ({c.paper_count} papers)
                   </option>
                 ))}
               </select>
@@ -1064,35 +1064,35 @@ export function KnowledgeGraphCanvas({
         </div>
 
         {/* Counter */}
-        <span className="text-[11px] text-muted font-mono whitespace-nowrap">
-          {filteredSubgraph.nodes.length} đỉnh • {filteredSubgraph.edges.length} liên kết
+        <span className="text-[11px] text-muted font-sans whitespace-nowrap">
+          {filteredSubgraph.nodes.length} nodes • {filteredSubgraph.edges.length} edges
         </span>
       </div>
 
       {/* Simulation HTML5 Canvas */}
       <div className="relative flex-1 w-full h-full min-h-[300px]">
         {isLoading && (
-          <div className="absolute inset-0 flex items-center justify-center bg-white/60 dark:bg-black/60 z-20 backdrop-blur-xs">
+          <div className="absolute inset-0 flex items-center justify-center bg-white/60 dark:bg-black/60 z-20 backdrop-blur-xs font-sans">
             <span className="text-xs text-muted animate-pulse">
-              Đang tải đồ thị tri thức...
+              Loading knowledge graph...
             </span>
           </div>
         )}
 
         {/* Focus Spotlight Active Banner */}
         {focusNode && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/95 dark:bg-[#201e1b]/95 backdrop-blur-md border border-[#c15f3e]/40 shadow-sm text-xs z-20 text-ink dark:text-zinc-200 animate-in fade-in">
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/95 dark:bg-[#201e1b]/95 backdrop-blur-md border border-[#c15f3e]/40 shadow-sm text-xs z-20 text-ink dark:text-zinc-200 animate-in fade-in font-sans">
             <span className="w-2 h-2 rounded-full bg-[#c15f3e] animate-ping shrink-0" />
             <span className="truncate max-w-[280px]">
-              Tiêu điểm: <strong>{focusNode.label}</strong>
+              Spotlight: <strong>{focusNode.label}</strong>
             </span>
             <button
               type="button"
               onClick={() => onSelectNode?.(null)}
-              className="text-[11px] text-[#c15f3e] hover:underline cursor-pointer font-medium ml-1 shrink-0"
-              title="Bỏ tiêu điểm (bấm vào vùng trống canvas)"
+              className="text-[11px] text-[#c15f3e] hover:underline cursor-pointer font-medium ml-1 shrink-0 font-sans"
+              title="Clear spotlight (click canvas background)"
             >
-              Xem tất cả
+              Reset focus
             </button>
           </div>
         )}
@@ -1114,15 +1114,15 @@ export function KnowledgeGraphCanvas({
           <div
             role="tooltip"
             data-testid="edge-tooltip"
-            className="fixed z-40 px-2.5 py-1.5 text-xs rounded-md shadow-lg pointer-events-none -translate-x-1/2 -translate-y-full mb-2 bg-slate-900/90 text-white dark:bg-zinc-800/95 dark:text-zinc-100 border border-border backdrop-blur-xs max-w-xs text-center"
+            className="fixed z-40 px-2.5 py-1.5 text-xs rounded-md shadow-lg pointer-events-none -translate-x-1/2 -translate-y-full mb-2 bg-slate-900/90 text-white dark:bg-zinc-800/95 dark:text-zinc-100 border border-border backdrop-blur-xs max-w-xs text-center font-sans"
             style={{ left: hoveredEdge.clientX, top: hoveredEdge.clientY - 8 }}
           >
             {hoveredEdge.link.isBridge ? (
               <div className="flex flex-col gap-0.5">
                 <span className="font-semibold text-cyan-400 text-[11px]">
-                  🌉 {hoveredEdge.link.label || "Cầu nối"}
+                  🌉 {hoveredEdge.link.label || "Bridge"}
                 </span>
-                <span className="text-[11px] text-zinc-300">
+                <span className="text-[11px] text-zinc-300 font-sans">
                   {hoveredEdge.link.bridgeReason}
                 </span>
               </div>
@@ -1133,36 +1133,37 @@ export function KnowledgeGraphCanvas({
         )}
 
         {/* Floating Entity Color Legend (Bottom-Left) */}
-        <div className="absolute bottom-3 left-3 flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-xs border border-border/70 text-[11px] shadow-xs pointer-events-none z-10 flex-wrap max-w-md">
+        <div className="absolute bottom-3 left-3 flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-xs border border-border/70 text-[11px] shadow-xs pointer-events-none z-10 flex-wrap max-w-md font-sans">
           <div className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-[#4f46e5] inline-block shrink-0" />
-            <span className="text-muted">📄 Bài báo</span>
+            <span className="text-muted">📄 Paper</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-[#059669] inline-block shrink-0" />
-            <span className="text-muted">⚡ Phương pháp</span>
+            <span className="text-muted">⚡ Method</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-[#0891b2] inline-block shrink-0" />
-            <span className="text-muted">∑ Công thức</span>
+            <span className="text-muted">∑ Formula</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-[#d97706] inline-block shrink-0" />
-            <span className="text-muted">📊 Tập dữ liệu</span>
+            <span className="text-muted">📊 Dataset</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-[#c15f3e] inline-block shrink-0" />
-            <span className="text-muted">🎯 Chỉ số</span>
+            <span className="text-muted">🎯 Metric</span>
           </div>
         </div>
 
         {/* Floating Viewport Navigation Dock (Bottom-Right) */}
-        <div className="absolute bottom-3 right-3 flex items-center gap-0.5 bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-md rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] shadow-xs p-1 z-10">
+        <div className="absolute bottom-3 right-3 flex items-center gap-0.5 bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-md rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] shadow-xs p-1 z-10 font-sans">
           <button
             type="button"
             onClick={handleZoomIn}
             className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink dark:hover:text-zinc-100 cursor-pointer"
-            title="Phóng to"
+            title="Zoom In"
+            aria-label="Zoom In"
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
@@ -1170,7 +1171,8 @@ export function KnowledgeGraphCanvas({
             type="button"
             onClick={handleZoomOut}
             className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink dark:hover:text-zinc-100 cursor-pointer"
-            title="Thu nhỏ"
+            title="Zoom Out"
+            aria-label="Zoom Out"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
@@ -1179,7 +1181,8 @@ export function KnowledgeGraphCanvas({
             type="button"
             onClick={handleReset}
             className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink dark:hover:text-zinc-100 cursor-pointer"
-            title="Đặt lại khung nhìn (về giữa)"
+            title="Reset View (Center)"
+            aria-label="Reset View"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>

@@ -298,7 +298,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
             type="button"
             onClick={() => navigate("/graph")}
             className="h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-1.5 border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] transition-colors cursor-pointer"
-            title="Mở Không gian Graph & Wiki"
+            title="Open Knowledge Graph & Wiki"
           >
             <Network className="w-3.5 h-3.5 text-[#c15f3e]" />
             <span className="hidden sm:inline">Graph Hub →</span>
@@ -646,8 +646,8 @@ function DocumentGrid({
                   <button
                     type="button"
                     data-testid={`doc-star-btn-${doc.id}`}
-                    title={Boolean(doc.starred_at || doc.is_starred) ? "Bỏ yêu thích" : "Đánh dấu yêu thích"}
-                    aria-label={Boolean(doc.starred_at || doc.is_starred) ? "Bỏ yêu thích" : "Đánh dấu yêu thích"}
+                    title={Boolean(doc.starred_at || doc.is_starred) ? "Unstar paper" : "Star paper"}
+                    aria-label={Boolean(doc.starred_at || doc.is_starred) ? "Unstar paper" : "Star paper"}
                     onClick={(e) => onToggleStar(doc, e)}
                     className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                   >
@@ -693,7 +693,7 @@ function DocumentGrid({
                         "p-1.5 rounded-lg text-muted hover:text-[#c15f3e] hover:bg-[#c15f3e]/10 cursor-pointer transition-colors",
                         focusedDocId === doc.id && "text-[#c15f3e] bg-[#c15f3e]/10"
                       )}
-                      title="Xem trên Graph"
+                      title="View in Graph"
                     >
                       <Share2 className="w-3.5 h-3.5" />
                     </button>
@@ -748,8 +748,8 @@ function DocumentGrid({
               <button
                 type="button"
                 data-testid={`doc-star-btn-${doc.id}`}
-                title={Boolean(doc.starred_at || doc.is_starred) ? "Bỏ yêu thích" : "Đánh dấu yêu thích"}
-                aria-label={Boolean(doc.starred_at || doc.is_starred) ? "Bỏ yêu thích" : "Đánh dấu yêu thích"}
+                title={Boolean(doc.starred_at || doc.is_starred) ? "Unstar paper" : "Star paper"}
+                aria-label={Boolean(doc.starred_at || doc.is_starred) ? "Unstar paper" : "Star paper"}
                 onClick={(e) => onToggleStar(doc, e)}
                 className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
               >
@@ -791,7 +791,7 @@ function DocumentGrid({
                   "p-1 rounded-lg text-muted hover:text-[#c15f3e] hover:bg-[#c15f3e]/10 cursor-pointer transition-colors",
                   focusedDocId === doc.id && "text-[#c15f3e] bg-[#c15f3e]/10"
                 )}
-                title="Xem trên Graph"
+                title="View in Graph"
               >
                 <Share2 className="w-3.5 h-3.5" />
               </button>

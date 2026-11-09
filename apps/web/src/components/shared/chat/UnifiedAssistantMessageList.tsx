@@ -102,7 +102,7 @@ export function UnifiedAssistantMessageList({
                 data-testid={`user-bubble-${message.id}`}
                 className="max-w-2xl px-4 sm:px-5 py-3 rounded-2xl rounded-tr-xs bg-white dark:bg-[#252320] border border-[#e8e4dc] dark:border-[#38342c] text-ink dark:text-zinc-100 text-xs sm:text-sm font-anthropic-sans shadow-xs"
               >
-                <div className="flex items-center gap-1.5 text-3xs font-mono text-muted dark:text-zinc-400 mb-1.5">
+                <div className="flex items-center gap-1.5 text-3xs font-sans text-muted dark:text-zinc-400 mb-1.5">
                   {userAvatar || <User className="w-3 h-3 text-coral-600 dark:text-coral-400" />}
                   <span className="font-medium">{userName}</span>
                 </div>
@@ -121,7 +121,7 @@ export function UnifiedAssistantMessageList({
 
             {/* Assistant Body */}
             <div className="flex-1 space-y-3 min-w-0">
-              <div className="text-3xs font-mono font-medium text-muted dark:text-zinc-500 flex items-center gap-2">
+              <div className="text-3xs font-sans font-medium text-muted dark:text-zinc-500 flex items-center gap-2">
                 <span className="font-semibold text-ink dark:text-zinc-300 font-anthropic-sans">
                   {assistantName}
                 </span>

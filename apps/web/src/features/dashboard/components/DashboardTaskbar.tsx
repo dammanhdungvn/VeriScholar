@@ -373,7 +373,7 @@ export function DashboardTaskbar({
       )}
 
       <aside
-        aria-label="Thanh điều hướng chính"
+        aria-label="Main Navigation"
         className={cn(
           "h-screen border-r border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fbf9f5] dark:bg-[#1c1b18] flex flex-col justify-between select-none transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] shrink-0 overflow-hidden",
           isExpanded
@@ -396,8 +396,8 @@ export function DashboardTaskbar({
             <button
               type="button"
               onClick={toggleSidebar}
-              aria-label="Mở rộng thanh điều hướng"
-              title="Mở rộng sidebar"
+              aria-label="Expand sidebar"
+              title="Expand sidebar"
               className="group min-h-[44px] min-w-[44px] w-10 h-10 flex items-center justify-center rounded-xl transition-colors cursor-pointer relative text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-[#f2ece1] dark:hover:bg-[#262420] focus:outline-none"
             >
               <span className="flex items-center justify-center transition-transform group-hover:hidden">
@@ -423,8 +423,8 @@ export function DashboardTaskbar({
             <button
               type="button"
               onClick={toggleSidebar}
-              aria-label="Thu gọn thanh điều hướng"
-              title="Thu gọn sidebar"
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
               className="min-h-[44px] min-w-[44px] w-9 h-9 flex items-center justify-center text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-surface-cream-strong dark:hover:bg-[#282623] rounded-xl transition-colors cursor-pointer focus:outline-none"
             >
               <PanelLeftClose className="w-4 h-4" />
@@ -826,8 +826,8 @@ export function DashboardTaskbar({
           type="button"
           onClick={() => setIsAvatarDropdownOpen((prev) => !prev)}
           data-testid="taskbar-avatar-btn"
-          title={user?.full_name ? `${user.full_name} — Tùy chọn tài khoản` : "Tùy chọn tài khoản"}
-          aria-label="Tùy chọn tài khoản"
+          title={user?.full_name ? `${user.full_name} — Account Settings` : "Account Settings"}
+          aria-label="Account Settings"
           className={cn(
             "w-full min-h-[44px] flex items-center rounded-xl transition-all duration-200 cursor-pointer text-left group",
             isExpanded

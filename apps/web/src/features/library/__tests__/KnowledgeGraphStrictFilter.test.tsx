@@ -163,7 +163,7 @@ describe("KnowledgeGraphCanvas Strict Subgraph Filtering & PaperInspectionDrawer
     ],
   };
 
-  it("1. Clicking 'Bài báo' strictly excludes Method & Formula nodes, updating DOM attributes & top counter", () => {
+  it("1. Clicking 'Papers' strictly excludes Method & Formula nodes, updating DOM attributes & top counter", () => {
     const { container } = render(
       <KnowledgeGraphCanvas
         graphData={sampleGraphData}
@@ -176,8 +176,8 @@ describe("KnowledgeGraphCanvas Strict Subgraph Filtering & PaperInspectionDrawer
     expect(graphContainer).toBeInTheDocument();
     expect(graphContainer.getAttribute("data-visible-node-count")).toBe("4");
 
-    // Click 'Bài báo' filter tab
-    const paperTab = screen.getByRole("button", { name: /^Bài báo/i });
+    // Click 'Papers' filter tab
+    const paperTab = screen.getByRole("button", { name: /^Papers|^Bài báo/i });
     fireEvent.click(paperTab);
 
     // Strict node exclusion: ONLY the 2 Paper nodes participate in active state
@@ -186,7 +186,7 @@ describe("KnowledgeGraphCanvas Strict Subgraph Filtering & PaperInspectionDrawer
     expect(graphContainer.getAttribute("data-visible-node-types")).toBe("Paper");
 
     // Top-right counter reflects strictly visible 2 nodes and 1 synthesized bridge edge
-    expect(screen.getByText(/2 đỉnh\s*•\s*1 liên kết/i)).toBeInTheDocument();
+    expect(screen.getByText(/2 nodes\s*•\s*1 edges|2 đỉnh\s*•\s*1 liên kết/i)).toBeInTheDocument();
   });
 
   it("2. Synthesizes dashed bridge edge between papers sharing a hidden formula", () => {
@@ -197,7 +197,7 @@ describe("KnowledgeGraphCanvas Strict Subgraph Filtering & PaperInspectionDrawer
       />
     );
 
-    const paperTab = screen.getByRole("button", { name: /^Bài báo/i });
+    const paperTab = screen.getByRole("button", { name: /^Papers|^Bài báo/i });
     fireEvent.click(paperTab);
 
     const graphContainer = container.querySelector("[data-testid='knowledge-graph-container']") as HTMLElement;
@@ -205,7 +205,7 @@ describe("KnowledgeGraphCanvas Strict Subgraph Filtering & PaperInspectionDrawer
     expect(graphContainer.getAttribute("data-visible-edge-count")).toBe("1");
   });
 
-  it("3. 'Công thức' tab filters strictly to Formula nodes and DAG view", () => {
+  it("3. 'Formulas' tab filters strictly to Formula nodes and DAG view", () => {
     const { container } = render(
       <KnowledgeGraphCanvas
         graphData={sampleGraphData}
@@ -213,14 +213,14 @@ describe("KnowledgeGraphCanvas Strict Subgraph Filtering & PaperInspectionDrawer
       />
     );
 
-    const formulaTab = screen.getByRole("button", { name: /^Công thức/i });
+    const formulaTab = screen.getByRole("button", { name: /^Formulas|^Công thức/i });
     fireEvent.click(formulaTab);
 
     const graphContainer = container.querySelector("[data-testid='knowledge-graph-container']") as HTMLElement;
     expect(graphContainer.getAttribute("data-visible-node-count")).toBe("1");
     expect(graphContainer.getAttribute("data-active-filter")).toBe("Formula");
     expect(graphContainer.getAttribute("data-visible-node-types")).toBe("Formula");
-    expect(screen.getByText(/1 đỉnh\s*•\s*0 liên kết/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 nodes\s*•\s*0 edges|1 đỉnh\s*•\s*0 liên kết/i)).toBeInTheDocument();
   });
 
   it("4. PaperInspectionDrawer renders KaTeX formula block and Benchmark table for selected Paper", () => {

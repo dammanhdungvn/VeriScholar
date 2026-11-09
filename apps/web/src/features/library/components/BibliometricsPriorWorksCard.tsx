@@ -54,41 +54,41 @@ export function BibliometricsPriorWorksCard({
       )}
     >
       {/* Header */}
-      <div className="px-5 py-3.5 border-b border-[#ece8df] dark:border-[#282622] bg-[#fdfcf9] dark:bg-[#1f1e1a] flex items-center justify-between">
+      <div className="px-5 py-3.5 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#fdfcf9] dark:bg-[#1f1e1a] flex items-center justify-between font-sans">
         <div className="flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-[#c15f3e]" />
-          <h3 className="text-xs font-semibold text-ink dark:text-zinc-100 uppercase tracking-wider font-mono">
-            Phân Tích Thư Mục Học
+          <h3 className="text-xs font-semibold text-ink dark:text-zinc-100 uppercase tracking-wider font-sans">
+            Bibliometric Analysis
           </h3>
         </div>
         {coupling_edges.length > 0 && (
-          <span className="text-[11px] font-mono text-muted dark:text-zinc-400 flex items-center gap-1">
+          <span className="text-[11px] font-sans text-muted dark:text-zinc-400 flex items-center gap-1">
             <Link2 className="w-3 h-3 text-[#c15f3e]" />
             <span>
-              {totalCouplingCount} tài liệu tham khảo chung ({coupling_edges.length} cặp bài báo)
+              {totalCouplingCount} shared references ({coupling_edges.length} paper pairs)
             </span>
           </span>
         )}
       </div>
 
-      <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* 1. Prior Works (Tác phẩm Cội nguồn - In-Degree) */}
+      <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-6 font-sans">
+        {/* 1. Prior Works (Foundational Prior Works - In-Degree) */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5">
               <BookMarked className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-              <span className="text-xs font-medium text-ink dark:text-zinc-200">
-                Tác phẩm Cội nguồn
+              <span className="text-xs font-medium text-ink dark:text-zinc-200 font-sans">
+                Foundational Prior Works
               </span>
             </div>
-            <span className="text-[10px] font-mono text-muted dark:text-zinc-500 uppercase">
-              Bậc vào (In-Degree)
+            <span className="text-[10px] font-sans text-muted dark:text-zinc-500 uppercase tracking-wider">
+              In-Degree
             </span>
           </div>
 
           {prior_works.length === 0 ? (
-            <p className="text-[11px] text-muted dark:text-zinc-500 italic py-2">
-              Chưa có tác phẩm cội nguồn được xác định
+            <p className="text-[11px] text-muted dark:text-zinc-500 italic py-2 font-sans">
+              No foundational prior works identified
             </p>
           ) : (
             <div className="space-y-2">
@@ -99,10 +99,10 @@ export function BibliometricsPriorWorksCard({
                   className="group p-2.5 rounded-xl border border-[#ece8df] dark:border-[#2a2824] hover:border-indigo-500/40 bg-[#fdfcf9] dark:bg-[#1a1916] flex items-center justify-between gap-3 transition-colors cursor-pointer"
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-medium text-ink dark:text-zinc-200 truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                    <p className="text-xs font-medium text-ink dark:text-zinc-200 truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors font-sans">
                       {paper.title}
                     </p>
-                    <div className="flex items-center gap-2 mt-0.5 text-[10px] text-muted dark:text-zinc-500 font-mono">
+                    <div className="flex items-center gap-2 mt-0.5 text-[10px] text-muted dark:text-zinc-500 font-sans">
                       {paper.year && <span>{paper.year}</span>}
                       {paper.citation_key && (
                         <span>&bull; {paper.citation_key}</span>
@@ -123,23 +123,23 @@ export function BibliometricsPriorWorksCard({
           )}
         </div>
 
-        {/* 2. Derivative Works (Tác phẩm Phái sinh - Out-Degree) */}
+        {/* 2. Derivative Works (Derivative Works - Out-Degree) */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5">
               <GitBranch className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span className="text-xs font-medium text-ink dark:text-zinc-200">
-                Tác phẩm Phái sinh
+              <span className="text-xs font-medium text-ink dark:text-zinc-200 font-sans">
+                Derivative Works
               </span>
             </div>
-            <span className="text-[10px] font-mono text-muted dark:text-zinc-500 uppercase">
-              Bậc ra (Out-Degree)
+            <span className="text-[10px] font-sans text-muted dark:text-zinc-500 uppercase tracking-wider">
+              Out-Degree
             </span>
           </div>
 
           {derivative_works.length === 0 ? (
-            <p className="text-[11px] text-muted dark:text-zinc-500 italic py-2">
-              Chưa có tác phẩm phái sinh được xác định
+            <p className="text-[11px] text-muted dark:text-zinc-500 italic py-2 font-sans">
+              No derivative works identified
             </p>
           ) : (
             <div className="space-y-2">
@@ -153,7 +153,7 @@ export function BibliometricsPriorWorksCard({
                     <p className="text-xs font-medium text-ink dark:text-zinc-200 truncate group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
                       {paper.title}
                     </p>
-                    <div className="flex items-center gap-2 mt-0.5 text-[10px] text-muted dark:text-zinc-500 font-mono">
+                    <div className="flex items-center gap-2 mt-0.5 text-[10px] text-muted dark:text-zinc-500 font-sans">
                       {paper.year && <span>{paper.year}</span>}
                       {paper.citation_key && (
                         <span>&bull; {paper.citation_key}</span>
