@@ -260,4 +260,19 @@ describe("AcademicMarkdownRenderer isStreaming caret", () => {
       expect(container.textContent).not.toContain("$d_{\\mathrm{model}}$");
     });
   });
+
+  describe("Frontmatter sanitization", () => {
+    it("strips YAML frontmatter and raw metadata keys before rendering", () => {
+      const markdownWithFrontmatter = `title: Untitled Academic Paper
+slug: untitled-academic-paper
+source_document_id: 209c090e-e9b4-4c52-b483-9c40509dcc23
+
+# Real Title
+This is the actual article content.
+`;
+      render(<AcademicMarkdownRenderer content={markdownWithFrontmatter} />);
+      expect(screen.getByText("Real Title")).toBeInTheDocument();
+      expect(screen.queryByText(/source_document_id:/i)).not.toBeInTheDocument();
+    });
+  });
 });

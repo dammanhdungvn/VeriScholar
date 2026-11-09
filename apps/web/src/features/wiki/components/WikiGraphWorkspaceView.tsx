@@ -260,6 +260,7 @@ export function WikiGraphWorkspaceView({
     queryFn: () => libraryApi.getResearchGaps(selectedFolderId),
   });
 
+  const allPagesCount = wikiPages.length;
   const paperPagesCount = useMemo(
     () => wikiPages.filter((p) => p.page_type === "paper").length,
     [wikiPages]
@@ -624,67 +625,19 @@ export function WikiGraphWorkspaceView({
           <div className="h-full w-full flex flex-col overflow-hidden">
             {/* Sub-tab Switcher for Wiki Graph */}
             <div className="h-10 px-4 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f8f6f0] dark:bg-[#1c1b18] flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-muted font-medium mr-1 font-sans">Category:</span>
-                <button
-                  type="button"
-                  onClick={() => setWikiSubTab("all")}
-                  className={cn(
-                    "px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer font-sans",
-                    wikiSubTab === "all"
-                      ? "bg-white dark:bg-[#252320] text-[#c15f3e] shadow-2xs font-semibold border border-[#e2dcd2] dark:border-[#322f2a]"
-                      : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
-                  )}
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted font-medium font-sans">Category:</span>
+                <select
+                  data-testid="wiki-category-select"
+                  value={wikiSubTab}
+                  onChange={(e) => setWikiSubTab(e.target.value as any)}
+                  className="h-7 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-xs font-medium text-ink dark:text-zinc-200 outline-none focus:border-[#c15f3e] shadow-2xs font-sans cursor-pointer"
                 >
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>All</span>
-                  {wikiPages.length > 0 && (
-                    <span className="text-[10px] opacity-75 font-mono">({wikiPages.length})</span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setWikiSubTab("paper")}
-                  className={cn(
-                    "px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer font-sans",
-                    wikiSubTab === "paper"
-                      ? "bg-white dark:bg-[#252320] text-[#c15f3e] shadow-2xs font-semibold border border-[#e2dcd2] dark:border-[#322f2a]"
-                      : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
-                  )}
-                >
-                  <span>Papers</span>
-                  {paperPagesCount > 0 && (
-                    <span className="text-[10px] opacity-75 font-mono">({paperPagesCount})</span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setWikiSubTab("formula")}
-                  className={cn(
-                    "px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer font-sans",
-                    wikiSubTab === "formula"
-                      ? "bg-white dark:bg-[#252320] text-[#c15f3e] shadow-2xs font-semibold border border-[#e2dcd2] dark:border-[#322f2a]"
-                      : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
-                  )}
-                >
-                  <span>Formulas & Concepts</span>
-                  {formulaPagesCount > 0 && (
-                    <span className="text-[10px] opacity-75 font-mono">({formulaPagesCount})</span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setWikiSubTab("gaps")}
-                  className={cn(
-                    "px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer font-sans",
-                    wikiSubTab === "gaps"
-                      ? "bg-white dark:bg-[#252320] text-[#c15f3e] shadow-2xs font-semibold border border-[#e2dcd2] dark:border-[#322f2a]"
-                      : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
-                  )}
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Research Gaps</span>
-                </button>
+                  <option value="all">All Pages ({allPagesCount})</option>
+                  <option value="paper">Papers ({paperPagesCount})</option>
+                  <option value="formula">Formulas & Concepts ({formulaPagesCount})</option>
+                  <option value="gaps">Research Gaps</option>
+                </select>
               </div>
 
               {/* Action Toolbar: Compile Wiki from Library */}

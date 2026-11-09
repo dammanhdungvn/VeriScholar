@@ -128,10 +128,10 @@ describe("PaperLineageDossier & FormulaDerivationView", () => {
     // Evolution ribbon renders prerequisite, current paper, and derivatives
     const ribbon = screen.getByTestId("evolution-ribbon");
     expect(ribbon).toBeInTheDocument();
-    expect(ribbon).toHaveTextContent(/Tiền đề/i);
+    expect(ribbon).toHaveTextContent(/Prerequisite|Tiền đề/i);
     expect(ribbon).toHaveTextContent(/bahdanau-attention/i);
     expect(ribbon).toHaveTextContent("Attention Is All You Need");
-    expect(ribbon).toHaveTextContent(/Kế thừa/i);
+    expect(ribbon).toHaveTextContent(/Successor|Kế thừa/i);
     expect(ribbon).toHaveTextContent(/bert/i);
     expect(ribbon).toHaveTextContent(/gpt-3/i);
 
@@ -163,7 +163,7 @@ describe("PaperLineageDossier & FormulaDerivationView", () => {
 
     // Action button to ask AI
     const askAiBtn = screen.getByRole("button", {
-      name: /Hỏi AI giải thích bước tiền đề/i,
+      name: /Ask AI About Prerequisite|Hỏi AI giải thích bước tiền đề/i,
     });
     expect(askAiBtn).toBeInTheDocument();
     fireEvent.click(askAiBtn);
@@ -181,15 +181,15 @@ describe("PaperLineageDossier & FormulaDerivationView", () => {
       />
     );
 
-    // Initial button text is "Mở rộng sơ đồ 1-hop"
-    const toggleBtn = screen.getByRole("button", { name: /Mở rộng sơ đồ 1-hop/i });
+    // Initial button text is "Expand 1-Hop Graph" / "Mở rộng sơ đồ 1-hop"
+    const toggleBtn = screen.getByRole("button", { name: /Expand 1-Hop Graph|Mở rộng sơ đồ 1-hop/i });
     expect(toggleBtn).toBeInTheDocument();
     expect(screen.queryByTestId("mini-ego-graph-svg")).not.toBeInTheDocument();
 
     // Toggle open
     fireEvent.click(toggleBtn);
     expect(screen.getByTestId("mini-ego-graph-svg")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Thu gọn sơ đồ/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Collapse 1-Hop Graph|Thu gọn sơ đồ/i })).toBeInTheDocument();
   });
 
   it("clicking 'So sánh trực tiếp' opens PaperComparisonModal rendering side-by-side comparison", () => {
@@ -200,7 +200,7 @@ describe("PaperLineageDossier & FormulaDerivationView", () => {
       />
     );
 
-    const compareBtn = screen.getByRole("button", { name: /So sánh trực tiếp/i });
+    const compareBtn = screen.getByRole("button", { name: /Compare Paper|So sánh trực tiếp/i });
     expect(compareBtn).toBeInTheDocument();
     fireEvent.click(compareBtn);
 

@@ -114,20 +114,21 @@ describe("WikiGraphWorkspaceView Component", () => {
     const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
     fireEvent.click(wikiTabBtn);
 
-    // Split sub-navigation tabs should be rendered
-    expect(screen.getByRole("button", { name: /^All$|^Tất cả$/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Papers/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Formulas & Concepts|Công thức & Khái niệm/i })).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /Research Gaps|Khoảng trống nghiên cứu/i }).length).toBeGreaterThanOrEqual(1);
+    // Category dropdown selector should be rendered
+    const categorySelect = screen.getByTestId("wiki-category-select");
+    expect(categorySelect).toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.getAllByText("Self-Attention Mechanism").length).toBeGreaterThanOrEqual(1);
       expect(screen.getAllByText("Attention Is All You Need").length).toBeGreaterThanOrEqual(1);
+      expect(within(categorySelect).getByRole("option", { name: /All Pages \(2\)/i })).toBeInTheDocument();
+      expect(within(categorySelect).getByRole("option", { name: /Papers \(1\)/i })).toBeInTheDocument();
+      expect(within(categorySelect).getByRole("option", { name: /Formulas & Concepts \(1\)/i })).toBeInTheDocument();
+      expect(within(categorySelect).getByRole("option", { name: /Research Gaps/i })).toBeInTheDocument();
     });
 
     // Filter by Papers tab
-    const papersTabBtn = screen.getByRole("button", { name: /^Papers/i });
-    fireEvent.click(papersTabBtn);
+    fireEvent.change(categorySelect, { target: { value: "paper" } });
 
     const sidebar = screen.getByRole("complementary", { name: /Wiki Pages List|Danh sách trang wiki/i });
     await waitFor(() => {
@@ -136,8 +137,7 @@ describe("WikiGraphWorkspaceView Component", () => {
     });
 
     // Filter by Formulas & Concepts tab
-    const formulasTabBtn = screen.getByRole("button", { name: /Formulas & Concepts|Công thức & Khái niệm/i });
-    fireEvent.click(formulasTabBtn);
+    fireEvent.change(categorySelect, { target: { value: "formula" } });
 
     await waitFor(() => {
       expect(within(sidebar).getByText("Self-Attention Mechanism")).toBeInTheDocument();
@@ -145,8 +145,7 @@ describe("WikiGraphWorkspaceView Component", () => {
     });
 
     // Switch to Research Gaps sub-tab
-    const gapsSubTabBtn = screen.getAllByRole("button", { name: /Research Gaps|Khoảng trống nghiên cứu/i })[0];
-    fireEvent.click(gapsSubTabBtn);
+    fireEvent.change(categorySelect, { target: { value: "gaps" } });
 
     await waitFor(() => {
       expect(screen.getByText(/Research Gaps Matrix|Ma trận khoảng trống nghiên cứu/i)).toBeInTheDocument();

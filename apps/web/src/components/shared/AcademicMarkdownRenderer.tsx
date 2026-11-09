@@ -234,12 +234,26 @@ export function ConceptPill({
 }
 
 /**
+ * Strips standard YAML frontmatter (delimited by ---) and raw key-value metadata headers
+ * (title, slug, source_document_id) from the beginning of markdown content.
+ */
+export function sanitizeFrontmatter(content: string): string {
+  if (!content) return "";
+  let text = content;
+  // 1. Strip standard YAML frontmatter
+  text = text.replace(/^---\s*[\s\S]*?---\s*/, "");
+  // 2. Strip raw key-value headers (case-insensitive)
+  text = text.replace(/^(?:(?:title|slug|source_document_id):\s*.*(?:\n|$))+/i, "");
+  return text.trimStart();
+}
+
+/**
  * Normalizes LaTeX display math and bracketed math expressions so KaTeX renders them
  * cleanly in dedicated blocks, and sanitizes broken citation artifacts.
  */
 function normalizeMathAndDelimiters(content: string): string {
   if (!content) return "";
-  let text = content;
+  let text = sanitizeFrontmatter(content);
 
   // 0. Sanitize broken LaTeX citation tokens e.g. [^\text{cit}], [^{\text{cit}}], [^\text{cit_1}], [^\text{cit}_1], [^cit]
   text = text.replace(
