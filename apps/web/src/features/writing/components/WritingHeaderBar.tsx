@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Save,
   Download,
@@ -12,6 +13,7 @@ import {
   Loader2,
   FolderArchive,
   ChevronDown,
+  ChevronLeft,
   Wrench,
   Sparkles,
   FileText,
@@ -33,6 +35,7 @@ export function WritingHeaderBar({
   onExportBundle,
   onOpenAssets,
 }: WritingHeaderBarProps) {
+  const navigate = useNavigate();
   const {
     editorTitle,
     setEditorTitle,
@@ -88,6 +91,17 @@ export function WritingHeaderBar({
       <header className="h-14 px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-3 relative z-30">
         {/* Left: Draft Title & Save status */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => navigate("/writing")}
+            className="flex items-center gap-1 text-xs font-sans font-medium text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors shrink-0 mr-1 cursor-pointer"
+            title="Back to Paper Projects"
+            data-testid="header-back-projects-btn"
+          >
+            <ChevronLeft className="w-4 h-4" />
+            <span className="hidden sm:inline">Projects</span>
+          </button>
+          <span className="text-muted/40 dark:text-zinc-600 hidden sm:inline select-none">/</span>
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             {isEditingTitle ? (
               <input
@@ -216,7 +230,7 @@ export function WritingHeaderBar({
                 data-testid="tools-popover-content"
                 className="absolute right-0 top-10 w-56 bg-white dark:bg-[#24221e] border border-[#e2dcd2] dark:border-[#33302b] rounded-xl shadow-xl z-50 p-1.5 text-xs space-y-1 animate-in fade-in zoom-in-95 duration-100"
               >
-                <div className="px-2 py-1 text-[10px] font-mono font-semibold text-muted dark:text-zinc-400 uppercase tracking-wider">
+                <div className="px-2 py-1 text-[10px] font-sans font-semibold text-muted dark:text-zinc-400 uppercase tracking-wider">
                   Assets & Export
                 </div>
 

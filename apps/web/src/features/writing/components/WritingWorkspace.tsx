@@ -32,6 +32,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     mobileActiveTab,
     setMobileActiveTab,
     isDirty,
+    isSaving,
     markSaved,
     setSaving,
     isCompiling,
@@ -193,6 +194,17 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     markSaved,
     setSaving,
   ]);
+
+  // Debounced auto-save (2000ms) when draft is modified
+  useEffect(() => {
+    if (!isDirty || isSaving || !activeDraftId || !draft) return;
+
+    const timer = setTimeout(() => {
+      handleSave();
+    }, 2000);
+
+    return () => clearTimeout(timer);
+  }, [isDirty, isSaving, activeDraftId, draft, handleSave]);
 
   // Clear cache and compile clean
   const handleClearCacheRecompile = useCallback(async () => {
