@@ -177,6 +177,12 @@ export function MiniEgoGraph({
                     role="button"
                     tabIndex={0}
                     onClick={() => onSelectSlug?.(slug)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onSelectSlug?.(slug);
+                      }
+                    }}
                     className="cursor-pointer group"
                   >
                     <rect
@@ -204,6 +210,12 @@ export function MiniEgoGraph({
               role="button"
               tabIndex={0}
               onClick={() => onOpenOnGraph?.(activePage)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onOpenOnGraph?.(activePage);
+                }
+              }}
               className="cursor-pointer"
             >
               <rect
@@ -250,6 +262,12 @@ export function MiniEgoGraph({
                     role="button"
                     tabIndex={0}
                     onClick={() => onSelectSlug?.(slug)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onSelectSlug?.(slug);
+                      }
+                    }}
                     className="cursor-pointer group"
                   >
                     <rect
@@ -282,6 +300,12 @@ export function MiniEgoGraph({
                   role="button"
                   tabIndex={0}
                   onClick={() => f.slug && onSelectSlug?.(f.slug)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      if (f.slug) onSelectSlug?.(f.slug);
+                    }
+                  }}
                   className="cursor-pointer group"
                 >
                   <rect

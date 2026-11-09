@@ -743,11 +743,16 @@ export function WikiGraphWorkspaceView({
                         onSelectSlug={setActiveWikiSlug}
                         onOpenOnGraph={(nodePage) => {
                           setMode("graph");
+                          const docId = String(
+                            nodePage.yaml_metadata?.source_document_id ||
+                              nodePage.yaml_metadata?.document_id ||
+                              nodePage.id
+                          );
                           const matched = rawNodes.find(
                             (n) =>
                               n.label.toLowerCase() === nodePage.title.toLowerCase() ||
                               n.id === nodePage.slug ||
-                              (n.metadata?.paper_id && String(n.metadata.paper_id) === nodePage.id)
+                              (n.metadata?.paper_id && String(n.metadata.paper_id) === docId)
                           );
                           if (matched) setSelectedNode(matched);
                         }}
@@ -763,7 +768,11 @@ export function WikiGraphWorkspaceView({
                           const matched = rawNodes.find(
                             (n) =>
                               n.label.toLowerCase() === nodePage.title.toLowerCase() ||
-                              n.id === nodePage.slug
+                              n.id === nodePage.slug ||
+                              (n.name && n.name.toLowerCase() === nodePage.title.toLowerCase()) ||
+                              (n.metadata?.latex &&
+                                nodePage.yaml_metadata?.latex &&
+                                n.metadata.latex === nodePage.yaml_metadata.latex)
                           );
                           if (matched) setSelectedNode(matched);
                         }}

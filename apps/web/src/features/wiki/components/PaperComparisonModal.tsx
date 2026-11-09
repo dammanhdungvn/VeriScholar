@@ -241,7 +241,7 @@ export function PaperComparisonModal({
                     {baseBenchmarks.map((b, idx) => (
                       <li key={idx} className="flex justify-between border-b border-[#f2eee6] dark:border-[#252320] pb-1">
                         <span className="text-muted">{b.dataset}:</span>
-                        <span className="font-semibold">{b.metric} {b.value}</span>
+                        <span className="font-semibold">{b.metric} {b.value}{b.unit ? ` (${b.unit})` : ""}</span>
                       </li>
                     ))}
                   </ul>
@@ -337,7 +337,7 @@ export function PaperComparisonModal({
                       {compBenchmarks.map((b, idx) => (
                         <li key={idx} className="flex justify-between border-b border-[#f2eee6] dark:border-[#252320] pb-1">
                           <span className="text-muted">{b.dataset}:</span>
-                          <span className="font-semibold">{b.metric} {b.value}</span>
+                          <span className="font-semibold">{b.metric} {b.value}{b.unit ? ` (${b.unit})` : ""}</span>
                         </li>
                       ))}
                     </ul>
