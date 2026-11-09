@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useContext } from "react";
+import { useState, useRef, useEffect, useContext, useCallback } from "react";
 import {
   Sparkles,
   Check,
@@ -158,19 +158,21 @@ export function GraphAssistantPane({
     return [];
   });
   const [threads, setThreads] = useState<WorkspaceThread[]>([]);
-  const isLoadingThreads = false;
+  const [isLoadingThreads, setIsLoadingThreads] = useState(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const createdThreadDuringStreamRef = useRef<string | null>(null);
 
   // 1. Fetch threads when folderId changes
   useEffect(() => {
     let isMounted = true;
     const fetchThreads = async () => {
       if (typeof libraryApi.listGraphThreads !== "function") return;
+      setIsLoadingThreads(true);
       try {
         const apiThreads = await libraryApi.listGraphThreads(folderId || null);
         if (!isMounted) return;
-        if (Array.isArray(apiThreads) && apiThreads.length > 0) {
+        if (Array.isArray(apiThreads)) {
           const mapped: WorkspaceThread[] = apiThreads.map((t) => ({
             id: t.id,
             title: t.title,
@@ -185,6 +187,10 @@ export function GraphAssistantPane({
       } catch (err) {
         if (isMounted) {
           console.warn("Failed to list graph threads", err);
+        }
+      } finally {
+        if (isMounted) {
+          setIsLoadingThreads(false);
         }
       }
     };
@@ -201,6 +207,10 @@ export function GraphAssistantPane({
     let isMounted = true;
 
     if (activeThreadIdState) {
+      if (createdThreadDuringStreamRef.current === activeThreadIdState) {
+        createdThreadDuringStreamRef.current = null;
+        return;
+      }
       setMessages([]);
       const loadThreadMessages = async () => {
         if (typeof libraryApi.listGraphThreadMessages !== "function") return;
@@ -273,6 +283,13 @@ export function GraphAssistantPane({
     }
   }, [messages, folderId]);
 
+  const handleWikilinkClick = useCallback(
+    (slug: string) => {
+      onOpenWiki?.({ slug });
+    },
+    [onOpenWiki]
+  );
+
   const handleStopStreaming = () => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -282,12 +299,24 @@ export function GraphAssistantPane({
   };
 
   const handleSelectThread = (selectedId: string) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setIsStreaming(false);
+    createdThreadDuringStreamRef.current = null;
     setMessages([]);
     setStoreThreadId(selectedId);
     onSelectThread?.(selectedId);
   };
 
   const handleNewThread = async () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setIsStreaming(false);
+    createdThreadDuringStreamRef.current = null;
     setMessages([]);
     setStoreThreadId(null);
     onSelectThread?.(null);
@@ -391,6 +420,7 @@ export function GraphAssistantPane({
         {
           signal: controller.signal,
           onThreadCreated: (threadPayload) => {
+            createdThreadDuringStreamRef.current = threadPayload.thread_id;
             setStoreThreadId(threadPayload.thread_id);
             onSelectThread?.(threadPayload.thread_id);
             setThreads((prev) => {
@@ -685,7 +715,7 @@ export function GraphAssistantPane({
         isGenerating={isStreaming}
         assistantName="Trợ lý Đồ thị AI"
         userName="Bạn"
-        onWikilinkClick={(slug) => onOpenWiki?.({ slug })}
+        onWikilinkClick={handleWikilinkClick}
         emptyStateProps={{
           title: "Socratic Graph Assistant sẵn sàng",
           subtitle: "Khám phá đồ thị tri thức, phân tích tiến hóa học thuật hoặc tìm kiếm tài liệu trên arXiv.",

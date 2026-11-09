@@ -201,6 +201,7 @@ export const libraryApi = {
 
     const decoder = new TextDecoder();
     let buffer = "";
+    let currentEvent = "";
 
     while (true) {
       const { done, value } = await reader.read();
@@ -210,7 +211,6 @@ export const libraryApi = {
       const lines = buffer.split("\n");
       buffer = lines.pop() || "";
 
-      let currentEvent = "";
       for (const line of lines) {
         const trimmed = line.trim();
         if (!trimmed) {

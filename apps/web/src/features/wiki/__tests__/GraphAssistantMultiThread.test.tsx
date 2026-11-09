@@ -279,4 +279,43 @@ describe("GraphAssistantMultiThread", () => {
 
     expect(await screen.findByText("Unique Thread 2 Content")).toBeInTheDocument();
   });
+
+  it("6. emitting onThreadCreated during an active stream does NOT wipe the user message or in-flight tokens", async () => {
+    vi.spyOn(libraryApi, "listGraphThreads").mockResolvedValue([]);
+    const listMessagesSpy = vi
+      .spyOn(libraryApi, "listGraphThreadMessages")
+      .mockResolvedValue([]);
+
+    vi.spyOn(libraryApi, "streamGraphChat").mockImplementation(
+      async (_payload, callbacks) => {
+        // Simulate stream producing event: thread
+        callbacks.onThreadCreated?.({
+          thread_id: "new-stream-thread-123",
+          title: "New Stream Thread",
+          workspace_type: "graph",
+        });
+        // Simulate stream producing tokens
+        callbacks.onDelta?.("Tokens in flight...");
+      }
+    );
+
+    renderWithProviders(
+      <GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />
+    );
+
+    const textarea = screen.getByPlaceholderText(/Hỏi về đồ thị tri thức/i);
+    fireEvent.change(textarea, { target: { value: "Prompt to start stream" } });
+
+    const sendBtn = screen.getByRole("button", { name: /Gửi yêu cầu/i });
+    fireEvent.click(sendBtn);
+
+    // Verify user message is present
+    expect(await screen.findByText("Prompt to start stream")).toBeInTheDocument();
+
+    // Verify streaming tokens are present
+    expect(await screen.findByText("Tokens in flight...")).toBeInTheDocument();
+
+    // Crucially: listGraphThreadMessages should NOT have been called to wipe the active stream
+    expect(listMessagesSpy).not.toHaveBeenCalled();
+  });
 });

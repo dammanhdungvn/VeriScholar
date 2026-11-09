@@ -469,7 +469,7 @@ function renderFormattedNode(
  * Pre-processes content to separate Math blocks ($$...$$ / \[...\]) from Markdown content,
  * renders Mermaid diagrams for architecture/mindmaps, and handles inline citation chips.
  */
-export function AcademicMarkdownRenderer({
+export const AcademicMarkdownRenderer = React.memo(function AcademicMarkdownRenderer({
   content,
   className,
   citations,
@@ -766,4 +766,4 @@ export function AcademicMarkdownRenderer({
       )}
     </div>
   );
-}
+});
