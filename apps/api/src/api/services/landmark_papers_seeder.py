@@ -150,6 +150,54 @@ def generate_minimal_pdf(title: str) -> bytes:
     return generate_scholarly_pdf(title)
 
 
+FOUNDATIONAL_FORMULAS: list[dict[str, Any]] = [
+    {
+        "name": "Bahdanau Additive Attention Formula",
+        "description": "Additive attention alignment mechanism in Seq2Seq models.",
+        "latex": r"e_{ij} = v_a^T \tanh(W_a s_{i-1} + U_a h_j)",
+        "variables": {
+            "e_{ij}": "Alignment score",
+            "s_{i-1}": "Decoder hidden state",
+            "h_j": "Encoder hidden state",
+        },
+        "prerequisites": [],
+        "bottleneck_solved": "Fixed-length vector information bottleneck in Seq2Seq",
+        "solves_concept": "Fixed-Length Vector Information Bottleneck",
+    },
+    {
+        "name": "RLHF PPO Objective",
+        "description": "Proximal Policy Optimization objective with KL divergence penalty.",
+        "latex": (
+            r"\max_\theta \mathbb{E}_{(x, y)} [r_\psi(x, y) - "
+            r"\beta D_{\text{KL}}(\pi_\theta(y|x) \parallel \pi_{\text{ref}}(y|x))]"
+        ),
+        "variables": {
+            "r_\\psi": "Learned scalar reward model",
+            "\\beta": "KL penalty coefficient",
+            "\\pi_\\theta": "Policy language model",
+            "\\pi_{\\text{ref}}": "Reference language model",
+        },
+        "prerequisites": [],
+        "bottleneck_solved": "Mismatch between cross-entropy loss and human feedback",
+        "solves_concept": "Cross-Entropy Human Misalignment",
+    },
+    {
+        "name": "Dense Passage Retrieval Cosine Similarity",
+        "description": "Dual-encoder dot product similarity for dense passage retrieval.",
+        "latex": r"\text{sim}(q, d) = E_Q(q)^T E_D(d)",
+        "variables": {
+            "E_Q": "Question encoder BERT",
+            "E_D": "Document passage encoder BERT",
+            "q": "Query token sequence",
+            "d": "Passage token sequence",
+        },
+        "prerequisites": [],
+        "bottleneck_solved": "Exact keyword mismatch in lexical BM25 retrieval",
+        "solves_concept": "Lexical BM25 Keyword Mismatch",
+    },
+]
+
+
 LANDMARK_PAPERS: list[dict[str, Any]] = [
     {
         "id_key": "attention",
@@ -195,6 +243,50 @@ LANDMARK_PAPERS: list[dict[str, Any]] = [
                     "Mechanism projecting queries, keys, and values into multiple representation "
                     "subspaces to attend jointly to information from different positions."
                 ),
+            },
+        ],
+        "formulas": [
+            {
+                "name": "Scaled Dot-Product Attention Formula",
+                "description": (
+                    "Attention mechanism computing dot products of queries and keys scaled by "
+                    "the square root of the head dimension followed by softmax."
+                ),
+                "latex": (
+                    r"\text{Attention}(Q, K, V) = "
+                    r"\text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V"
+                ),
+                "variables": {
+                    "Q": "Query matrix",
+                    "K": "Key matrix",
+                    "V": "Value matrix",
+                    "d_k": "Dimension of key vectors",
+                },
+                "prerequisites": ["Bahdanau Additive Attention Formula"],
+                "derives_from": None,
+                "bottleneck_solved": (
+                    "Sequential recurrence bottleneck and O(N) path length in RNNs"
+                ),
+                "solves_concept": "Sequential Recurrence Bottleneck",
+            },
+            {
+                "name": "Multi-Head Attention Formula",
+                "description": (
+                    "Linear projections of queries, keys, and values into multiple representation "
+                    "subspaces attended in parallel."
+                ),
+                "latex": (
+                    r"\text{MultiHead}(Q, K, V) = "
+                    r"\text{Concat}(\text{head}_1, \ldots, \text{head}_h)W^O"
+                ),
+                "variables": {
+                    "head_i": "i-th attention head",
+                    "W^O": "Output projection parameter matrix",
+                },
+                "prerequisites": ["Scaled Dot-Product Attention Formula"],
+                "derives_from": "Scaled Dot-Product Attention Formula",
+                "bottleneck_solved": "Single representation subspace bottleneck",
+                "solves_concept": "Single Representation Subspace Bottleneck",
             },
         ],
         "datasets": [
@@ -396,6 +488,29 @@ LANDMARK_PAPERS: list[dict[str, Any]] = [
                 ),
             },
         ],
+        "formulas": [
+            {
+                "name": "LoRA Low-Rank Adaptation Formula",
+                "description": (
+                    "Parameter-efficient adaptation decomposing weight update into "
+                    "low-rank matrices."
+                ),
+                "latex": r"W = W_0 + \Delta W = W_0 + \frac{\alpha}{r} B \cdot A",
+                "variables": {
+                    "W_0": "Frozen pre-trained weight matrix",
+                    "B": "Low-rank matrix initialized to 0",
+                    "A": "Low-rank matrix initialized with Gaussian distribution",
+                    "r": "Intrinsic low rank dimension",
+                    "\\alpha": "Scaling factor hyperparameter",
+                },
+                "prerequisites": ["Scaled Dot-Product Attention Formula"],
+                "derives_from": "Scaled Dot-Product Attention Formula",
+                "bottleneck_solved": (
+                    "Full-parameter fine-tuning memory explosion and storage overhead"
+                ),
+                "solves_concept": "Full-Parameter Fine-Tuning Memory Explosion",
+            },
+        ],
         "datasets": [
             {
                 "name": "GLUE",
@@ -540,6 +655,28 @@ LANDMARK_PAPERS: list[dict[str, Any]] = [
                     "Dense passage retrieval architecture encoding passages and questions into "
                     "dense vector embeddings for semantic similarity lookup."
                 ),
+            },
+        ],
+        "formulas": [
+            {
+                "name": "RAG Marginalized Sequence Loss",
+                "description": (
+                    "Marginalized sequence-to-sequence loss integrating retrieved "
+                    "document probabilities."
+                ),
+                "latex": (
+                    r"p_{\text{RAG-Seq}}(y|x) = \sum_{z \in \text{top-}k(p(\cdot|x))} "
+                    r"p_\eta(z|x) \prod_{i=1}^N p_\theta(y_i|x, z, y_{1:i-1})"
+                ),
+                "variables": {
+                    "p_\\eta(z|x)": "Retriever probability distribution",
+                    "p_\\theta": "Generator autoregressive probability distribution",
+                    "z": "Retrieved passage context",
+                },
+                "prerequisites": ["Dense Passage Retrieval Cosine Similarity"],
+                "derives_from": "Dense Passage Retrieval Cosine Similarity",
+                "bottleneck_solved": "Static parametric hallucination in knowledge-intensive NLP",
+                "solves_concept": "Static Parametric Hallucination",
             },
         ],
         "datasets": [
@@ -771,6 +908,35 @@ LANDMARK_PAPERS: list[dict[str, Any]] = [
                 ),
             },
         ],
+        "formulas": [
+            {
+                "name": "DPO Implicit Reward Loss",
+                "description": (
+                    "Direct policy optimization loss implicitly satisfying "
+                    "Bradley-Terry preference model."
+                ),
+                "latex": (
+                    r"\mathcal{L}_{\text{DPO}}(\pi_\theta; \pi_{\text{ref}}) = "
+                    r"-\mathbb{E}_{(x, y_w, y_l)} \left[ \log \sigma \left( "
+                    r"\beta \log \frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)} - "
+                    r"\beta \log \frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)} \right) \right]"
+                ),
+                "variables": {
+                    "y_w": "Preferred response",
+                    "y_l": "Dispreferred response",
+                    "\\pi_\\theta": "Parameterized policy model",
+                    "\\pi_{\\text{ref}}": "Frozen reference policy model",
+                    "\\beta": "Implicit reward scaling temperature parameter",
+                    "\\sigma": "Sigmoid activation function",
+                },
+                "prerequisites": ["RLHF PPO Objective"],
+                "derives_from": "RLHF PPO Objective",
+                "bottleneck_solved": (
+                    "PPO reinforcement learning training instability and reward collapse"
+                ),
+                "solves_concept": "PPO Training Instability and Reward Collapse",
+            },
+        ],
         "datasets": [
             {
                 "name": "Anthropic HH-RLHF",
@@ -843,6 +1009,17 @@ async def _get_or_create_node(
         )
         db.add(node)
         await db.flush()
+    else:
+        if metadata_json:
+            cur = dict(node.metadata_json or {})
+            cur.update(metadata_json)
+            node.metadata_json = cur
+        if description and not node.description:
+            node.description = description
+        if doc_id and not node.document_id:
+            node.document_id = doc_id
+        db.add(node)
+        await db.flush()
 
     if cache is not None:
         cache[cache_key] = node.id
@@ -896,6 +1073,45 @@ async def seed_landmark_papers_for_user(
     key_to_doc: dict[str, DocumentModel] = {}
     key_to_gnode_id: dict[str, UUID] = {}
     node_cache: dict[tuple[str, str], UUID] = {}
+
+    # 0. Seed foundational antecedent formulas and concepts
+    for f_info in FOUNDATIONAL_FORMULAS:
+        f_meta = {
+            "latex": f_info["latex"],
+            "variables": f_info["variables"],
+            "prerequisites": f_info.get("prerequisites", []),
+            "bottleneck_solved": f_info.get("bottleneck_solved"),
+        }
+        f_id = await _get_or_create_node(
+            db=db,
+            user_id=user_id,
+            doc_id=None,
+            node_type="Formula",
+            name=f_info["name"],
+            description=f_info.get("description", f_info["name"]),
+            metadata_json=f_meta,
+            cache=node_cache,
+        )
+        solves_concept_name = f_info.get("solves_concept") or f_info.get("bottleneck_solved")
+        if solves_concept_name:
+            concept_id = await _get_or_create_node(
+                db=db,
+                user_id=user_id,
+                doc_id=None,
+                node_type="Concept",
+                name=solves_concept_name,
+                description=f_info.get("bottleneck_solved"),
+                cache=node_cache,
+            )
+            await _ensure_edge(
+                db=db,
+                user_id=user_id,
+                doc_id=None,
+                source_id=f_id,
+                target_id=concept_id,
+                edge_type="SOLVES_BOTTLENECK",
+                metadata_json={"label": "solves_bottleneck"},
+            )
 
     # 1. Seed or retrieve each landmark paper and its ontology
     for paper in LANDMARK_PAPERS:
@@ -972,6 +1188,31 @@ async def seed_landmark_papers_for_user(
             doc.stage = "completed"
             await db.flush()
 
+        # Summarize structured benchmarks and formulas for Paper metadata_json
+        benchmarks_summary = [
+            {
+                "dataset": m.get("dataset"),
+                "metric": m.get("metric_name", m.get("name")),
+                "value": m.get("value"),
+                "unit": m.get("unit"),
+            }
+            for m in paper.get("metrics", [])
+        ]
+        formulas_summary = [
+            {
+                "name": f.get("name"),
+                "latex": f.get("latex"),
+                "bottleneck_solved": f.get("bottleneck_solved"),
+                "prerequisites": f.get("prerequisites", []),
+            }
+            for f in paper.get("formulas", [])
+        ]
+        paper_metadata = {
+            "year": paper["publication_year"],
+            "benchmarks": benchmarks_summary,
+            "formulas": formulas_summary,
+        }
+
         # Check or create GraphNodeModel for Paper
         paper_gnode_id = await _get_or_create_node(
             db=db,
@@ -980,7 +1221,7 @@ async def seed_landmark_papers_for_user(
             node_type="Paper",
             name=title,
             description=paper["abstract"],
-            metadata_json={"year": paper["publication_year"]},
+            metadata_json=paper_metadata,
             cache=node_cache,
         )
 
@@ -1094,6 +1335,113 @@ async def seed_landmark_papers_for_user(
                     "unit": metric_info.get("unit"),
                 },
             )
+
+        # Seed Formula entities and provenance edges
+        for formula_info in paper.get("formulas", []):
+            f_meta = {
+                "latex": formula_info["latex"],
+                "variables": formula_info["variables"],
+                "prerequisites": formula_info.get("prerequisites", []),
+                "bottleneck_solved": formula_info.get("bottleneck_solved"),
+            }
+            formula_id = await _get_or_create_node(
+                db=db,
+                user_id=user_id,
+                doc_id=doc.id,
+                node_type="Formula",
+                name=formula_info["name"],
+                description=formula_info.get("description", formula_info["name"]),
+                metadata_json=f_meta,
+                cache=node_cache,
+            )
+
+            # Edge: Formula DEFINED_IN Paper
+            await _ensure_edge(
+                db=db,
+                user_id=user_id,
+                doc_id=doc.id,
+                source_id=formula_id,
+                target_id=paper_gnode_id,
+                edge_type="DEFINED_IN",
+                metadata_json={"label": "defined_in"},
+            )
+
+            # Edge: Formula DEFINED_IN primary Method (if any)
+            if primary_method_id:
+                await _ensure_edge(
+                    db=db,
+                    user_id=user_id,
+                    doc_id=doc.id,
+                    source_id=formula_id,
+                    target_id=primary_method_id,
+                    edge_type="DEFINED_IN",
+                    metadata_json={"label": "defined_in"},
+                )
+
+            # Edge: Formula REQUIRES Prerequisite Formula
+            for prereq_name in formula_info.get("prerequisites", []):
+                prereq_id = await _get_or_create_node(
+                    db=db,
+                    user_id=user_id,
+                    doc_id=None,
+                    node_type="Formula",
+                    name=prereq_name,
+                    cache=node_cache,
+                )
+                await _ensure_edge(
+                    db=db,
+                    user_id=user_id,
+                    doc_id=doc.id,
+                    source_id=formula_id,
+                    target_id=prereq_id,
+                    edge_type="REQUIRES",
+                    metadata_json={"label": "requires"},
+                )
+
+            # Edge: Formula DERIVES_FROM Base Formula
+            derives_name = formula_info.get("derives_from")
+            if derives_name:
+                base_id = await _get_or_create_node(
+                    db=db,
+                    user_id=user_id,
+                    doc_id=None,
+                    node_type="Formula",
+                    name=derives_name,
+                    cache=node_cache,
+                )
+                await _ensure_edge(
+                    db=db,
+                    user_id=user_id,
+                    doc_id=doc.id,
+                    source_id=formula_id,
+                    target_id=base_id,
+                    edge_type="DERIVES_FROM",
+                    metadata_json={"label": "derives_from"},
+                )
+
+            # Edge: Formula SOLVES_BOTTLENECK Concept
+            solves_concept_name = formula_info.get("solves_concept") or formula_info.get(
+                "bottleneck_solved"
+            )
+            if solves_concept_name:
+                concept_id = await _get_or_create_node(
+                    db=db,
+                    user_id=user_id,
+                    doc_id=doc.id,
+                    node_type="Concept",
+                    name=solves_concept_name,
+                    description=formula_info.get("bottleneck_solved"),
+                    cache=node_cache,
+                )
+                await _ensure_edge(
+                    db=db,
+                    user_id=user_id,
+                    doc_id=doc.id,
+                    source_id=formula_id,
+                    target_id=concept_id,
+                    edge_type="SOLVES_BOTTLENECK",
+                    metadata_json={"label": "solves_bottleneck"},
+                )
 
     # 2. Seed cross-paper citations in reference_items and graph_edges (CITES)
     for paper in LANDMARK_PAPERS:

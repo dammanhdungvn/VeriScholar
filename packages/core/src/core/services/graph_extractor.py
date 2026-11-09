@@ -8,16 +8,41 @@ Pure domain logic: Python Standard Library + Pydantic only.
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-VALID_NODE_TYPES = ("Paper", "Method", "Dataset", "MetricResult")
-VALID_EDGE_TYPES = ("PROPOSES", "EVALUATED_ON", "ACHIEVES", "CITES")
+VALID_NODE_TYPES = (
+    "Paper",
+    "Method",
+    "Dataset",
+    "MetricResult",
+    "Concept",
+    "Formula",
+)
+VALID_EDGE_TYPES = (
+    "PROPOSES",
+    "EVALUATED_ON",
+    "ACHIEVES",
+    "CITES",
+    "REQUIRES",
+    "DERIVES_FROM",
+    "SOLVES_BOTTLENECK",
+    "DEFINED_IN",
+)
 
-NodeType = Literal["Paper", "Method", "Dataset", "MetricResult"]
-EdgeType = Literal["PROPOSES", "EVALUATED_ON", "ACHIEVES", "CITES"]
+NodeType = Literal["Paper", "Method", "Dataset", "MetricResult", "Concept", "Formula"]
+EdgeType = Literal[
+    "PROPOSES",
+    "EVALUATED_ON",
+    "ACHIEVES",
+    "CITES",
+    "REQUIRES",
+    "DERIVES_FROM",
+    "SOLVES_BOTTLENECK",
+    "DEFINED_IN",
+]
 
 
 def normalize_canonical_name(raw_name: str) -> str:
@@ -57,11 +82,33 @@ class ExtractedRelation(BaseModel):
     page_number: int
 
 
+class ExtractedFormula(BaseModel):
+    """Mathematical formula entity with LaTeX representation, variable mappings, and provenance."""
+
+    name: str
+    latex: str
+    variables: dict[str, Any] | list[dict[str, Any]] = Field(default_factory=dict)
+    bottleneck_solved: str | None = None
+    prerequisite_names: list[str] = Field(default_factory=list)
+    page_number: int = 1
+
+
+class ExtractedConcept(BaseModel):
+    """Theoretical or architectural concept extracted from scholarly text."""
+
+    name: str
+    description: str | None = None
+    domain: str | None = None
+    page_number: int = 1
+
+
 class ExtractedGraphPayload(BaseModel):
     """Container payload validating structured outputs of extracted graph elements."""
 
     entities: list[ExtractedEntity] = Field(default_factory=list)
     relations: list[ExtractedRelation] = Field(default_factory=list)
+    formulas: list[ExtractedFormula] = Field(default_factory=list)
+    concepts: list[ExtractedConcept] = Field(default_factory=list)
 
 
 def detect_folder_cycle(

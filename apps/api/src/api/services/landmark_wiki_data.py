@@ -8,7 +8,7 @@ LANDMARK_WIKI_PAGES: list[dict[str, Any]] = [
     {
         "slug": "attention-is-all-you-need",
         "title": "Attention Is All You Need",
-        "page_type": "topic",
+        "page_type": "paper",
         "wikilinks": [
             "transformer",
             "scaled-dot-product-attention",
@@ -25,6 +25,32 @@ LANDMARK_WIKI_PAGES: list[dict[str, Any]] = [
                 "Đặt nền móng cho kiến trúc Transformer dựa trên cơ chế Attention. "
             ).strip(),
             "citations_count": 120000,
+            "prerequisite_slugs": ["bahdanau-additive-attention"],
+            "derivative_slugs": ["bert", "gpt-3", "llama", "lora"],
+            "formulas": [
+                {
+                    "name": "Scaled Dot-Product Attention Formula",
+                    "latex": r"\text{Attention}(Q, K, V) = \text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V",
+                },
+                {
+                    "name": "Multi-Head Attention Formula",
+                    "latex": r"\text{MultiHead}(Q, K, V) = \text{Concat}(\text{head}_1, \ldots, \text{head}_h)W^O",
+                },
+            ],
+            "benchmarks": [
+                {
+                    "dataset": "WMT 2014 English-to-German",
+                    "metric": "BLEU",
+                    "value": 28.4,
+                    "unit": "BLEU",
+                },
+                {
+                    "dataset": "WMT 2014 English-to-French",
+                    "metric": "BLEU",
+                    "value": 41.8,
+                    "unit": "BLEU",
+                },
+            ],
         },
         "markdown_content": r"""# Attention Is All You Need (Vaswani et al., 2017)
 
@@ -60,6 +86,10 @@ $$\text{Attention}(Q, K, V) = \text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)
                 "Mô hình học sâu dạng Encoder-Decoder dựa hoàn toàn trên self- attention. "
             ).strip(),
             "category": "Neural Architecture",
+            "prerequisite_slugs": ["attention-is-all-you-need"],
+            "derivative_slugs": ["bert", "gpt-3", "llama"],
+            "formulas": [],
+            "benchmarks": [],
         },
         "markdown_content": r"""# Kiến trúc Transformer
 
@@ -83,13 +113,22 @@ $$\text{FFN}(x) = \max(0, xW_1 + b_1)W_2 + b_2$$
     {
         "slug": "scaled-dot-product-attention",
         "title": "Scaled Dot-Product Attention",
-        "page_type": "method",
+        "page_type": "formula",
         "wikilinks": ["transformer", "multi-head-attention", "quadratic-memory-bottleneck"],
         "yaml_metadata": {
             "summary": (
                 "Cơ chế chú ý tính tích vô hướng thu phóng theo căn bậc hai của d_k. "
             ).strip(),
             "complexity": "O(N^2)",
+            "prerequisite_slugs": ["bahdanau-additive-attention"],
+            "derivative_slugs": ["multi-head-attention", "lora"],
+            "formulas": [
+                {
+                    "name": "Scaled Dot-Product Attention Formula",
+                    "latex": r"\text{Attention}(Q, K, V) = \text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V",
+                }
+            ],
+            "benchmarks": [],
         },
         "markdown_content": r"""# Scaled Dot-Product Attention
 
@@ -106,12 +145,54 @@ Trong đó thừa số $\frac{1}{\sqrt{d_k}}$ đóng vai trò rất quan trọng
 """,
     },
     {
+        "slug": "bahdanau-additive-attention",
+        "title": "Bahdanau Additive Attention",
+        "page_type": "formula",
+        "wikilinks": ["attention-is-all-you-need", "scaled-dot-product-attention"],
+        "yaml_metadata": {
+            "summary": "Cơ chế chú ý cộng tính (Additive Attention) trong mô hình Seq2Seq.",
+            "prerequisite_slugs": [],
+            "derivative_slugs": ["scaled-dot-product-attention"],
+            "formulas": [
+                {
+                    "name": "Bahdanau Additive Attention Formula",
+                    "latex": r"e_{ij} = v_a^T \tanh(W_a s_{i-1} + U_a h_j)",
+                }
+            ],
+            "benchmarks": [],
+        },
+        "markdown_content": r"""# Bahdanau Additive Attention (Bahdanau et al., 2014)
+
+Cơ chế chú ý cộng tính đầu tiên giải quyết điểm nghẽn biểu diễn vector có độ dài cố định trong mạng Seq2Seq hồi quy.
+
+## 1. Công thức tính điểm tương quan
+
+$$e_{ij} = v_a^T \tanh(W_a s_{i-1} + U_a h_j)$$
+
+$$\alpha_{ij} = \frac{\exp(e_{ij})}{\sum_{k=1}^{T_x} \exp(e_{ik})}$$
+
+$$c_i = \sum_{j=1}^{T_x} \alpha_{ij} h_j$$
+
+## 2. Dẫn xuất tiếp nối
+- Đặt nền tảng cho cơ chế [[scaled-dot-product-attention]] trong [[attention-is-all-you-need]].
+""",
+    },
+    {
         "slug": "multi-head-attention",
         "title": "Multi-Head Attention",
-        "page_type": "method",
+        "page_type": "formula",
         "wikilinks": ["scaled-dot-product-attention", "transformer"],
         "yaml_metadata": {
             "summary": "Chiếu song song Q, K, V qua h không gian con độc lập.",
+            "prerequisite_slugs": ["scaled-dot-product-attention"],
+            "derivative_slugs": ["transformer"],
+            "formulas": [
+                {
+                    "name": "Multi-Head Attention Formula",
+                    "latex": r"\text{MultiHead}(Q, K, V) = \text{Concat}(\text{head}_1, \ldots, \text{head}_h)W^O",
+                }
+            ],
+            "benchmarks": [],
         },
         "markdown_content": r"""# Multi-Head Attention
 
@@ -127,7 +208,7 @@ Giúp mô hình đồng thời nắm bắt quan hệ cú pháp và ngữ nghĩa 
     {
         "slug": "lora",
         "title": "LoRA: Low-Rank Adaptation",
-        "page_type": "method",
+        "page_type": "paper",
         "wikilinks": ["transformer", "gpt-3", "llama"],
         "yaml_metadata": {
             "authors": ["Edward J. Hu", "Yelong Shen", "Phillip Wallis"],
@@ -135,6 +216,22 @@ Giúp mô hình đồng thời nắm bắt quan hệ cú pháp và ngữ nghĩa 
             "summary": (
                 "Kỹ thuật tinh chỉnh tham số hiệu quả (PEFT) bằng phân rã hạng thấp. "
             ).strip(),
+            "prerequisite_slugs": ["scaled-dot-product-attention", "transformer"],
+            "derivative_slugs": ["llama"],
+            "formulas": [
+                {
+                    "name": "LoRA Low-Rank Adaptation Formula",
+                    "latex": r"W = W_0 + \Delta W = W_0 + \frac{\alpha}{r} B \cdot A",
+                }
+            ],
+            "benchmarks": [
+                {
+                    "dataset": "GLUE",
+                    "metric": "Accuracy",
+                    "value": 88.5,
+                    "unit": "%",
+                }
+            ],
         },
         "markdown_content": r"""# LoRA (Low-Rank Adaptation)
 
@@ -153,6 +250,41 @@ trong đó $B \in \mathbb{R}^{d \times r}$ khởi tạo bằng 0, $A \in \mathbb
 """,
     },
     {
+        "slug": "lora-matrix-decomposition",
+        "title": "LoRA Low-Rank Matrix Decomposition",
+        "page_type": "formula",
+        "wikilinks": ["lora", "transformer"],
+        "yaml_metadata": {
+            "summary": "Phân rã ma trận cập nhật biến thiên thành tích hai ma trận có hạng thấp B va A.",
+            "prerequisite_slugs": ["scaled-dot-product-attention"],
+            "derivative_slugs": [],
+            "formulas": [
+                {
+                    "name": "LoRA Low-Rank Adaptation Formula",
+                    "latex": r"W = W_0 + \Delta W = W_0 + \frac{\alpha}{r} B \cdot A",
+                }
+            ],
+            "benchmarks": [],
+        },
+        "markdown_content": r"""# LoRA Low-Rank Matrix Decomposition
+
+Phép phân rã tham số thích ứng hạng thấp cho các tầng chiếu Attention trong [[transformer]].
+
+## 1. Công thức phân rã ma trận
+
+$$W = W_0 + \Delta W = W_0 + \frac{\alpha}{r} B \cdot A$$
+
+Trong đó:
+- $W_0 \in \mathbb{R}^{d \times k}$ là trọng số gốc được đóng băng.
+- $B \in \mathbb{R}^{d \times r}$ khởi tạo bằng 0.
+- $A \in \mathbb{R}^{r \times k}$ khởi tạo theo phân phối chuẩn Gaussian.
+- $r \ll \min(d, k)$ là số chiều hạng thấp ẩn.
+
+## 2. Liên kết học thuật
+- Bắt nguồn từ [[scaled-dot-product-attention]] và được trình bày trong [[lora]].
+""",
+    },
+    {
         "slug": "react",
         "title": "ReAct: Synergizing Reasoning and Acting",
         "page_type": "method",
@@ -163,6 +295,17 @@ trong đó $B \in \mathbb{R}^{d \times r}$ khởi tạo bằng 0, $A \in \mathbb
             "summary": (
                 "Mô hình tương tác đan xen giữa suy luận từng bước và gọi công cụ. "
             ).strip(),
+            "prerequisite_slugs": ["chain-of-thought"],
+            "derivative_slugs": ["toolformer"],
+            "formulas": [],
+            "benchmarks": [
+                {
+                    "dataset": "HotpotQA",
+                    "metric": "Success Rate",
+                    "value": 34.0,
+                    "unit": "%",
+                }
+            ],
         },
         "markdown_content": r"""# ReAct (Reasoning + Acting)
 
@@ -183,7 +326,7 @@ $$\text{Thought} \rightarrow \text{Action} \rightarrow \text{Observation} \right
     {
         "slug": "retrieval-augmented-generation",
         "title": "Retrieval-Augmented Generation (RAG)",
-        "page_type": "method",
+        "page_type": "paper",
         "wikilinks": ["graphrag", "ragas", "llama", "hallucination-in-rag"],
         "yaml_metadata": {
             "authors": ["Patrick Lewis", "Ethan Perez", "Aleksandra Piktus", "Fabio Petroni"],
@@ -191,6 +334,25 @@ $$\text{Thought} \rightarrow \text{Action} \rightarrow \text{Observation} \right
             "summary": (
                 "Kiến trúc kết hợp giữa truy xuất văn bản ngoại sinh và sinh văn bản. "
             ).strip(),
+            "prerequisite_slugs": ["bert"],
+            "derivative_slugs": ["graphrag"],
+            "formulas": [
+                {
+                    "name": "RAG Marginalized Sequence Loss",
+                    "latex": (
+                        r"p_{\text{RAG-Seq}}(y|x) = \sum_{z \in \text{top-}k(p(\cdot|x))} "
+                        r"p_\eta(z|x) \prod_{i=1}^N p_\theta(y_i|x, z, y_{1:i-1})"
+                    ),
+                }
+            ],
+            "benchmarks": [
+                {
+                    "dataset": "Natural Questions",
+                    "metric": "Exact Match",
+                    "value": 44.5,
+                    "unit": "%",
+                }
+            ],
         },
         "markdown_content": r"""# Retrieval-Augmented Generation (RAG)
 
@@ -212,6 +374,17 @@ Sử dụng khung đánh giá [[ragas]] đo lường độ trung thực (Faithfu
             "summary": (
                 "Phương pháp RAG nâng cao kết hợp đồ thị tri thức với phân cụm Leiden. "
             ).strip(),
+            "prerequisite_slugs": ["retrieval-augmented-generation"],
+            "derivative_slugs": [],
+            "formulas": [],
+            "benchmarks": [
+                {
+                    "dataset": "MultiHop-RAG Benchmark",
+                    "metric": "Win Rate",
+                    "value": 72.0,
+                    "unit": "%",
+                }
+            ],
         },
         "markdown_content": r"""# Graph RAG (Graph Retrieval-Augmented Generation)
 
@@ -233,6 +406,17 @@ Phương pháp tiếp cận RAG nâng cao kết hợp đồ thị tri thức v�
             "summary": (
                 "Kỹ thuật khơi gợi chuỗi suy luận trung gian trước khi đưa ra câu trả lời. "
             ).strip(),
+            "prerequisite_slugs": ["gpt-3"],
+            "derivative_slugs": ["react"],
+            "formulas": [],
+            "benchmarks": [
+                {
+                    "dataset": "GSM8K",
+                    "metric": "Accuracy",
+                    "value": 60.1,
+                    "unit": "%",
+                }
+            ],
         },
         "markdown_content": r"""# Chain-of-Thought (CoT) Prompting
 
@@ -244,7 +428,7 @@ Phát triển nền tảng cho các hệ thống Agent tự trị như [[react]]
     {
         "slug": "direct-preference-optimization",
         "title": "Direct Preference Optimization (DPO)",
-        "page_type": "method",
+        "page_type": "paper",
         "wikilinks": ["llama", "gpt-3"],
         "yaml_metadata": {
             "authors": ["Rafael Rafailov", "Archit Sharma", "Eric Mitchell"],
@@ -252,6 +436,27 @@ Phát triển nền tảng cho các hệ thống Agent tự trị như [[react]]
             "summary": (
                 "Căn chỉnh mô hình ngôn ngữ theo sở thích con người bằng hàm tối ưu đóng. "
             ).strip(),
+            "prerequisite_slugs": ["rlhf-ppo-objective"],
+            "derivative_slugs": [],
+            "formulas": [
+                {
+                    "name": "DPO Implicit Reward Loss",
+                    "latex": (
+                        r"\mathcal{L}_{\text{DPO}}(\pi_\theta; \pi_{\text{ref}}) = "
+                        r"-\mathbb{E}_{(x, y_w, y_l)} \left[ \log \sigma \left( "
+                        r"\beta \log \frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)} - "
+                        r"\beta \log \frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)} \right) \right]"
+                    ),
+                }
+            ],
+            "benchmarks": [
+                {
+                    "dataset": "Anthropic HH-RLHF",
+                    "metric": "Win Rate",
+                    "value": 61.2,
+                    "unit": "%",
+                }
+            ],
         },
         "markdown_content": r"""# Direct Preference Optimization (DPO)
 
@@ -263,9 +468,78 @@ $$\mathcal{L}_{\text{DPO}}(\pi_\theta; \pi_{\text{ref}}) = -\mathbb{E}_{(x, y_w,
 """,
     },
     {
+        "slug": "rlhf-ppo-objective",
+        "title": "RLHF Proximal Policy Optimization Objective",
+        "page_type": "formula",
+        "wikilinks": ["direct-preference-optimization"],
+        "yaml_metadata": {
+            "summary": (
+                "Hàm mục tiêu tối ưu hóa chính sách PPO kết hợp phạt phân kỳ KL theo mô hình phần thưởng."
+            ),
+            "prerequisite_slugs": [],
+            "derivative_slugs": ["dpo-implicit-loss"],
+            "formulas": [
+                {
+                    "name": "RLHF PPO Objective",
+                    "latex": (
+                        r"\max_\theta \mathbb{E}_{(x, y)} [r_\psi(x, y) - "
+                        r"\beta D_{\text{KL}}(\pi_\theta(y|x) \parallel \pi_{\text{ref}}(y|x))]"
+                    ),
+                }
+            ],
+            "benchmarks": [],
+        },
+        "markdown_content": r"""# RLHF PPO Objective
+
+Hàm tối ưu hóa căn chỉnh mô hình ngôn ngữ dựa trên học tăng cường với phản hồi con người (RLHF).
+
+## 1. Công thức toán học
+
+$$\max_\theta \mathbb{E}_{(x, y) \sim \mathcal{D}} \left[ r_\psi(x, y) - \beta D_{\text{KL}}(\pi_\theta(y|x) \parallel \pi_{\text{ref}}(y|x)) \right]$$
+
+## 2. Điểm nghẽn thực nghiệm
+- Huấn luyện mô hình phần thưởng riêng biệt dễ dẫn tới hiện tượng Reward Hacking và không ổn định khi lấy mẫu trực tuyến.
+- Được giải quyết triệt để bởi [[direct-preference-optimization|DPO]].
+""",
+    },
+    {
+        "slug": "dpo-implicit-loss",
+        "title": "DPO Implicit Reward Loss Function",
+        "page_type": "formula",
+        "wikilinks": ["direct-preference-optimization", "rlhf-ppo-objective"],
+        "yaml_metadata": {
+            "summary": "Hàm tổn thất DPO tích hợp trực tiếp mô hình phần thưởng vào chính sách hồi quy.",
+            "prerequisite_slugs": ["rlhf-ppo-objective"],
+            "derivative_slugs": [],
+            "formulas": [
+                {
+                    "name": "DPO Implicit Reward Loss",
+                    "latex": (
+                        r"\mathcal{L}_{\text{DPO}}(\pi_\theta; \pi_{\text{ref}}) = "
+                        r"-\mathbb{E}_{(x, y_w, y_l)} \left[ \log \sigma \left( "
+                        r"\beta \log \frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)} - "
+                        r"\beta \log \frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)} \right) \right]"
+                    ),
+                }
+            ],
+            "benchmarks": [],
+        },
+        "markdown_content": r"""# DPO Implicit Reward Loss
+
+Hàm tổn thất dạng đóng cho phép tối ưu hóa trực tiếp chính sách $\pi_\theta$ dựa trên dữ liệu so sánh cặp $(y_w, y_l)$.
+
+## 1. Công thức giải tích
+
+$$\mathcal{L}_{\text{DPO}}(\pi_\theta; \pi_{\text{ref}}) = -\mathbb{E}_{(x, y_w, y_l)} \left[ \log \sigma \left( \beta \log \frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)} - \beta \log \frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)} \right) \right]$$
+
+## 2. Quan hệ phái sinh
+- Dẫn xuất trực tiếp từ mô hình Bradley-Terry và [[rlhf-ppo-objective]].
+""",
+    },
+    {
         "slug": "bert",
         "title": "BERT: Bidirectional Transformers",
-        "page_type": "topic",
+        "page_type": "paper",
         "wikilinks": ["transformer", "attention-is-all-you-need"],
         "yaml_metadata": {
             "authors": ["Jacob Devlin", "Ming-Wei Chang", "Kenton Lee", "Kristina Toutanova"],
@@ -273,6 +547,17 @@ $$\mathcal{L}_{\text{DPO}}(\pi_\theta; \pi_{\text{ref}}) = -\mathbb{E}_{(x, y_w,
             "summary": (
                 "Mô hình tiền huấn luyện ngôn ngữ hai chiều sâu dựa trên Transformer Encoder. "
             ).strip(),
+            "prerequisite_slugs": ["transformer"],
+            "derivative_slugs": ["retrieval-augmented-generation"],
+            "formulas": [],
+            "benchmarks": [
+                {
+                    "dataset": "GLUE",
+                    "metric": "Average Score",
+                    "value": 80.5,
+                    "unit": "Score",
+                }
+            ],
         },
         "markdown_content": r"""# BERT (Bidirectional Encoder Representations from Transformers)
 
@@ -282,7 +567,7 @@ Mô hình tiền huấn luyện hai chiều dựa trên [[transformer]] với m�
     {
         "slug": "llama",
         "title": "LLaMA Foundation Models",
-        "page_type": "topic",
+        "page_type": "paper",
         "wikilinks": ["transformer", "lora", "direct-preference-optimization"],
         "yaml_metadata": {
             "authors": ["Hugo Touvron", "Thibaut Lavril", "Gautier Izacard"],
@@ -290,6 +575,17 @@ Mô hình tiền huấn luyện hai chiều dựa trên [[transformer]] với m�
             "summary": (
                 "Bộ sưu tập các mô hình ngôn ngữ nền tảng mã nguồn mở hiệu năng cao. "
             ).strip(),
+            "prerequisite_slugs": ["transformer", "lora"],
+            "derivative_slugs": ["direct-preference-optimization"],
+            "formulas": [],
+            "benchmarks": [
+                {
+                    "dataset": "MMLU",
+                    "metric": "Accuracy",
+                    "value": 63.4,
+                    "unit": "%",
+                }
+            ],
         },
         "markdown_content": r"""# LLaMA Foundation Models
 
@@ -314,6 +610,10 @@ Dòng mô hình ngôn ngữ nền tảng mã nguồn mở hiệu năng cao huấ
             "summary": (
                 "Rào cản tính toán cốt tử khi mở rộng chiều dài chuỗi token trong Attention. "
             ).strip(),
+            "prerequisite_slugs": ["scaled-dot-product-attention"],
+            "derivative_slugs": [],
+            "formulas": [],
+            "benchmarks": [],
         },
         "markdown_content": r"""# Điểm nghẽn độ phức tạp bậc hai O(N^2) trong Self-Attention
 
@@ -347,6 +647,10 @@ Cơ chế [[scaled-dot-product-attention]] trong [[transformer]] có độ phứ
             "summary": (
                 "Hiện tượng mô hình tạo lập thông tin sai lệch khi đối chiếu tài liệu. "
             ).strip(),
+            "prerequisite_slugs": ["retrieval-augmented-generation"],
+            "derivative_slugs": [],
+            "formulas": [],
+            "benchmarks": [],
         },
         "markdown_content": r"""# Xung đột tri thức và hiện tượng ảo giác trong Retrieval-Augmented Generation
 
@@ -379,6 +683,10 @@ Dù [[retrieval-augmented-generation|RAG]] giúp bổ sung tri thức ngoại si
             "summary": (
                 "Thách thức phân bổ lỗi khi Agent thực hiện chuỗi quyết định phức tạp. "
             ).strip(),
+            "prerequisite_slugs": ["react"],
+            "derivative_slugs": [],
+            "formulas": [],
+            "benchmarks": [],
         },
         "markdown_content": r"""# Rào cản phân bổ trách nhiệm (Credit Assignment) trong ReAct và Toolformer
 
