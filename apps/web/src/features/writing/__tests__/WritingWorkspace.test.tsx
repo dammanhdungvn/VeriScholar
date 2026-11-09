@@ -364,4 +364,46 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
     fireEvent.click(sidebarBib);
     expect(screen.getByTestId("editor-tab-bib")).toBeInTheDocument();
   });
+
+  it("10. Seamless workspace mode toggles: Focus Drafting, Typeset & Preview, and Omni Studio", async () => {
+    renderWithRouter(<WritingWorkspace />);
+
+    // Default mode is dual-code (Editor + PDF)
+    expect(screen.getByTestId("editor-tab-main")).toBeInTheDocument();
+    expect(screen.getByTestId("recompile-dropdown-trigger")).toBeInTheDocument();
+    expect(screen.queryByTestId("writing-assistant-drawer")).toBeNull();
+
+    // Open layout popover
+    const layoutBtn = screen.getByTestId("header-layout-dropdown");
+    fireEvent.click(layoutBtn);
+
+    // Switch to Focus Drafting (dual-ai: Code + AI Assistant)
+    const focusBtn = screen.getByTestId("mode-dual-ai");
+    fireEvent.click(focusBtn);
+
+    expect(useWritingStore.getState().workspaceMode).toBe("dual-ai");
+    expect(screen.getByTestId("editor-tab-main")).toBeInTheDocument();
+    expect(screen.getByTestId("writing-assistant-drawer")).toBeInTheDocument();
+    expect(screen.queryByTestId("recompile-dropdown-trigger")).toBeNull();
+
+    // Switch to Omni Studio (tri-pane: Code + PDF + AI Assistant)
+    fireEvent.click(screen.getByTestId("header-layout-dropdown"));
+    const omniBtn = screen.getByTestId("mode-tri-pane");
+    fireEvent.click(omniBtn);
+
+    expect(useWritingStore.getState().workspaceMode).toBe("tri-pane");
+    expect(screen.getByTestId("editor-tab-main")).toBeInTheDocument();
+    expect(screen.getByTestId("recompile-dropdown-trigger")).toBeInTheDocument();
+    expect(screen.getByTestId("writing-assistant-drawer")).toBeInTheDocument();
+
+    // Switch to Typeset & Preview (dual-code: Code + PDF)
+    fireEvent.click(screen.getByTestId("header-layout-dropdown"));
+    const typesetBtn = screen.getByTestId("mode-dual-code");
+    fireEvent.click(typesetBtn);
+
+    expect(useWritingStore.getState().workspaceMode).toBe("dual-code");
+    expect(screen.getByTestId("editor-tab-main")).toBeInTheDocument();
+    expect(screen.getByTestId("recompile-dropdown-trigger")).toBeInTheDocument();
+    expect(screen.queryByTestId("writing-assistant-drawer")).toBeNull();
+  });
 });

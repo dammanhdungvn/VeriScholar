@@ -1007,7 +1007,7 @@ export function WikiGraphWorkspaceView({
               data-testid="spotlight-return-pill"
               onClick={() => setMode("graph")}
               className="px-4 py-2 rounded-full bg-[#1c1b18] text-[#fdfcf9] dark:bg-[#fdfcf9] dark:text-[#1c1b18] shadow-lg border border-[#e2dcd2]/20 dark:border-[#322f2a] text-xs font-medium flex items-center gap-2 hover:scale-105 transition-all cursor-pointer font-sans"
-              aria-label={`View subgraph in canvas (${spotlightState.nodeIds.length} nodes) / Xem cụm liên quan trên đồ thị (${spotlightState.nodeIds.length} nút)`}
+              aria-label={`View subgraph in canvas (${spotlightState.nodeIds.length} nodes)`}
             >
               <span>🗺️</span>
               <span>View subgraph in canvas ({spotlightState.nodeIds.length} nodes)</span>

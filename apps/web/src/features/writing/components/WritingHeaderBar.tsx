@@ -70,11 +70,11 @@ export function WritingHeaderBar({
   }, []);
 
   const modeButtons: { mode: WorkspaceMode; label: string; icon: typeof Columns3 }[] = [
-    { mode: "tri-pane", label: "3-Pane", icon: Columns3 },
-    { mode: "dual-code", label: "Code & PDF", icon: SplitSquareVertical },
-    { mode: "dual-ai", label: "PDF & AI", icon: Sidebar },
-    { mode: "zen-pdf", label: "PDF Only", icon: Maximize2 },
+    { mode: "tri-pane", label: "Omni Studio (3-Pane)", icon: Columns3 },
+    { mode: "dual-code", label: "Typeset & Preview", icon: SplitSquareVertical },
+    { mode: "dual-ai", label: "Focus Drafting (Code + AI)", icon: Sidebar },
     { mode: "zen-code", label: "Code Only", icon: FileCode },
+    { mode: "zen-pdf", label: "PDF Only", icon: Maximize2 },
   ];
 
   const currentModeObj = modeButtons.find((m) => m.mode === workspaceMode) || modeButtons[0];

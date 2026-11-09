@@ -94,6 +94,8 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
   useEffect(() => {
     if (workspaceMode === "tri-pane" || workspaceMode === "dual-ai" || mobileActiveTab === "assistant") {
       setIsAssistantOpen(true);
+    } else if (workspaceMode === "dual-code" || workspaceMode === "zen-pdf" || workspaceMode === "zen-code") {
+      setIsAssistantOpen(false);
     }
   }, [workspaceMode, mobileActiveTab]);
 
@@ -341,12 +343,12 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
   const showCode =
     workspaceMode === "tri-pane" ||
     workspaceMode === "dual-code" ||
+    workspaceMode === "dual-ai" ||
     workspaceMode === "zen-code";
 
   const showPdf =
     workspaceMode === "tri-pane" ||
     workspaceMode === "dual-code" ||
-    workspaceMode === "dual-ai" ||
     workspaceMode === "zen-pdf";
 
   // Handler for forwarding surrounding context buffer to AI Assistant Chat
@@ -398,13 +400,13 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
               >
                 {/* Mobile Drawer Header with Close Button */}
                 <div className="md:hidden h-11 px-3 border-b border-[#e5dfd4] dark:border-[#2a2824] flex items-center justify-between bg-[#f4eee5] dark:bg-[#1e1c19] text-xs font-semibold shrink-0">
-                  <span className="font-serif">Tệp & Dàn ý Bài Báo</span>
+                  <span className="font-serif">Files & Paper Outline</span>
                   <button
                     type="button"
                     data-testid="close-mobile-sidebar-btn"
                     onClick={toggleFileTree}
                     className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink cursor-pointer"
-                    title="Đóng thanh bên"
+                    title="Close sidebar"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -437,7 +439,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                   e.preventDefault();
                   setIsDraggingSidebar(true);
                 }}
-                title="Kéo chuột để co giãn danh sách tệp"
+                title="Drag to resize file list"
                 className={cn(
                   "hidden md:flex w-1.5 shrink-0 bg-[#f0eae1] dark:bg-[#252320] hover:bg-coral-500/60 transition-colors cursor-col-resize relative items-center justify-center select-none group z-10",
                   isDraggingSidebar && "bg-coral-500"
@@ -483,7 +485,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                   e.preventDefault();
                   setIsDraggingEditor(true);
                 }}
-                title="Kéo chuột để co giãn Editor và Preview"
+                title="Drag to resize Editor and Preview"
                 className={cn(
                   "hidden md:flex w-1.5 shrink-0 bg-[#f0eae1] dark:bg-[#252320] hover:bg-coral-500/60 transition-colors cursor-col-resize relative items-center justify-center select-none group z-10",
                   isDraggingEditor && "bg-coral-500"
@@ -537,7 +539,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                 setIsDraggingAssistant(true);
               }}
               className="absolute inset-y-0 -left-2 w-4 cursor-col-resize hover:bg-coral-500/25 active:bg-coral-500/40 transition-colors z-50 flex items-center justify-center group touch-none select-none"
-              title="Kéo để điều chỉnh độ rộng trợ lý AI (320px - 850px)"
+              title="Drag to resize AI Assistant (320px - 850px)"
             >
               <div className="w-1 h-10 rounded-full bg-stone-300 dark:bg-stone-600 group-hover:bg-coral-500 transition-colors" />
             </div>
@@ -573,7 +575,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
               }
             }}
             className="h-10 px-4 rounded-full bg-[#c15f3e] hover:bg-[#a84f32] text-white shadow-xl flex items-center gap-2 text-xs font-semibold font-anthropic-serif transition-all hover:scale-105 active:scale-95 cursor-pointer group"
-            title="Mở Trợ lý Socratic Assistant"
+            title="Open Socratic Assistant"
           >
             <Sparkles className="w-4 h-4 text-white group-hover:rotate-12 transition-transform" />
             <span>Socratic Assistant</span>
