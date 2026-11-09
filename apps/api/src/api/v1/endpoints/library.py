@@ -536,9 +536,7 @@ async def list_graph_threads(
     stmt = stmt.order_by(ResearchSessionModel.updated_at.desc())
     result = await db.execute(stmt)
     threads = list(result.scalars().all())
-    return SingleResponseEnvelope(
-        data=[GraphThreadResponse.model_validate(t) for t in threads]
-    )
+    return SingleResponseEnvelope(data=[GraphThreadResponse.model_validate(t) for t in threads])
 
 
 @router.post(
@@ -603,9 +601,7 @@ async def create_graph_thread(
     if not is_mock and hasattr(db, "refresh"):
         await db.refresh(thread)
 
-    return SingleResponseEnvelope(
-        data=GraphThreadResponse.model_validate(thread)
-    )
+    return SingleResponseEnvelope(data=GraphThreadResponse.model_validate(thread))
 
 
 @router.get(
@@ -648,9 +644,7 @@ async def list_graph_thread_messages(
     )
     result = await db.execute(stmt)
     messages = list(result.scalars().all())
-    return SingleResponseEnvelope(
-        data=[GraphMessageItem.model_validate(m) for m in messages]
-    )
+    return SingleResponseEnvelope(data=[GraphMessageItem.model_validate(m) for m in messages])
 
 
 @router.post(
@@ -754,9 +748,7 @@ async def stream_graph_chat(
         if not is_mock and hasattr(db, "refresh"):
             await db.refresh(thread)
 
-    effective_folder_id = (
-        request.folder_id if request.folder_id is not None else thread.folder_id
-    )
+    effective_folder_id = request.folder_id if request.folder_id is not None else thread.folder_id
 
     agent = GraphAgent(
         graph_rag_service=graph_rag_service,

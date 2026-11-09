@@ -220,3 +220,28 @@ export function useRestoreArchivedSessionMutation() {
     },
   });
 }
+
+export function useBatchDeleteSessionsMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (ids: string[]) => sessionsApi.batchDeleteSessions(ids),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEYS.lists() });
+      queryClient.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+    },
+  });
+}
+
+export function useBatchArchiveSessionsMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ ids, isArchived }: { ids: string[]; isArchived: boolean }) =>
+      sessionsApi.batchArchiveSessions(ids, isArchived),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEYS.lists() });
+      queryClient.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+    },
+  });
+}

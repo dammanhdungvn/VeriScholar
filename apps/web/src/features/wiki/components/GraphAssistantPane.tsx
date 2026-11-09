@@ -341,6 +341,9 @@ export function GraphAssistantPane({
           onSelectThread?.(newTh.id);
           if (queryClient) {
             queryClient.invalidateQueries({ queryKey: ["graph-threads"] });
+            queryClient.invalidateQueries({ queryKey: ["sessions"] });
+            queryClient.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+            queryClient.invalidateQueries({ queryKey: ["sessions", "list"] });
           }
         }
       }
@@ -439,6 +442,9 @@ export function GraphAssistantPane({
             });
             if (queryClient) {
               queryClient.invalidateQueries({ queryKey: ["graph-threads"] });
+              queryClient.invalidateQueries({ queryKey: ["sessions"] });
+              queryClient.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+              queryClient.invalidateQueries({ queryKey: ["sessions", "list"] });
             }
           },
           onReasoning: (content) => {

@@ -1073,9 +1073,7 @@ async def list_draft_threads(
                 "message": f"Bản thảo {id} không tồn tại hoặc bạn không có quyền truy cập.",
             },
         )
-    return SingleResponseEnvelope(
-        data=[DraftThreadResponse.model_validate(t) for t in threads]
-    )
+    return SingleResponseEnvelope(data=[DraftThreadResponse.model_validate(t) for t in threads])
 
 
 @router.post(
@@ -1110,9 +1108,7 @@ async def create_draft_thread(
                 "message": f"Bản thảo {id} không tồn tại hoặc bạn không có quyền truy cập.",
             },
         )
-    return SingleResponseEnvelope(
-        data=DraftThreadResponse.model_validate(thread)
-    )
+    return SingleResponseEnvelope(data=DraftThreadResponse.model_validate(thread))
 
 
 @router.get(
@@ -1146,9 +1142,7 @@ async def list_draft_thread_messages(
                 "message": str(exc),
             },
         )
-    return SingleResponseEnvelope(
-        data=[DraftMessageItem.model_validate(m) for m in messages]
-    )
+    return SingleResponseEnvelope(data=[DraftMessageItem.model_validate(m) for m in messages])
 
 
 # ==============================================================================

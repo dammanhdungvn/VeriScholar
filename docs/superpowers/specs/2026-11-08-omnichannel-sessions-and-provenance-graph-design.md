@@ -39,7 +39,7 @@ Instead of duplicating session metadata tables across modules, `ResearchSessionM
    - `thread_id UUID NULL REFERENCES research_sessions(id) ON DELETE CASCADE` + index `idx_draft_messages_thread_time (thread_id, created_at)`.
    - Existing rows with `thread_id IS NULL` remain readable when querying a draft's legacy history or are lazily bound to the draft's primary Writing thread.
 
-3. **`graph_messages` (new table, [`GraphMessageModel`](apps/api/src/api/db/models/graph_message.py)):**
+3. **`graph_messages` (new table, [`GraphMessageModel`](../../../apps/api/src/api/db/models/graph_message.py)):**
    - `id UUID PK`, `user_id UUID FK users(id) CASCADE`, `thread_id UUID FK research_sessions(id) CASCADE`, `folder_id UUID NULL FK folders(id) SET NULL`, `role VARCHAR(20) CHECK IN ('user', 'assistant', 'tool')`, `content TEXT`, `reasoning_trace TEXT NULL`, `tool_calls JSONB NULL`, `spotlight_data JSONB NULL`, `arxiv_candidates JSONB NULL`, `created_at TIMESTAMPTZ`.
    - Index: `idx_graph_messages_thread_time (thread_id, created_at)`.
 

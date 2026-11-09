@@ -60,6 +60,11 @@ export interface SessionItem {
   version: number;
   unread?: boolean;
   is_archived?: boolean;
+  workspace_type?: "reading" | "writing" | "graph";
+  draft_id?: string | null;
+  folder_id?: string | null;
+  target_route?: string;
+  message_count?: number;
 }
 
 export interface SessionDetail extends SessionItem {
@@ -74,6 +79,9 @@ export interface SessionDetail extends SessionItem {
 export interface CreateSessionRequest {
   title?: string;
   initial_document_ids?: string[];
+  workspace_type?: "reading" | "writing" | "graph";
+  draft_id?: string | null;
+  folder_id?: string | null;
 }
 
 export interface UpdateSessionTitleRequest {

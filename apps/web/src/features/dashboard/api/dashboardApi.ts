@@ -20,7 +20,8 @@ export const dashboardApi = {
     page = 1,
     perPage = 20,
     q?: string,
-    includeArchived?: boolean
+    includeArchived?: boolean,
+    workspaceType?: "all" | "reading" | "writing" | "graph"
   ): Promise<SessionItem[]> {
     const params = new URLSearchParams({
       page: String(page),
@@ -28,6 +29,7 @@ export const dashboardApi = {
     });
     if (q) params.set("q", q);
     if (includeArchived !== undefined) params.set("include_archived", String(includeArchived));
+    if (workspaceType) params.set("workspace_type", workspaceType);
 
     const response = await apiClient<SessionItem[] | { items: SessionItem[] }>(
       `/sessions?${params.toString()}`
@@ -82,6 +84,29 @@ export const dashboardApi = {
   async deleteSession(id: string): Promise<void> {
     return apiClient<void>(`/sessions/${id}`, {
       method: "DELETE",
+    });
+  },
+
+  /**
+   * Batch delete research sessions
+   */
+  async batchDeleteSessions(ids: string[]): Promise<{ affected_count: number; ids: string[] }> {
+    return apiClient<{ affected_count: number; ids: string[] }>("/sessions:batch-delete", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
+    });
+  },
+
+  /**
+   * Batch archive or unarchive research sessions
+   */
+  async batchArchiveSessions(
+    ids: string[],
+    isArchived = true
+  ): Promise<{ affected_count: number; ids: string[] }> {
+    return apiClient<{ affected_count: number; ids: string[] }>("/sessions:batch-archive", {
+      method: "POST",
+      body: JSON.stringify({ ids, is_archived: isArchived }),
     });
   },
 
