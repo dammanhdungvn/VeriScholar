@@ -980,6 +980,7 @@ async def chat_stream(
             },
         )
 
+    resolved_thread = None
     if request.thread_id is not None:
         from api.db.models.session import ResearchSessionModel
         from sqlalchemy import select
@@ -991,8 +992,8 @@ async def chat_stream(
             ResearchSessionModel.workspace_type == "writing",
         )
         if not hasattr(draft_service.db, "_mock_return_value"):
-            thread_obj = (await draft_service.db.execute(thread_stmt)).scalar_one_or_none()
-            if not thread_obj:
+            resolved_thread = (await draft_service.db.execute(thread_stmt)).scalar_one_or_none()
+            if not resolved_thread:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail={
@@ -1017,6 +1018,7 @@ async def chat_stream(
                 model=request.model,
                 reasoning_effort=request.reasoning_effort,
                 thread_id=request.thread_id,
+                thread=resolved_thread,
             ):
                 ev_name = ev.get("event") or ev.get("type", "message")
                 ev_data = ev.get("data", {})

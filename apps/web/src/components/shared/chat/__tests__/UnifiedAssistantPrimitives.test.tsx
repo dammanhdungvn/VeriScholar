@@ -241,6 +241,36 @@ describe("UnifiedAssistantMessageList", () => {
     );
   });
 
+  it("handles clipboard.writeText rejection gracefully in restricted contexts", async () => {
+    Object.assign(navigator, {
+      clipboard: {
+        writeText: vi.fn().mockRejectedValue(new Error("Permission denied")),
+      },
+    });
+
+    const messages: UnifiedChatMessage[] = [
+      {
+        id: "msg-asst-copy-fail",
+        role: "assistant",
+        content: "Nội dung cần sao chép khi cấm quyền.",
+      },
+    ];
+
+    const onCopyMessage = vi.fn();
+    render(
+      <UnifiedAssistantMessageList
+        messages={messages}
+        onCopyMessage={onCopyMessage}
+      />
+    );
+
+    const copyBtn = screen.getByTestId("copy-msg-btn-msg-asst-copy-fail");
+    expect(() => fireEvent.click(copyBtn)).not.toThrow();
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+      "Nội dung cần sao chép khi cấm quyền."
+    );
+  });
+
   it("supports wikilink click handling via onWikilinkClick callback", () => {
     const onWikilinkClick = vi.fn();
     const messages: UnifiedChatMessage[] = [

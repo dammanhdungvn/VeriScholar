@@ -57,8 +57,10 @@ def compute_target_route(session: ResearchSessionModel | Any) -> str:
     draft_id = getattr(session, "draft_id", None)
     folder_id = getattr(session, "folder_id", None)
 
-    if workspace_type == "writing" and draft_id:
-        return f"/writing/{draft_id}?thread={session_id}"
+    if workspace_type == "writing":
+        if draft_id:
+            return f"/writing/{draft_id}?thread={session_id}"
+        return f"/writing?thread={session_id}"
     elif workspace_type == "graph":
         folder_str = str(folder_id) if folder_id else "all"
         return f"/graph?folder={folder_str}&thread={session_id}"

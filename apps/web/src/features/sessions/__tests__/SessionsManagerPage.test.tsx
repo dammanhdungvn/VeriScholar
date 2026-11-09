@@ -271,4 +271,82 @@ describe("SessionsManagerPage (/sessions)", () => {
     fireEvent.click(screen.getByText("Attention Is All You Need Paper"));
     expect(mockNavigate).toHaveBeenCalledWith("/reading/s-1");
   });
+
+  it("6. writing session without draft_id navigates to /writing?thread={id}", async () => {
+    vi.spyOn(sessionsApi, "listSessions").mockResolvedValueOnce({
+      data: [
+        {
+          id: "s-writing-nodraft",
+          title: "Standalone Writing Thread",
+          document_count: 0,
+          active_tab: "chat",
+          is_archived: false,
+          workspace_type: "writing",
+          created_at: "2026-11-05T08:00:00Z",
+          updated_at: "2026-11-05T09:00:00Z",
+          message_count: 0,
+        },
+      ],
+      meta: {
+        total: 1,
+        page: 1,
+        per_page: 50,
+        total_pages: 1,
+        request_id: "req-test",
+        timestamp: "2026-11-09T00:00:00Z",
+      },
+      links: { first: "", prev: null, self: "", next: null, last: "" },
+    });
+
+    renderWithClient(<SessionsManagerPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Standalone Writing Thread")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("Standalone Writing Thread"));
+    expect(mockNavigate).toHaveBeenCalledWith("/writing?thread=s-writing-nodraft");
+  });
+
+  it("7. conforms to WCAG 2.5.3 (Label in Name) on New Session button", async () => {
+    renderWithClient(<SessionsManagerPage />);
+
+    const newSessionBtn = screen.getByRole("button", { name: "Phiên mới" });
+    expect(newSessionBtn).toBeInTheDocument();
+    expect(newSessionBtn).toHaveAttribute("aria-label", "Phiên mới");
+
+    fireEvent.click(newSessionBtn);
+    expect(mockNavigate).toHaveBeenCalledWith("/reading");
+  });
+
+  it("8. dismisses batch delete dialog when Escape key is pressed or backdrop is clicked", async () => {
+    renderWithClient(<SessionsManagerPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Attention Is All You Need Paper")).toBeInTheDocument();
+    });
+
+    // Enter selection mode and select a row
+    fireEvent.click(screen.getByTestId("sessions-select-mode-btn"));
+    const checkboxes = screen.getAllByRole("checkbox");
+    fireEvent.click(checkboxes[0]);
+
+    // Open delete dialog
+    fireEvent.click(screen.getByTestId("batch-delete-btn"));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toBeInTheDocument();
+
+    // Press Escape
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    // Open delete dialog again
+    fireEvent.click(screen.getByTestId("batch-delete-btn"));
+    const dialog2 = screen.getByRole("dialog");
+    expect(dialog2).toBeInTheDocument();
+
+    // Click backdrop (dialog itself)
+    fireEvent.click(dialog2);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
 });

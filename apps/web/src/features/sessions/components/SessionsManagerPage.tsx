@@ -28,6 +28,8 @@ import {
 
 type FilterTab = "all" | "reading" | "writing" | "graph" | "archived";
 
+const SESSIONS_PAGE_PARAMS = { include_archived: true, per_page: 100 };
+
 function formatRelativeTime(dateString?: string): string {
   if (!dateString) return "";
   const date = new Date(dateString);
@@ -76,7 +78,7 @@ export function SessionsManagerPage() {
   const navigate = useNavigate();
 
   // Queries & Mutations
-  const { data, isLoading } = useSessionsList({ include_archived: true, per_page: 100 });
+  const { data, isLoading } = useSessionsList(SESSIONS_PAGE_PARAMS);
   const sessions: SessionHistoryItem[] = useMemo(() => data?.data ?? [], [data?.data]);
 
   const batchDeleteMutation = useBatchDeleteSessionsMutation();
@@ -111,6 +113,17 @@ export function SessionsManagerPage() {
       return () => document.removeEventListener("mousedown", handleClickOutside);
     }
   }, [activeMenuSessionId]);
+
+  useEffect(() => {
+    if (!confirmDeleteIds || confirmDeleteIds.length === 0) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setConfirmDeleteIds(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [confirmDeleteIds]);
 
   // Filtered session list
   const filteredSessions = useMemo(() => {
@@ -148,7 +161,11 @@ export function SessionsManagerPage() {
     if (session.target_route) {
       navigate(session.target_route);
     } else if (session.workspace_type === "writing") {
-      navigate(`/writing/${session.draft_id}?thread=${session.id}`);
+      navigate(
+        session.draft_id
+          ? `/writing/${session.draft_id}?thread=${session.id}`
+          : `/writing?thread=${session.id}`
+      );
     } else if (session.workspace_type === "graph") {
       navigate(`/graph?folder=${session.folder_id ?? "all"}&thread=${session.id}`);
     } else {
@@ -285,8 +302,8 @@ export function SessionsManagerPage() {
 
               <button
                 type="button"
-                aria-label="New Session"
-                title="New Session"
+                aria-label="Phiên mới"
+                title="Phiên mới"
                 onClick={() => navigate("/reading")}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-white bg-coral-500 hover:bg-coral-600 transition-colors shadow-xs cursor-pointer"
               >
@@ -652,6 +669,11 @@ export function SessionsManagerPage() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-dialog-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setConfirmDeleteIds(null);
+            }
+          }}
           className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150"
         >
           <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#1f1d1a] border border-[#e5dfd4] dark:border-[#38332c] p-6 shadow-2xl space-y-4">

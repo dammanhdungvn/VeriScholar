@@ -69,6 +69,22 @@ async def test_create_sessions_across_workspaces_and_routes(
     assert writing_data["draft_id"] == draft_id
     assert writing_data["target_route"] == f"/writing/{draft_id}?thread={writing_id}"
 
+    # 2b. Writing session without draft_id falls back to /writing?thread={id}
+    res_writing_nodraft = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={
+            "title": "Draft Writing Thread No Draft",
+            "workspace_type": "writing",
+        },
+    )
+    assert res_writing_nodraft.status_code == 201
+    writing_nodraft_data = res_writing_nodraft.json()["data"]
+    writing_nodraft_id = writing_nodraft_data["id"]
+    assert writing_nodraft_data["workspace_type"] == "writing"
+    assert writing_nodraft_data["draft_id"] is None
+    assert writing_nodraft_data["target_route"] == f"/writing?thread={writing_nodraft_id}"
+
     # 3. Graph session linked to folder_id
     res_folder = await async_client.post(
         "/api/v1/folders",
@@ -330,6 +346,11 @@ async def test_batch_delete_sessions_and_ownership(
     assert draft_exists is not None
     assert draft_exists.id == draft_row.id
 
+    # Check child draft_msg was deleted when sess_a_1 was batch-deleted
+    msg_stmt = select(DraftMessageModel).where(DraftMessageModel.id == draft_msg.id)
+    msg_exists = (await db_session.execute(msg_stmt)).scalar_one_or_none()
+    assert msg_exists is None
+
     # Check validation on empty ids
     res_empty = await async_client.post(
         "/api/v1/sessions:batch-delete",
@@ -438,3 +459,57 @@ async def test_session_creation_ownership_validation(
         },
     )
     assert res_folder_missing.status_code == 404
+
+    # Cross-tenant ownership: User B creates draft and folder
+    res_user_b = await async_client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": f"user_b_cross_{uuid4().hex[:8]}@vnu.edu.vn",
+            "password": "Password123!",
+            "full_name": "TS. User B Cross-Tenant",
+        },
+    )
+    b_body = res_user_b.json()
+    b_data = b_body.get("data", b_body)
+    token_b = b_data.get("access_token") or b_data.get("tokens", {}).get("access_token", "")
+    auth_headers_b = {"Authorization": f"Bearer {token_b}"}
+
+    res_b_draft = await async_client.post(
+        "/api/v1/drafts",
+        headers=auth_headers_b,
+        json={"title": "User B Confidential Draft"},
+    )
+    assert res_b_draft.status_code == 201
+    user_b_draft_id = res_b_draft.json()["data"]["id"]
+
+    res_b_folder = await async_client.post(
+        "/api/v1/folders",
+        headers=auth_headers_b,
+        json={"name": "User B Private Folder"},
+    )
+    assert res_b_folder.status_code == 201
+    user_b_folder_id = res_b_folder.json()["data"]["id"]
+
+    # User A tries to link session to User B's draft_id -> 404
+    res_a_hijack_draft = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={
+            "title": "User A Linking to User B Draft",
+            "workspace_type": "writing",
+            "draft_id": user_b_draft_id,
+        },
+    )
+    assert res_a_hijack_draft.status_code in (404, 403)
+
+    # User A tries to link session to User B's folder_id -> 404
+    res_a_hijack_folder = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={
+            "title": "User A Linking to User B Folder",
+            "workspace_type": "graph",
+            "folder_id": user_b_folder_id,
+        },
+    )
+    assert res_a_hijack_folder.status_code in (404, 403)

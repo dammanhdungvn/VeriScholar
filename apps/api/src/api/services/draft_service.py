@@ -900,6 +900,7 @@ class DraftService:
         model: str | None = None,
         reasoning_effort: str | None = None,
         thread_id: UUID | None = None,
+        thread: ResearchSessionModel | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Stream unbuffered SSE events from LatexCoauthorAgent.
 
@@ -935,39 +936,39 @@ class DraftService:
         pre_turn_version = draft.version
 
         # Resolve or auto-create writing thread
-        thread: ResearchSessionModel | None = None
-        if thread_id is not None:
-            if isinstance(self.db, (Mock, MagicMock)):
+        if thread is None:
+            if thread_id is not None:
+                if isinstance(self.db, (Mock, MagicMock)):
+                    thread = ResearchSessionModel(
+                        id=thread_id,
+                        user_id=user_id,
+                        draft_id=draft_id,
+                        workspace_type="writing",
+                        title="Writing Thread",
+                    )
+                else:
+                    thread_stmt = select(ResearchSessionModel).where(
+                        ResearchSessionModel.id == thread_id,
+                        ResearchSessionModel.user_id == user_id,
+                        ResearchSessionModel.draft_id == draft_id,
+                        ResearchSessionModel.workspace_type == "writing",
+                    )
+                    thread = (await self.db.execute(thread_stmt)).scalar_one_or_none()
+                    if not thread:
+                        raise KeyError(f"Writing thread {thread_id} not found")
+            else:
+                thread_title = f"{draft.title} — {message[:48]}"
                 thread = ResearchSessionModel(
-                    id=thread_id,
+                    id=uuid4(),
                     user_id=user_id,
                     draft_id=draft_id,
                     workspace_type="writing",
-                    title="Writing Thread",
+                    title=thread_title,
                 )
-            else:
-                thread_stmt = select(ResearchSessionModel).where(
-                    ResearchSessionModel.id == thread_id,
-                    ResearchSessionModel.user_id == user_id,
-                    ResearchSessionModel.draft_id == draft_id,
-                    ResearchSessionModel.workspace_type == "writing",
-                )
-                thread = (await self.db.execute(thread_stmt)).scalar_one_or_none()
-                if not thread:
-                    raise KeyError(f"Writing thread {thread_id} not found")
-        else:
-            thread_title = f"{draft.title} — {message[:48]}"
-            thread = ResearchSessionModel(
-                id=uuid4(),
-                user_id=user_id,
-                draft_id=draft_id,
-                workspace_type="writing",
-                title=thread_title,
-            )
-            async with self._transaction():
-                self.db.add(thread)
-            if not isinstance(self.db, (Mock, MagicMock)) and hasattr(self.db, "refresh"):
-                await self.db.refresh(thread)
+                async with self._transaction():
+                    self.db.add(thread)
+                if not isinstance(self.db, (Mock, MagicMock)) and hasattr(self.db, "refresh"):
+                    await self.db.refresh(thread)
 
         # Emit event: thread first before agent execution
         yield {
@@ -1565,6 +1566,7 @@ class DraftService:
 
         clean_title = (title or "").strip() or f"{draft.title} — New Thread"
         thread = ResearchSessionModel(
+            id=uuid4(),
             user_id=user_id,
             draft_id=draft_id,
             workspace_type="writing",

@@ -115,7 +115,11 @@ export function DashboardTaskbar({
       if (session?.target_route) {
         navigate(session.target_route);
       } else if (session?.workspace_type === "writing") {
-        navigate(`/writing/${session.draft_id}?thread=${session.id}`);
+        navigate(
+          session.draft_id
+            ? `/writing/${session.draft_id}?thread=${session.id}`
+            : `/writing?thread=${session.id}`
+        );
       } else if (session?.workspace_type === "graph") {
         navigate(`/graph?folder=${session.folder_id ?? "all"}&thread=${session.id}`);
       } else {

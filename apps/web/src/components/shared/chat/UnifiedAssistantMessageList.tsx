@@ -72,7 +72,7 @@ export function UnifiedAssistantMessageList({
 
   const handleCopy = (msgId: string, text: string) => {
     if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(text);
+      navigator.clipboard.writeText(text).catch(() => {});
     }
     setCopiedMsgId(msgId);
     onCopyMessage?.(text, msgId);
