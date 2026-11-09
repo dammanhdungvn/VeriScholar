@@ -98,7 +98,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       expect(screen.getByText(/Open Access PDF/i)).toBeInTheDocument();
     });
 
-    const openReadingBtn = screen.getByText(/Đọc sâu/i);
+    const openReadingBtn = screen.getByText(/Deep Read|Đọc sâu/i);
     fireEvent.click(openReadingBtn);
 
     expect(onOpenPaper).toHaveBeenCalledWith(
