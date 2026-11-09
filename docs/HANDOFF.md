@@ -4,18 +4,18 @@
 
 ## 1. Trạng thái & Điểm neo Hiện tại
 * **Nhánh Git:** `feat/production-rag-langfuse-graphrag-coauthor`
-* **Tiến độ vừa hoàn thành (Dọn dẹp UI Slogan, Writing Starter Template & Wiki Graph Dropdown):**
-  1. **Marketing Slogan Elimination:** Xóa bỏ hoàn toàn câu tiếp thị "Overleaf-grade LaTeX writing studio..." trên header `PaperProjectsShelf.tsx`, đồng bộ giao diện gọn gàng.
-  2. **100% English Academic `/search` Overhaul:** Đổi "Khám phá" thành "Discovery", xóa tag thừa "arXiv • Semantic Scholar • Exa", xóa câu văn kể lể "Truy vấn dữ liệu mở...", đổi toàn bộ nút và nhãn sang tiếng Anh ("Upload PDF", "Open Access Literature", "Search Academic Literature", "Deep Read", "View Abstract", "Citations").
-  3. **Minimalist Welcoming LaTeX Starter:** Thay thế bài báo giả lập tiếng Việt 106 dòng bằng template khởi đầu chuẩn mực 16 dòng tiếng Anh trong `academicTemplate.ts`.
-  4. **Wiki Graph Category Dropdown Selector:** Thay thế dãy nút bấm ngang thô cứng bằng dropdown gọn gàng (`Category: [All Pages ▾]`, `Papers`, `Formulas & Concepts`, `Research Gaps`).
-  5. **Zero-Junk Frontmatter Sanitization:** Bổ sung bộ lọc bóc tách sạch YAML frontmatter và header thô (`title: ... slug: ... source_document_id: ...`) trong `AcademicMarkdownRenderer` và `PaperLineageDossier`.
-  6. **Cơ chế Chặn Cơ học (Zero Recurrence):** Khóa cứng danh sách cấm trong `test_architecture_boundary.py` (`test_no_engineering_brag_or_forbidden_copy_in_frontend`) và hiến pháp `.agents/AGENTS.md`.
+* **Tiến độ vừa hoàn thành (Seeding 100 Paper, Folder Pagination, Graph Scaling & 10 AI Co-Author Drafts):**
+  1. **Folder Pagination & Page Size Control in `/library`:** Backend `DocumentService.list_documents` hỗ trợ `folder_id` filter ở cấp SQL. Frontend chuyển đổi mượt mà giữa các tab/thư mục, reset về trang 1.
+  2. **Authors, Year & Status Badges:** Backend `DocumentListItem` serializer trả về `authors` và `publication_year`. Frontend `/library` hiển thị đầy đủ tác giả, năm và huy hiệu trạng thái sống động (completed: xanh lá, indexing: vàng, failed: đỏ).
+  3. **Page Size Selector Options:** Chuyển cỡ trang mặc định thành 15 bài báo, với các tùy chọn `[15, 30, 50, 100]`.
+  4. **Seeding 100 Landmark Papers across 5 Folders:** Nạp 100 bài báo kinh điển kèm CAS PDF blobs, chunks, 112 graph nodes và 187 citation edges cho tài khoản `dungdam.gg15@gmail.com`.
+  5. **Knowledge Graph & GraphAgent Verification:** `/api/v1/library/graph` phản hồi nhanh (<250ms) với >100 nodes/edges; `GraphAgent` tổng hợp chuỗi tiến hóa Attention $\rightarrow$ MoE và phân tích điểm nghẽn bộ nhớ $O(N^2)$ / KV-cache chính xác.
+  6. **10 Papers Authored via `LatexCoauthorAgent`:** Khởi tạo và biên soạn 10 bản thảo học thuật hoàn chỉnh (Abstract, Sections, Equation, Booktabs Table, BibTeX) hoàn toàn qua AI Co-Author sandbox actuators (`write_file`), nâng cấp lên version 2 và biên dịch thành công qua Overleaf CLSI.
 * **4 Cổng Xác Minh Bắt Buộc Đều XANH 100%:**
-  1. `uv run ruff check . && uv run ruff format --check .` (0 errors, 300 files formatted).
-  2. `uv run pytest` (647/647 backend & boundary tests PASSED).
-  3. `npm --prefix apps/web run test` (75/75 files, 399/399 frontend tests PASSED).
-  4. `npm --prefix apps/web run build` (tsc -b && vite build PASSED in 2.08s).
+  1. `uv run ruff check . && uv run ruff format --check .` (0 errors, 305 files formatted).
+  2. `uv run pytest` (653/653 backend & boundary tests PASSED).
+  3. `npm --prefix apps/web run test` (75/75 files, 401/401 frontend tests PASSED).
+  4. `npm --prefix apps/web run build` (tsc -b && vite build PASSED in 2.12s).
 
 ## 2. Hệ thống Đang Ổn Định — Cấm Làm Hỏng (Protected Invariants)
 * **3 Trợ lý AI (`/reading`, `/graph`, `/writing`):** OpenAI Responses API schema phẳng, 4 canonical models: `gpt-6-luna` (mặc định), `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`. Không đưa model cũ vào UI hay default.
