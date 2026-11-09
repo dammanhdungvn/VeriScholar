@@ -31,25 +31,13 @@ describe("WritingAssistantPaneMultiThread", () => {
   });
 
   it("1. renders assistant responses containing $$E=mc^2$$ and ```latex blocks through AcademicMarkdownRenderer", async () => {
-    vi.mocked(draftsApi.listDraftThreads).mockResolvedValue([
-      {
-        id: "thread-math",
-        title: "Toán học & LaTeX",
-        workspace_type: "writing",
-        draft_id: "draft-multi-123",
-        created_at: "2026-11-08T00:00:00Z",
-        updated_at: "2026-11-08T00:00:00Z",
-        message_count: 1,
-      },
-    ]);
-
     vi.mocked(draftsApi.listThreadMessages).mockResolvedValue([
       {
         id: "msg-math-1",
         thread_id: "thread-math",
         role: "assistant",
         content:
-          "Công thức Einstein:\n\n$$E=mc^2$$\n\n```latex\n\\section{Giới thiệu}\n\\begin{equation}\nE=mc^2\n\\end{equation}\n```",
+          "Einstein equation:\n\n$$E=mc^2$$\n\n```latex\n\\section{Introduction}\n\\begin{equation}\nE=mc^2\n\\end{equation}\n```",
         created_at: "2026-11-08T00:00:00Z",
       },
     ]);
@@ -70,15 +58,13 @@ describe("WritingAssistantPaneMultiThread", () => {
       expect(katexEl).not.toBeNull();
     });
 
-    // Verify code block is rendered as pre/code and not flat whitespace-pre-wrap
+    // Verify code block is rendered as pre/code
     const codeBlock = document.querySelector("pre code");
     expect(codeBlock).not.toBeNull();
-    expect(codeBlock?.textContent).toContain("\\section{Giới thiệu}");
+    expect(codeBlock?.textContent).toContain("\\section{Introduction}");
   });
 
   it("2. clicking model-selector-btn renders model-selector-popover with align='right' (right-0 class, NOT left-0)", async () => {
-    vi.mocked(draftsApi.listDraftThreads).mockResolvedValue([]);
-
     render(<WritingAssistantPane />);
 
     const modelBtn = screen.getByTestId("model-selector-btn");
@@ -92,94 +78,38 @@ describe("WritingAssistantPaneMultiThread", () => {
     expect(popover).not.toHaveClass("left-0");
   });
 
-  it("3. clicking + Cuộc hội thoại mới creates a new thread via draftsApi.createDraftThread and clears visible messages while keeping old thread selectable", async () => {
-    const thread1 = {
-      id: "thread-1",
-      title: "Hội thoại 1",
-      workspace_type: "writing",
-      draft_id: "draft-multi-123",
-      created_at: "2026-11-08T00:00:00Z",
-      updated_at: "2026-11-08T00:00:00Z",
-      message_count: 1,
-    };
+  it("3. starts in Standby Mode when no threadId is provided: zero initial DB thread calls and shows prompt hints", async () => {
+    render(<WritingAssistantPane />);
 
-    const thread2 = {
-      id: "thread-2",
-      title: "Cuộc hội thoại mới",
-      workspace_type: "writing",
-      draft_id: "draft-multi-123",
-      created_at: "2026-11-08T01:00:00Z",
-      updated_at: "2026-11-08T01:00:00Z",
-      message_count: 0,
-    };
+    // Zero API calls to create threads on entry (Zero DB Junk)
+    expect(draftsApi.createDraftThread).not.toHaveBeenCalled();
 
-    vi.mocked(draftsApi.listDraftThreads).mockResolvedValue([thread1]);
-    vi.mocked(draftsApi.listThreadMessages).mockResolvedValue([
-      {
-        id: "msg-old-1",
-        thread_id: "thread-1",
-        role: "user",
-        content: "Nội dung hội thoại cũ số 1",
-        created_at: "2026-11-08T00:00:00Z",
-      },
-    ]);
-    vi.mocked(draftsApi.createDraftThread).mockResolvedValue(thread2);
+    // Does not render nested thread switcher dropdown in header
+    expect(screen.queryByTestId("thread-switcher-trigger")).toBeNull();
 
-    render(<WritingAssistantPane threadId="thread-1" />);
+    // Renders English title in header
+    expect(screen.getByText("AI Writing Assistant")).toBeInTheDocument();
 
-    // Verify initial message shows up
-    await waitFor(() => {
-      expect(screen.getByText("Nội dung hội thoại cũ số 1")).toBeInTheDocument();
-    });
-
-    // Open thread switcher
-    const switcherTrigger = screen.getByTestId("thread-switcher-trigger");
-    fireEvent.click(switcherTrigger);
-
-    // Click + Cuộc hội thoại mới
-    const newThreadBtn = screen.getByTestId("new-thread-btn");
-    fireEvent.click(newThreadBtn);
-
-    await waitFor(() => {
-      expect(draftsApi.createDraftThread).toHaveBeenCalledWith("draft-multi-123");
-    });
-
-    // Visible messages should be cleared for the new thread
-    await waitFor(() => {
-      expect(screen.queryByText("Nội dung hội thoại cũ số 1")).toBeNull();
-    });
-
-    // Re-open switcher and verify old thread is still available
-    fireEvent.click(screen.getByTestId("thread-switcher-trigger"));
-    expect(screen.getByTestId("thread-item-thread-1")).toBeInTheDocument();
+    // Renders empty state prompt chips
+    expect(screen.getByText("Literature Review")).toBeInTheDocument();
+    expect(screen.getByText("Formalize Equations")).toBeInTheDocument();
+    expect(screen.getByText("Citation Consistency")).toBeInTheDocument();
   });
 
-  it("4. when mounted with threadId, WritingAssistantPane hydrates turns via draftsApi.listThreadMessages", async () => {
-    vi.mocked(draftsApi.listDraftThreads).mockResolvedValue([
-      {
-        id: "thread-hydrated",
-        title: "Cuộc hội thoại từ PostgreSQL",
-        workspace_type: "writing",
-        draft_id: "draft-multi-123",
-        created_at: "2026-11-08T00:00:00Z",
-        updated_at: "2026-11-08T00:00:00Z",
-        message_count: 2,
-      },
-    ]);
-
+  it("4. when mounted with threadId, WritingAssistantPane hydrates turns via draftsApi.listThreadMessages from PostgreSQL", async () => {
     vi.mocked(draftsApi.listThreadMessages).mockResolvedValue([
       {
         id: "msg-user-h",
         thread_id: "thread-hydrated",
         role: "user",
-        content: "Tóm tắt chương 2",
+        content: "Draft literature review for Section 2",
         created_at: "2026-11-08T00:01:00Z",
       },
       {
         id: "msg-asst-h",
         thread_id: "thread-hydrated",
         role: "assistant",
-        content: "Chương 2 trình bày kiến trúc mô hình...",
+        content: "Section 2 reviews foundational attention mechanisms...",
         created_at: "2026-11-08T00:02:00Z",
       },
     ]);
@@ -194,62 +124,51 @@ describe("WritingAssistantPaneMultiThread", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText("Tóm tắt chương 2")).toBeInTheDocument();
+      expect(screen.getByText("Draft literature review for Section 2")).toBeInTheDocument();
       expect(
-        screen.getByText(/Chương 2 trình bày kiến trúc mô hình/i)
+        screen.getByText(/Section 2 reviews foundational attention mechanisms/i)
       ).toBeInTheDocument();
     });
   });
 
-  it("5. clears messages and threads when switching to another draft with no saved chat history", async () => {
-    // Draft A has messages in localStorage
-    localStorage.setItem(
-      "verischolar_writing_chat_draft-A",
-      JSON.stringify([
-        {
-          id: "msg-draft-A",
-          role: "assistant",
-          content: "Nội dung của Draft A",
-        },
-      ])
+  it("5. sending first prompt in Standby Mode streams with thread_id: null and invokes onSelectThread on completion", async () => {
+    const onSelectThreadSpy = vi.fn();
+    vi.mocked(draftsApi.streamCoauthorChat).mockImplementation(
+      async (_id, _prompt, callbacks) => {
+        callbacks.onThreadCreated?.({
+          thread_id: "newly-created-thread-99",
+          title: "New AI Writing Session",
+        });
+        callbacks.onToken?.("Generated introductory paragraphs.");
+        callbacks.onComplete?.({ main_tex: "\\section{Introduction}" });
+      }
     );
 
-    useWritingStore.setState({ activeDraftId: "draft-A" });
-    const { rerender } = render(<WritingAssistantPane key="draft-A" />);
+    render(<WritingAssistantPane onSelectThread={onSelectThreadSpy} />);
 
-    expect(screen.getByText("Nội dung của Draft A")).toBeInTheDocument();
+    // Click quick chip to populate prompt
+    fireEvent.click(screen.getByText("Draft Literature Review"));
 
-    // Switch to Draft B (no localStorage messages)
-    useWritingStore.setState({ activeDraftId: "draft-B", activeThreadId: null });
-    rerender(<WritingAssistantPane key="draft-B" />);
+    // Send prompt
+    const sendBtn = screen.getByRole("button", { name: /Gửi yêu cầu|Send prompt/i });
+    fireEvent.click(sendBtn);
 
     await waitFor(() => {
-      expect(screen.queryByText("Nội dung của Draft A")).toBeNull();
+      expect(draftsApi.streamCoauthorChat).toHaveBeenCalledWith(
+        "draft-multi-123",
+        "Draft Literature Review",
+        expect.objectContaining({
+          thread_id: null,
+        })
+      );
+    });
+
+    await waitFor(() => {
+      expect(onSelectThreadSpy).toHaveBeenCalledWith("newly-created-thread-99");
     });
   });
 
-  it("6. clears visible messages immediately on thread selection to prevent message flicker", async () => {
-    const thread1 = {
-      id: "thread-10",
-      title: "Thread 10",
-      workspace_type: "writing",
-      draft_id: "draft-multi-123",
-      created_at: "2026-11-08T00:00:00Z",
-      updated_at: "2026-11-08T00:00:00Z",
-      message_count: 1,
-    };
-    const thread2 = {
-      id: "thread-20",
-      title: "Thread 20",
-      workspace_type: "writing",
-      draft_id: "draft-multi-123",
-      created_at: "2026-11-08T00:00:00Z",
-      updated_at: "2026-11-08T00:00:00Z",
-      message_count: 1,
-    };
-
-    vi.mocked(draftsApi.listDraftThreads).mockResolvedValue([thread1, thread2]);
-
+  it("6. clears visible messages and hydrates new thread messages when threadId prop changes", async () => {
     let resolveThread2Messages: ((value: any) => void) | null = null;
     vi.mocked(draftsApi.listThreadMessages).mockImplementation(
       (_draftId: string, threadId: string) => {
@@ -259,7 +178,7 @@ describe("WritingAssistantPaneMultiThread", () => {
               id: "msg-th-10",
               thread_id: "thread-10",
               role: "user",
-              content: "Tin nhắn Thread 10",
+              content: "Messages for Thread 10",
               created_at: "2026-11-08T00:00:00Z",
             },
           ]);
@@ -273,27 +192,28 @@ describe("WritingAssistantPaneMultiThread", () => {
     function ThreadTestHarness() {
       const [currentTh, setCurrentTh] = useState<string | null>("thread-10");
       return (
-        <WritingAssistantPane
-          threadId={currentTh}
-          onSelectThread={(t) => setCurrentTh(t)}
-        />
+        <div>
+          <button onClick={() => setCurrentTh("thread-20")}>Switch to 20</button>
+          <WritingAssistantPane
+            threadId={currentTh}
+            onSelectThread={(t) => setCurrentTh(t)}
+          />
+        </div>
       );
     }
 
     render(<ThreadTestHarness />);
 
     await waitFor(() => {
-      expect(screen.getByText("Tin nhắn Thread 10")).toBeInTheDocument();
+      expect(screen.getByText("Messages for Thread 10")).toBeInTheDocument();
     });
 
-    // Switch to thread 20
-    fireEvent.click(screen.getByTestId("thread-switcher-trigger"));
-    fireEvent.click(screen.getByTestId("thread-item-thread-20"));
+    // Switch to thread 20 via prop
+    fireEvent.click(screen.getByText("Switch to 20"));
 
-    // Messages should be cleared immediately even though thread 20 is still fetching
-    expect(screen.queryByText("Tin nhắn Thread 10")).toBeNull();
+    // Messages should be cleared immediately while thread 20 is fetching
+    expect(screen.queryByText("Messages for Thread 10")).toBeNull();
 
-    // Wait for listThreadMessages to be invoked for thread 20
     await waitFor(() => {
       expect(resolveThread2Messages).not.toBeNull();
     });
@@ -304,13 +224,13 @@ describe("WritingAssistantPaneMultiThread", () => {
         id: "msg-th-20",
         thread_id: "thread-20",
         role: "user",
-        content: "Tin nhắn Thread 20",
+        content: "Messages for Thread 20",
         created_at: "2026-11-08T00:01:00Z",
       },
     ]);
 
     await waitFor(() => {
-      expect(screen.getByText("Tin nhắn Thread 20")).toBeInTheDocument();
+      expect(screen.getByText("Messages for Thread 20")).toBeInTheDocument();
     });
   });
 });

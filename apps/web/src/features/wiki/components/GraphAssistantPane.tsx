@@ -15,8 +15,6 @@ import { useWikiGraphStore } from "../stores/useWikiGraphStore";
 import {
   UnifiedAssistantMessageList,
   UnifiedAssistantComposer,
-  WorkspaceThreadSwitcher,
-  type WorkspaceThread,
   type UnifiedChatMessage,
   type UnifiedChatMessageToolCall,
   type PromptHint,
@@ -75,34 +73,34 @@ export interface GraphChatMessage extends UnifiedChatMessage {
 function getToolDisplayInfo(name: string): string {
   switch (name) {
     case "search_knowledge_graph":
-      return "🔍 Tìm kiếm đồ thị tri thức";
+      return "Knowledge Graph Search";
     case "spotlight_canvas_subgraph":
-      return "🎯 Làm nổi bật đồ thị";
+      return "Spotlight Canvas Subgraph";
     case "open_wiki_section":
-      return "📖 Mở trang Wiki";
+      return "Open Wiki Article";
     case "search_academic_web_arxiv":
-      return "🌐 Tìm kiếm ArXiv học thuật";
+      return "ArXiv Academic Search";
     default:
-      return `⚙️ ${name}`;
+      return name;
   }
 }
 
 export const GRAPH_ASSISTANT_PROMPTS: PromptHint[] = [
   {
-    label: "Tiến hóa Attention",
-    prompt: "Phân tích đường tiến hóa từ cơ chế Attention nguyên bản đến Transformer hiện đại.",
+    label: "Attention Evolution",
+    prompt: "Trace the lineage and evolution from Bahdanau Attention to modern Transformers.",
   },
   {
-    label: "Phát hiện khoảng trống",
-    prompt: "Tìm các khoảng trống nghiên cứu và hạn chế còn tồn đọng trong các bài báo thuộc thư viện.",
+    label: "Research Gaps",
+    prompt: "Identify open research gaps and unresolved bottlenecks across papers in this graph.",
   },
   {
-    label: "So sánh phương pháp",
-    prompt: "So sánh các mô hình và phương pháp nghiên cứu cốt lõi được đề xuất trong đồ thị.",
+    label: "Compare Methods",
+    prompt: "Compare core algorithmic architectures and empirical performance tradeoffs.",
   },
   {
-    label: "Tìm paper trên arXiv",
-    prompt: "Tìm kiếm các bài báo mới nhất liên quan trên arXiv và đề xuất nạp vào đồ thị.",
+    label: "ArXiv Discovery",
+    prompt: "Find related recent papers on arXiv and suggest relevant additions to the graph.",
   },
 ];
 
@@ -134,22 +132,7 @@ export function GraphAssistantPane({
   const [isStreaming, setIsStreaming] = useState(false);
   const [importingState, setImportingState] = useState<Record<string, "idle" | "loading" | "done" | "error">>({});
 
-  const [messages, setMessages] = useState<UnifiedChatMessage[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const storageKey = `verischolar_graph_chat_${folderId || "root"}`;
-      const saved = localStorage.getItem(storageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
-    } catch {}
-    return [];
-  });
-  const [threads, setThreads] = useState<WorkspaceThread[]>([]);
-  const [isLoadingThreads, setIsLoadingThreads] = useState(false);
+  const [messages, setMessages] = useState<UnifiedChatMessage[]>([]);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const createdThreadDuringStreamRef = useRef<string | null>(null);
@@ -165,46 +148,7 @@ export function GraphAssistantPane({
     }
   }, [pendingAssistantPrompt, setPendingAssistantPrompt]);
 
-  // 1. Fetch threads when folderId changes
-  useEffect(() => {
-    let isMounted = true;
-    const fetchThreads = async () => {
-      if (typeof libraryApi.listGraphThreads !== "function") return;
-      setIsLoadingThreads(true);
-      try {
-        const apiThreads = await libraryApi.listGraphThreads(folderId || null);
-        if (!isMounted) return;
-        if (Array.isArray(apiThreads)) {
-          const mapped: WorkspaceThread[] = apiThreads.map((t) => ({
-            id: t.id,
-            title: t.title,
-            messageCount: t.message_count,
-            message_count: t.message_count,
-            updatedAt: t.updated_at,
-            createdAt: t.created_at,
-            workspaceType: "graph",
-          }));
-          setThreads(mapped);
-        }
-      } catch (err) {
-        if (isMounted) {
-          console.warn("Failed to list graph threads", err);
-        }
-      } finally {
-        if (isMounted) {
-          setIsLoadingThreads(false);
-        }
-      }
-    };
-
-    fetchThreads();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [folderId]);
-
-  // 2. Hydrate messages from thread if activeThreadIdState is set, otherwise restore from localStorage
+  // Hydrate messages from thread if activeThreadIdState is set, otherwise reset to Standby
   useEffect(() => {
     let isMounted = true;
 
@@ -251,39 +195,13 @@ export function GraphAssistantPane({
 
       loadThreadMessages();
     } else {
-      // LocalStorage fallback for folder
-      try {
-        const storageKey = `verischolar_graph_chat_${folderId || "root"}`;
-        const saved = localStorage.getItem(storageKey);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setMessages(parsed);
-            return;
-          }
-        }
-        setMessages([]);
-      } catch (e) {
-        console.warn("Failed to load graph chat from localStorage", e);
-        setMessages([]);
-      }
+      setMessages([]);
     }
 
     return () => {
       isMounted = false;
     };
-  }, [activeThreadIdState, folderId]);
-
-  // Persist messages to localStorage as fallback
-  useEffect(() => {
-    if (messages.length === 0) return;
-    try {
-      const storageKey = `verischolar_graph_chat_${folderId || "root"}`;
-      localStorage.setItem(storageKey, JSON.stringify(messages));
-    } catch (e) {
-      console.warn("Failed to persist graph chat history to localStorage", e);
-    }
-  }, [messages, folderId]);
+  }, [activeThreadIdState]);
 
   const handleWikilinkClick = useCallback(
     (slug: string) => {
@@ -298,60 +216,6 @@ export function GraphAssistantPane({
       abortControllerRef.current = null;
     }
     setIsStreaming(false);
-  };
-
-  const handleSelectThread = (selectedId: string) => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
-    }
-    setIsStreaming(false);
-    createdThreadDuringStreamRef.current = null;
-    setMessages([]);
-    setStoreThreadId(selectedId);
-    onSelectThread?.(selectedId);
-  };
-
-  const handleNewThread = async () => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
-    }
-    setIsStreaming(false);
-    createdThreadDuringStreamRef.current = null;
-    setMessages([]);
-    setStoreThreadId(null);
-    onSelectThread?.(null);
-    try {
-      if (typeof libraryApi.createGraphThread === "function") {
-        const newTh = await libraryApi.createGraphThread(
-          "Cuộc hội thoại Đồ thị mới",
-          folderId || null
-        );
-        if (newTh && newTh.id) {
-          const mapped: WorkspaceThread = {
-            id: newTh.id,
-            title: newTh.title,
-            workspaceType: "graph",
-            messageCount: 0,
-            message_count: 0,
-            createdAt: newTh.created_at,
-            updatedAt: newTh.updated_at,
-          };
-          setThreads((prev) => [mapped, ...prev]);
-          setStoreThreadId(newTh.id);
-          onSelectThread?.(newTh.id);
-          if (queryClient) {
-            queryClient.invalidateQueries({ queryKey: ["graph-threads"] });
-            queryClient.invalidateQueries({ queryKey: ["sessions"] });
-            queryClient.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
-            queryClient.invalidateQueries({ queryKey: ["sessions", "list"] });
-          }
-        }
-      }
-    } catch (e) {
-      console.warn("Failed to create new graph thread", e);
-    }
   };
 
   const handleImportPaper = async (paper: ArxivPaperCandidate) => {
@@ -428,20 +292,6 @@ export function GraphAssistantPane({
             createdThreadDuringStreamRef.current = threadPayload.thread_id;
             setStoreThreadId(threadPayload.thread_id);
             onSelectThread?.(threadPayload.thread_id);
-            setThreads((prev) => {
-              if (prev.some((t) => t.id === threadPayload.thread_id)) return prev;
-              return [
-                {
-                  id: threadPayload.thread_id,
-                  title: threadPayload.title || prompt,
-                  workspaceType: "graph",
-                  createdAt: new Date().toISOString(),
-                  updatedAt: new Date().toISOString(),
-                  messageCount: 2,
-                },
-                ...prev,
-              ];
-            });
             if (queryClient) {
               queryClient.invalidateQueries({ queryKey: ["graph-threads"] });
               queryClient.invalidateQueries({ queryKey: ["sessions"] });
@@ -587,7 +437,7 @@ export function GraphAssistantPane({
             <div className="mt-2 inline-flex items-center gap-1.5 text-xs text-[#c15f3e] font-medium bg-[#c15f3e]/10 px-2.5 py-1 rounded-lg border border-[#c15f3e]/20">
               <Sparkles className="w-3.5 h-3.5" />
               <span>
-                Đã làm nổi bật {msg.spotlightData.node_ids.length} bài báo trên đồ thị.
+                Highlighted {msg.spotlightData.node_ids.length} papers on graph.
               </span>
             </div>
           )}
@@ -596,7 +446,7 @@ export function GraphAssistantPane({
         {msg.arxivPapers && msg.arxivPapers.length > 0 && (
           <div className="mt-3 pt-3 border-t border-[#e2dcd2] dark:border-[#322f2a] space-y-2">
             <span className="text-[10px] font-semibold text-muted uppercase tracking-wider block">
-              Đề xuất bài báo từ arXiv ({msg.arxivPapers.length})
+              Suggested Papers from arXiv ({msg.arxivPapers.length})
             </span>
             <div className="space-y-2">
               {msg.arxivPapers.map((paper, idx) => {
@@ -643,17 +493,17 @@ export function GraphAssistantPane({
                         {importStatus === "loading" ? (
                           <>
                             <Loader2 className="w-3 h-3 animate-spin" />
-                            <span>Đang nạp...</span>
+                            <span>Importing...</span>
                           </>
                         ) : importStatus === "done" ? (
                           <>
                             <Check className="w-3 h-3" />
-                            <span>Đã nhập</span>
+                            <span>Imported</span>
                           </>
                         ) : (
                           <>
                             <Plus className="w-3 h-3" />
-                            <span>Nhập vào Thư viện & Graph</span>
+                            <span>Import to Library & Graph</span>
                           </>
                         )}
                       </button>
@@ -682,24 +532,13 @@ export function GraphAssistantPane({
     >
       {/* 1. Header with WorkspaceThreadSwitcher */}
       <div className="h-11 px-3.5 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f5f1e8] dark:bg-[#1e1c19] flex items-center justify-between text-xs font-semibold text-ink dark:text-zinc-200 shrink-0 gap-2">
-        <div className="flex items-center gap-2 font-anthropic-serif min-w-0">
+        <div className="flex items-center gap-2 min-w-0 font-sans">
           <div className="w-5 h-5 rounded-lg bg-coral-500/10 flex items-center justify-center text-coral-600 dark:text-coral-400 shrink-0">
             <Sparkles className="w-3.5 h-3.5" />
           </div>
-          <span className="font-semibold text-ink dark:text-zinc-100 tracking-tight shrink-0 hidden sm:inline">
-            Trợ lý Nghiên cứu AI
+          <span className="font-semibold text-ink dark:text-zinc-100 tracking-tight shrink-0 font-sans">
+            AI Graph Assistant
           </span>
-          <span className="sr-only">AI Graph Assistant</span>
-
-          <WorkspaceThreadSwitcher
-            threads={threads}
-            activeThreadId={activeThreadIdState}
-            onSelectThread={handleSelectThread}
-            onNewThread={handleNewThread}
-            isLoading={isLoadingThreads}
-            placeholder="Cuộc hội thoại"
-            newThreadLabel="+ Cuộc hội thoại mới"
-          />
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -709,8 +548,8 @@ export function GraphAssistantPane({
               data-testid="close-assistant-pane-btn"
               onClick={onToggleOpen}
               className="p-1.5 rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer"
-              title="Đóng trợ lý"
-              aria-label="Đóng trợ lý"
+              title="Close AI Assistant (X)"
+              aria-label="Close AI Assistant"
             >
               <X className="w-4 h-4" />
             </button>
@@ -722,14 +561,14 @@ export function GraphAssistantPane({
       <UnifiedAssistantMessageList
         messages={messages}
         isGenerating={isStreaming}
-        assistantName="Trợ lý Đồ thị AI"
-        userName="Bạn"
+        assistantName="Graph Agent"
+        userName="You"
         onWikilinkClick={handleWikilinkClick}
         emptyStateProps={{
-          title: "Socratic Graph Assistant sẵn sàng",
-          subtitle: "Khám phá đồ thị tri thức, phân tích tiến hóa học thuật hoặc tìm kiếm tài liệu trên arXiv.",
+          title: "Socratic Graph Assistant",
+          subtitle: "Explore knowledge graph lineages, detect research gaps, and discover arXiv papers.",
           prompts: GRAPH_ASSISTANT_PROMPTS,
-          onSelectPrompt: (prompt) => handleSendPrompt(prompt),
+          onSelectPrompt: (prompt) => setInputPrompt(prompt),
           testId: "chat-empty-state",
         }}
         renderMessageExtras={renderMessageExtras}
@@ -744,8 +583,9 @@ export function GraphAssistantPane({
           onSend={handleSendPrompt}
           isGenerating={isStreaming}
           onStopGeneration={handleStopStreaming}
-          placeholder="Hỏi về đồ thị tri thức, tác giả, xu hướng nghiên cứu..."
-          sendAriaLabel="Gửi yêu cầu"
+          placeholder="Ask about knowledge graph, authors, or research lineages..."
+          sendTitle="Send prompt"
+          sendAriaLabel="Send prompt"
           showModelSelector={true}
           showReasoning={true}
           selectedModel={model}

@@ -33,4 +33,12 @@
 * **Quy tắc cô lập thư mục Graph & Wiki:** Mọi truy vấn theo folder bắt buộc phải đi qua cycle-safe BFS `get_descendant_folder_ids` và loại trừ tuyệt đối tài liệu ngoài phạm vi.
 
 ## 3. Việc Kế Tiếp
-* Tiếp tục hoàn thiện các tính năng mở rộng theo bản đồ 23 Painpoints trong [`PRODUCT_NORTH_STAR.md`](./PRODUCT_NORTH_STAR.md) (LaTeX diff preview & CLSI compile logs refinement).
+* Triển khai gói nâng cấp 8 điểm:
+  1. Loại bỏ dropdown `Cuộc hội thoại` trong header chatbot `/graph` và `/writing` (quản lý tập trung qua Taskbar `Recents`).
+  2. Khắc phục đè nút FAB trên `/graph` và bổ sung thanh kéo chiều rộng (Resizable Drawer) cho chatbot đồ thị.
+  3. Tinh giản tối đa `ModelSelectorPopover` (Tên model, keyword tag, one-liner công năng, dấu tích `✓`).
+  4. Chuyển ngữ 100% tiếng Anh học thuật trên toàn bộ giao diện người dùng frontend.
+  5. Loại bỏ văn phong kể lể dài dòng, tuân thủ nghiêm ngặt chuẩn 80/20 & keyword chuyên nghiệp.
+  6. Tối ưu bố cục studio sáng tạo cho `/graph` (Spotlight Canvas) và `/writing` (Focus / Typeset / Omni Studio).
+  7. Xây dựng Paper Projects Shelf cho `/writing` kiểu Overleaf; cấm ghi đè code template mẫu làm mất bản thảo cũ.
+  8. Chuẩn hóa typography UI sang Sans-serif hiện đại, cấm dùng font mono cho các nhãn điều hướng và tiêu đề dropdown.

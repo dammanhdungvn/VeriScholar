@@ -12,12 +12,9 @@ import { draftsApi } from "../api/draftsApi";
 import {
   UnifiedAssistantMessageList,
   UnifiedAssistantComposer,
-  WorkspaceThreadSwitcher,
-  type WorkspaceThread,
   type UnifiedChatMessage,
 } from "@/components/shared/chat";
 import { cn } from "@/lib/utils";
-import type { DraftThreadResponse } from "../types";
 
 export interface WritingAssistantPaneProps {
   onSendAssistantPrompt?: (prompt: string) => Promise<void>;
@@ -60,86 +57,16 @@ export function WritingAssistantPane({
     controlledThreadId !== undefined ? controlledThreadId : storeThreadId;
 
   const [messages, setMessages] = useState<UnifiedChatMessage[]>([]);
-  const [threads, setThreads] = useState<WorkspaceThread[]>([]);
-  const [isLoadingThreads, setIsLoadingThreads] = useState(false);
   const [promptInput, setPromptInput] = useState("");
   const [undoWarning, setUndoWarning] = useState<string | null>(null);
   const [isUndoing, setIsUndoing] = useState(false);
 
-  // 1. Immediately restore chat history from localStorage on activeDraftId change
+  // 1. Hydrate messages from thread if activeThreadIdState is present, otherwise reset to Standby
   useEffect(() => {
-    if (!activeDraftId) {
+    if (!activeDraftId || !activeThreadIdState) {
       setMessages([]);
-      setThreads([]);
       return;
     }
-    try {
-      const storageKey = `verischolar_writing_chat_${activeDraftId}`;
-      const saved = localStorage.getItem(storageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setMessages(parsed);
-          return;
-        }
-      }
-      setMessages([]);
-    } catch (e) {
-      console.warn("Failed to load writing assistant chat history from localStorage", e);
-      setMessages([]);
-    }
-  }, [activeDraftId]);
-
-  // 2. Fetch threads in background when activeDraftId changes
-  useEffect(() => {
-    if (!activeDraftId) return;
-
-    let isMounted = true;
-    const fetchThreads = async () => {
-      if (typeof draftsApi.listDraftThreads !== "function") {
-        return;
-      }
-      try {
-        setIsLoadingThreads(true);
-        const apiThreads = await draftsApi.listDraftThreads(activeDraftId);
-        if (!isMounted) return;
-        if (Array.isArray(apiThreads) && apiThreads.length > 0) {
-          const mappedThreads: WorkspaceThread[] = apiThreads.map((t) => ({
-            id: t.id,
-            title: t.title,
-            messageCount: t.message_count,
-            message_count: t.message_count,
-            updatedAt: t.updated_at,
-            createdAt: t.created_at,
-            workspaceType: "writing",
-          }));
-          setThreads(mappedThreads);
-        } else {
-          setThreads([]);
-        }
-      } catch (err) {
-        // In unit test or offline environments where listDraftThreads rejects, reset threads
-        if (isMounted) {
-          console.warn("Failed to list draft threads", err);
-          setThreads([]);
-        }
-      } finally {
-        if (isMounted) {
-          setIsLoadingThreads(false);
-        }
-      }
-    };
-
-    fetchThreads();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [activeDraftId]);
-
-  // Hydrate messages when activeThreadIdState changes
-  useEffect(() => {
-    if (!activeDraftId || !activeThreadIdState) return;
 
     let isMounted = true;
     const loadThreadMessages = async () => {
@@ -174,19 +101,6 @@ export function WritingAssistantPane({
     };
   }, [activeDraftId, activeThreadIdState]);
 
-  // Persist chat messages for this draft (localStorage fallback)
-  useEffect(() => {
-    if (!activeDraftId) return;
-    try {
-      const storageKey = `verischolar_writing_chat_${activeDraftId}`;
-      if (messages.length > 0) {
-        localStorage.setItem(storageKey, JSON.stringify(messages));
-      }
-    } catch (e) {
-      console.warn("Failed to persist writing assistant chat history to localStorage", e);
-    }
-  }, [messages, activeDraftId]);
-
   // Zero-Click Focus when selection context buffer is passed
   useEffect(() => {
     const promptToSet =
@@ -219,50 +133,6 @@ export function WritingAssistantPane({
       setUndoWarning(msg);
     } finally {
       setIsUndoing(false);
-    }
-  };
-
-  const handleSelectThread = (threadId: string) => {
-    setMessages([]);
-    setStoreThreadId(threadId);
-    onSelectThread?.(threadId);
-  };
-
-  const handleNewThread = async () => {
-    if (!activeDraftId) return;
-    try {
-      let createdThread: DraftThreadResponse | null = null;
-      if (typeof draftsApi.createDraftThread === "function") {
-        createdThread = await draftsApi.createDraftThread(activeDraftId);
-      }
-      const newThreadId = createdThread?.id || `thread-${Date.now()}`;
-      const newThreadTitle = createdThread?.title || "Cuộc hội thoại mới";
-
-      const newWorkspaceThread: WorkspaceThread = {
-        id: newThreadId,
-        title: newThreadTitle,
-        messageCount: 0,
-        message_count: 0,
-        createdAt: createdThread?.created_at || new Date().toISOString(),
-        updatedAt: createdThread?.updated_at || new Date().toISOString(),
-        workspaceType: "writing",
-      };
-
-      setThreads((prev) => [
-        newWorkspaceThread,
-        ...prev.filter((t) => t.id !== newThreadId),
-      ]);
-      setStoreThreadId(newThreadId);
-      onSelectThread?.(newThreadId);
-      setMessages([]);
-
-      queryClient?.invalidateQueries({ queryKey: ["sessions"] });
-      queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
-    } catch (err) {
-      console.error("Failed to create new draft thread:", err);
-      setMessages([]);
-      setStoreThreadId(null);
-      onSelectThread?.(null);
     }
   };
 
@@ -307,30 +177,9 @@ export function WritingAssistantPane({
             if (payload?.thread_id) {
               setStoreThreadId(payload.thread_id);
               onSelectThread?.(payload.thread_id);
-              setThreads((prev) => {
-                const exists = prev.some((t) => t.id === payload.thread_id);
-                if (exists) {
-                  return prev.map((t) =>
-                    t.id === payload.thread_id
-                      ? { ...t, title: payload.title || t.title }
-                      : t
-                  );
-                }
-                return [
-                  {
-                    id: payload.thread_id,
-                    title: payload.title || "Cuộc hội thoại mới",
-                    messageCount: 1,
-                    message_count: 1,
-                    createdAt: new Date().toISOString(),
-                    updatedAt: new Date().toISOString(),
-                    workspaceType: "writing",
-                  },
-                  ...prev,
-                ];
-              });
               queryClient?.invalidateQueries({ queryKey: ["sessions"] });
               queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+              queryClient?.invalidateQueries({ queryKey: ["sessions", "list"] });
             }
           },
           onReasoning: (reasoningText) => {
@@ -466,9 +315,9 @@ export function WritingAssistantPane({
   };
 
   const promptPresets = [
-    "Viết Literature Review từ các bài đã đọc",
-    "Chuẩn hóa văn phong học thuật",
-    "Rà soát tính nhất quán luận điểm",
+    "Draft Literature Review",
+    "Formalize LaTeX Equations",
+    "Verify Citations",
   ];
 
   const latexQuickChips = (
@@ -514,21 +363,21 @@ export function WritingAssistantPane({
   };
 
   const emptyStateProps = {
-    title: "Trợ lý Soạn thảo LaTeX Học thuật",
+    title: "AI Academic Co-Author",
     subtitle:
-      "Yêu cầu viết Literature Review từ bài đọc trong Thư viện, chuẩn hóa văn phong hoặc tự động sửa lỗi biên dịch.",
+      "Draft literature reviews, formalize LaTeX equations, and verify BibTeX citations.",
     prompts: [
       {
         label: "Literature Review",
-        prompt: "Viết Literature Review từ các bài đã đọc",
+        prompt: "Draft literature review synthesizing cited papers in library",
       },
       {
-        label: "Chuẩn hóa văn phong",
-        prompt: "Chuẩn hóa văn phong học thuật",
+        label: "Formalize Equations",
+        prompt: "Derive and typeset mathematical equations for methodology",
       },
       {
-        label: "Rà soát tính nhất quán",
-        prompt: "Rà soát tính nhất quán luận điểm",
+        label: "Citation Consistency",
+        prompt: "Check BibTeX citations and reference consistency",
       },
     ],
     onSelectPrompt: (p: string) => setPromptInput(p),
@@ -536,26 +385,15 @@ export function WritingAssistantPane({
 
   return (
     <div className="w-full h-full flex flex-col bg-[#faf9f5] dark:bg-[#181715] overflow-hidden select-none shrink-0 font-anthropic-sans">
-      {/* 1. Header with Thread Switcher, Undo & Close Button */}
+      {/* 1. Header with Title, Undo & Close Button */}
       <div className="h-11 px-3.5 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f5f1e8] dark:bg-[#1e1c19] flex items-center justify-between text-xs font-semibold text-ink dark:text-zinc-200 shrink-0 gap-2">
-        <div className="flex items-center gap-2 font-anthropic-serif min-w-0">
+        <div className="flex items-center gap-2 min-w-0 font-sans">
           <div className="w-5 h-5 rounded-lg bg-coral-500/10 flex items-center justify-center text-coral-600 dark:text-coral-400 shrink-0">
             <Sparkles className="w-3.5 h-3.5" />
           </div>
-          <span className="font-semibold text-ink dark:text-zinc-100 tracking-tight shrink-0 hidden sm:inline">
-            Trợ lý Học thuật AI
+          <span className="font-semibold text-ink dark:text-zinc-100 tracking-tight shrink-0 font-sans">
+            AI Writing Assistant
           </span>
-          <span className="sr-only">AI Writing Assistant</span>
-
-          <WorkspaceThreadSwitcher
-            threads={threads}
-            activeThreadId={activeThreadIdState}
-            onSelectThread={handleSelectThread}
-            onNewThread={handleNewThread}
-            isLoading={isLoadingThreads}
-            placeholder="Cuộc hội thoại"
-            newThreadLabel="+ Cuộc hội thoại mới"
-          />
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -571,19 +409,19 @@ export function WritingAssistantPane({
             )}
             title={
               isRedoAvailable
-                ? "Khôi phục lại thay đổi AI vừa sinh (Redo)"
-                : "Hoàn tác thay đổi của AI về bản trước"
+                ? "Redo AI changes"
+                : "Undo AI changes to previous snapshot"
             }
           >
             {isRedoAvailable ? (
               <>
                 <RotateCw className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>Khôi phục (Redo)</span>
+                <span>Redo</span>
               </>
             ) : (
               <>
                 <RotateCcw className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                <span>Hoàn tác</span>
+                <span>Undo</span>
               </>
             )}
           </button>
@@ -594,7 +432,7 @@ export function WritingAssistantPane({
               data-testid="close-assistant-pane-btn"
               onClick={onClose}
               className="p-1.5 rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer"
-              title="Ẩn trợ lý AI (X)"
+              title="Close AI Assistant (X)"
             >
               <X className="w-4 h-4" />
             </button>
@@ -636,15 +474,15 @@ export function WritingAssistantPane({
           disabled={!activeDraftId}
           placeholder={
             isAssisting
-              ? "AI đang tiến hành phân tích..."
-              : "Yêu cầu AI viết tiếp hoặc sửa văn phong..."
+              ? "AI is generating..."
+              : "Ask AI to draft sections, formalize LaTeX, or verify citations..."
           }
           quickActionsSlot={latexQuickChips}
           showModelSelector={true}
           showReasoning={true}
           popoverAlign="right"
-          sendTitle="Gửi prompt"
-          sendAriaLabel="Gửi prompt"
+          sendTitle="Send prompt"
+          sendAriaLabel="Send prompt"
           selectedModel={selectedModel}
           onSelectModel={(model) => useDashboardStore.getState().setSelectedModel(model)}
         />
