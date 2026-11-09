@@ -147,8 +147,6 @@ async def get_library_graph(
                     GraphEdgeModel.source_node_id.in_(direct_node_ids)
                     & GraphEdgeModel.target_node_id.in_(direct_node_ids)
                 )
-                | (GraphEdgeModel.source_node_id.in_(direct_node_ids))
-                | (GraphEdgeModel.target_node_id.in_(direct_node_ids))
             ),
         )
         raw_edges = (await db.execute(stmt_edges)).scalars().all()

@@ -570,3 +570,92 @@ async def test_compile_wiki_pages_with_folder_id_compiles_only_folder_subtree_wi
     # Crucial: Global landmark papers must NOT be injected when folder_id is specified!
     assert "Attention Is All You Need" not in titles
     assert "BERT: Pre-training of Deep Bidirectional Transformers" not in titles
+
+
+@pytest.mark.asyncio
+async def test_cross_folder_citation_edge_does_not_leak_external_paper_or_edge(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    current_user: UserModel,
+    db_session: AsyncSession,
+) -> None:
+    """Requirement 8: Cross-Folder Citation Scoping Leak Prevention.
+
+    When Paper B in Folder B cites Paper A in Folder A, requesting GET /api/v1/library/graph?folder_id=Folder_A
+    MUST NOT include Paper B or the cross-folder CITES edge.
+    """
+    folder_a = FolderModel(id=uuid4(), user_id=current_user.id, name="Folder A Focus")
+    folder_b = FolderModel(id=uuid4(), user_id=current_user.id, name="Folder B External")
+
+    doc_a = DocumentModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        folder_id=folder_a.id,
+        title="Internal Paper A",
+        filename="paper_a.pdf",
+        status="ready",
+        content_hash=f"hash_a_{uuid4().hex[:6]}",
+        file_size_bytes=1024,
+        is_persistent=True,
+    )
+    doc_b = DocumentModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        folder_id=folder_b.id,
+        title="External Paper B",
+        filename="paper_b.pdf",
+        status="ready",
+        content_hash=f"hash_b_{uuid4().hex[:6]}",
+        file_size_bytes=1024,
+        is_persistent=True,
+    )
+    db_session.add_all([folder_a, folder_b, doc_a, doc_b])
+    await db_session.flush()
+
+    node_paper_a = GraphNodeModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        document_id=doc_a.id,
+        node_type="Paper",
+        canonical_name="internal_paper_a",
+        display_name="Internal Paper A",
+    )
+    node_paper_b = GraphNodeModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        document_id=doc_b.id,
+        node_type="Paper",
+        canonical_name="external_paper_b",
+        display_name="External Paper B",
+    )
+    db_session.add_all([node_paper_a, node_paper_b])
+    await db_session.flush()
+
+    # Paper B (in Folder B) cites Paper A (in Folder A). Edge document_id belongs to doc_b.
+    edge_cites = GraphEdgeModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        source_node_id=node_paper_b.id,
+        target_node_id=node_paper_a.id,
+        document_id=doc_b.id,
+        edge_type="CITES",
+        weight=1.0,
+    )
+    db_session.add(edge_cites)
+    await db_session.commit()
+
+    resp = await async_client.get(
+        f"/api/v1/library/graph?folder_id={folder_a.id}",
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()["data"]
+
+    node_ids = {n["id"] for n in payload["nodes"]}
+    edge_pairs = {(e["source"], e["target"]) for e in payload["edges"]}
+
+    assert str(node_paper_a.id) in node_ids, "Paper A must be present in Folder A graph"
+    assert str(node_paper_b.id) not in node_ids, "Paper B must NOT leak into Folder A graph"
+    assert (str(node_paper_b.id), str(node_paper_a.id)) not in edge_pairs, (
+        "Cross-folder CITES edge must NOT leak into Folder A"
+    )
