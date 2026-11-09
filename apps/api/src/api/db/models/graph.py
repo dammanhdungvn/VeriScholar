@@ -45,7 +45,7 @@ class GraphNodeModel(IdentifiableTimestampedModel):
             name="uq_graph_nodes_user_type_canonical",
         ),
         CheckConstraint(
-            "node_type IN ('Paper', 'Method', 'Dataset', 'MetricResult')",
+            "node_type IN ('Paper', 'Method', 'Concept', 'Formula', 'Dataset', 'MetricResult')",
             name="ck_graph_nodes_type",
         ),
         Index("idx_graph_nodes_user_canonical", "user_id", "canonical_name"),
@@ -83,7 +83,10 @@ class GraphEdgeModel(IdentifiableTimestampedModel):
 
     __table_args__ = (
         CheckConstraint(
-            "edge_type IN ('PROPOSES', 'EVALUATED_ON', 'ACHIEVES', 'CITES')",
+            "edge_type IN ("
+            "'PROPOSES', 'EVALUATED_ON', 'ACHIEVES', 'CITES', "
+            "'REQUIRES', 'DERIVES_FROM', 'SOLVES_BOTTLENECK', 'DEFINED_IN'"
+            ")",
             name="ck_graph_edges_type",
         ),
         Index("idx_graph_edges_source_target", "source_node_id", "target_node_id"),

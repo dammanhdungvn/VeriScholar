@@ -719,7 +719,7 @@ async def test_query_graph_supports_bibliometrics_and_wiki(
         slug="transformer-wiki",
         title="Transformer Wiki Architecture",
         markdown_content="# Transformer\n\nKiến trúc Transformer dựa trên Multi-Head Attention.",
-        page_type="concept",
+        page_type="topic",
         wikilinks=["attention", "feed-forward"],
     )
     db_session.add(wiki_p)

@@ -50,8 +50,9 @@ def test_graph_node_table_constraints():
     # Check check constraint ck_graph_nodes_type
     check_constraints = {c.name: c for c in table.constraints if isinstance(c, CheckConstraint)}
     assert "ck_graph_nodes_type" in check_constraints
-    assert "node_type IN ('Paper', 'Method', 'Dataset', 'MetricResult')" in str(
-        check_constraints["ck_graph_nodes_type"].sqltext
+    assert (
+        "node_type IN ('Paper', 'Method', 'Concept', 'Formula', 'Dataset', 'MetricResult')"
+        in str(check_constraints["ck_graph_nodes_type"].sqltext)
     )
 
     # Check Vector(1536) embedding column
@@ -99,8 +100,9 @@ def test_graph_edge_table_constraints():
     # Check check constraint ck_graph_edges_type
     check_constraints = {c.name: c for c in table.constraints if isinstance(c, CheckConstraint)}
     assert "ck_graph_edges_type" in check_constraints
-    assert "edge_type IN ('PROPOSES', 'EVALUATED_ON', 'ACHIEVES', 'CITES')" in str(
-        check_constraints["ck_graph_edges_type"].sqltext
+    assert (
+        "edge_type IN ('PROPOSES', 'EVALUATED_ON', 'ACHIEVES', 'CITES', 'REQUIRES', 'DERIVES_FROM', 'SOLVES_BOTTLENECK', 'DEFINED_IN')"
+        in str(check_constraints["ck_graph_edges_type"].sqltext)
     )
 
     # Check page_number and metadata_json columns
@@ -197,3 +199,50 @@ def test_folder_community_summary_table_constraints():
         {col.name for col in idx.columns} == {"user_id", "folder_id"} for idx in table.indexes
     )
     assert has_uq or has_idx
+
+
+def test_graph_node_formula_representation():
+    """Verify GraphNodeModel representation for a Formula node with latex/variables metadata."""
+    user_id = uuid4()
+    doc_id = uuid4()
+    node = GraphNodeModel(
+        user_id=user_id,
+        document_id=doc_id,
+        node_type="Formula",
+        canonical_name="scaled_dot_product_attention",
+        display_name="Scaled Dot-Product Attention Equation",
+        description="Attention equation: softmax(QK^T / sqrt(d_k))V",
+        metadata_json={
+            "latex": r"\text{Attention}(Q, K, V) = \text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V",
+            "variables": {
+                "Q": "Query matrix",
+                "K": "Key matrix",
+                "V": "Value matrix",
+                "d_k": "Dimension of queries and keys",
+            },
+        },
+        embedding=[0.02] * 1536,
+    )
+    assert node.node_type == "Formula"
+    assert node.canonical_name == "scaled_dot_product_attention"
+    assert (
+        node.metadata_json["latex"]
+        == r"\text{Attention}(Q, K, V) = \text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V"
+    )
+    assert "d_k" in node.metadata_json["variables"]
+
+
+def test_graph_edge_derives_from_representation():
+    """Verify GraphEdgeModel representation for a DERIVES_FROM provenance edge."""
+    user_id = uuid4()
+    source_id = uuid4()
+    target_id = uuid4()
+    edge = GraphEdgeModel(
+        user_id=user_id,
+        source_node_id=source_id,
+        target_node_id=target_id,
+        edge_type="DERIVES_FROM",
+        metadata_json={"derivation_step": "substitution of Q, K projections"},
+    )
+    assert edge.edge_type == "DERIVES_FROM"
+    assert edge.metadata_json == {"derivation_step": "substitution of Q, K projections"}

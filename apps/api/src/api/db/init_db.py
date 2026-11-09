@@ -281,6 +281,18 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ON session_turns (session_id, created_at ASC);
                     END IF;
 
+                    -- graph_nodes upgrades
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.tables 
+                        WHERE table_name = 'graph_nodes'
+                    ) THEN
+                        ALTER TABLE graph_nodes DROP CONSTRAINT IF EXISTS ck_graph_nodes_type;
+                        ALTER TABLE graph_nodes ADD CONSTRAINT ck_graph_nodes_type
+                            CHECK (node_type IN (
+                                'Paper', 'Method', 'Concept', 'Formula', 'Dataset', 'MetricResult'
+                            ));
+                    END IF;
+
                     -- graph_edges upgrades
                     IF EXISTS (
                         SELECT 1 FROM information_schema.tables 
@@ -289,6 +301,26 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ALTER TABLE graph_edges 
                         ADD COLUMN IF NOT EXISTS page_number INTEGER NULL,
                         ADD COLUMN IF NOT EXISTS metadata_json JSONB NULL;
+
+                        ALTER TABLE graph_edges DROP CONSTRAINT IF EXISTS ck_graph_edges_type;
+                        ALTER TABLE graph_edges ADD CONSTRAINT ck_graph_edges_type
+                            CHECK (edge_type IN (
+                                'PROPOSES', 'EVALUATED_ON', 'ACHIEVES', 'CITES',
+                                'REQUIRES', 'DERIVES_FROM', 'SOLVES_BOTTLENECK', 'DEFINED_IN'
+                            ));
+                    END IF;
+
+                    -- wiki_pages upgrades
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.tables 
+                        WHERE table_name = 'wiki_pages'
+                    ) THEN
+                        ALTER TABLE wiki_pages DROP CONSTRAINT IF EXISTS ck_wiki_pages_page_type;
+                        ALTER TABLE wiki_pages ADD CONSTRAINT ck_wiki_pages_page_type
+                            CHECK (page_type IN (
+                                'paper', 'formula', 'method', 'dataset',
+                                'topic', 'research_gap', 'comparison'
+                            ));
                     END IF;
 
                     -- Triggers for research_notes
