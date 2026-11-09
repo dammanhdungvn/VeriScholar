@@ -523,7 +523,7 @@ async def run_graph_extraction_background(
     from api.db.session import AsyncSessionLocal
     from api.deps import get_graph_extraction_service, get_wiki_service
     from api.services.ai_tracing_service import AITracingService
-    from api.services.wiki_service import WikiPageDraft
+    from api.services.wiki_service import WikiPageDraft, resolve_clean_paper_title
 
     if graph_extraction_service is None:
         graph_extraction_service = get_graph_extraction_service()
@@ -588,10 +588,10 @@ async def run_graph_extraction_background(
                 ):
                     try:
                         wiki_service = get_wiki_service(db=session)
-                        title = (
-                            doc.title
-                            if doc and doc.title
-                            else (doc.filename if doc else f"Paper {document_id}")
+                        title = resolve_clean_paper_title(
+                            doc.title if doc else None,
+                            doc.filename if doc else None,
+                            text_content,
                         )
                         sections_payload = {
                             "Nội dung chính": (
@@ -606,13 +606,14 @@ async def run_graph_extraction_background(
                             key_insights=[f"Nguồn trích xuất từ văn bản bài báo {title}"],
                             sections=sections_payload,
                             related_concepts=[],
+                            custom_metadata={"source_document_id": str(document_id)},
                         )
                         await wiki_service.save_page(
                             db=session,
                             user_id=user_id,
                             draft=draft,
                             folder_id=doc.folder_id if doc else None,
-                            page_type="topic",
+                            page_type="paper",
                         )
                     except Exception as wiki_err:
                         logger.warning(

@@ -14,7 +14,7 @@ Verifies:
 
 from __future__ import annotations
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
@@ -125,7 +125,7 @@ async def test_seeder_creates_provenance_dag_edges(
     assert "SOLVES_BOTTLENECK" in edge_type_counts
 
     # Helper to resolve node id by display_name
-    async def get_node_id(name: str) -> uuid4:
+    async def get_node_id(name: str) -> UUID:
         s = select(GraphNodeModel.id).where(
             GraphNodeModel.user_id == test_user.id,
             GraphNodeModel.display_name == name,

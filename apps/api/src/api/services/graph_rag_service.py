@@ -131,6 +131,15 @@ class GraphRAGService:
         summaries: list[dict[str, Any]] = []
         biblio_meta: dict[str, Any] | None = None
 
+        scoped_folder_ids: list[UUID] | None = None
+        if folder_id is not None:
+            from api.services.folder_service import get_descendant_folder_ids
+
+            descendants = await get_descendant_folder_ids(
+                db, user_id, folder_id, include_subfolders=True
+            )
+            scoped_folder_ids = list(descendants)
+
         if canonical_mode in ("local", "hybrid"):
             local_bundle = await self._execute_2_step_cte(
                 db=db,
@@ -139,6 +148,7 @@ class GraphRAGService:
                 query_vec=query_vec,
                 folder_id=folder_id,
                 top_k=clamped_top_k,
+                folder_ids=scoped_folder_ids,
             )
             nodes = local_bundle["nodes"]
             edges = local_bundle["edges"]
@@ -151,6 +161,7 @@ class GraphRAGService:
                 query_vec=query_vec,
                 folder_id=folder_id,
                 top_k=clamped_top_k,
+                folder_ids=scoped_folder_ids,
             )
             summaries = global_bundle["summaries"]
             if canonical_mode == "global":
@@ -171,6 +182,7 @@ class GraphRAGService:
                 user_id=user_id,
                 folder_id=folder_id,
                 min_shared_references=1,
+                folder_ids=scoped_folder_ids,
             )
             biblio_meta = biblio
             biblio_nodes: list[dict[str, Any]] = []
@@ -247,6 +259,7 @@ class GraphRAGService:
                 query_vec=query_vec,
                 folder_id=folder_id,
                 top_k=clamped_top_k,
+                folder_ids=scoped_folder_ids,
             )
             nodes = wiki_bundle["nodes"]
             edges = wiki_bundle["edges"]
@@ -473,9 +486,15 @@ class GraphRAGService:
         user_id: UUID,
         folder_id: UUID | None = None,
         min_shared_references: int = 2,
+        folder_ids: list[UUID] | None = None,
     ) -> dict[str, Any]:
         """Compute Connected Papers bibliometric metrics for a scholar's library or folder."""
         clamped_min_shared = max(1, min_shared_references)
+        effective_folder_ids = (
+            folder_ids
+            if folder_ids is not None
+            else ([folder_id] if folder_id is not None else None)
+        )
 
         # 1. Bibliographic Coupling CTE
         coupling_sql = text("""
@@ -487,7 +506,10 @@ class GraphRAGService:
                 LEFT JOIN documents d ON d.id = e.document_id
                 WHERE e.user_id = :user_id 
                   AND e.edge_type = 'CITES'
-                  AND (CAST(:folder_id AS uuid) IS NULL OR d.folder_id = CAST(:folder_id AS uuid))
+                  AND (
+                      CAST(:folder_ids AS uuid[]) IS NULL
+                      OR d.folder_id = ANY(CAST(:folder_ids AS uuid[]))
+                  )
             )
             SELECT 
                 c1.paper_id AS paper_a_id,
@@ -506,6 +528,7 @@ class GraphRAGService:
             {
                 "user_id": user_id,
                 "folder_id": folder_id,
+                "folder_ids": effective_folder_ids,
                 "min_shared_references": clamped_min_shared,
             },
         )
@@ -528,7 +551,10 @@ class GraphRAGService:
                 LEFT JOIN documents d ON d.id = e.document_id
                 WHERE e.user_id = :user_id 
                   AND e.edge_type = 'CITES'
-                  AND (CAST(:folder_id AS uuid) IS NULL OR d.folder_id = CAST(:folder_id AS uuid))
+                  AND (
+                      CAST(:folder_ids AS uuid[]) IS NULL
+                      OR d.folder_id = ANY(CAST(:folder_ids AS uuid[]))
+                  )
             )
             SELECT 
                 n.id,
@@ -543,7 +569,14 @@ class GraphRAGService:
             ORDER BY in_degree DESC, n.display_name ASC;
         """)
 
-        res_prior = await db.execute(prior_sql, {"user_id": user_id, "folder_id": folder_id})
+        res_prior = await db.execute(
+            prior_sql,
+            {
+                "user_id": user_id,
+                "folder_id": folder_id,
+                "folder_ids": effective_folder_ids,
+            },
+        )
         prior_works = []
         for row in res_prior.all():
             meta = row.metadata_json or {}
@@ -570,7 +603,10 @@ class GraphRAGService:
                 LEFT JOIN documents d ON d.id = e.document_id
                 WHERE e.user_id = :user_id 
                   AND e.edge_type = 'CITES'
-                  AND (CAST(:folder_id AS uuid) IS NULL OR d.folder_id = CAST(:folder_id AS uuid))
+                  AND (
+                      CAST(:folder_ids AS uuid[]) IS NULL
+                      OR d.folder_id = ANY(CAST(:folder_ids AS uuid[]))
+                  )
             )
             SELECT 
                 n.id,
@@ -586,7 +622,12 @@ class GraphRAGService:
         """)
 
         res_derivative = await db.execute(
-            derivative_sql, {"user_id": user_id, "folder_id": folder_id}
+            derivative_sql,
+            {
+                "user_id": user_id,
+                "folder_id": folder_id,
+                "folder_ids": effective_folder_ids,
+            },
         )
         derivative_works = []
         for row in res_derivative.all():
@@ -619,8 +660,14 @@ class GraphRAGService:
         query_vec: list[float] | None,
         folder_id: UUID | None,
         top_k: int,
+        folder_ids: list[UUID] | None = None,
     ) -> dict[str, Any]:
         """Scan compiled academic wiki pages for concept exploration and graph linking."""
+        effective_folder_ids = (
+            folder_ids
+            if folder_ids is not None
+            else ([folder_id] if folder_id is not None else None)
+        )
         wiki_rows = []
         if query_vec is not None:
             vec_str = f"[{','.join(str(f) for f in query_vec)}]"
@@ -637,7 +684,10 @@ class GraphRAGService:
                     1 - (embedding <=> CAST(:query_vec AS vector)) AS similarity
                 FROM wiki_pages
                 WHERE user_id = :user_id
-                  AND (CAST(:folder_id AS uuid) IS NULL OR folder_id = CAST(:folder_id AS uuid))
+                  AND (
+                      CAST(:folder_ids AS uuid[]) IS NULL
+                      OR folder_id = ANY(CAST(:folder_ids AS uuid[]))
+                  )
                   AND embedding IS NOT NULL
                 ORDER BY embedding <=> CAST(:query_vec AS vector)
                 LIMIT :top_k;
@@ -647,6 +697,7 @@ class GraphRAGService:
                 {
                     "user_id": user_id,
                     "folder_id": folder_id,
+                    "folder_ids": effective_folder_ids,
                     "query_vec": vec_str,
                     "top_k": top_k,
                 },
@@ -668,7 +719,10 @@ class GraphRAGService:
                     1.0 AS similarity
                 FROM wiki_pages
                 WHERE user_id = :user_id
-                  AND (CAST(:folder_id AS uuid) IS NULL OR folder_id = CAST(:folder_id AS uuid))
+                  AND (
+                      CAST(:folder_ids AS uuid[]) IS NULL
+                      OR folder_id = ANY(CAST(:folder_ids AS uuid[]))
+                  )
                   AND (
                       title ILIKE :pattern 
                       OR slug ILIKE :pattern 
@@ -681,6 +735,7 @@ class GraphRAGService:
                 {
                     "user_id": user_id,
                     "folder_id": folder_id,
+                    "folder_ids": effective_folder_ids,
                     "pattern": pattern,
                     "top_k": top_k,
                 },
@@ -757,8 +812,15 @@ class GraphRAGService:
         query_vec: list[float] | None,
         folder_id: UUID | None,
         top_k: int,
+        folder_ids: list[UUID] | None = None,
     ) -> dict[str, Any]:
         """Execute 2-Step CTE: HNSW anchor search -> 2-hop traversal -> evidence chunks."""
+        effective_folder_ids = (
+            folder_ids
+            if folder_ids is not None
+            else ([folder_id] if folder_id is not None else None)
+        )
+
         # 1. Anchor Search Clause
         if query_vec is not None:
             vec_str = f"[{','.join(str(f) for f in query_vec)}]"
@@ -776,8 +838,8 @@ class GraphRAGService:
                     LEFT JOIN documents d ON d.id = n.document_id
                     WHERE n.user_id = :user_id AND n.embedding IS NOT NULL
                       AND (
-                          (CAST(:folder_id AS uuid) IS NULL) 
-                          OR (d.folder_id = CAST(:folder_id AS uuid))
+                          (CAST(:folder_ids AS uuid[]) IS NULL) 
+                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
                       )
                     ORDER BY n.embedding <=> CAST(:query_vec AS vector)
                     LIMIT :top_k
@@ -796,8 +858,8 @@ class GraphRAGService:
                     LEFT JOIN documents d ON d.id = e.document_id
                     WHERE e.user_id = :user_id
                       AND (
-                          (CAST(:folder_id AS uuid) IS NULL) 
-                          OR (d.folder_id = CAST(:folder_id AS uuid))
+                          (CAST(:folder_ids AS uuid[]) IS NULL) 
+                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
                       )
                       AND (
                           e.source_node_id IN (SELECT id FROM anchor_nodes)
@@ -825,8 +887,8 @@ class GraphRAGService:
                     LEFT JOIN documents d ON d.id = e.document_id
                     WHERE e.user_id = :user_id
                       AND (
-                          (CAST(:folder_id AS uuid) IS NULL) 
-                          OR (d.folder_id = CAST(:folder_id AS uuid))
+                          (CAST(:folder_ids AS uuid[]) IS NULL) 
+                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
                       )
                       AND (
                           e.source_node_id IN (SELECT id FROM hop1_nodes)
@@ -897,6 +959,7 @@ class GraphRAGService:
                 "query_vec": vec_str,
                 "top_k": top_k,
                 "folder_id": folder_id,
+                "folder_ids": effective_folder_ids,
             }
         else:
             # Fallback text keyword anchor match when embedding vector is absent
@@ -915,8 +978,8 @@ class GraphRAGService:
                     LEFT JOIN documents d ON d.id = n.document_id
                     WHERE n.user_id = :user_id
                       AND (
-                          (CAST(:folder_id AS uuid) IS NULL) 
-                          OR (d.folder_id = CAST(:folder_id AS uuid))
+                          (CAST(:folder_ids AS uuid[]) IS NULL) 
+                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
                       )
                       AND (n.canonical_name ILIKE :pattern OR n.display_name ILIKE :pattern)
                     LIMIT :top_k
@@ -935,8 +998,8 @@ class GraphRAGService:
                     LEFT JOIN documents d ON d.id = e.document_id
                     WHERE e.user_id = :user_id
                       AND (
-                          (CAST(:folder_id AS uuid) IS NULL) 
-                          OR (d.folder_id = CAST(:folder_id AS uuid))
+                          (CAST(:folder_ids AS uuid[]) IS NULL) 
+                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
                       )
                       AND (
                           e.source_node_id IN (SELECT id FROM anchor_nodes)
@@ -964,8 +1027,8 @@ class GraphRAGService:
                     LEFT JOIN documents d ON d.id = e.document_id
                     WHERE e.user_id = :user_id
                       AND (
-                          (CAST(:folder_id AS uuid) IS NULL) 
-                          OR (d.folder_id = CAST(:folder_id AS uuid))
+                          (CAST(:folder_ids AS uuid[]) IS NULL) 
+                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
                       )
                       AND (
                           e.source_node_id IN (SELECT id FROM hop1_nodes)
@@ -1036,6 +1099,7 @@ class GraphRAGService:
                 "pattern": pattern,
                 "top_k": top_k,
                 "folder_id": folder_id,
+                "folder_ids": effective_folder_ids,
             }
 
         res = await db.execute(cte_sql, params)
@@ -1168,8 +1232,14 @@ class GraphRAGService:
         query_vec: list[float] | None,
         folder_id: UUID | None,
         top_k: int,
+        folder_ids: list[UUID] | None = None,
     ) -> dict[str, Any]:
         """Scan folder community summaries and hub nodes for macroscopic analysis."""
+        effective_folder_ids = (
+            folder_ids
+            if folder_ids is not None
+            else ([folder_id] if folder_id is not None else None)
+        )
         summaries: list[dict[str, Any]] = []
 
         if query_vec is not None:
@@ -1182,7 +1252,10 @@ class GraphRAGService:
                     1 - (embedding <=> CAST(:query_vec AS vector)) AS similarity
                 FROM folder_community_summaries
                 WHERE user_id = :user_id
-                  AND (CAST(:folder_id AS uuid) IS NULL OR folder_id = CAST(:folder_id AS uuid))
+                  AND (
+                      CAST(:folder_ids AS uuid[]) IS NULL
+                      OR folder_id = ANY(CAST(:folder_ids AS uuid[]))
+                  )
                   AND embedding IS NOT NULL
                 ORDER BY embedding <=> CAST(:query_vec AS vector)
                 LIMIT :top_k;
@@ -1192,6 +1265,7 @@ class GraphRAGService:
                 {
                     "user_id": user_id,
                     "folder_id": folder_id,
+                    "folder_ids": effective_folder_ids,
                     "query_vec": f"[{','.join(str(f) for f in query_vec)}]",
                     "top_k": top_k,
                 },
@@ -1213,12 +1287,20 @@ class GraphRAGService:
                 SELECT id, folder_id, summary_text, key_findings
                 FROM folder_community_summaries
                 WHERE user_id = :user_id
-                  AND (CAST(:folder_id AS uuid) IS NULL OR folder_id = CAST(:folder_id AS uuid))
+                  AND (
+                      CAST(:folder_ids AS uuid[]) IS NULL
+                      OR folder_id = ANY(CAST(:folder_ids AS uuid[]))
+                  )
                 LIMIT :top_k;
             """)
             res_sum = await db.execute(
                 summary_sql_basic,
-                {"user_id": user_id, "folder_id": folder_id, "top_k": top_k},
+                {
+                    "user_id": user_id,
+                    "folder_id": folder_id,
+                    "folder_ids": effective_folder_ids,
+                    "top_k": top_k,
+                },
             )
             for r in res_sum.mappings().all():
                 summaries.append(
@@ -1246,11 +1328,11 @@ class GraphRAGService:
             LEFT JOIN documents d ON d.id = n.document_id
             WHERE n.user_id = :user_id
               AND (
-                  (CAST(:folder_id AS uuid) IS NULL)
-                  OR (d.folder_id = CAST(:folder_id AS uuid))
+                  (CAST(:folder_ids AS uuid[]) IS NULL)
+                  OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
                   OR (n.document_id IN (
                       SELECT id FROM documents 
-                      WHERE folder_id = CAST(:folder_id AS uuid) AND user_id = :user_id
+                      WHERE folder_id = ANY(CAST(:folder_ids AS uuid[])) AND user_id = :user_id
                   ))
               )
             GROUP BY n.id, n.node_type, n.canonical_name, n.display_name, n.metadata_json
@@ -1258,7 +1340,13 @@ class GraphRAGService:
             LIMIT :top_k;
         """)
         res_hubs = await db.execute(
-            hubs_sql, {"user_id": user_id, "folder_id": folder_id, "top_k": top_k}
+            hubs_sql,
+            {
+                "user_id": user_id,
+                "folder_id": folder_id,
+                "folder_ids": effective_folder_ids,
+                "top_k": top_k,
+            },
         )
         hub_nodes = []
         for r in res_hubs.mappings().all():

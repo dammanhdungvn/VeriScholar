@@ -66,17 +66,33 @@ router = APIRouter(prefix="/library", tags=["library"])
 )
 async def get_library_graph(
     folder_id: UUID | None = Query(default=None, description="Lọc theo thư mục đề tài (tùy chọn)"),
+    include_subfolders: bool = Query(
+        default=True, description="Bao gồm các tài liệu trong thư mục con"
+    ),
+    include_benchmarks: bool = Query(
+        default=False, description="Bao gồm các đỉnh Dataset & MetricResult trên canvas đồ thị"
+    ),
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> LibraryGraphResponseEnvelope:
     """Retrieve full personal knowledge graph across user's persistent library papers."""
     # 1. Fetch user persistent documents
-    stmt_docs = select(DocumentModel).where(
-        DocumentModel.user_id == current_user.id,
-        DocumentModel.is_persistent.is_(True),
-    )
     if folder_id is not None:
-        stmt_docs = stmt_docs.where(DocumentModel.folder_id == folder_id)
+        from api.services.folder_service import get_descendant_folder_ids
+
+        scoped_folder_ids = await get_descendant_folder_ids(
+            db, current_user.id, folder_id, include_subfolders=include_subfolders
+        )
+        stmt_docs = select(DocumentModel).where(
+            DocumentModel.user_id == current_user.id,
+            DocumentModel.is_persistent.is_(True),
+            DocumentModel.folder_id.in_(scoped_folder_ids),
+        )
+    else:
+        stmt_docs = select(DocumentModel).where(
+            DocumentModel.user_id == current_user.id,
+            DocumentModel.is_persistent.is_(True),
+        )
 
     res_docs = await db.execute(stmt_docs)
     docs = res_docs.scalars().all()
@@ -89,16 +105,75 @@ async def get_library_graph(
     }
     doc_ids = set(docs_by_id.keys())
 
-    # 2. Fetch GraphNodeModel entries (4-entity ontology)
-    stmt_gnodes = select(GraphNodeModel).where(
-        GraphNodeModel.user_id == current_user.id,
-    )
-    if folder_id is not None and doc_ids:
-        stmt_gnodes = stmt_gnodes.where(
-            (GraphNodeModel.document_id.in_(doc_ids)) | (GraphNodeModel.document_id.is_(None))
+    # Empty Folder Isolation: When folder_id is supplied and has no documents,
+    # immediately return empty graph payload instead of falling back to global library.
+    if folder_id is not None and not doc_ids:
+        return LibraryGraphResponseEnvelope(
+            success=True,
+            data=LibraryGraphResponseData(
+                nodes=[],
+                edges=[],
+                communities=[],
+                total_nodes=0,
+                total_edges=0,
+            ),
+            meta=ResponseMeta(),
         )
-    res_gnodes = await db.execute(stmt_gnodes)
-    gnodes = res_gnodes.scalars().all()
+
+    # 2. Fetch GraphNodeModel entries and GraphEdgeModel relations
+    if folder_id is not None:
+        title_candidates = list(docs_by_title.keys()) + [
+            (d.title or d.filename or "").strip() for d in docs if (d.title or d.filename)
+        ]
+        stmt_direct = select(GraphNodeModel).where(
+            GraphNodeModel.user_id == current_user.id,
+            (GraphNodeModel.document_id.in_(doc_ids))
+            | (
+                (GraphNodeModel.node_type == "Paper")
+                & (
+                    GraphNodeModel.canonical_name.in_(title_candidates)
+                    | GraphNodeModel.display_name.in_(title_candidates)
+                )
+            ),
+        )
+        direct_nodes = (await db.execute(stmt_direct)).scalars().all()
+        direct_node_ids = {n.id for n in direct_nodes}
+
+        stmt_edges = select(GraphEdgeModel).where(
+            GraphEdgeModel.user_id == current_user.id,
+            (
+                (GraphEdgeModel.document_id.in_(doc_ids))
+                | (
+                    GraphEdgeModel.source_node_id.in_(direct_node_ids)
+                    & GraphEdgeModel.target_node_id.in_(direct_node_ids)
+                )
+                | (GraphEdgeModel.source_node_id.in_(direct_node_ids))
+                | (GraphEdgeModel.target_node_id.in_(direct_node_ids))
+            ),
+        )
+        raw_edges = (await db.execute(stmt_edges)).scalars().all()
+        edge_node_ids = {e.source_node_id for e in raw_edges} | {
+            e.target_node_id for e in raw_edges
+        }
+        allowed_node_ids = direct_node_ids | edge_node_ids
+
+        stmt_gnodes = select(GraphNodeModel).where(
+            GraphNodeModel.user_id == current_user.id,
+            GraphNodeModel.id.in_(allowed_node_ids),
+        )
+        res_gnodes = await db.execute(stmt_gnodes)
+        gnodes = res_gnodes.scalars().all()
+    else:
+        stmt_gnodes = select(GraphNodeModel).where(
+            GraphNodeModel.user_id == current_user.id,
+        )
+        res_gnodes = await db.execute(stmt_gnodes)
+        gnodes = res_gnodes.scalars().all()
+
+        stmt_edges = select(GraphEdgeModel).where(
+            GraphEdgeModel.user_id == current_user.id,
+        )
+        raw_edges = (await db.execute(stmt_edges)).scalars().all()
 
     nodes_map: dict[str, LibraryGraphNode] = {}
     doc_id_to_node_id: dict[UUID, str] = {}
@@ -186,16 +261,12 @@ async def get_library_graph(
             },
         )
 
-    # 3. Fetch GraphEdgeModel relations
+    # 3. Build GraphEdgeModel relations
     edges_list: list[LibraryGraphEdge] = []
     seen_edges: set[tuple[str, str, str]] = set()
 
     if nodes_map:
-        stmt_gedges = select(GraphEdgeModel).where(
-            GraphEdgeModel.user_id == current_user.id,
-        )
-        res_gedges = await db.execute(stmt_gedges)
-        for ge in res_gedges.scalars().all():
+        for ge in raw_edges:
             s_id = str(ge.source_node_id)
             t_id = str(ge.target_node_id)
             if s_id in nodes_map and t_id in nodes_map and s_id != t_id:
@@ -211,8 +282,6 @@ async def get_library_graph(
                             weight=ge.weight or 1.0,
                         )
                     )
-                    nodes_map[s_id].degree += 1
-                    nodes_map[t_id].degree += 1
 
     # 4. Bibliographic citation links from reference_items
     if doc_ids:
@@ -247,8 +316,6 @@ async def get_library_graph(
                             weight=1.0,
                         )
                     )
-                    nodes_map[src_id].degree += 1
-                    nodes_map[target_id].degree += 1
 
     # 5. Connect related documents in user's library if no citation edges yet
     doc_id_list = list(nodes_map.keys())
@@ -265,15 +332,113 @@ async def get_library_graph(
                     weight=0.8,
                 )
             )
-            nodes_map[s_id].degree += 1
-            nodes_map[t_id].degree += 1
 
-    # 6. Calculate in-degree citation count for nodes based on CITES relations
+    # 6. Attach per-paper benchmarks and formulas metadata from incident nodes / edges
+    paper_nodes = [n for n in nodes_map.values() if n.type == "Paper"]
+    for p_node in paper_nodes:
+        p_meta = p_node.metadata
+        p_doc_id = p_meta.get("paper_id") or p_meta.get("document_id")
+
+        existing_benchmarks = list(p_meta.get("benchmarks") or [])
+        # Find all MetricResult nodes connected to this paper via incident edges or document_id
+        for e in edges_list:
+            other_id = None
+            if e.source == p_node.id:
+                other_id = e.target
+            elif e.target == p_node.id:
+                other_id = e.source
+
+            if other_id and other_id in nodes_map:
+                cand_node = nodes_map[other_id]
+                if cand_node.type == "MetricResult":
+                    cand_meta = cand_node.metadata or {}
+                    b_entry = {
+                        "dataset": cand_meta.get("dataset"),
+                        "metric": (
+                            cand_meta.get("metric_name")
+                            or cand_meta.get("metric")
+                            or cand_node.label
+                        ),
+                        "value": cand_meta.get("value"),
+                        "unit": cand_meta.get("unit"),
+                    }
+                    if not any(
+                        b.get("metric") == b_entry["metric"]
+                        and b.get("dataset") == b_entry["dataset"]
+                        for b in existing_benchmarks
+                    ):
+                        existing_benchmarks.append(b_entry)
+
+        # Also check all MetricResult nodes that have matching document_id
+        if p_doc_id:
+            for n in nodes_map.values():
+                if n.type == "MetricResult":
+                    n_doc_id = n.metadata.get("document_id") or n.metadata.get("paper_id")
+                    if n_doc_id and str(n_doc_id) == str(p_doc_id):
+                        cand_meta = n.metadata or {}
+                        b_entry = {
+                            "dataset": cand_meta.get("dataset"),
+                            "metric": (
+                                cand_meta.get("metric_name") or cand_meta.get("metric") or n.label
+                            ),
+                            "value": cand_meta.get("value"),
+                            "unit": cand_meta.get("unit"),
+                        }
+                        if not any(
+                            b.get("metric") == b_entry["metric"]
+                            and b.get("dataset") == b_entry["dataset"]
+                            for b in existing_benchmarks
+                        ):
+                            existing_benchmarks.append(b_entry)
+
+        if existing_benchmarks:
+            p_meta["benchmarks"] = existing_benchmarks
+
+        # Formulas
+        existing_formulas = list(p_meta.get("formulas") or [])
+        for e in edges_list:
+            other_id = None
+            if e.source == p_node.id:
+                other_id = e.target
+            elif e.target == p_node.id:
+                other_id = e.source
+
+            if other_id and other_id in nodes_map:
+                cand_node = nodes_map[other_id]
+                if cand_node.type == "Formula":
+                    cand_meta = cand_node.metadata or {}
+                    f_entry = {
+                        "name": cand_node.label,
+                        "latex": cand_meta.get("latex") or cand_meta.get("description", ""),
+                        "bottleneck_solved": cand_meta.get("bottleneck_solved"),
+                    }
+                    if not any(f.get("name") == f_entry["name"] for f in existing_formulas):
+                        existing_formulas.append(f_entry)
+
+        if existing_formulas:
+            p_meta["formulas"] = existing_formulas
+
+    # 7. Filter out Dataset and MetricResult nodes if include_benchmarks is False
+    if not include_benchmarks:
+        nodes_map = {
+            nid: n for nid, n in nodes_map.items() if n.type not in ("Dataset", "MetricResult")
+        }
+        edges_list = [e for e in edges_list if e.source in nodes_map and e.target in nodes_map]
+
+    # 8. Calculate node degrees and citation counts
+    for n in nodes_map.values():
+        n.degree = 0
+        n.citation_count = 0
+
     for edge in edges_list:
+        if edge.source in nodes_map:
+            nodes_map[edge.source].degree += 1
+        if edge.target in nodes_map:
+            nodes_map[edge.target].degree += 1
         if edge.relation == "CITES" and edge.target in nodes_map:
             nodes_map[edge.target].citation_count += 1
 
-    # 7. Partition communities via Louvain
+    # 9. Partition communities via Louvain
     raw_nodes = [{"id": n.id, "label": n.label, "type": n.type} for n in nodes_map.values()]
     raw_edges = [{"source": e.source, "target": e.target, "weight": e.weight} for e in edges_list]
     node_to_comm, comms_data = GraphCommunityService.partition_communities(

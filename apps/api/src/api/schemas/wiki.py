@@ -103,6 +103,19 @@ class WikiPageResponse(BaseModel):
     updated_at: datetime = Field(description="Last update timestamp")
 
 
+class CompileWikiRequest(BaseModel):
+    """Request payload for compiling academic wiki pages from user documents."""
+
+    folder_id: UUID | None = Field(
+        default=None,
+        description="Optional folder UUID filter for scoped compilation",
+    )
+    include_subfolders: bool = Field(
+        default=True,
+        description="Whether to compile documents in descendant subfolders",
+    )
+
+
 class ResearchGapsRequest(BaseModel):
     """Request payload for cross-paper research gap synthesis."""
 

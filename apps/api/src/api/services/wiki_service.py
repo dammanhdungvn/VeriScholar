@@ -7,6 +7,7 @@ seamless compilation of WikiPageDraft domain models into Markdown with [[wikilin
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -19,6 +20,67 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = structlog.get_logger("api.services.wiki_service")
+
+UUID_REGEX = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+PAPER_UUID_REGEX = re.compile(
+    r"^Paper\s+[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+    re.IGNORECASE,
+)
+HEX32_REGEX = re.compile(r"^[0-9a-fA-F]{32}[-_ ]*")
+UUID_PREFIX_REGEX = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}[-_ ]*"
+)
+
+
+def resolve_clean_paper_title(
+    title: str | None,
+    filename: str | None,
+    first_chunk_text: str | None = None,
+) -> str:
+    """Resolve a clean, human-readable academic paper title.
+
+    Guarantees that raw UUID strings or 'Paper <uuid>' fallbacks are never returned or persisted.
+    1. Prefer non-empty title unless it matches 'Paper <uuid>' or is a raw UUID.
+    2. Next strip extension, leading UUID hashes, and normalize separators from filename.
+    3. Next extract first non-empty heading line from first_chunk_text.
+    4. Ultimate fallback: 'Untitled Academic Paper'.
+    """
+    if title:
+        candidate_title = title.strip()
+        if candidate_title and not PAPER_UUID_REGEX.match(candidate_title):
+            # Exclude if candidate_title is just a bare 36-char UUID
+            if not (len(candidate_title) == 36 and UUID_REGEX.fullmatch(candidate_title)):
+                return candidate_title
+
+    if filename:
+        cand_name = filename.strip()
+        # Strip extension (.pdf, .PDF, etc.)
+        cand_name = re.sub(r"\.[a-zA-Z0-9]+$", "", cand_name).strip()
+        # Strip leading UUID or hex32 prefix
+        cand_name = UUID_PREFIX_REGEX.sub("", cand_name)
+        cand_name = HEX32_REGEX.sub("", cand_name)
+        # Replace underscores and hyphens with spaces
+        cand_name = re.sub(r"[-_]+", " ", cand_name).strip()
+        cand_name = re.sub(r"\s+", " ", cand_name)
+
+        if cand_name and not UUID_REGEX.fullmatch(cand_name):
+            return cand_name
+
+    if first_chunk_text:
+        for line in first_chunk_text.splitlines():
+            clean_line = re.sub(r"^#+\s*", "", line).strip()
+            clean_line = re.sub(r"[*_`]+", "", clean_line).strip()
+            if (
+                clean_line
+                and len(clean_line) >= 3
+                and not PAPER_UUID_REGEX.match(clean_line)
+                and not UUID_REGEX.fullmatch(clean_line)
+            ):
+                return clean_line[:200]
+
+    return "Untitled Academic Paper"
 
 
 class WikiService:
@@ -100,6 +162,7 @@ class WikiService:
         limit: int = 50,
         offset: int = 0,
         folder_id: UUID | None = None,
+        folder_ids: set[UUID] | list[UUID] | None = None,
         page_type: str | None = None,
         db: AsyncSession | None = None,
     ) -> list[WikiPageModel]:
@@ -144,7 +207,9 @@ class WikiService:
             .limit(limit)
         )
 
-        if folder_id is not None:
+        if folder_ids is not None:
+            stmt = stmt.where(WikiPageModel.folder_id.in_(folder_ids))
+        elif folder_id is not None:
             stmt = stmt.where(WikiPageModel.folder_id == folder_id)
 
         if page_type is not None:
@@ -157,6 +222,7 @@ class WikiService:
         self,
         user_id: UUID,
         folder_id: UUID | None = None,
+        folder_ids: set[UUID] | list[UUID] | None = None,
         page_type: str | None = None,
         db: AsyncSession | None = None,
     ) -> int:
@@ -166,7 +232,9 @@ class WikiService:
             user_id = UUID(str(user_id))
 
         stmt = select(func.count(WikiPageModel.id)).where(WikiPageModel.user_id == user_id)
-        if folder_id is not None:
+        if folder_ids is not None:
+            stmt = stmt.where(WikiPageModel.folder_id.in_(folder_ids))
+        elif folder_id is not None:
             stmt = stmt.where(WikiPageModel.folder_id == folder_id)
         if page_type is not None:
             stmt = stmt.where(WikiPageModel.page_type == page_type)

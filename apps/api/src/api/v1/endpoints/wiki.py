@@ -20,6 +20,7 @@ from api.db.session import get_db
 from api.deps import get_current_user, get_wiki_service
 from api.schemas.error import ErrorResponse
 from api.schemas.wiki import (
+    CompileWikiRequest,
     ResearchGapsRequest,
     ResearchGapsResponse,
     ResearchGapsResponseEnvelope,
@@ -33,7 +34,7 @@ from api.schemas.wiki import (
 )
 from api.services.wiki_service import WikiService
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = structlog.get_logger("api.endpoints.wiki")
@@ -57,6 +58,9 @@ router = APIRouter(prefix="/library", tags=["wiki"])
 )
 async def list_wiki_pages(
     folder_id: UUID | None = Query(default=None, description="Lọc theo ID thư mục đề tài"),
+    include_subfolders: bool = Query(
+        default=True, description="Bao gồm các trang Wiki trong thư mục con"
+    ),
     page_type: str | None = Query(default=None, description="Lọc theo loại trang"),
     limit: int = Query(default=50, ge=1, le=100, description="Số lượng bản ghi tối đa"),
     offset: int = Query(default=0, ge=0, description="Vị trí bắt đầu"),
@@ -71,6 +75,7 @@ async def list_wiki_pages(
     await repair_corrupted_landmark_wiki_pages(db, user_id=current_user.id)
 
     # 1. Validate folder existence if folder_id is provided
+    scoped_folder_ids: set[UUID] | None = None
     if folder_id is not None:
         folder_stmt = select(FolderModel).where(
             FolderModel.id == folder_id,
@@ -88,23 +93,44 @@ async def list_wiki_pages(
                 },
             )
 
-    # 2. Get total matching count
-    total = await wiki_service.count_pages(
-        user_id=current_user.id,
-        folder_id=folder_id,
-        page_type=page_type,
-        db=db,
-    )
+        if include_subfolders:
+            from api.services.folder_service import get_descendant_folder_ids
 
-    # 3. Retrieve paginated records
-    pages = await wiki_service.list_pages(
-        user_id=current_user.id,
-        limit=limit,
-        offset=offset,
-        folder_id=folder_id,
-        page_type=page_type,
-        db=db,
-    )
+            scoped_folder_ids = await get_descendant_folder_ids(
+                db, current_user.id, folder_id, include_subfolders=True
+            )
+
+    # 2. Get total matching count
+    if scoped_folder_ids is not None:
+        total = await wiki_service.count_pages(
+            user_id=current_user.id,
+            folder_ids=scoped_folder_ids,
+            page_type=page_type,
+            db=db,
+        )
+        pages = await wiki_service.list_pages(
+            user_id=current_user.id,
+            limit=limit,
+            offset=offset,
+            folder_ids=scoped_folder_ids,
+            page_type=page_type,
+            db=db,
+        )
+    else:
+        total = await wiki_service.count_pages(
+            user_id=current_user.id,
+            folder_id=folder_id,
+            page_type=page_type,
+            db=db,
+        )
+        pages = await wiki_service.list_pages(
+            user_id=current_user.id,
+            limit=limit,
+            offset=offset,
+            folder_id=folder_id,
+            page_type=page_type,
+            db=db,
+        )
 
     # 4. Map to summary DTOs
     page_summaries: list[WikiPageSummary] = []
@@ -453,20 +479,139 @@ async def synthesize_research_gaps(
 @router.post(
     "/wiki:compile",
     response_model=WikiListResponseEnvelope,
-    summary="Biên soạn lại toàn bộ các trang Wiki từ kho tài liệu cá nhân",
-    description="Quét toàn bộ tài liệu trong thư viện để biên soạn tự động các trang Wiki.",
+    summary="Biên soạn lại các trang Wiki từ kho tài liệu cá nhân",
+    description="Quét tài liệu trong thư viện hoặc thư mục để biên soạn tự động các trang Wiki.",
 )
 async def compile_all_wiki_pages(
+    payload: CompileWikiRequest | None = None,
     current_user: UserModel = Depends(get_current_user),
     wiki_service: WikiService = Depends(get_wiki_service),
     db: AsyncSession = Depends(get_db),
 ) -> WikiListResponseEnvelope:
     """Compile or re-seed academic wiki pages for current user."""
-    from api.services.landmark_papers_seeder import seed_landmark_wiki_pages_for_user
+    from api.db.models.chunk import DocumentChunkModel
+    from api.services.folder_service import get_descendant_folder_ids
+    from api.services.wiki_service import resolve_clean_paper_title
+    from core.models.wiki import WikiPageDraft
 
-    await seed_landmark_wiki_pages_for_user(db, current_user.id)
+    folder_id = payload.folder_id if payload else None
+    include_subfolders = payload.include_subfolders if payload else True
+
+    if folder_id is not None:
+        folder_stmt = select(FolderModel).where(
+            FolderModel.id == folder_id,
+            FolderModel.user_id == current_user.id,
+        )
+        folder_res = await db.execute(folder_stmt)
+        if folder_res.scalar_one_or_none() is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "code": "FOLDER_NOT_FOUND",
+                    "message": "Không tìm thấy thư mục đề tài yêu cầu.",
+                    "field": "folder_id",
+                    "action": "Chọn thư mục tồn tại trong cây thư mục cá nhân.",
+                },
+            )
+
+        scoped_folder_ids = await get_descendant_folder_ids(
+            db, current_user.id, folder_id, include_subfolders=include_subfolders
+        )
+        doc_stmt = select(DocumentModel).where(
+            DocumentModel.user_id == current_user.id,
+            DocumentModel.folder_id.in_(scoped_folder_ids),
+        )
+        docs = (await db.execute(doc_stmt)).scalars().all()
+
+        for doc in docs:
+            chunk_stmt = (
+                select(DocumentChunkModel.content)
+                .where(DocumentChunkModel.document_id == doc.id)
+                .order_by(DocumentChunkModel.chunk_index.asc())
+                .limit(1)
+            )
+            first_chunk = (await db.execute(chunk_stmt)).scalar_one_or_none()
+            title = resolve_clean_paper_title(doc.title, doc.filename, first_chunk)
+            sections_payload = {
+                "Nội dung chính": (
+                    first_chunk[:1000] if first_chunk else "Chưa có nội dung trích xuất."
+                )
+            }
+            draft = WikiPageDraft(
+                title=title,
+                summary=f"Tài liệu khoa học đã biên soạn: {title}",
+                key_insights=[f"Nguồn trích xuất từ văn bản bài báo {title}"],
+                sections=sections_payload,
+                related_concepts=[],
+                custom_metadata={"source_document_id": str(doc.id)},
+            )
+            await wiki_service.save_page(
+                db=db,
+                user_id=current_user.id,
+                draft=draft,
+                folder_id=doc.folder_id,
+                page_type="paper",
+            )
+        await db.commit()
+
+        return await list_wiki_pages(
+            folder_id=folder_id,
+            include_subfolders=include_subfolders,
+            page_type=None,
+            limit=50,
+            offset=0,
+            current_user=current_user,
+            wiki_service=wiki_service,
+            db=db,
+        )
+
+    # When folder_id is None:
+    total_docs_stmt = select(func.count(DocumentModel.id)).where(
+        DocumentModel.user_id == current_user.id
+    )
+    total_docs = (await db.execute(total_docs_stmt)).scalar_one() or 0
+
+    if total_docs == 0:
+        from api.services.landmark_papers_seeder import seed_landmark_wiki_pages_for_user
+
+        await seed_landmark_wiki_pages_for_user(db, current_user.id)
+    else:
+        doc_stmt = select(DocumentModel).where(DocumentModel.user_id == current_user.id)
+        docs = (await db.execute(doc_stmt)).scalars().all()
+        for doc in docs:
+            chunk_stmt = (
+                select(DocumentChunkModel.content)
+                .where(DocumentChunkModel.document_id == doc.id)
+                .order_by(DocumentChunkModel.chunk_index.asc())
+                .limit(1)
+            )
+            first_chunk = (await db.execute(chunk_stmt)).scalar_one_or_none()
+            title = resolve_clean_paper_title(doc.title, doc.filename, first_chunk)
+            sections_payload = {
+                "Nội dung chính": (
+                    first_chunk[:1000] if first_chunk else "Chưa có nội dung trích xuất."
+                )
+            }
+            draft = WikiPageDraft(
+                title=title,
+                summary=f"Tài liệu khoa học đã biên soạn: {title}",
+                key_insights=[f"Nguồn trích xuất từ văn bản bài báo {title}"],
+                sections=sections_payload,
+                related_concepts=[],
+                custom_metadata={"source_document_id": str(doc.id)},
+            )
+            await wiki_service.save_page(
+                db=db,
+                user_id=current_user.id,
+                draft=draft,
+                folder_id=doc.folder_id,
+                page_type="paper",
+            )
+        await db.commit()
+
     return await list_wiki_pages(
         folder_id=None,
+        include_subfolders=True,
         page_type=None,
         limit=50,
         offset=0,
