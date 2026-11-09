@@ -4,23 +4,30 @@
 
 ## 1. Trạng thái & Điểm neo Hiện tại
 * **Nhánh Git:** `feat/production-rag-langfuse-graphrag-coauthor`
-* **Tiến độ vừa hoàn thành:**
-  * **Redesign Trang Khám phá (`/search` & `/discovery`) - Phương án Warm Academic Minimalist:**
-    * Hero centered layout khi chưa có query: typography serif ấm áp, search bar trung tâm bóng mờ thanh lịch, chip gợi ý đề tài nghiên cứu.
-    * Curated 2x2 Landmark Papers Showcase (`Attention Is All You Need`, `Direct Preference Optimization`, `Retrieval-Augmented Generation`, `ResNet`): hiển thị tag, trực giác 1 dòng, 1-click "Mở Đọc Sâu" (trực tiếp tạo session và chuyển trang `/reading/{id}`) và "Xem liên quan".
-    * Thanh tìm kiếm sticky trên top khi có kết quả hoặc đang tải kèm bộ lọc Filter Pills (Tất cả, Open Access PDF, Đã bình duyệt).
-    * Nút "Trang khám phá" đưa người dùng trở lại màn hình Hero bất cứ lúc nào.
-  * **Backend & 3 Trợ Lý AI Đã Chuẩn Hóa:** OpenAI Responses API schema phẳng, client injection, normalize reasoning, persist chat localStorage.
+* **Tiến độ vừa hoàn thành (Pillar A & Pillar B - Toàn bộ 9 Yêu Cầu Nâng Cấp):**
+  * **Trụ cột A (Unified Assistant UI & Omnichannel Sessions):**
+    * Đồng bộ vỏ UI chatbot sang `/writing` và `/graph`: Popover căn phải chống tràn, KaTeX, trace "Suy luận", chip gợi ý, thread switcher.
+    * Multi-thread chat persistence lưu PostgreSQL qua `ResearchSessionModel` (`workspace_type IN ('reading', 'writing', 'graph')`, `draft_id`, `folder_id`).
+    * Sửa triệt để layout sidebar cabinet 3 vùng flex (`DashboardTaskbar.tsx`): Avatar / Profile bar không bao giờ bị che/tràn, kèm bộ lọc `Recents` Perplexity-style.
+    * Trang `/sessions` quản lý session kiểu Claude: tìm kiếm, tab workspace, chọn hàng loạt (Select/Deselect all), batch archive/delete.
+  * **Trụ cột B (Provenance Formula Graph, Strict Subgraph & Creative Wiki):**
+    * Mở rộng bản thể luận tri thức: node types (`Formula`, `Concept`), edges (`REQUIRES`, `DERIVES_FROM`, `SOLVES_BOTTLENECK`, `DEFINED_IN`), và wiki pages (`paper`, `formula`).
+    * Trích xuất & Seeder Formula DAG cho landmark papers (`Bahdanau` -> `Transformer` -> `LoRA` / `FlashAttention`, `RLHF` -> `DPO`).
+    * Khóa rò rỉ thư mục `/library`: thư mục rỗng trả 0 đỉnh, BFS đệ quy thư mục con, xóa bỏ hoàn toàn fallback title `"Paper <uuid>"`.
+    * Bộ lọc subgraph triệt để (`subgraphBuilder.ts`): loại bỏ hoàn toàn các node mờ đen/mất kết nối khỏi physics simulation D3, tự động tổng hợp cạnh cầu nối ảo (`BRIDGE`) nét đứt.
+    * Ngăn kéo `PaperInspectionDrawer`: công thức KaTeX và bảng kết quả thực nghiệm (`Dataset | Metric | Score`).
+    * Top-left Folder Scope Pill trên `/graph` (`?folder=<id>`) và shortcut `"Xem Graph ↗"` từ thẻ thư mục `/library`.
+    * Creative Wiki: 4 tab (`Tất cả`, `Papers`, `Công thức & Khái niệm`, `Khoảng trống NC`), `PaperLineageDossier` (Evolution Ribbon, KaTeX Formula Stepper, `MiniEgoGraph` 1-hop), `FormulaDerivationView`, `PaperComparisonModal` so sánh đối chiếu, 1-click kích hoạt Trợ lý AI.
 * **4 Cổng Kiểm Thử Đều XANH 100%:**
-  1. `uv run ruff check .agents/hooks . && uv run ruff format --check .agents/hooks .` (PASSED).
-  2. `uv run pytest` (619/619 PASSED).
-  3. `npm --prefix apps/web run test` (64 files / 312 tests PASSED).
-  4. `npm --prefix apps/web run build` (PASSED trong 2.38s).
+  1. `uv run ruff check apps/api packages/core && uv run ruff format --check apps/api packages/core` (PASSED).
+  2. `uv run pytest` (647/647 PASSED).
+  3. `npm --prefix apps/web run test` (73 files / 386 tests PASSED).
+  4. `npm --prefix apps/web run build` (PASSED trong 1.72s).
 
 ## 2. Hệ thống Đang Ổn Định — Cấm Làm Hỏng (Protected Invariants)
 * **3 Trợ lý AI (`/reading`, `/graph`, `/writing`):** Tuyệt đối tuân thủ OpenAI Responses API schema phẳng, chỉ dùng 4 canonical models: `gpt-6-luna` (mặc định), `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`. Không đưa model cũ vào UI hay default.
-* **Giao diện Discovery/Search:** Trải nghiệm Warm Academic Minimalist, hỗ trợ cả Open Access PDF và Abstract Only, phân luồng mở phiên đọc an toàn qua `discoveryApi.openReading`.
 * **Ranh giới Kiến trúc (`apps/api/tests/test_architecture_boundary.py`):** Cô lập Hexagonal `packages/core`, cấm `aiosqlite/sqlite3/neo4j`, cấm URL `file:///` trong Markdown, các cổng kiểm tra Agent Harness.
+* **Quy tắc cô lập thư mục Graph & Wiki:** Mọi truy vấn theo folder bắt buộc phải đi qua cycle-safe BFS `get_descendant_folder_ids` và loại trừ tuyệt đối tài liệu ngoài phạm vi.
 
 ## 3. Việc Kế Tiếp
-* Tiếp tục hoàn thiện các tính năng mở rộng theo bản đồ 23 Painpoints trong [`PRODUCT_NORTH_STAR.md`](./PRODUCT_NORTH_STAR.md) (GraphWiki multi-hop synthesis, LaTeX diff preview & compile logs refinement).
+* Tiếp tục hoàn thiện các tính năng mở rộng theo bản đồ 23 Painpoints trong [`PRODUCT_NORTH_STAR.md`](./PRODUCT_NORTH_STAR.md) (LaTeX diff preview & CLSI compile logs refinement).
