@@ -118,7 +118,7 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
       />
     );
 
-    expect(screen.getByPlaceholderText(/Lọc thực thể/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/Filter nodes by name|Lọc thực thể/i)).toBeInTheDocument();
     expect(screen.getByText(/Transformer Architectures/i)).toBeInTheDocument();
     expect(screen.getByText(/Attention Mechanisms/i)).toBeInTheDocument();
   });
@@ -133,7 +133,7 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
       />
     );
 
-    const select = screen.getByRole("combobox", { name: /Lọc theo cụm cộng đồng/i });
+    const select = screen.getByRole("combobox", { name: /Filter by community/i });
     fireEvent.change(select, { target: { value: "0" } });
     expect(handleSelectCommunity).toHaveBeenCalledWith(
       expect.objectContaining({ label: "Transformer Architectures" })
@@ -149,17 +149,17 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
     );
 
     // Entity filter buttons exist with counts
-    expect(screen.getByRole("button", { name: /^Tất cả\s*3/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Bài báo\s*2/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Phương pháp & Khái niệm\s*1/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Công thức\s*0/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Hiện Benchmark/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^All\s*3|^Tất cả\s*3/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Papers\s*2|^Bài báo\s*2/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Methods & Concepts\s*1|^Phương pháp & Khái niệm\s*1/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Formulas\s*0|^Công thức\s*0/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Show Benchmarks|Hiện Benchmark/i })).toBeInTheDocument();
 
     // Floating legend displays entity categories
-    expect(screen.getByText("📄 Bài báo")).toBeInTheDocument();
-    expect(screen.getByText("⚡ Phương pháp")).toBeInTheDocument();
-    expect(screen.getByText("📊 Tập dữ liệu")).toBeInTheDocument();
-    expect(screen.getByText("🎯 Chỉ số")).toBeInTheDocument();
+    expect(screen.getByText("📄 Paper")).toBeInTheDocument();
+    expect(screen.getByText("⚡ Method")).toBeInTheDocument();
+    expect(screen.getByText("📊 Dataset")).toBeInTheDocument();
+    expect(screen.getByText("🎯 Metric")).toBeInTheDocument();
   });
 
   it("handles trackpad wheel pan event gracefully without zoom explosion", () => {

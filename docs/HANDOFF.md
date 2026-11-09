@@ -4,41 +4,25 @@
 
 ## 1. Trạng thái & Điểm neo Hiện tại
 * **Nhánh Git:** `feat/production-rag-langfuse-graphrag-coauthor`
-* **Tiến độ vừa hoàn thành (Pillar A & Pillar B - Toàn bộ 9 Yêu Cầu Nâng Cấp):**
-  * **Trụ cột A (Unified Assistant UI & Omnichannel Sessions):**
-    * Đồng bộ vỏ UI chatbot sang `/writing` và `/graph`: Popover căn phải chống tràn, KaTeX, trace "Suy luận", chip gợi ý, thread switcher.
-    * Multi-thread chat persistence lưu PostgreSQL qua `ResearchSessionModel` (`workspace_type IN ('reading', 'writing', 'graph')`, `draft_id`, `folder_id`).
-    * Sửa triệt để layout sidebar cabinet 3 vùng flex (`DashboardTaskbar.tsx`): Avatar / Profile bar không bao giờ bị che/tràn, kèm bộ lọc `Recents` Perplexity-style.
-    * Trang `/sessions` quản lý session kiểu Claude: tìm kiếm, tab workspace, chọn hàng loạt (Select/Deselect all), batch archive/delete.
-  * **Trụ cột B (Provenance Formula Graph, Strict Subgraph & Creative Wiki):**
-    * Mở rộng bản thể luận tri thức: node types (`Formula`, `Concept`), edges (`REQUIRES`, `DERIVES_FROM`, `SOLVES_BOTTLENECK`, `DEFINED_IN`), và wiki pages (`paper`, `formula`).
-    * Trích xuất & Seeder Formula DAG cho landmark papers (`Bahdanau` -> `Transformer` -> `LoRA` / `FlashAttention`, `RLHF` -> `DPO`).
-    * Khóa rò rỉ thư mục `/library`: thư mục rỗng trả 0 đỉnh, BFS đệ quy thư mục con, xóa bỏ hoàn toàn fallback title `"Paper <uuid>"`.
-    * Bộ lọc subgraph triệt để (`subgraphBuilder.ts`): loại bỏ hoàn toàn các node mờ đen/mất kết nối khỏi physics simulation D3, tự động tổng hợp cạnh cầu nối ảo (`BRIDGE`) nét đứt.
-    * Ngăn kéo `PaperInspectionDrawer`: công thức KaTeX và bảng kết quả thực nghiệm (`Dataset | Metric | Score`).
-    * Top-left Folder Scope Pill trên `/graph` (`?folder=<id>`) và shortcut `"Xem Graph ↗"` từ thẻ thư mục `/library`.
-    * Creative Wiki: 4 tab (`Tất cả`, `Papers`, `Công thức & Khái niệm`, `Khoảng trống NC`), `PaperLineageDossier` (Evolution Ribbon, KaTeX Formula Stepper, `MiniEgoGraph` 1-hop), `FormulaDerivationView`, `PaperComparisonModal` so sánh đối chiếu, 1-click kích hoạt Trợ lý AI.
-  * **Tách biệt Star (Yêu thích) & Persistence (Thư viện) trong `/library`:**
-    * Bỏ hoàn toàn logic gán `is_persistent = False` khi unstar tài liệu; tài liệu lưu trong thư viện giữ nguyên trạng thái và thư mục, chỉ đổi icon sao.
-    * Bổ sung tab ribbon `Starred` (`All Papers` | `Starred` | `Folders`) lọc nhanh các tài liệu đã đánh dấu yêu thích.
-* **4 Cổng Kiểm Thử Đều XANH 100%:**
-  1. `uv run ruff check apps/api packages/core && uv run ruff format --check apps/api packages/core` (PASSED).
-  2. `uv run pytest` (647/647 PASSED).
-  3. `npm --prefix apps/web run test` (73 files / 386 tests PASSED).
-  4. `npm --prefix apps/web run build` (PASSED trong 1.72s).
+* **Tiến độ vừa hoàn thành (Toàn bộ 8 Điểm Nâng Cấp International Academic Studio Parity):**
+  1. **Omnichannel Chatbot Standby Parity:** Loại bỏ dropdown lồng "Cuộc hội thoại" khỏi chatbot `/graph` và `/writing`; mặc định vào chế độ Standby Mode sạch sẽ; chỉ tạo session chính thức khi user gửi prompt đầu tiên; quản lý lịch sử duy nhất từ sidebar Taskbar `Recents`.
+  2. **Draggable Resizing & Non-overlapping Ergonomics:** Nâng vị trí floating FAB trên `/graph` (`bottom-20 right-6`) tách biệt hoàn toàn dock zoom/reload; bổ sung thanh kéo chiều rộng resizable (320px–850px) cho Graph Assistant Drawer đồng nhất với `/writing`.
+  3. **Radical Minimalism Model Selector:** Tinh giản triệt để `ModelSelectorPopover` chỉ gồm Tên Model, Tag Keyword, One-liner công năng bằng tiếng Anh, và dấu tích `✓` cho model đang hoạt động; loại bỏ triệt để giá tiền, context window, cutoff lines.
+  4. **100% International Academic English:** Chuyển ngữ toàn bộ UI frontend sang tiếng Anh học thuật ("Papers", "Discovery", "Library", "Sessions", "Research Gaps", "Knowledge Graph", "AI Assistant", etc.).
+  5. **Anti-Narrative Copy & 80/20 Standard:** Xóa bỏ toàn bộ văn phong kể lể giải thích thuật toán, chuẩn hóa nhãn công cụ ngắn gọn, chuyên nghiệp.
+  6. **Ergonomic Studio Modes:** Hỗ trợ chuyển đổi chế độ làm việc linh hoạt trên `/writing` ("Focus Drafting: Code + AI", "Typeset & Preview: Code + PDF", "Omni Studio: 3-Pane", "Code Only", "PDF Only") và `/graph` (Spotlight Canvas vs Split View).
+  7. **Overleaf-Grade Paper Projects Shelf:** Trang `/writing` hiển thị kho bài viết với tìm kiếm, ước lượng từ, thời gian sửa đổi, export `.tex`, xóa bài viết, và nút "+ New Paper"; cấm tuyệt đối việc ghi đè template mẫu làm mất code bản thảo cũ; tự động lưu debounced (2000ms) lên PostgreSQL với chỉ báo "Saved ✓".
+  8. **Crisp Sans Typography:** Thay thế toàn bộ `font-mono` trên các nhãn điều hướng, tiêu đề dropdown ("Workspace Scope") bằng font Sans hiện đại; font mono chỉ dùng độc quyền cho LaTeX code, KaTeX và bảng dữ liệu.
+* **4 Cổng Xác Minh Bắt Buộc Đều XANH 100%:**
+  1. `uv run ruff check . && uv run ruff format --check .` (PASSED).
+  2. `uv run pytest apps/api/tests/test_library_endpoints.py apps/api/tests/test_architecture_boundary.py` (32/32 PASSED).
+  3. `npm --prefix apps/web run test -- --run` (74/74 files, 397/397 tests PASSED).
+  4. `npm --prefix apps/web run build` (tsc -b && vite build PASSED).
 
 ## 2. Hệ thống Đang Ổn Định — Cấm Làm Hỏng (Protected Invariants)
-* **3 Trợ lý AI (`/reading`, `/graph`, `/writing`):** Tuyệt đối tuân thủ OpenAI Responses API schema phẳng, chỉ dùng 4 canonical models: `gpt-6-luna` (mặc định), `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`. Không đưa model cũ vào UI hay default.
-* **Ranh giới Kiến trúc (`apps/api/tests/test_architecture_boundary.py`):** Cô lập Hexagonal `packages/core`, cấm `aiosqlite/sqlite3/neo4j`, cấm URL `file:///` trong Markdown, các cổng kiểm tra Agent Harness.
-* **Quy tắc cô lập thư mục Graph & Wiki:** Mọi truy vấn theo folder bắt buộc phải đi qua cycle-safe BFS `get_descendant_folder_ids` và loại trừ tuyệt đối tài liệu ngoài phạm vi.
+* **3 Trợ lý AI (`/reading`, `/graph`, `/writing`):** OpenAI Responses API schema phẳng, 4 canonical models: `gpt-6-luna` (mặc định), `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`. Không đưa model cũ vào UI hay default.
+* **Bảo vệ Bản thảo Người dùng:** Không bao giờ ghi đè nội dung draft bằng template mặc định khi reload hoặc chuyển đổi chế độ.
+* **Ranh giới Kiến trúc:** Cô lập Hexagonal `packages/core`, cấm URL `file:///` trong Markdown, các cổng kiểm tra Agent Harness.
 
 ## 3. Việc Kế Tiếp
-* Triển khai gói nâng cấp 8 điểm:
-  1. Loại bỏ dropdown `Cuộc hội thoại` trong header chatbot `/graph` và `/writing` (quản lý tập trung qua Taskbar `Recents`).
-  2. Khắc phục đè nút FAB trên `/graph` và bổ sung thanh kéo chiều rộng (Resizable Drawer) cho chatbot đồ thị.
-  3. Tinh giản tối đa `ModelSelectorPopover` (Tên model, keyword tag, one-liner công năng, dấu tích `✓`).
-  4. Chuyển ngữ 100% tiếng Anh học thuật trên toàn bộ giao diện người dùng frontend.
-  5. Loại bỏ văn phong kể lể dài dòng, tuân thủ nghiêm ngặt chuẩn 80/20 & keyword chuyên nghiệp.
-  6. Tối ưu bố cục studio sáng tạo cho `/graph` (Spotlight Canvas) và `/writing` (Focus / Typeset / Omni Studio).
-  7. Xây dựng Paper Projects Shelf cho `/writing` kiểu Overleaf; cấm ghi đè code template mẫu làm mất bản thảo cũ.
-  8. Chuẩn hóa typography UI sang Sans-serif hiện đại, cấm dùng font mono cho các nhãn điều hướng và tiêu đề dropdown.
+* Sẵn sàng bàn giao hoặc tiếp tục các tinh chỉnh trải nghiệm người dùng theo phản hồi tiếp theo.

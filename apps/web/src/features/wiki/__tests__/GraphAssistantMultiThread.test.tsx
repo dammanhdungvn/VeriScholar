@@ -31,10 +31,9 @@ describe("GraphAssistantMultiThread", () => {
     vi.spyOn(libraryApi, "createGraphThread").mockResolvedValue({
       id: "thread-default-id",
       title: "New Thread",
+      workspace_type: "graph",
       created_at: "2026-11-08T00:00:00Z",
       updated_at: "2026-11-08T00:00:00Z",
-      user_id: "user-1",
-      metadata: {},
     });
   });
 

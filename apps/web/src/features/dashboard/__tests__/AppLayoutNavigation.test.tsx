@@ -34,7 +34,7 @@ describe("AppLayout Navigation & Persistence", () => {
         </Routes>
       </MemoryRouter>
     );
-    expect(screen.getByLabelText("Thanh điều hướng chính")).toBeInTheDocument();
+    expect(screen.getByLabelText(/Main Navigation|Thanh điều hướng chính/i)).toBeInTheDocument();
     expect(screen.getByTestId("dashboard-content")).toBeInTheDocument();
   });
 

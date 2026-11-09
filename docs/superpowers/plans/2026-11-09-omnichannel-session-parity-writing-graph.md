@@ -17,7 +17,7 @@
 
 **Tech Stack:** React 19, TypeScript, Tailwind CSS, TanStack Query 5, Zustand, React Router 7, Monaco/LaTeX, Cytoscape/D3.
 
-**Spec:** [docs/PRD/PRODUCT_NORTH_STAR.md](../../docs/PRODUCT_NORTH_STAR.md) & [apps/web/AGENTS.md](../../apps/web/AGENTS.md).
+**Spec:** [docs/PRODUCT_NORTH_STAR.md](../../PRODUCT_NORTH_STAR.md) & [apps/web/AGENTS.md](../../../apps/web/AGENTS.md).
 
 ## Global Constraints
 

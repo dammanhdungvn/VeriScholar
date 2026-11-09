@@ -165,9 +165,9 @@ describe("WritingAssistantPaneFix", () => {
       expect(undoBtn).toBeDisabled();
 
       // Submit prompt to assistant
-      const input = screen.getByPlaceholderText(/Yêu cầu AI viết tiếp/i);
+      const input = screen.getByPlaceholderText(/Ask AI|Yêu cầu AI/i);
       fireEvent.change(input, { target: { value: "Bổ sung phần thảo luận" } });
-      const submitBtn = screen.getByTitle("Gửi prompt");
+      const submitBtn = screen.getByTitle(/Send prompt|Gửi prompt/i);
       fireEvent.click(submitBtn);
 
       await waitFor(() => {
@@ -242,25 +242,12 @@ describe("WritingAssistantPaneFix", () => {
       expect(screen.getByTestId("reasoning-slider")).toBeInTheDocument();
     });
 
-    it("persists and restores chat messages from localStorage keyed by activeDraftId", () => {
+    it("starts in clean Standby Mode without restoring stale unmanaged local storage messages", () => {
       const draftId = "draft-persist-test";
-      const storageKey = `verischolar_writing_chat_${draftId}`;
-      localStorage.setItem(
-        storageKey,
-        JSON.stringify([
-          {
-            id: "msg-persisted",
-            role: "assistant",
-            content: "Nội dung học thuật được giữ bền vững.",
-          },
-        ])
-      );
-
       useWritingStore.setState({ activeDraftId: draftId });
       render(<WritingAssistantPane />);
 
-      expect(screen.getByText("Nội dung học thuật được giữ bền vững.")).toBeInTheDocument();
-      localStorage.removeItem(storageKey);
+      expect(screen.getByTestId("chat-empty-state")).toBeInTheDocument();
     });
 
     it("WritingAssistantPane forwards selectedModel from useDashboardStore to draftsApi coauthor stream", async () => {
@@ -280,9 +267,9 @@ describe("WritingAssistantPaneFix", () => {
 
       render(<WritingAssistantPane />);
 
-      const input = screen.getByPlaceholderText(/Yêu cầu AI viết tiếp/i);
+      const input = screen.getByPlaceholderText(/Ask AI|Yêu cầu AI/i);
       fireEvent.change(input, { target: { value: "Viết tóm tắt mở đầu" } });
-      const submitBtn = screen.getByTitle("Gửi prompt");
+      const submitBtn = screen.getByTitle(/Send prompt|Gửi prompt/i);
       fireEvent.click(submitBtn);
 
       await waitFor(() => {
@@ -376,14 +363,14 @@ describe("WritingAssistantPaneFix", () => {
 
       render(<WritingAssistantPane />);
 
-      const input = screen.getByPlaceholderText(/Yêu cầu AI viết tiếp/i);
+      const input = screen.getByPlaceholderText(/Ask AI|Yêu cầu AI/i);
       fireEvent.change(input, { target: { value: "Thêm tác giả Đàm Mạnh Dũng" } });
-      const submitBtn = screen.getByTitle("Gửi prompt");
+      const submitBtn = screen.getByTitle(/Send prompt|Gửi prompt/i);
       fireEvent.click(submitBtn);
 
       // Verify reasoning trace is rendered
       await waitFor(() => {
-        expect(screen.getAllByText(/Suy luận/i)[0]).toBeInTheDocument();
+        expect(screen.getAllByText(/Reasoning|Suy luận/i)[0]).toBeInTheDocument();
       });
     });
   });

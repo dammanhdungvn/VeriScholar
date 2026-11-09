@@ -9,7 +9,6 @@ import {
   ExternalLink,
   Download,
   Clock,
-  Sparkles,
   Loader2,
   AlertTriangle,
   FolderOpen,
@@ -17,7 +16,6 @@ import {
 import { draftsApi } from "../api/draftsApi";
 import type { Draft } from "../types";
 import { STANDARD_ACADEMIC_LATEX_TEMPLATE } from "../constants/academicTemplate";
-import { cn } from "@/lib/utils";
 
 function estimateWordCount(content?: string): number {
   if (!content) return 0;

@@ -219,7 +219,7 @@ describe("BibliometricsPriorWorksCard", () => {
   it("displays shared reference count between paper pairs in coupling_edges", () => {
     render(<BibliometricsPriorWorksCard data={mockBibliometrics} />);
 
-    expect(screen.getByText(/4 tài liệu tham khảo chung/i)).toBeInTheDocument();
+    expect(screen.getByText(/4 shared references|4 tài liệu tham khảo chung/i)).toBeInTheDocument();
   });
 });
 

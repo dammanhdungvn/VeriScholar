@@ -115,10 +115,10 @@ describe("WikiGraphWorkspaceView Component", () => {
     fireEvent.click(wikiTabBtn);
 
     // Split sub-navigation tabs should be rendered
-    expect(screen.getByRole("button", { name: /^Tất cả/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^All$|^Tất cả$/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Papers/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Công thức & Khái niệm/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Khoảng trống nghiên cứu/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Formulas & Concepts|Công thức & Khái niệm/i })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Research Gaps|Khoảng trống nghiên cứu/i }).length).toBeGreaterThanOrEqual(1);
 
     await waitFor(() => {
       expect(screen.getAllByText("Self-Attention Mechanism").length).toBeGreaterThanOrEqual(1);
@@ -129,14 +129,14 @@ describe("WikiGraphWorkspaceView Component", () => {
     const papersTabBtn = screen.getByRole("button", { name: /^Papers/i });
     fireEvent.click(papersTabBtn);
 
-    const sidebar = screen.getByRole("complementary", { name: /Danh sách trang wiki/i });
+    const sidebar = screen.getByRole("complementary", { name: /Wiki Pages List|Danh sách trang wiki/i });
     await waitFor(() => {
       expect(within(sidebar).getByText("Attention Is All You Need")).toBeInTheDocument();
       expect(within(sidebar).queryByText("Self-Attention Mechanism")).not.toBeInTheDocument();
     });
 
-    // Filter by Công thức & Khái niệm tab
-    const formulasTabBtn = screen.getByRole("button", { name: /Công thức & Khái niệm/i });
+    // Filter by Formulas & Concepts tab
+    const formulasTabBtn = screen.getByRole("button", { name: /Formulas & Concepts|Công thức & Khái niệm/i });
     fireEvent.click(formulasTabBtn);
 
     await waitFor(() => {
@@ -144,12 +144,12 @@ describe("WikiGraphWorkspaceView Component", () => {
       expect(within(sidebar).queryByText("Attention Is All You Need")).not.toBeInTheDocument();
     });
 
-    // Switch to Khoảng trống nghiên cứu sub-tab
-    const gapsSubTabBtn = screen.getByRole("button", { name: /Khoảng trống nghiên cứu/i });
+    // Switch to Research Gaps sub-tab
+    const gapsSubTabBtn = screen.getAllByRole("button", { name: /Research Gaps|Khoảng trống nghiên cứu/i })[0];
     fireEvent.click(gapsSubTabBtn);
 
     await waitFor(() => {
-      expect(screen.getByText(/Ma trận khoảng trống nghiên cứu/i)).toBeInTheDocument();
+      expect(screen.getByText(/Research Gaps Matrix|Ma trận khoảng trống nghiên cứu/i)).toBeInTheDocument();
       expect(screen.getByText(/FlashAttention hardware alignment/i)).toBeInTheDocument();
     });
   });
@@ -209,10 +209,10 @@ describe("WikiGraphWorkspaceView Component", () => {
     fireEvent.click(wikiTabBtn);
 
     await waitFor(() => {
-      expect(screen.getByText("Chưa có trang Wiki tri thức nào")).toBeInTheDocument();
+      expect(screen.getByText(/No Knowledge Wiki Pages Yet|Chưa có trang Wiki tri thức nào/i)).toBeInTheDocument();
     });
 
-    const compileBtn = screen.getByRole("button", { name: /Biên soạn Wiki từ Thư viện/i });
+    const compileBtn = screen.getByRole("button", { name: /Compile Wiki from Library|Biên soạn Wiki từ Thư viện/i });
     expect(compileBtn).toBeInTheDocument();
     fireEvent.click(compileBtn);
 

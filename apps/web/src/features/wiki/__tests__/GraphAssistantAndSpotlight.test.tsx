@@ -303,7 +303,7 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
 
     // Floating pill button should be visible with node count
     const pillBtn = await screen.findByRole("button", {
-      name: /Xem cụm liên quan trên đồ thị \(2 nút\)/i,
+      name: /View subgraph in canvas \(2 nodes\)|Xem cụm liên quan trên đồ thị \(2 nút\)/i,
     });
     expect(pillBtn).toBeInTheDocument();
 

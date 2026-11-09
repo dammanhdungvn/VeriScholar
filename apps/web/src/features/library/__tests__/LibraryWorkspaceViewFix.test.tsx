@@ -418,7 +418,7 @@ describe("LibraryWorkspaceViewFix (Task 6)", () => {
       });
 
       const starBtn = screen.getByTestId("doc-star-btn-doc-starred-1");
-      expect(starBtn).toHaveAttribute("title", "Bỏ yêu thích");
+      expect(starBtn.getAttribute("title")).toMatch(/Unstar paper|Bỏ yêu thích/i);
 
       fireEvent.click(starBtn);
 

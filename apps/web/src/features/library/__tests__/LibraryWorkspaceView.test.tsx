@@ -223,7 +223,7 @@ describe("LibraryWorkspaceView Persistence & Minimalist Icons (Task 5)", () => {
     expect(screen.queryByRole("button", { name: /Trợ lý GraphRAG/i })).not.toBeInTheDocument();
 
     // Header has Graph Hub navigation button
-    expect(screen.getByTitle("Mở Không gian Graph & Wiki")).toBeInTheDocument();
+    expect(screen.getByTitle(/Open Knowledge Graph & Wiki|Mở Không gian Graph & Wiki/i)).toBeInTheDocument();
   });
 
   it("navigates to Graph workspace on header button click and document focus click", async () => {
@@ -256,7 +256,7 @@ describe("LibraryWorkspaceView Persistence & Minimalist Icons (Task 5)", () => {
     });
 
     // Header Graph Hub button navigates to /graph
-    const graphHubBtn = screen.getByTitle("Mở Không gian Graph & Wiki");
+    const graphHubBtn = screen.getByTitle(/Open Knowledge Graph & Wiki|Mở Không gian Graph & Wiki/i);
     fireEvent.click(graphHubBtn);
     expect(mockNavigate).toHaveBeenCalledWith("/graph");
 
