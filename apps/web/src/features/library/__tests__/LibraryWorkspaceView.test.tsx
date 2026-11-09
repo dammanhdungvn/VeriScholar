@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { LibraryWorkspaceView } from "../components/LibraryWorkspaceView";
 import { documentsApi } from "@/features/documents/api/documentsApi";
+import { foldersApi } from "../api/foldersApi";
 
 const mockNavigate = vi.fn();
 vi.mock("react-router-dom", async () => {
@@ -302,6 +303,126 @@ describe("LibraryWorkspaceView Persistence & Minimalist Icons (Task 5)", () => {
       expect(titleSpan).toBeInTheDocument();
       expect(titleSpan.className).toContain("break-words");
       expect(titleSpan.className).not.toContain("truncate");
+    });
+  });
+
+  it("passes folder_id to listDocuments when viewing a specific folder and resets page on tab/folder switch", async () => {
+    vi.spyOn(foldersApi, "listFolders").mockResolvedValue([
+      {
+        id: "folder-ml",
+        name: "Machine Learning",
+        user_id: "user-1",
+        parent_id: null,
+        color: "#c15f3e",
+        description: null,
+        subfolder_count: 0,
+        created_at: "2026-10-25T10:00:00Z",
+        updated_at: "2026-10-25T10:00:00Z",
+        document_count: 1,
+      },
+    ]);
+
+    const listSpy = vi.spyOn(documentsApi, "listDocuments").mockResolvedValue({
+      data: [
+        {
+          id: "doc-1",
+          filename: "ml.pdf",
+          title: "ML Foundations",
+          status: "completed",
+          is_persistent: true,
+          folder_id: "folder-ml",
+          created_at: "2026-10-25T10:00:00Z",
+        },
+      ],
+      meta: {
+        total: 1,
+        page: 1,
+        per_page: 24,
+        total_pages: 1,
+        request_id: "req-folder",
+        timestamp: "2026-10-25T10:00:00Z",
+      },
+      links: mockLinks,
+    });
+
+    renderWithProviders(<LibraryWorkspaceView />);
+
+    // Initially on All Papers: folder_id should be undefined
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ folder_id: undefined })
+      );
+    });
+
+    // Switch to Folders tab
+    const foldersTab = screen.getByRole("button", { name: /Folders/i });
+    fireEvent.click(foldersTab);
+
+    await waitFor(() => {
+      expect(screen.getByText("Machine Learning")).toBeInTheDocument();
+    });
+
+    // Click folder to drill down
+    fireEvent.click(screen.getByText("Machine Learning"));
+
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ folder_id: "folder-ml", page: 1 })
+      );
+    });
+  });
+
+  it("supports page size selection (12, 24, 48) and page navigation", async () => {
+    const listSpy = vi.spyOn(documentsApi, "listDocuments").mockResolvedValue({
+      data: [
+        {
+          id: "doc-1",
+          filename: "paper1.pdf",
+          title: "Paper 1",
+          status: "completed",
+          is_persistent: true,
+          created_at: "2026-10-25T10:00:00Z",
+        },
+      ],
+      meta: {
+        total: 50,
+        page: 1,
+        per_page: 24,
+        total_pages: 3,
+        request_id: "req-page",
+        timestamp: "2026-10-25T10:00:00Z",
+      },
+      links: mockLinks,
+    });
+
+    renderWithProviders(<LibraryWorkspaceView />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("page-size-selector")).toBeInTheDocument();
+      expect(screen.getByTestId("library-pagination-next")).toBeInTheDocument();
+      expect(screen.getByTestId("library-pagination-prev")).toBeInTheDocument();
+    });
+
+    // Verify page numbers are rendered
+    expect(screen.getByTestId("library-page-btn-1")).toBeInTheDocument();
+    expect(screen.getByTestId("library-page-btn-2")).toBeInTheDocument();
+    expect(screen.getByTestId("library-page-btn-3")).toBeInTheDocument();
+
+    // Click Next button to navigate to page 2
+    fireEvent.click(screen.getByTestId("library-pagination-next"));
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ page: 2, per_page: 24 })
+      );
+    });
+
+    // Change page size to 12
+    const selector = await screen.findByTestId("page-size-selector");
+    fireEvent.change(selector, { target: { value: "12" } });
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ page: 1, per_page: 12 })
+      );
     });
   });
 });

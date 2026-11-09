@@ -301,6 +301,10 @@ async def list_documents(
         None,
         description="Lọc theo trạng thái đã lưu vào thư viện (alias của star)",
     ),
+    folder_id: UUID | None = Query(
+        None,
+        description="Optional folder UUID filter",
+    ),
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: DocumentService = Depends(get_document_service),
@@ -316,6 +320,7 @@ async def list_documents(
         status_filter=status_filter,
         search=search_term,
         star=star_filter,
+        folder_id=folder_id,
     )
 
 

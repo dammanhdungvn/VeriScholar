@@ -562,3 +562,97 @@ async def test_get_library_graph_citation_counts_and_communities(
     assert "language representation" in node_a["metadata"]["abstract"]
     assert node_a["community_id"] is not None
     assert node_b["community_id"] is not None
+
+
+# ==============================================================================
+# 5. GET /api/v1/documents with folder_id pagination filter
+# ==============================================================================
+
+
+@pytest.mark.asyncio
+async def test_list_documents_with_folder_id_filters_correctly(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    current_user: UserModel,
+    db_session: AsyncSession,
+) -> None:
+    # 1. Create folders
+    folder_target = FolderModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        name="Target Folder",
+        color="#3B82F6",
+    )
+    folder_other = FolderModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        name="Other Folder",
+        color="#EF4444",
+    )
+    db_session.add_all([folder_target, folder_other])
+    await db_session.flush()
+
+    # 2. Create documents: 2 in target folder, 1 in other folder, 1 unassigned
+    doc_in_target_1 = DocumentModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        filename="folder_doc_1.pdf",
+        title="Folder Paper 1",
+        content_hash="hash_folder_doc_1_" + uuid4().hex,
+        file_size_bytes=1024,
+        is_persistent=True,
+        folder_id=folder_target.id,
+        status="completed",
+    )
+    doc_in_target_2 = DocumentModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        filename="folder_doc_2.pdf",
+        title="Folder Paper 2",
+        content_hash="hash_folder_doc_2_" + uuid4().hex,
+        file_size_bytes=1024,
+        is_persistent=True,
+        folder_id=folder_target.id,
+        status="completed",
+    )
+    doc_in_other = DocumentModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        filename="other_doc.pdf",
+        title="Other Paper",
+        content_hash="hash_other_doc_" + uuid4().hex,
+        file_size_bytes=1024,
+        is_persistent=True,
+        folder_id=folder_other.id,
+        status="completed",
+    )
+    doc_unassigned = DocumentModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        filename="unassigned_doc.pdf",
+        title="Unassigned Paper",
+        content_hash="hash_unassigned_doc_" + uuid4().hex,
+        file_size_bytes=1024,
+        is_persistent=True,
+        folder_id=None,
+        status="completed",
+    )
+    db_session.add_all([doc_in_target_1, doc_in_target_2, doc_in_other, doc_unassigned])
+    await db_session.commit()
+
+    # Query /api/v1/documents with folder_id
+    res = await async_client.get(
+        f"/api/v1/documents?folder_id={folder_target.id}&page=1&per_page=10",
+        headers=auth_headers,
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["meta"]["total"] == 2
+    assert body["meta"]["page"] == 1
+    assert len(body["data"]) == 2
+    returned_ids = {doc["id"] for doc in body["data"]}
+    assert str(doc_in_target_1.id) in returned_ids
+    assert str(doc_in_target_2.id) in returned_ids
+    assert str(doc_in_other.id) not in returned_ids
+    assert str(doc_unassigned.id) not in returned_ids
+

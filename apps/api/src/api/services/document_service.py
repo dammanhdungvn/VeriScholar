@@ -882,6 +882,7 @@ class DocumentService:
         status_filter: str | None = None,
         search: str | None = None,
         star: bool | None = None,
+        folder_id: UUID | None = None,
     ) -> DocumentListPaginatedEnvelope:
         """Retrieve paginated list of user documents conforming to RFC 8288.
 
@@ -893,6 +894,7 @@ class DocumentService:
             status_filter: Optional status filter.
             search: Optional search keyword matching title or filename.
             star: Optional boolean filter for persistent/starred documents.
+            folder_id: Optional UUID filter for documents belonging to a folder.
 
         Returns:
             DocumentListPaginatedEnvelope with data, meta, and navigation links.
@@ -902,6 +904,8 @@ class DocumentService:
             where_clauses.append(DocumentModel.status == status_filter)
         if star is not None:
             where_clauses.append(DocumentModel.is_persistent == star)
+        if folder_id is not None:
+            where_clauses.append(DocumentModel.folder_id == folder_id)
         if search and search.strip():
             term = f"%{search.strip()}%"
             where_clauses.append(
@@ -958,6 +962,8 @@ class DocumentService:
                 url += f"&search={search.strip()}"
             if star is not None:
                 url += f"&star={str(star).lower()}"
+            if folder_id is not None:
+                url += f"&folder_id={folder_id}"
             return url
 
         first_link = _build_url(1)

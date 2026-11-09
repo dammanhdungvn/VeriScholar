@@ -63,7 +63,13 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
   });
   const [searchQuery, setSearchQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(24);
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+
+  // Reset pagination on tab or folder change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeTab, selectedFolderId]);
 
   // Bibliometrics States
   const [folderBibliometrics, setFolderBibliometrics] = useState<BibliometricsResponseData | null>(null);
@@ -88,14 +94,15 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
   } = useDocumentsList({
     star: true,
     page: currentPage,
-    per_page: 24,
+    per_page: pageSize,
+    folder_id: activeTab === "folders" && selectedFolderId ? selectedFolderId : undefined,
   });
 
   const deleteMutation = useDeleteDocumentMutation();
 
   const rawDocuments = useMemo(() => paginatedData?.data || [], [paginatedData]);
   const meta = paginatedData?.meta;
-  const totalPages = meta?.total_pages ?? Math.max(1, Math.ceil((meta?.total ?? rawDocuments.length) / 24));
+  const totalPages = meta?.total_pages ?? Math.max(1, Math.ceil((meta?.total ?? rawDocuments.length) / pageSize));
 
   const selectedFolder = useMemo(
     () => folders.find((f) => f.id === selectedFolderId) || null,
@@ -216,6 +223,116 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
         console.warn("Failed to delete document:", err);
       }
     }
+  };
+
+  const getPageNumbers = (current: number, total: number): (number | "...")[] => {
+    if (total <= 7) {
+      return Array.from({ length: Math.max(1, total) }, (_, i) => i + 1);
+    }
+    const pages: (number | "...")[] = [1];
+    const start = Math.max(2, current - 1);
+    const end = Math.min(total - 1, current + 1);
+
+    if (start > 2) {
+      pages.push("...");
+    }
+    for (let i = start; i <= end; i++) {
+      pages.push(i);
+    }
+    if (end < total - 1) {
+      pages.push("...");
+    }
+    pages.push(total);
+    return pages;
+  };
+
+  const renderPagination = () => {
+    if (documents.length === 0 && (meta?.total ?? 0) === 0) return null;
+
+    return (
+      <div
+        data-testid="library-pagination-bar"
+        className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-[#ece8df] dark:border-[#282622]"
+      >
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-muted dark:text-zinc-400 font-mono">
+            Page {currentPage} / {totalPages}
+          </span>
+          <div className="flex items-center gap-1.5 pl-2 border-l border-[#ece8df] dark:border-[#282622]">
+            <label htmlFor="library-page-size-select" className="text-xs text-muted dark:text-zinc-400">
+              Per page:
+            </label>
+            <select
+              id="library-page-size-select"
+              data-testid="page-size-selector"
+              aria-label="Items per page"
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setCurrentPage(1);
+              }}
+              className="h-7 px-2 text-xs rounded-lg border border-[#e2dcd2] dark:border-[#302d28] bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 outline-none focus:border-[#c15f3e] transition-colors cursor-pointer"
+            >
+              <option value={12}>12</option>
+              <option value={24}>24</option>
+              <option value={48}>48</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="library-pagination-prev"
+            disabled={currentPage <= 1}
+            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+            className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer flex items-center gap-1"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+            <span>Prev</span>
+          </button>
+
+          <div className="flex items-center gap-1">
+            {getPageNumbers(currentPage, totalPages).map((p, idx) =>
+              p === "..." ? (
+                <span
+                  key={`ellipsis-${idx}`}
+                  className="px-2 text-xs text-muted dark:text-zinc-500"
+                >
+                  …
+                </span>
+              ) : (
+                <button
+                  key={`page-${p}`}
+                  type="button"
+                  data-testid={`library-page-btn-${p}`}
+                  onClick={() => setCurrentPage(p)}
+                  className={cn(
+                    "min-w-8 h-8 px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center justify-center",
+                    currentPage === p
+                      ? "bg-[#c15f3e] text-white shadow-xs font-semibold"
+                      : "border border-[#e2dcd2] dark:border-[#302d28] text-ink dark:text-zinc-300 hover:bg-[#ece8df] dark:hover:bg-[#282622]"
+                  )}
+                >
+                  {p}
+                </button>
+              )
+            )}
+          </div>
+
+          <button
+            type="button"
+            data-testid="library-pagination-next"
+            disabled={currentPage >= totalPages}
+            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+            className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer flex items-center gap-1"
+          >
+            <span>Next</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -500,6 +617,9 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                     navigate(`/graph?focus=${encodeURIComponent(doc.id)}`);
                   }}
                 />
+
+                {/* Folder Pagination */}
+                {renderPagination()}
               </div>
             )
           ) : (
@@ -517,31 +637,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
               />
 
               {/* Pagination Controls */}
-              {totalPages > 1 && (
-                <div className="flex items-center justify-between pt-4 border-t border-[#ece8df] dark:border-[#282622]">
-                  <span className="text-xs text-muted dark:text-zinc-400 font-mono">
-                    Page {currentPage} / {totalPages}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={currentPage <= 1}
-                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                      className="p-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] disabled:opacity-40 hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={currentPage >= totalPages}
-                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                      className="p-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] disabled:opacity-40 hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              )}
+              {renderPagination()}
             </div>
           )}
         </div>
