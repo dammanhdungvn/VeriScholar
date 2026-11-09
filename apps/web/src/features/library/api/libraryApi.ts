@@ -44,7 +44,7 @@ export const libraryApi = {
   async getLibraryGraph(
     folderIdOrOptions?: string | null | { folderId?: string | null; includeSubfolders?: boolean; includeBenchmarks?: boolean },
     includeSubfolders: boolean = true,
-    includeBenchmarks: boolean = true
+    includeBenchmarks: boolean = false
   ): Promise<LibraryGraphResponseData> {
     let folderId: string | null | undefined = null;
     let incSub = includeSubfolders;
@@ -76,8 +76,12 @@ export const libraryApi = {
     includeSubfolders: boolean = true
   ): Promise<WikiPageItem[]> {
     const params = new URLSearchParams();
-    if (folderId) params.append("folder_id", folderId);
-    if (!includeSubfolders) params.append("include_subfolders", "false");
+    if (folderId) {
+      params.append("folder_id", folderId);
+      params.append("include_subfolders", String(includeSubfolders));
+    } else if (!includeSubfolders) {
+      params.append("include_subfolders", "false");
+    }
     const query = params.toString() ? `?${params.toString()}` : "";
     const res = await apiClient<{ total: number; pages: WikiPageItem[] } | WikiPageItem[]>(`/library/wiki${query}`, {
       method: "GET",
@@ -100,10 +104,34 @@ export const libraryApi = {
   /**
    * Compile or seed academic wiki pages from user library
    */
-  async compileWikiPages(payload?: {
-    folder_id?: string | null;
-    include_subfolders?: boolean;
-  }): Promise<WikiPageItem[]> {
+  async compileWikiPages(
+    folderIdOrPayload?:
+      | string
+      | null
+      | {
+          folder_id?: string | null;
+          folderId?: string | null;
+          include_subfolders?: boolean;
+          includeSubfolders?: boolean;
+        },
+    includeSubfolders: boolean = true
+  ): Promise<WikiPageItem[]> {
+    let folder_id: string | null = null;
+    let incSub = includeSubfolders;
+
+    if (folderIdOrPayload && typeof folderIdOrPayload === "object") {
+      folder_id = folderIdOrPayload.folder_id ?? folderIdOrPayload.folderId ?? null;
+      if (folderIdOrPayload.include_subfolders !== undefined) incSub = folderIdOrPayload.include_subfolders;
+      else if (folderIdOrPayload.includeSubfolders !== undefined) incSub = folderIdOrPayload.includeSubfolders;
+    } else if (typeof folderIdOrPayload === "string") {
+      folder_id = folderIdOrPayload;
+    }
+
+    const payload =
+      folder_id !== null && folder_id !== undefined
+        ? { folder_id, include_subfolders: incSub }
+        : undefined;
+
     const res = await apiClient<{ total: number; pages: WikiPageItem[] } | WikiPageItem[]>("/library/wiki:compile", {
       method: "POST",
       body: payload ? JSON.stringify(payload) : undefined,

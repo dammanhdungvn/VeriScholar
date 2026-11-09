@@ -453,14 +453,26 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
 
                   <div className="flex items-center gap-2">
                     {selectedFolder && (
-                      <button
-                        type="button"
-                        onClick={() => setRenameFolderTarget(selectedFolder)}
-                        className="p-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 hover:bg-black/5 transition-colors cursor-pointer"
-                        title="Rename Folder"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          data-testid={`folder-open-graph-${selectedFolder.id}`}
+                          onClick={() => navigate(`/graph?folder=${selectedFolder.id}`)}
+                          className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] flex items-center gap-1.5 transition-colors cursor-pointer"
+                          title="Xem Graph ↗"
+                        >
+                          <Network className="w-3.5 h-3.5 text-[#c15f3e]" />
+                          <span>Xem Graph ↗</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRenameFolderTarget(selectedFolder)}
+                          className="p-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 hover:bg-black/5 transition-colors cursor-pointer"
+                          title="Rename Folder"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      </>
                     )}
                     <button
                       type="button"

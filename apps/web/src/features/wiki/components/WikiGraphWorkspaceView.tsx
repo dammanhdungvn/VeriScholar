@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -6,9 +6,10 @@ import {
   BookOpen,
   Sparkles,
   Search,
-  Folder,
   ArrowRight,
   RefreshCw,
+  ChevronDown,
+  Check,
 } from "lucide-react";
 import { KnowledgeGraphCanvas } from "@/features/library/components/KnowledgeGraphCanvas";
 import { PaperInspectionDrawer } from "@/features/library/components/PaperInspectionDrawer";
@@ -21,6 +22,7 @@ import type {
   LibraryGraphNode,
   WikiPageItem,
   ResearchGapsResponseData,
+  FolderItem,
 } from "@/features/library/types";
 import { cn } from "@/lib/utils";
 
@@ -30,6 +32,53 @@ export interface WikiGraphWorkspaceViewProps {
 
 type ViewMode = "graph" | "wiki";
 type WikiSubTab = "pages" | "gaps";
+
+interface FlatFolderNode {
+  id: string;
+  name: string;
+  color: string;
+  depth: number;
+}
+
+function buildFolderHierarchy(folders: FolderItem[]): FlatFolderNode[] {
+  const byParent = new Map<string | null, FolderItem[]>();
+  for (const f of folders) {
+    const parentKey = f.parent_id || null;
+    const list = byParent.get(parentKey) || [];
+    list.push(f);
+    byParent.set(parentKey, list);
+  }
+
+  const result: FlatFolderNode[] = [];
+  function walk(parentId: string | null, depth: number) {
+    const children = byParent.get(parentId) || [];
+    for (const c of children) {
+      result.push({
+        id: c.id,
+        name: c.name,
+        color: c.color || "#c15f3e",
+        depth,
+      });
+      walk(c.id, depth + 1);
+    }
+  }
+  walk(null, 0);
+
+  // Fallback for orphaned folders (if any)
+  const visited = new Set(result.map((r) => r.id));
+  for (const f of folders) {
+    if (!visited.has(f.id)) {
+      result.push({
+        id: f.id,
+        name: f.name,
+        color: f.color || "#c15f3e",
+        depth: 0,
+      });
+    }
+  }
+
+  return result;
+}
 
 export function WikiGraphWorkspaceView({
   onSelectDocument,
@@ -41,6 +90,20 @@ export function WikiGraphWorkspaceView({
 
   const activeThreadId = useWikiGraphStore((s) => s.activeThreadId);
   const setActiveThreadId = useWikiGraphStore((s) => s.setActiveThreadId);
+  const setSelectedFolderId = useWikiGraphStore((s) => s.setSelectedFolderId);
+  const includeSubfolders = useWikiGraphStore((s) => s.includeSubfolders);
+  const setIncludeSubfolders = useWikiGraphStore((s) => s.setIncludeSubfolders);
+  const activeWikiSlug = useWikiGraphStore((s) => s.activeWikiSlug);
+  const setActiveWikiSlug = useWikiGraphStore((s) => s.setActiveWikiSlug);
+
+  const folderParam = searchParams.get("folder")?.trim() || null;
+  const selectedFolderId = folderParam;
+
+  useEffect(() => {
+    if (useWikiGraphStore.getState().selectedFolderId !== folderParam) {
+      setSelectedFolderId(folderParam);
+    }
+  }, [folderParam, setSelectedFolderId]);
 
   useEffect(() => {
     if (urlThreadId !== activeThreadId) {
@@ -65,19 +128,62 @@ export function WikiGraphWorkspaceView({
     modeParam === "wiki" ? "wiki" : "graph"
   );
   const [wikiSubTab, setWikiSubTab] = useState<WikiSubTab>("pages");
-  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<LibraryGraphNode | null>(null);
-  const [selectedWikiSlug, setSelectedWikiSlug] = useState<string | null>(null);
   const [wikiSearch, setWikiSearch] = useState("");
   const [isAssistantOpen, setIsAssistantOpen] = useState(true);
+  const [isFolderDropdownOpen, setIsFolderDropdownOpen] = useState(false);
+  const folderDropdownRef = useRef<HTMLDivElement | null>(null);
   const [spotlightState, setSpotlightState] = useState<{
     nodeIds: string[];
     edgeIds: string[];
     pathOrder?: string[];
   } | null>(null);
 
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if (
+        folderDropdownRef.current &&
+        !folderDropdownRef.current.contains(e.target as Node)
+      ) {
+        setIsFolderDropdownOpen(false);
+      }
+    }
+    if (isFolderDropdownOpen) {
+      document.addEventListener("mousedown", handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, [isFolderDropdownOpen]);
+
   // Folders list
   const { data: folders = [] } = useFoldersListQuery();
+
+  const flatFolderHierarchy = useMemo(
+    () => buildFolderHierarchy(folders),
+    [folders]
+  );
+  const selectedFolder = useMemo(
+    () => folders.find((f) => f.id === selectedFolderId) || null,
+    [folders, selectedFolderId]
+  );
+  const displayFolderName = selectedFolder ? selectedFolder.name : "Toàn bộ thư viện";
+  const dotColor = selectedFolder?.color || "#c15f3e";
+
+  const handleSelectFolder = (newFolderId: string | null) => {
+    setSelectedFolderId(newFolderId);
+    setSelectedNode(null);
+    setIsFolderDropdownOpen(false);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (newFolderId) {
+        next.set("folder", newFolderId);
+      } else {
+        next.delete("folder");
+      }
+      return next;
+    });
+  };
 
   // Knowledge Graph Data
   const {
@@ -85,8 +191,8 @@ export function WikiGraphWorkspaceView({
     isLoading: isLoadingGraph,
     refetch: refetchGraph,
   } = useQuery({
-    queryKey: ["wiki-graph", "library-graph", selectedFolderId],
-    queryFn: () => libraryApi.getLibraryGraph(selectedFolderId),
+    queryKey: ["library", "graph", selectedFolderId, includeSubfolders],
+    queryFn: () => libraryApi.getLibraryGraph(selectedFolderId, includeSubfolders, false),
   });
 
   // Compiled Wiki Pages
@@ -95,8 +201,8 @@ export function WikiGraphWorkspaceView({
     isLoading: isLoadingWiki,
     refetch: refetchWiki,
   } = useQuery({
-    queryKey: ["wiki-graph", "pages"],
-    queryFn: () => libraryApi.listWikiPages(),
+    queryKey: ["wiki", "pages", selectedFolderId, includeSubfolders],
+    queryFn: () => libraryApi.listWikiPages(selectedFolderId, includeSubfolders),
   });
 
   const wikiPages = useMemo<WikiPageItem[]>(() => {
@@ -113,18 +219,18 @@ export function WikiGraphWorkspaceView({
     isLoading: isLoadingGaps,
     refetch: refetchGaps,
   } = useQuery<ResearchGapsResponseData>({
-    queryKey: ["wiki-graph", "research-gaps", selectedFolderId],
-    queryFn: () => libraryApi.getResearchGaps(selectedFolderId, 5),
+    queryKey: ["wiki", "research-gaps", selectedFolderId],
+    queryFn: () => libraryApi.getResearchGaps(selectedFolderId),
   });
 
   // Active selected wiki page
   const activeWikiPage = useMemo(() => {
     if (!wikiPages || wikiPages.length === 0) return null;
-    if (selectedWikiSlug) {
-      return wikiPages.find((p) => p.slug === selectedWikiSlug) || wikiPages[0];
+    if (activeWikiSlug) {
+      return wikiPages.find((p) => p.slug === activeWikiSlug) || wikiPages[0];
     }
     return wikiPages[0];
-  }, [wikiPages, selectedWikiSlug]);
+  }, [wikiPages, activeWikiSlug]);
 
   // Fetch full page markdown content on demand
   const activeSlug = activeWikiPage?.slug;
@@ -144,7 +250,7 @@ export function WikiGraphWorkspaceView({
   const handleCompileWiki = async () => {
     setIsCompiling(true);
     try {
-      await libraryApi.compileWikiPages();
+      await libraryApi.compileWikiPages(selectedFolderId, includeSubfolders);
       await refetchWiki();
       await refetchGaps();
     } catch (err) {
@@ -165,7 +271,7 @@ export function WikiGraphWorkspaceView({
         p.title.toLowerCase().includes(clean)
     );
     if (match) {
-      setSelectedWikiSlug(match.slug);
+      setActiveWikiSlug(match.slug);
     }
   };
 
@@ -242,29 +348,110 @@ export function WikiGraphWorkspaceView({
               )}
             </button>
           </nav>
+
+          {/* Top-Left Workspace Scope Pill */}
+          <div className="relative" ref={folderDropdownRef}>
+            <button
+              type="button"
+              data-testid="folder-scope-pill"
+              onClick={() => setIsFolderDropdownOpen((prev) => !prev)}
+              className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] flex items-center gap-2 transition-colors cursor-pointer shadow-2xs"
+              aria-haspopup="listbox"
+              aria-expanded={isFolderDropdownOpen}
+              title="Phạm vi không gian làm việc"
+            >
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: dotColor }}
+              />
+              <span className="truncate max-w-[140px] font-medium">{displayFolderName}</span>
+              <ChevronDown
+                className={cn(
+                  "w-3.5 h-3.5 text-muted transition-transform",
+                  isFolderDropdownOpen && "rotate-180"
+                )}
+              />
+            </button>
+
+            {isFolderDropdownOpen && (
+              <div
+                data-testid="folder-scope-dropdown"
+                className="absolute left-0 top-full mt-1.5 w-64 max-h-80 overflow-y-auto scrollbar-thin z-50 p-1.5 rounded-2xl bg-white dark:bg-[#212120] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl animate-in fade-in zoom-in-95 duration-150"
+              >
+                <div className="px-2.5 py-1 text-3xs font-semibold uppercase tracking-wider text-muted dark:text-zinc-500 font-mono">
+                  Phạm vi không gian làm việc
+                </div>
+
+                {/* Option: Toàn bộ thư viện */}
+                <button
+                  type="button"
+                  data-testid="folder-scope-option-all"
+                  onClick={() => handleSelectFolder(null)}
+                  className={cn(
+                    "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors text-left",
+                    selectedFolderId === null
+                      ? "bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
+                      : "hover:bg-black/5 dark:hover:bg-white/5 text-ink dark:text-zinc-200"
+                  )}
+                >
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#c15f3e]/40 shrink-0" />
+                  <span className="flex-1 truncate">Toàn bộ thư viện</span>
+                  {selectedFolderId === null && <Check className="w-3.5 h-3.5 text-[#c15f3e]" />}
+                </button>
+
+                {/* Hierarchical Folders */}
+                {flatFolderHierarchy.map((folderNode) => {
+                  const isSelected = selectedFolderId === folderNode.id;
+                  return (
+                    <button
+                      key={folderNode.id}
+                      type="button"
+                      data-testid={`folder-scope-option-${folderNode.id}`}
+                      onClick={() => handleSelectFolder(folderNode.id)}
+                      style={{ paddingLeft: `${folderNode.depth * 14 + 10}px` }}
+                      className={cn(
+                        "w-full flex items-center gap-2 pr-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors text-left",
+                        isSelected
+                          ? "bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
+                          : "hover:bg-black/5 dark:hover:bg-white/5 text-ink dark:text-zinc-200"
+                      )}
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: folderNode.color }}
+                      />
+                      <span className="flex-1 truncate">{folderNode.name}</span>
+                      {isSelected && <Check className="w-3.5 h-3.5 text-[#c15f3e]" />}
+                    </button>
+                  );
+                })}
+
+                {/* Divider */}
+                <div className="my-1.5 border-t border-[#e8e4dc] dark:border-[#2e2b26]" />
+
+                {/* Include subfolders toggle */}
+                <label
+                  className="flex items-center justify-between px-2.5 py-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer text-xs"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <span className="text-muted dark:text-zinc-400 select-none">
+                    Bao gồm thư mục con
+                  </span>
+                  <input
+                    type="checkbox"
+                    data-testid="folder-scope-include-subfolders"
+                    checked={includeSubfolders}
+                    onChange={(e) => setIncludeSubfolders(e.target.checked)}
+                    className="rounded border-[#e2dcd2] text-[#c15f3e] focus:ring-[#c15f3e] cursor-pointer"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Right Section: Folder filter & Refresh */}
+        {/* Right Section: Refresh & AI Assistant */}
         <div className="flex items-center gap-2">
-          {folders.length > 0 && (
-            <div className="flex items-center gap-1 bg-white dark:bg-[#22201d] px-2 py-1 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] text-xs">
-              <Folder className="w-3 h-3 text-muted" />
-              <select
-                aria-label="Lọc theo thư mục"
-                value={selectedFolderId || ""}
-                onChange={(e) => setSelectedFolderId(e.target.value || null)}
-                className="bg-transparent text-xs text-ink dark:text-zinc-100 outline-none cursor-pointer"
-              >
-                <option value="">Tất cả thư mục</option>
-                {folders.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
           <button
             type="button"
             onClick={() => {
@@ -355,7 +542,7 @@ export function WikiGraphWorkspaceView({
                       node.label.toLowerCase().includes(p.slug.toLowerCase()) ||
                       (p.yaml_metadata?.paper_id && String(p.yaml_metadata.paper_id) === node.id)
                   );
-                  if (match) setSelectedWikiSlug(match.slug);
+                  if (match) setActiveWikiSlug(match.slug);
                 }}
               />
             </div>
@@ -450,7 +637,7 @@ export function WikiGraphWorkspaceView({
                           <button
                             key={page.id}
                             type="button"
-                            onClick={() => setSelectedWikiSlug(page.slug)}
+                            onClick={() => setActiveWikiSlug(page.slug)}
                             className={cn(
                               "w-full text-left p-2 rounded-lg text-xs transition-colors cursor-pointer flex flex-col gap-1 border",
                               isSelected
@@ -703,7 +890,7 @@ export function WikiGraphWorkspaceView({
           setMode("wiki");
           setWikiSubTab("pages");
           if (payload.slug) {
-            setSelectedWikiSlug(payload.slug);
+            setActiveWikiSlug(payload.slug);
           }
         }}
       />
