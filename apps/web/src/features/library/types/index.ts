@@ -47,8 +47,17 @@ export interface FolderDocumentAssignPayload {
 // 4-Entity Knowledge Graph & GraphRAG Types (Module 5)
 // ==============================================================================
 
-export type GraphNodeType = "Paper" | "Method" | "Dataset" | "MetricResult";
-export type GraphEdgeType = "PROPOSES" | "EVALUATED_ON" | "ACHIEVES" | "CITES";
+export type GraphNodeType = "Paper" | "Method" | "Concept" | "Formula" | "Dataset" | "MetricResult";
+export type GraphEdgeType =
+  | "PROPOSES"
+  | "EVALUATED_ON"
+  | "ACHIEVES"
+  | "CITES"
+  | "REQUIRES"
+  | "DERIVES_FROM"
+  | "SOLVES_BOTTLENECK"
+  | "DEFINED_IN"
+  | "BRIDGE";
 export type GraphQueryMode = "auto" | "local" | "global" | "hybrid";
 
 export interface GraphNode {
@@ -174,6 +183,8 @@ export interface LibraryGraphNode {
     filename?: string;
     [key: string]: unknown;
   };
+  benchmarks?: Array<{ dataset: string; metric: string; value: number | string; unit?: string }>;
+  formulas?: Array<{ name: string; latex?: string; prerequisites?: string[]; bottleneck_solved?: string }>;
 }
 
 export interface LibraryGraphEdge {
@@ -182,6 +193,33 @@ export interface LibraryGraphEdge {
   relation: string;
   label: string;
   weight: number;
+  isBridge?: boolean;
+  bridgeReason?: string;
+  bridgeCount?: number;
+}
+
+export type SubgraphEntityType = "all" | "Paper" | "Method" | "Formula" | "Benchmark" | string;
+
+export interface SubgraphFilterOptions {
+  entityType?: SubgraphEntityType;
+  showBenchmarks?: boolean;
+  searchQuery?: string;
+  selectedCommunityId?: number | null;
+}
+
+export interface SubgraphCounts {
+  all: number;
+  Paper: number;
+  Method: number;
+  Formula: number;
+  Benchmark: number;
+  [key: string]: number;
+}
+
+export interface FilteredSubgraphResult {
+  nodes: LibraryGraphNode[];
+  edges: LibraryGraphEdge[];
+  counts: SubgraphCounts;
 }
 
 export interface LibraryCommunity {

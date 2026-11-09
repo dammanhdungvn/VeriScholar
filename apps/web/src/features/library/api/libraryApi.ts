@@ -41,9 +41,29 @@ export const libraryApi = {
   /**
    * Get full personal knowledge graph across user's library (LLM Wiki)
    */
-  async getLibraryGraph(folderId?: string | null): Promise<LibraryGraphResponseData> {
-    const params = folderId ? `?folder_id=${encodeURIComponent(folderId)}` : "";
-    return apiClient<LibraryGraphResponseData>(`/library/graph${params}`, {
+  async getLibraryGraph(
+    folderIdOrOptions?: string | null | { folderId?: string | null; includeSubfolders?: boolean; includeBenchmarks?: boolean },
+    includeSubfolders: boolean = true,
+    includeBenchmarks: boolean = true
+  ): Promise<LibraryGraphResponseData> {
+    let folderId: string | null | undefined = null;
+    let incSub = includeSubfolders;
+    let incBench = includeBenchmarks;
+
+    if (folderIdOrOptions && typeof folderIdOrOptions === "object") {
+      folderId = folderIdOrOptions.folderId;
+      if (folderIdOrOptions.includeSubfolders !== undefined) incSub = folderIdOrOptions.includeSubfolders;
+      if (folderIdOrOptions.includeBenchmarks !== undefined) incBench = folderIdOrOptions.includeBenchmarks;
+    } else {
+      folderId = folderIdOrOptions;
+    }
+
+    const params = new URLSearchParams();
+    if (folderId) params.append("folder_id", folderId);
+    if (!incSub) params.append("include_subfolders", "false");
+    if (incBench) params.append("include_benchmarks", "true");
+    const query = params.toString() ? `?${params.toString()}` : "";
+    return apiClient<LibraryGraphResponseData>(`/library/graph${query}`, {
       method: "GET",
     });
   },
@@ -51,8 +71,15 @@ export const libraryApi = {
   /**
    * List compiled academic wiki pages
    */
-  async listWikiPages(): Promise<WikiPageItem[]> {
-    const res = await apiClient<{ total: number; pages: WikiPageItem[] } | WikiPageItem[]>("/library/wiki", {
+  async listWikiPages(
+    folderId?: string | null,
+    includeSubfolders: boolean = true
+  ): Promise<WikiPageItem[]> {
+    const params = new URLSearchParams();
+    if (folderId) params.append("folder_id", folderId);
+    if (!includeSubfolders) params.append("include_subfolders", "false");
+    const query = params.toString() ? `?${params.toString()}` : "";
+    const res = await apiClient<{ total: number; pages: WikiPageItem[] } | WikiPageItem[]>(`/library/wiki${query}`, {
       method: "GET",
     });
     if (Array.isArray(res)) {
@@ -73,9 +100,13 @@ export const libraryApi = {
   /**
    * Compile or seed academic wiki pages from user library
    */
-  async compileWikiPages(): Promise<WikiPageItem[]> {
+  async compileWikiPages(payload?: {
+    folder_id?: string | null;
+    include_subfolders?: boolean;
+  }): Promise<WikiPageItem[]> {
     const res = await apiClient<{ total: number; pages: WikiPageItem[] } | WikiPageItem[]>("/library/wiki:compile", {
       method: "POST",
+      body: payload ? JSON.stringify(payload) : undefined,
     });
     if (Array.isArray(res)) {
       return res;
