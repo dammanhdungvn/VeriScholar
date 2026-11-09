@@ -186,8 +186,8 @@ describe("LibraryWorkspaceView Persistence & Minimalist Icons (Task 5)", () => {
       expect(screen.getByText("Paper 2")).toBeInTheDocument();
     });
 
-    // "completed" badge should be hidden, but non-completed "indexing" badge is displayed
-    expect(screen.queryByText("completed")).toBeNull();
+    // Status badge is rendered for all papers (completed, indexing, etc.)
+    expect(screen.getByText("completed")).toBeInTheDocument();
     expect(screen.getByText("indexing")).toBeInTheDocument();
   });
 
@@ -372,7 +372,7 @@ describe("LibraryWorkspaceView Persistence & Minimalist Icons (Task 5)", () => {
     });
   });
 
-  it("supports page size selection (12, 24, 48) and page navigation", async () => {
+  it("supports page size selection (15, 30, 50, 100) and page navigation", async () => {
     const listSpy = vi.spyOn(documentsApi, "listDocuments").mockResolvedValue({
       data: [
         {
@@ -387,8 +387,8 @@ describe("LibraryWorkspaceView Persistence & Minimalist Icons (Task 5)", () => {
       meta: {
         total: 50,
         page: 1,
-        per_page: 24,
-        total_pages: 3,
+        per_page: 15,
+        total_pages: 4,
         request_id: "req-page",
         timestamp: "2026-10-25T10:00:00Z",
       },
@@ -412,16 +412,16 @@ describe("LibraryWorkspaceView Persistence & Minimalist Icons (Task 5)", () => {
     fireEvent.click(screen.getByTestId("library-pagination-next"));
     await waitFor(() => {
       expect(listSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ page: 2, per_page: 24 })
+        expect.objectContaining({ page: 2, per_page: 15 })
       );
     });
 
-    // Change page size to 12
+    // Change page size to 30
     const selector = await screen.findByTestId("page-size-selector");
-    fireEvent.change(selector, { target: { value: "12" } });
+    fireEvent.change(selector, { target: { value: "30" } });
     await waitFor(() => {
       expect(listSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ page: 1, per_page: 12 })
+        expect.objectContaining({ page: 1, per_page: 30 })
       );
     });
   });

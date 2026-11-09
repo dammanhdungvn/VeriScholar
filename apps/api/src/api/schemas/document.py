@@ -69,6 +69,14 @@ class DocumentListItem(BaseModel):
         default=False,
         description="Whether document is starred in user library",
     )
+    authors: list[str] | None = Field(
+        default=None,
+        description="Extracted or cataloged paper authors",
+    )
+    publication_year: int | None = Field(
+        default=None,
+        description="Academic publication year",
+    )
 
 
 class DocumentListPaginatedEnvelope(PaginatedResponseEnvelope[DocumentListItem]):

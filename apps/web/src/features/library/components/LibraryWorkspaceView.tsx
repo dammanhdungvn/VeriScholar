@@ -63,7 +63,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
   });
   const [searchQuery, setSearchQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState<number>(24);
+  const [pageSize, setPageSize] = useState<number>(15);
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
 
   // Reset pagination on tab or folder change
@@ -273,9 +273,10 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
               }}
               className="h-7 px-2 text-xs rounded-lg border border-[#e2dcd2] dark:border-[#302d28] bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 outline-none focus:border-[#c15f3e] transition-colors cursor-pointer"
             >
-              <option value={12}>12</option>
-              <option value={24}>24</option>
-              <option value={48}>48</option>
+              <option value={15}>15</option>
+              <option value={30}>30</option>
+              <option value={50}>50</option>
+              <option value={100}>100</option>
             </select>
           </div>
         </div>
@@ -764,17 +765,40 @@ function DocumentGrid({
                   </div>
                 </td>
                 <td className="py-3 px-4 text-muted dark:text-zinc-400">
-                  {doc.authors && doc.authors.length > 0 ? doc.authors.join(", ") : "—"}
+                  {doc.authors && doc.authors.length > 0 ? (
+                    <span title={doc.authors.join(", ")} className="line-clamp-1 max-w-[220px]">
+                      {doc.authors.join(", ")}
+                    </span>
+                  ) : (
+                    "—"
+                  )}
                 </td>
                 <td className="py-3 px-4 text-muted dark:text-zinc-400 font-mono">
-                  {doc.publication_year ?? "—"}
+                  {doc.publication_year ?? doc.year ?? "—"}
                 </td>
                 <td className="py-3 px-4">
-                  {doc.status !== "completed" && (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-amber-500/10 text-amber-700 dark:text-amber-400">
-                      {doc.status}
-                    </span>
-                  )}
+                  <span
+                    className={cn(
+                      "px-2 py-0.5 rounded-full text-[10px] font-mono capitalize inline-flex items-center gap-1",
+                      doc.status === "completed"
+                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20"
+                        : doc.status === "failed"
+                        ? "bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20"
+                        : "bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20"
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "w-1.5 h-1.5 rounded-full",
+                        doc.status === "completed"
+                          ? "bg-emerald-500"
+                          : doc.status === "failed"
+                          ? "bg-rose-500"
+                          : "bg-amber-500 animate-pulse"
+                      )}
+                    />
+                    {doc.status || "completed"}
+                  </span>
                 </td>
                 <td className="py-3 px-4 text-right">
                   <div className="flex items-center justify-end gap-1">
@@ -838,9 +862,33 @@ function DocumentGrid({
         >
           <div>
             <div className="flex items-start justify-between gap-2 mb-2">
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-black/5 dark:bg-white/5 text-muted">
-                {doc.publication_year || "Paper"}
-              </span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-black/5 dark:bg-white/5 text-muted">
+                  {doc.publication_year || doc.year || "Paper"}
+                </span>
+                <span
+                  className={cn(
+                    "px-2 py-0.5 rounded-full text-[10px] font-mono capitalize inline-flex items-center gap-1",
+                    doc.status === "completed"
+                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20"
+                      : doc.status === "failed"
+                      ? "bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20"
+                      : "bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20"
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "w-1.5 h-1.5 rounded-full",
+                      doc.status === "completed"
+                        ? "bg-emerald-500"
+                        : doc.status === "failed"
+                        ? "bg-rose-500"
+                        : "bg-amber-500 animate-pulse"
+                    )}
+                  />
+                  {doc.status || "completed"}
+                </span>
+              </div>
               <button
                 type="button"
                 data-testid={`doc-star-btn-${doc.id}`}
@@ -864,16 +912,20 @@ function DocumentGrid({
               {doc.title || doc.filename}
             </h4>
 
-            {doc.authors && doc.authors.length > 0 && (
+            {doc.authors && doc.authors.length > 0 ? (
               <p className="text-[11px] text-muted dark:text-zinc-400 line-clamp-1 mb-2">
                 {doc.authors.join(", ")}
+              </p>
+            ) : (
+              <p className="text-[11px] text-muted/60 dark:text-zinc-500 line-clamp-1 mb-2 italic">
+                Unknown authors
               </p>
             )}
           </div>
 
           <div className="flex items-center justify-between pt-3 border-t border-[#f0eae1] dark:border-[#262420] text-[10px] text-muted dark:text-zinc-500">
             <span className="font-mono">
-              {doc.status !== "completed" ? doc.status : ""}
+              {doc.publication_year ? `Est. ${doc.publication_year}` : ""}
             </span>
             <div className="flex items-center gap-1">
               <button

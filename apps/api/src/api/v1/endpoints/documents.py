@@ -272,7 +272,7 @@ async def list_documents(
         description="Số thứ tự trang kết quả (1-indexed)",
     ),
     per_page: int = Query(
-        20,
+        15,
         ge=1,
         le=100,
         description="Số lượng bài báo tối đa trên mỗi trang (1-100)",

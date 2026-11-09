@@ -878,7 +878,7 @@ class DocumentService:
         user_id: UUID,
         db: AsyncSession,
         page: int = 1,
-        per_page: int = 20,
+        per_page: int = 15,
         status_filter: str | None = None,
         search: str | None = None,
         star: bool | None = None,
@@ -949,6 +949,8 @@ class DocumentService:
                 is_starred=bool(
                     getattr(doc, "is_starred", False) or getattr(doc, "starred_at", None)
                 ),
+                authors=getattr(doc, "authors", None) or [],
+                publication_year=getattr(doc, "publication_year", None),
             )
             for doc in documents
         ]

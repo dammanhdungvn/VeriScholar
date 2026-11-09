@@ -655,4 +655,3 @@ async def test_list_documents_with_folder_id_filters_correctly(
     assert str(doc_in_target_2.id) in returned_ids
     assert str(doc_in_other.id) not in returned_ids
     assert str(doc_unassigned.id) not in returned_ids
-
