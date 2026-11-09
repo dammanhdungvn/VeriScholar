@@ -134,15 +134,6 @@ export function GraphAssistantPane({
   const [isStreaming, setIsStreaming] = useState(false);
   const [importingState, setImportingState] = useState<Record<string, "idle" | "loading" | "done" | "error">>({});
 
-  // Sync external/pending prompt from store
-  useEffect(() => {
-    if (pendingAssistantPrompt) {
-      setInputPrompt(pendingAssistantPrompt);
-      setPendingAssistantPrompt(null);
-    }
-  }, [pendingAssistantPrompt, setPendingAssistantPrompt]);
-
-  // Restore messages synchronously on initial mount or thread change
   const [messages, setMessages] = useState<UnifiedChatMessage[]>(() => {
     if (typeof window === "undefined") return [];
     try {
@@ -162,6 +153,17 @@ export function GraphAssistantPane({
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const createdThreadDuringStreamRef = useRef<string | null>(null);
+  const handleSendPromptRef = useRef<(promptToSend?: string) => Promise<void>>(() => Promise.resolve());
+
+  // Sync external/pending prompt from store and auto-send
+  useEffect(() => {
+    if (pendingAssistantPrompt) {
+      const prompt = pendingAssistantPrompt;
+      setPendingAssistantPrompt(null);
+      setInputPrompt("");
+      handleSendPromptRef.current(prompt);
+    }
+  }, [pendingAssistantPrompt, setPendingAssistantPrompt]);
 
   // 1. Fetch threads when folderId changes
   useEffect(() => {
@@ -572,6 +574,7 @@ export function GraphAssistantPane({
       abortControllerRef.current = null;
     }
   };
+  handleSendPromptRef.current = handleSendPrompt;
 
   const renderMessageExtras = (message: UnifiedChatMessage) => {
     const msg = message as GraphChatMessage;

@@ -15,6 +15,8 @@ import { KnowledgeGraphCanvas } from "@/features/library/components/KnowledgeGra
 import { PaperInspectionDrawer } from "@/features/library/components/PaperInspectionDrawer";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { GraphAssistantPane } from "./GraphAssistantPane";
+import { PaperLineageDossier } from "./PaperLineageDossier";
+import { FormulaDerivationView } from "./FormulaDerivationView";
 import { libraryApi } from "@/features/library/api/libraryApi";
 import { useFoldersListQuery } from "@/features/library/hooks/useFolderQueries";
 import { useWikiGraphStore } from "../stores/useWikiGraphStore";
@@ -31,7 +33,7 @@ export interface WikiGraphWorkspaceViewProps {
 }
 
 type ViewMode = "graph" | "wiki";
-type WikiSubTab = "pages" | "gaps";
+type WikiSubTab = "all" | "paper" | "formula" | "gaps";
 
 interface FlatFolderNode {
   id: string;
@@ -127,7 +129,7 @@ export function WikiGraphWorkspaceView({
   const [mode, setMode] = useState<ViewMode>(
     modeParam === "wiki" ? "wiki" : "graph"
   );
-  const [wikiSubTab, setWikiSubTab] = useState<WikiSubTab>("pages");
+  const [wikiSubTab, setWikiSubTab] = useState<WikiSubTab>("all");
   const [selectedNode, setSelectedNode] = useState<LibraryGraphNode | null>(null);
   const [wikiSearch, setWikiSearch] = useState("");
   const [isAssistantOpen, setIsAssistantOpen] = useState(true);
@@ -138,6 +140,13 @@ export function WikiGraphWorkspaceView({
     edgeIds: string[];
     pathOrder?: string[];
   } | null>(null);
+
+  const pendingAssistantPrompt = useWikiGraphStore((s) => s.pendingAssistantPrompt);
+  useEffect(() => {
+    if (pendingAssistantPrompt && !isAssistantOpen) {
+      setIsAssistantOpen(true);
+    }
+  }, [pendingAssistantPrompt, isAssistantOpen]);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -223,14 +232,58 @@ export function WikiGraphWorkspaceView({
     queryFn: () => libraryApi.getResearchGaps(selectedFolderId),
   });
 
+  const paperPagesCount = useMemo(
+    () => wikiPages.filter((p) => p.page_type === "paper").length,
+    [wikiPages]
+  );
+  const formulaPagesCount = useMemo(
+    () =>
+      wikiPages.filter(
+        (p) =>
+          p.page_type === "formula" ||
+          p.page_type === "concept" ||
+          p.page_type === "method"
+      ).length,
+    [wikiPages]
+  );
+
+  // Filtered wiki pages based on subTab & search query
+  const filteredWikiPages = useMemo(() => {
+    let list = wikiPages;
+    if (wikiSubTab === "paper") {
+      list = list.filter((p) => p.page_type === "paper");
+    } else if (wikiSubTab === "formula") {
+      list = list.filter(
+        (p) =>
+          p.page_type === "formula" ||
+          p.page_type === "concept" ||
+          p.page_type === "method"
+      );
+    }
+    if (!wikiSearch.trim()) return list;
+    const q = wikiSearch.toLowerCase().trim();
+    return list.filter(
+      (p) =>
+        p.title.toLowerCase().includes(q) ||
+        p.slug.toLowerCase().includes(q) ||
+        p.page_type.toLowerCase().includes(q)
+    );
+  }, [wikiPages, wikiSubTab, wikiSearch]);
+
   // Active selected wiki page
   const activeWikiPage = useMemo(() => {
-    if (!wikiPages || wikiPages.length === 0) return null;
-    if (activeWikiSlug) {
-      return wikiPages.find((p) => p.slug === activeWikiSlug) || wikiPages[0];
+    if (!filteredWikiPages || filteredWikiPages.length === 0) {
+      if (wikiPages.length > 0 && activeWikiSlug) {
+        return wikiPages.find((p) => p.slug === activeWikiSlug) || null;
+      }
+      return null;
     }
-    return wikiPages[0];
-  }, [wikiPages, activeWikiSlug]);
+    if (activeWikiSlug) {
+      const match = filteredWikiPages.find((p) => p.slug === activeWikiSlug);
+      if (match) return match;
+    }
+    return filteredWikiPages[0];
+  }, [filteredWikiPages, wikiPages, activeWikiSlug]);
 
   // Fetch full page markdown content on demand
   const activeSlug = activeWikiPage?.slug;
@@ -274,18 +327,6 @@ export function WikiGraphWorkspaceView({
       setActiveWikiSlug(match.slug);
     }
   };
-
-  // Filtered wiki pages
-  const filteredWikiPages = useMemo(() => {
-    if (!wikiSearch.trim()) return wikiPages;
-    const q = wikiSearch.toLowerCase().trim();
-    return wikiPages.filter(
-      (p) =>
-        p.title.toLowerCase().includes(q) ||
-        p.slug.toLowerCase().includes(q) ||
-        p.page_type.toLowerCase().includes(q)
-    );
-  }, [wikiPages, wikiSearch]);
 
   const rawNodes = graphData?.nodes || [];
   const rawEdges = graphData?.edges || [];
@@ -457,8 +498,8 @@ export function WikiGraphWorkspaceView({
             onClick={() => {
               if (mode === "graph") refetchGraph();
               if (mode === "wiki") {
-                if (wikiSubTab === "pages") refetchWiki();
                 if (wikiSubTab === "gaps") refetchGaps();
+                else refetchWiki();
               }
             }}
             className="p-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] hover:bg-[#f5f2eb] dark:hover:bg-[#282622] text-muted hover:text-ink transition-colors cursor-pointer"
@@ -535,7 +576,7 @@ export function WikiGraphWorkspaceView({
                 }}
                 onViewWiki={(node) => {
                   setMode("wiki");
-                  setWikiSubTab("pages");
+                  setWikiSubTab("all");
                   const match = wikiPages.find(
                     (p) =>
                       p.slug.toLowerCase().includes(node.label.toLowerCase()) ||
@@ -558,18 +599,48 @@ export function WikiGraphWorkspaceView({
                 <span className="text-[11px] text-muted font-medium mr-1">Chuyên mục:</span>
                 <button
                   type="button"
-                  onClick={() => setWikiSubTab("pages")}
+                  onClick={() => setWikiSubTab("all")}
                   className={cn(
                     "px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer",
-                    wikiSubTab === "pages"
+                    wikiSubTab === "all"
                       ? "bg-white dark:bg-[#252320] text-[#c15f3e] shadow-2xs font-semibold border border-[#e2dcd2] dark:border-[#322f2a]"
                       : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
                   )}
                 >
                   <BookOpen className="w-3.5 h-3.5" />
-                  <span>Trang chuyên đề</span>
+                  <span>Tất cả</span>
                   {wikiPages.length > 0 && (
                     <span className="text-[10px] opacity-75 font-mono">({wikiPages.length})</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWikiSubTab("paper")}
+                  className={cn(
+                    "px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer",
+                    wikiSubTab === "paper"
+                      ? "bg-white dark:bg-[#252320] text-[#c15f3e] shadow-2xs font-semibold border border-[#e2dcd2] dark:border-[#322f2a]"
+                      : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
+                  )}
+                >
+                  <span>Papers</span>
+                  {paperPagesCount > 0 && (
+                    <span className="text-[10px] opacity-75 font-mono">({paperPagesCount})</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWikiSubTab("formula")}
+                  className={cn(
+                    "px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer",
+                    wikiSubTab === "formula"
+                      ? "bg-white dark:bg-[#252320] text-[#c15f3e] shadow-2xs font-semibold border border-[#e2dcd2] dark:border-[#322f2a]"
+                      : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
+                  )}
+                >
+                  <span>Công thức & Khái niệm</span>
+                  {formulaPagesCount > 0 && (
+                    <span className="text-[10px] opacity-75 font-mono">({formulaPagesCount})</span>
                   )}
                 </button>
                 <button
@@ -601,7 +672,7 @@ export function WikiGraphWorkspaceView({
             </div>
 
             {/* Sub-view 1: Compiled Pages */}
-            {wikiSubTab === "pages" && (
+            {wikiSubTab !== "gaps" && (
               <div className="flex-1 flex overflow-hidden">
                 {/* Left: Wiki Pages Sidebar List */}
                 <aside
@@ -661,72 +732,107 @@ export function WikiGraphWorkspaceView({
                   </div>
                 </aside>
 
-                {/* Right: Wiki Page Markdown Preview */}
+                {/* Right: Wiki Page Preview / Lineage Dossier / Formula View */}
                 <main className="flex-1 overflow-y-auto p-6 bg-white dark:bg-[#161513]">
                   {activeWikiPage ? (
-                    <article className="max-w-3xl mx-auto space-y-4">
-                      <header className="pb-3 border-b border-[#ece8df] dark:border-[#2a2824] flex items-center justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2 mb-1">
-                            <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase bg-[#c15f3e]/10 text-[#c15f3e] font-semibold">
-                              {activeWikiPage.page_type}
-                            </span>
-                            <span className="text-xs text-muted font-mono">
-                              [[{activeWikiPage.slug}]]
-                            </span>
+                    activeWikiPage.page_type === "paper" ? (
+                      <PaperLineageDossier
+                        page={activeWikiPage}
+                        fullPage={fullActiveWikiPage}
+                        allPages={wikiPages}
+                        onSelectSlug={setActiveWikiSlug}
+                        onOpenOnGraph={(nodePage) => {
+                          setMode("graph");
+                          const matched = rawNodes.find(
+                            (n) =>
+                              n.label.toLowerCase() === nodePage.title.toLowerCase() ||
+                              n.id === nodePage.slug ||
+                              (n.metadata?.paper_id && String(n.metadata.paper_id) === nodePage.id)
+                          );
+                          if (matched) setSelectedNode(matched);
+                        }}
+                      />
+                    ) : activeWikiPage.page_type === "formula" ? (
+                      <FormulaDerivationView
+                        page={activeWikiPage}
+                        fullPage={fullActiveWikiPage}
+                        allPages={wikiPages}
+                        onSelectSlug={setActiveWikiSlug}
+                        onOpenOnGraph={(nodePage) => {
+                          setMode("graph");
+                          const matched = rawNodes.find(
+                            (n) =>
+                              n.label.toLowerCase() === nodePage.title.toLowerCase() ||
+                              n.id === nodePage.slug
+                          );
+                          if (matched) setSelectedNode(matched);
+                        }}
+                      />
+                    ) : (
+                      <article className="max-w-3xl mx-auto space-y-4">
+                        <header className="pb-3 border-b border-[#ece8df] dark:border-[#2a2824] flex items-center justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2 mb-1">
+                              <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase bg-[#c15f3e]/10 text-[#c15f3e] font-semibold">
+                                {activeWikiPage.page_type}
+                              </span>
+                              <span className="text-xs text-muted font-mono">
+                                [[{activeWikiPage.slug}]]
+                              </span>
+                            </div>
+                            <h2 className="font-serif font-bold text-xl text-[#1a1918] dark:text-[#f4f1ea]">
+                              {activeWikiPage.title}
+                            </h2>
                           </div>
-                          <h2 className="font-serif font-bold text-xl text-[#1a1918] dark:text-[#f4f1ea]">
-                            {activeWikiPage.title}
-                          </h2>
-                        </div>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMode("graph");
-                            const matched = rawNodes.find(
-                              (n) =>
-                                n.label.toLowerCase() === activeWikiPage.title.toLowerCase() ||
-                                n.id === activeWikiPage.slug
-                            );
-                            if (matched) setSelectedNode(matched);
-                          }}
-                          className="px-2.5 py-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] hover:bg-[#f5f2eb] dark:hover:bg-[#282622] text-xs font-medium text-ink dark:text-zinc-200 flex items-center gap-1.5 cursor-pointer"
-                          title="Xem trên đồ thị"
-                        >
-                          <Network className="w-3.5 h-3.5 text-[#c15f3e]" />
-                          <span>Xem đồ thị</span>
-                        </button>
-                      </header>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMode("graph");
+                              const matched = rawNodes.find(
+                                (n) =>
+                                  n.label.toLowerCase() === activeWikiPage.title.toLowerCase() ||
+                                  n.id === activeWikiPage.slug
+                              );
+                              if (matched) setSelectedNode(matched);
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] hover:bg-[#f5f2eb] dark:hover:bg-[#282622] text-xs font-medium text-ink dark:text-zinc-200 flex items-center gap-1.5 cursor-pointer"
+                            title="Xem trên đồ thị"
+                          >
+                            <Network className="w-3.5 h-3.5 text-[#c15f3e]" />
+                            <span>Xem đồ thị</span>
+                          </button>
+                        </header>
 
-                      {/* Wikilinks references */}
-                      {activeWikiPage.wikilinks.length > 0 && (
-                        <div className="flex items-center gap-1.5 flex-wrap text-xs text-muted">
-                          <span className="font-medium">Liên kết wiki:</span>
-                          {activeWikiPage.wikilinks.map((link) => (
-                            <button
-                              key={link}
-                              type="button"
-                              onClick={() => handleSelectWikilink(link)}
-                              className="px-2 py-0.5 rounded bg-surface dark:bg-[#22201d] border border-[#e2dcd2] dark:border-[#322f2a] text-[#c15f3e] hover:underline cursor-pointer font-mono text-[11px]"
-                            >
-                              [[{link}]]
-                            </button>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* Markdown Content */}
-                      <div className="pt-2 text-ink dark:text-zinc-100 text-sm leading-relaxed">
-                        {isLoadingPage && !activeMarkdownContent ? (
-                          <div className="py-8 text-center text-xs text-muted">
-                            Đang tải toàn văn trang wiki...
+                        {/* Wikilinks references */}
+                        {activeWikiPage.wikilinks.length > 0 && (
+                          <div className="flex items-center gap-1.5 flex-wrap text-xs text-muted">
+                            <span className="font-medium">Liên kết wiki:</span>
+                            {activeWikiPage.wikilinks.map((link) => (
+                              <button
+                                key={link}
+                                type="button"
+                                onClick={() => handleSelectWikilink(link)}
+                                className="px-2 py-0.5 rounded bg-surface dark:bg-[#22201d] border border-[#e2dcd2] dark:border-[#322f2a] text-[#c15f3e] hover:underline cursor-pointer font-mono text-[11px]"
+                              >
+                                [[{link}]]
+                              </button>
+                            ))}
                           </div>
-                        ) : (
-                          <AcademicMarkdownRenderer content={activeMarkdownContent} />
                         )}
-                      </div>
-                    </article>
+
+                        {/* Markdown Content */}
+                        <div className="pt-2 text-ink dark:text-zinc-100 text-sm leading-relaxed">
+                          {isLoadingPage && !activeMarkdownContent ? (
+                            <div className="py-8 text-center text-xs text-muted">
+                              Đang tải toàn văn trang wiki...
+                            </div>
+                          ) : (
+                            <AcademicMarkdownRenderer content={activeMarkdownContent} />
+                          )}
+                        </div>
+                      </article>
+                    )
                   ) : filteredWikiPages.length === 0 ? (
                     <div className="h-full flex flex-col items-center justify-center p-8 text-center max-w-md mx-auto space-y-4">
                       <div className="w-12 h-12 rounded-2xl bg-[#c15f3e]/10 flex items-center justify-center text-[#c15f3e]">
@@ -888,7 +994,7 @@ export function WikiGraphWorkspaceView({
         }}
         onOpenWiki={(payload) => {
           setMode("wiki");
-          setWikiSubTab("pages");
+          setWikiSubTab("all");
           if (payload.slug) {
             setActiveWikiSlug(payload.slug);
           }

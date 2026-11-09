@@ -78,9 +78,7 @@ export function PaperInspectionDrawer({
         if (isSource) {
           if (!prereqs.some((p) => p.id === other.id)) prereqs.push(other);
         }
-      }
-
-      if (relationUpper === "CITES" || relationUpper === "CITATIONS") {
+      } else if (relationUpper === "CITES" || relationUpper === "CITATIONS") {
         if (isSource) {
           if (other.type === "Paper" && !prior.some((p) => p.id === other.id)) {
             prior.push(other);

@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
@@ -74,6 +74,17 @@ describe("WikiGraphWorkspaceView Component", () => {
         created_at: "2026-10-25T10:00:00Z",
         updated_at: "2026-10-25T10:00:00Z",
       },
+      {
+        id: "w-2",
+        slug: "attention-is-all-you-need",
+        title: "Attention Is All You Need",
+        page_type: "paper",
+        markdown_content: "Landmark paper introducing Transformer.",
+        yaml_metadata: {},
+        wikilinks: ["attention-mechanism"],
+        created_at: "2026-10-25T10:00:00Z",
+        updated_at: "2026-10-25T10:00:00Z",
+      },
     ]);
 
     vi.spyOn(libraryApi, "getResearchGaps").mockResolvedValue({
@@ -103,13 +114,34 @@ describe("WikiGraphWorkspaceView Component", () => {
     const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
     fireEvent.click(wikiTabBtn);
 
-    // Sub-tab: Trang chuyên đề should be active
-    expect(screen.getByRole("button", { name: /Trang chuyên đề/i })).toBeInTheDocument();
+    // Split sub-navigation tabs should be rendered
+    expect(screen.getByRole("button", { name: /^Tất cả/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Papers/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Công thức & Khái niệm/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Khoảng trống nghiên cứu/i })).toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.getAllByText("Self-Attention Mechanism").length).toBeGreaterThanOrEqual(1);
-      expect(screen.getAllByText("[[attention-mechanism]]").length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText("Attention Is All You Need").length).toBeGreaterThanOrEqual(1);
+    });
+
+    // Filter by Papers tab
+    const papersTabBtn = screen.getByRole("button", { name: /^Papers/i });
+    fireEvent.click(papersTabBtn);
+
+    const sidebar = screen.getByRole("complementary", { name: /Danh sách trang wiki/i });
+    await waitFor(() => {
+      expect(within(sidebar).getByText("Attention Is All You Need")).toBeInTheDocument();
+      expect(within(sidebar).queryByText("Self-Attention Mechanism")).not.toBeInTheDocument();
+    });
+
+    // Filter by Công thức & Khái niệm tab
+    const formulasTabBtn = screen.getByRole("button", { name: /Công thức & Khái niệm/i });
+    fireEvent.click(formulasTabBtn);
+
+    await waitFor(() => {
+      expect(within(sidebar).getByText("Self-Attention Mechanism")).toBeInTheDocument();
+      expect(within(sidebar).queryByText("Attention Is All You Need")).not.toBeInTheDocument();
     });
 
     // Switch to Khoảng trống nghiên cứu sub-tab

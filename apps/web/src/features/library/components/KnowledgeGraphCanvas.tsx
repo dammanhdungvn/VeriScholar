@@ -1104,6 +1104,7 @@ export function KnowledgeGraphCanvas({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerLeave={() => setHoveredEdge(null)}
           onWheel={handleWheel}
           className="w-full h-full cursor-grab active:cursor-grabbing block"
         />
