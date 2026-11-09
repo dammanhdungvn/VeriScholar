@@ -7,14 +7,16 @@ from uuid import uuid4
 
 import pytest
 from api.db.models.document import DocumentModel
+from api.db.models.folder import FolderModel
 from api.db.models.reference import ReferenceItemModel
 from api.db.models.user import UserModel
+from api.scripts.seed_large_library import seed_large_library_for_user
 from api.services.auth_service import AuthService
 from api.services.landmark_papers_seeder import (
     LANDMARK_PAPERS,
     seed_landmark_papers_for_user,
 )
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -146,3 +148,52 @@ def test_landmark_wiki_pages_formula_integrity() -> None:
     assert r"\pi_\theta" in dpo_md
     assert r"\pi_{\text{ref}}" in dpo_md
     assert r"\beta" in dpo_md
+
+
+@pytest.fixture
+def db(db_session: AsyncSession) -> AsyncSession:
+    """Fixture alias for db_session to match brief interface."""
+    return db_session
+
+
+@pytest.mark.asyncio
+async def test_large_library_seeding_count_and_folder_distribution(db: AsyncSession) -> None:
+    # 1. Fetch target user dungdam.gg15@gmail.com
+    user_stmt = select(UserModel).where(UserModel.email == "dungdam.gg15@gmail.com")
+    user = (await db.execute(user_stmt)).scalar_one_or_none()
+    assert user is not None, "Target user dungdam.gg15@gmail.com must exist in database"
+
+    # 2. Query persistent completed documents for user
+    docs_stmt = select(DocumentModel).where(
+        DocumentModel.user_id == user.id,
+        DocumentModel.is_persistent.is_(True),
+        DocumentModel.status == "completed",
+    )
+    docs = (await db.execute(docs_stmt)).scalars().all()
+
+    # Self-heal / seed if running against a clean isolated test database
+    if len(docs) < 100:
+        await seed_large_library_for_user(db, user.id)
+        docs = (await db.execute(docs_stmt)).scalars().all()
+
+    assert len(docs) >= 100, f"Expected user to have >= 100 documents, found {len(docs)}"
+
+    # 3. Query all folders and assert at least 5 folders with >= 15 papers each
+    folders_stmt = select(FolderModel).where(FolderModel.user_id == user.id)
+    folders = (await db.execute(folders_stmt)).scalars().all()
+    assert len(folders) >= 5, f"Expected at least 5 folders, found {len(folders)}"
+
+    folder_distribution: dict[str, int] = {}
+    for folder in folders:
+        count_stmt = select(func.count(DocumentModel.id)).where(
+            DocumentModel.user_id == user.id,
+            DocumentModel.folder_id == folder.id,
+            DocumentModel.is_persistent.is_(True),
+        )
+        count = await db.scalar(count_stmt)
+        folder_distribution[folder.name] = count or 0
+
+    valid_folders = [name for name, c in folder_distribution.items() if c >= 15]
+    assert len(valid_folders) >= 5, (
+        f"Expected at least 5 folders with >= 15 papers each, found: {folder_distribution}"
+    )
