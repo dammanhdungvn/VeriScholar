@@ -18,6 +18,9 @@
     * Ngăn kéo `PaperInspectionDrawer`: công thức KaTeX và bảng kết quả thực nghiệm (`Dataset | Metric | Score`).
     * Top-left Folder Scope Pill trên `/graph` (`?folder=<id>`) và shortcut `"Xem Graph ↗"` từ thẻ thư mục `/library`.
     * Creative Wiki: 4 tab (`Tất cả`, `Papers`, `Công thức & Khái niệm`, `Khoảng trống NC`), `PaperLineageDossier` (Evolution Ribbon, KaTeX Formula Stepper, `MiniEgoGraph` 1-hop), `FormulaDerivationView`, `PaperComparisonModal` so sánh đối chiếu, 1-click kích hoạt Trợ lý AI.
+  * **Tách biệt Star (Yêu thích) & Persistence (Thư viện) trong `/library`:**
+    * Bỏ hoàn toàn logic gán `is_persistent = False` khi unstar tài liệu; tài liệu lưu trong thư viện giữ nguyên trạng thái và thư mục, chỉ đổi icon sao.
+    * Bổ sung tab ribbon `Starred` (`All Papers` | `Starred` | `Folders`) lọc nhanh các tài liệu đã đánh dấu yêu thích.
 * **4 Cổng Kiểm Thử Đều XANH 100%:**
   1. `uv run ruff check apps/api packages/core && uv run ruff format --check apps/api packages/core` (PASSED).
   2. `uv run pytest` (647/647 PASSED).

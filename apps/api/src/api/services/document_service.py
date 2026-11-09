@@ -1464,14 +1464,15 @@ class DocumentService:
         # 3. Update persistence and folder association atomically
         now = datetime.now(timezone.utc)
         if toggle:
-            doc.is_persistent = not doc.is_persistent
-            if not doc.is_persistent:
+            is_currently_starred = bool(doc.is_starred)
+            if is_currently_starred:
                 doc.is_starred = False
                 doc.starred_at = None
-                doc.folder_id = None
+                # Retain is_persistent and folder_id so paper stays in library
             else:
                 doc.is_starred = True
                 doc.starred_at = now
+                doc.is_persistent = True
                 if folder_id is not None:
                     doc.folder_id = folder_id
         else:

@@ -11,3 +11,4 @@
    * `GraphAgent` (`/graph`): PostgreSQL `graph_nodes`/`graph_edges` + Spotlight canvas + Component Taxonomy + `GraphWiki` đồng bộ hai chiều.
    * `LatexCoauthorAgent` (`/writing`): ReAct `SandboxWorkspace` + CLSI self-healing + OCC snapshot undo.
 5. **Hexagonal & Multi-Tenant:** Cấm `apps.api` import ngược vào `packages/core/`; mọi query nghiệp vụ phải lọc `user_id = current_user.id` và trả `404` thay vì `403`.
+6. **Tách Biệt Bookmark (`is_starred`) và Sở Hữu Thư Viện (`is_persistent`):** Cấm gán `doc.is_persistent = False` hoặc xóa thư mục/cắt tỉa đồ thị khi unstar (bỏ yêu thích) -> Star chỉ đại diện cho trạng thái `is_starred` (bookmark yêu thích). Tài liệu trong `/library` được duy trì bởi `is_persistent = True` và chỉ bị xóa khỏi thư viện khi người dùng thực hiện xóa tường minh (Trash/Delete).

@@ -199,8 +199,7 @@ describe("LibraryWorkspaceViewFix (Task 6)", () => {
 
     // Star buttons on cards: first should be starred (amber), second should be unstarred (muted)
     const starButtons = screen.getAllByRole("button").filter((btn) => {
-      const svg = btn.querySelector("svg");
-      return svg && svg.classList.contains("lucide-star");
+      return btn.getAttribute("data-testid")?.startsWith("doc-star-btn-");
     });
     expect(starButtons.length).toBeGreaterThanOrEqual(2);
 
@@ -323,6 +322,109 @@ describe("LibraryWorkspaceViewFix (Task 6)", () => {
       expect(screen.queryByRole("button", { name: /Trợ lý GraphRAG/i })).not.toBeInTheDocument();
       expect(screen.queryByText(/Trợ lý GraphRAG/i)).not.toBeInTheDocument();
       expect(screen.queryByText(/Hỏi đáp Đồ thị Tri thức GraphRAG/i)).not.toBeInTheDocument();
+    });
+  });
+
+  describe("Library Star & Starred Tab Decoupling", () => {
+    const mockMultiDocList = {
+      data: [
+        {
+          id: "doc-starred-1",
+          filename: "starred_paper.pdf",
+          title: "Starred Important Paper",
+          authors: ["Alice"],
+          publication_year: 2024,
+          status: "completed",
+          is_persistent: true,
+          is_starred: true,
+          starred_at: "2026-11-01T00:00:00Z",
+          created_at: "2026-11-01T00:00:00Z",
+        },
+        {
+          id: "doc-unstarred-2",
+          filename: "unstarred_paper.pdf",
+          title: "Unstarred Regular Library Paper",
+          authors: ["Bob"],
+          publication_year: 2023,
+          status: "completed",
+          is_persistent: true,
+          is_starred: false,
+          created_at: "2026-11-02T00:00:00Z",
+        },
+      ],
+      meta: {
+        total: 2,
+        page: 1,
+        per_page: 24,
+        total_pages: 1,
+        request_id: "req-multi",
+        timestamp: "2026-11-02T00:00:00Z",
+      },
+      links: mockLinks,
+    };
+
+    it("renders 'All Papers', 'Starred', and 'Folders' ribbon tabs", async () => {
+      vi.spyOn(documentsApi, "listDocuments").mockResolvedValue(mockMultiDocList);
+      vi.spyOn(foldersApi, "listFolders").mockResolvedValue([]);
+
+      renderWithProviders(<LibraryWorkspaceView />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Starred Important Paper")).toBeInTheDocument();
+      });
+
+      expect(screen.getByText("All Papers")).toBeInTheDocument();
+      expect(screen.getByText("Starred")).toBeInTheDocument();
+      expect(screen.getByText("Folders")).toBeInTheDocument();
+
+      // In All Papers tab, both documents are rendered
+      expect(screen.getByText("Starred Important Paper")).toBeInTheDocument();
+      expect(screen.getByText("Unstarred Regular Library Paper")).toBeInTheDocument();
+    });
+
+    it("filters to only starred papers when 'Starred' tab is clicked", async () => {
+      vi.spyOn(documentsApi, "listDocuments").mockResolvedValue(mockMultiDocList);
+      vi.spyOn(foldersApi, "listFolders").mockResolvedValue([]);
+
+      renderWithProviders(<LibraryWorkspaceView />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Starred Important Paper")).toBeInTheDocument();
+        expect(screen.getByText("Unstarred Regular Library Paper")).toBeInTheDocument();
+      });
+
+      // Click "Starred" tab
+      const starredTabBtn = screen.getByRole("button", { name: /^Starred$/i });
+      fireEvent.click(starredTabBtn);
+
+      // Only starred paper should remain visible
+      expect(screen.getByText("Starred Important Paper")).toBeInTheDocument();
+      expect(screen.queryByText("Unstarred Regular Library Paper")).not.toBeInTheDocument();
+    });
+
+    it("toggles star without evicting the paper from library and includes proper aria-labels", async () => {
+      const toggleStarSpy = vi.spyOn(documentsApi, "toggleStarDocument").mockResolvedValue({
+        id: "doc-starred-1",
+        is_starred: false,
+        starred_at: null,
+      } as any);
+      vi.spyOn(documentsApi, "listDocuments").mockResolvedValue(mockMultiDocList);
+      vi.spyOn(foldersApi, "listFolders").mockResolvedValue([]);
+
+      renderWithProviders(<LibraryWorkspaceView />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId("doc-star-btn-doc-starred-1")).toBeInTheDocument();
+      });
+
+      const starBtn = screen.getByTestId("doc-star-btn-doc-starred-1");
+      expect(starBtn).toHaveAttribute("title", "Bỏ yêu thích");
+
+      fireEvent.click(starBtn);
+
+      await waitFor(() => {
+        expect(toggleStarSpy).toHaveBeenCalledWith("doc-starred-1");
+      });
     });
   });
 });

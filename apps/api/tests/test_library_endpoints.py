@@ -261,9 +261,48 @@ async def test_toggle_star_document_lifecycle(
         or data_off.get("graph_extraction_status") == "pruned"
     )
 
-    # Verify db state updated
+    # Verify db state updated: is_starred is False, but is_persistent remains True (paper not deleted/evicted from library)
     await db_session.refresh(doc)
     assert doc.is_starred is False
+    assert doc.is_persistent is True
+
+    # 4. Direct library document (is_persistent=True, is_starred=False): toggle star ON and OFF
+    doc_direct = DocumentModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        filename="direct_lib_paper.pdf",
+        title="Direct Library Paper",
+        content_hash="hash_direct_lib_01",
+        file_size_bytes=4096,
+        status="ready",
+        access_status="open_access_pdf",
+        is_starred=False,
+        is_persistent=True,
+    )
+    db_session.add(doc_direct)
+    await db_session.commit()
+
+    # Toggle Star ON on direct library paper
+    res_direct_on = await async_client.post(
+        f"/api/v1/documents/{doc_direct.id}:toggle-star",
+        headers=auth_headers,
+        json={},
+    )
+    assert res_direct_on.status_code == 200
+    await db_session.refresh(doc_direct)
+    assert doc_direct.is_starred is True
+    assert doc_direct.is_persistent is True
+
+    # Toggle Star OFF on direct library paper
+    res_direct_off = await async_client.post(
+        f"/api/v1/documents/{doc_direct.id}:toggle-star",
+        headers=auth_headers,
+        json={},
+    )
+    assert res_direct_off.status_code == 200
+    await db_session.refresh(doc_direct)
+    assert doc_direct.is_starred is False
+    assert doc_direct.is_persistent is True
 
 
 @pytest.mark.asyncio

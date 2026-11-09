@@ -734,7 +734,7 @@ async def toggle_star_document(
             )
 
     # 3. Toggle star state
-    is_currently_starred = bool(doc.is_starred or doc.is_persistent)
+    is_currently_starred = bool(doc.is_starred)
     now = datetime.now(timezone.utc)
     if not is_currently_starred:
         doc.is_starred = True
@@ -752,21 +752,9 @@ async def toggle_star_document(
     else:
         doc.is_starred = False
         doc.starred_at = None
-        doc.is_persistent = False
-        doc.folder_id = None
+        # Retain is_persistent and folder_id so un-favoriting does not delete
+        # or evict paper from library
         graph_extraction_status = "pruned"
-        background_tasks.add_task(
-            run_graph_prune_background,
-            document_id=doc.id,
-            user_id=current_user.id,
-            graph_extraction_service=graph_extraction_service,
-        )
-        # Also execute prune on current session for immediate consistency
-        await graph_extraction_service.prune_document_graph(
-            db=db,
-            user_id=current_user.id,
-            document_id=doc.id,
-        )
 
     await db.commit()
     await db.refresh(doc)

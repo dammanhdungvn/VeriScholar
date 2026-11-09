@@ -48,7 +48,7 @@ interface LibraryWorkspaceViewProps {
   onSelectDocument?: (doc: DocumentListItem) => void;
 }
 
-export type LibraryFilterTab = "all" | "folders";
+export type LibraryFilterTab = "all" | "starred" | "folders";
 type ViewLayout = "grid" | "list";
 
 export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewProps) {
@@ -108,7 +108,9 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
       Boolean(d.is_persistent || d.starred_at || d.is_starred || d.folder_id)
     );
 
-    if (activeTab === "folders" && selectedFolderId) {
+    if (activeTab === "starred") {
+      result = result.filter((d) => Boolean(d.starred_at || d.is_starred));
+    } else if (activeTab === "folders" && selectedFolderId) {
       result = result.filter((d) => d.folder_id === selectedFolderId);
     }
 
@@ -326,6 +328,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
         <div className="flex items-center gap-1 text-xs font-medium">
           {[
             { id: "all" as const, label: "All Papers", icon: Library },
+            { id: "starred" as const, label: "Starred", icon: Star },
             { id: "folders" as const, label: "Folders", icon: Folder },
           ].map(({ id, label, icon: Icon }) => (
             <button
@@ -642,6 +645,9 @@ function DocumentGrid({
                 <td className="py-3 px-4 text-center">
                   <button
                     type="button"
+                    data-testid={`doc-star-btn-${doc.id}`}
+                    title={Boolean(doc.starred_at || doc.is_starred) ? "Bỏ yêu thích" : "Đánh dấu yêu thích"}
+                    aria-label={Boolean(doc.starred_at || doc.is_starred) ? "Bỏ yêu thích" : "Đánh dấu yêu thích"}
                     onClick={(e) => onToggleStar(doc, e)}
                     className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                   >
@@ -741,6 +747,9 @@ function DocumentGrid({
               </span>
               <button
                 type="button"
+                data-testid={`doc-star-btn-${doc.id}`}
+                title={Boolean(doc.starred_at || doc.is_starred) ? "Bỏ yêu thích" : "Đánh dấu yêu thích"}
+                aria-label={Boolean(doc.starred_at || doc.is_starred) ? "Bỏ yêu thích" : "Đánh dấu yêu thích"}
                 onClick={(e) => onToggleStar(doc, e)}
                 className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
               >
