@@ -133,6 +133,8 @@ export function WikiGraphWorkspaceView({
   const [selectedNode, setSelectedNode] = useState<LibraryGraphNode | null>(null);
   const [wikiSearch, setWikiSearch] = useState("");
   const [isAssistantOpen, setIsAssistantOpen] = useState(true);
+  const [assistantWidth, setAssistantWidth] = useState<number>(380);
+  const [isDraggingAssistant, setIsDraggingAssistant] = useState<boolean>(false);
   const [isFolderDropdownOpen, setIsFolderDropdownOpen] = useState(false);
   const folderDropdownRef = useRef<HTMLDivElement | null>(null);
   const [spotlightState, setSpotlightState] = useState<{
@@ -147,6 +149,32 @@ export function WikiGraphWorkspaceView({
       setIsAssistantOpen(true);
     }
   }, [pendingAssistantPrompt, isAssistantOpen]);
+
+  // Drag handler for Assistant Drawer Width (from right edge)
+  useEffect(() => {
+    if (!isDraggingAssistant) return;
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const currentX = window.innerWidth - e.clientX;
+      const maxWidth = Math.min(850, Math.floor(window.innerWidth * 0.7));
+      const newWidth = Math.max(320, Math.min(maxWidth, currentX));
+      setAssistantWidth(newWidth);
+    };
+    const handlePointerUp = () => setIsDraggingAssistant(false);
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    return () => {
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+    };
+  }, [isDraggingAssistant]);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -510,6 +538,7 @@ export function WikiGraphWorkspaceView({
 
           <button
             type="button"
+            data-testid="assistant-toggle-btn"
             onClick={() => setIsAssistantOpen((prev) => !prev)}
             className={cn(
               "px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer",
@@ -517,11 +546,11 @@ export function WikiGraphWorkspaceView({
                 ? "bg-[#c15f3e]/10 border-[#c15f3e]/30 text-[#c15f3e]"
                 : "bg-white dark:bg-[#201e1a] border-[#e2dcd2] dark:border-[#322f2a] text-muted hover:text-ink"
             )}
-            title="Trợ lý AI Graph"
-            aria-label="Trợ lý AI Graph"
+            title="AI Graph Assistant"
+            aria-label="AI Graph Assistant"
           >
             <Sparkles className="w-3.5 h-3.5 text-[#c15f3e]" />
-            <span className="hidden sm:inline">Trợ lý AI Graph</span>
+            <span className="hidden sm:inline">AI Graph Assistant</span>
           </button>
         </div>
       </header>
@@ -986,42 +1015,64 @@ export function WikiGraphWorkspaceView({
         )}
       </div>
 
-      {/* Right AI Assistant Sidebar */}
-      <GraphAssistantPane
-        key={selectedFolderId ?? "all"}
-        isOpen={isAssistantOpen}
-        onToggleOpen={() => setIsAssistantOpen((prev) => !prev)}
-        folderId={selectedFolderId}
-        threadId={activeThreadId}
-        onSelectThread={handleSelectThread}
-        onSpotlight={(payload) => {
-          setSpotlightState({
-            nodeIds: payload.node_ids,
-            edgeIds: payload.edge_ids,
-            pathOrder: payload.path_order,
-          });
-        }}
-        onOpenWiki={(payload) => {
-          setMode("wiki");
-          setWikiSubTab("all");
-          if (payload.slug) {
-            setActiveWikiSlug(payload.slug);
-          }
-        }}
-      />
+      {/* Right AI Assistant Sidebar with Draggable Resize Handle */}
+      {isAssistantOpen && (
+        <div
+          data-testid="graph-assistant-container"
+          style={{ width: `${assistantWidth}px` }}
+          className="relative h-full shrink-0 flex flex-col"
+        >
+          {/* Draggable left border resize handle */}
+          <div
+            data-testid="assistant-resize-handle"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              setIsDraggingAssistant(true);
+            }}
+            className="absolute inset-y-0 -left-1.5 w-3 cursor-col-resize hover:bg-coral-500/25 active:bg-coral-500/40 transition-colors z-30 flex items-center justify-center group touch-none select-none"
+            title="Drag to resize assistant (320px - 850px)"
+          >
+            <div className="w-0.5 h-8 rounded-full bg-stone-300 dark:bg-stone-600 group-hover:bg-coral-500 transition-colors" />
+          </div>
 
-      {/* Floating FAB to reopen assistant if collapsed */}
+          <GraphAssistantPane
+            key={selectedFolderId ?? "all"}
+            isOpen={true}
+            onToggleOpen={() => setIsAssistantOpen(false)}
+            folderId={selectedFolderId}
+            threadId={activeThreadId}
+            onSelectThread={handleSelectThread}
+            onSpotlight={(payload) => {
+              setSpotlightState({
+                nodeIds: payload.node_ids,
+                edgeIds: payload.edge_ids,
+                pathOrder: payload.path_order,
+              });
+            }}
+            onOpenWiki={(payload) => {
+              setMode("wiki");
+              setWikiSubTab("all");
+              if (payload.slug) {
+                setActiveWikiSlug(payload.slug);
+              }
+            }}
+            className="w-full flex-1"
+          />
+        </div>
+      )}
+
+      {/* Floating FAB to reopen assistant if collapsed (offset to bottom-20 to avoid zoom controls collision) */}
       {!isAssistantOpen && (
         <button
           type="button"
           data-testid="graph-assistant-fab"
           onClick={() => setIsAssistantOpen(true)}
-          className="fixed bottom-6 right-6 z-30 px-3.5 py-2.5 rounded-full bg-[#1c1b18] text-[#fdfcf9] dark:bg-[#fdfcf9] dark:text-[#1c1b18] shadow-lg border border-[#e2dcd2]/20 dark:border-[#322f2a] text-xs font-medium flex items-center gap-2 hover:scale-105 active:scale-95 transition-all cursor-pointer"
-          aria-label="Mở Trợ lý AI Đồ thị"
-          title="Mở Trợ lý AI Đồ thị Tri thức"
+          className="fixed bottom-20 right-6 z-30 px-3.5 py-2.5 rounded-full bg-[#1c1b18] text-[#fdfcf9] dark:bg-[#fdfcf9] dark:text-[#1c1b18] shadow-lg border border-[#e2dcd2]/20 dark:border-[#322f2a] text-xs font-medium flex items-center gap-2 hover:scale-105 active:scale-95 transition-all cursor-pointer"
+          aria-label="Open AI Graph Assistant"
+          title="Open AI Graph Assistant"
         >
           <Sparkles className="w-4 h-4 text-[#c15f3e]" />
-          <span>Trợ lý Đồ thị AI</span>
+          <span>AI Graph Assistant</span>
         </button>
       )}
     </div>

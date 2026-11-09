@@ -526,8 +526,8 @@ export function GraphAssistantPane({
     <aside
       data-testid="graph-assistant-pane"
       className={cn(
-        "w-80 sm:w-96 h-full flex flex-col bg-white dark:bg-[#1c1b18] border-l border-[#e8e4dc] dark:border-[#2e2b26] shrink-0 z-20 shadow-xs",
-        className
+        "h-full flex flex-col bg-white dark:bg-[#1c1b18] border-l border-[#e8e4dc] dark:border-[#2e2b26] shrink-0 z-20 shadow-xs",
+        className || "w-80 sm:w-96"
       )}
     >
       {/* 1. Header with WorkspaceThreadSwitcher */}

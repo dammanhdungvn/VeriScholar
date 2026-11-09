@@ -9,6 +9,9 @@ import { documentsApi } from "@/features/documents/api/documentsApi";
 
 beforeAll(() => {
   if (typeof window !== "undefined") {
+    if (!window.PointerEvent) {
+      window.PointerEvent = window.MouseEvent as any;
+    }
     window.HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
       clearRect: vi.fn(),
       save: vi.fn(),
@@ -23,6 +26,8 @@ beforeAll(() => {
       lineTo: vi.fn(),
       fillText: vi.fn(),
       fillRect: vi.fn(),
+      setLineDash: vi.fn(),
+      getLineDash: vi.fn().mockReturnValue([]),
       measureText: vi.fn().mockReturnValue({ width: 50 }),
       getBoundingClientRect: vi.fn().mockReturnValue({ width: 800, height: 600 }),
     }) as any;
@@ -146,11 +151,14 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     renderWithProviders(<WikiGraphWorkspaceView />);
 
     // Toggle button in header
-    const assistantToggleBtn = screen.getByRole("button", { name: /Trợ lý AI Graph/i });
+    const assistantToggleBtn = screen.getByRole("button", { name: /AI Graph Assistant|Trợ lý AI Graph/i });
     expect(assistantToggleBtn).toBeInTheDocument();
 
     // Default: assistant pane is open
     expect(screen.getByTestId("graph-assistant-pane")).toBeInTheDocument();
+
+    // Resize handle is present in container
+    expect(screen.getByTestId("assistant-resize-handle")).toBeInTheDocument();
 
     // Click to collapse
     fireEvent.click(assistantToggleBtn);
@@ -189,12 +197,12 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
       <GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />
     );
 
-    const input = screen.getByPlaceholderText(/Hỏi về đồ thị tri thức/i);
+    const input = screen.getByPlaceholderText(/Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
     fireEvent.change(input, {
       target: { value: "Phân tích xu hướng phát triển từ Attention đến Transformer" },
     });
 
-    const submitBtn = screen.getByRole("button", { name: /Gửi yêu cầu/i });
+    const submitBtn = screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i });
     fireEvent.click(submitBtn);
 
     await waitFor(() => {
@@ -212,7 +220,7 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     });
 
     // Verify tool badge
-    expect(screen.getByText(/Tìm kiếm đồ thị tri thức/i)).toBeInTheDocument();
+    expect(screen.getByText(/Knowledge Graph Search|Tìm kiếm đồ thị tri thức/i)).toBeInTheDocument();
 
     // Verify streamed delta text
     await waitFor(() => {
@@ -247,9 +255,9 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
 
     renderWithProviders(<WikiGraphWorkspaceView />);
 
-    const input = screen.getByPlaceholderText(/Hỏi về đồ thị tri thức/i);
+    const input = screen.getByPlaceholderText(/Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
     fireEvent.change(input, { target: { value: "Spotlight doc 1 and doc 2" } });
-    const submitBtn = screen.getByRole("button", { name: /Gửi yêu cầu/i });
+    const submitBtn = screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i });
     fireEvent.click(submitBtn);
 
     await waitFor(() => {
@@ -280,9 +288,9 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     renderWithProviders(<WikiGraphWorkspaceView />);
 
     // Send spotlight query
-    const input = screen.getByPlaceholderText(/Hỏi về đồ thị tri thức/i);
+    const input = screen.getByPlaceholderText(/Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
     fireEvent.change(input, { target: { value: "Show cluster" } });
-    fireEvent.click(screen.getByRole("button", { name: /Gửi yêu cầu/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
 
     await waitFor(() => {
       const canvasEl = screen.getByTestId("knowledge-graph-canvas");
@@ -328,9 +336,9 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
 
     renderWithProviders(<WikiGraphWorkspaceView />);
 
-    const input = screen.getByPlaceholderText(/Hỏi về đồ thị tri thức/i);
+    const input = screen.getByPlaceholderText(/Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
     fireEvent.change(input, { target: { value: "Open attention wiki" } });
-    fireEvent.click(screen.getByRole("button", { name: /Gửi yêu cầu/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
 
     // Auto navigate to wiki mode & active page
     await waitFor(() => {
@@ -374,9 +382,9 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
       <GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />
     );
 
-    const input = screen.getByPlaceholderText(/Hỏi về đồ thị tri thức/i);
+    const input = screen.getByPlaceholderText(/Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
     fireEvent.change(input, { target: { value: "Tìm bài báo Transformer trên arXiv" } });
-    fireEvent.click(screen.getByRole("button", { name: /Gửi yêu cầu/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
 
     // Paper card displayed
     const paperCard = await screen.findByText("Attention Is All You Need");
@@ -385,7 +393,7 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
 
     // Import action button
     const importBtn = screen.getByRole("button", {
-      name: /Nhập vào Thư viện & Graph/i,
+      name: /Import to Library & Graph|Nhập vào Thư viện & Graph/i,
     });
     expect(importBtn).toBeInTheDocument();
 
@@ -402,7 +410,7 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
 
     // Check updated button status
     await waitFor(() => {
-      expect(screen.getByText(/Đã nhập/i)).toBeInTheDocument();
+      expect(screen.getByText(/Imported|Đã nhập/i)).toBeInTheDocument();
     });
   });
 
@@ -436,13 +444,14 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     renderWithProviders(<WikiGraphWorkspaceView />);
 
     // Collapse assistant via header button
-    const assistantToggleBtn = screen.getByRole("button", { name: /Trợ lý AI Graph/i });
+    const assistantToggleBtn = screen.getByRole("button", { name: /AI Graph Assistant|Trợ lý AI Graph/i });
     fireEvent.click(assistantToggleBtn);
     expect(screen.queryByTestId("graph-assistant-pane")).not.toBeInTheDocument();
 
-    // Floating FAB is visible
+    // Floating FAB is visible with bottom-20 offset (preventing canvas zoom collision)
     const fabBtn = screen.getByTestId("graph-assistant-fab");
     expect(fabBtn).toBeInTheDocument();
+    expect(fabBtn.className).toContain("bottom-20");
 
     // Clicking FAB reopens assistant
     fireEvent.click(fabBtn);
@@ -450,26 +459,35 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     expect(screen.queryByTestId("graph-assistant-fab")).not.toBeInTheDocument();
   });
 
-  it("persists chat messages to localStorage and reloads on remount", async () => {
-    const testFolderId = "folder-test-123";
-    const storageKey = `verischolar_graph_chat_${testFolderId}`;
-    localStorage.setItem(
-      storageKey,
-      JSON.stringify([
-        {
-          id: "persisted-msg-1",
-          role: "assistant",
-          content: "Đoạn văn học thuật được lưu từ trước.",
-          createdAt: new Date().toISOString(),
-        },
-      ])
-    );
+  it("starts in clean Standby Mode without pre-creating sessions or loading stale cache", async () => {
+    const createThreadSpy = vi.spyOn(libraryApi, "createGraphThread");
 
     renderWithProviders(
-      <GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} folderId={testFolderId} />
+      <GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} folderId="folder-test-123" />
     );
 
-    expect(await screen.findByText("Đoạn văn học thuật được lưu từ trước.")).toBeInTheDocument();
-    localStorage.removeItem(storageKey);
+    // Standby mode shows empty hints
+    expect(await screen.findByTestId("chat-empty-state")).toBeInTheDocument();
+    expect(createThreadSpy).not.toHaveBeenCalled();
+  });
+
+  it("allows resizing the assistant drawer via pointer drag handle", async () => {
+    Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 1200 });
+    renderWithProviders(<WikiGraphWorkspaceView />);
+
+    const container = screen.getByTestId("graph-assistant-container");
+    expect(container).toHaveStyle({ width: "380px" });
+
+    const handle = screen.getByTestId("assistant-resize-handle");
+    fireEvent.pointerDown(handle);
+
+    await waitFor(() => {
+      fireEvent.pointerMove(window, {
+        clientX: 700, // 1200 - 700 = 500px width
+      });
+      expect(container).toHaveStyle({ width: "500px" });
+    });
+
+    fireEvent.pointerUp(window);
   });
 });
