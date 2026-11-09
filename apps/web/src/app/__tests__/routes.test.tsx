@@ -154,6 +154,42 @@ describe("Semantic Frontend Routes (/reading/:sessionId & /search)", () => {
     });
   });
 
+  it("renders SessionsManagerPage at /sessions", async () => {
+    vi.spyOn(sessionsApi, "listSessions").mockResolvedValue({
+      data: [],
+      meta: {
+        total: 0,
+        page: 1,
+        per_page: 50,
+        total_pages: 0,
+        request_id: "req-test",
+        timestamp: "2026-11-09T00:00:00Z",
+      },
+      links: {
+        first: "",
+        prev: null,
+        self: "",
+        next: null,
+        last: "",
+      },
+    });
+
+    const testRouter = createMemoryRouter(router.routes, {
+      initialEntries: ["/sessions"],
+    });
+
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <RouterProvider router={testRouter} />
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(testRouter.state.location.pathname).toBe("/sessions");
+      expect(screen.getByText("Phiên nghiên cứu & Trao đổi")).toBeInTheDocument();
+    });
+  });
+
   it("redirects legacy /dashboard/:sessionId and /research/:sessionId to /reading/:sessionId, and /reading to /dashboard", async () => {
     vi.spyOn(dashboardSessionsHook, "useDashboardSessions").mockReturnValue({
       sessions: [],
