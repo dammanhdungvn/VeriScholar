@@ -27,43 +27,42 @@ describe("ModelSelectorPopover with Flagship Models", () => {
     ]);
 
     const luna = FLAGSHIP_MODELS.find((m) => m.id === "gpt-6-luna");
-    expect(luna?.badge).toBe("Default • Efficient");
-    expect(luna?.pricing).toBe("$0.1 / $0.5 MTok");
-    expect(luna?.contextWindow).toBe("1.05M");
-    expect(luna?.cutoff).toBe("May 18, 2026");
+    expect(luna?.badge).toBe("Default");
+    expect(luna?.description).toBe("Most efficient for general research & synthesis");
 
     const terra = FLAGSHIP_MODELS.find((m) => m.id === "gpt-6.1-terra");
-    expect(terra?.badge).toBe("Writing & Visual");
-    expect(terra?.pricing).toBe("$1 / $5 MTok");
-    expect(terra?.contextWindow).toBe("1.05M");
+    expect(terra?.badge).toBe("Writing");
+    expect(terra?.description).toBe("Fast multimodal & academic drafting");
 
     const sol = FLAGSHIP_MODELS.find((m) => m.id === "gpt-6.1-sol");
-    expect(sol?.badge).toBe("Near-Astra");
-    expect(sol?.pricing).toBe("$2 / $10 MTok");
-    expect(sol?.contextWindow).toBe("1.05M");
+    expect(sol?.badge).toBe("Reasoning");
+    expect(sol?.description).toBe("Complex proofs, math & causal derivation");
 
     const astra = FLAGSHIP_MODELS.find((m) => m.id === "gpt-6-astra");
-    expect(astra?.badge).toBe("Flagship Frontier");
-    expect(astra?.pricing).toBe("$10 / $50 MTok");
-    expect(astra?.contextWindow).toBe("1.05M");
+    expect(astra?.badge).toBe("Frontier");
+    expect(astra?.description).toBe("Deep exhaustive frontier reasoning");
   });
 
-  it("renders the 4 flagship models and defaults to gpt-6-luna", () => {
+  it("renders the 4 flagship models and defaults to gpt-6-luna with active checkmark", () => {
     render(<ModelSelectorPopover isOpen={true} onClose={() => {}} />);
+    expect(screen.getByText("AI Models")).toBeInTheDocument();
     expect(screen.getByText("GPT-6 Luna")).toBeInTheDocument();
     expect(screen.getByText("GPT-6.1 Terra")).toBeInTheDocument();
     expect(screen.getByText("GPT-6.1 Sol")).toBeInTheDocument();
     expect(screen.getByText("GPT-6 Astra")).toBeInTheDocument();
 
     // Badges
-    expect(screen.getByText("Default • Efficient")).toBeInTheDocument();
-    expect(screen.getByText("Writing & Visual")).toBeInTheDocument();
-    expect(screen.getByText("Near-Astra")).toBeInTheDocument();
-    expect(screen.getByText("Flagship Frontier")).toBeInTheDocument();
+    expect(screen.getByText("Default")).toBeInTheDocument();
+    expect(screen.getByText("Writing")).toBeInTheDocument();
+    expect(screen.getByText("Reasoning")).toBeInTheDocument();
+    expect(screen.getByText("Frontier")).toBeInTheDocument();
 
-    // Check pricing & context specs are displayed
-    expect(screen.getByText(/\$0\.1 \/ \$0\.5 MTok/)).toBeInTheDocument();
-    expect(screen.getByText(/\$10 \/ \$50 MTok/)).toBeInTheDocument();
+    // Active model checkmark is present
+    expect(screen.getByTestId("active-model-check")).toBeInTheDocument();
+
+    // Radical minimalism: no pricing or context clutter in DOM
+    expect(screen.queryByText(/\$0\.1 \/ \$0\.5 MTok/)).toBeNull();
+    expect(screen.queryByText(/1\.05M ctx/)).toBeNull();
   });
 
   it("automatically activates reasoning when selecting GPT-6.1 Sol or GPT-6 Astra", () => {

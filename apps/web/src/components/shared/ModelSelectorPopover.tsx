@@ -30,8 +30,8 @@ export const FLAGSHIP_MODELS: FlagshipModelOption[] = [
   {
     id: "gpt-6-luna",
     name: "GPT-6 Luna",
-    badge: "Default • Efficient",
-    description: "Our most efficient model for focused, high-volume tasks.",
+    badge: "Default",
+    description: "Most efficient for general research & synthesis",
     pricing: "$0.1 / $0.5 MTok",
     contextWindow: "1.05M",
     cutoff: "May 18, 2026",
@@ -42,8 +42,8 @@ export const FLAGSHIP_MODELS: FlagshipModelOption[] = [
   {
     id: "gpt-6.1-terra",
     name: "GPT-6.1 Terra",
-    badge: "Writing & Visual",
-    description: "A fast, efficient model for visual reasoning, precise computer use, and clear, natural writing.",
+    badge: "Writing",
+    description: "Fast multimodal & academic drafting",
     pricing: "$1 / $5 MTok",
     contextWindow: "1.05M",
     cutoff: "Jun 1, 2026",
@@ -54,8 +54,8 @@ export const FLAGSHIP_MODELS: FlagshipModelOption[] = [
   {
     id: "gpt-6.1-sol",
     name: "GPT-6.1 Sol",
-    badge: "Near-Astra",
-    description: "Near-Astra performance for complex work at a lower cost.",
+    badge: "Reasoning",
+    description: "Complex proofs, math & causal derivation",
     pricing: "$2 / $10 MTok",
     contextWindow: "1.05M",
     cutoff: "Apr 30, 2026",
@@ -66,8 +66,8 @@ export const FLAGSHIP_MODELS: FlagshipModelOption[] = [
   {
     id: "gpt-6-astra",
     name: "GPT-6 Astra",
-    badge: "Flagship Frontier",
-    description: "Our most capable model for the most demanding work.",
+    badge: "Frontier",
+    description: "Deep exhaustive frontier reasoning",
     pricing: "$10 / $50 MTok",
     contextWindow: "1.05M",
     cutoff: "Apr 30, 2026",
@@ -169,16 +169,15 @@ export function ModelSelectorPopover({
     <div
       ref={popoverRef}
       role="dialog"
-      aria-label="Chọn mô hình AI"
+      aria-label="Select AI Model"
       data-testid="model-selector-popover"
-      className={`absolute ${posClass} ${alignClass} z-50 w-80 max-w-[min(320px,calc(100vw-24px))] max-h-[min(480px,calc(100vh-140px))] overflow-y-auto scrollbar-thin p-2.5 rounded-2xl bg-[#212120] text-white border border-[#38342e] shadow-[0_12px_36px_rgba(0,0,0,0.5)] select-none animate-in fade-in zoom-in-95 duration-150 ${className}`}
+      className={`absolute ${posClass} ${alignClass} z-50 w-72 max-w-[min(300px,calc(100vw-24px))] max-h-[min(480px,calc(100vh-140px))] overflow-y-auto scrollbar-thin p-2 rounded-2xl bg-[#212120] text-white border border-[#38342e] shadow-[0_12px_36px_rgba(0,0,0,0.5)] select-none animate-in fade-in zoom-in-95 duration-150 ${className}`}
     >
       {/* Header */}
-      <div className="px-2.5 py-1.5 mb-1.5 flex items-center justify-between border-b border-white/5">
-        <span className="text-xs font-semibold text-zinc-300 tracking-wider uppercase">
-          Mô hình OpenAI Flagship
+      <div className="px-2 py-1 mb-1 flex items-center justify-between border-b border-white/5">
+        <span className="text-[11px] font-semibold text-zinc-400 tracking-wider uppercase font-sans">
+          AI Models
         </span>
-        <span className="text-[10px] text-zinc-500 font-mono">v6 / Flagship</span>
       </div>
 
       {/* Model List */}
@@ -192,41 +191,35 @@ export function ModelSelectorPopover({
               type="button"
               data-testid={`model-option-${model.id}`}
               onClick={() => handleSelect(model.id)}
-              title={`${model.name} (${model.badge}) • Ctx: ${model.contextWindow} • Pricing: ${model.pricing} • Cutoff: ${model.cutoff}`}
-              className={`w-full flex items-start justify-between p-2.5 rounded-xl text-left transition-colors cursor-pointer group ${
+              className={`w-full flex items-center justify-between p-2 rounded-xl text-left transition-colors cursor-pointer group ${
                 isSelected
                   ? "bg-white/10 text-white font-medium"
                   : "text-zinc-300 hover:bg-white/5 hover:text-white"
               }`}
             >
-              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <Icon
-                  className={`w-4 h-4 mt-0.5 shrink-0 transition-colors ${
+                  className={`w-4 h-4 shrink-0 transition-colors ${
                     isSelected ? "text-sky-400" : "text-zinc-500 group-hover:text-zinc-300"
                   }`}
                 />
                 <div className="truncate flex-1">
                   <div className="text-xs font-medium leading-none flex items-center gap-1.5">
                     <span>{model.name}</span>
-                    {isSelected && (
-                      <Check className="w-3.5 h-3.5 text-sky-400 stroke-[2.5]" />
-                    )}
+                    <span
+                      className={`text-[9px] px-1 py-0.2 rounded border font-medium ${model.badgeColorClass}`}
+                    >
+                      {model.badge}
+                    </span>
                   </div>
-                  <div className="text-[10px] text-zinc-400 truncate mt-1">
+                  <div className="text-[10px] text-zinc-400 truncate mt-1 font-sans">
                     {model.description}
-                  </div>
-                  <div className="text-[9px] text-zinc-500 font-mono mt-0.5 flex items-center gap-2">
-                    <span>{model.contextWindow} ctx</span>
-                    <span>•</span>
-                    <span>{model.pricing}</span>
                   </div>
                 </div>
               </div>
-              <span
-                className={`text-[10px] px-1.5 py-0.5 rounded-md border font-medium shrink-0 ml-2 mt-0.5 ${model.badgeColorClass}`}
-              >
-                {model.badge}
-              </span>
+              {isSelected && (
+                <Check className="w-4 h-4 text-sky-400 stroke-[2.5] shrink-0 ml-1.5" data-testid="active-model-check" />
+              )}
             </button>
           );
         })}
