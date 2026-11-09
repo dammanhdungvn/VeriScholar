@@ -20,6 +20,7 @@ import type {
   LibraryGraphNode,
   LibraryCommunity,
 } from "../types";
+import { buildFilteredSubgraph } from "../utils/subgraphBuilder";
 import { cn } from "@/lib/utils";
 
 export interface KnowledgeGraphCanvasProps {
@@ -54,6 +55,9 @@ interface SimLink extends SimulationLinkDatum<SimNode> {
   relation: string;
   label: string;
   weight: number;
+  isBridge?: boolean;
+  bridgeReason?: string;
+  bridgeCount?: number;
 }
 
 const COMMUNITY_PALETTE = [
@@ -70,6 +74,8 @@ const COMMUNITY_PALETTE = [
 export const NODE_TYPE_COLORS: Record<string, string> = {
   Paper: "#4f46e5",
   Method: "#059669",
+  Concept: "#0d9488",
+  Formula: "#0891b2",
   Dataset: "#d97706",
   MetricResult: "#c15f3e",
 };
@@ -77,17 +83,29 @@ export const NODE_TYPE_COLORS: Record<string, string> = {
 export const ENTITY_ICONS: Record<string, string> = {
   Paper: "📄",
   Method: "⚡",
+  Concept: "💡",
+  Formula: "∑",
   Dataset: "📊",
   MetricResult: "🎯",
 };
 
 const ENTITY_TYPE_FILTERS = [
-  { id: "all", label: "Tất cả" },
-  { id: "Paper", label: "Bài báo" },
-  { id: "Method", label: "Phương pháp" },
-  { id: "Dataset", label: "Tập dữ liệu" },
-  { id: "MetricResult", label: "Chỉ số" },
-];
+  { id: "all", label: "Tất cả", countKey: "all" },
+  { id: "Paper", label: "Bài báo", countKey: "Paper" },
+  { id: "Method", label: "Phương pháp & Khái niệm", countKey: "Method" },
+  { id: "Formula", label: "Công thức", countKey: "Formula" },
+] as const;
+
+function distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  const projX = x1 + t * dx;
+  const projY = y1 + t * dy;
+  return Math.hypot(px - projX, py - projY);
+}
 
 export function KnowledgeGraphCanvas({
   graphData,
@@ -109,7 +127,9 @@ export function KnowledgeGraphCanvas({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedEntityType, setSelectedEntityType] = useState<string>("all");
   const [selectedCommunityId, setSelectedCommunityId] = useState<number | null>(null);
+  const [showBenchmarks, setShowBenchmarks] = useState(false);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [hoveredEdge, setHoveredEdge] = useState<{ link: SimLink; clientX: number; clientY: number } | null>(null);
 
   // References for mutable simulation state
   const simNodesRef = useRef<SimNode[]>([]);
@@ -128,41 +148,35 @@ export function KnowledgeGraphCanvas({
   const rawEdges = useMemo(() => graphData?.edges || [], [graphData]);
   const communities = useMemo(() => graphData?.communities || [], [graphData]);
 
-  const entityCounts = useMemo(() => {
-    const counts: Record<string, number> = {
-      all: rawNodes.length,
-      Paper: 0,
-      Method: 0,
-      Dataset: 0,
-      MetricResult: 0,
-    };
-    rawNodes.forEach((n) => {
-      if (counts[n.type] !== undefined) {
-        counts[n.type]++;
-      }
+  // Memoized strictly filtered subgraph
+  const filteredSubgraph = useMemo(() => {
+    return buildFilteredSubgraph(rawNodes, rawEdges, {
+      entityType: selectedEntityType,
+      showBenchmarks,
+      searchQuery,
+      selectedCommunityId,
     });
-    return counts;
-  }, [rawNodes]);
+  }, [rawNodes, rawEdges, selectedEntityType, showBenchmarks, searchQuery, selectedCommunityId]);
 
   const focusNode = useMemo(() => {
     if (!focusNodeId) return null;
-    return rawNodes.find((n) => n.id === focusNodeId) || null;
-  }, [focusNodeId, rawNodes]);
+    return filteredSubgraph.nodes.find((n) => n.id === focusNodeId) || null;
+  }, [focusNodeId, filteredSubgraph.nodes]);
 
-  // Compute 1-hop adjacency for spotlight highlighting
+  // Compute 1-hop adjacency for spotlight highlighting within filtered subgraph
   const adjacencyMap = useMemo(() => {
     const map = new Map<string, Set<string>>();
-    rawNodes.forEach((n) => map.set(n.id, new Set()));
-    rawEdges.forEach((e) => {
+    filteredSubgraph.nodes.forEach((n) => map.set(n.id, new Set()));
+    filteredSubgraph.edges.forEach((e) => {
       map.get(e.source)?.add(e.target);
       map.get(e.target)?.add(e.source);
     });
     return map;
-  }, [rawNodes, rawEdges]);
+  }, [filteredSubgraph.nodes, filteredSubgraph.edges]);
 
-  // Initialize or re-create simulation when graphData changes
+  // Initialize or re-create simulation when filteredSubgraph changes
   useEffect(() => {
-    if (!containerRef.current || rawNodes.length === 0) {
+    if (!containerRef.current || filteredSubgraph.nodes.length === 0) {
       simNodesRef.current = [];
       simLinksRef.current = [];
       if (simulationRef.current) simulationRef.current.stop();
@@ -173,9 +187,18 @@ export function KnowledgeGraphCanvas({
     const width = rect.width || 600;
     const height = rect.height || 500;
 
-    // Build SimNodes
+    // Preserve existing node positions to prevent visual popping
+    const prevPositions = new Map<string, { x?: number; y?: number; vx?: number; vy?: number }>();
+    simNodesRef.current.forEach((n) => {
+      if (n.x !== undefined && n.y !== undefined) {
+        prevPositions.set(n.id, { x: n.x, y: n.y, vx: n.vx, vy: n.vy });
+      }
+    });
+
+    // Build SimNodes strictly from visible nodes
     const nodesMap = new Map<string, SimNode>();
-    const simNodes: SimNode[] = rawNodes.map((n) => {
+    const simNodes: SimNode[] = filteredSubgraph.nodes.map((n) => {
+      const existing = prevPositions.get(n.id);
       const citationCount = n.citation_count || 0;
       const radius = Math.max(12, Math.min(28, 12 + citationCount * 1.2));
       const color =
@@ -194,15 +217,17 @@ export function KnowledgeGraphCanvas({
         metadata: n.metadata,
         radius,
         color,
-        x: width / 2 + (Math.random() - 0.5) * 150,
-        y: height / 2 + (Math.random() - 0.5) * 150,
+        x: existing?.x ?? width / 2 + (Math.random() - 0.5) * 150,
+        y: existing?.y ?? height / 2 + (Math.random() - 0.5) * 150,
+        vx: existing?.vx,
+        vy: existing?.vy,
       };
       nodesMap.set(n.id, node);
       return node;
     });
 
-    // Build SimLinks (filter out invalid targets)
-    const simLinks: SimLink[] = rawEdges
+    // Build SimLinks strictly from visible edges
+    const simLinks: SimLink[] = filteredSubgraph.edges
       .filter((e) => nodesMap.has(e.source) && nodesMap.has(e.target))
       .map((e) => ({
         source: e.source,
@@ -210,6 +235,9 @@ export function KnowledgeGraphCanvas({
         relation: e.relation,
         label: e.label,
         weight: e.weight || 1.0,
+        isBridge: e.isBridge,
+        bridgeReason: e.bridgeReason,
+        bridgeCount: e.bridgeCount,
       }));
 
     simNodesRef.current = simNodes;
@@ -242,7 +270,7 @@ export function KnowledgeGraphCanvas({
     return () => {
       sim.stop();
     };
-  }, [rawNodes, rawEdges]);
+  }, [filteredSubgraph]);
 
   // Center on focusNodeId when changed
   useEffect(() => {
@@ -374,12 +402,9 @@ export function KnowledgeGraphCanvas({
             ? COMMUNITY_PALETTE[Math.abs(n.community_id) % COMMUNITY_PALETTE.length]
             : NODE_TYPE_COLORS[n.type] || "#4f46e5";
 
-        const matchesEntity =
-          selectedEntityType === "all" || n.type === selectedEntityType;
         const isDimmed = hasSpotlight
           ? !spotlightNodeSet.has(n.id)
-          : !matchesEntity ||
-            (selectedCommunityId !== null && n.community_id !== selectedCommunityId) ||
+          : (selectedCommunityId !== null && n.community_id !== selectedCommunityId) ||
             (activeHoverId && activeHoverId !== n.id && !spotlightNeighbors?.has(n.id));
 
         if (!isDimmed) {
@@ -390,7 +415,7 @@ export function KnowledgeGraphCanvas({
         }
       });
 
-      // 2. Render Edges with directional arrows
+      // 2. Render Edges with Bridge Dashed Style & Hover Highlighting
       const links = simLinksRef.current;
       links.forEach((link) => {
         const s = link.source as SimNode;
@@ -401,6 +426,13 @@ export function KnowledgeGraphCanvas({
         const isDark =
           typeof document !== "undefined" &&
           document.documentElement.classList.contains("dark");
+
+        const isLinkActive =
+          activeHoverId && (s.id === activeHoverId || t.id === activeHoverId);
+        const isHoveredLink =
+          hoveredEdge &&
+          ((hoveredEdge.link.source as SimNode).id === s.id &&
+            (hoveredEdge.link.target as SimNode).id === t.id);
 
         if (hasSpotlight) {
           const linkId = (link as any).id || `${s.id}-${t.id}`;
@@ -416,18 +448,24 @@ export function KnowledgeGraphCanvas({
           ctx.moveTo(s.x, s.y);
           ctx.lineTo(t.x, t.y);
 
+          if (link.isBridge) {
+            ctx.setLineDash([5, 4]);
+          } else {
+            ctx.setLineDash([]);
+          }
+
           if (isEdgeSpotlighted) {
-            ctx.strokeStyle = "#c15f3e";
+            ctx.strokeStyle = link.isBridge ? "#0891b2" : "#c15f3e";
             ctx.lineWidth = 3.0;
             ctx.stroke();
 
             const midX = (s.x + t.x) / 2;
             const midY = (s.y + t.y) / 2;
             ctx.font = "bold 10px 'Anthropic Mono', ui-monospace, monospace";
-            ctx.fillStyle = "#c15f3e";
+            ctx.fillStyle = link.isBridge ? "#0891b2" : "#c15f3e";
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
-            ctx.fillText(link.label || link.relation, midX, midY - 6);
+            ctx.fillText(link.bridgeReason || link.label || link.relation, midX, midY - 6);
           } else {
             ctx.strokeStyle = isDark ? "#37415115" : "#e5e7eb15";
             ctx.lineWidth = 1.0;
@@ -437,43 +475,57 @@ export function KnowledgeGraphCanvas({
           return;
         }
 
-        const sMatches = selectedEntityType === "all" || s.type === selectedEntityType;
-        const tMatches = selectedEntityType === "all" || t.type === selectedEntityType;
-        const isLinkActive =
-          activeHoverId && (s.id === activeHoverId || t.id === activeHoverId);
-        const isDimmed =
-          (!sMatches && !tMatches) || (activeHoverId && !isLinkActive);
+        const isDimmed = activeHoverId && !isLinkActive;
 
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(s.x, s.y);
         ctx.lineTo(t.x, t.y);
-        ctx.strokeStyle = isLinkActive
-          ? "#4f46e5"
-          : isDimmed
-          ? isDark
-            ? "#37415125"
-            : "#e5e7eb25"
-          : isDark
-          ? "#4b556360"
-          : "#d1d5db70";
-        ctx.lineWidth = isLinkActive ? 2.0 : 1.2;
+
+        if (link.isBridge) {
+          ctx.setLineDash([5, 4]);
+          ctx.strokeStyle = isDimmed
+            ? "#0891b230"
+            : isHoveredLink || isLinkActive
+            ? "#0e7490"
+            : "#0891b2";
+          ctx.lineWidth = isHoveredLink || isLinkActive ? 2.5 : 1.8;
+        } else {
+          ctx.setLineDash([]);
+          ctx.strokeStyle = isLinkActive || isHoveredLink
+            ? "#4f46e5"
+            : isDimmed
+            ? isDark
+              ? "#37415125"
+              : "#e5e7eb25"
+            : isDark
+            ? "#4b556360"
+            : "#d1d5db70";
+          ctx.lineWidth = isLinkActive || isHoveredLink ? 2.0 : 1.2;
+        }
         ctx.stroke();
 
-        // Edge relation label for active links
-        if (isLinkActive) {
+        // Edge relation / Bridge label for active or hovered links
+        if (isLinkActive || isHoveredLink) {
           const midX = (s.x + t.x) / 2;
           const midY = (s.y + t.y) / 2;
-          ctx.font = "9px 'Anthropic Mono', ui-monospace, monospace";
-          ctx.fillStyle = isDark ? "#9ca3af" : "#6b7280";
+          ctx.font = link.isBridge
+            ? "bold 9px 'Anthropic Mono', monospace"
+            : "9px 'Anthropic Mono', ui-monospace, monospace";
+          ctx.fillStyle = link.isBridge
+            ? "#0891b2"
+            : isDark
+            ? "#9ca3af"
+            : "#6b7280";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText(link.label || link.relation, midX, midY - 6);
+          const labelText = link.bridgeReason || link.label || link.relation;
+          ctx.fillText(labelText, midX, midY - 6);
         }
         ctx.restore();
       });
 
-      // 3. Render Nodes
+      // 3. Render Strictly Active Nodes
       const isDark =
         typeof document !== "undefined" &&
         document.documentElement.classList.contains("dark");
@@ -577,18 +629,14 @@ export function KnowledgeGraphCanvas({
           return;
         }
 
-        const matchesEntity =
-          selectedEntityType === "all" || n.type === selectedEntityType;
         const matchesCommunity =
           selectedCommunityId === null || n.community_id === selectedCommunityId;
         const matchesSpotlight =
           !activeHoverId || isHovered || isFocus || isNeighbor;
 
-        // Visual prominence logic:
+        // Visual prominence: no ghost/dimmed disconnected nodes outside current filter
         let alpha = 1.0;
-        if (!matchesEntity) {
-          alpha = 0.08;
-        } else if (!matchesCommunity) {
+        if (!matchesCommunity) {
           alpha = 0.15;
         } else if (!matchesSpotlight) {
           alpha = 0.2;
@@ -658,7 +706,17 @@ export function KnowledgeGraphCanvas({
     return () => {
       cancelAnimationFrame(animationFrameId);
     };
-  }, [hoveredNodeId, focusNodeId, selectedCommunityId, selectedEntityType, searchQuery, adjacencyMap, spotlightNodeIds, spotlightEdgeIds, pathOrder]);
+  }, [
+    hoveredNodeId,
+    focusNodeId,
+    selectedCommunityId,
+    searchQuery,
+    adjacencyMap,
+    spotlightNodeIds,
+    spotlightEdgeIds,
+    pathOrder,
+    hoveredEdge,
+  ]);
 
   // Coordinate conversion helper: client pos -> simulation graph pos
   const clientToGraphPos = useCallback(
@@ -675,7 +733,7 @@ export function KnowledgeGraphCanvas({
     []
   );
 
-  // Find node under pointer
+  // Find node under pointer strictly among active simNodes
   const findNodeAtPos = useCallback(
     (graphX: number, graphY: number): SimNode | null => {
       for (const node of simNodesRef.current) {
@@ -739,10 +797,33 @@ export function KnowledgeGraphCanvas({
         y: dragStartPosRef.current.panY + dy,
       });
     } else {
-      // Hover detection
+      // Hover detection strictly for visible nodes and edges
       const { x, y } = clientToGraphPos(e.clientX, e.clientY);
       const hit = findNodeAtPos(x, y);
       setHoveredNodeId(hit ? hit.id : null);
+
+      if (hit) {
+        setHoveredEdge(null);
+      } else {
+        // Edge hit detection
+        let hitEdge: SimLink | null = null;
+        for (const link of simLinksRef.current) {
+          const s = link.source as SimNode;
+          const t = link.target as SimNode;
+          if (s.x !== undefined && s.y !== undefined && t.x !== undefined && t.y !== undefined) {
+            const d = distToSegment(x, y, s.x, s.y, t.x, t.y);
+            if (d < 8) {
+              hitEdge = link;
+              break;
+            }
+          }
+        }
+        if (hitEdge) {
+          setHoveredEdge({ link: hitEdge, clientX: e.clientX, clientY: e.clientY });
+        } else {
+          setHoveredEdge(null);
+        }
+      }
     }
   };
 
@@ -863,6 +944,11 @@ export function KnowledgeGraphCanvas({
   return (
     <div
       ref={containerRef}
+      data-testid="knowledge-graph-container"
+      data-visible-node-count={filteredSubgraph.nodes.length}
+      data-visible-edge-count={filteredSubgraph.edges.length}
+      data-active-filter={selectedEntityType}
+      data-visible-node-types={selectedEntityType === "all" ? "all" : selectedEntityType}
       className={cn(
         "relative flex flex-col h-full w-full bg-[#fbf9f5] dark:bg-[#181715] overflow-hidden select-none",
         className
@@ -885,7 +971,7 @@ export function KnowledgeGraphCanvas({
           {/* Entity Type Filter Tabs */}
           <div className="flex items-center gap-0.5 bg-[#ede8df]/60 dark:bg-[#252320] p-0.5 rounded-lg border border-[#e2dcd2]/70 dark:border-[#322f2a]">
             {ENTITY_TYPE_FILTERS.map((f) => {
-              const count = entityCounts[f.id] ?? 0;
+              const count = filteredSubgraph.counts[f.countKey] ?? 0;
               return (
                 <button
                   key={f.id}
@@ -912,6 +998,34 @@ export function KnowledgeGraphCanvas({
                 </button>
               );
             })}
+
+            {/* Opt-in Benchmark Toggle */}
+            <div className="w-px h-3.5 bg-border mx-0.5" />
+            <button
+              type="button"
+              onClick={() => setShowBenchmarks((prev) => !prev)}
+              aria-label={showBenchmarks ? "Ẩn Benchmark (Dataset & Chỉ số)" : "Hiện Benchmark (Dataset & Chỉ số)"}
+              title="Dataset & Chỉ số"
+              className={cn(
+                "px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer flex items-center gap-1",
+                showBenchmarks
+                  ? "bg-amber-600/15 text-amber-700 dark:text-amber-400 font-semibold"
+                  : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
+              )}
+            >
+              <span className="text-[10px]">📊</span>
+              <span>{showBenchmarks ? "Ẩn Benchmark" : "Hiện Benchmark"}</span>
+              <span
+                className={cn(
+                  "text-[9px] px-1 py-0.2 rounded-full font-mono",
+                  showBenchmarks
+                    ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 font-semibold"
+                    : "bg-black/5 dark:bg-white/10 text-muted"
+                )}
+              >
+                {filteredSubgraph.counts.Benchmark}
+              </span>
+            </button>
           </div>
 
           {/* Compact Community Selector Dropdown */}
@@ -951,7 +1065,7 @@ export function KnowledgeGraphCanvas({
 
         {/* Counter */}
         <span className="text-[11px] text-muted font-mono whitespace-nowrap">
-          {rawNodes.length} đỉnh • {rawEdges.length} liên kết
+          {filteredSubgraph.nodes.length} đỉnh • {filteredSubgraph.edges.length} liên kết
         </span>
       </div>
 
@@ -994,8 +1108,31 @@ export function KnowledgeGraphCanvas({
           className="w-full h-full cursor-grab active:cursor-grabbing block"
         />
 
+        {/* Floating Edge Tooltip on Hover */}
+        {hoveredEdge && (
+          <div
+            role="tooltip"
+            data-testid="edge-tooltip"
+            className="fixed z-40 px-2.5 py-1.5 text-xs rounded-md shadow-lg pointer-events-none -translate-x-1/2 -translate-y-full mb-2 bg-slate-900/90 text-white dark:bg-zinc-800/95 dark:text-zinc-100 border border-border backdrop-blur-xs max-w-xs text-center"
+            style={{ left: hoveredEdge.clientX, top: hoveredEdge.clientY - 8 }}
+          >
+            {hoveredEdge.link.isBridge ? (
+              <div className="flex flex-col gap-0.5">
+                <span className="font-semibold text-cyan-400 text-[11px]">
+                  🌉 {hoveredEdge.link.label || "Cầu nối"}
+                </span>
+                <span className="text-[11px] text-zinc-300">
+                  {hoveredEdge.link.bridgeReason}
+                </span>
+              </div>
+            ) : (
+              <span>{hoveredEdge.link.label || hoveredEdge.link.relation}</span>
+            )}
+          </div>
+        )}
+
         {/* Floating Entity Color Legend (Bottom-Left) */}
-        <div className="absolute bottom-3 left-3 flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-xs border border-border/70 text-[11px] shadow-xs pointer-events-none z-10">
+        <div className="absolute bottom-3 left-3 flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-xs border border-border/70 text-[11px] shadow-xs pointer-events-none z-10 flex-wrap max-w-md">
           <div className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-[#4f46e5] inline-block shrink-0" />
             <span className="text-muted">📄 Bài báo</span>
@@ -1003,6 +1140,10 @@ export function KnowledgeGraphCanvas({
           <div className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-[#059669] inline-block shrink-0" />
             <span className="text-muted">⚡ Phương pháp</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#0891b2] inline-block shrink-0" />
+            <span className="text-muted">∑ Công thức</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-[#d97706] inline-block shrink-0" />

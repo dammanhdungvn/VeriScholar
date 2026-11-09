@@ -171,6 +171,7 @@ export interface BibliometricsResponseData {
 export interface LibraryGraphNode {
   id: string;
   label: string;
+  name?: string;
   type: string;
   degree: number;
   group: string;

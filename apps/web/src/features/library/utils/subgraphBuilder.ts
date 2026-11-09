@@ -195,7 +195,7 @@ export function buildFilteredSubgraph(
   const bridgeEdges: LibraryGraphEdge[] = [];
   for (const [, entry] of bridgesMap.entries()) {
     const count = entry.hubs.length;
-    const hubNames = entry.hubs.map((h) => h.label || (h as any).name || h.id);
+    const hubNames = entry.hubs.map((h) => h.label || h.name || h.id);
     const bridgeReason =
       count === 1
         ? `Chung công thức/khái niệm: ${hubNames[0]}`

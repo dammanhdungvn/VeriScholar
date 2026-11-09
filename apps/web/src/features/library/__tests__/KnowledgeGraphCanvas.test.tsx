@@ -151,7 +151,9 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
     // Entity filter buttons exist with counts
     expect(screen.getByRole("button", { name: /^Tất cả\s*3/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Bài báo\s*2/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Phương pháp\s*1/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Phương pháp & Khái niệm\s*1/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Công thức\s*0/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Hiện Benchmark/i })).toBeInTheDocument();
 
     // Floating legend displays entity categories
     expect(screen.getByText("📄 Bài báo")).toBeInTheDocument();
