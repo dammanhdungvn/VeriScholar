@@ -470,6 +470,13 @@ def test_no_engineering_brag_or_forbidden_copy_in_frontend():
         "• Đang hoạt động",
         "bits)",
         "Độ an toàn:",
+        "Overleaf-grade",
+        "Truy vấn dữ liệu mở",
+        "arXiv • Semantic Scholar • Exa",
+        "BÀI BÁO TIÊU BIỂU",
+        "Kho tài liệu mở",
+        "Chưa rõ tác giả",
+        "Tra cứu bài báo khoa học",
     )
 
     violations: list[str] = []

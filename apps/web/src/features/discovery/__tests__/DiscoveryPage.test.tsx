@@ -68,7 +68,7 @@ describe("DiscoveryPage Component", () => {
 
     renderWithProviders(<DiscoveryPage />);
 
-    const searchInput = screen.getByPlaceholderText(/từ khóa|tiêu đề|doi/i);
+    const searchInput = screen.getByPlaceholderText(/keywords|title|doi|arxiv/i);
     expect(searchInput).toBeInTheDocument();
 
     fireEvent.change(searchInput, { target: { value: "Transformer language models" } });
@@ -76,9 +76,9 @@ describe("DiscoveryPage Component", () => {
 
     await waitFor(() => {
       expect(screen.getByText(/Attention Is All You Need/i)).toBeInTheDocument();
-      expect(screen.getByText(/Đọc sâu/i)).toBeInTheDocument();
+      expect(screen.getByText(/Deep Read/i)).toBeInTheDocument();
       expect(screen.getByText(/Scaling Laws for Neural Language Models/i)).toBeInTheDocument();
-      expect(screen.getByText(/Xem tóm tắt/i)).toBeInTheDocument();
+      expect(screen.getByText(/View Abstract/i)).toBeInTheDocument();
     });
   });
 
@@ -93,7 +93,7 @@ describe("DiscoveryPage Component", () => {
 
     renderWithProviders(<DiscoveryPage />);
 
-    const searchInput = screen.getByPlaceholderText(/từ khóa|tiêu đề|doi/i);
+    const searchInput = screen.getByPlaceholderText(/keywords|title|doi|arxiv/i);
     fireEvent.change(searchInput, { target: { value: "Transformer" } });
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
@@ -101,7 +101,7 @@ describe("DiscoveryPage Component", () => {
       expect(screen.getByText(/Attention Is All You Need/i)).toBeInTheDocument();
     });
 
-    const openReadingBtn = screen.getByText(/Đọc sâu/i);
+    const openReadingBtn = screen.getByText(/Deep Read/i);
     fireEvent.click(openReadingBtn);
 
     await waitFor(() => {
@@ -118,12 +118,9 @@ describe("DiscoveryPage Component", () => {
   it("renders Warm Academic Minimalist Hero view when no query is typed", () => {
     renderWithProviders(<DiscoveryPage />);
 
-    // Hero title & subtitle
+    // Hero title
     expect(
-      screen.getByText(/Tra cứu bài báo khoa học/i)
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Truy vấn dữ liệu mở từ arXiv/i)
+      screen.getByText(/Search Academic Literature/i)
     ).toBeInTheDocument();
 
     // Suggestion chips
@@ -132,7 +129,7 @@ describe("DiscoveryPage Component", () => {
 
     // Landmark Papers Showcase
     expect(
-      screen.getByText(/Bài báo tiêu biểu/i)
+      screen.getByText(/Featured Papers/i)
     ).toBeInTheDocument();
     expect(screen.getByText("Attention Is All You Need")).toBeInTheDocument();
     expect(
@@ -145,12 +142,12 @@ describe("DiscoveryPage Component", () => {
 
     renderWithProviders(<DiscoveryPage />);
 
-    const searchInput = screen.getByPlaceholderText(/từ khóa|tiêu đề|doi/i);
+    const searchInput = screen.getByPlaceholderText(/keywords|title|doi|arxiv/i);
     fireEvent.change(searchInput, { target: { value: "Language Models" } });
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
     await waitFor(() => {
-      expect(screen.getByText(/2 kết quả/i)).toBeInTheDocument();
+      expect(screen.getByText(/2 results/i)).toBeInTheDocument();
     });
 
     // Both results initially shown
@@ -165,11 +162,11 @@ describe("DiscoveryPage Component", () => {
     expect(screen.queryByText(/Scaling Laws for Neural Language Models/i)).not.toBeInTheDocument();
 
     // Clear search and return to Hero view
-    const clearBtn = screen.getByRole("button", { name: /Trang khám phá/i });
+    const clearBtn = screen.getByRole("button", { name: /reset search/i });
     fireEvent.click(clearBtn);
 
     expect(
-      screen.getByText(/Tra cứu bài báo khoa học/i)
+      screen.getByText(/Search Academic Literature/i)
     ).toBeInTheDocument();
   });
 
@@ -183,8 +180,8 @@ describe("DiscoveryPage Component", () => {
 
     renderWithProviders(<DiscoveryPage />);
 
-    // Find Landmark cards and click first "Đọc sâu"
-    const openBtns = screen.getAllByText(/Đọc sâu/i);
+    // Find Landmark cards and click first "Read"
+    const openBtns = screen.getAllByText(/^Read$/i);
     expect(openBtns.length).toBeGreaterThan(0);
     fireEvent.click(openBtns[0]);
 

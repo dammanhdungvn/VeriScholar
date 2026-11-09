@@ -141,9 +141,6 @@ export function PaperProjectsShelf() {
                 Paper Projects
               </h1>
             </div>
-            <p className="text-xs text-muted dark:text-zinc-400 max-w-xl">
-              Overleaf-grade LaTeX writing studio. Draft, typeset, and co-author peer-reviewed research manuscripts with real-time compilation.
-            </p>
           </div>
 
           {/* Action Row: Search & + New Paper */}

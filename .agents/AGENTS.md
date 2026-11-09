@@ -24,6 +24,7 @@ Khi User phản hồi sai sót kỹ thuật, review code, **hoặc thay đổi/h
 1. **Sửa triệt để vấn đề** trong code hoặc câu trả lời theo đúng quy chuẩn mới.
 2. **Ghi – Thay thế, không chỉ Nối đuôi (Supersede, Don't Append):** Phân loại đúng nơi lưu và **xóa/sửa đè phần cũ lỗi thời** để tránh mâu thuẫn:
    * *Lỗi quy tắc kỹ thuật / lệnh cấm lặp lại* $\rightarrow$ ghi 1 dòng súc tích `Cấm X -> Phải Y` vào `.agents/AGENTS.md` (hoặc `apps/api/AGENTS.md` / `apps/web/AGENTS.md`), **xóa dòng cũ sai**; ưu tiên viết test chặn cơ học vào `test_architecture_boundary.py`.
+   * *Lệnh cấm tiếp thị & tiếng Việt trên UI học thuật* $\rightarrow$ Tuyệt đối cấm marketing slogans ("Overleaf-grade", v.v.) và tiếng Việt sót trên `/search`, `/writing` $\rightarrow$ Toàn bộ giao diện học thuật dùng tiếng Anh tinh gọn, chuẩn mực.
    * *Thay đổi hoặc loại bỏ painpoint / luồng sản phẩm* $\rightarrow$ sửa đè hoặc xóa bỏ mục cũ trực tiếp trong [`PRODUCT_NORTH_STAR.md`](../docs/PRODUCT_NORTH_STAR.md) và đồng bộ lại `docs/specs/`, `.agents/skills/`, code/test liên quan.
    * *Trạng thái làm dở / bug đang xử lý* $\rightarrow$ cập nhật [`HANDOFF.md`](../docs/HANDOFF.md).
 3. **Báo cáo cuối lượt:** Nêu ngắn gọn trong 1–2 dòng những file quy tắc/tài liệu vừa tự động cập nhật.
