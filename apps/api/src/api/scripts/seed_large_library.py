@@ -2413,7 +2413,9 @@ async def seed_large_library_for_user(
 
 
 async def main() -> None:
-    parser = argparse.ArgumentParser(description="Seed 100 academic papers across 5 research folders")
+    parser = argparse.ArgumentParser(
+        description="Seed 100 academic papers across 5 research folders"
+    )
     parser.add_argument(
         "--email",
         type=str,
@@ -2433,8 +2435,12 @@ async def main() -> None:
 
         print(f"Seeding 100 academic papers across 5 folders for user: {user.email} ({user.id})...")
         result = await seed_large_library_for_user(session, user.id)
-        print(f"Done! Seeded {result['papers']} papers across {result['folders']} research folders.")
-        print(f"Citation graph updated: {result['edges_added']} edges, {result['refs_added']} references.")
+        print(
+            f"Done! Seeded {result['papers']} papers across {result['folders']} research folders."
+        )
+        print(
+            f"Citation graph updated: {result['edges_added']} edges, {result['refs_added']} references."
+        )
 
 
 if __name__ == "__main__":
