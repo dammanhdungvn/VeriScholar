@@ -244,7 +244,7 @@ describe("LibraryWorkspaceView GraphRAG Search", () => {
     fireEvent.click(fab);
 
     // Type query in smart search box inside drawer
-    const searchInput = screen.getByPlaceholderText(/Đặt câu hỏi đối chiếu, tổng hợp tri thức/i);
+    const searchInput = screen.getByPlaceholderText(/Ask a question|Đặt câu hỏi đối chiếu, tổng hợp tri thức/i);
     fireEvent.change(searchInput, { target: { value: "Transformer BLEU accuracy" } });
 
     // Submit search

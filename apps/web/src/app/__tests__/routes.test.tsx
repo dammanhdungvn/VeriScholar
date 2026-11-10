@@ -186,7 +186,7 @@ describe("Semantic Frontend Routes (/reading/:sessionId & /search)", () => {
 
     await waitFor(() => {
       expect(testRouter.state.location.pathname).toBe("/sessions");
-      expect(screen.getByText("Phiên nghiên cứu & Trao đổi")).toBeInTheDocument();
+      expect(screen.getByText("Chats & Tasks")).toBeInTheDocument();
     });
   });
 
@@ -317,7 +317,7 @@ describe("Semantic Frontend Routes (/reading/:sessionId & /search)", () => {
       </QueryClientProvider>
     );
 
-    const searchInput = screen.getByPlaceholderText(/keywords|title|doi|từ khóa|tìm/i);
+    const searchInput = screen.getByPlaceholderText(/search papers/i);
     fireEvent.change(searchInput, { target: { value: "Attention" } });
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 

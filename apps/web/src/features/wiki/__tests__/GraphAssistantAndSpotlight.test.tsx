@@ -197,7 +197,7 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
       <GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />
     );
 
-    const input = screen.getByPlaceholderText(/Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
+    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
     fireEvent.change(input, {
       target: { value: "Phân tích xu hướng phát triển từ Attention đến Transformer" },
     });
@@ -255,7 +255,7 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
 
     renderWithProviders(<WikiGraphWorkspaceView />);
 
-    const input = screen.getByPlaceholderText(/Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
+    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
     fireEvent.change(input, { target: { value: "Spotlight doc 1 and doc 2" } });
     const submitBtn = screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i });
     fireEvent.click(submitBtn);
@@ -288,7 +288,7 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     renderWithProviders(<WikiGraphWorkspaceView />);
 
     // Send spotlight query
-    const input = screen.getByPlaceholderText(/Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
+    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
     fireEvent.change(input, { target: { value: "Show cluster" } });
     fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
 
@@ -336,7 +336,7 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
 
     renderWithProviders(<WikiGraphWorkspaceView />);
 
-    const input = screen.getByPlaceholderText(/Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
+    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
     fireEvent.change(input, { target: { value: "Open attention wiki" } });
     fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
 
@@ -382,7 +382,7 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
       <GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />
     );
 
-    const input = screen.getByPlaceholderText(/Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
+    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
     fireEvent.change(input, { target: { value: "Tìm bài báo Transformer trên arXiv" } });
     fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
 

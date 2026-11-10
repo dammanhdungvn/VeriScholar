@@ -330,8 +330,8 @@ export function UnifiedHeroWorkspace({
           showReasoning={mode === "chat"}
           placeholder={
             mode === "search"
-              ? "Search academic papers by title, author, DOI, or arXiv ID..."
-              : "Ask research questions, drag & drop PDF, or request literature synthesis..."
+              ? "Search papers..."
+              : "How can I help you?"
           }
         />
       </div>

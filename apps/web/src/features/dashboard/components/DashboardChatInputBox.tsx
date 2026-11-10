@@ -256,8 +256,8 @@ export function DashboardChatInputBox({
             placeholder={
               placeholder ||
               (contextChip
-                ? "Đặt câu hỏi về đoạn trích dẫn này hoặc nhấn Enter để giải thích chi tiết..."
-                : "Tôi có thể giúp gì cho bạn hôm nay?")
+                ? "Ask about this quote..."
+                : "How can I help you?")
             }
             rows={1}
             className="w-full bg-transparent text-ink dark:text-[#f5f3ed] placeholder-muted/70 dark:placeholder-zinc-500 text-sm sm:text-base focus:outline-none resize-none min-h-[44px] max-h-[220px] leading-relaxed font-anthropic-sans"

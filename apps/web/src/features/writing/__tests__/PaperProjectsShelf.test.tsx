@@ -83,7 +83,7 @@ describe("PaperProjectsShelf Component", () => {
 
     await screen.findByText("Attention Is All You Need Revisited");
 
-    const searchInput = screen.getByPlaceholderText(/Search papers by title/i);
+    const searchInput = screen.getByPlaceholderText(/Search papers/i);
     fireEvent.change(searchInput, { target: { value: "Robotics" } });
 
     expect(screen.queryByText("Attention Is All You Need Revisited")).toBeNull();

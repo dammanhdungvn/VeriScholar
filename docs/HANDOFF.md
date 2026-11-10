@@ -4,18 +4,16 @@
 
 ## 1. Trạng thái & Điểm neo Hiện tại
 * **Nhánh Git:** `feat/production-rag-langfuse-graphrag-coauthor`
-* **Tiến độ vừa hoàn thành (Seeding 100 Paper, Folder Pagination, Graph Scaling & 10 AI Co-Author Drafts):**
-  1. **Folder Pagination & Page Size Control in `/library`:** Backend `DocumentService.list_documents` hỗ trợ `folder_id` filter ở cấp SQL. Frontend chuyển đổi mượt mà giữa các tab/thư mục, reset về trang 1.
-  2. **Authors, Year & Status Badges:** Backend `DocumentListItem` serializer trả về `authors` và `publication_year`. Frontend `/library` hiển thị đầy đủ tác giả, năm và huy hiệu trạng thái sống động (completed: xanh lá, indexing: vàng, failed: đỏ).
-  3. **Page Size Selector Options:** Chuyển cỡ trang mặc định thành 15 bài báo, với các tùy chọn `[15, 30, 50, 100]`.
-  4. **Seeding 100 Landmark Papers across 5 Folders:** Nạp 100 bài báo kinh điển kèm CAS PDF blobs, chunks, 112 graph nodes và 187 citation edges cho tài khoản `dungdam.gg15@gmail.com`.
-  5. **Knowledge Graph & GraphAgent Verification:** `/api/v1/library/graph` phản hồi nhanh (<250ms) với >100 nodes/edges; `GraphAgent` tổng hợp chuỗi tiến hóa Attention $\rightarrow$ MoE và phân tích điểm nghẽn bộ nhớ $O(N^2)$ / KV-cache chính xác.
-  6. **10 Papers Authored via `LatexCoauthorAgent`:** Khởi tạo và biên soạn 10 bản thảo học thuật hoàn chỉnh (Abstract, Sections, Equation, Booktabs Table, BibTeX) hoàn toàn qua AI Co-Author sandbox actuators (`write_file`), nâng cấp lên version 2 và biên dịch thành công qua Overleaf CLSI.
+* **Tiến độ vừa hoàn thành (Writing Shelf Header, Minimal Placeholders, English Chats & Tasks):**
+  1. **Paper Projects Header Alignment:** Đồng bộ header trang `/writing` projects với `/search` và `/library` (thanh header `h-14`, icon thương hiệu đất nung `#c15f3e` trên nền `bg-[#c15f3e]/10`, bộ đếm manuscript, ô tìm kiếm nhỏ gọn).
+  2. **Minimal Modern AI Placeholders:** Chuẩn hóa toàn bộ placeholder ô tìm kiếm và khung chat AI theo phong cách tối giản (ChatGPT, Claude, Perplexity): `"Search papers..."`, `"How can I help you?"`, `"Ask a follow-up..."`, `"Ask a question..."`. Loại bỏ hoàn toàn văn bản dài dòng và tiếng Việt sót lại.
+  3. **100% English Overhaul for Chats & Tasks (`/sessions`):** Đổi tiêu đề thành `"Chats & Tasks"`, tabs `"All"`, `"Reading"`, `"Writing"`, `"Graph"`, `"Archived"`, nút `"New Session"`, menu thao tác (`Open`, `Rename`, `Archive`, `Restore`, `Delete`), trạng thái trống chuẩn tiếng Anh, thời gian `"Just now"`.
+  4. **High-Contrast Button Styling for "Select all":** Nâng cấp "Select all" / "Deselect all" từ text chìm thành button nổi bật có viền, nền tương phản, icon `CheckSquare` trực quan.
 * **4 Cổng Xác Minh Bắt Buộc Đều XANH 100%:**
   1. `uv run ruff check . && uv run ruff format --check .` (0 errors, 305 files formatted).
-  2. `uv run pytest` (653/653 backend & boundary tests PASSED).
-  3. `npm --prefix apps/web run test` (75/75 files, 401/401 frontend tests PASSED).
-  4. `npm --prefix apps/web run build` (tsc -b && vite build PASSED in 2.12s).
+  2. `uv run pytest` (653/653 backend & boundary tests PASSED in 53s).
+  3. `npm --prefix apps/web run test` (75/75 files, 401/401 frontend tests PASSED in 24s).
+  4. `npm --prefix apps/web run build` (tsc -b && vite build PASSED in 2.35s).
 
 ## 2. Hệ thống Đang Ổn Định — Cấm Làm Hỏng (Protected Invariants)
 * **3 Trợ lý AI (`/reading`, `/graph`, `/writing`):** OpenAI Responses API schema phẳng, 4 canonical models: `gpt-6-luna` (mặc định), `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`. Không đưa model cũ vào UI hay default.

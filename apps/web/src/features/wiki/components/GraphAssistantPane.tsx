@@ -583,7 +583,7 @@ export function GraphAssistantPane({
           onSend={handleSendPrompt}
           isGenerating={isStreaming}
           onStopGeneration={handleStopStreaming}
-          placeholder="Ask about knowledge graph, authors, or research lineages..."
+          placeholder={messages.length > 0 ? "Ask a follow-up..." : "How can I help you?"}
           sendTitle="Send prompt"
           sendAriaLabel="Send prompt"
           showModelSelector={true}

@@ -68,7 +68,7 @@ describe("DiscoveryPage Component", () => {
 
     renderWithProviders(<DiscoveryPage />);
 
-    const searchInput = screen.getByPlaceholderText(/keywords|title|doi|arxiv/i);
+    const searchInput = screen.getByPlaceholderText(/search papers|keywords|title|doi|arxiv/i);
     expect(searchInput).toBeInTheDocument();
 
     fireEvent.change(searchInput, { target: { value: "Transformer language models" } });
@@ -93,7 +93,7 @@ describe("DiscoveryPage Component", () => {
 
     renderWithProviders(<DiscoveryPage />);
 
-    const searchInput = screen.getByPlaceholderText(/keywords|title|doi|arxiv/i);
+    const searchInput = screen.getByPlaceholderText(/search papers|keywords|title|doi|arxiv/i);
     fireEvent.change(searchInput, { target: { value: "Transformer" } });
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
@@ -142,7 +142,7 @@ describe("DiscoveryPage Component", () => {
 
     renderWithProviders(<DiscoveryPage />);
 
-    const searchInput = screen.getByPlaceholderText(/keywords|title|doi|arxiv/i);
+    const searchInput = screen.getByPlaceholderText(/search papers|keywords|title|doi|arxiv/i);
     fireEvent.change(searchInput, { target: { value: "Language Models" } });
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 

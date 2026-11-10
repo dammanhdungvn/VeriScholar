@@ -51,7 +51,7 @@ describe("GraphRagAssistantFab", () => {
     expect(modelTrigger).toHaveTextContent(/GPT-6 Luna/i);
 
     // Enter query and submit
-    const queryInput = screen.getByPlaceholderText(/Đặt câu hỏi đối chiếu, tổng hợp tri thức/i);
+    const queryInput = screen.getByPlaceholderText(/Ask a question|Đặt câu hỏi đối chiếu, tổng hợp tri thức/i);
     fireEvent.change(queryInput, { target: { value: "Tổng quan các bài báo" } });
 
     fireEvent.click(screen.getByTestId("graphrag-submit-btn"));
@@ -79,7 +79,7 @@ describe("GraphRagAssistantFab", () => {
     // Open drawer
     fireEvent.click(screen.getByRole("button", { name: /Trợ lý GraphRAG/i }));
 
-    const queryInput = screen.getByPlaceholderText(/Đặt câu hỏi đối chiếu, tổng hợp tri thức/i);
+    const queryInput = screen.getByPlaceholderText(/Ask a question|Đặt câu hỏi đối chiếu, tổng hợp tri thức/i);
     fireEvent.change(queryInput, { target: { value: "So sánh Transformer và RNN" } });
 
     const sendBtn = screen.getByTestId("graphrag-submit-btn");
@@ -123,7 +123,7 @@ describe("GraphRagAssistantFab", () => {
     fireEvent.change(effortSelect, { target: { value: "high" } });
 
     // Enter query and submit
-    const queryInput = screen.getByPlaceholderText(/Đặt câu hỏi đối chiếu, tổng hợp tri thức/i);
+    const queryInput = screen.getByPlaceholderText(/Ask a question|Đặt câu hỏi đối chiếu, tổng hợp tri thức/i);
     fireEvent.change(queryInput, { target: { value: "Hiệu quả tham số của LoRA" } });
 
     fireEvent.click(screen.getByTestId("graphrag-submit-btn"));

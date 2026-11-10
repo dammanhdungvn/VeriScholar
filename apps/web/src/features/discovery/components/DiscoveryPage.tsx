@@ -289,7 +289,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
                       handleSearch();
                     }
                   }}
-                  placeholder="Keywords, title, DOI, or arXiv ID..."
+                  placeholder="Search papers..."
                   className="w-full pl-10 pr-4 py-2 rounded-xl bg-white dark:bg-[#22201c] border border-hairline text-xs outline-none focus:border-coral-500 text-ink dark:text-zinc-100 font-sans shadow-xs transition-all"
                 />
               </div>
@@ -433,7 +433,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
                           handleSearch();
                         }
                       }}
-                      placeholder="Keywords, title, DOI, or arXiv ID..."
+                      placeholder="Search papers..."
                       className="w-full px-3 py-4 text-xs sm:text-sm bg-transparent outline-none text-ink dark:text-zinc-100 placeholder:text-muted/70 font-sans"
                     />
                     <button

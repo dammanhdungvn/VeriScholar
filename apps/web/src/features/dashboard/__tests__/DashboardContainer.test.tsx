@@ -161,7 +161,7 @@ describe("DashboardContainer handleNewSession", () => {
     });
 
     // Enter prompt "summay these paper"
-    const textarea = screen.getByPlaceholderText(/Ask research questions|Đặt câu hỏi nghiên cứu/i);
+    const textarea = screen.getByPlaceholderText(/How can I help you|Ask research questions|Đặt câu hỏi nghiên cứu/i);
     fireEvent.change(textarea, { target: { value: "summay these paper" } });
 
     // Verify queryClient invalidated session list

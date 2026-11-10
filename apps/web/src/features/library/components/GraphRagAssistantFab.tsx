@@ -320,7 +320,7 @@ export function GraphRagAssistantFab({ folderId, className }: GraphRagAssistantF
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Đặt câu hỏi đối chiếu, tổng hợp tri thức..."
+              placeholder="Ask a question..."
               disabled={isLoading}
               className="flex-1 h-9 px-3 rounded-lg bg-white dark:bg-[#252320] border border-[#e2dcd2] dark:border-[#322f2a] text-xs text-ink dark:text-zinc-100 placeholder:text-muted outline-none focus:border-primary transition-colors disabled:opacity-50"
             />

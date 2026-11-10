@@ -129,55 +129,56 @@ export function PaperProjectsShelf() {
       data-testid="paper-projects-shelf"
       className="flex-1 flex flex-col h-full bg-[#fbf9f5] dark:bg-[#151412] text-ink dark:text-zinc-100 overflow-y-auto font-sans"
     >
-      {/* Top Shelf Header Bar */}
-      <div className="border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fdfcf9] dark:bg-[#1c1b18] px-6 py-8 shrink-0">
-        <div className="max-w-6xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-coral-500/10 flex items-center justify-center text-coral-600 dark:text-coral-400">
-                <FileText className="w-4 h-4 stroke-[2.2]" />
-              </div>
-              <h1 className="text-2xl font-serif font-bold text-ink dark:text-zinc-100 tracking-tight">
-                Paper Projects
-              </h1>
-            </div>
+      {/* Top Header Bar matching /search and /library */}
+      <header className="h-14 px-6 border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fdfcf9] dark:bg-[#1c1b18] flex items-center justify-between shrink-0 gap-4">
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="w-8 h-8 rounded-lg bg-[#c15f3e]/10 flex items-center justify-center text-[#c15f3e]">
+            <FileText className="w-4 h-4 stroke-[2]" />
           </div>
-
-          {/* Action Row: Search & + New Paper */}
-          <div className="flex items-center gap-3">
-            <div className="relative w-64">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search papers by title..."
-                className="w-full h-9 pl-9 pr-3 rounded-xl bg-white dark:bg-[#24221e] border border-[#e2dcd2] dark:border-[#33302b] text-xs text-ink dark:text-zinc-100 placeholder:text-muted outline-none focus:border-coral-500 shadow-2xs transition-colors"
-              />
-            </div>
-
-            <button
-              type="button"
-              data-testid="new-paper-btn"
-              onClick={() => createDraftMutation.mutate(STANDARD_ACADEMIC_LATEX_TEMPLATE)}
-              disabled={isCreating}
-              className="h-9 px-4 rounded-xl bg-coral-500 hover:bg-coral-600 text-white font-medium text-xs flex items-center gap-2 shadow-sm transition-all hover:scale-102 active:scale-98 cursor-pointer disabled:opacity-50 shrink-0"
-            >
-              {isCreating ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Creating Paper...</span>
-                </>
-              ) : (
-                <>
-                  <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                  <span>New Paper</span>
-                </>
-              )}
-            </button>
+          <div>
+            <h1 className="text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100 flex items-center gap-2">
+              Paper Projects
+            </h1>
+            <p className="text-[11px] text-muted dark:text-zinc-400">
+              {drafts.length} manuscripts
+            </p>
           </div>
         </div>
-      </div>
+
+        {/* Action Row: Search & + New Paper */}
+        <div className="flex items-center gap-3">
+          <div className="relative w-64 hidden sm:block">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search papers..."
+              className="w-full h-8 pl-8 pr-3 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e2dcd2] dark:border-[#322f2a] text-xs text-ink dark:text-zinc-100 placeholder:text-muted dark:placeholder:text-zinc-500 outline-none focus:border-[#c15f3e] transition-colors"
+            />
+          </div>
+
+          <button
+            type="button"
+            data-testid="new-paper-btn"
+            onClick={() => createDraftMutation.mutate(STANDARD_ACADEMIC_LATEX_TEMPLATE)}
+            disabled={isCreating}
+            className="h-8 px-3 rounded-lg bg-[#c15f3e] hover:bg-[#a84f32] text-white font-medium text-xs flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+          >
+            {isCreating ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Creating Paper...</span>
+              </>
+            ) : (
+              <>
+                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                <span>New Paper</span>
+              </>
+            )}
+          </button>
+        </div>
+      </header>
 
       {/* Main Content Area */}
       <div className="flex-1 max-w-6xl w-full mx-auto p-6">

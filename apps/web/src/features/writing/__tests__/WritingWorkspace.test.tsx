@@ -270,7 +270,7 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
     // Open assistant drawer via FAB
     fireEvent.click(screen.getByTestId("writing-assistant-fab"));
 
-    const promptInput = screen.getByPlaceholderText(/Ask AI|Yêu cầu AI/i);
+    const promptInput = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask AI|Yêu cầu AI/i);
     fireEvent.change(promptInput, { target: { value: "Viết lại phần tóm tắt" } });
 
     const sendBtn = screen.getByTitle(/Send prompt|Gửi prompt/i);

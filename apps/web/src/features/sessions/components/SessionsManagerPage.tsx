@@ -37,7 +37,7 @@ function formatRelativeTime(dateString?: string): string {
   const now = new Date();
   const diffInSeconds = Math.floor((now.getTime() - date.getTime()) / 1000);
 
-  if (diffInSeconds < 60) return "vừa xong";
+  if (diffInSeconds < 60) return "Just now";
   const diffInMinutes = Math.floor(diffInSeconds / 60);
   if (diffInMinutes < 60) return `${diffInMinutes}m`;
   const diffInHours = Math.floor(diffInMinutes / 60);
@@ -265,11 +265,11 @@ export function SessionsManagerPage() {
   };
 
   const filterTabs: Array<{ id: FilterTab; label: string }> = [
-    { id: "all", label: "Tất cả" },
+    { id: "all", label: "All" },
     { id: "reading", label: "Reading" },
     { id: "writing", label: "Writing" },
     { id: "graph", label: "Graph" },
-    { id: "archived", label: "Đã lưu trữ" },
+    { id: "archived", label: "Archived" },
   ];
 
   return (
@@ -281,10 +281,10 @@ export function SessionsManagerPage() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h1 className="text-xl sm:text-2xl font-serif font-bold text-ink dark:text-zinc-100 tracking-tight">
-                Phiên nghiên cứu & Trao đổi
+                Chats & Tasks
               </h1>
               <p className="text-xs text-muted dark:text-zinc-400 mt-1 font-sans">
-                {isLoading ? "Đang tải phiên làm việc..." : `${filteredSessions.length} phiên`}
+                {isLoading ? "Loading sessions..." : `${filteredSessions.length} ${filteredSessions.length === 1 ? "session" : "sessions"}`}
               </p>
             </div>
 
@@ -302,13 +302,13 @@ export function SessionsManagerPage() {
 
               <button
                 type="button"
-                aria-label="Phiên mới"
-                title="Phiên mới"
+                aria-label="New Session"
+                title="New Session"
                 onClick={() => navigate("/reading")}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-white bg-coral-500 hover:bg-coral-600 transition-colors shadow-xs cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5 stroke-[2.2]" />
-                <span>Phiên mới</span>
+                <span>New Session</span>
               </button>
             </div>
           </div>
@@ -316,16 +316,16 @@ export function SessionsManagerPage() {
           /* Header Mode B: Batch Selection Mode */
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-[#201e1b] p-3 sm:px-4 sm:py-2.5 rounded-2xl border border-coral-500/30 shadow-xs animate-in fade-in duration-150">
             <div className="flex items-center gap-3">
-              <span className="text-xs font-semibold text-coral-600 dark:text-coral-400 font-serif">
+              <span className="text-xs font-semibold text-coral-600 dark:text-coral-400 font-sans">
                 {selectedIds.size} selected
               </span>
-              <span className="text-[#d8d3c7] dark:text-[#38332c]">|</span>
               <button
                 type="button"
                 onClick={handleToggleSelectAll}
-                className="text-xs font-medium text-ink dark:text-zinc-200 hover:text-coral-600 dark:hover:text-coral-400 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border border-[#ded8cc] dark:border-[#38332c] bg-white dark:bg-[#252320] hover:bg-[#f4efe6] dark:hover:bg-[#2e2a25] text-ink dark:text-zinc-200 shadow-2xs transition-colors cursor-pointer"
               >
-                {allVisibleSelected ? "Deselect all" : "Select all"}
+                <CheckSquare className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400" />
+                <span>{allVisibleSelected ? "Deselect all" : "Select all"}</span>
               </button>
             </div>
 
@@ -334,18 +334,18 @@ export function SessionsManagerPage() {
                 type="button"
                 onClick={handleBulkArchive}
                 disabled={selectedIds.size === 0}
-                title={activeFilter === "archived" ? "Khôi phục đã chọn" : "Lưu trữ đã chọn"}
+                title={activeFilter === "archived" ? "Restore selected" : "Archive selected"}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-[#e5dfd4] dark:border-[#38332c] bg-[#faf9f5] dark:bg-[#181715] hover:bg-[#f4efe6] dark:hover:bg-[#282521] text-ink dark:text-zinc-200 disabled:opacity-40 transition-colors cursor-pointer"
               >
                 {activeFilter === "archived" ? (
                   <>
                     <ArchiveRestore className="w-3.5 h-3.5 text-zinc-500" />
-                    <span>Khôi phục</span>
+                    <span>Restore</span>
                   </>
                 ) : (
                   <>
                     <Archive className="w-3.5 h-3.5 text-zinc-500" />
-                    <span>Lưu trữ</span>
+                    <span>Archive</span>
                   </>
                 )}
               </button>
@@ -355,17 +355,17 @@ export function SessionsManagerPage() {
                 data-testid="batch-delete-btn"
                 onClick={handleOpenBatchDelete}
                 disabled={selectedIds.size === 0}
-                title="Xóa các phiên đã chọn"
+                title="Delete selected sessions"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-rose-500 hover:bg-rose-500/10 border border-rose-200 dark:border-rose-900/40 bg-[#faf9f5] dark:bg-[#181715] disabled:opacity-40 transition-colors cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Xóa</span>
+                <span>Delete</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleExitSelectionMode}
-                title="Thoát chế độ chọn"
+                title="Exit selection"
                 className="p-1.5 rounded-xl text-muted hover:text-ink dark:hover:text-zinc-100 hover:bg-[#f4efe6] dark:hover:bg-[#282521] transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -405,7 +405,7 @@ export function SessionsManagerPage() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Tìm kiếm phiên làm việc..."
+              placeholder="Search sessions..."
               className="w-full pl-8 pr-3 py-1.5 bg-white dark:bg-[#201e1b] border border-[#e5dfd4] dark:border-[#38332c] rounded-xl text-xs font-sans text-ink dark:text-zinc-100 placeholder:text-muted/70 outline-none focus:border-coral-500 transition-colors"
             />
             {searchQuery && (
@@ -425,16 +425,16 @@ export function SessionsManagerPage() {
       <div className="space-y-1.5">
         {isLoading ? (
           <div className="py-12 text-center text-xs text-muted dark:text-zinc-500 font-sans">
-            Đang tải danh sách phiên...
+            Loading sessions...
           </div>
         ) : filteredSessions.length === 0 ? (
           <div className="py-16 text-center space-y-2">
             <p className="text-sm font-serif text-muted dark:text-zinc-400">
               {searchQuery.trim()
-                ? "Không tìm thấy phiên làm việc phù hợp"
+                ? "No matching sessions found"
                 : activeFilter === "archived"
-                ? "Không có phiên nghiên cứu nào được lưu trữ"
-                : "Chưa có phiên làm việc nào"}
+                ? "No archived sessions"
+                : "No sessions yet"}
             </p>
             {searchQuery.trim() && (
               <button
@@ -442,7 +442,7 @@ export function SessionsManagerPage() {
                 onClick={() => setSearchQuery("")}
                 className="text-xs text-coral-600 dark:text-coral-400 hover:underline cursor-pointer"
               >
-                Xóa bộ lọc tìm kiếm
+                Clear search filter
               </button>
             )}
           </div>
@@ -533,7 +533,7 @@ export function SessionsManagerPage() {
                         disabled={isSubmittingRename}
                         onClick={() => handleSaveRename(session)}
                         className="p-1 text-emerald-600 hover:bg-emerald-500/10 rounded cursor-pointer"
-                        title="Lưu (Enter)"
+                        title="Save (Enter)"
                       >
                         <Check className="w-3.5 h-3.5" />
                       </button>
@@ -541,14 +541,14 @@ export function SessionsManagerPage() {
                         type="button"
                         onClick={() => setEditingSessionId(null)}
                         className="p-1 text-muted hover:text-ink rounded cursor-pointer"
-                        title="Hủy (Esc)"
+                        title="Cancel (Esc)"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   ) : (
                     <span className="font-serif font-semibold text-xs sm:text-sm text-ink dark:text-zinc-100 truncate flex-1 min-w-0">
-                      {session.title || "Phiên không tên"}
+                      {session.title || "Untitled Session"}
                     </span>
                   )}
                 </div>
@@ -559,7 +559,7 @@ export function SessionsManagerPage() {
                     {/* Message Count Badge */}
                     {session.message_count !== undefined && session.message_count > 0 && (
                       <span
-                        title={`${session.message_count} tin nhắn`}
+                        title={`${session.message_count} ${session.message_count === 1 ? "message" : "messages"}`}
                         className="hidden sm:inline-flex items-center gap-1 text-[10px] text-muted dark:text-zinc-400 bg-[#f4efe6] dark:bg-[#282622] px-1.5 py-0.5 rounded-full"
                       >
                         <MessageSquare className="w-2.5 h-2.5" />
@@ -603,7 +603,7 @@ export function SessionsManagerPage() {
                             className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-ink dark:text-zinc-200 hover:bg-[#f4efe6] dark:hover:bg-[#2c2925] transition-colors cursor-pointer"
                           >
                             <ExternalLink className="w-3.5 h-3.5 text-zinc-500" />
-                            <span>Mở</span>
+                            <span>Open</span>
                           </button>
 
                           <button
@@ -612,7 +612,7 @@ export function SessionsManagerPage() {
                             className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-ink dark:text-zinc-200 hover:bg-[#f4efe6] dark:hover:bg-[#2c2925] transition-colors cursor-pointer"
                           >
                             <Pencil className="w-3.5 h-3.5 text-zinc-500" />
-                            <span>Đổi tên</span>
+                            <span>Rename</span>
                           </button>
 
                           <button
@@ -629,12 +629,12 @@ export function SessionsManagerPage() {
                             {session.is_archived ? (
                               <>
                                 <ArchiveRestore className="w-3.5 h-3.5 text-zinc-500" />
-                                <span>Khôi phục</span>
+                                <span>Restore</span>
                               </>
                             ) : (
                               <>
                                 <Archive className="w-3.5 h-3.5 text-zinc-500" />
-                                <span>Lưu trữ</span>
+                                <span>Archive</span>
                               </>
                             )}
                           </button>
@@ -650,7 +650,7 @@ export function SessionsManagerPage() {
                             className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer font-medium"
                           >
                             <Trash2 className="w-3.5 h-3.5 text-rose-500" />
-                            <span>Xóa</span>
+                            <span>Delete</span>
                           </button>
                         </div>
                       )}
@@ -679,17 +679,17 @@ export function SessionsManagerPage() {
           <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#1f1d1a] border border-[#e5dfd4] dark:border-[#38332c] p-6 shadow-2xl space-y-4">
             <div className="space-y-2">
               <h3 id="delete-dialog-title" className="font-serif font-bold text-base text-ink dark:text-zinc-100">
-                Xác nhận xóa phiên nghiên cứu
+                Delete Sessions
               </h3>
               <p className="text-xs sm:text-sm text-muted dark:text-zinc-400 leading-relaxed font-sans">
-                Bạn có chắc chắn muốn xóa{" "}
+                Are you sure you want to delete{" "}
                 <span className="font-semibold text-ink dark:text-zinc-200">
                   {confirmDeleteIds.length}
                 </span>{" "}
-                phiên nghiên cứu đã chọn? Hành động này không thể hoàn tác (cannot be undone).
+                selected session(s)? This action cannot be undone.
               </p>
               <p className="text-xs text-muted/80 dark:text-zinc-500 italic">
-                Ghi chú: Toàn bộ tài liệu PDF trong thư viện và các tệp bản thảo Draft vẫn được giữ an toàn tuyệt đối.
+                Note: PDF documents in your library and writing drafts remain safely preserved.
               </p>
             </div>
             <div className="flex items-center justify-end gap-2.5 pt-2">
@@ -699,7 +699,7 @@ export function SessionsManagerPage() {
                 disabled={batchDeleteMutation.isPending}
                 className="px-3.5 py-1.5 rounded-xl text-xs font-medium text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-[#f4efe6] dark:hover:bg-[#282521] transition-colors cursor-pointer"
               >
-                Hủy bỏ
+                Cancel
               </button>
               <button
                 type="button"
@@ -708,7 +708,7 @@ export function SessionsManagerPage() {
                 onClick={handleConfirmDelete}
                 className="px-4 py-1.5 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 transition-colors cursor-pointer shadow-xs disabled:opacity-50"
               >
-                {batchDeleteMutation.isPending ? "Đang xóa..." : "Xóa vĩnh viễn"}
+                {batchDeleteMutation.isPending ? "Deleting..." : "Delete permanently"}
               </button>
             </div>
           </div>

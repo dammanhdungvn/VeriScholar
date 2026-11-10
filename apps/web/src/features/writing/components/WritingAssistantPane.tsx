@@ -475,7 +475,7 @@ export function WritingAssistantPane({
           placeholder={
             isAssisting
               ? "AI is generating..."
-              : "Ask AI to draft sections, formalize LaTeX, or verify citations..."
+              : (messages.length > 0 ? "Ask a follow-up..." : "How can I help you?")
           }
           quickActionsSlot={latexQuickChips}
           showModelSelector={true}

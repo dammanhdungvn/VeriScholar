@@ -61,7 +61,7 @@ describe("UnifiedHeroWorkspace Component", () => {
     fireEvent.click(chatModeBtn);
 
     expect(
-      screen.getByPlaceholderText(/Ask research questions, drag & drop PDF, or request literature synthesis/i)
+      screen.getByPlaceholderText(/How can I help you|Ask research questions/i)
     ).toBeInTheDocument();
     expect(screen.getByTestId("toggle-reasoning-btn")).toBeInTheDocument();
     expect(screen.getByTestId("model-selector-btn")).toBeInTheDocument();
@@ -132,7 +132,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       />
     );
 
-    const searchInput = screen.getByPlaceholderText(/(?:Search academic papers|Tìm kiếm bài báo)/i);
+    const searchInput = screen.getByPlaceholderText(/Search papers|Search academic papers/i);
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
     await waitFor(() => {
@@ -174,7 +174,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       />
     );
 
-    const searchInput = screen.getByPlaceholderText(/(?:Search academic papers|Tìm kiếm bài báo)/i);
+    const searchInput = screen.getByPlaceholderText(/Search papers|Search academic papers/i);
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
     await waitFor(() => {
@@ -232,7 +232,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       />
     );
 
-    const searchInput = screen.getByPlaceholderText(/(?:Search academic papers|Tìm kiếm bài báo)/i);
+    const searchInput = screen.getByPlaceholderText(/Search papers|Search academic papers/i);
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
     // Skeleton list is rendered with data-testid="scholarly-skeleton-list"
@@ -284,7 +284,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       />
     );
 
-    const searchInput = screen.getByPlaceholderText(/(?:Search academic papers|Tìm kiếm bài báo)/i);
+    const searchInput = screen.getByPlaceholderText(/Search papers|Search academic papers/i);
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
     await waitFor(() => {
@@ -325,7 +325,7 @@ describe("UnifiedHeroWorkspace Component", () => {
         />
       );
 
-      const searchInput = screen.getByPlaceholderText(/(?:Search academic papers|Tìm kiếm bài báo)/i);
+      const searchInput = screen.getByPlaceholderText(/Search papers|Search academic papers/i);
       fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
       expect(searchSpy).not.toHaveBeenCalled();
@@ -351,7 +351,7 @@ describe("UnifiedHeroWorkspace Component", () => {
         />
       );
 
-      const searchInput = screen.getByPlaceholderText(/(?:Search academic papers|Tìm kiếm bài báo)/i);
+      const searchInput = screen.getByPlaceholderText(/Search papers|Search academic papers/i);
       fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
       expect(searchSpy).toHaveBeenCalledWith("2305.18290", 8);
@@ -372,7 +372,7 @@ describe("UnifiedHeroWorkspace Component", () => {
         />
       );
 
-      const searchInput = screen.getByPlaceholderText(/Search academic papers by title/i);
+      const searchInput = screen.getByPlaceholderText(/Search papers|Search academic papers/i);
       fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
       expect(searchSpy).toHaveBeenCalledWith("10.1145/3805774", 8);
@@ -392,7 +392,7 @@ describe("UnifiedHeroWorkspace Component", () => {
         />
       );
 
-      const searchInput = screen.getByPlaceholderText(/Search academic papers by title/i);
+      const searchInput = screen.getByPlaceholderText(/Search papers|Search academic papers/i);
       fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
       await waitFor(() => {

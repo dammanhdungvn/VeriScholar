@@ -35,7 +35,7 @@ export function UnifiedAssistantComposer({
   onSend,
   isGenerating = false,
   onStopGeneration,
-  placeholder = "Tôi có thể giúp gì cho bạn hôm nay?",
+  placeholder = "How can I help you?",
   quickActionsSlot,
   leftToolbarSlot,
   showModelSelector = true,

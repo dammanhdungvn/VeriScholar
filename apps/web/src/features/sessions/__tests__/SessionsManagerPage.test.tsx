@@ -126,14 +126,14 @@ describe("SessionsManagerPage (/sessions)", () => {
   it("1. renders workspace filter pills and live search input filtering rows by title", async () => {
     renderWithClient(<SessionsManagerPage />);
 
-    expect(screen.getByText("Phiên nghiên cứu & Trao đổi")).toBeInTheDocument();
+    expect(screen.getByText("Chats & Tasks")).toBeInTheDocument();
 
     // Verify filter pills
-    expect(screen.getByRole("button", { name: "Tất cả" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "All" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Reading" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Writing" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Graph" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Đã lưu trữ" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Archived" })).toBeInTheDocument();
 
     // Wait for sessions to be rendered
     await waitFor(() => {
@@ -146,7 +146,7 @@ describe("SessionsManagerPage (/sessions)", () => {
     expect(screen.queryByText("Archived Transformer Study")).not.toBeInTheDocument();
 
     // Live search input
-    const searchInput = screen.getByPlaceholderText(/tìm kiếm/i);
+    const searchInput = screen.getByPlaceholderText(/search|tìm kiếm/i);
     fireEvent.change(searchInput, { target: { value: "Synthesis" } });
 
     expect(screen.getByText("Draft On Deep Learning Synthesis")).toBeInTheDocument();
@@ -154,7 +154,7 @@ describe("SessionsManagerPage (/sessions)", () => {
 
     // Switch to Archived filter pill
     fireEvent.change(searchInput, { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "Đã lưu trữ" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archived" }));
 
     expect(screen.getByText("Archived Transformer Study")).toBeInTheDocument();
     expect(screen.queryByText("Attention Is All You Need Paper")).not.toBeInTheDocument();
@@ -311,9 +311,9 @@ describe("SessionsManagerPage (/sessions)", () => {
   it("7. conforms to WCAG 2.5.3 (Label in Name) on New Session button", async () => {
     renderWithClient(<SessionsManagerPage />);
 
-    const newSessionBtn = screen.getByRole("button", { name: "Phiên mới" });
+    const newSessionBtn = screen.getByRole("button", { name: "New Session" });
     expect(newSessionBtn).toBeInTheDocument();
-    expect(newSessionBtn).toHaveAttribute("aria-label", "Phiên mới");
+    expect(newSessionBtn).toHaveAttribute("aria-label", "New Session");
 
     fireEvent.click(newSessionBtn);
     expect(mockNavigate).toHaveBeenCalledWith("/reading");

@@ -165,7 +165,7 @@ describe("WritingAssistantPaneFix", () => {
       expect(undoBtn).toBeDisabled();
 
       // Submit prompt to assistant
-      const input = screen.getByPlaceholderText(/Ask AI|Yêu cầu AI/i);
+      const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask AI|Yêu cầu AI/i);
       fireEvent.change(input, { target: { value: "Bổ sung phần thảo luận" } });
       const submitBtn = screen.getByTitle(/Send prompt|Gửi prompt/i);
       fireEvent.click(submitBtn);
@@ -267,7 +267,7 @@ describe("WritingAssistantPaneFix", () => {
 
       render(<WritingAssistantPane />);
 
-      const input = screen.getByPlaceholderText(/Ask AI|Yêu cầu AI/i);
+      const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask AI|Yêu cầu AI/i);
       fireEvent.change(input, { target: { value: "Viết tóm tắt mở đầu" } });
       const submitBtn = screen.getByTitle(/Send prompt|Gửi prompt/i);
       fireEvent.click(submitBtn);
@@ -363,7 +363,7 @@ describe("WritingAssistantPaneFix", () => {
 
       render(<WritingAssistantPane />);
 
-      const input = screen.getByPlaceholderText(/Ask AI|Yêu cầu AI/i);
+      const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask AI|Yêu cầu AI/i);
       fireEvent.change(input, { target: { value: "Thêm tác giả Đàm Mạnh Dũng" } });
       const submitBtn = screen.getByTitle(/Send prompt|Gửi prompt/i);
       fireEvent.click(submitBtn);
