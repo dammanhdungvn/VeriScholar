@@ -31,6 +31,7 @@ from api.services.folder_service import FolderService
 from api.services.graph_extraction_service import GraphExtractionService
 from api.services.graph_rag_service import GraphRAGService
 from api.services.library_synthesis_service import LibrarySynthesisService
+from api.services.living_synthesis_service import LivingSynthesisService
 from api.services.note_service import NoteService
 from api.services.session_chat_service import SessionChatService
 from api.services.session_service import SessionService
@@ -313,6 +314,24 @@ def get_technical_delta_service() -> TechnicalDeltaService:
             base_url=settings.OPENAI_BASE_URL,
         )
     return TechnicalDeltaService(openai_client=openai_client)
+
+
+def get_living_synthesis_service() -> LivingSynthesisService:
+    """Dependency providing LivingSynthesisService for Living Synthesis Dossier generation."""
+    openai_client = None
+    if settings.OPENAI_API_KEY and settings.ENVIRONMENT != "test":
+        from openai import AsyncOpenAI
+
+        raw_api_key = (
+            settings.OPENAI_API_KEY.get_secret_value()
+            if hasattr(settings.OPENAI_API_KEY, "get_secret_value")
+            else str(settings.OPENAI_API_KEY)
+        )
+        openai_client = AsyncOpenAI(
+            api_key=raw_api_key,
+            base_url=settings.OPENAI_BASE_URL,
+        )
+    return LivingSynthesisService(openai_client=openai_client)
 
 
 async def get_current_user(

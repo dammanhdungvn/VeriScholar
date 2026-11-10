@@ -53,7 +53,7 @@ class WikiPageModel(IdentifiableTimestampedModel):
         UniqueConstraint("user_id", "slug", name="uq_wiki_pages_user_slug"),
         CheckConstraint(
             "page_type IN ("
-            "'paper', 'formula', 'method', 'dataset', 'topic', 'research_gap', 'comparison'"
+            "'paper', 'formula', 'method', 'dataset', 'topic', 'research_gap', 'comparison', 'synthesis'"
             ")",
             name="ck_wiki_pages_page_type",
         ),

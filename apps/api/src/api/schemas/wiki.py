@@ -21,7 +21,7 @@ class WikiPageSummary(BaseModel):
     title: str = Field(description="Scholarly concept or method title")
     page_type: str = Field(
         default="topic",
-        description="Type: method, dataset, topic, research_gap, comparison",
+        description="Type: method, dataset, topic, research_gap, comparison, synthesis",
     )
     summary: str | None = Field(
         default=None,
@@ -70,7 +70,7 @@ class WikiPageResponse(BaseModel):
     title: str = Field(description="Scholarly title")
     page_type: str = Field(
         default="topic",
-        description="Type: method, dataset, topic, research_gap, comparison",
+        description="Type: method, dataset, topic, research_gap, comparison, synthesis",
     )
     markdown_content: str = Field(
         description="Full compiled Markdown content with [[wikilinks]]",
@@ -210,3 +210,56 @@ class WikiPageResponseEnvelope(SingleResponseEnvelope[WikiPageResponse]):
 
 class ResearchGapsResponseEnvelope(SingleResponseEnvelope[ResearchGapsResponse]):
     """Standard envelope for research gaps synthesis."""
+
+
+class TradeOffMatrixItem(BaseModel):
+    """Comparative trade-off entry for a paper within a cluster synthesis."""
+
+    paper_title: str = Field(description="Title of the research paper")
+    year: int | None = Field(default=None, description="Publication year")
+    core_mechanism: str = Field(
+        description="Core algorithmic, mathematical, or architectural mechanism"
+    )
+    primary_advantage: str = Field(
+        description="Key performance, efficiency, or theoretical advantage"
+    )
+    major_limitation: str = Field(
+        description="Critical bottleneck, computational ceiling, or limitation"
+    )
+
+
+class ClusterSynthesisRequest(BaseModel):
+    """Request payload for living synthesis dossier generation across a cluster."""
+
+    cluster_id: str = Field(
+        description="Cluster or community identifier (e.g., community-0, cluster-1)"
+    )
+    topic_name: str = Field(
+        description="High-level topic or community title (e.g. Attention Mechanisms)"
+    )
+    document_ids: list[str] = Field(
+        default_factory=list,
+        description="List of document IDs belonging to the cluster",
+    )
+    folder_id: UUID | None = Field(
+        default=None,
+        description="Optional folder UUID filter for workspace scoping",
+    )
+
+
+class ClusterSynthesisResponse(BaseModel):
+    """Living Synthesis Dossier response containing narrative, trade-offs, and open frontiers."""
+
+    cluster_id: str = Field(description="Cluster or community identifier")
+    topic_name: str = Field(description="Topic or community title")
+    synthesis_narrative_markdown: str = Field(
+        description="Living academic synthesis narrative in Markdown with KaTeX formulas"
+    )
+    trade_off_matrix: list[TradeOffMatrixItem] = Field(
+        default_factory=list,
+        description="Comparative trade-off matrix across the cluster's key papers",
+    )
+    open_frontiers: list[str] = Field(
+        default_factory=list,
+        description="Key unsolved research questions, bottlenecks, and open frontiers",
+    )

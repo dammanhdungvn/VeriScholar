@@ -45,7 +45,7 @@ def test_wiki_page_table_constraints():
     check_constraints = {c.name: c for c in table.constraints if isinstance(c, CheckConstraint)}
     assert "ck_wiki_pages_page_type" in check_constraints
     assert (
-        "page_type IN ('paper', 'formula', 'method', 'dataset', 'topic', 'research_gap', 'comparison')"
+        "page_type IN ('paper', 'formula', 'method', 'dataset', 'topic', 'research_gap', 'comparison', 'synthesis')"
         in str(check_constraints["ck_wiki_pages_page_type"].sqltext)
     )
 

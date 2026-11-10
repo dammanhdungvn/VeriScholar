@@ -320,7 +320,7 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ALTER TABLE wiki_pages ADD CONSTRAINT ck_wiki_pages_page_type
                             CHECK (page_type IN (
                                 'paper', 'formula', 'method', 'dataset',
-                                'topic', 'research_gap', 'comparison'
+                                'topic', 'research_gap', 'comparison', 'synthesis'
                             ));
                     END IF;
 
