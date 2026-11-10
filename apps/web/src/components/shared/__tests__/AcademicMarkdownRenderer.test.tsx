@@ -1,6 +1,6 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
-import { AcademicMarkdownRenderer, formatConceptTitle } from "../AcademicMarkdownRenderer";
+import { AcademicMarkdownRenderer, formatConceptTitle, sanitizeFrontmatter } from "../AcademicMarkdownRenderer";
 import { TypingWaveIndicator } from "../TypingWaveIndicator";
 
 describe("TypingWaveIndicator", () => {
@@ -262,17 +262,107 @@ describe("AcademicMarkdownRenderer isStreaming caret", () => {
   });
 
   describe("Frontmatter sanitization", () => {
-    it("strips YAML frontmatter and raw metadata keys before rendering", () => {
-      const markdownWithFrontmatter = `title: Untitled Academic Paper
+    describe("sanitizeFrontmatter helper", () => {
+      it("strips standard fenced YAML with and without leading whitespace", () => {
+        const standard = "---\ntitle: Attention Mechanism\nslug: attention-mechanism\n---\n\n# Body Content";
+        expect(sanitizeFrontmatter(standard)).toBe("# Body Content");
+
+        const withWhitespace = "  \n  ---\ntitle: Attention Mechanism\nslug: attention-mechanism\n---\n\n# Body Content";
+        expect(sanitizeFrontmatter(withWhitespace)).toBe("# Body Content");
+      });
+
+      it("strips unfenced multiline metadata headers", () => {
+        const unfenced = "title: Foo\nslug: bar\nsource_document_id: 123\n\n# Body";
+        expect(sanitizeFrontmatter(unfenced)).toBe("# Body");
+
+        const withMoreKeys = "id: doc_1\ntitle: Foo\nslug: bar\ndocument_id: doc_1\ncreated_at: 2026-01-01\nupdated_at: 2026-01-02\nsource_document_id: 123\n\n# Body";
+        expect(sanitizeFrontmatter(withMoreKeys)).toBe("# Body");
+      });
+
+      it("strips single-line concatenated metadata dumps", () => {
+        const singleLine = "title: Foo slug: bar source_document_id: 123\n\n# Body";
+        expect(sanitizeFrontmatter(singleLine)).toBe("# Body");
+
+        const singleLineWithSpaces = "   title: Foo slug: bar source_document_id: 123\n\n# Body";
+        expect(sanitizeFrontmatter(singleLineWithSpaces)).toBe("# Body");
+      });
+
+      it("strips leading ```yaml and ```yml fences", () => {
+        const yamlFence = "```yaml\ntitle: Foo\nslug: bar\n```\n\n# Body";
+        expect(sanitizeFrontmatter(yamlFence)).toBe("# Body");
+
+        const ymlFenceWithWhitespace = "  ```yml\ntitle: Foo\nslug: bar\n```\n\n# Body";
+        expect(sanitizeFrontmatter(ymlFenceWithWhitespace)).toBe("# Body");
+      });
+
+      it("preserves valid code fences in markdown body that occur after content", () => {
+        const contentWithFence = "# Title\n\nHere is some yaml:\n```yaml\ntitle: Preserved\n```";
+        expect(sanitizeFrontmatter(contentWithFence)).toBe(contentWithFence);
+      });
+    });
+
+    describe("rendered output without metadata leaks", () => {
+      it("strips standard fenced YAML frontmatter before rendering", () => {
+        const markdown = `---
+title: Transformer Architecture
+slug: transformer-architecture
+source_document_id: doc-100
+---
+
+# Transformer Architecture
+The Transformer is a neural network model.`;
+
+        const { container } = render(<AcademicMarkdownRenderer content={markdown} />);
+        expect(screen.getByText("Transformer Architecture")).toBeInTheDocument();
+        expect(screen.getByText("The Transformer is a neural network model.")).toBeInTheDocument();
+        expect(container.textContent).not.toContain("slug: transformer-architecture");
+        expect(container.textContent).not.toContain("source_document_id: doc-100");
+      });
+
+      it("strips unfenced multiline metadata headers before rendering", () => {
+        const markdown = `title: Untitled Academic Paper
 slug: untitled-academic-paper
 source_document_id: 209c090e-e9b4-4c52-b483-9c40509dcc23
 
 # Real Title
-This is the actual article content.
-`;
-      render(<AcademicMarkdownRenderer content={markdownWithFrontmatter} />);
-      expect(screen.getByText("Real Title")).toBeInTheDocument();
-      expect(screen.queryByText(/source_document_id:/i)).not.toBeInTheDocument();
+This is the actual article content.`;
+
+        const { container } = render(<AcademicMarkdownRenderer content={markdown} />);
+        expect(screen.getByText("Real Title")).toBeInTheDocument();
+        expect(screen.getByText("This is the actual article content.")).toBeInTheDocument();
+        expect(container.textContent).not.toContain("source_document_id:");
+        expect(container.textContent).not.toContain("slug: untitled-academic-paper");
+      });
+
+      it("strips single-line concatenated metadata dumps before rendering", () => {
+        const markdown = `title: Foo slug: bar source_document_id: 123
+
+# Body Title
+Body paragraph without metadata leaks.`;
+
+        const { container } = render(<AcademicMarkdownRenderer content={markdown} />);
+        expect(screen.getByText("Body Title")).toBeInTheDocument();
+        expect(screen.getByText("Body paragraph without metadata leaks.")).toBeInTheDocument();
+        expect(container.textContent).not.toContain("source_document_id: 123");
+        expect(container.textContent).not.toContain("slug: bar");
+      });
+
+      it("strips leading \`\`\`yaml code fence metadata before rendering", () => {
+        const markdown = `\`\`\`yaml
+title: Leaked Frontmatter
+slug: leaked-frontmatter
+source_document_id: doc-999
+\`\`\`
+
+# Rendered Document
+Clean document body content.`;
+
+        const { container } = render(<AcademicMarkdownRenderer content={markdown} />);
+        expect(screen.getByText("Rendered Document")).toBeInTheDocument();
+        expect(screen.getByText("Clean document body content.")).toBeInTheDocument();
+        expect(container.textContent).not.toContain("leaked-frontmatter");
+        expect(container.textContent).not.toContain("doc-999");
+      });
     });
   });
 });

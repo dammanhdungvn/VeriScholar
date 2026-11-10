@@ -234,16 +234,20 @@ export function ConceptPill({
 }
 
 /**
- * Strips standard YAML frontmatter (delimited by ---) and raw key-value metadata headers
- * (title, slug, source_document_id) from the beginning of markdown content.
+ * Strips standard YAML frontmatter (delimited by --- or ```yaml), single-line metadata dumps,
+ * and raw multiline key-value metadata headers from the beginning of markdown content.
  */
 export function sanitizeFrontmatter(content: string): string {
   if (!content) return "";
   let text = content;
-  // 1. Strip standard YAML frontmatter
-  text = text.replace(/^---\s*[\s\S]*?---\s*/, "");
-  // 2. Strip raw key-value headers (case-insensitive)
-  text = text.replace(/^(?:(?:title|slug|source_document_id):\s*.*(?:\n|$))+/i, "");
+  // 1. Strip standard YAML frontmatter blocks with or without leading whitespace
+  text = text.replace(/^\s*---\s*[\s\S]*?---\s*/, "");
+  // 2. Strip raw YAML code fences if present at the start
+  text = text.replace(/^\s*```ya?ml\s*[\s\S]*?```\s*/i, "");
+  // 3. Strip multiline raw key-value headers (case-insensitive)
+  text = text.replace(/^(?:\s*(?:title|slug|source_document_id|id|document_id|created_at|updated_at):\s*.*(?:\n|$))+/i, "");
+  // 4. Strip single-line space-separated metadata dumps
+  text = text.replace(/^\s*title:\s*.*?\s+slug:\s*.*?\s+source_document_id:\s*[^\s\n]+(?:\n|$)/i, "");
   return text.trimStart();
 }
 
