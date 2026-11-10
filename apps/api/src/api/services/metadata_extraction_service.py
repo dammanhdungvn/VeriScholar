@@ -12,13 +12,17 @@ import asyncio
 import json
 import logging
 import re
+import sys
 import xml.etree.ElementTree as ET
 from typing import Any, Callable
 
-import fitz
 import httpx
+import pymupdf as fitz
 from api.core.config import settings
 from pydantic import BaseModel, Field
+
+# Ensure fitz namespace compatibility without deprecation warning
+sys.modules["fitz"] = fitz
 
 logger = logging.getLogger(__name__)
 
@@ -388,7 +392,9 @@ class MetadataExtractionService:
             settings.OPENAI_API_KEY is not None and settings.ENVIRONMENT != "test"
         ):
             try:
-                return await self._call_llm_structured_output(truncated_text, filename)
+                res = await self._call_llm_structured_output(truncated_text, filename)
+                if res is not None:
+                    return res
             except Exception as e:
                 logger.warning("Tier 3 LLM extraction failed: %s", e)
 

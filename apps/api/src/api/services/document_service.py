@@ -393,7 +393,11 @@ class DocumentService:
                             pdf_bytes, filename=doc.filename
                         )
                         if extracted:
-                            if not doc.title and extracted.title:
+                            is_placeholder_title = not doc.title or doc.title in (
+                                doc.filename.removesuffix(".pdf"),
+                                doc.filename.removesuffix(".PDF"),
+                            )
+                            if is_placeholder_title and extracted.title:
                                 doc.title = extracted.title
                             if not doc.authors and extracted.authors:
                                 doc.authors = extracted.authors

@@ -215,3 +215,33 @@ async def test_resolve_timeout_falls_back_gracefully():
 
     res_doi = await service._resolve_doi("10.1145/12345")
     assert res_doi is None
+
+
+@pytest.mark.asyncio
+async def test_extract_tier3_llm_null_response_falls_back_to_heuristics():
+    """Verify that when _call_llm_structured_output returns None (e.g. rate limit),
+    _extract_tier3_llm falls through to heuristic extraction rather than returning None.
+    """
+    mock_openai = MagicMock()
+    service = MetadataExtractionService(openai_client=mock_openai)
+
+    pdf_bytes = b"%PDF-1.4 mock"
+    with patch("fitz.open") as mock_fitz:
+        doc_mock = mock_fitz.return_value
+        doc_mock.metadata = {}
+        doc_mock.__len__.return_value = 1
+        page_mock = doc_mock.__getitem__.return_value
+        page_mock.get_text.return_value = (
+            "Scalable Deep Learning with Modern Transformers\nPublished in 2024"
+        )
+
+        with patch.object(
+            service, "_call_llm_structured_output", new_callable=AsyncMock
+        ) as mock_llm:
+            mock_llm.return_value = None  # Simulate LLM failure/rate-limit
+
+            result = await service.extract_paper_metadata(pdf_bytes, "scalable_transformers.pdf")
+            assert result is not None
+            assert result.title == "Scalable Deep Learning with Modern Transformers"
+            assert result.publication_year == 2024
+            assert result.tier_used == 3
