@@ -96,7 +96,7 @@ chmod 400 "$SSH_KEY" 2>/dev/null || true
 # 2. Remote Host Pre-flight Probe (Instant 1s Failover before any builds or tests)
 if [[ "$DRY_RUN" != "true" ]]; then
     echo "-> Probing remote VPS reachability ($SSH_USER@$SSH_HOST:22)..."
-    if ! ssh -i "$SSH_KEY" -o ConnectTimeout=1 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$SSH_USER@$SSH_HOST" "true" 2>/dev/null; then
+    if ! ssh -i "$SSH_KEY" -o ConnectTimeout=2 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$SSH_USER@$SSH_HOST" "true" 2>/dev/null; then
         echo "======================================================================"
         echo "⚠️ Remote VPS host ($SSH_USER@$SSH_HOST) is currently offline / unreachable."
         echo "-> Skipping remote deployment to save cloud computing costs."
