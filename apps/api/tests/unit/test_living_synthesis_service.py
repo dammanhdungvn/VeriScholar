@@ -292,3 +292,103 @@ async def test_cluster_synthesis_endpoint_unauthorized():
             },
         )
         assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_cache_first_check_skips_postgres_queries():
+    """Verify that a cache hit on document_ids returns without executing Postgres DB queries."""
+    mock_redis = AsyncMock()
+    cached_payload = {
+        "cluster_id": "cluster-quick",
+        "topic_name": "Quick Topic",
+        "synthesis_narrative_markdown": "# Fast Cached Narrative",
+        "trade_off_matrix": [],
+        "open_frontiers": [],
+    }
+    mock_redis.get.return_value = json.dumps(cached_payload)
+
+    service = LivingSynthesisService(redis_client=mock_redis)
+    mock_db = AsyncMock()
+
+    res = await service.generate_cluster_dossier(
+        cluster_id="cluster-quick",
+        topic_name="Quick Topic",
+        document_ids=["doc-uuid-1", "doc-uuid-2"],
+        db=mock_db,
+        user_id=uuid4(),
+    )
+
+    assert res["synthesis_narrative_markdown"] == "# Fast Cached Narrative"
+    # Postgres query must not have been executed on cache hit
+    mock_db.execute.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_shared_in_memory_cache_across_instances():
+    """Verify shared in-memory fallback cache persists across separate service instances."""
+    LivingSynthesisService.clear_shared_cache()
+
+    service1 = LivingSynthesisService(redis_client=None, redis_url="")
+    docs = [{"title": "Shared Paper", "year": 2024, "abstract": "Shared abstract"}]
+
+    with patch.object(service1, "_synthesize_cluster_llm", new_callable=AsyncMock) as mock_llm1:
+        mock_llm1.return_value = {
+            "synthesis_narrative_markdown": "# Shared In-Memory Dossier",
+            "trade_off_matrix": [],
+            "open_frontiers": ["Shared Frontier"],
+        }
+        res1 = await service1.generate_cluster_dossier("cluster-shared", "Shared Topic", docs=docs)
+        assert res1["synthesis_narrative_markdown"] == "# Shared In-Memory Dossier"
+        mock_llm1.assert_awaited_once()
+
+    # Second instance simulating subsequent request
+    service2 = LivingSynthesisService(redis_client=None, redis_url="")
+    with patch.object(service2, "_synthesize_cluster_llm", new_callable=AsyncMock) as mock_llm2:
+        res2 = await service2.generate_cluster_dossier("cluster-shared", "Shared Topic", docs=docs)
+        assert res2["synthesis_narrative_markdown"] == "# Shared In-Memory Dossier"
+        # LLM must not be called again
+        mock_llm2.assert_not_called()
+
+
+def test_fallback_synthesis_robust_year_parsing():
+    """Verify _fallback_synthesis parses alphanumeric and malformed years without ValueError."""
+    service = LivingSynthesisService()
+    docs = [
+        {"title": "Paper 2024b", "year": "2024b"},
+        {"title": "Paper Circa", "year": "circa 2021"},
+        {"title": "Paper None", "year": None},
+        {"title": "Paper Int", "year": 2023},
+    ]
+    res = service._fallback_synthesis("cluster-fallback", "Robust Year Parsing", docs)
+    matrix = res["trade_off_matrix"]
+    assert len(matrix) == 4
+    assert matrix[0]["year"] == 2024
+    assert matrix[1]["year"] == 2021
+    assert matrix[2]["year"] is None
+    assert matrix[3]["year"] == 2023
+
+
+@pytest.mark.asyncio
+async def test_skips_db_persistence_when_user_id_is_none():
+    """Verify DB persistence is skipped when user_id is None, avoiding random uuid4."""
+    service = LivingSynthesisService()
+    mock_db = AsyncMock()
+    docs = [{"title": "No User Paper", "year": 2024, "abstract": "Sample"}]
+
+    with patch.object(service, "_synthesize_cluster_llm", new_callable=AsyncMock) as mock_llm:
+        mock_llm.return_value = {
+            "synthesis_narrative_markdown": "# No User Narrative",
+            "trade_off_matrix": [],
+            "open_frontiers": [],
+        }
+        res = await service.generate_cluster_dossier(
+            "cluster-nouser",
+            "No User Topic",
+            docs=docs,
+            db=mock_db,
+            user_id=None,
+        )
+        assert res["cluster_id"] == "cluster-nouser"
+        mock_db.add.assert_not_called()
+        mock_db.commit.assert_not_called()
+

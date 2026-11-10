@@ -13,9 +13,10 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import re
 import time
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import httpx
 import structlog
@@ -103,6 +104,8 @@ CLUSTER_SYNTHESIS_JSON_SCHEMA = {
 class LivingSynthesisService:
     """Service to synthesize, cache, and persist Living Synthesis Dossiers for clusters."""
 
+    _shared_in_memory_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
     def __init__(
         self,
         openai_client: Any | None = None,
@@ -112,7 +115,12 @@ class LivingSynthesisService:
         self.openai_client = openai_client
         self._redis_client = redis_client
         self._redis_url = redis_url or settings.REDIS_URL
-        self._in_memory_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._in_memory_cache = self._shared_in_memory_cache
+
+    @classmethod
+    def clear_shared_cache(cls) -> None:
+        """Clear the process-wide shared in-memory fallback cache."""
+        cls._shared_in_memory_cache.clear()
 
     async def generate_cluster_dossier(
         self,
@@ -126,37 +134,55 @@ class LivingSynthesisService:
     ) -> dict[str, Any]:
         """Generate or retrieve cached Living Synthesis Dossier for a cluster.
 
-        1. Normalizes input documents or queries DB if only document_ids are provided.
-        2. Computes deterministic Redis cache key dossier:{cluster_id}:{hash_of_doc_ids}.
-        3. If cached (Redis 24h TTL), returns immediately.
-        4. If miss, calls gpt-6.1-terra to synthesize narrative, trade-offs, and frontiers.
-        5. Caches in Redis and persists to PostgreSQL as WikiPageModel(page_type="synthesis").
+        1. Checks cache first using provided document_ids or known docs before querying DB.
+        2. On cache miss, resolves documents from Postgres DB and calls gpt-6.1-terra.
+        3. Caches result with 24h TTL and persists to PostgreSQL as WikiPageModel.
         """
-        normalized_docs = await self._resolve_documents(
-            docs=docs, document_ids=document_ids, db=db, user_id=user_id
-        )
-
-        # Compute hash of document identifiers
-        doc_keys = []
+        # Fast path: compute cache key from document_ids or docs directly if available
+        doc_keys: list[str] = []
         if document_ids:
             doc_keys = [str(x) for x in document_ids if x]
-        elif normalized_docs:
-            doc_keys = [
-                str(d.get("id") or d.get("document_id") or d.get("title") or "")
-                for d in normalized_docs
-            ]
+        elif docs:
+            for d in docs:
+                if isinstance(d, dict):
+                    key = str(d.get("id") or d.get("document_id") or d.get("title") or "")
+                    if key:
+                        doc_keys.append(key)
+                elif hasattr(d, "id"):
+                    doc_keys.append(str(d.id))
+
         doc_keys = [k for k in doc_keys if k]
         sorted_keys = sorted(doc_keys)
         hash_input = ",".join(sorted_keys) if sorted_keys else "empty"
         hash_of_doc_ids = hashlib.sha256(hash_input.encode("utf-8")).hexdigest()[:16]
         cache_key = f"dossier:{cluster_id}:{hash_of_doc_ids}"
 
-        # 1. Check Redis cache
+        # 1. Cache-first check BEFORE database queries or LLM calls
         cached = await self._get_cached_dossier(cache_key)
         if cached is not None:
             return cached
 
-        # 2. Synthesize via canonical gpt-6.1-terra
+        # 2. Cache miss: now resolve documents from DB or normalize
+        normalized_docs = await self._resolve_documents(
+            docs=docs, document_ids=document_ids, db=db, user_id=user_id
+        )
+
+        # If doc_keys was empty initially, re-hash with normalized docs
+        if not doc_keys and normalized_docs:
+            doc_keys = [
+                str(d.get("id") or d.get("document_id") or d.get("title") or "")
+                for d in normalized_docs
+            ]
+            doc_keys = [k for k in doc_keys if k]
+            sorted_keys = sorted(doc_keys)
+            hash_input = ",".join(sorted_keys) if sorted_keys else "empty"
+            hash_of_doc_ids = hashlib.sha256(hash_input.encode("utf-8")).hexdigest()[:16]
+            cache_key = f"dossier:{cluster_id}:{hash_of_doc_ids}"
+            cached = await self._get_cached_dossier(cache_key)
+            if cached is not None:
+                return cached
+
+        # 3. Synthesize via canonical gpt-6.1-terra
         synthesis_result = await self._synthesize_cluster_llm(
             cluster_id=cluster_id, topic_name=topic_name, docs=normalized_docs
         )
@@ -171,11 +197,11 @@ class LivingSynthesisService:
             "open_frontiers": synthesis_result.get("open_frontiers", []),
         }
 
-        # 3. Cache with 24-hour TTL
+        # 4. Cache with 24-hour TTL
         await self._set_cached_dossier(cache_key, payload, ttl=DEFAULT_DOSSIER_TTL_SECONDS)
 
-        # 4. Persist to PostgreSQL as WikiPageModel(page_type="synthesis")
-        if db is not None:
+        # 5. Persist to PostgreSQL as WikiPageModel only if user_id is provided
+        if db is not None and user_id is not None:
             await self._persist_dossier_to_db(
                 db=db,
                 user_id=user_id,
@@ -478,11 +504,19 @@ class LivingSynthesisService:
         matrix = []
         for d in docs:
             title = d.get("title") or "Scholarly Document"
-            year = d.get("publication_year") or d.get("year")
+            year_raw = d.get("publication_year") or d.get("year")
+            parsed_year: int | None = None
+            if year_raw is not None:
+                try:
+                    parsed_year = int(year_raw)
+                except (ValueError, TypeError):
+                    match = re.search(r"\d{4}", str(year_raw))
+                    parsed_year = int(match.group(0)) if match else None
+
             matrix.append(
                 {
                     "paper_title": title,
-                    "year": int(year) if year is not None else None,
+                    "year": parsed_year,
                     "core_mechanism": "Scaled Attention & Feature Transformation",
                     "primary_advantage": "Full contextual representations across sequences",
                     "major_limitation": "Quadratic memory ceiling during extended sequence lengths",
@@ -508,7 +542,9 @@ class LivingSynthesisService:
         folder_id: UUID | None = None,
     ) -> WikiPageModel | None:
         """Persist or update Living Synthesis Dossier as WikiPageModel(page_type='synthesis')."""
-        effective_user_id = user_id or uuid4()
+        if user_id is None:
+            return None
+
         clean_cid = cluster_id.lower().strip().replace(" ", "-")
         slug = f"synthesis-{clean_cid}"
         title = (
@@ -532,7 +568,7 @@ class LivingSynthesisService:
 
         try:
             stmt = select(WikiPageModel).where(
-                WikiPageModel.user_id == effective_user_id,
+                WikiPageModel.user_id == user_id,
                 WikiPageModel.slug == slug,
             )
             res = await db.execute(stmt)
@@ -554,7 +590,7 @@ class LivingSynthesisService:
                 target_page = existing_page
             else:
                 target_page = WikiPageModel(
-                    user_id=effective_user_id,
+                    user_id=user_id,
                     folder_id=folder_id,
                     slug=slug,
                     title=title,
