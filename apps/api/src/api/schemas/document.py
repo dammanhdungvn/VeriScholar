@@ -21,6 +21,18 @@ class DocumentUploadResponseData(BaseModel):
 
     id: UUID = Field(description="Unique document ID")
     filename: str = Field(description="Original uploaded filename")
+    title: str | None = Field(
+        default=None,
+        description="Extracted academic paper title if available",
+    )
+    authors: list[str] | None = Field(
+        default=None,
+        description="Extracted or cataloged paper authors",
+    )
+    publication_year: int | None = Field(
+        default=None,
+        description="Academic publication year",
+    )
     file_size_bytes: int = Field(description="Total file size in bytes")
     content_hash: str = Field(description="SHA-256 content digest")
     status: str = Field(description="Document processing status")

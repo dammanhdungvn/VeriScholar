@@ -55,6 +55,7 @@ from api.schemas.document import (
 from api.schemas.envelope import PaginationLinks, PaginationMeta
 from api.services.ai_tracing_service import AITracingService
 from api.services.embedding_service import EmbeddingService
+from api.services.metadata_extraction_service import MetadataExtractionService
 from core.domain.entities.blob import MAX_FILE_SIZE_BYTES
 from core.domain.entities.chunk import DocumentChunk
 from core.domain.entities.reference import (
@@ -385,6 +386,25 @@ class DocumentService:
                         str(e),
                     )
 
+                # 6b. Enrich metadata via Tier 3 if authors or publication_year still missing
+                if (doc.authors is None or doc.publication_year is None) and pdf_bytes:
+                    try:
+                        extracted = await MetadataExtractionService.extract_paper_metadata(
+                            pdf_bytes, filename=doc.filename
+                        )
+                        if extracted:
+                            if not doc.title and extracted.title:
+                                doc.title = extracted.title
+                            if not doc.authors and extracted.authors:
+                                doc.authors = extracted.authors
+                            if not doc.publication_year and extracted.publication_year:
+                                doc.publication_year = extracted.publication_year
+                            if not doc.doi and extracted.doi:
+                                doc.doi = extracted.doi
+                            await session.flush()
+                    except Exception as meta_err:
+                        logger.warning("Tier 3 metadata enrichment failed: %s", meta_err)
+
                 # 7. Finalize document state
                 doc.status = DocumentStatus.COMPLETED.value
                 doc.stage = DocumentStage.COMPLETED.value
@@ -589,12 +609,34 @@ class DocumentService:
         )
         target_folder_id = folder_id if folder_id is not None else inherited_folder_id
 
+        # Deterministic 3-Tier Metadata Extraction (Sync Tiers 1 & 2 on upload)
+        try:
+            extracted_meta = await MetadataExtractionService.extract_sync_tiers(
+                chunks, filename=filename
+            )
+        except Exception as exc:
+            logger.warning("Failed sync metadata extraction on upload: %s", exc)
+            extracted_meta = None
+
+        doc_title = (
+            extracted_meta.title
+            if extracted_meta and extracted_meta.title
+            else filename.removesuffix(".pdf").removesuffix(".PDF")
+        )
+        doc_authors = extracted_meta.authors if extracted_meta and extracted_meta.authors else None
+        doc_year = extracted_meta.publication_year if extracted_meta else None
+        doc_doi = extracted_meta.doi if extracted_meta else None
+
         # Create user Document record
         doc = DocumentModel(
             id=uuid4(),
             user_id=user_id,
             blob_id=blob.id,
             filename=filename,
+            title=doc_title,
+            authors=doc_authors,
+            publication_year=doc_year,
+            doi=doc_doi,
             content_hash=content_hash,
             file_size_bytes=total_size,
             chunk_count=0,
@@ -631,6 +673,9 @@ class DocumentService:
         return DocumentUploadResponseData(
             id=doc.id,
             filename=doc.filename,
+            title=doc.title,
+            authors=doc.authors,
+            publication_year=doc.publication_year,
             file_size_bytes=doc.file_size_bytes,
             content_hash=doc.content_hash,
             status=doc.status,

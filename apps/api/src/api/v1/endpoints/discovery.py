@@ -126,7 +126,7 @@ async def open_reading_session(
         blob_id=blob_id,
         filename=f"{clean_title[:80]}.pdf",
         title=clean_title,
-        authors=payload.authors,
+        authors=payload.authors if payload.authors else None,
         publication_year=payload.publication_year,
         doi=payload.doi,
         content_hash=content_hash,
@@ -171,6 +171,9 @@ async def open_reading_session(
             document_id=doc_id,
             status=doc_status,
             access_status=access_status,
+            title=new_doc.title,
+            authors=new_doc.authors,
+            publication_year=new_doc.publication_year,
         ),
         meta=ResponseMeta(),
     )
