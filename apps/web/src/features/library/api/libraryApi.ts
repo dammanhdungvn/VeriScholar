@@ -9,6 +9,9 @@ import type {
   ResearchGapsResponseData,
   GraphThreadResponse,
   GraphMessageItem,
+  TechnicalDeltaResponse,
+  ClusterSynthesisRequest,
+  ClusterSynthesisResponse,
 } from "../types";
 
 export const libraryApi = {
@@ -65,6 +68,25 @@ export const libraryApi = {
     const query = params.toString() ? `?${params.toString()}` : "";
     return apiClient<LibraryGraphResponseData>(`/library/graph${query}`, {
       method: "GET",
+    });
+  },
+
+  /**
+   * Get 3-Second Technical Delta and 1-hop lineage for a paper
+   */
+  async getTechnicalDelta(documentId: string): Promise<TechnicalDeltaResponse> {
+    return apiClient<TechnicalDeltaResponse>(`/graph/documents/${encodeURIComponent(documentId)}/technical-delta`, {
+      method: "GET",
+    });
+  },
+
+  /**
+   * Synthesize Living Synthesis Dossier for a cluster
+   */
+  async synthesizeCluster(payload: ClusterSynthesisRequest): Promise<ClusterSynthesisResponse> {
+    return apiClient<ClusterSynthesisResponse>("/wiki/synthesis/cluster", {
+      method: "POST",
+      body: JSON.stringify(payload),
     });
   },
 

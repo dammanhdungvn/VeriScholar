@@ -321,3 +321,53 @@ export interface GraphMessageItem {
   created_at: string;
 }
 
+// =============================================================================
+// Technical Delta & Living Cluster Synthesis Types
+// =============================================================================
+
+export interface TechnicalDeltaPayload {
+  inherited_foundation: string;
+  breakthrough_delta: string;
+  unsolved_bottleneck: string;
+}
+
+export interface LineageNode {
+  id: string;
+  title: string;
+  relation: string;
+}
+
+export interface TechnicalDeltaResponse {
+  document_id: string;
+  title?: string | null;
+  authors?: string[];
+  publication_year?: number | null;
+  technical_delta: TechnicalDeltaPayload;
+  ancestors?: LineageNode[];
+  descendants?: LineageNode[];
+}
+
+export interface TradeOffMatrixItem {
+  paper_title: string;
+  year?: number | null;
+  core_mechanism: string;
+  primary_advantage: string;
+  major_limitation: string;
+}
+
+export interface ClusterSynthesisRequest {
+  cluster_id: string;
+  topic_name: string;
+  document_ids: string[];
+  folder_id?: string | null;
+}
+
+export interface ClusterSynthesisResponse {
+  cluster_id: string;
+  topic_name: string;
+  synthesis_narrative_markdown: string;
+  trade_off_matrix: TradeOffMatrixItem[];
+  open_frontiers: string[];
+}
+
+

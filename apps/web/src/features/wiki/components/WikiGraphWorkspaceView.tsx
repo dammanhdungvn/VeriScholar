@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   Network,
@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { KnowledgeGraphCanvas } from "@/features/library/components/KnowledgeGraphCanvas";
 import { PaperInspectionDrawer } from "@/features/library/components/PaperInspectionDrawer";
+import { PaperDeltaDrawer } from "@/features/library/components/PaperDeltaDrawer";
+import { SynthesisDossierPane } from "@/features/library/components/SynthesisDossierPane";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { GraphAssistantPane } from "./GraphAssistantPane";
 import { PaperLineageDossier } from "./PaperLineageDossier";
@@ -126,11 +128,18 @@ export function WikiGraphWorkspaceView({
     });
   };
 
+  const navigate = useNavigate();
   const [mode, setMode] = useState<ViewMode>(
     modeParam === "wiki" ? "wiki" : "graph"
   );
   const [wikiSubTab, setWikiSubTab] = useState<WikiSubTab>("all");
   const [selectedNode, setSelectedNode] = useState<LibraryGraphNode | null>(null);
+  const [isDossierOpen, setIsDossierOpen] = useState(false);
+  const [dossierClusterInfo, setDossierClusterInfo] = useState<{
+    clusterId: string;
+    topicName: string;
+    documentIds: string[];
+  } | null>(null);
   const [wikiSearch, setWikiSearch] = useState("");
   const [isAssistantOpen, setIsAssistantOpen] = useState(true);
   const [assistantWidth, setAssistantWidth] = useState<number>(380);
@@ -389,6 +398,49 @@ export function WikiGraphWorkspaceView({
   const rawNodes = graphData?.nodes || [];
   const rawEdges = graphData?.edges || [];
 
+  const isPaperNode = Boolean(
+    selectedNode &&
+      (selectedNode.type?.toLowerCase() === "paper" ||
+        selectedNode.group?.toLowerCase() === "paper" ||
+        selectedNode.metadata?.paper_id ||
+        selectedNode.metadata?.document_id)
+  );
+
+  const handleOpenDossierForPaper = (docId: string, title?: string) => {
+    const node = rawNodes.find(
+      (n) =>
+        n.id === docId ||
+        n.metadata?.paper_id === docId ||
+        n.metadata?.document_id === docId
+    );
+    const commId = node?.community_id ?? 0;
+    const commLabel =
+      node?.community_label ||
+      title ||
+      (selectedFolder ? selectedFolder.name : "Thematic Lineage Cluster");
+    const clusterDocIds = rawNodes
+      .filter(
+        (n) =>
+          (node?.community_id != null ? n.community_id === node.community_id : true) &&
+          (n.metadata?.paper_id || n.metadata?.document_id)
+      )
+      .map(
+        (n) =>
+          (n.metadata?.paper_id as string) ||
+          (n.metadata?.document_id as string) ||
+          n.id
+      );
+
+    const docIds = Array.from(new Set([docId, ...clusterDocIds]));
+
+    setDossierClusterInfo({
+      clusterId: `cluster-${commId}`,
+      topicName: commLabel,
+      documentIds: docIds,
+    });
+    setIsDossierOpen(true);
+  };
+
   // Auto-focus on node if focus parameter is present
   useEffect(() => {
     if (focusParam && rawNodes.length > 0) {
@@ -551,6 +603,50 @@ export function WikiGraphWorkspaceView({
 
         {/* Right Section: Refresh & AI Assistant */}
         <div className="flex items-center gap-2">
+          {/* Living Synthesis Cluster Dossier Button */}
+          <button
+            type="button"
+            data-testid="cluster-dossier-toggle-btn"
+            onClick={() => {
+              const communityId = selectedNode?.community_id ?? 0;
+              const communityLabel =
+                selectedNode?.community_label ||
+                (selectedFolder ? selectedFolder.name : "Cluster Synthesis Dossier");
+              const clusterDocIds = rawNodes
+                .filter(
+                  (n) =>
+                    (n.metadata?.paper_id || n.metadata?.document_id) &&
+                    (selectedNode?.community_id != null
+                      ? n.community_id === selectedNode.community_id
+                      : true)
+                )
+                .map(
+                  (n) =>
+                    (n.metadata?.paper_id as string) ||
+                    (n.metadata?.document_id as string) ||
+                    n.id
+                );
+
+              setDossierClusterInfo({
+                clusterId: `cluster-${communityId}`,
+                topicName: communityLabel,
+                documentIds: clusterDocIds,
+              });
+              setIsDossierOpen((prev) => !prev);
+            }}
+            className={cn(
+              "px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer font-sans",
+              isDossierOpen
+                ? "bg-[#d97706]/15 border-[#d97706]/40 text-[#f59e0b]"
+                : "bg-white dark:bg-[#201e1a] border-[#e2dcd2] dark:border-[#322f2a] text-muted hover:text-ink"
+            )}
+            title="Cluster Dossier"
+            aria-label="Cluster Dossier"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#f59e0b]" />
+            <span className="hidden sm:inline">Cluster Dossier</span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -602,47 +698,127 @@ export function WikiGraphWorkspaceView({
                 onSelectDocument={onSelectDocument}
               />
 
-            {/* Paper / Entity Inspection Drawer */}
+            {/* Paper 3-Second Technical Delta Drawer */}
+            <div
+              className={cn(
+                "absolute top-0 right-0 bottom-0 transition-transform duration-300 ease-[cubic-bezier(0.2,0,0,1)] z-30 shadow-2xl",
+                selectedNode && isPaperNode && !isDossierOpen
+                  ? "translate-x-0"
+                  : "translate-x-full pointer-events-none"
+              )}
+            >
+              {selectedNode && isPaperNode && (
+                <PaperDeltaDrawer
+                  isOpen={!!selectedNode && isPaperNode && !isDossierOpen}
+                  documentId={
+                    (selectedNode.metadata?.paper_id as string) ||
+                    (selectedNode.metadata?.document_id as string) ||
+                    selectedNode.id
+                  }
+                  citationsCount={
+                    selectedNode.citation_count ||
+                    (selectedNode.metadata?.citation_count as number) ||
+                    0
+                  }
+                  onClose={() => setSelectedNode(null)}
+                  onOpenReader={(docId) => {
+                    if (onSelectDocument && selectedNode) {
+                      onSelectDocument({
+                        id: docId,
+                        title: selectedNode.label,
+                        filename:
+                          (selectedNode.metadata?.filename as string) || "document.pdf",
+                      });
+                    }
+                  }}
+                  onOpenStudio={() => navigate("/writing")}
+                  onOpenDossier={handleOpenDossierForPaper}
+                  onSelectPaper={(paperId) => {
+                    const match = rawNodes.find(
+                      (n) =>
+                        n.id === paperId ||
+                        n.metadata?.paper_id === paperId ||
+                        n.metadata?.document_id === paperId
+                    );
+                    if (match) setSelectedNode(match);
+                  }}
+                />
+              )}
+            </div>
+
+            {/* Entity / Concept Inspection Drawer (Non-Paper Nodes) */}
             <div
               className={cn(
                 "absolute top-0 right-0 bottom-0 w-80 md:w-96 transition-transform duration-300 ease-[cubic-bezier(0.2,0,0,1)] z-30 shadow-2xl",
-                selectedNode ? "translate-x-0" : "translate-x-full pointer-events-none"
+                selectedNode && !isPaperNode && !isDossierOpen
+                  ? "translate-x-0"
+                  : "translate-x-full pointer-events-none"
               )}
             >
-              <PaperInspectionDrawer
-                isOpen={!!selectedNode}
-                node={selectedNode}
-                allNodes={rawNodes}
-                allEdges={rawEdges}
-                onClose={() => setSelectedNode(null)}
-                onSelectNode={(id) => {
-                  const target = rawNodes.find((n) => n.id === id);
-                  if (target) setSelectedNode(target);
-                }}
-                onOpenReader={(docId) => {
-                  if (onSelectDocument && selectedNode) {
-                    const resolvedDocId =
-                      (selectedNode.metadata?.paper_id as string) ||
-                      (selectedNode.metadata?.document_id as string) ||
-                      docId;
-                    onSelectDocument({
-                      id: resolvedDocId,
-                      title: selectedNode.label,
-                      filename:
-                        (selectedNode.metadata?.filename as string) || "document.pdf",
-                    });
-                  }
-                }}
-                onViewWiki={(node) => {
-                  setMode("wiki");
-                  setWikiSubTab("all");
-                  const match = wikiPages.find(
-                    (p) =>
-                      p.slug.toLowerCase().includes(node.label.toLowerCase()) ||
-                      node.label.toLowerCase().includes(p.slug.toLowerCase()) ||
-                      (p.yaml_metadata?.paper_id && String(p.yaml_metadata.paper_id) === node.id)
+              {selectedNode && !isPaperNode && (
+                <PaperInspectionDrawer
+                  isOpen={!!selectedNode && !isPaperNode && !isDossierOpen}
+                  node={selectedNode}
+                  allNodes={rawNodes}
+                  allEdges={rawEdges}
+                  onClose={() => setSelectedNode(null)}
+                  onSelectNode={(id) => {
+                    const target = rawNodes.find((n) => n.id === id);
+                    if (target) setSelectedNode(target);
+                  }}
+                  onOpenReader={(docId) => {
+                    if (onSelectDocument && selectedNode) {
+                      const resolvedDocId =
+                        (selectedNode.metadata?.paper_id as string) ||
+                        (selectedNode.metadata?.document_id as string) ||
+                        docId;
+                      onSelectDocument({
+                        id: resolvedDocId,
+                        title: selectedNode.label,
+                        filename:
+                          (selectedNode.metadata?.filename as string) || "document.pdf",
+                      });
+                    }
+                  }}
+                  onViewWiki={(node) => {
+                    setMode("wiki");
+                    setWikiSubTab("all");
+                    const match = wikiPages.find(
+                      (p) =>
+                        p.slug.toLowerCase().includes(node.label.toLowerCase()) ||
+                        node.label.toLowerCase().includes(p.slug.toLowerCase()) ||
+                        (p.yaml_metadata?.paper_id && String(p.yaml_metadata.paper_id) === node.id)
+                    );
+                    if (match) setActiveWikiSlug(match.slug);
+                  }}
+                />
+              )}
+            </div>
+
+            {/* Living Synthesis Dossier Side-Panel */}
+            <div
+              className={cn(
+                "absolute top-0 right-0 bottom-0 transition-transform duration-300 ease-[cubic-bezier(0.2,0,0,1)] z-40 shadow-2xl",
+                isDossierOpen ? "translate-x-0" : "translate-x-full pointer-events-none"
+              )}
+            >
+              <SynthesisDossierPane
+                isOpen={isDossierOpen}
+                onClose={() => setIsDossierOpen(false)}
+                clusterId={dossierClusterInfo?.clusterId}
+                topicName={dossierClusterInfo?.topicName}
+                documentIds={dossierClusterInfo?.documentIds}
+                folderId={selectedFolderId}
+                onSelectPaperTitle={(title) => {
+                  const matched = rawNodes.find(
+                    (n) =>
+                      n.label.toLowerCase().includes(title.toLowerCase()) ||
+                      title.toLowerCase().includes(n.label.toLowerCase())
                   );
-                  if (match) setActiveWikiSlug(match.slug);
+                  if (matched) {
+                    setSelectedNode(matched);
+                    setIsDossierOpen(false);
+                  }
                 }}
               />
             </div>

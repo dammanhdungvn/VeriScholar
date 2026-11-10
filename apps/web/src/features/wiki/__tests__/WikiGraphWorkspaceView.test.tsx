@@ -406,4 +406,110 @@ describe("WikiGraphWorkspaceView Component", () => {
     const categorySelect = screen.getByTestId("wiki-category-select");
     expect(within(categorySelect).getByRole("option", { name: /All Pages \(2\)/i })).toBeInTheDocument();
   });
+
+  it("renders PaperDeltaDrawer when a paper node is selected via focus param and opens cluster dossier", async () => {
+    window.history.pushState({}, "", "/graph?focus=doc-1");
+
+    vi.spyOn(libraryApi, "getLibraryGraph").mockResolvedValue({
+      nodes: [
+        {
+          id: "doc-1",
+          label: "Attention Is All You Need",
+          type: "Paper",
+          degree: 3,
+          group: "paper",
+          citation_count: 42,
+          community_id: 1,
+          community_label: "Attention Mechanisms",
+        },
+      ],
+      edges: [],
+      communities: [],
+      total_nodes: 1,
+      total_edges: 0,
+    });
+
+    vi.spyOn(libraryApi, "getTechnicalDelta").mockResolvedValue({
+      document_id: "doc-1",
+      title: "Attention Is All You Need",
+      authors: ["Ashish Vaswani", "Noam Shazeer"],
+      publication_year: 2017,
+      technical_delta: {
+        inherited_foundation: "Recurrent seq2seq alignment",
+        breakthrough_delta: "Pure self-attention without recurrence",
+        unsolved_bottleneck: "O(N^2) memory complexity",
+      },
+      ancestors: [],
+      descendants: [],
+    });
+
+    vi.spyOn(libraryApi, "synthesizeCluster").mockResolvedValue({
+      cluster_id: "cluster-1",
+      topic_name: "Attention Mechanisms",
+      synthesis_narrative_markdown: "# Evolution of Attention\nSelf-attention replaces recurrence.",
+      trade_off_matrix: [
+        {
+          paper_title: "Attention Is All You Need",
+          year: 2017,
+          core_mechanism: "Multi-Head Attention",
+          primary_advantage: "High parallelism",
+          major_limitation: "O(N^2) complexity",
+        },
+      ],
+      open_frontiers: ["Sub-quadratic recall"],
+    });
+
+    renderWithProviders(<WikiGraphWorkspaceView />);
+
+    // Verify 3-Second Technical Delta Drawer renders
+    expect(await screen.findByText(/Inherited Foundation/i)).toBeInTheDocument();
+    expect(screen.getByText(/Breakthrough Delta/i)).toBeInTheDocument();
+    expect(screen.getByText(/Unsolved Vulnerability/i)).toBeInTheDocument();
+    expect(screen.getByText(/Pure self-attention without recurrence/i)).toBeInTheDocument();
+
+    // Click 'Synthesize Cluster Dossier' inside PaperDeltaDrawer
+    const synthBtn = screen.getByRole("button", { name: /Synthesize Cluster Dossier/i });
+    fireEvent.click(synthBtn);
+
+    // Verify SynthesisDossierPane opens
+    expect(await screen.findByText("Attention Mechanisms")).toBeInTheDocument();
+    expect(screen.getByText(/Multi-Head Attention/i)).toBeInTheDocument();
+  });
+
+  it("toggles Living Synthesis Dossier side-panel via header toolbar button", async () => {
+    window.history.pushState({}, "", "/graph");
+
+    vi.spyOn(libraryApi, "getLibraryGraph").mockResolvedValue({
+      nodes: [
+        {
+          id: "doc-1",
+          label: "Attention Is All You Need",
+          type: "Paper",
+          degree: 1,
+          group: "paper",
+        },
+      ],
+      edges: [],
+      communities: [],
+      total_nodes: 1,
+      total_edges: 0,
+    });
+
+    vi.spyOn(libraryApi, "synthesizeCluster").mockResolvedValue({
+      cluster_id: "cluster-0",
+      topic_name: "Core Literature Cluster",
+      synthesis_narrative_markdown: "# Cluster Review\nOverview of core literature.",
+      trade_off_matrix: [],
+      open_frontiers: [],
+    });
+
+    renderWithProviders(<WikiGraphWorkspaceView />);
+
+    const dossierToggleBtn = screen.getByTestId("cluster-dossier-toggle-btn");
+    expect(dossierToggleBtn).toBeInTheDocument();
+
+    fireEvent.click(dossierToggleBtn);
+
+    expect(await screen.findByText(/Living Synthesis Dossier/i)).toBeInTheDocument();
+  });
 });
