@@ -8,6 +8,8 @@ const basePaper: WikiPageItem = {
   slug: "transformer-paper",
   title: "Attention Is All You Need",
   page_type: "paper",
+  markdown_content: "Paper content",
+  wikilinks: [],
   yaml_metadata: {
     authors: ["Vaswani et al."],
     year: 2017,
@@ -32,6 +34,8 @@ const comparePaper: WikiPageItem = {
   slug: "bert-paper",
   title: "BERT: Pre-training of Deep Bidirectional Transformers",
   page_type: "paper",
+  markdown_content: "BERT content",
+  wikilinks: [],
   yaml_metadata: {
     authors: ["Devlin et al."],
     year: 2018,
@@ -56,6 +60,8 @@ const sparsePaper: WikiPageItem = {
   slug: "sparse-paper",
   title: "Minimalist Research Paper",
   page_type: "paper",
+  markdown_content: "",
+  wikilinks: [],
   yaml_metadata: {},
   created_at: "2026-10-25T10:00:00Z",
   updated_at: "2026-10-25T10:00:00Z",

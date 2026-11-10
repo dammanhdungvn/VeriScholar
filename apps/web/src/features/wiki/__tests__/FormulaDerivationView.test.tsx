@@ -23,6 +23,7 @@ const mockFormulaWithLinks: WikiPageItem = {
     derivative_slugs: ["multi-head-attention"],
     defined_in: ["attention-is-all-you-need"],
   },
+  wikilinks: [],
   created_at: "2026-10-25T10:00:00Z",
   updated_at: "2026-10-25T10:00:00Z",
 };
@@ -40,6 +41,7 @@ const mockFormulaOrphan: WikiPageItem = {
     derivative_slugs: [],
     defined_in: [],
   },
+  wikilinks: [],
   created_at: "2026-10-25T10:00:00Z",
   updated_at: "2026-10-25T10:00:00Z",
 };
