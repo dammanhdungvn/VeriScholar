@@ -248,6 +248,26 @@ CHAT_COMPLETIONS_GRAPH_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_arxiv",
+            "description": (
+                "Search arXiv for recent preprints, extensions, or seminal papers "
+                "to expand upon a library paper or node."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Natural language query, author, paper title, or arXiv ID.",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
 ]
 
 RESPONSES_GRAPH_TOOLS: list[dict[str, Any]] = [
@@ -411,6 +431,10 @@ class GraphAgent:
                 "count": 0,
                 "papers": [],
             }
+
+    async def search_arxiv(self, query: str) -> dict[str, Any]:
+        """Search arXiv preprints to expand upon library nodes and concepts."""
+        return await self.search_academic_web_arxiv(query=query)
 
     async def stream_chat(
         self,
@@ -1066,7 +1090,7 @@ class GraphAgent:
                 slug=args.get("slug", ""),
                 heading_anchor=args.get("heading_anchor"),
             )
-        elif name == "search_academic_web_arxiv":
+        elif name in ("search_academic_web_arxiv", "search_arxiv"):
             handler = getattr(self, "search_academic_web_arxiv")
             return await handler(
                 query=args.get("query", ""),

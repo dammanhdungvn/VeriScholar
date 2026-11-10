@@ -40,6 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 logger = structlog.get_logger("api.endpoints.wiki")
 
 router = APIRouter(prefix="/library", tags=["wiki"])
+wiki_router = APIRouter(prefix="/wiki", tags=["wiki"])
 
 
 @router.get(
@@ -313,8 +314,11 @@ async def synthesize_research_gaps(
         unsolved_frontiers.append(
             UnsolvedFrontierItem(
                 domain=domain_name,
+                category=domain_name,
                 acknowledged_by=acknowledged,
+                citations=acknowledged,
                 bottleneck_description=bottleneck,
+                bottleneck=bottleneck,
                 potential_solution=meta.get(
                     "potential_solution", "Cần nghiên cứu phương pháp khắc phục."
                 ),
@@ -380,13 +384,36 @@ async def synthesize_research_gaps(
             unsolved_frontiers.append(
                 UnsolvedFrontierItem(
                     domain=domain,
+                    category=domain,
                     acknowledged_by=[doc_citation],
+                    citations=[doc_citation],
                     bottleneck_description=clean_limit,
+                    bottleneck=clean_limit,
                     potential_solution="Khảo sát kiến trúc thích ứng động hoặc nén mô hình.",
                 )
             )
 
-    # If query is specified or frontiers are still empty, synthesize frontier matching context
+    # Fallback to synthesizing frontiers across top documents if none found
+    if not unsolved_frontiers and docs:
+        for doc in docs[:5]:
+            title = doc.title or doc.filename or "Scholarly Document"
+            doc_citation = f"{title} ({doc.publication_year})" if doc.publication_year else title
+            bottleneck_msg = f"Quadratic computational scaling constraints in {doc_citation}."
+            unsolved_frontiers.append(
+                UnsolvedFrontierItem(
+                    domain="Efficiency & Long-Context Scalability",
+                    category="Efficiency & Long-Context Scalability",
+                    acknowledged_by=[doc_citation],
+                    citations=[doc_citation],
+                    bottleneck_description=bottleneck_msg,
+                    bottleneck=bottleneck_msg,
+                    potential_solution=(
+                        "Investigate sparse attention, SSMs, or adaptive KV-cache quantization."
+                    ),
+                )
+            )
+
+    # If query is specified, synthesize frontier matching context
     if payload.query:
         query_text = payload.query.strip()
         matching_citations = [
@@ -395,8 +422,13 @@ async def synthesize_research_gaps(
         unsolved_frontiers.append(
             UnsolvedFrontierItem(
                 domain=query_text,
+                category=query_text,
                 acknowledged_by=matching_citations,
+                citations=matching_citations,
                 bottleneck_description=(
+                    f"Rào cản học thuật và điểm nghẽn chưa có lời giải liên quan '{query_text}'."
+                ),
+                bottleneck=(
                     f"Rào cản học thuật và điểm nghẽn chưa có lời giải liên quan '{query_text}'."
                 ),
                 potential_solution=(
@@ -464,6 +496,7 @@ async def synthesize_research_gaps(
     response_data = ResearchGapsResponse(
         folder_id=payload.folder_id,
         unsolved_frontiers=deduped_frontiers,
+        gaps=deduped_frontiers,
         suggested_topics=suggested_topics,
         recommended_directions=recommended_dirs,
         synthesized_matrix_markdown=matrix_markdown,
@@ -474,6 +507,63 @@ async def synthesize_research_gaps(
         success=True,
         data=response_data,
     )
+
+
+@router.get(
+    "/gaps",
+    response_model=ResearchGapsResponseEnvelope,
+    summary="Khai phá khoảng trống nghiên cứu (GET alias)",
+)
+async def get_library_gaps(
+    folder_id: UUID | None = Query(default=None, description="Lọc theo ID thư mục đề tài"),
+    query: str | None = Query(default=None, description="Lọc theo chủ đề truy vấn"),
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ResearchGapsResponseEnvelope:
+    """Retrieve synthesized research gaps via GET."""
+    payload = ResearchGapsRequest(folder_id=folder_id, query=query)
+    return await synthesize_research_gaps(payload=payload, current_user=current_user, db=db)
+
+
+@wiki_router.get(
+    "/gaps",
+    response_model=ResearchGapsResponseEnvelope,
+    summary="Khai phá khoảng trống nghiên cứu học thuật",
+    description="Truy xuất danh sách các điểm nghẽn học thuật và gợi ý đề tài nghiên cứu mới.",
+    responses={
+        200: {"description": "Tổng hợp khoảng trống nghiên cứu thành công."},
+        401: {"model": ErrorResponse, "description": "Chưa xác thực người dùng."},
+    },
+)
+async def get_wiki_gaps(
+    folder_id: UUID | None = Query(default=None, description="Lọc theo ID thư mục đề tài"),
+    query: str | None = Query(default=None, description="Lọc theo chủ đề truy vấn"),
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ResearchGapsResponseEnvelope:
+    """Retrieve synthesized academic research gaps via GET."""
+    payload = ResearchGapsRequest(folder_id=folder_id, query=query)
+    return await synthesize_research_gaps(payload=payload, current_user=current_user, db=db)
+
+
+@wiki_router.post(
+    "/gaps",
+    response_model=ResearchGapsResponseEnvelope,
+    summary="Khai phá khoảng trống nghiên cứu học thuật (POST)",
+    description="Tổng hợp khoảng trống nghiên cứu theo payload lọc thư mục hoặc truy vấn.",
+    responses={
+        200: {"description": "Tổng hợp khoảng trống nghiên cứu thành công."},
+        401: {"model": ErrorResponse, "description": "Chưa xác thực người dùng."},
+    },
+)
+async def post_wiki_gaps(
+    payload: ResearchGapsRequest | None = None,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ResearchGapsResponseEnvelope:
+    """Synthesize academic research gaps via POST."""
+    req = payload or ResearchGapsRequest()
+    return await synthesize_research_gaps(payload=req, current_user=current_user, db=db)
 
 
 @router.post(

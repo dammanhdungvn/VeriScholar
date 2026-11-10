@@ -133,12 +133,24 @@ class UnsolvedFrontierItem(BaseModel):
     """Unsolved challenge or bottleneck synthesized across scholarly literature."""
 
     domain: str = Field(description="Thematic research domain of the limitation")
+    category: str | None = Field(
+        default=None,
+        description="Category / research domain of the bottleneck (alias for domain)",
+    )
     acknowledged_by: list[str] = Field(
         default_factory=list,
         description="Papers, authors, or citations acknowledging this bottleneck",
     )
+    citations: list[str] = Field(
+        default_factory=list,
+        description="Linked document citations (alias for acknowledged_by)",
+    )
     bottleneck_description: str = Field(
         description="Detailed description of the theoretical or empirical bottleneck",
+    )
+    bottleneck: str | None = Field(
+        default=None,
+        description="Identified bottleneck description (alias for bottleneck_description)",
     )
     potential_solution: str | None = Field(
         default=None,
@@ -165,6 +177,10 @@ class ResearchGapsResponse(BaseModel):
     unsolved_frontiers: list[UnsolvedFrontierItem] = Field(
         default_factory=list,
         description="Synthesized limitations and unsolved frontiers",
+    )
+    gaps: list[UnsolvedFrontierItem] = Field(
+        default_factory=list,
+        description="Alias for unsolved_frontiers / research gaps",
     )
     suggested_topics: list[SuggestedTopicItem] = Field(
         default_factory=list,
