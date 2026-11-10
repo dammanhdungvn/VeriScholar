@@ -2077,7 +2077,7 @@ class DocumentService:
                         ref_item=item,
                     )
                 except Exception as edge_err:
-                    logger.warning("failed_to_create_epistemic_edge", error=str(edge_err))
+                    logger.warning("failed_to_create_epistemic_edge: %s", edge_err)
 
             resolved_responses.append(
                 ResolvedAcademicReferenceResponse(
@@ -2122,6 +2122,7 @@ class DocumentService:
                 DocumentChunkModel.document_id == document_id,
                 DocumentChunkModel.content.contains(ref_marker),
             )
+            .order_by(DocumentChunkModel.chunk_index.asc())
             .limit(1)
         )
         res = await db.execute(chunk_stmt)
@@ -2190,6 +2191,9 @@ class DocumentService:
         Consumes: ReferenceModel / ReferenceItemModel, DocumentModel, GraphEdgeModel
         Produces: GraphEdgeModel with edge_type in EXTENDS, CHALLENGES, SOLVES, COMPETES
         """
+        if source_doc.id == target_doc_id:
+            return None
+
         ctx = citation_context
         if not ctx:
             ctx = await self._find_citation_context(db, user_id, source_doc.id, ref_item.ref_index)

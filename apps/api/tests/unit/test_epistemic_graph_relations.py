@@ -232,3 +232,88 @@ async def test_formula_nodes_filtered_from_primary_graph():
     assert str(formula_id) not in edge_targets, (
         "Edges connecting to formula nodes must be pruned from subgraph edges"
     )
+
+
+@pytest.mark.asyncio
+async def test_document_service_epistemic_edge_self_loop_guard():
+    """Verify that create_or_update_epistemic_edge rejects self-loops."""
+    service = DocumentService(storage=MagicMock())
+    db = AsyncMock()
+    user_id = uuid4()
+    doc_id = uuid4()
+
+    doc = DocumentModel(id=doc_id, user_id=user_id, title="Same Paper")
+    ref = ReferenceModel(id=uuid4(), user_id=user_id, document_id=doc_id, ref_index=1, raw_text="")
+
+    edge = await service.create_or_update_epistemic_edge(
+        db=db,
+        user_id=user_id,
+        source_doc=doc,
+        target_doc_id=doc_id,
+        ref_item=ref,
+    )
+    assert edge is None
+    assert not db.add.called
+
+
+@pytest.mark.asyncio
+async def test_resolve_document_references_handles_edge_exception_gracefully(caplog):
+    """Verify logger formatting when create_or_update_epistemic_edge encounters an error."""
+    service = DocumentService(storage=MagicMock())
+    db = AsyncMock()
+    user_id = uuid4()
+    doc_id = uuid4()
+    target_id = uuid4()
+
+    doc = DocumentModel(id=doc_id, user_id=user_id, title="Main Paper")
+    ref = ReferenceItemModel(
+        id=uuid4(),
+        user_id=user_id,
+        document_id=doc_id,
+        ref_index=1,
+        raw_text="Test ref",
+        resolved_document_id=target_id,
+    )
+
+    # Mock doc fetch & ref items
+    res_doc = MagicMock()
+    res_doc.scalar_one_or_none.return_value = doc
+
+    res_refs = MagicMock()
+    res_refs.scalars.return_value.all.return_value = [ref]
+
+    db.execute.side_effect = [res_doc, res_refs]
+
+    # Force create_or_update_epistemic_edge to raise an exception
+    service.create_or_update_epistemic_edge = AsyncMock(side_effect=RuntimeError("DB edge error"))
+
+    mock_resolver = AsyncMock()
+    resolved_ref_info = MagicMock()
+    resolved_ref_info.ref_index = 1
+    resolved_ref_info.raw_text = "Test ref"
+    resolved_ref_info.title = "Target Paper"
+    resolved_ref_info.authors = ["Author A"]
+    resolved_ref_info.year = 2020
+    resolved_ref_info.doi = None
+    resolved_ref_info.arxiv_id = None
+    resolved_ref_info.open_access_pdf_url = None
+    resolved_ref_info.abstract = None
+    resolved_ref_info.citation_count = 0
+    resolved_ref_info.sources = []
+    resolved_ref_info.landing_url = None
+    mock_resolver.resolve_reference.return_value = resolved_ref_info
+
+    # This call should catch RuntimeError and log warning with standard %s formatting without TypeError
+    with caplog.at_level("WARNING"):
+        result = await service.resolve_document_references(
+            document_id=doc_id,
+            user_id=user_id,
+            db=db,
+            resolver=mock_resolver,
+        )
+
+    assert result.total_resolved == 1
+    assert any(
+        "failed_to_create_epistemic_edge: DB edge error" in record.message
+        for record in caplog.records
+    )
