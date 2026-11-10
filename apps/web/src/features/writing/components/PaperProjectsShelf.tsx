@@ -135,13 +135,13 @@ export function PaperProjectsShelf() {
           <div className="w-8 h-8 rounded-lg bg-[#c15f3e]/10 flex items-center justify-center text-[#c15f3e]">
             <FileText className="w-4 h-4 stroke-[2]" />
           </div>
-          <div>
-            <h1 className="text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100 flex items-center gap-2">
+          <div className="flex items-center gap-2">
+            <h1 className="text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100">
               Paper Projects
             </h1>
-            <p className="text-[11px] text-muted dark:text-zinc-400">
-              {drafts.length} manuscripts
-            </p>
+            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#f2ece1] dark:bg-[#282622] text-muted dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]">
+              {drafts.length}
+            </span>
           </div>
         </div>
 

@@ -48,6 +48,7 @@ export interface ListDocumentsParams {
   per_page?: number;
   status?: string;
   star?: boolean;
+  is_starred?: boolean;
   folder_id?: string | null;
 }
 
@@ -119,6 +120,7 @@ export const documentsApi = {
     if (params.per_page !== undefined) query.set("per_page", String(params.per_page));
     if (params.status) query.set("status", params.status);
     if (params.star !== undefined) query.set("star", String(params.star));
+    if (params.is_starred !== undefined) query.set("is_starred", String(params.is_starred));
     if (params.folder_id) query.set("folder_id", params.folder_id);
 
     const queryString = query.toString();

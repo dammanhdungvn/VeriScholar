@@ -75,6 +75,8 @@ describe("PaperProjectsShelf Component", () => {
 
     // Verify shelf header
     expect(screen.getByText("Paper Projects")).toBeInTheDocument();
+    expect(screen.getByText("2")).toBeInTheDocument(); // Inline badge count
+    expect(screen.queryByText(/manuscripts$/i)).not.toBeInTheDocument(); // No subtitle underneath
     expect(screen.getByTestId("new-paper-btn")).toBeInTheDocument();
   });
 

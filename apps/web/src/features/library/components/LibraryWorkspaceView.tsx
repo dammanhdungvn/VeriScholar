@@ -48,12 +48,13 @@ interface LibraryWorkspaceViewProps {
   onSelectDocument?: (doc: DocumentListItem) => void;
 }
 
-export type LibraryFilterTab = "all" | "starred" | "folders";
+export type LibraryFilterTab = "all" | "folders";
 type ViewLayout = "grid" | "list";
 
 export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewProps) {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<LibraryFilterTab>("all");
+  const [isStarredOnly, setIsStarredOnly] = useState(false);
   const [viewLayout, setViewLayout] = useState<ViewLayout>(() => {
     try {
       const saved = localStorage.getItem("verischolar:library:layout");
@@ -66,10 +67,10 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
   const [pageSize, setPageSize] = useState<number>(15);
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
 
-  // Reset pagination on tab or folder change
+  // Reset pagination on tab, folder, or star filter change
   useEffect(() => {
     setCurrentPage(1);
-  }, [activeTab, selectedFolderId]);
+  }, [activeTab, selectedFolderId, isStarredOnly]);
 
   // Bibliometrics States
   const [folderBibliometrics, setFolderBibliometrics] = useState<BibliometricsResponseData | null>(null);
@@ -93,6 +94,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
     refetch,
   } = useDocumentsList({
     star: true,
+    is_starred: activeTab === "all" && isStarredOnly ? true : undefined,
     page: currentPage,
     per_page: pageSize,
     folder_id: activeTab === "folders" && selectedFolderId ? selectedFolderId : undefined,
@@ -115,7 +117,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
       Boolean(d.is_persistent || d.starred_at || d.is_starred || d.folder_id)
     );
 
-    if (activeTab === "starred") {
+    if (activeTab === "all" && isStarredOnly) {
       result = result.filter((d) => Boolean(d.starred_at || d.is_starred));
     } else if (activeTab === "folders" && selectedFolderId) {
       result = result.filter((d) => d.folder_id === selectedFolderId);
@@ -132,7 +134,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
     }
 
     return result;
-  }, [rawDocuments, activeTab, selectedFolderId, searchQuery]);
+  }, [rawDocuments, activeTab, isStarredOnly, selectedFolderId, searchQuery]);
 
   // Fetch Bibliometrics when folder changes and tab is folders
   useEffect(() => {
@@ -247,7 +249,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
   };
 
   const renderPagination = () => {
-    if (documents.length === 0 && (meta?.total ?? 0) === 0) return null;
+    if (documents.length === 0 || (meta?.total ?? 0) === 0) return null;
 
     return (
       <div
@@ -347,13 +349,13 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
           <div className="w-8 h-8 rounded-lg bg-stone-500/10 dark:bg-stone-500/20 flex items-center justify-center text-stone-700 dark:text-stone-300">
             <Library className="w-4 h-4 stroke-[2]" />
           </div>
-          <div>
+          <div className="flex items-center gap-2">
             <h1 className="text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100">
               My Library
             </h1>
-            <p className="text-[11px] text-muted dark:text-zinc-400">
-              {meta?.total ?? rawDocuments.length} documents
-            </p>
+            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#f2ece1] dark:bg-[#282622] text-muted dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]">
+              {meta?.total ?? rawDocuments.length}
+            </span>
           </div>
         </div>
 
@@ -443,12 +445,11 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
 
       {/* 2. Filter Tabs Ribbon */}
       <div className="px-6 py-2 border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#f8f6f0] dark:bg-[#1a1916] flex items-center justify-between shrink-0 overflow-x-auto">
-        <div className="flex items-center gap-1 text-xs font-medium">
+        <div className="flex items-center gap-2 text-xs font-medium">
           {[
-            { id: "all" as const, label: "All Papers", icon: Library },
-            { id: "starred" as const, label: "Starred", icon: Star },
-            { id: "folders" as const, label: "Folders", icon: Folder },
-          ].map(({ id, label, icon: Icon }) => (
+            { id: "all" as const, label: "All Papers", icon: Library, count: meta?.total ?? rawDocuments.length },
+            { id: "folders" as const, label: "Folders", icon: Folder, count: folders.length },
+          ].map(({ id, label, icon: Icon, count }) => (
             <button
               key={id}
               type="button"
@@ -460,7 +461,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                 }
               }}
               className={cn(
-                "px-2.5 py-1 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap",
+                "px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap",
                 activeTab === id
                   ? "bg-white dark:bg-[#24221e] text-ink dark:text-zinc-100 font-semibold shadow-xs border border-[#e2dcd2] dark:border-[#33302b]"
                   : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
@@ -468,8 +469,34 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
             >
               <Icon className="w-3.5 h-3.5 stroke-[2]" />
               <span>{label}</span>
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-[#f0eae1] dark:bg-[#2e2b26] text-muted dark:text-zinc-400">
+                {count}
+              </span>
             </button>
           ))}
+
+          {/* Inline Starred filter toggle within All Papers */}
+          {activeTab === "all" && (
+            <div className="pl-2 ml-1 border-l border-[#e2dcd2] dark:border-[#33302b]">
+              <button
+                type="button"
+                data-testid="filter-starred-btn"
+                onClick={() => {
+                  setIsStarredOnly((prev) => !prev);
+                  setCurrentPage(1);
+                }}
+                className={cn(
+                  "px-2.5 py-1 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer",
+                  isStarredOnly
+                    ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 font-semibold"
+                    : "bg-white dark:bg-[#201e1a] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 border-[#e2dcd2] dark:border-[#322f2a]"
+                )}
+              >
+                <Star className={cn("w-3.5 h-3.5", isStarredOnly ? "fill-amber-500 text-amber-500" : "text-muted")} />
+                <span>Starred</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {activeTab === "folders" && selectedFolderId && (
@@ -648,6 +675,12 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                 onFocusGraph={(doc) => {
                   navigate(`/graph?focus=${encodeURIComponent(doc.id)}`);
                 }}
+                emptyTitle={isStarredOnly ? "No starred papers yet" : undefined}
+                emptyDescription={
+                  isStarredOnly
+                    ? "Click the star icon on any paper to add it to your favorites."
+                    : undefined
+                }
               />
 
               {/* Pagination Controls */}
@@ -705,6 +738,8 @@ interface DocumentGridProps {
   onDelete: (docId: string, e: React.MouseEvent) => void;
   onFocusGraph?: (doc: DocumentListItem) => void;
   focusedDocId?: string | null;
+  emptyTitle?: string;
+  emptyDescription?: string;
 }
 
 function DocumentGrid({
@@ -716,16 +751,18 @@ function DocumentGrid({
   onDelete,
   onFocusGraph,
   focusedDocId,
+  emptyTitle,
+  emptyDescription,
 }: DocumentGridProps) {
   if (documents.length === 0) {
     return (
       <div className="p-12 text-center rounded-2xl border border-dashed border-[#e2dcd2] dark:border-[#2e2b26] bg-[#f8f6f0]/50 dark:bg-[#1a1916]/50">
         <BookOpen className="w-8 h-8 text-muted dark:text-zinc-600 mx-auto mb-2" />
         <p className="text-sm font-anthropic-serif font-semibold text-ink dark:text-zinc-200">
-          No documents found
+          {emptyTitle || "No documents found"}
         </p>
         <p className="text-xs text-muted dark:text-zinc-400 mt-1">
-          Upload a PDF or refine your search query.
+          {emptyDescription || "Upload a PDF or refine your search query."}
         </p>
       </div>
     );

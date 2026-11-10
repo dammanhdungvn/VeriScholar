@@ -299,7 +299,7 @@ async def list_documents(
     ),
     is_starred: bool | None = Query(
         None,
-        description="Lọc theo trạng thái đã lưu vào thư viện (alias của star)",
+        description="Lọc theo trạng thái yêu thích (is_starred = true/false)",
     ),
     folder_id: UUID | None = Query(
         None,
@@ -311,7 +311,6 @@ async def list_documents(
 ) -> DocumentListPaginatedEnvelope:
     """Retrieve paginated documents collection for current user."""
     search_term = search or q
-    star_filter = star if star is not None else is_starred
     return await service.list_documents(
         user_id=current_user.id,
         db=db,
@@ -319,7 +318,8 @@ async def list_documents(
         per_page=per_page,
         status_filter=status_filter,
         search=search_term,
-        star=star_filter,
+        star=star,
+        is_starred=is_starred,
         folder_id=folder_id,
     )
 

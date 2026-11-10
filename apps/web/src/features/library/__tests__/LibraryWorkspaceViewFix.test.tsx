@@ -363,7 +363,7 @@ describe("LibraryWorkspaceViewFix (Task 6)", () => {
       links: mockLinks,
     };
 
-    it("renders 'All Papers', 'Starred', and 'Folders' ribbon tabs", async () => {
+    it("renders 'All Papers' and 'Folders' ribbon tabs with Starred inline filter button", async () => {
       vi.spyOn(documentsApi, "listDocuments").mockResolvedValue(mockMultiDocList);
       vi.spyOn(foldersApi, "listFolders").mockResolvedValue([]);
 
@@ -374,15 +374,15 @@ describe("LibraryWorkspaceViewFix (Task 6)", () => {
       });
 
       expect(screen.getByText("All Papers")).toBeInTheDocument();
-      expect(screen.getByText("Starred")).toBeInTheDocument();
       expect(screen.getByText("Folders")).toBeInTheDocument();
+      expect(screen.getByTestId("filter-starred-btn")).toBeInTheDocument();
 
       // In All Papers tab, both documents are rendered
       expect(screen.getByText("Starred Important Paper")).toBeInTheDocument();
       expect(screen.getByText("Unstarred Regular Library Paper")).toBeInTheDocument();
     });
 
-    it("filters to only starred papers when 'Starred' tab is clicked", async () => {
+    it("filters to only starred papers when inline 'Starred' button is clicked", async () => {
       vi.spyOn(documentsApi, "listDocuments").mockResolvedValue(mockMultiDocList);
       vi.spyOn(foldersApi, "listFolders").mockResolvedValue([]);
 
@@ -393,9 +393,9 @@ describe("LibraryWorkspaceViewFix (Task 6)", () => {
         expect(screen.getByText("Unstarred Regular Library Paper")).toBeInTheDocument();
       });
 
-      // Click "Starred" tab
-      const starredTabBtn = screen.getByRole("button", { name: /^Starred$/i });
-      fireEvent.click(starredTabBtn);
+      // Click inline "Starred" filter button
+      const starredFilterBtn = screen.getByTestId("filter-starred-btn");
+      fireEvent.click(starredFilterBtn);
 
       // Only starred paper should remain visible
       expect(screen.getByText("Starred Important Paper")).toBeInTheDocument();
@@ -425,6 +425,43 @@ describe("LibraryWorkspaceViewFix (Task 6)", () => {
       await waitFor(() => {
         expect(toggleStarSpy).toHaveBeenCalledWith("doc-starred-1");
       });
+    });
+
+    it("displays 'No starred papers yet' and hides pagination bar when 0 starred papers match", async () => {
+      vi.spyOn(documentsApi, "listDocuments").mockResolvedValue({
+        data: [],
+        meta: { total: 0, page: 1, per_page: 15, total_pages: 0 },
+      } as any);
+      vi.spyOn(foldersApi, "listFolders").mockResolvedValue([]);
+
+      renderWithProviders(<LibraryWorkspaceView />);
+
+      const starredBtn = screen.getByTestId("filter-starred-btn");
+      fireEvent.click(starredBtn);
+
+      await waitFor(() => {
+        expect(screen.getByText("No starred papers yet")).toBeInTheDocument();
+        expect(
+          screen.getByText("Click the star icon on any paper to add it to your favorites.")
+        ).toBeInTheDocument();
+      });
+
+      // Pagination bar should not be rendered
+      expect(screen.queryByTestId("library-pagination-bar")).not.toBeInTheDocument();
+    });
+
+    it("renders single-line header with inline count badge without subtitle", async () => {
+      vi.spyOn(documentsApi, "listDocuments").mockResolvedValue(mockMultiDocList);
+      vi.spyOn(foldersApi, "listFolders").mockResolvedValue([]);
+
+      renderWithProviders(<LibraryWorkspaceView />);
+
+      await waitFor(() => {
+        expect(screen.getByText("My Library")).toBeInTheDocument();
+      });
+
+      // No "{count} documents" subtitle paragraph
+      expect(screen.queryByText(/documents$/i)).not.toBeInTheDocument();
     });
   });
 });
