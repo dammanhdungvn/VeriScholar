@@ -100,10 +100,22 @@ def test_graph_edge_table_constraints():
     # Check check constraint ck_graph_edges_type
     check_constraints = {c.name: c for c in table.constraints if isinstance(c, CheckConstraint)}
     assert "ck_graph_edges_type" in check_constraints
-    assert (
-        "edge_type IN ('PROPOSES', 'EVALUATED_ON', 'ACHIEVES', 'CITES', 'REQUIRES', 'DERIVES_FROM', 'SOLVES_BOTTLENECK', 'DEFINED_IN')"
-        in str(check_constraints["ck_graph_edges_type"].sqltext)
-    )
+    sqltext = str(check_constraints["ck_graph_edges_type"].sqltext)
+    for edge_t in [
+        "PROPOSES",
+        "EVALUATED_ON",
+        "ACHIEVES",
+        "CITES",
+        "REQUIRES",
+        "DERIVES_FROM",
+        "SOLVES_BOTTLENECK",
+        "DEFINED_IN",
+        "EXTENDS",
+        "CHALLENGES",
+        "SOLVES",
+        "COMPETES",
+    ]:
+        assert edge_t in sqltext
 
     # Check page_number and metadata_json columns
     assert "page_number" in table.c

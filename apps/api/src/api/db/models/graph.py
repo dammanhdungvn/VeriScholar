@@ -85,7 +85,8 @@ class GraphEdgeModel(IdentifiableTimestampedModel):
         CheckConstraint(
             "edge_type IN ("
             "'PROPOSES', 'EVALUATED_ON', 'ACHIEVES', 'CITES', "
-            "'REQUIRES', 'DERIVES_FROM', 'SOLVES_BOTTLENECK', 'DEFINED_IN'"
+            "'REQUIRES', 'DERIVES_FROM', 'SOLVES_BOTTLENECK', 'DEFINED_IN', "
+            "'EXTENDS', 'CHALLENGES', 'SOLVES', 'COMPETES'"
             ")",
             name="ck_graph_edges_type",
         ),

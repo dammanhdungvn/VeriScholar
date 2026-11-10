@@ -11,7 +11,9 @@ Provides:
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
+from enum import Enum
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -29,6 +31,76 @@ from sqlalchemy.ext.asyncio import AsyncSession
 logger = structlog.get_logger("api.services.graph_rag")
 
 WIKI_SNIPPET_MAX_CHARS = 1200
+
+
+class EpistemicRelationType(str, Enum):
+    """Specialized epistemic lineage relationship between academic works."""
+
+    EXTENDS = "EXTENDS"  # Builds directly upon architecture, framework, or technique
+    CHALLENGES = "CHALLENGES"  # Disproves, contests, or questions claims/assumptions
+    SOLVES = "SOLVES"  # Resolves an explicit bottleneck, limitation, or flaw
+    COMPETES = "COMPETES"  # Rival or benchmark baseline on the same problem/metric
+
+
+_RE_CHALLENGES = re.compile(
+    r"\b(?:contrary\s+to|contradict(?:s|ed|ing|ion)?|disprov(?:e|es|ed|ing)|"
+    r"refut(?:e|es|ed|ing)|challeng(?:e|es|ed|ing)|disput(?:e|es|ed|ing)|"
+    r"flaw(?:ed|s)?|call(?:s|ed|ing)?\s+into\s+question|counter\s+to|"
+    r"empirically\s+invalidat(?:e|es|ed|ing)|fail(?:s|ed|ing)?\s+to\s+(?:replicate|hold|generalize)|"
+    r"fall(?:s|en)?\s+short|question(?:s|ed|ing)?\s+the\s+(?:validity|claims?)|"
+    r"overstated|unfounded|misleading)\b",
+    re.IGNORECASE,
+)
+
+_RE_SOLVES = re.compile(
+    r"\b(?:to\s+(?:address|solve|resolve|overcome|remedy|mitigate|circumvent|eliminate)|"
+    r"(?:address(?:es|ed|ing)?|resolv(?:e|es|ed|ing)|overcom(?:e|es|ing|ame)|remed(?:y|ies|ied|ying)|"
+    r"mitigat(?:e|es|ed|ing)|circumvent(?:s|ed|ing)?|eliminat(?:e|es|ed|ing)?|tackl(?:e|es|ed|ing))\s+"
+    r"(?:the\s+)?(?:[\w-]+\s+)*(?:bottleneck|limitation|flaw|drawback|overhead|deficienc(?:y|ies)|issue|problem|constraint)|"
+    r"(?:solution\s+to|resolution\s+of)\s+(?:the\s+)?(?:[\w-]+\s+)*(?:bottleneck|limitation|flaw|drawback|overhead|problem)|"
+    r"(?:solv(?:e|es|ed|ing)|resolv(?:e|es|ed|ing))\s+(?:the|this|an?)\s+(?:bottleneck|limitation|problem|issue|challenge))\b",
+    re.IGNORECASE,
+)
+
+_RE_COMPETES = re.compile(
+    r"\b(?:compet(?:e|es|ing|itive)|rival(?:s|ing)?|pareto(?:\s+frontier|\s+trade-?off)?|trade-?off|"
+    r"outperform(?:s|ed|ing)?|surpass(?:es|ed|ing)?|exceed(?:s|ed|ing)?|sota|state-of-the-art|"
+    r"compar(?:e|ed|ing|able)\s+(?:with|to|against)|in\s+comparison\s+(?:with|to)|"
+    r"baseline(?:s)?|benchmark(?:ed|ing)?\s+against|contemporaneous\s+(?:work|models?|approaches?))\b",
+    re.IGNORECASE,
+)
+
+_RE_EXTENDS = re.compile(
+    r"\b(?:extend(?:s|ed|ing)?|extension\s+of|build(?:s|ing)?\s+(?:directly\s+)?upon|built\s+(?:directly\s+)?upon|"
+    r"based\s+on|adopt(?:s|ed|ing)?|incorporat(?:e|es|ed|ing)?|inherit(?:s|ed|ing)?|leverag(?:e|es|ed|ing)?|"
+    r"follow(?:s|ed|ing)?\s+the\s+framework)\b",
+    re.IGNORECASE,
+)
+
+
+def classify_epistemic_relation(citation_context: str | None) -> EpistemicRelationType:
+    """Classify the epistemic lineage relation of a citation from its surrounding sentence.
+
+    Uses fast semantic heuristics and keyword analysis with fallback to EXTENDS.
+    """
+    if not citation_context or not citation_context.strip():
+        return EpistemicRelationType.EXTENDS
+
+    text_val = citation_context.strip()
+
+    if _RE_CHALLENGES.search(text_val):
+        return EpistemicRelationType.CHALLENGES
+
+    if _RE_SOLVES.search(text_val):
+        return EpistemicRelationType.SOLVES
+
+    if _RE_COMPETES.search(text_val):
+        return EpistemicRelationType.COMPETES
+
+    if _RE_EXTENDS.search(text_val):
+        return EpistemicRelationType.EXTENDS
+
+    return EpistemicRelationType.EXTENDS
 
 
 class GraphRAGService:
@@ -505,7 +577,7 @@ class GraphRAGService:
                 FROM graph_edges e
                 LEFT JOIN documents d ON d.id = e.document_id
                 WHERE e.user_id = :user_id 
-                  AND e.edge_type = 'CITES'
+                  AND e.edge_type IN ('CITES', 'EXTENDS', 'CHALLENGES', 'SOLVES', 'COMPETES')
                   AND (
                       CAST(:folder_ids AS uuid[]) IS NULL
                       OR d.folder_id = ANY(CAST(:folder_ids AS uuid[]))
@@ -550,7 +622,7 @@ class GraphRAGService:
                 FROM graph_edges e
                 LEFT JOIN documents d ON d.id = e.document_id
                 WHERE e.user_id = :user_id 
-                  AND e.edge_type = 'CITES'
+                  AND e.edge_type IN ('CITES', 'EXTENDS', 'CHALLENGES', 'SOLVES', 'COMPETES')
                   AND (
                       CAST(:folder_ids AS uuid[]) IS NULL
                       OR d.folder_id = ANY(CAST(:folder_ids AS uuid[]))
@@ -565,6 +637,7 @@ class GraphRAGService:
             FROM paper_citations c
             JOIN graph_nodes n ON n.id = c.cited_ref_id
             WHERE n.user_id = :user_id
+              AND n.node_type != 'Formula'
             GROUP BY n.id, n.display_name, n.canonical_name, n.metadata_json
             ORDER BY in_degree DESC, n.display_name ASC;
         """)
@@ -602,7 +675,7 @@ class GraphRAGService:
                 FROM graph_edges e
                 LEFT JOIN documents d ON d.id = e.document_id
                 WHERE e.user_id = :user_id 
-                  AND e.edge_type = 'CITES'
+                  AND e.edge_type IN ('CITES', 'EXTENDS', 'CHALLENGES', 'SOLVES', 'COMPETES')
                   AND (
                       CAST(:folder_ids AS uuid[]) IS NULL
                       OR d.folder_id = ANY(CAST(:folder_ids AS uuid[]))
@@ -617,6 +690,7 @@ class GraphRAGService:
             FROM paper_citations c
             JOIN graph_nodes n ON n.id = c.citing_paper_id
             WHERE n.user_id = :user_id
+              AND n.node_type != 'Formula'
             GROUP BY n.id, n.display_name, n.canonical_name, n.metadata_json
             ORDER BY out_degree DESC, n.display_name ASC;
         """)
@@ -804,6 +878,27 @@ class GraphRAGService:
 
         return {"nodes": nodes, "edges": edges, "evidence": evidence}
 
+    async def retrieve_subgraph(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        query: str = "",
+        query_vec: list[float] | None = None,
+        folder_id: UUID | None = None,
+        top_k: int = 15,
+        folder_ids: list[UUID] | None = None,
+    ) -> dict[str, Any]:
+        """Retrieve local knowledge subgraph via 2-step CTE traversal without formulas."""
+        return await self._execute_2_step_cte(
+            db=db,
+            user_id=user_id,
+            query=query,
+            query_vec=query_vec,
+            folder_id=folder_id,
+            top_k=top_k,
+            folder_ids=folder_ids,
+        )
+
     async def _execute_2_step_cte(
         self,
         db: AsyncSession,
@@ -837,6 +932,7 @@ class GraphRAGService:
                     FROM graph_nodes n
                     LEFT JOIN documents d ON d.id = n.document_id
                     WHERE n.user_id = :user_id AND n.embedding IS NOT NULL
+                      AND n.node_type != 'Formula'
                       AND (
                           (CAST(:folder_ids AS uuid[]) IS NULL) 
                           OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
@@ -921,6 +1017,7 @@ class GraphRAGService:
                         n.document_id
                     FROM graph_nodes n
                     WHERE n.user_id = :user_id
+                      AND n.node_type != 'Formula'
                       AND n.id IN (
                         SELECT source_node_id FROM connected_edges
                         UNION
@@ -977,6 +1074,7 @@ class GraphRAGService:
                     FROM graph_nodes n
                     LEFT JOIN documents d ON d.id = n.document_id
                     WHERE n.user_id = :user_id
+                      AND n.node_type != 'Formula'
                       AND (
                           (CAST(:folder_ids AS uuid[]) IS NULL) 
                           OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
@@ -1061,6 +1159,7 @@ class GraphRAGService:
                         n.document_id
                     FROM graph_nodes n
                     WHERE n.user_id = :user_id
+                      AND n.node_type != 'Formula'
                       AND n.id IN (
                         SELECT source_node_id FROM connected_edges
                         UNION
@@ -1145,10 +1244,22 @@ class GraphRAGService:
             if nid not in nodes_by_id:
                 nodes_by_id[nid] = n
 
+        # Filter edges connecting to Formula nodes or missing nodes
+        valid_node_ids = {
+            str(n["id"]) for n in anchors_list + neighbors_list if n.get("node_type") != "Formula"
+        }
+        formatted_edges = [
+            e
+            for e in formatted_edges
+            if e["source"] in valid_node_ids and e["target"] in valid_node_ids
+        ]
+
         formatted_nodes = []
         for nid, n in nodes_by_id.items():
             meta = n.get("metadata_json") or {}
             node_type = n.get("node_type", "Paper")
+            if node_type == "Formula":
+                continue
             display_name = n.get("display_name") or n.get("canonical_name", "")
 
             # Degree centrality = count of connected edges in this subgraph
@@ -1163,10 +1274,16 @@ class GraphRAGService:
                 role = "dataset"
             elif node_type == "Paper":
                 in_cites = sum(
-                    1 for e in formatted_edges if e["target"] == nid and e["type"] == "CITES"
+                    1
+                    for e in formatted_edges
+                    if e["target"] == nid
+                    and e["type"] in ("CITES", "EXTENDS", "CHALLENGES", "SOLVES", "COMPETES")
                 )
                 out_cites = sum(
-                    1 for e in formatted_edges if e["source"] == nid and e["type"] == "CITES"
+                    1
+                    for e in formatted_edges
+                    if e["source"] == nid
+                    and e["type"] in ("CITES", "EXTENDS", "CHALLENGES", "SOLVES", "COMPETES")
                 )
                 if in_cites > out_cites:
                     role = "prior_work"
@@ -1327,6 +1444,7 @@ class GraphRAGService:
                 AND e.user_id = :user_id
             LEFT JOIN documents d ON d.id = n.document_id
             WHERE n.user_id = :user_id
+              AND n.node_type != 'Formula'
               AND (
                   (CAST(:folder_ids AS uuid[]) IS NULL)
                   OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))

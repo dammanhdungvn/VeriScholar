@@ -262,6 +262,7 @@ async def get_library_graph(
     # 3. Build GraphEdgeModel relations
     edges_list: list[LibraryGraphEdge] = []
     seen_edges: set[tuple[str, str, str]] = set()
+    seen_pairs: set[tuple[str, str]] = set()
 
     if nodes_map:
         for ge in raw_edges:
@@ -271,6 +272,7 @@ async def get_library_graph(
                 edge_tuple = (s_id, t_id, ge.edge_type)
                 if edge_tuple not in seen_edges:
                     seen_edges.add(edge_tuple)
+                    seen_pairs.add((s_id, t_id))
                     edges_list.append(
                         LibraryGraphEdge(
                             source=s_id,
@@ -301,10 +303,12 @@ async def get_library_graph(
                 and src_id in nodes_map
                 and target_id in nodes_map
                 and src_id != target_id
+                and (src_id, target_id) not in seen_pairs
             ):
                 edge_key = (src_id, target_id, "CITES")
                 if edge_key not in seen_edges:
                     seen_edges.add(edge_key)
+                    seen_pairs.add((src_id, target_id))
                     edges_list.append(
                         LibraryGraphEdge(
                             source=src_id,
@@ -416,7 +420,11 @@ async def get_library_graph(
         if existing_formulas:
             p_meta["formulas"] = existing_formulas
 
-    # 7. Filter out Dataset and MetricResult nodes if include_benchmarks is False
+    # 7. Remove loose Formula nodes from graph (formulas remain in paper metadata)
+    nodes_map = {nid: n for nid, n in nodes_map.items() if n.type != "Formula"}
+    edges_list = [e for e in edges_list if e.source in nodes_map and e.target in nodes_map]
+
+    # 8. Filter out Dataset and MetricResult nodes if include_benchmarks is False
     if not include_benchmarks:
         nodes_map = {
             nid: n for nid, n in nodes_map.items() if n.type not in ("Dataset", "MetricResult")

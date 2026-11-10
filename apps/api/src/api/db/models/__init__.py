@@ -15,7 +15,7 @@ from api.db.models.graph import (
 )
 from api.db.models.graph_message import GraphMessageModel
 from api.db.models.note import ResearchNoteModel
-from api.db.models.reference import ReferenceItemModel
+from api.db.models.reference import ReferenceItemModel, ReferenceModel
 from api.db.models.scholar_profile import ScholarProfileModel
 from api.db.models.session import (
     ResearchSessionModel,
@@ -38,6 +38,7 @@ __all__ = [
     "DocumentChunkModel",
     "DocumentSummaryModel",
     "ReferenceItemModel",
+    "ReferenceModel",
     "ResearchSessionModel",
     "SessionDocumentModel",
     "SessionTurnModel",

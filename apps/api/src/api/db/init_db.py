@@ -306,7 +306,8 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ALTER TABLE graph_edges ADD CONSTRAINT ck_graph_edges_type
                             CHECK (edge_type IN (
                                 'PROPOSES', 'EVALUATED_ON', 'ACHIEVES', 'CITES',
-                                'REQUIRES', 'DERIVES_FROM', 'SOLVES_BOTTLENECK', 'DEFINED_IN'
+                                'REQUIRES', 'DERIVES_FROM', 'SOLVES_BOTTLENECK', 'DEFINED_IN',
+                                'EXTENDS', 'CHALLENGES', 'SOLVES', 'COMPETES'
                             ));
                     END IF;
 

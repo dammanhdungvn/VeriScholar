@@ -20,6 +20,7 @@ from api.db.models.blob import DocumentStorageBlobModel
 from api.db.models.chunk import DocumentChunkModel
 from api.db.models.document import DocumentModel
 from api.db.models.folder import FolderModel
+from api.db.models.graph import GraphEdgeModel, GraphNodeModel
 from api.db.models.reference import ReferenceItemModel
 from api.db.models.session import ResearchSessionModel, SessionDocumentModel
 from api.db.models.summary import DocumentSummaryModel
@@ -55,6 +56,7 @@ from api.schemas.document import (
 from api.schemas.envelope import PaginationLinks, PaginationMeta
 from api.services.ai_tracing_service import AITracingService
 from api.services.embedding_service import EmbeddingService
+from api.services.graph_rag_service import classify_epistemic_relation
 from api.services.metadata_extraction_service import MetadataExtractionService
 from core.domain.entities.blob import MAX_FILE_SIZE_BYTES
 from core.domain.entities.chunk import DocumentChunk
@@ -2042,8 +2044,40 @@ class DocumentService:
             if not item.parsed_year and resolved.year:
                 item.parsed_year = resolved.year
 
+            # Attempt cross-document resolution within library if not yet resolved
+            if item.resolved_document_id is None:
+                match_stmt = select(DocumentModel).where(
+                    DocumentModel.user_id == user_id,
+                    DocumentModel.id != document_id,
+                )
+                matched_doc = None
+                if item.doi:
+                    res_m = await db.execute(match_stmt.where(DocumentModel.doi == item.doi))
+                    matched_doc = res_m.scalars().first()
+                if not matched_doc and item.parsed_title:
+                    res_m = await db.execute(
+                        match_stmt.where(
+                            func.lower(DocumentModel.title) == item.parsed_title.strip().lower()
+                        )
+                    )
+                    matched_doc = res_m.scalars().first()
+                if matched_doc:
+                    item.resolved_document_id = matched_doc.id
+
             is_ingested = item.resolved_document_id is not None
             resolved_doc_id = item.resolved_document_id
+
+            if item.resolved_document_id:
+                try:
+                    await self.create_or_update_epistemic_edge(
+                        db=db,
+                        user_id=user_id,
+                        source_doc=doc,
+                        target_doc_id=item.resolved_document_id,
+                        ref_item=item,
+                    )
+                except Exception as edge_err:
+                    logger.warning("failed_to_create_epistemic_edge", error=str(edge_err))
 
             resolved_responses.append(
                 ResolvedAcademicReferenceResponse(
@@ -2071,6 +2105,145 @@ class DocumentService:
             total_resolved=len(resolved_responses),
             references=resolved_responses,
         )
+
+    async def _find_citation_context(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        document_id: UUID,
+        ref_index: int,
+    ) -> str | None:
+        """Find the surrounding sentence mentioning [ref_index] within document chunks."""
+        ref_marker = f"[{ref_index}]"
+        chunk_stmt = (
+            select(DocumentChunkModel.content)
+            .where(
+                DocumentChunkModel.user_id == user_id,
+                DocumentChunkModel.document_id == document_id,
+                DocumentChunkModel.content.contains(ref_marker),
+            )
+            .limit(1)
+        )
+        res = await db.execute(chunk_stmt)
+        chunk_text = res.scalar_one_or_none()
+        if not chunk_text:
+            return None
+
+        sentences = re.split(r"(?<=[.!?])\s+", chunk_text)
+        for s in sentences:
+            if ref_marker in s:
+                return s.strip()
+        return chunk_text[:300].strip()
+
+    async def _ensure_paper_node(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        doc: DocumentModel,
+    ) -> GraphNodeModel:
+        """Ensure a canonical Paper GraphNodeModel exists for the given document."""
+        node_stmt = select(GraphNodeModel).where(
+            GraphNodeModel.user_id == user_id,
+            GraphNodeModel.document_id == doc.id,
+            GraphNodeModel.node_type == "Paper",
+        )
+        res = await db.execute(node_stmt)
+        node = res.scalars().first()
+        if node:
+            return node
+
+        canonical_name = (doc.title or doc.filename or str(doc.id)).strip()
+        node = GraphNodeModel(
+            id=uuid4(),
+            user_id=user_id,
+            document_id=doc.id,
+            node_type="Paper",
+            canonical_name=canonical_name[:255],
+            display_name=canonical_name[:255],
+            description=(
+                doc.parsed_metadata.get("abstract")
+                if isinstance(doc.parsed_metadata, dict)
+                else None
+            ),
+            metadata_json={
+                "title": doc.title,
+                "authors": doc.authors,
+                "publication_year": doc.publication_year,
+                "doi": doc.doi,
+            },
+        )
+        db.add(node)
+        await db.flush()
+        return node
+
+    async def create_or_update_epistemic_edge(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        source_doc: DocumentModel,
+        target_doc_id: UUID,
+        ref_item: ReferenceItemModel,
+        citation_context: str | None = None,
+    ) -> GraphEdgeModel | None:
+        """Create or update an epistemic graph edge between two documents based on citation context.
+
+        Consumes: ReferenceModel / ReferenceItemModel, DocumentModel, GraphEdgeModel
+        Produces: GraphEdgeModel with edge_type in EXTENDS, CHALLENGES, SOLVES, COMPETES
+        """
+        ctx = citation_context
+        if not ctx:
+            ctx = await self._find_citation_context(db, user_id, source_doc.id, ref_item.ref_index)
+        if not ctx:
+            ctx = ref_item.raw_text
+
+        epistemic_type = classify_epistemic_relation(ctx)
+
+        src_node = await self._ensure_paper_node(db, user_id, source_doc)
+
+        tgt_doc_stmt = select(DocumentModel).where(
+            DocumentModel.id == target_doc_id,
+            DocumentModel.user_id == user_id,
+        )
+        res_tgt = await db.execute(tgt_doc_stmt)
+        tgt_doc = res_tgt.scalar_one_or_none()
+        if not tgt_doc:
+            return None
+
+        tgt_node = await self._ensure_paper_node(db, user_id, tgt_doc)
+
+        edge_stmt = select(GraphEdgeModel).where(
+            GraphEdgeModel.user_id == user_id,
+            GraphEdgeModel.source_node_id == src_node.id,
+            GraphEdgeModel.target_node_id == tgt_node.id,
+        )
+        res_edge = await db.execute(edge_stmt)
+        existing_edge = res_edge.scalars().first()
+
+        meta_payload = {
+            "citation_context": ctx,
+            "ref_index": ref_item.ref_index,
+            "epistemic_type": epistemic_type.value,
+        }
+
+        if existing_edge:
+            existing_edge.edge_type = epistemic_type.value
+            existing_edge.metadata_json = {**(existing_edge.metadata_json or {}), **meta_payload}
+            await db.flush()
+            return existing_edge
+
+        new_edge = GraphEdgeModel(
+            id=uuid4(),
+            user_id=user_id,
+            document_id=source_doc.id,
+            source_node_id=src_node.id,
+            target_node_id=tgt_node.id,
+            edge_type=epistemic_type.value,
+            weight=1.0,
+            metadata_json=meta_payload,
+        )
+        db.add(new_edge)
+        await db.flush()
+        return new_edge
 
     async def get_document_structure(
         self,
