@@ -4,16 +4,16 @@
 
 ## 1. Trạng thái & Điểm neo Hiện tại
 * **Nhánh Git:** `feat/production-rag-langfuse-graphrag-coauthor`
-* **Tiến độ vừa hoàn thành (Writing Shelf Header, Minimal Placeholders, English Chats & Tasks):**
-  1. **Paper Projects Header Alignment:** Đồng bộ header trang `/writing` projects với `/search` và `/library` (thanh header `h-14`, icon thương hiệu đất nung `#c15f3e` trên nền `bg-[#c15f3e]/10`, bộ đếm manuscript, ô tìm kiếm nhỏ gọn).
-  2. **Minimal Modern AI Placeholders:** Chuẩn hóa toàn bộ placeholder ô tìm kiếm và khung chat AI theo phong cách tối giản (ChatGPT, Claude, Perplexity): `"Search papers..."`, `"How can I help you?"`, `"Ask a follow-up..."`, `"Ask a question..."`. Loại bỏ hoàn toàn văn bản dài dòng và tiếng Việt sót lại.
-  3. **100% English Overhaul for Chats & Tasks (`/sessions`):** Đổi tiêu đề thành `"Chats & Tasks"`, tabs `"All"`, `"Reading"`, `"Writing"`, `"Graph"`, `"Archived"`, nút `"New Session"`, menu thao tác (`Open`, `Rename`, `Archive`, `Restore`, `Delete`), trạng thái trống chuẩn tiếng Anh, thời gian `"Just now"`.
-  4. **High-Contrast Button Styling for "Select all":** Nâng cấp "Select all" / "Deselect all" từ text chìm thành button nổi bật có viền, nền tương phản, icon `CheckSquare` trực quan.
+* **Tiến độ vừa hoàn thành (Header Counts, Starred Tab Removal & Accurate Pagination, VPS Deploy):**
+  1. **Paper Projects & Library Header Alignment:** Loại bỏ dòng count subtitle nằm dưới tiêu đề, thay bằng pill badge `[15]` và `[102]` cùng hàng tiêu đề, chuẩn single-line (`h-14`) đồng bộ tuyệt đối với `/search`.
+  2. **Removed Redundant Starred Tab & Added Inline Filter:** Tối giản tab thư viện chỉ còn `All Papers` và `Folders`. Thêm nút lọc `[★ Starred]` trực tiếp trong `All Papers`.
+  3. **Decoupled is_starred & Starred 0-Count Pagination Fix:** Backend phân biệt độc lập `is_starred` và `is_persistent`. Ẩn thanh phân trang ảo khi không có bài viết (0 papers), thêm Empty State *"No starred papers yet"*.
+  4. **Deploy thành công lên Live VPS:** Đã deploy và verify HTTP 200 tại `https://verischolar.duckdns.org`.
 * **4 Cổng Xác Minh Bắt Buộc Đều XANH 100%:**
   1. `uv run ruff check . && uv run ruff format --check .` (0 errors, 305 files formatted).
-  2. `uv run pytest` (653/653 backend & boundary tests PASSED in 53s).
-  3. `npm --prefix apps/web run test` (75/75 files, 401/401 frontend tests PASSED in 24s).
-  4. `npm --prefix apps/web run build` (tsc -b && vite build PASSED in 2.35s).
+  2. `uv run pytest` (653/653 backend & boundary tests PASSED in 54s).
+  3. `npm --prefix apps/web run test` (75/75 files, 403/403 frontend tests PASSED in 22s).
+  4. `npm --prefix apps/web run build` (tsc -b && vite build PASSED in 1.97s).
 
 ## 2. Hệ thống Đang Ổn Định — Cấm Làm Hỏng (Protected Invariants)
 * **3 Trợ lý AI (`/reading`, `/graph`, `/writing`):** OpenAI Responses API schema phẳng, 4 canonical models: `gpt-6-luna` (mặc định), `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`. Không đưa model cũ vào UI hay default.
