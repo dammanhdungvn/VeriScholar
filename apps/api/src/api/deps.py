@@ -34,6 +34,7 @@ from api.services.library_synthesis_service import LibrarySynthesisService
 from api.services.note_service import NoteService
 from api.services.session_chat_service import SessionChatService
 from api.services.session_service import SessionService
+from api.services.technical_delta_service import TechnicalDeltaService
 from api.services.wiki_service import WikiService
 
 DEFAULT_DEV_USER_ID = UUID("00000000-0000-0000-0000-000000000001")
@@ -294,6 +295,24 @@ def get_graph_extraction_service(
         else embedding_service
     )
     return GraphExtractionService(embedding_service=real_embedding)
+
+
+def get_technical_delta_service() -> TechnicalDeltaService:
+    """Dependency providing TechnicalDeltaService for 3-Second Technical Delta extraction."""
+    openai_client = None
+    if settings.OPENAI_API_KEY and settings.ENVIRONMENT != "test":
+        from openai import AsyncOpenAI
+
+        raw_api_key = (
+            settings.OPENAI_API_KEY.get_secret_value()
+            if hasattr(settings.OPENAI_API_KEY, "get_secret_value")
+            else str(settings.OPENAI_API_KEY)
+        )
+        openai_client = AsyncOpenAI(
+            api_key=raw_api_key,
+            base_url=settings.OPENAI_BASE_URL,
+        )
+    return TechnicalDeltaService(openai_client=openai_client)
 
 
 async def get_current_user(
