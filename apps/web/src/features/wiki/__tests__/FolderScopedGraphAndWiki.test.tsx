@@ -263,7 +263,7 @@ describe("Folder-Scoped Knowledge Graph & Wiki Workspace", () => {
 
     const openGraphBtn = screen.getByTestId("folder-open-graph-folder-arch");
     expect(openGraphBtn).toBeInTheDocument();
-    expect(openGraphBtn).toHaveTextContent("Xem Graph ↗");
+    expect(openGraphBtn).toHaveTextContent(/View Graph ↗|Xem Graph ↗/i);
 
     fireEvent.click(openGraphBtn);
 

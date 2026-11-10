@@ -452,7 +452,13 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
             <button
               key={id}
               type="button"
-              onClick={() => setActiveTab(id)}
+              onClick={() => {
+                setActiveTab(id);
+                if (id !== "folders") {
+                  setSelectedFolderId(null);
+                  setShowBibliometrics(false);
+                }
+              }}
               className={cn(
                 "px-2.5 py-1 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap",
                 activeTab === id
@@ -481,8 +487,8 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
       {/* 3. Main Body */}
       <div className="flex-1 overflow-y-auto p-6 space-y-6">
         <div className="max-w-7xl mx-auto space-y-6">
-          {/* A. Bibliometrics Card (when toggled or available in folder) */}
-          {activeTab === "folders" && (showBibliometrics || folderBibliometrics) && (
+          {/* A. Bibliometrics Card (when toggled by user in folder drilldown) */}
+          {activeTab === "folders" && selectedFolderId && showBibliometrics && (
             <BibliometricsPriorWorksCard
               data={folderBibliometrics}
               loading={isLoadingBibliometrics}
@@ -533,13 +539,16 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
                     {folders.map((folder) => {
-                      const count = rawDocuments.filter((d) => d.folder_id === folder.id).length;
+                      const count = folder.document_count ?? rawDocuments.filter((d) => d.folder_id === folder.id).length;
                       return (
                         <FolderCard
                           key={folder.id}
                           folder={folder}
                           paperCount={count}
-                          onClick={() => setSelectedFolderId(folder.id)}
+                          onClick={() => {
+                            setSelectedFolderId(folder.id);
+                            setShowBibliometrics(false);
+                          }}
                           onRename={(f) => setRenameFolderTarget(f)}
                           onDelete={(f) => handleDeleteFolder(f)}
                         />
@@ -555,7 +564,10 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                   <div className="flex items-center gap-3">
                     <button
                       type="button"
-                      onClick={() => setSelectedFolderId(null)}
+                      onClick={() => {
+                        setSelectedFolderId(null);
+                        setShowBibliometrics(false);
+                      }}
                       className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
@@ -566,7 +578,8 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                         <Folder className="w-4 h-4 text-[#c15f3e]" />
                         <span>{selectedFolder?.name || "Folder"}</span>
                         <span className="text-xs font-normal text-muted dark:text-zinc-400 font-mono">
-                          ({documents.length} {documents.length === 1 ? "paper" : "papers"})
+                          ({meta?.total ?? selectedFolder?.document_count ?? documents.length}{" "}
+                          {(meta?.total ?? selectedFolder?.document_count ?? documents.length) === 1 ? "paper" : "papers"})
                         </span>
                       </h2>
                     </div>
@@ -580,10 +593,10 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                           data-testid={`folder-open-graph-${selectedFolder.id}`}
                           onClick={() => navigate(`/graph?folder=${selectedFolder.id}`)}
                           className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] flex items-center gap-1.5 transition-colors cursor-pointer"
-                          title="Xem Graph ↗"
+                          title="View Graph ↗"
                         >
                           <Network className="w-3.5 h-3.5 text-[#c15f3e]" />
-                          <span>Xem Graph ↗</span>
+                          <span>View Graph ↗</span>
                         </button>
                         <button
                           type="button"

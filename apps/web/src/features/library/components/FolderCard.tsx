@@ -66,9 +66,9 @@ export function FolderCard({
               navigate(`/graph?folder=${folder.id}`);
             }}
             className="px-2 py-0.5 rounded-lg text-xs font-medium text-[#c15f3e] hover:bg-[#c15f3e]/10 border border-transparent hover:border-[#c15f3e]/20 transition-colors cursor-pointer flex items-center gap-1"
-            title="Xem Graph ↗"
+            title="View Graph ↗"
           >
-            <span>Xem Graph ↗</span>
+            <span>View Graph ↗</span>
           </button>
 
           <div className="relative">
