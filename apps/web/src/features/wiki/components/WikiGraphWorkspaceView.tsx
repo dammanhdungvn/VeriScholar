@@ -460,7 +460,7 @@ export function WikiGraphWorkspaceView({
       className="flex-1 flex flex-col h-screen w-full bg-[#fbf9f5] dark:bg-[#181715] text-ink dark:text-[#f3f2ef] overflow-hidden"
     >
       {/* 1. Header Toolbar */}
-      <header className="h-12 px-4 border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fdfcf9] dark:bg-[#1c1b18] flex items-center justify-between gap-3 shrink-0 z-20">
+      <header className="h-14 px-4 border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fdfcf9] dark:bg-[#1c1b18] flex items-center justify-between gap-3 shrink-0 z-20">
         <div className="flex items-center gap-3">
           {/* Mode Switcher Tabs (2 Modes) */}
           <nav
@@ -709,6 +709,11 @@ export function WikiGraphWorkspaceView({
             >
               {selectedNode && isPaperNode && (
                 <PaperDeltaDrawer
+                  key={
+                    (selectedNode.metadata?.paper_id as string) ||
+                    (selectedNode.metadata?.document_id as string) ||
+                    selectedNode.id
+                  }
                   isOpen={!!selectedNode && isPaperNode && !isDossierOpen}
                   documentId={
                     (selectedNode.metadata?.paper_id as string) ||
@@ -803,6 +808,7 @@ export function WikiGraphWorkspaceView({
               )}
             >
               <SynthesisDossierPane
+                key={dossierClusterInfo?.clusterId || "dossier-panel"}
                 isOpen={isDossierOpen}
                 onClose={() => setIsDossierOpen(false)}
                 clusterId={dossierClusterInfo?.clusterId}

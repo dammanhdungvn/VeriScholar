@@ -160,7 +160,7 @@ export function KnowledgeGraphCanvas({
   spotlightNodeIds = null,
   spotlightEdgeIds = null,
   pathOrder = null,
-  onSelectDocument,
+  onSelectDocument: _onSelectDocument,
   onSelectNode,
   onSelectCommunity,
   onSpotlightChange,
@@ -1022,22 +1022,9 @@ export function KnowledgeGraphCanvas({
         setInternalSelectedNodeId(node.id);
         const fullNode = rawNodes.find((n) => n.id === node.id) || (node as LibraryGraphNode);
         onSelectNode?.(fullNode);
-        if (fullNode.type === "Paper" || fullNode.type === "paper") {
-          const filename =
-            (fullNode.metadata?.filename as string) || `${fullNode.label}.pdf`;
-          const docId =
-            (fullNode.metadata?.paper_id as string) ||
-            (fullNode.metadata?.document_id as string) ||
-            fullNode.id;
-          onSelectDocument?.({
-            id: docId,
-            title: fullNode.label,
-            filename,
-          });
-        }
       }
     },
-    [activeSelectedNodeId, onSelectNode, onSelectDocument, rawNodes]
+    [activeSelectedNodeId, onSelectNode, rawNodes]
   );
 
   // Pointer event handlers

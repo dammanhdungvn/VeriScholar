@@ -66,6 +66,7 @@ export function PaperDeltaDrawer({
       return;
     }
 
+    setFetchedData(null);
     let isMounted = true;
     setIsLoading(true);
     setIsError(false);
@@ -91,7 +92,12 @@ export function PaperDeltaDrawer({
     };
   }, [isOpen, propsData, documentId]);
 
-  const deltaData = propsData || fetchedData || null;
+  // Guard against stale fetchedData from a previously viewed paper during switching
+  const deltaData =
+    propsData ||
+    (fetchedData && (!documentId || fetchedData.document_id === documentId)
+      ? fetchedData
+      : null);
 
   const authorsString = useMemo(() => {
     if (!deltaData?.authors || deltaData.authors.length === 0) return null;

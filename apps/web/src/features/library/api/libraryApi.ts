@@ -75,19 +75,21 @@ export const libraryApi = {
    * Get 3-Second Technical Delta and 1-hop lineage for a paper
    */
   async getTechnicalDelta(documentId: string): Promise<TechnicalDeltaResponse> {
-    return apiClient<TechnicalDeltaResponse>(`/graph/documents/${encodeURIComponent(documentId)}/technical-delta`, {
+    const res = await apiClient<any>(`/graph/documents/${encodeURIComponent(documentId)}/technical-delta`, {
       method: "GET",
     });
+    return res?.data ?? res;
   },
 
   /**
    * Synthesize Living Synthesis Dossier for a cluster
    */
   async synthesizeCluster(payload: ClusterSynthesisRequest): Promise<ClusterSynthesisResponse> {
-    return apiClient<ClusterSynthesisResponse>("/wiki/synthesis/cluster", {
+    const res = await apiClient<any>("/wiki/synthesis/cluster", {
       method: "POST",
       body: JSON.stringify(payload),
     });
+    return res?.data ?? res;
   },
 
   /**

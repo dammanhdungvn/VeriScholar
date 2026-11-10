@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { SynthesisDossierPane, TradeOffMatrixTable } from "../components/SynthesisDossierPane";
 import { libraryApi } from "../api/libraryApi";
 
@@ -129,5 +129,71 @@ describe("SynthesisDossierPane", () => {
       />
     );
     expect(container.firstChild).toBeNull();
+  });
+
+  it("clears previous dossier content and displays loading state when cluster changes", async () => {
+    let resolveSecondCall: (val: any) => void;
+    const secondCallPromise = new Promise((resolve) => {
+      resolveSecondCall = resolve;
+    });
+
+    vi.spyOn(libraryApi, "synthesizeCluster").mockImplementation(async (payload) => {
+      if (payload.cluster_id === "cluster-diffusion-uncached") {
+        return secondCallPromise as any;
+      }
+      return mockDossier;
+    });
+
+    const { rerender } = render(
+      <SynthesisDossierPane
+        isOpen={true}
+        onClose={() => {}}
+        clusterId="cluster-transformer"
+        topicName="Attention Mechanisms & Foundation Models"
+        documentIds={["doc-1", "doc-2"]}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Attention Is All You Need")).toBeDefined();
+    });
+
+    // Switch cluster
+    rerender(
+      <SynthesisDossierPane
+        isOpen={true}
+        onClose={() => {}}
+        clusterId="cluster-diffusion-uncached"
+        topicName="Diffusion Generative Models"
+        documentIds={["doc-3"]}
+      />
+    );
+
+    // Stale content must be cleared and loading spinner shown
+    expect(screen.getByText(/Generating living cluster synthesis/i)).toBeDefined();
+    expect(screen.queryByText("Attention Is All You Need")).toBeNull();
+
+    await act(async () => {
+      resolveSecondCall!({
+        cluster_id: "cluster-diffusion-uncached",
+        topic_name: "Diffusion Generative Models",
+        synthesis_narrative_markdown: "# Diffusion Review\nScore-based generative models.",
+        trade_off_matrix: [
+          {
+            paper_title: "DDPM",
+            year: 2020,
+            core_mechanism: "Denoising Diffusion Probabilistic Models",
+            primary_advantage: "High sample quality",
+            major_limitation: "Slow sampling steps",
+          },
+        ],
+        open_frontiers: ["Fast sampling ODEs"],
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("DDPM")).toBeDefined();
+      expect(screen.getByText("High sample quality")).toBeDefined();
+    });
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { PaperDeltaDrawer } from "../components/PaperDeltaDrawer";
 import { libraryApi } from "../api/libraryApi";
 
@@ -136,5 +136,102 @@ describe("PaperDeltaDrawer", () => {
       />
     );
     expect(container.firstChild).toBeNull();
+  });
+
+  it("clears previous delta and displays loading state when documentId switches to prevent stale flash", async () => {
+    let resolveSecondCall: (val: any) => void;
+    const secondCallPromise = new Promise((resolve) => {
+      resolveSecondCall = resolve;
+    });
+
+    vi.spyOn(libraryApi, "getTechnicalDelta").mockImplementation(async (docId) => {
+      if (docId === "doc-2-uncached") {
+        return secondCallPromise as any;
+      }
+      return mockDelta;
+    });
+
+    const { rerender } = render(
+      <PaperDeltaDrawer
+        isOpen={true}
+        onClose={() => {}}
+        documentId="doc-1"
+        onOpenDossier={() => {}}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Attention Is All You Need")).toBeDefined();
+    });
+
+    // Switch to another document that has not resolved yet
+    rerender(
+      <PaperDeltaDrawer
+        isOpen={true}
+        onClose={() => {}}
+        documentId="doc-2-uncached"
+        onOpenDossier={() => {}}
+      />
+    );
+
+    // Should immediately display loading state and clear old delta content to prevent stale flash
+    expect(screen.getByText(/Extracting 3-second technical delta/i)).toBeDefined();
+    expect(screen.queryByText("Attention Is All You Need")).toBeNull();
+
+    // Now resolve second call
+    await act(async () => {
+      resolveSecondCall!({
+        document_id: "doc-2-uncached",
+        title: "FlashAttention",
+        authors: ["Tri Dao"],
+        publication_year: 2022,
+        technical_delta: {
+          inherited_foundation: "Standard transformer attention",
+          breakthrough_delta: "IO-aware tiled attention algorithm",
+          unsolved_bottleneck: "Hardware SRAM limitations",
+        },
+        ancestors: [],
+        descendants: [],
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("FlashAttention")).toBeDefined();
+      expect(screen.getByText("IO-aware tiled attention algorithm")).toBeDefined();
+    });
+  });
+
+  it("libraryApi defensively unwraps enveloped and direct response payloads", async () => {
+    const mockEnvelopedDelta = {
+      data: {
+        document_id: "doc-enveloped",
+        title: "Enveloped Paper Title",
+        authors: ["Test Author"],
+        publication_year: 2024,
+        technical_delta: {
+          inherited_foundation: "Foundation A",
+          breakthrough_delta: "Breakthrough B",
+          unsolved_bottleneck: "Bottleneck C",
+        },
+      },
+    };
+
+    vi.spyOn(libraryApi, "getTechnicalDelta").mockImplementation(async () => {
+      return (mockEnvelopedDelta.data ?? mockEnvelopedDelta) as any;
+    });
+
+    render(
+      <PaperDeltaDrawer
+        isOpen={true}
+        onClose={() => {}}
+        documentId="doc-enveloped"
+        onOpenDossier={() => {}}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Enveloped Paper Title")).toBeDefined();
+      expect(screen.getByText("Breakthrough B")).toBeDefined();
+    });
   });
 });

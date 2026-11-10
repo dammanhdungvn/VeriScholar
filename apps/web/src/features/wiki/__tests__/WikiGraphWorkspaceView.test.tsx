@@ -512,4 +512,66 @@ describe("WikiGraphWorkspaceView Component", () => {
 
     expect(await screen.findByText(/Living Synthesis Dossier/i)).toBeInTheDocument();
   });
+
+  it("triggers onSelectDocument only when clicking Open in Reader inside PaperDeltaDrawer", async () => {
+    window.history.pushState({}, "", "/graph?focus=doc-reader-test");
+    const onSelectDocMock = vi.fn();
+
+    vi.spyOn(libraryApi, "getLibraryGraph").mockResolvedValue({
+      nodes: [
+        {
+          id: "doc-reader-test",
+          label: "Attention Is All You Need",
+          type: "Paper",
+          degree: 1,
+          group: "paper",
+          metadata: {
+            filename: "vaswani2017.pdf",
+          },
+        },
+      ],
+      edges: [],
+      communities: [],
+      total_nodes: 1,
+      total_edges: 0,
+    });
+
+    vi.spyOn(libraryApi, "getTechnicalDelta").mockResolvedValue({
+      document_id: "doc-reader-test",
+      title: "Attention Is All You Need",
+      authors: ["Ashish Vaswani"],
+      publication_year: 2017,
+      technical_delta: {
+        inherited_foundation: "Recurrent models",
+        breakthrough_delta: "Self-attention",
+        unsolved_bottleneck: "Quadratic complexity",
+      },
+    });
+
+    renderWithProviders(<WikiGraphWorkspaceView onSelectDocument={onSelectDocMock} />);
+
+    expect(await screen.findByText(/Inherited Foundation/i)).toBeInTheDocument();
+
+    // Verify onSelectDocument has NOT been invoked yet
+    expect(onSelectDocMock).not.toHaveBeenCalled();
+
+    // Click 'Open in Reader' button
+    const openReaderBtn = screen.getByRole("button", { name: /Open in Reader/i });
+    fireEvent.click(openReaderBtn);
+
+    // Verify onSelectDocument is now explicitly invoked
+    expect(onSelectDocMock).toHaveBeenCalledWith({
+      id: "doc-reader-test",
+      title: "Attention Is All You Need",
+      filename: "vaswani2017.pdf",
+    });
+  });
+
+  it("renders toolbar header with height h-14 to match /search and global constraints", () => {
+    window.history.pushState({}, "", "/graph");
+    renderWithProviders(<WikiGraphWorkspaceView />);
+    const header = document.querySelector("header");
+    expect(header).toBeInTheDocument();
+    expect(header?.className).toContain("h-14");
+  });
 });

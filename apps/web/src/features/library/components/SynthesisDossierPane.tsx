@@ -153,6 +153,7 @@ export function SynthesisDossierPane({
       return;
     }
 
+    setFetchedData(null);
     let isMounted = true;
     setIsLoading(true);
     setIsError(false);
@@ -183,7 +184,12 @@ export function SynthesisDossierPane({
     };
   }, [isOpen, propsData, cacheKey, activeClusterId, activeTopic, documentIds, folderId]);
 
-  const dossier = propsData || fetchedData || null;
+  // Guard against stale fetchedData from a previously viewed cluster during switching
+  const dossier =
+    propsData ||
+    (fetchedData && (!activeClusterId || fetchedData.cluster_id === activeClusterId)
+      ? fetchedData
+      : null);
 
   const handleCopy = async () => {
     if (!dossier) return;
