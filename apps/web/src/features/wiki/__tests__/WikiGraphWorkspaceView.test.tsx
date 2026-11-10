@@ -127,10 +127,23 @@ describe("WikiGraphWorkspaceView Component", () => {
       expect(within(categorySelect).getByRole("option", { name: /Research Gaps/i })).toBeInTheDocument();
     });
 
+    const sidebar = screen.getByRole("complementary", { name: /Wiki Pages List|Danh sách trang wiki/i });
+    const itemButtons = within(sidebar).getAllByRole("button");
+    expect(itemButtons.length).toBe(2);
+
+    // Decluttered list items: display clean title and badge, without raw [[slug]] text in visual view
+    expect(within(itemButtons[0]).getByText("Self-Attention Mechanism")).toBeInTheDocument();
+    expect(within(itemButtons[0]).getByText("concept")).toBeInTheDocument();
+    expect(within(itemButtons[0]).queryByText("[[attention-mechanism]]")).not.toBeInTheDocument();
+    expect(itemButtons[0]).toHaveAttribute("title", "[[attention-mechanism]]");
+
+    expect(within(itemButtons[1]).getByText("Attention Is All You Need")).toBeInTheDocument();
+    expect(within(itemButtons[1]).getByText("paper")).toBeInTheDocument();
+    expect(within(itemButtons[1]).queryByText("[[attention-is-all-you-need]]")).not.toBeInTheDocument();
+    expect(itemButtons[1]).toHaveAttribute("title", "[[attention-is-all-you-need]]");
+
     // Filter by Papers tab
     fireEvent.change(categorySelect, { target: { value: "paper" } });
-
-    const sidebar = screen.getByRole("complementary", { name: /Wiki Pages List|Danh sách trang wiki/i });
     await waitFor(() => {
       expect(within(sidebar).getByText("Attention Is All You Need")).toBeInTheDocument();
       expect(within(sidebar).queryByText("Self-Attention Mechanism")).not.toBeInTheDocument();
@@ -306,5 +319,91 @@ describe("WikiGraphWorkspaceView Component", () => {
     // The toolbar button is visible and clickable even though wiki pages are already loaded
     const compileBtn = screen.getByTestId("compile-wiki-toolbar-btn");
     expect(compileBtn).toBeInTheDocument();
+  });
+
+  it("declutters wiki page list and filters out untitled pages with no real content", async () => {
+    vi.spyOn(libraryApi, "getLibraryGraph").mockResolvedValue({
+      nodes: [],
+      edges: [],
+      communities: [],
+      total_nodes: 0,
+      total_edges: 0,
+    });
+
+    vi.spyOn(libraryApi, "listWikiPages").mockResolvedValue([
+      {
+        id: "valid-1",
+        slug: "valid-concept",
+        title: "Valid Concept",
+        page_type: "concept",
+        markdown_content: "Real content here",
+        yaml_metadata: {},
+        wikilinks: [],
+        created_at: "2026-10-25T10:00:00Z",
+        updated_at: "2026-10-25T10:00:00Z",
+      },
+      {
+        id: "junk-1",
+        slug: "untitled-junk",
+        title: "Untitled",
+        page_type: "concept",
+        markdown_content: "",
+        summary: null,
+        yaml_metadata: {},
+        wikilinks: [],
+        created_at: "2026-10-25T10:00:00Z",
+        updated_at: "2026-10-25T10:00:00Z",
+      },
+      {
+        id: "junk-2",
+        slug: "nameless-junk",
+        title: "   ",
+        page_type: "paper",
+        markdown_content: "   ",
+        summary: "",
+        yaml_metadata: {},
+        wikilinks: [],
+        created_at: "2026-10-25T10:00:00Z",
+        updated_at: "2026-10-25T10:00:00Z",
+      },
+      {
+        id: "valid-untitled",
+        slug: "untitled-with-content",
+        title: "Untitled",
+        page_type: "formula",
+        markdown_content: "Formula derivation content",
+        summary: null,
+        yaml_metadata: {},
+        wikilinks: [],
+        created_at: "2026-10-25T10:00:00Z",
+        updated_at: "2026-10-25T10:00:00Z",
+      },
+    ]);
+
+    renderWithProviders(<WikiGraphWorkspaceView />);
+
+    const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
+    fireEvent.click(wikiTabBtn);
+
+    const sidebar = await screen.findByRole("complementary", {
+      name: /Wiki Pages List|Danh sách trang wiki/i,
+    });
+
+    await waitFor(() => {
+      expect(within(sidebar).getByText("Valid Concept")).toBeInTheDocument();
+      expect(within(sidebar).getByText("Untitled")).toBeInTheDocument(); // valid-untitled has content
+    });
+
+    // Junk pages should be filtered out
+    expect(within(sidebar).queryByText("untitled-junk")).not.toBeInTheDocument();
+    expect(within(sidebar).queryByText("nameless-junk")).not.toBeInTheDocument();
+
+    // Verify raw [[slug]] is not rendered in button text
+    expect(within(sidebar).queryByText("[[valid-concept]]")).not.toBeInTheDocument();
+    expect(within(sidebar).queryByText("[[untitled-with-content]]")).not.toBeInTheDocument();
+
+    // Verify category counts reflect filtered valid items (2 valid items)
+    const categorySelect = screen.getByTestId("wiki-category-select");
+    expect(within(categorySelect).getByRole("option", { name: /All Pages \(2\)/i })).toBeInTheDocument();
   });
 });

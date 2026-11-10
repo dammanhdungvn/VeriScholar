@@ -243,11 +243,40 @@ export function WikiGraphWorkspaceView({
   });
 
   const wikiPages = useMemo<WikiPageItem[]>(() => {
-    if (Array.isArray(rawWikiPagesData)) return rawWikiPagesData;
-    if (rawWikiPagesData && Array.isArray((rawWikiPagesData as { pages?: WikiPageItem[] }).pages)) {
-      return (rawWikiPagesData as { pages: WikiPageItem[] }).pages;
+    let rawList: WikiPageItem[] = [];
+    if (Array.isArray(rawWikiPagesData)) {
+      rawList = rawWikiPagesData;
+    } else if (rawWikiPagesData && Array.isArray((rawWikiPagesData as { pages?: WikiPageItem[] }).pages)) {
+      rawList = (rawWikiPagesData as { pages: WikiPageItem[] }).pages || [];
     }
-    return [];
+
+    return rawList.filter((p) => {
+      if (!p) return false;
+      const title = (p.title || "").trim();
+      const slug = (p.slug || "").trim();
+      const hasContent = Boolean(
+        (p.markdown_content && p.markdown_content.trim().length > 0) ||
+        (p.summary && p.summary.trim().length > 0)
+      );
+
+      // Filter out empty, nameless or untitled pages that have no real content
+      const isNamelessOrUntitled =
+        !title ||
+        title.toLowerCase() === "untitled" ||
+        title.toLowerCase() === "untitled page" ||
+        title.toLowerCase() === "nameless";
+
+      if (isNamelessOrUntitled && !hasContent) {
+        return false;
+      }
+
+      // If page has neither title nor slug, filter it out
+      if (!title && !slug) {
+        return false;
+      }
+
+      return true;
+    });
   }, [rawWikiPagesData]);
 
   // Research Gaps Matrix
@@ -293,9 +322,9 @@ export function WikiGraphWorkspaceView({
     const q = wikiSearch.toLowerCase().trim();
     return list.filter(
       (p) =>
-        p.title.toLowerCase().includes(q) ||
-        p.slug.toLowerCase().includes(q) ||
-        p.page_type.toLowerCase().includes(q)
+        (p.title || "").toLowerCase().includes(q) ||
+        (p.slug || "").toLowerCase().includes(q) ||
+        (p.page_type || "").toLowerCase().includes(q)
     );
   }, [wikiPages, wikiSubTab, wikiSearch]);
 
@@ -691,21 +720,24 @@ export function WikiGraphWorkspaceView({
                             key={page.id}
                             type="button"
                             onClick={() => setActiveWikiSlug(page.slug)}
+                            title={`[[${page.slug}]]`}
                             className={cn(
-                              "w-full text-left p-2 rounded-lg text-xs transition-colors cursor-pointer flex flex-col gap-1 border",
+                              "w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer flex items-center justify-between gap-2 border",
                               isSelected
                                 ? "bg-[#c15f3e]/10 border-[#c15f3e]/30 text-[#c15f3e] font-semibold"
-                                : "bg-white/70 dark:bg-[#201e1a] border-transparent hover:border-[#e2dcd2] dark:hover:border-[#322f2a] text-ink dark:text-zinc-200"
+                                : "bg-white/70 dark:bg-[#201e1a] border-transparent hover:border-[#e2dcd2] dark:hover:border-[#322f2a] text-ink dark:text-zinc-200 hover:bg-white dark:hover:bg-[#24221e]"
                             )}
                           >
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="truncate font-serif">{page.title}</span>
-                              <span className="px-1.5 py-0.2 rounded text-[9px] font-mono uppercase bg-black/5 dark:bg-white/10 text-muted shrink-0">
-                                {page.page_type}
-                              </span>
-                            </div>
-                            <span className="text-[10px] text-muted font-mono truncate">
-                              [[{page.slug}]]
+                            <span className="truncate font-serif flex-1">{page.title}</span>
+                            <span
+                              className={cn(
+                                "px-1.5 py-0.5 rounded text-[9px] font-mono uppercase shrink-0 transition-colors",
+                                isSelected
+                                  ? "bg-[#c15f3e]/15 text-[#c15f3e] font-medium"
+                                  : "bg-black/5 dark:bg-white/10 text-muted"
+                              )}
+                            >
+                              {page.page_type}
                             </span>
                           </button>
                         );
