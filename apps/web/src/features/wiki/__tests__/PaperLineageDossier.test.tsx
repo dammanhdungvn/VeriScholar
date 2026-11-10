@@ -192,7 +192,7 @@ describe("PaperLineageDossier & FormulaDerivationView", () => {
     expect(screen.getByRole("button", { name: /Collapse 1-Hop Graph|Thu gọn sơ đồ/i })).toBeInTheDocument();
   });
 
-  it("clicking 'So sánh trực tiếp' opens PaperComparisonModal rendering side-by-side comparison", () => {
+  it("clicking 'Compare Paper' opens PaperComparisonModal rendering side-by-side comparison", () => {
     render(
       <PaperLineageDossier
         page={mockPaperPage}
@@ -206,10 +206,10 @@ describe("PaperLineageDossier & FormulaDerivationView", () => {
 
     // Modal dialog is opened
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(screen.getByText(/So sánh đối chiếu bài báo/i)).toBeInTheDocument();
-    expect(screen.getAllByRole("heading", { name: /Độ phức tạp tính toán/i }).length).toBe(2);
-    expect(screen.getAllByRole("heading", { name: /Điểm đột phá/i }).length).toBe(2);
-    expect(screen.getAllByRole("heading", { name: /Hạn chế/i }).length).toBe(2);
+    expect(screen.getByText(/Paper Comparison & Cross-Analysis/i)).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { name: /Computational Complexity/i }).length).toBe(2);
+    expect(screen.getAllByRole("heading", { name: /Breakthroughs/i }).length).toBe(2);
+    expect(screen.getAllByRole("heading", { name: /Limitations/i }).length).toBe(2);
   });
 
   it("FormulaDerivationView renders KaTeX equation hero + prerequisite chain + downstream adaptations", () => {
@@ -221,14 +221,14 @@ describe("PaperLineageDossier & FormulaDerivationView", () => {
     );
 
     expect(screen.getAllByText("Scaled Dot-Product Attention").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/Phải hiểu trước/i)).toBeInTheDocument();
+    expect(screen.getByText(/Theoretical Prerequisites/i)).toBeInTheDocument();
     expect(screen.getByText(/bahdanau-attention/i)).toBeInTheDocument();
-    expect(screen.getByText(/Các biến thể kế thừa/i)).toBeInTheDocument();
+    expect(screen.getByText(/Derived Variants/i)).toBeInTheDocument();
     expect(screen.getByText(/multi-head-attention/i)).toBeInTheDocument();
 
     // Ask AI derivation button
     const askDerivBtn = screen.getByRole("button", {
-      name: /Hỏi AI về cách chứng minh công thức này/i,
+      name: /Ask AI to derive this formula/i,
     });
     expect(askDerivBtn).toBeInTheDocument();
     fireEvent.click(askDerivBtn);

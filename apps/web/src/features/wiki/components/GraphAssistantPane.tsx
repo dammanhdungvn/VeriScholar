@@ -390,7 +390,7 @@ export function GraphAssistantPane({
                       ...msg,
                       content:
                         msg.content +
-                        `\n\n*(Lỗi: ${errText || "Không thể hoàn thành yêu cầu"})*`,
+                        `\n\n*(Error: ${errText || "Unable to complete request"})*`,
                       isStreaming: false,
                       is_streaming: false,
                     }
@@ -411,7 +411,7 @@ export function GraphAssistantPane({
                   ...msg,
                   content:
                     msg.content ||
-                    "Đã xảy ra lỗi khi kết nối với Trợ lý Nghiên cứu AI. Vui lòng thử lại sau.",
+                    "An error occurred while connecting to the AI Research Assistant. Please try again later.",
                   isStreaming: false,
                   is_streaming: false,
                 }

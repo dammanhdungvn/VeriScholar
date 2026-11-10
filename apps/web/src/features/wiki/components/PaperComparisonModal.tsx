@@ -69,31 +69,31 @@ export function PaperComparisonModal({
   const baseComplexity =
     (baseMeta.complexity as string) ||
     (baseMeta.computational_complexity as string) ||
-    "Không nêu rõ";
+    "Unspecified";
   const compComplexity =
     (compMeta.complexity as string) ||
     (compMeta.computational_complexity as string) ||
-    "Không nêu rõ";
+    "Unspecified";
 
   const baseBreakthrough =
     (baseMeta.breakthrough as string) ||
     (baseMeta.contribution as string) ||
     basePaper.summary ||
-    "Đột phá học thuật trọng tâm";
+    "Primary Academic Breakthrough";
   const compBreakthrough =
     (compMeta.breakthrough as string) ||
     (compMeta.contribution as string) ||
     comparePaper?.summary ||
-    "Đột phá học thuật";
+    "Academic Breakthrough";
 
   const baseLimitation =
     (baseMeta.limitation as string) ||
     (baseMeta.limitations as string) ||
-    "Chưa có hạn chế ghi nhận";
+    "No documented limitations";
   const compLimitation =
     (compMeta.limitation as string) ||
     (compMeta.limitations as string) ||
-    "Chưa có hạn chế ghi nhận";
+    "No documented limitations";
 
   const baseBenchmarks = (baseMeta.benchmarks as any[]) || [];
   const compBenchmarks = (compMeta.benchmarks as any[]) || [];
@@ -120,10 +120,10 @@ export function PaperComparisonModal({
                 id="comparison-dialog-title"
                 className="font-serif font-bold text-base text-ink dark:text-zinc-100"
               >
-                So sánh đối chiếu bài báo
+                Paper Comparison & Cross-Analysis
               </h2>
               <p className="text-xs text-muted">
-                Đối chiếu trực tiếp công thức toán, độ phức tạp và điểm đột phá giữa hai công trình
+                Direct comparative analysis of mathematical formulations, computational complexity, and breakthroughs
               </p>
             </div>
           </div>
@@ -131,7 +131,7 @@ export function PaperComparisonModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Đóng"
+            aria-label="Close"
             className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -141,7 +141,7 @@ export function PaperComparisonModal({
         {/* Paper selector row */}
         <div className="px-6 py-3 border-b border-[#ece8df] dark:border-[#2a2824] bg-white dark:bg-[#161513] flex items-center justify-between gap-4">
           <div className="flex-1 text-xs">
-            <span className="text-muted font-medium mr-1.5">Bài báo hiện tại:</span>
+            <span className="text-muted font-medium mr-1.5">Current Paper:</span>
             <span className="font-semibold text-ink dark:text-zinc-200">
               {basePaper.title}
             </span>
@@ -149,7 +149,7 @@ export function PaperComparisonModal({
 
           <div className="flex items-center gap-2">
             <label htmlFor="compare-paper-select" className="text-xs text-muted font-medium">
-              Đối chiếu với:
+              Compare with:
             </label>
             <select
               id="compare-paper-select"
@@ -190,21 +190,21 @@ export function PaperComparisonModal({
               {/* Core Formula */}
               <div className="space-y-1">
                 <h4 className="text-xs font-semibold text-muted uppercase tracking-wider">
-                  Công thức cốt lõi
+                  Core Formulation
                 </h4>
                 {baseFormula ? (
                   <div className="p-2.5 rounded-lg bg-[#fbf9f5] dark:bg-[#171614] border border-[#ece8df] dark:border-[#2a2824] overflow-x-auto text-xs">
                     <MathRenderer math={baseFormula} block />
                   </div>
                 ) : (
-                  <p className="text-xs text-muted italic">Không có công thức toán chính thức</p>
+                  <p className="text-xs text-muted italic">No formal mathematical formulation</p>
                 )}
               </div>
 
               {/* Computational Complexity */}
               <div className="space-y-1">
                 <h4 className="text-xs font-semibold text-muted uppercase tracking-wider">
-                  Độ phức tạp tính toán
+                  Computational Complexity
                 </h4>
                 <p className="text-xs font-mono font-medium text-ink dark:text-zinc-200 bg-[#f5f1e9] dark:bg-[#1a1916] px-2 py-1 rounded inline-block">
                   {baseComplexity}
@@ -214,7 +214,7 @@ export function PaperComparisonModal({
               {/* Breakthrough */}
               <div className="space-y-1">
                 <h4 className="text-xs font-semibold text-muted uppercase tracking-wider">
-                  Điểm đột phá
+                  Breakthroughs
                 </h4>
                 <p className="text-xs text-ink dark:text-zinc-200 leading-relaxed">
                   {baseBreakthrough}
@@ -224,7 +224,7 @@ export function PaperComparisonModal({
               {/* Limitation */}
               <div className="space-y-1">
                 <h4 className="text-xs font-semibold text-muted uppercase tracking-wider">
-                  Hạn chế
+                  Limitations
                 </h4>
                 <p className="text-xs text-muted leading-relaxed">
                   {baseLimitation}
@@ -234,7 +234,7 @@ export function PaperComparisonModal({
               {/* Benchmarks */}
               <div className="space-y-1">
                 <h4 className="text-xs font-semibold text-muted uppercase tracking-wider">
-                  Kết quả thực nghiệm
+                  Empirical Benchmarks
                 </h4>
                 {baseBenchmarks.length > 0 ? (
                   <ul className="text-xs space-y-1 text-ink dark:text-zinc-200">
@@ -246,7 +246,7 @@ export function PaperComparisonModal({
                     ))}
                   </ul>
                 ) : (
-                  <p className="text-xs text-muted italic">Chưa có benchmark</p>
+                  <p className="text-xs text-muted italic">No benchmarks recorded</p>
                 )}
               </div>
             </div>
@@ -268,7 +268,7 @@ export function PaperComparisonModal({
                         }}
                         className="text-[11px] text-[#c15f3e] hover:underline flex items-center gap-1 cursor-pointer"
                       >
-                        <span>Mở Wiki</span>
+                        <span>Open Wiki</span>
                         <ExternalLink className="w-3 h-3" />
                       </button>
                     )}
@@ -286,21 +286,21 @@ export function PaperComparisonModal({
                 {/* Core Formula */}
                 <div className="space-y-1">
                   <h4 className="text-xs font-semibold text-muted uppercase tracking-wider">
-                    Công thức cốt lõi
+                    Core Formulation
                   </h4>
                   {compFormula ? (
                     <div className="p-2.5 rounded-lg bg-[#fbf9f5] dark:bg-[#171614] border border-[#ece8df] dark:border-[#2a2824] overflow-x-auto text-xs">
                       <MathRenderer math={compFormula} block />
                     </div>
                   ) : (
-                    <p className="text-xs text-muted italic">Không có công thức toán chính thức</p>
+                    <p className="text-xs text-muted italic">No formal mathematical formulation</p>
                   )}
                 </div>
 
                 {/* Computational Complexity */}
                 <div className="space-y-1">
                   <h4 className="text-xs font-semibold text-muted uppercase tracking-wider">
-                    Độ phức tạp tính toán
+                    Computational Complexity
                   </h4>
                   <p className="text-xs font-mono font-medium text-ink dark:text-zinc-200 bg-[#f5f1e9] dark:bg-[#1a1916] px-2 py-1 rounded inline-block">
                     {compComplexity}
@@ -310,7 +310,7 @@ export function PaperComparisonModal({
                 {/* Breakthrough */}
                 <div className="space-y-1">
                   <h4 className="text-xs font-semibold text-muted uppercase tracking-wider">
-                    Điểm đột phá
+                    Breakthroughs
                   </h4>
                   <p className="text-xs text-ink dark:text-zinc-200 leading-relaxed">
                     {compBreakthrough}
@@ -320,7 +320,7 @@ export function PaperComparisonModal({
                 {/* Limitation */}
                 <div className="space-y-1">
                   <h4 className="text-xs font-semibold text-muted uppercase tracking-wider">
-                    Hạn chế
+                    Limitations
                   </h4>
                   <p className="text-xs text-muted leading-relaxed">
                     {compLimitation}
@@ -330,7 +330,7 @@ export function PaperComparisonModal({
                 {/* Benchmarks */}
                 <div className="space-y-1">
                   <h4 className="text-xs font-semibold text-muted uppercase tracking-wider">
-                    Kết quả thực nghiệm
+                    Empirical Benchmarks
                   </h4>
                   {compBenchmarks.length > 0 ? (
                     <ul className="text-xs space-y-1 text-ink dark:text-zinc-200">
@@ -342,13 +342,13 @@ export function PaperComparisonModal({
                       ))}
                     </ul>
                   ) : (
-                    <p className="text-xs text-muted italic">Chưa có benchmark</p>
+                    <p className="text-xs text-muted italic">No benchmarks recorded</p>
                   )}
                 </div>
               </div>
             ) : (
               <div className="p-8 text-center text-xs text-muted flex items-center justify-center">
-                Không tìm thấy bài báo để so sánh.
+                No comparable papers found.
               </div>
             )}
           </div>

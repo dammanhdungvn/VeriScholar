@@ -53,7 +53,7 @@ export function FormulaDerivationView({
   };
 
   const handleAskAiDerivation = () => {
-    const prompt = `Hãy giải thích chi tiết các bước chứng minh toán học và trực giác dẫn xuất của công thức ${page.title}. Nêu rõ giả định tiên đề, bước biến đổi trung gian và ý nghĩa của từng biến số.`;
+    const prompt = `Please provide a detailed step-by-step mathematical derivation and theoretical intuition for ${page.title}. Clearly outline foundational assumptions, intermediate algebraic transformations, and the significance of each variable.`;
     setPendingAssistantPrompt(prompt);
   };
 
@@ -72,7 +72,7 @@ export function FormulaDerivationView({
               </span>
               {complexity && (
                 <span className="text-xs font-mono font-medium px-2 py-0.5 rounded bg-black/5 dark:bg-white/5 text-ink dark:text-zinc-200">
-                  Độ phức tạp: {complexity}
+                  Complexity: {complexity}
                 </span>
               )}
             </div>
@@ -95,10 +95,10 @@ export function FormulaDerivationView({
                 type="button"
                 onClick={() => onOpenOnGraph(page)}
                 className="px-3 py-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] hover:bg-[#f5f2eb] dark:hover:bg-[#282622] text-xs font-medium text-ink dark:text-zinc-200 flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
-                title="Mở trên Knowledge Graph"
+                title="Open on Knowledge Graph"
               >
                 <Network className="w-3.5 h-3.5 text-[#c15f3e]" />
-                <span>Mở trên Graph</span>
+                <span>Open on Graph</span>
               </button>
             )}
 
@@ -106,10 +106,10 @@ export function FormulaDerivationView({
               type="button"
               onClick={handleAskAiDerivation}
               className="px-3 py-1.5 rounded-lg bg-[#c15f3e]/10 text-[#c15f3e] hover:bg-[#c15f3e]/20 border border-[#c15f3e]/30 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
-              title="Hỏi AI về cách chứng minh công thức này"
+              title="Ask AI to derive this formula"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Hỏi AI về cách chứng minh công thức này</span>
+              <span>Ask AI to derive this formula</span>
             </button>
           </div>
         </div>
@@ -119,7 +119,7 @@ export function FormulaDerivationView({
       {latex && (
         <section className="p-6 rounded-2xl bg-white dark:bg-[#1a1916] border border-[#e8e4dc] dark:border-[#2e2b26] space-y-3 shadow-2xs text-center">
           <span className="text-[10px] font-mono font-semibold uppercase text-muted tracking-wider block">
-            Biểu thức toán học chuẩn tắc (Canonical Formulation)
+            Canonical Formulation
           </span>
           <div className="py-3 px-4 rounded-xl bg-[#fdfcf9] dark:bg-[#201e1a] border border-[#ece8df] dark:border-[#2a2824] overflow-x-auto text-base">
             <MathRenderer math={latex} block />
@@ -131,7 +131,7 @@ export function FormulaDerivationView({
       {vars && Object.keys(vars).length > 0 && (
         <section className="p-5 rounded-2xl bg-white dark:bg-[#1a1916] border border-[#e8e4dc] dark:border-[#2e2b26] space-y-3 shadow-2xs">
           <span className="text-[10px] font-mono font-semibold uppercase text-muted tracking-wider block">
-            Chú giải biến số & Ký hiệu (Variable Glossary)
+            Variable Glossary & Notation
           </span>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
             {Object.entries(vars).map(([sym, desc]) => (
@@ -157,11 +157,11 @@ export function FormulaDerivationView({
         <div className="p-4 rounded-xl bg-white dark:bg-[#1a1916] border border-[#e8e4dc] dark:border-[#2e2b26] space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-muted uppercase tracking-wider font-mono">
             <GitFork className="w-3.5 h-3.5 text-amber-500" />
-            <span>Phải hiểu trước</span>
+            <span>Theoretical Prerequisites</span>
           </div>
           <div className="space-y-1.5 pt-1">
             {prereqSlugs.length === 0 ? (
-              <p className="text-xs text-muted italic">Khởi nguyên (không yêu cầu)</p>
+              <p className="text-xs text-muted italic">Origin (No prerequisites required)</p>
             ) : (
               prereqSlugs.map((slug) => {
                 const title = resolveTitle(slug);
@@ -185,11 +185,11 @@ export function FormulaDerivationView({
         <div className="p-4 rounded-xl bg-white dark:bg-[#1a1916] border border-[#e8e4dc] dark:border-[#2e2b26] space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-muted uppercase tracking-wider font-mono">
             <ArrowRight className="w-3.5 h-3.5 text-cyan-500" />
-            <span>Các biến thể kế thừa</span>
+            <span>Derived Variants</span>
           </div>
           <div className="space-y-1.5 pt-1">
             {derivSlugs.length === 0 ? (
-              <p className="text-xs text-muted italic">Chưa có dẫn xuất tiếp nối</p>
+              <p className="text-xs text-muted italic">No downstream derivations recorded yet</p>
             ) : (
               derivSlugs.map((slug) => {
                 const title = resolveTitle(slug);
@@ -213,11 +213,11 @@ export function FormulaDerivationView({
         <div className="p-4 rounded-xl bg-white dark:bg-[#1a1916] border border-[#e8e4dc] dark:border-[#2e2b26] space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-muted uppercase tracking-wider font-mono">
             <BookOpen className="w-3.5 h-3.5 text-[#c15f3e]" />
-            <span>Được đề xuất trong bài báo</span>
+            <span>Proposed in Paper</span>
           </div>
           <div className="space-y-1.5 pt-1">
             {definedInSlugs.length === 0 ? (
-              <p className="text-xs text-muted italic">Khái niệm toán độc lập</p>
+              <p className="text-xs text-muted italic">Independent Mathematical Formulation</p>
             ) : (
               definedInSlugs.map((slug) => {
                 const title = resolveTitle(slug);
