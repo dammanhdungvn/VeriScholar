@@ -199,6 +199,13 @@ export interface LibraryGraphEdge {
   bridgeCount?: number;
 }
 
+export interface EgoGraphSpotlightState {
+  selectedNodeId: string | null;
+  connectedNodeIds: string[];
+  ancestorNodeIds: string[];
+  descendantNodeIds: string[];
+}
+
 export type SubgraphEntityType = "all" | "Paper" | "Method" | "Formula" | "Benchmark" | string;
 
 export interface SubgraphFilterOptions {

@@ -205,7 +205,7 @@ describe("KnowledgeGraphCanvas Strict Subgraph Filtering & PaperInspectionDrawer
     expect(graphContainer.getAttribute("data-visible-edge-count")).toBe("1");
   });
 
-  it("3. 'Formulas' tab filters strictly to Formula nodes and DAG view", () => {
+  it("3. 'Formulas' tab is removed from primary toolbar according to Epistemic Lineage ontology", () => {
     const { container } = render(
       <KnowledgeGraphCanvas
         graphData={sampleGraphData}
@@ -213,14 +213,12 @@ describe("KnowledgeGraphCanvas Strict Subgraph Filtering & PaperInspectionDrawer
       />
     );
 
-    const formulaTab = screen.getByRole("button", { name: /^Formulas|^Công thức/i });
-    fireEvent.click(formulaTab);
+    const formulaTab = screen.queryByRole("button", { name: /^Formulas|^Công thức/i });
+    expect(formulaTab).toBeNull();
 
     const graphContainer = container.querySelector("[data-testid='knowledge-graph-container']") as HTMLElement;
-    expect(graphContainer.getAttribute("data-visible-node-count")).toBe("1");
-    expect(graphContainer.getAttribute("data-active-filter")).toBe("Formula");
-    expect(graphContainer.getAttribute("data-visible-node-types")).toBe("Formula");
-    expect(screen.getByText(/1 nodes\s*•\s*0 edges|1 đỉnh\s*•\s*0 liên kết/i)).toBeInTheDocument();
+    expect(graphContainer.getAttribute("data-active-filter")).toBe("all");
+    expect(screen.queryByText(/∑ Formula/i)).toBeNull();
   });
 
   it("4. PaperInspectionDrawer renders KaTeX formula block and Benchmark table for selected Paper", () => {

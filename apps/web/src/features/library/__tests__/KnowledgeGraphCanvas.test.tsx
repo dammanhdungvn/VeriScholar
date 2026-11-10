@@ -148,16 +148,17 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
       />
     );
 
-    // Entity filter buttons exist with counts
+    // Entity filter buttons exist with counts (Formulas removed per Epistemic Lineage spec)
     expect(screen.getByRole("button", { name: /^All\s*3|^Tất cả\s*3/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Papers\s*2|^Bài báo\s*2/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Methods & Concepts\s*1|^Phương pháp & Khái niệm\s*1/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Formulas\s*0|^Công thức\s*0/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Formulas|^Công thức/i })).toBeNull();
     expect(screen.getByRole("button", { name: /Show Benchmarks|Hiện Benchmark/i })).toBeInTheDocument();
 
-    // Floating legend displays entity categories
+    // Floating legend displays entity categories (Formula legend removed)
     expect(screen.getByText("📄 Paper")).toBeInTheDocument();
     expect(screen.getByText("⚡ Method")).toBeInTheDocument();
+    expect(screen.queryByText(/∑ Formula/i)).toBeNull();
     expect(screen.getByText("📊 Dataset")).toBeInTheDocument();
     expect(screen.getByText("🎯 Metric")).toBeInTheDocument();
   });
