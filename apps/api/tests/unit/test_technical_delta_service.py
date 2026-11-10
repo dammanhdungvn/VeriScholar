@@ -161,6 +161,7 @@ async def test_lazy_path_fallback_when_llm_fails():
 async def test_1hop_lineage_ancestors_and_descendants():
     """Verify 1-hop inbound edges resolve as ancestors and outbound as descendants."""
     doc_id = uuid4()
+    doc_user_id = uuid4()
     ancestor_doc_id = uuid4()
     descendant_doc_id = uuid4()
 
@@ -168,26 +169,26 @@ async def test_1hop_lineage_ancestors_and_descendants():
     ancestor_node_id = uuid4()
     descendant_node_id = uuid4()
 
-    # Inbound edge: ancestor_node -> this_node (EXTENDS)
-    inbound_edge = GraphEdgeModel(
-        id=uuid4(),
-        user_id=uuid4(),
-        source_node_id=ancestor_node_id,
-        target_node_id=this_node_id,
-        edge_type="EXTENDS",
-    )
-    # Outbound edge: this_node -> descendant_node (SOLVES)
+    # Outbound edge: this_node -> ancestor_node (Attention cites Bahdanau => EXTENDS)
     outbound_edge = GraphEdgeModel(
         id=uuid4(),
-        user_id=uuid4(),
+        user_id=doc_user_id,
         source_node_id=this_node_id,
-        target_node_id=descendant_node_id,
+        target_node_id=ancestor_node_id,
+        edge_type="EXTENDS",
+    )
+    # Inbound edge: descendant_node -> this_node (FlashAttention cites Attention => SOLVES)
+    inbound_edge = GraphEdgeModel(
+        id=uuid4(),
+        user_id=doc_user_id,
+        source_node_id=descendant_node_id,
+        target_node_id=this_node_id,
         edge_type="SOLVES",
     )
 
     this_node = GraphNodeModel(
         id=this_node_id,
-        user_id=uuid4(),
+        user_id=doc_user_id,
         document_id=doc_id,
         node_type="Paper",
         canonical_name="Attention Is All You Need",
@@ -195,7 +196,7 @@ async def test_1hop_lineage_ancestors_and_descendants():
     )
     ancestor_node = GraphNodeModel(
         id=ancestor_node_id,
-        user_id=uuid4(),
+        user_id=doc_user_id,
         document_id=ancestor_doc_id,
         node_type="Paper",
         canonical_name="Neural Machine Translation by Jointly Learning to Align and Translate",
@@ -203,7 +204,7 @@ async def test_1hop_lineage_ancestors_and_descendants():
     )
     descendant_node = GraphNodeModel(
         id=descendant_node_id,
-        user_id=uuid4(),
+        user_id=doc_user_id,
         document_id=descendant_doc_id,
         node_type="Paper",
         canonical_name="FlashAttention: Fast and Memory-Efficient Exact Attention",
@@ -212,7 +213,7 @@ async def test_1hop_lineage_ancestors_and_descendants():
 
     ancestor_doc = DocumentModel(
         id=ancestor_doc_id,
-        user_id=uuid4(),
+        user_id=doc_user_id,
         filename="bahdanau.pdf",
         title="Neural Machine Translation by Jointly Learning to Align and Translate",
         file_size_bytes=100,
@@ -220,7 +221,7 @@ async def test_1hop_lineage_ancestors_and_descendants():
     )
     descendant_doc = DocumentModel(
         id=descendant_doc_id,
-        user_id=uuid4(),
+        user_id=doc_user_id,
         filename="flash_attention.pdf",
         title="FlashAttention: Fast and Memory-Efficient Exact Attention",
         file_size_bytes=200,
@@ -229,7 +230,7 @@ async def test_1hop_lineage_ancestors_and_descendants():
 
     doc = DocumentModel(
         id=doc_id,
-        user_id=uuid4(),
+        user_id=doc_user_id,
         filename="transformer.pdf",
         title="Attention Is All You Need",
         authors=["Vaswani et al."],
@@ -270,12 +271,12 @@ async def test_1hop_lineage_ancestors_and_descendants():
         elif "where documents.id in" in stmt_str:
             # Documents query
             return MockResult([ancestor_doc, descendant_doc])
-        elif "where graph_edges.target_node_id in" in stmt_str:
-            # Inbound edges query (Ancestors)
-            return MockResult([inbound_edge])
         elif "where graph_edges.source_node_id in" in stmt_str:
-            # Outbound edges query (Descendants)
+            # Outbound edges query (Ancestors: this -> target)
             return MockResult([outbound_edge])
+        elif "where graph_edges.target_node_id in" in stmt_str:
+            # Inbound edges query (Descendants: source -> this)
+            return MockResult([inbound_edge])
         elif "from graph_nodes" in stmt_str:
             # First call: find this document's nodes
             return MockResult([this_node.id])
@@ -396,3 +397,77 @@ async def test_technical_delta_endpoint_404():
             assert payload["error"]["message"] == "Document not found"
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_lazy_path_empty_llm_content_fallback():
+    """Verify empty LLM content triggers ValueError and gracefully falls back."""
+    mock_openai = MagicMock()
+    mock_choice = MagicMock()
+    mock_choice.message.content = ""  # Empty content
+    mock_response = MagicMock()
+    mock_response.choices = [mock_choice]
+    mock_openai.chat.completions.create = AsyncMock(return_value=mock_response)
+
+    service = TechnicalDeltaService(openai_client=mock_openai)
+    mock_db = AsyncMock()
+
+    doc = DocumentModel(
+        id=uuid4(),
+        user_id=uuid4(),
+        filename="empty_llm.pdf",
+        title="Empty LLM Response Paper",
+        file_size_bytes=1000,
+        content_hash="hash_empty",
+        parsed_metadata={},
+    )
+
+    result = await service.get_technical_delta_for_document(doc, db=mock_db)
+    assert "Empty LLM Response Paper" in result["technical_delta"]["inherited_foundation"]
+    assert "Empty LLM Response Paper" in result["technical_delta"]["breakthrough_delta"]
+    assert doc.parsed_metadata["technical_delta"] is not None
+    mock_db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_1hop_lineage_tenant_isolation_filter():
+    """Verify _get_lineage strictly queries with user_id to enforce multi-tenant isolation."""
+    user_id = uuid4()
+    doc_id = uuid4()
+
+    doc = DocumentModel(
+        id=doc_id,
+        user_id=user_id,
+        title="Isolated Paper",
+        parsed_metadata={
+            "technical_delta": {
+                "inherited_foundation": "Prior",
+                "breakthrough_delta": "Delta",
+                "unsolved_bottleneck": "Bottleneck",
+            }
+        },
+    )
+
+    executed_statements: list[str] = []
+
+    class MockResult:
+        def scalars(self):
+            return self
+
+        def all(self):
+            return []
+
+    async def mock_execute(stmt):
+        executed_statements.append(str(stmt))
+        return MockResult()
+
+    mock_db = AsyncMock()
+    mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+    service = TechnicalDeltaService()
+    await service.get_technical_delta_for_document(doc, db=mock_db)
+
+    # Verify every query includes user_id filter
+    assert len(executed_statements) >= 3
+    for s in executed_statements:
+        assert "user_id" in s.lower()

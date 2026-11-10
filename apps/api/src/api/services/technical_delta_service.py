@@ -254,6 +254,8 @@ class TechnicalDeltaService:
                         **dispatch_params,
                     )
                     content = resp.choices[0].message.content
+                    if not content:
+                        raise ValueError("Empty LLM content")
                     data = json.loads(content)
                     return {
                         "inherited_foundation": str(data["inherited_foundation"]),
@@ -291,6 +293,8 @@ class TechnicalDeltaService:
                     )
                     if res.status_code == 200:
                         data = res.json()["choices"][0]["message"]["content"]
+                        if not data:
+                            raise ValueError("Empty LLM content")
                         parsed = json.loads(data)
                         return {
                             "inherited_foundation": str(parsed["inherited_foundation"]),
@@ -357,10 +361,11 @@ class TechnicalDeltaService:
         document: DocumentModel,
         db: AsyncSession | None,
     ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
-        """Query 1-hop inbound edges (Ancestors) and 1-hop outbound edges (Descendants).
+        """Query 1-hop outbound edges (Ancestors) and 1-hop inbound edges (Descendants).
 
-        Ancestors: source -> this (edges where target is this document)
-        Descendants: this -> target (edges where source is this document)
+        In VeriScholar's citation schema (source=citing_paper, target=cited_paper):
+        - Outbound edges (this -> target): This paper cites target => target is an Ancestor.
+        - Inbound edges (source -> this): Source paper cites this => source is a Descendant.
         """
         if db is None:
             return [], []
@@ -369,44 +374,65 @@ class TechnicalDeltaService:
         if not doc_id:
             return [], []
 
+        user_id = getattr(document, "user_id", None)
         try:
             doc_uuid = UUID(str(doc_id)) if not isinstance(doc_id, UUID) else doc_id
         except Exception:
             doc_uuid = doc_id
 
         try:
-            # 1. Resolve all GraphNodeModel IDs representing this document
-            node_stmt = select(GraphNodeModel.id).where(
-                or_(
-                    GraphNodeModel.document_id == doc_uuid,
-                    GraphNodeModel.id == doc_uuid,
-                )
+            user_uuid = UUID(str(user_id)) if user_id and not isinstance(user_id, UUID) else user_id
+        except Exception:
+            user_uuid = user_id
+
+        try:
+            # 1. Resolve all GraphNodeModel IDs representing this document (tenant-isolated)
+            node_filter = or_(
+                GraphNodeModel.document_id == doc_uuid,
+                GraphNodeModel.id == doc_uuid,
             )
+            if user_uuid:
+                node_stmt = select(GraphNodeModel.id).where(
+                    node_filter, GraphNodeModel.user_id == user_uuid
+                )
+            else:
+                node_stmt = select(GraphNodeModel.id).where(node_filter)
+
             node_res = await db.execute(node_stmt)
             node_ids = _safe_scalars(node_res)
             this_node_ids = set(node_ids)
             this_node_ids.add(doc_uuid)
 
-            # 2. Query 1-hop inbound edges (Ancestors: source -> this)
-            inbound_stmt = select(GraphEdgeModel).where(
-                GraphEdgeModel.target_node_id.in_(this_node_ids)
-            )
-            in_res = await db.execute(inbound_stmt)
-            inbound_edges: list[GraphEdgeModel] = _safe_scalars(in_res)
+            # 2. Query 1-hop outbound edges: this -> target (Ancestors / prior works)
+            outbound_filter = GraphEdgeModel.source_node_id.in_(this_node_ids)
+            if user_uuid:
+                outbound_stmt = select(GraphEdgeModel).where(
+                    outbound_filter, GraphEdgeModel.user_id == user_uuid
+                )
+            else:
+                outbound_stmt = select(GraphEdgeModel).where(outbound_filter)
 
-            # 3. Query 1-hop outbound edges (Descendants: this -> target)
-            outbound_stmt = select(GraphEdgeModel).where(
-                GraphEdgeModel.source_node_id.in_(this_node_ids)
-            )
             out_res = await db.execute(outbound_stmt)
             outbound_edges: list[GraphEdgeModel] = _safe_scalars(out_res)
 
+            # 3. Query 1-hop inbound edges: source -> this (Descendants / derivative works)
+            inbound_filter = GraphEdgeModel.target_node_id.in_(this_node_ids)
+            if user_uuid:
+                inbound_stmt = select(GraphEdgeModel).where(
+                    inbound_filter, GraphEdgeModel.user_id == user_uuid
+                )
+            else:
+                inbound_stmt = select(GraphEdgeModel).where(inbound_filter)
+
+            in_res = await db.execute(inbound_stmt)
+            inbound_edges: list[GraphEdgeModel] = _safe_scalars(in_res)
+
             # Collect IDs of adjacent nodes to resolve their titles and doc IDs
             other_node_ids = set()
-            for e in inbound_edges:
-                other_node_ids.add(e.source_node_id)
             for e in outbound_edges:
                 other_node_ids.add(e.target_node_id)
+            for e in inbound_edges:
+                other_node_ids.add(e.source_node_id)
             for tid in this_node_ids:
                 other_node_ids.discard(tid)
 
@@ -414,7 +440,14 @@ class TechnicalDeltaService:
             docs_map: dict[Any, DocumentModel] = {}
 
             if other_node_ids:
-                n_stmt = select(GraphNodeModel).where(GraphNodeModel.id.in_(other_node_ids))
+                n_filter = GraphNodeModel.id.in_(other_node_ids)
+                if user_uuid:
+                    n_stmt = select(GraphNodeModel).where(
+                        n_filter, GraphNodeModel.user_id == user_uuid
+                    )
+                else:
+                    n_stmt = select(GraphNodeModel).where(n_filter)
+
                 n_res = await db.execute(n_stmt)
                 fetched_nodes = _safe_scalars(n_res)
                 for n in fetched_nodes:
@@ -429,7 +462,14 @@ class TechnicalDeltaService:
                         doc_ids_to_fetch.add(nid)
 
                 if doc_ids_to_fetch:
-                    d_stmt = select(DocumentModel).where(DocumentModel.id.in_(doc_ids_to_fetch))
+                    d_filter = DocumentModel.id.in_(doc_ids_to_fetch)
+                    if user_uuid:
+                        d_stmt = select(DocumentModel).where(
+                            d_filter, DocumentModel.user_id == user_uuid
+                        )
+                    else:
+                        d_stmt = select(DocumentModel).where(d_filter)
+
                     d_res = await db.execute(d_stmt)
                     fetched_docs = _safe_scalars(d_res)
                     for d in fetched_docs:
@@ -449,12 +489,13 @@ class TechnicalDeltaService:
                     return str(n.document_id or n.id), title_str
                 return str(nid), "Unknown Related Work"
 
+            # Outbound edges -> Ancestors (this paper cites target)
             ancestors: list[dict[str, str]] = []
             seen_ancestors: set[tuple[str, str]] = set()
-            for e in inbound_edges:
-                if e.source_node_id in this_node_ids:
+            for e in outbound_edges:
+                if e.target_node_id in this_node_ids:
                     continue  # Self-loop guard
-                res_id, res_title = resolve_node_meta(e.source_node_id)
+                res_id, res_title = resolve_node_meta(e.target_node_id)
                 key = (res_id, e.edge_type)
                 if key not in seen_ancestors:
                     seen_ancestors.add(key)
@@ -466,12 +507,13 @@ class TechnicalDeltaService:
                         }
                     )
 
+            # Inbound edges -> Descendants (source paper cites this)
             descendants: list[dict[str, str]] = []
             seen_descendants: set[tuple[str, str]] = set()
-            for e in outbound_edges:
-                if e.target_node_id in this_node_ids:
+            for e in inbound_edges:
+                if e.source_node_id in this_node_ids:
                     continue  # Self-loop guard
-                res_id, res_title = resolve_node_meta(e.target_node_id)
+                res_id, res_title = resolve_node_meta(e.source_node_id)
                 key = (res_id, e.edge_type)
                 if key not in seen_descendants:
                     seen_descendants.add(key)
