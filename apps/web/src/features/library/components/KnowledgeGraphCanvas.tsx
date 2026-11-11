@@ -1,6 +1,4 @@
 import { useState, useMemo, useRef, useEffect, useCallback } from "react";
-import { useInRouterContext } from "react-router-dom";
-import * as ReactRouter from "react-router-dom";
 import {
   forceSimulation,
   forceLink,
@@ -176,10 +174,6 @@ export function KnowledgeGraphCanvas({
   defaultEntityType = "Paper",
   className,
 }: KnowledgeGraphCanvasProps) {
-  const inRouter = useInRouterContext();
-  const getNav = (ReactRouter as Record<string, any>)["useNavigate"];
-  const navigate = inRouter && typeof getNav === "function" ? getNav() : null;
-
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -190,6 +184,7 @@ export function KnowledgeGraphCanvas({
   const [internalCommunityId, setInternalCommunityId] = useState<number | null>(null);
   const selectedCommunityId =
     propSelectedCommunityId !== undefined ? propSelectedCommunityId : internalCommunityId;
+  const effectiveCommunityId = selectedCommunityId;
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredEdge, setHoveredEdge] = useState<{ link: SimLink; clientX: number; clientY: number } | null>(null);
   const [internalSelectedNodeId, setInternalSelectedNodeId] = useState<string | null>(null);
@@ -1177,7 +1172,8 @@ export function KnowledgeGraphCanvas({
   const handleReset = () => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
-    setSelectedCommunityId(null);
+    setInternalCommunityId(null);
+    onSelectCommunityId?.(null);
     setSearchQuery("");
   };
 
@@ -1279,11 +1275,7 @@ export function KnowledgeGraphCanvas({
                 <button
                   type="button"
                   onClick={() => {
-                    if (onOpenClusterSynthesis) {
-                      onOpenClusterSynthesis(String(selectedCommunityId));
-                    } else if (navigate) {
-                      navigate(`/graph/clusters/${selectedCommunityId}`);
-                    }
+                    onOpenClusterSynthesis?.(String(effectiveCommunityId));
                   }}
                   className="px-2 py-0.5 rounded-lg border border-[#d97706]/40 bg-[#d97706]/10 text-[#d97706] hover:bg-[#d97706]/20 transition-colors text-[11px] font-medium flex items-center gap-1 cursor-pointer font-sans"
                   aria-label="Open Cluster Synthesis ↗"

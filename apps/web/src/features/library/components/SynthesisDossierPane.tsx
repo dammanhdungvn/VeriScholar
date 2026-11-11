@@ -1,6 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { useInRouterContext } from "react-router-dom";
-import * as ReactRouter from "react-router-dom";
+import { useNavigate, useInRouterContext } from "react-router-dom";
 import {
   X,
   Sparkles,
@@ -273,13 +272,11 @@ export interface SynthesisDossierPaneProps {
 // Module-level cache for living synthesis responses
 const clusterSynthesisCache = new Map<string, ClusterSynthesisResponse>();
 
-function useSafeNavigate() {
-  const inRouter = useInRouterContext();
-  const getNav = (ReactRouter as Record<string, any>)["useNavigate"];
-  return inRouter && typeof getNav === "function" ? getNav() : null;
+interface SynthesisDossierContentProps extends SynthesisDossierPaneProps {
+  navigate?: ((to: string) => void) | null;
 }
 
-export function SynthesisDossierPane({
+function SynthesisDossierContent({
   isOpen,
   onClose,
   clusterId,
@@ -291,8 +288,8 @@ export function SynthesisDossierPane({
   className,
   isFullWidth,
   onOpenFullScreen,
-}: SynthesisDossierPaneProps) {
-  const navigate = useSafeNavigate();
+  navigate,
+}: SynthesisDossierContentProps) {
   const cacheKey = useMemo(() => {
     if (propsData?.cluster_id) return propsData.cluster_id;
     if (clusterId) return clusterId;
@@ -431,11 +428,14 @@ export function SynthesisDossierPane({
             <button
               type="button"
               onClick={() => {
-                const targetId = dossier?.cluster_id || clusterId || activeClusterId;
+                const rawTargetId = dossier?.cluster_id || clusterId || activeClusterId;
+                const targetId = rawTargetId ? String(rawTargetId).replace(/^cluster-/, "") : "";
                 if (onOpenFullScreen) {
                   onOpenFullScreen(targetId);
                 } else if (navigate) {
                   navigate(`/graph/clusters/${targetId}`);
+                } else if (typeof window !== "undefined") {
+                  window.location.href = `/graph/clusters/${targetId}`;
                 }
               }}
               aria-label="Full Screen Workspace ↗"
@@ -574,4 +574,21 @@ export function SynthesisDossierPane({
       </div>
     </aside>
   );
+}
+
+function SynthesisDossierPaneWithRouter(props: SynthesisDossierPaneProps) {
+  const navigate = useNavigate();
+  return <SynthesisDossierContent {...props} navigate={navigate} />;
+}
+
+function SynthesisDossierPaneWithoutRouter(props: SynthesisDossierPaneProps) {
+  return <SynthesisDossierContent {...props} navigate={null} />;
+}
+
+export function SynthesisDossierPane(props: SynthesisDossierPaneProps) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <SynthesisDossierPaneWithRouter {...props} />;
+  }
+  return <SynthesisDossierPaneWithoutRouter {...props} />;
 }

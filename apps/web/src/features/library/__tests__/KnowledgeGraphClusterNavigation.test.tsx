@@ -82,6 +82,22 @@ describe("KnowledgeGraphClusterNavigation", () => {
   });
 
   describe("SynthesisDossierPane Navigation", () => {
+    const mockDossier1 = {
+      cluster_id: "1",
+      topic_name: "Attention Cluster",
+      synthesis_narrative_markdown: "Summary",
+      trade_off_matrix: [],
+      open_frontiers: [],
+    };
+
+    const mockDossier2 = {
+      cluster_id: "cluster-2",
+      topic_name: "Diffusion Models",
+      synthesis_narrative_markdown: "Summary",
+      trade_off_matrix: [],
+      open_frontiers: [],
+    };
+
     it("renders 'Full Screen Workspace ↗' button with valid cluster link", () => {
       const onOpenFullScreen = vi.fn();
       render(
@@ -92,6 +108,7 @@ describe("KnowledgeGraphClusterNavigation", () => {
             isOpen={true}
             onClose={() => {}}
             onOpenFullScreen={onOpenFullScreen}
+            data={mockDossier1}
           />
         </MemoryRouter>
       );
@@ -106,10 +123,11 @@ describe("KnowledgeGraphClusterNavigation", () => {
       render(
         <MemoryRouter>
           <SynthesisDossierPane
-            clusterId="2"
+            clusterId="cluster-2"
             topicName="Diffusion Models"
             isOpen={true}
             onClose={() => {}}
+            data={mockDossier2}
           />
         </MemoryRouter>
       );
@@ -124,20 +142,26 @@ describe("KnowledgeGraphClusterNavigation", () => {
   describe("KnowledgeGraphCanvas Community Dropdown Navigation", () => {
     const mockGraphData = {
       nodes: [
-        { id: "node-1", label: "Paper 1", type: "Paper", community_id: 1 },
-        { id: "node-2", label: "Paper 2", type: "Paper", community_id: 2 },
+        { id: "node-1", label: "Paper 1", type: "Paper", community_id: 1, degree: 1, group: "paper" },
+        { id: "node-2", label: "Paper 2", type: "Paper", community_id: 2, degree: 1, group: "paper" },
       ],
       edges: [],
       communities: [
         { id: 1, label: "Attention Mechanisms", paper_count: 5, node_ids: ["node-1"] },
         { id: 2, label: "Diffusion Models", paper_count: 3, node_ids: ["node-2"] },
       ],
+      total_nodes: 2,
+      total_edges: 0,
     };
 
     it("renders 'Open Cluster Synthesis ↗' button when a community is selected in the dropdown", () => {
+      const onOpenClusterSynthesis = vi.fn();
       render(
         <MemoryRouter>
-          <KnowledgeGraphCanvas graphData={mockGraphData} />
+          <KnowledgeGraphCanvas
+            graphData={mockGraphData}
+            onOpenClusterSynthesis={onOpenClusterSynthesis}
+          />
         </MemoryRouter>
       );
 
@@ -152,19 +176,21 @@ describe("KnowledgeGraphClusterNavigation", () => {
       expect(openClusterBtn).toBeInTheDocument();
 
       fireEvent.click(openClusterBtn);
-      expect(mockNavigate).toHaveBeenCalledWith("/graph/clusters/1");
+      expect(onOpenClusterSynthesis).toHaveBeenCalledWith("1");
     });
   });
 
   describe("WikiGraphWorkspaceView Toolbar Navigation", () => {
     const mockGraphData = {
       nodes: [
-        { id: "node-1", label: "Paper 1", type: "Paper", community_id: 1, community_label: "Attention Cluster" },
+        { id: "node-1", label: "Paper 1", type: "Paper", community_id: 1, community_label: "Attention Cluster", degree: 1, group: "paper" },
       ],
       edges: [],
       communities: [
         { id: 1, label: "Attention Cluster", paper_count: 1, node_ids: ["node-1"] },
       ],
+      total_nodes: 1,
+      total_edges: 0,
     };
 
     it("renders 'Open Cluster Synthesis ↗' button in top toolbar when a community node or dropdown is active", async () => {
