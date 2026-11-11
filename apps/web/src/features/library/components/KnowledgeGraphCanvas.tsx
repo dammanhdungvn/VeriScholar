@@ -136,7 +136,6 @@ export const ENTITY_ICONS: Record<string, string> = {
 const ENTITY_TYPE_FILTERS = [
   { id: "all", label: "All", countKey: "all" },
   { id: "Paper", label: "Papers", countKey: "Paper" },
-  { id: "Method", label: "Methods & Concepts", countKey: "Method" },
 ] as const;
 
 function distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number) {
@@ -174,7 +173,6 @@ export function KnowledgeGraphCanvas({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedEntityType, setSelectedEntityType] = useState<string>("all");
   const [selectedCommunityId, setSelectedCommunityId] = useState<number | null>(null);
-  const [showBenchmarks, setShowBenchmarks] = useState(false);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredEdge, setHoveredEdge] = useState<{ link: SimLink; clientX: number; clientY: number } | null>(null);
   const [internalSelectedNodeId, setInternalSelectedNodeId] = useState<string | null>(null);
@@ -237,11 +235,11 @@ export function KnowledgeGraphCanvas({
   const filteredSubgraph = useMemo(() => {
     return buildFilteredSubgraph(rawNodes, rawEdges, {
       entityType: selectedEntityType,
-      showBenchmarks,
+      showBenchmarks: false,
       searchQuery,
       selectedCommunityId,
     });
-  }, [rawNodes, rawEdges, selectedEntityType, showBenchmarks, searchQuery, selectedCommunityId]);
+  }, [rawNodes, rawEdges, selectedEntityType, searchQuery, selectedCommunityId]);
 
   const egoSpotlight = useMemo(() => {
     return computeEgoGraphSpotlight(effectiveFocusNodeId, filteredSubgraph.edges);
@@ -551,28 +549,12 @@ export function KnowledgeGraphCanvas({
             ctx.strokeStyle = "#38bdf8";
             ctx.lineWidth = 3.0;
             ctx.stroke();
-
-            const midX = (s.x + t.x) / 2;
-            const midY = (s.y + t.y) / 2;
-            ctx.font = "bold 10px 'Anthropic Mono', ui-monospace, monospace";
-            ctx.fillStyle = "#38bdf8";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(link.bridgeReason || link.label || link.relation, midX, midY - 6);
           } else if (isDescendantEdge) {
             ctx.shadowColor = "#2dd4bf";
             ctx.shadowBlur = 10;
             ctx.strokeStyle = "#2dd4bf";
             ctx.lineWidth = 3.0;
             ctx.stroke();
-
-            const midX = (s.x + t.x) / 2;
-            const midY = (s.y + t.y) / 2;
-            ctx.font = "bold 10px 'Anthropic Mono', ui-monospace, monospace";
-            ctx.fillStyle = "#2dd4bf";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(link.bridgeReason || link.label || link.relation, midX, midY - 6);
           } else {
             ctx.strokeStyle = isDark ? "#37415115" : "#e5e7eb15";
             ctx.lineWidth = 1.0;
@@ -606,14 +588,6 @@ export function KnowledgeGraphCanvas({
             ctx.strokeStyle = link.isBridge ? "#0891b2" : "#c15f3e";
             ctx.lineWidth = 3.0;
             ctx.stroke();
-
-            const midX = (s.x + t.x) / 2;
-            const midY = (s.y + t.y) / 2;
-            ctx.font = "bold 10px 'Anthropic Mono', ui-monospace, monospace";
-            ctx.fillStyle = link.isBridge ? "#0891b2" : "#c15f3e";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(link.bridgeReason || link.label || link.relation, midX, midY - 6);
           } else {
             ctx.strokeStyle = isDark ? "#37415115" : "#e5e7eb15";
             ctx.lineWidth = 1.0;
@@ -652,24 +626,6 @@ export function KnowledgeGraphCanvas({
           ctx.lineWidth = isLinkActive || isHoveredLink ? 2.0 : 1.2;
         }
         ctx.stroke();
-
-        // Edge relation / Bridge label for active or hovered links
-        if (isLinkActive || isHoveredLink) {
-          const midX = (s.x + t.x) / 2;
-          const midY = (s.y + t.y) / 2;
-          ctx.font = link.isBridge
-            ? "bold 9px 'Anthropic Mono', monospace"
-            : "9px 'Anthropic Mono', ui-monospace, monospace";
-          ctx.fillStyle = link.isBridge
-            ? "#0891b2"
-            : isDark
-            ? "#9ca3af"
-            : "#6b7280";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          const labelText = link.bridgeReason || link.label || link.relation;
-          ctx.fillText(labelText, midX, midY - 6);
-        }
         ctx.restore();
       });
 
@@ -1265,34 +1221,6 @@ export function KnowledgeGraphCanvas({
                 </button>
               );
             })}
-
-            {/* Opt-in Benchmark Toggle */}
-            <div className="w-px h-3.5 bg-border mx-0.5" />
-            <button
-              type="button"
-              onClick={() => setShowBenchmarks((prev) => !prev)}
-              aria-label={showBenchmarks ? "Hide Benchmarks (Datasets & Metrics)" : "Show Benchmarks (Datasets & Metrics)"}
-              title="Datasets & Metrics"
-              className={cn(
-                "px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer flex items-center gap-1 font-sans",
-                showBenchmarks
-                  ? "bg-amber-600/15 text-amber-700 dark:text-amber-400 font-semibold"
-                  : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
-              )}
-            >
-              <span className="text-[10px]">📊</span>
-              <span>{showBenchmarks ? "Hide Benchmarks" : "Show Benchmarks"}</span>
-              <span
-                className={cn(
-                  "text-[9px] px-1 py-0.2 rounded-full font-mono",
-                  showBenchmarks
-                    ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 font-semibold"
-                    : "bg-black/5 dark:bg-white/10 text-muted"
-                )}
-              >
-                {filteredSubgraph.counts.Benchmark}
-              </span>
-            </button>
           </div>
 
           {/* Compact Community Selector Dropdown */}
@@ -1419,16 +1347,13 @@ export function KnowledgeGraphCanvas({
             style={{ left: hoveredEdge.clientX, top: hoveredEdge.clientY - 8 }}
           >
             {hoveredEdge.link.isBridge ? (
-              <div className="flex flex-col gap-0.5">
-                <span className="font-semibold text-cyan-400 text-[11px]">
-                  🌉 {hoveredEdge.link.label || "Bridge"}
-                </span>
-                <span className="text-[11px] text-zinc-300 font-sans">
-                  {hoveredEdge.link.bridgeReason}
-                </span>
-              </div>
+              <span className="font-semibold text-cyan-400 text-[11px] uppercase tracking-wide">
+                🌉 {hoveredEdge.link.label || hoveredEdge.link.relation || "Bridge"}
+              </span>
             ) : (
-              <span>{hoveredEdge.link.label || hoveredEdge.link.relation}</span>
+              <span className="font-medium uppercase tracking-wide text-[11px]">
+                {hoveredEdge.link.label || hoveredEdge.link.relation}
+              </span>
             )}
           </div>
         )}
@@ -1440,16 +1365,12 @@ export function KnowledgeGraphCanvas({
             <span className="text-muted">📄 Paper</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#059669] inline-block shrink-0" />
-            <span className="text-muted">⚡ Method</span>
+            <span className="w-2 h-2 rounded-full bg-[#38bdf8] inline-block shrink-0" />
+            <span className="text-muted">Ancestor</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#d97706] inline-block shrink-0" />
-            <span className="text-muted">📊 Dataset</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#c15f3e] inline-block shrink-0" />
-            <span className="text-muted">🎯 Metric</span>
+            <span className="w-2 h-2 rounded-full bg-[#2dd4bf] inline-block shrink-0" />
+            <span className="text-muted">Descendant</span>
           </div>
         </div>
 

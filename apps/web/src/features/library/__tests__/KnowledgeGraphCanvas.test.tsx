@@ -148,19 +148,21 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
       />
     );
 
-    // Entity filter buttons exist with counts (Formulas removed per Epistemic Lineage spec)
+    // Entity filter buttons exist with counts (Methods & Benchmarks removed per Epistemic Canvas spec)
     expect(screen.getByRole("button", { name: /^All\s*3|^Tất cả\s*3/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Papers\s*2|^Bài báo\s*2/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Methods & Concepts\s*1|^Phương pháp & Khái niệm\s*1/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Methods & Concepts|^Phương pháp & Khái niệm/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Formulas|^Công thức/i })).toBeNull();
-    expect(screen.getByRole("button", { name: /Show Benchmarks|Hiện Benchmark/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Show Benchmarks|Hiện Benchmark/i })).toBeNull();
 
-    // Floating legend displays entity categories (Formula legend removed)
+    // Floating legend displays Paper and Epistemic Lineage relations
     expect(screen.getByText("📄 Paper")).toBeInTheDocument();
-    expect(screen.getByText("⚡ Method")).toBeInTheDocument();
+    expect(screen.getByText("Ancestor")).toBeInTheDocument();
+    expect(screen.getByText("Descendant")).toBeInTheDocument();
+    expect(screen.queryByText(/⚡ Method/i)).toBeNull();
     expect(screen.queryByText(/∑ Formula/i)).toBeNull();
-    expect(screen.getByText("📊 Dataset")).toBeInTheDocument();
-    expect(screen.getByText("🎯 Metric")).toBeInTheDocument();
+    expect(screen.queryByText(/📊 Dataset/i)).toBeNull();
+    expect(screen.queryByText(/🎯 Metric/i)).toBeNull();
   });
 
   it("handles trackpad wheel pan event gracefully without zoom explosion", () => {
