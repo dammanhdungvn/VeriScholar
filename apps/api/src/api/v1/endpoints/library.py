@@ -176,9 +176,20 @@ async def get_library_graph(
     nodes_map: dict[str, LibraryGraphNode] = {}
     doc_id_to_node_id: dict[UUID, str] = {}
     title_to_node_id: dict[str, str] = {}
+    node_id_alias: dict[str, str] = {}
+
+    # Sort gnodes to prioritize primary nodes with document_id matching persistent docs
+    gnodes_sorted = sorted(
+        gnodes,
+        key=lambda n: (
+            0
+            if (n.document_id and n.document_id in docs_by_id)
+            else (1 if n.node_type == "Paper" else 2)
+        ),
+    )
 
     # Step A: Canonical GraphNodeModel entities
-    for gn in gnodes:
+    for gn in gnodes_sorted:
         gn_id_str = str(gn.id)
         gn_title_lower = (gn.display_name or gn.canonical_name or "").strip().lower()
 
@@ -188,8 +199,22 @@ async def get_library_graph(
         elif gn.node_type == "Paper" and gn_title_lower in docs_by_title:
             matching_doc = docs_by_title[gn_title_lower]
 
+        # Entity Resolution: Deduplicate multiple Paper nodes for the same paper
+        if gn.node_type == "Paper":
+            canonical_id = None
+            if matching_doc and matching_doc.id in doc_id_to_node_id:
+                canonical_id = doc_id_to_node_id[matching_doc.id]
+            elif gn_title_lower and gn_title_lower in title_to_node_id:
+                canonical_id = title_to_node_id[gn_title_lower]
+
+            if canonical_id and canonical_id != gn_id_str:
+                node_id_alias[gn_id_str] = canonical_id
+                continue
+
         if matching_doc:
             doc_id_to_node_id[matching_doc.id] = gn_id_str
+        if gn.node_type == "Paper" and gn_title_lower:
+            title_to_node_id[gn_title_lower] = gn_id_str
 
         gn_meta = dict(gn.metadata_json or {})
         if matching_doc:
@@ -223,8 +248,6 @@ async def get_library_graph(
             group=gn.node_type.lower(),
             metadata=gn_meta,
         )
-        if gn_title_lower:
-            title_to_node_id[gn_title_lower] = gn_id_str
 
     # Step B: Register documents that do NOT have a GraphNodeModel entry (prevent duplicate nodes)
     for doc in docs:
@@ -232,9 +255,16 @@ async def get_library_graph(
             continue
 
         doc_id_str = str(doc.id)
-        doc_id_to_node_id[doc.id] = doc_id_str
         title = (doc.title or doc.filename or "Untitled Paper").strip()
         title_lower = title.lower()
+
+        # If title is already represented in nodes_map via a GraphNodeModel, alias doc.id to it
+        if title_lower in title_to_node_id:
+            canonical_id = title_to_node_id[title_lower]
+            doc_id_to_node_id[doc.id] = canonical_id
+            continue
+
+        doc_id_to_node_id[doc.id] = doc_id_str
         title_to_node_id[title_lower] = doc_id_str
 
         abstract_val = (
@@ -266,8 +296,8 @@ async def get_library_graph(
 
     if nodes_map:
         for ge in raw_edges:
-            s_id = str(ge.source_node_id)
-            t_id = str(ge.target_node_id)
+            s_id = node_id_alias.get(str(ge.source_node_id), str(ge.source_node_id))
+            t_id = node_id_alias.get(str(ge.target_node_id), str(ge.target_node_id))
             if s_id in nodes_map and t_id in nodes_map and s_id != t_id:
                 edge_tuple = (s_id, t_id, ge.edge_type)
                 if edge_tuple not in seen_edges:
@@ -291,11 +321,16 @@ async def get_library_graph(
 
         for ref in refs:
             src_id = doc_id_to_node_id.get(ref.document_id)
+            if src_id:
+                src_id = node_id_alias.get(src_id, src_id)
             target_id = None
             if ref.resolved_document_id and ref.resolved_document_id in doc_id_to_node_id:
                 target_id = doc_id_to_node_id[ref.resolved_document_id]
             elif ref.parsed_title and ref.parsed_title.lower() in title_to_node_id:
                 target_id = title_to_node_id[ref.parsed_title.lower()]
+
+            if target_id:
+                target_id = node_id_alias.get(target_id, target_id)
 
             if (
                 src_id

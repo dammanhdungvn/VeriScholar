@@ -655,3 +655,112 @@ async def test_list_documents_with_folder_id_filters_correctly(
     assert str(doc_in_target_2.id) in returned_ids
     assert str(doc_in_other.id) not in returned_ids
     assert str(doc_unassigned.id) not in returned_ids
+
+
+@pytest.mark.asyncio
+async def test_get_library_graph_deduplicates_duplicate_paper_nodes(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    current_user: UserModel,
+    db_session: AsyncSession,
+) -> None:
+    """Verify that multiple GraphNodeModel entries for the same paper are merged to a single canonical node and edges are remapped."""
+    from api.db.models.graph import GraphEdgeModel, GraphNodeModel
+
+    # 1. Create two persistent documents
+    doc_transformer = DocumentModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        filename="Attention Is All You Need.pdf",
+        title="Attention Is All You Need",
+        content_hash="hash_transformer_" + uuid4().hex,
+        file_size_bytes=1024,
+        is_persistent=True,
+        status="completed",
+        publication_year=2017,
+        parsed_metadata={"abstract": "Transformer model based on attention."},
+    )
+    doc_bert = DocumentModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        filename="BERT.pdf",
+        title="BERT: Pre-training",
+        content_hash="hash_bert_" + uuid4().hex,
+        file_size_bytes=1024,
+        is_persistent=True,
+        status="completed",
+        publication_year=2018,
+        parsed_metadata={"abstract": "Bidirectional encoder representations."},
+    )
+    db_session.add_all([doc_transformer, doc_bert])
+
+    # 2. Primary GraphNode for Transformer (has document_id)
+    node_trans_primary = GraphNodeModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        document_id=doc_transformer.id,
+        canonical_name="Attention Is All You Need",
+        display_name="Attention Is All You Need",
+        node_type="Paper",
+        metadata_json={"source": "seed"},
+    )
+    # 3. Ghost duplicate GraphNode for Transformer (document_id is None, created from citation extraction)
+    node_trans_ghost = GraphNodeModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        document_id=None,
+        canonical_name="attention is all you need",
+        display_name="Attention Is All You Need",
+        node_type="Paper",
+        metadata_json={"source": "reference_extraction"},
+    )
+    # 4. Primary GraphNode for BERT
+    node_bert_primary = GraphNodeModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        document_id=doc_bert.id,
+        canonical_name="BERT: Pre-training",
+        display_name="BERT: Pre-training",
+        node_type="Paper",
+        metadata_json={"source": "seed"},
+    )
+    db_session.add_all([node_trans_primary, node_trans_ghost, node_bert_primary])
+    await db_session.flush()
+
+    # 5. Citation edge: BERT cites the ghost node (not the primary node)
+    edge_citation = GraphEdgeModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        source_node_id=node_bert_primary.id,
+        target_node_id=node_trans_ghost.id,
+        edge_type="CITES",
+        weight=1.0,
+    )
+    db_session.add(edge_citation)
+    await db_session.commit()
+
+    # 6. Fetch graph via API
+    res = await async_client.get("/api/v1/library/graph", headers=auth_headers)
+    assert res.status_code == 200
+    data = res.json()["data"]
+
+    # Deduplication assertions:
+    paper_nodes = [n for n in data["nodes"] if n["type"] == "Paper"]
+    paper_labels = [n["label"] for n in paper_nodes]
+
+    # Exactly 2 distinct paper labels, zero duplicates
+    assert len(paper_nodes) == 2
+    assert "Attention Is All You Need" in paper_labels
+    assert "BERT: Pre-training" in paper_labels
+
+    # Primary node was preserved, ghost node was removed
+    paper_ids = {n["id"] for n in paper_nodes}
+    assert str(node_trans_primary.id) in paper_ids
+    assert str(node_trans_ghost.id) not in paper_ids
+
+    # Citation edge was remapped from ghost node to primary node
+    assert len(data["edges"]) == 1
+    edge = data["edges"][0]
+    assert edge["source"] == str(node_bert_primary.id)
+    assert edge["target"] == str(node_trans_primary.id)
+    assert edge["relation"] == "CITES"
