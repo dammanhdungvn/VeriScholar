@@ -11,6 +11,7 @@ import { SettingsPage } from "@/features/auth/components/SettingsPage";
 import { LibraryPage } from "@/features/library/components/LibraryPage";
 import { DiscoveryPage } from "@/features/discovery/components/DiscoveryPage";
 import { WikiGraphPage } from "@/features/wiki/components/WikiGraphPage";
+import { ClusterSynthesisWorkspacePage } from "@/features/library/components/ClusterSynthesisWorkspacePage";
 import { SessionsManagerPage } from "@/features/sessions/components/SessionsManagerPage";
 
 function LegacySessionRedirect() {
@@ -70,6 +71,10 @@ export const appRoutes: RouteObject[] = [
       {
         path: "/graph",
         element: <WikiGraphPage />,
+      },
+      {
+        path: "/graph/clusters/:clusterId",
+        element: <ClusterSynthesisWorkspacePage />,
       },
       {
         path: "/wiki-graph",

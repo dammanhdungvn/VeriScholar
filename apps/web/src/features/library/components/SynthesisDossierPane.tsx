@@ -8,6 +8,8 @@ import {
   Loader2,
   Table as TableIcon,
   Compass,
+  ArrowUpDown,
+  ExternalLink,
 } from "lucide-react";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { libraryApi } from "../api/libraryApi";
@@ -21,13 +23,53 @@ export interface TradeOffMatrixTableProps {
   matrix: TradeOffMatrixItem[];
   onSelectPaperTitle?: (title: string) => void;
   className?: string;
+  isFullWidth?: boolean;
+  userDocuments?: Array<{ id: string; title: string; session_id?: string | null }>;
+  onReadPaper?: (documentId: string, sessionId?: string | null) => void;
+  onViewInGraph?: (paperTitle: string) => void;
+  onDiscover?: (paperTitle: string) => void;
 }
+
+type SortField = "paper_title" | "year" | "core_mechanism" | "primary_advantage" | "major_limitation";
 
 export function TradeOffMatrixTable({
   matrix,
   onSelectPaperTitle,
   className,
+  isFullWidth,
+  userDocuments,
+  onReadPaper,
+  onViewInGraph,
+  onDiscover,
 }: TradeOffMatrixTableProps) {
+  const [sortField, setSortField] = useState<SortField | null>(null);
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
+
+  const handleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSortField(field);
+      setSortDirection("asc");
+    }
+  };
+
+  const sortedMatrix = useMemo(() => {
+    if (!sortField || !matrix) return matrix;
+    return [...matrix].sort((a, b) => {
+      const valA = a[sortField];
+      const valB = b[sortField];
+      if (valA === valB) return 0;
+      if (valA === null || valA === undefined) return 1;
+      if (valB === null || valB === undefined) return -1;
+      const comp =
+        typeof valA === "number" && typeof valB === "number"
+          ? valA - valB
+          : String(valA).localeCompare(String(valB));
+      return sortDirection === "asc" ? comp : -comp;
+    });
+  }, [matrix, sortField, sortDirection]);
+
   if (!matrix || matrix.length === 0) {
     return (
       <div className="p-4 text-center text-xs text-zinc-500 font-sans italic border border-[#282522] rounded-xl bg-[#141210]">
@@ -35,6 +77,19 @@ export function TradeOffMatrixTable({
       </div>
     );
   }
+
+  const hasActionsColumn = Boolean(isFullWidth || userDocuments?.length);
+
+  const resolveDoc = (title: string) => {
+    if (!userDocuments || userDocuments.length === 0) return null;
+    const clean = title.trim().toLowerCase();
+    return userDocuments.find(
+      (d) =>
+        d.title.trim().toLowerCase() === clean ||
+        clean.includes(d.title.trim().toLowerCase()) ||
+        d.title.trim().toLowerCase().includes(clean)
+    );
+  };
 
   return (
     <div
@@ -46,52 +101,153 @@ export function TradeOffMatrixTable({
       <table className="w-full text-left text-xs border-collapse">
         <thead>
           <tr className="border-b border-[#282522] bg-[#1a1816] text-zinc-400 font-mono text-[11px] uppercase tracking-wider">
-            <th className="py-2.5 px-3 font-semibold">Paper Title</th>
-            <th className="py-2.5 px-2 font-semibold text-center w-16">Year</th>
-            <th className="py-2.5 px-3 font-semibold">Core Mechanism</th>
-            <th className="py-2.5 px-3 font-semibold text-emerald-400">Primary Advantage</th>
-            <th className="py-2.5 px-3 font-semibold text-amber-400">Major Limitation</th>
+            <th className="py-2.5 px-3 font-semibold">
+              <button
+                type="button"
+                onClick={() => handleSort("paper_title")}
+                className="flex items-center gap-1 hover:text-zinc-200 transition-colors cursor-pointer"
+              >
+                <span>Paper Title</span>
+                <ArrowUpDown className="w-3 h-3 opacity-60" />
+              </button>
+            </th>
+            <th className="py-2.5 px-2 font-semibold text-center w-16">
+              <button
+                type="button"
+                onClick={() => handleSort("year")}
+                className="flex items-center justify-center gap-1 w-full hover:text-zinc-200 transition-colors cursor-pointer"
+              >
+                <span>Year</span>
+                <ArrowUpDown className="w-3 h-3 opacity-60" />
+              </button>
+            </th>
+            <th className="py-2.5 px-3 font-semibold">
+              <button
+                type="button"
+                onClick={() => handleSort("core_mechanism")}
+                className="flex items-center gap-1 hover:text-zinc-200 transition-colors cursor-pointer"
+              >
+                <span>Core Mechanism</span>
+                <ArrowUpDown className="w-3 h-3 opacity-60" />
+              </button>
+            </th>
+            <th className="py-2.5 px-3 font-semibold text-emerald-400">
+              <button
+                type="button"
+                onClick={() => handleSort("primary_advantage")}
+                className="flex items-center gap-1 hover:text-emerald-300 transition-colors cursor-pointer"
+              >
+                <span>Primary Advantage</span>
+                <ArrowUpDown className="w-3 h-3 opacity-60" />
+              </button>
+            </th>
+            <th className="py-2.5 px-3 font-semibold text-amber-400">
+              <button
+                type="button"
+                onClick={() => handleSort("major_limitation")}
+                className="flex items-center gap-1 hover:text-amber-300 transition-colors cursor-pointer"
+              >
+                <span>Major Limitation</span>
+                <ArrowUpDown className="w-3 h-3 opacity-60" />
+              </button>
+            </th>
+            {hasActionsColumn && (
+              <th className="py-2.5 px-3 font-semibold text-zinc-400 min-w-[160px]">
+                Status & Actions
+              </th>
+            )}
           </tr>
         </thead>
         <tbody className="divide-y divide-[#24211e]">
-          {matrix.map((row, idx) => (
-            <tr
-              key={`${row.paper_title}-${idx}`}
-              className="hover:bg-[#1f1d1a] transition-colors group"
-            >
-              <td className="py-2.5 px-3 font-medium text-zinc-200">
-                {onSelectPaperTitle ? (
-                  <button
-                    type="button"
-                    onClick={() => onSelectPaperTitle(row.paper_title)}
-                    className="text-left font-serif hover:text-[#f59e0b] hover:underline transition-colors cursor-pointer"
-                  >
-                    {row.paper_title}
-                  </button>
-                ) : (
-                  <span className="font-serif">{row.paper_title}</span>
-                )}
-              </td>
-              <td className="py-2.5 px-2 text-center text-zinc-400 font-mono text-[11px]">
-                {row.year ? (
-                  <span className="px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700">
-                    {row.year}
+          {sortedMatrix.map((row, idx) => {
+            const matchedDoc = resolveDoc(row.paper_title);
+
+            return (
+              <tr
+                key={`${row.paper_title}-${idx}`}
+                className="hover:bg-[#1f1d1a] transition-colors group"
+              >
+                <td className="py-2.5 px-3 font-medium text-zinc-200">
+                  {onSelectPaperTitle ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectPaperTitle(row.paper_title)}
+                      className="text-left font-serif hover:text-[#f59e0b] hover:underline transition-colors cursor-pointer"
+                    >
+                      {row.paper_title}
+                    </button>
+                  ) : (
+                    <span className="font-serif">{row.paper_title}</span>
+                  )}
+                </td>
+                <td className="py-2.5 px-2 text-center text-zinc-400 font-mono text-[11px]">
+                  {row.year ? (
+                    <span className="px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700">
+                      {row.year}
+                    </span>
+                  ) : (
+                    "-"
+                  )}
+                </td>
+                <td className="py-2.5 px-3 text-zinc-300 leading-snug">
+                  {row.core_mechanism}
+                </td>
+                <td className="py-2.5 px-3 text-emerald-300 leading-snug">
+                  <span className="inline-block px-2 py-0.5 rounded bg-emerald-950/40 text-emerald-300 border border-emerald-500/30 text-xs">
+                    {row.primary_advantage}
                   </span>
-                ) : (
-                  "-"
+                </td>
+                <td className="py-2.5 px-3 text-amber-300 leading-snug">
+                  <span className="inline-block px-2 py-0.5 rounded bg-amber-950/40 text-amber-300 border border-amber-500/30 text-xs">
+                    {row.major_limitation}
+                  </span>
+                </td>
+                {hasActionsColumn && (
+                  <td className="py-2.5 px-3 text-zinc-300">
+                    {matchedDoc ? (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                          In Library
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onReadPaper?.(matchedDoc.id, matchedDoc.session_id)}
+                          className="text-[11px] px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 hover:border-zinc-600 transition-colors cursor-pointer"
+                        >
+                          Read Paper
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onViewInGraph?.(row.paper_title)}
+                          className="text-[11px] px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 hover:border-zinc-600 transition-colors cursor-pointer"
+                        >
+                          View in Graph
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-medium text-zinc-400 border border-zinc-700 bg-zinc-800/50">
+                          Cited Landmark
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onDiscover
+                              ? onDiscover(row.paper_title)
+                              : window.open(`/search?q=${encodeURIComponent(row.paper_title)}`, "_blank")
+                          }
+                          className="text-[11px] px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 hover:border-zinc-600 transition-colors flex items-center gap-1 cursor-pointer"
+                        >
+                          <span>Discover</span>
+                          <ExternalLink className="w-2.5 h-2.5 text-zinc-400" />
+                        </button>
+                      </div>
+                    )}
+                  </td>
                 )}
-              </td>
-              <td className="py-2.5 px-3 text-zinc-300 leading-snug">
-                {row.core_mechanism}
-              </td>
-              <td className="py-2.5 px-3 text-emerald-300 leading-snug">
-                {row.primary_advantage}
-              </td>
-              <td className="py-2.5 px-3 text-amber-300 leading-snug">
-                {row.major_limitation}
-              </td>
-            </tr>
-          ))}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -108,6 +264,7 @@ export interface SynthesisDossierPaneProps {
   data?: ClusterSynthesisResponse | null;
   onSelectPaperTitle?: (title: string) => void;
   className?: string;
+  isFullWidth?: boolean;
 }
 
 // Module-level cache for living synthesis responses
@@ -123,6 +280,7 @@ export function SynthesisDossierPane({
   data: propsData,
   onSelectPaperTitle,
   className,
+  isFullWidth,
 }: SynthesisDossierPaneProps) {
   const cacheKey = useMemo(() => {
     if (propsData?.cluster_id) return propsData.cluster_id;
@@ -230,7 +388,9 @@ export function SynthesisDossierPane({
     <aside
       aria-label="Living Synthesis Dossier Panel"
       className={cn(
-        "w-[560px] max-w-full h-full flex flex-col bg-[#0f0e0d] text-[#f4f1ea] border-l border-[#282522] shadow-2xl z-30 font-sans select-text overflow-hidden transition-all duration-300",
+        isFullWidth
+          ? "w-full max-w-none h-full flex flex-col bg-[#0f0e0d] text-[#f4f1ea] border-0 shadow-none z-30 font-sans select-text overflow-hidden transition-all duration-300"
+          : "w-[560px] max-w-full h-full flex flex-col bg-[#0f0e0d] text-[#f4f1ea] border-l border-[#282522] shadow-2xl z-30 font-sans select-text overflow-hidden transition-all duration-300",
         className
       )}
     >

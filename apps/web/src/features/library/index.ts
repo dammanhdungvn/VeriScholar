@@ -6,3 +6,5 @@ export * from "./components/FolderTreeView";
 export * from "./components/KnowledgeSubgraphViewer";
 export * from "./components/BibliometricsPriorWorksCard";
 export * from "./components/LibraryWorkspaceView";
+export * from "./components/SynthesisDossierPane";
+export * from "./components/ClusterSynthesisWorkspacePage";

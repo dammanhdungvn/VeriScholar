@@ -1,5 +1,6 @@
 import { apiClient, resolveApiUrl } from "@/lib/api-client";
 import { AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
+import { documentsApi } from "@/features/documents/api/documentsApi";
 import type {
   GraphQueryRequest,
   GraphQueryResponseData,
@@ -72,6 +73,17 @@ export const libraryApi = {
   },
 
   /**
+   * Alias for getLibraryGraph
+   */
+  async getGraph(
+    folderIdOrOptions?: string | null | { folderId?: string | null; includeSubfolders?: boolean; includeBenchmarks?: boolean },
+    includeSubfolders: boolean = true,
+    includeBenchmarks: boolean = false
+  ): Promise<LibraryGraphResponseData> {
+    return this.getLibraryGraph(folderIdOrOptions, includeSubfolders, includeBenchmarks);
+  },
+
+  /**
    * Get 3-Second Technical Delta and 1-hop lineage for a paper
    */
   async getTechnicalDelta(documentId: string): Promise<TechnicalDeltaResponse> {
@@ -90,6 +102,25 @@ export const libraryApi = {
       body: JSON.stringify(payload),
     });
     return res?.data ?? res;
+  },
+
+  /**
+   * Alias for synthesizeCluster
+   */
+  async getClusterSynthesis(payload: ClusterSynthesisRequest): Promise<ClusterSynthesisResponse> {
+    return this.synthesizeCluster(payload);
+  },
+
+  /**
+   * Get user documents list from library
+   */
+  async getDocuments(params?: any): Promise<any[]> {
+    try {
+      const res = await documentsApi.listDocuments(params);
+      return Array.isArray(res) ? res : res?.data ?? [];
+    } catch {
+      return [];
+    }
   },
 
   /**
