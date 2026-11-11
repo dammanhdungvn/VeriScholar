@@ -86,12 +86,12 @@ describe("subgraphBuilder - Induced Bridge Edge Synthesizer & Strict Subgraph Fi
   ];
 
   const sampleEdges: LibraryGraphEdge[] = [
-    { source: "paper-1", target: "method-1", relation: "PROPOSES", label: "Đề xuất", weight: 1 },
-    { source: "paper-1", target: "formula-1", relation: "DEFINED_IN", label: "Định nghĩa", weight: 1 },
-    { source: "paper-2", target: "formula-1", relation: "REQUIRES", label: "Yêu cầu", weight: 1 },
-    { source: "paper-1", target: "dataset-1", relation: "EVALUATED_ON", label: "Đánh giá trên", weight: 1 },
-    { source: "paper-1", target: "metric-1", relation: "ACHIEVES", label: "Đạt chỉ số", weight: 1 },
-    { source: "formula-2", target: "formula-1", relation: "DERIVES_FROM", label: "Kế thừa", weight: 1 },
+    { source: "paper-1", target: "method-1", relation: "PROPOSES", label: "Proposes", weight: 1 },
+    { source: "paper-1", target: "formula-1", relation: "DEFINED_IN", label: "Defined in", weight: 1 },
+    { source: "paper-2", target: "formula-1", relation: "REQUIRES", label: "Requires", weight: 1 },
+    { source: "paper-1", target: "dataset-1", relation: "EVALUATED_ON", label: "Evaluated on", weight: 1 },
+    { source: "paper-1", target: "metric-1", relation: "ACHIEVES", label: "Achieves", weight: 1 },
+    { source: "formula-2", target: "formula-1", relation: "DERIVES_FROM", label: "Derives from", weight: 1 },
   ];
 
   it("1. Excludes Dataset and MetricResult when entityType === 'all' and showBenchmarks === false, includes when showBenchmarks === true", () => {
@@ -172,8 +172,9 @@ describe("subgraphBuilder - Induced Bridge Edge Synthesizer & Strict Subgraph Fi
     expect(bridgeEdge).toBeDefined();
     expect(bridgeEdge).toMatchObject({
       relation: "BRIDGE",
+      label: "Bridge",
       isBridge: true,
-      bridgeReason: "Chung công thức/khái niệm: Scaled Dot-Product",
+      bridgeReason: "Shared concept: Scaled Dot-Product",
       bridgeCount: 1,
     });
   });
@@ -182,8 +183,8 @@ describe("subgraphBuilder - Induced Bridge Edge Synthesizer & Strict Subgraph Fi
     // Add another hidden connection between paper-1 and paper-2 via formula-2
     const edgesWithMultipleHubs: LibraryGraphEdge[] = [
       ...sampleEdges,
-      { source: "paper-1", target: "formula-2", relation: "PROPOSES", label: "Đề xuất", weight: 1 },
-      { source: "paper-2", target: "formula-2", relation: "REQUIRES", label: "Yêu cầu", weight: 1 },
+      { source: "paper-1", target: "formula-2", relation: "PROPOSES", label: "Proposes", weight: 1 },
+      { source: "paper-2", target: "formula-2", relation: "REQUIRES", label: "Requires", weight: 1 },
     ];
 
     const result = buildFilteredSubgraph(sampleNodes, edgesWithMultipleHubs, {
@@ -200,8 +201,9 @@ describe("subgraphBuilder - Induced Bridge Edge Synthesizer & Strict Subgraph Fi
     // Must be deduplicated into exactly 1 bridge edge
     expect(bridgesBetween1And2.length).toBe(1);
     const bridge = bridgesBetween1And2[0];
+    expect(bridge.label).toBe("Bridge");
     expect(bridge.bridgeCount).toBe(2);
-    expect(bridge.bridgeReason).toContain("Chung 2 công thức/khái niệm:");
+    expect(bridge.bridgeReason).toContain("Shared 2 concepts:");
     expect(bridge.bridgeReason).toContain("Scaled Dot-Product");
     expect(bridge.bridgeReason).toContain("Multi-Head Attention");
   });
@@ -209,7 +211,7 @@ describe("subgraphBuilder - Induced Bridge Edge Synthesizer & Strict Subgraph Fi
   it("3c. Does NOT synthesize bridge edge if visible nodes already have a direct edge", () => {
     const edgesWithDirect: LibraryGraphEdge[] = [
       ...sampleEdges,
-      { source: "paper-1", target: "paper-2", relation: "CITES", label: "Trích dẫn", weight: 1 },
+      { source: "paper-1", target: "paper-2", relation: "CITES", label: "Cites", weight: 1 },
     ];
 
     const result = buildFilteredSubgraph(sampleNodes, edgesWithDirect, {
@@ -246,10 +248,10 @@ describe("subgraphBuilder - Induced Bridge Edge Synthesizer & Strict Subgraph Fi
 
     const edges: LibraryGraphEdge[] = [
       // Direct edge between f-2 and f-1
-      { source: "f-2", target: "f-1", relation: "DERIVES_FROM", label: "Kế thừa", weight: 1 },
+      { source: "f-2", target: "f-1", relation: "DERIVES_FROM", label: "Derives from", weight: 1 },
       // 2-hop connection between f-2 and f-3 via concept-imb
-      { source: "f-2", target: "concept-imb", relation: "SOLVES_BOTTLENECK", label: "Giải quyết", weight: 1 },
-      { source: "f-3", target: "concept-imb", relation: "SOLVES_BOTTLENECK", label: "Giải quyết", weight: 1 },
+      { source: "f-2", target: "concept-imb", relation: "SOLVES_BOTTLENECK", label: "Solves bottleneck", weight: 1 },
+      { source: "f-3", target: "concept-imb", relation: "SOLVES_BOTTLENECK", label: "Solves bottleneck", weight: 1 },
     ];
 
     const result = buildFilteredSubgraph(nodes, edges, {
@@ -274,7 +276,8 @@ describe("subgraphBuilder - Induced Bridge Edge Synthesizer & Strict Subgraph Fi
     );
     expect(bridgeEdge).toBeDefined();
     expect(bridgeEdge?.relation).toBe("BRIDGE");
-    expect(bridgeEdge?.bridgeReason).toBe("Chung công thức/khái niệm: Class Imbalance");
+    expect(bridgeEdge?.label).toBe("Bridge");
+    expect(bridgeEdge?.bridgeReason).toBe("Shared concept: Class Imbalance");
   });
 
   it("5. Search filtering narrows strictly without leaving dangling edges or self-loops", () => {
@@ -285,7 +288,7 @@ describe("subgraphBuilder - Induced Bridge Edge Synthesizer & Strict Subgraph Fi
 
     const edgesWithSelfLoop: LibraryGraphEdge[] = [
       ...sampleEdges,
-      { source: "paper-1", target: "paper-1", relation: "CITES", label: "Tự trích", weight: 1 },
+      { source: "paper-1", target: "paper-1", relation: "CITES", label: "Self citation", weight: 1 },
     ];
 
     // Search for "Transformer"

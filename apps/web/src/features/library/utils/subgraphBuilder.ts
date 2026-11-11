@@ -48,7 +48,7 @@ export function buildFilteredSubgraph(
   const searchQuery = options.searchQuery?.trim().toLowerCase() || "";
   const selectedCommunityId = options.selectedCommunityId ?? null;
 
-  // 1. Compute canonical category counts across rawNodes
+  // 1. Primary entity counts across rawNodes (Primary: 'all' and 'Paper'; 'Benchmark' deprecated)
   const paperCount = rawNodes.filter((n) => n.type === "Paper").length;
   const methodCount = rawNodes.filter((n) => n.type === "Method" || n.type === "Concept").length;
   const formulaCount = rawNodes.filter((n) => n.type === "Formula").length;
@@ -60,6 +60,7 @@ export function buildFilteredSubgraph(
     Paper: paperCount,
     Method: methodCount,
     Formula: formulaCount,
+    /** @deprecated Benchmark toggle is removed in pure paper epistemic canvas */
     Benchmark: benchmarkCount,
   };
 
@@ -198,14 +199,14 @@ export function buildFilteredSubgraph(
     const hubNames = entry.hubs.map((h) => h.label || h.name || h.id);
     const bridgeReason =
       count === 1
-        ? `Chung công thức/khái niệm: ${hubNames[0]}`
-        : `Chung ${count} công thức/khái niệm: ${hubNames.join(", ")}`;
+        ? `Shared concept: ${hubNames[0]}`
+        : `Shared ${count} concepts: ${hubNames.join(", ")}`;
 
     bridgeEdges.push({
       source: entry.u,
       target: entry.v,
       relation: "BRIDGE",
-      label: "Cầu nối",
+      label: "Bridge",
       weight: count,
       isBridge: true,
       bridgeReason,
