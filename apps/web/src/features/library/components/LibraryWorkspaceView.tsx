@@ -816,15 +816,26 @@ function DocumentGrid({
                 </td>
                 <td className="py-3 px-4 text-muted dark:text-zinc-400">
                   {doc.authors && doc.authors.length > 0 ? (
-                    <span title={doc.authors.join(", ")} className="line-clamp-1 max-w-[220px]">
-                      {doc.authors.join(", ")}
+                    <span
+                      title={doc.authors.join(", ")}
+                      className="line-clamp-1 max-w-[220px]"
+                    >
+                      {doc.authors.length <= 3
+                        ? doc.authors.join(", ")
+                        : `${doc.authors[0]} et al.`}
                     </span>
                   ) : (
                     "—"
                   )}
                 </td>
                 <td className="py-3 px-4 text-muted dark:text-zinc-400 font-mono">
-                  {doc.publication_year ?? doc.year ?? "—"}
+                  {(doc.publication_year ?? doc.year) ? (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-black/5 dark:bg-[#181614] text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-[#282522]">
+                      {doc.publication_year ?? doc.year}
+                    </span>
+                  ) : (
+                    "—"
+                  )}
                 </td>
                 <td className="py-3 px-4">
                   <span
@@ -963,8 +974,13 @@ function DocumentGrid({
             </h4>
 
             {doc.authors && doc.authors.length > 0 ? (
-              <p className="text-[11px] text-muted dark:text-zinc-400 line-clamp-1 mb-2">
-                {doc.authors.join(", ")}
+              <p
+                className="text-[11px] text-muted dark:text-zinc-400 line-clamp-1 mb-2"
+                title={doc.authors.join(", ")}
+              >
+                {doc.authors.length <= 3
+                  ? doc.authors.join(", ")
+                  : `${doc.authors[0]} et al.`}
               </p>
             ) : (
               <p className="text-[11px] text-muted/60 dark:text-zinc-500 line-clamp-1 mb-2 italic">

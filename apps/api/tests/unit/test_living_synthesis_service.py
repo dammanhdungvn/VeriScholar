@@ -391,4 +391,3 @@ async def test_skips_db_persistence_when_user_id_is_none():
         assert res["cluster_id"] == "cluster-nouser"
         mock_db.add.assert_not_called()
         mock_db.commit.assert_not_called()
-

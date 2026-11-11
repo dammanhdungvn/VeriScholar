@@ -225,7 +225,7 @@ describe("LibraryWorkspaceViewFix (Task 6)", () => {
           id: "doc-sample-1",
           filename: "attention_is_all_you_need.pdf",
           title: "Attention Is All You Need",
-          authors: ["Vaswani et al."],
+          authors: ["Ashish Vaswani", "Noam Shazeer"],
           publication_year: 2017,
           status: "completed",
           is_persistent: true,
@@ -264,6 +264,64 @@ describe("LibraryWorkspaceViewFix (Task 6)", () => {
       expect(screen.getByText("Document")).toBeInTheDocument();
       expect(screen.getByText("Authors")).toBeInTheDocument();
       expect(screen.getByText("Year")).toBeInTheDocument();
+
+      // Step 1: Verify authors and year rendering in Library table without showing '—'
+      expect(screen.getByText("Ashish Vaswani, Noam Shazeer")).toBeInTheDocument();
+      expect(screen.getByText("2017")).toBeInTheDocument();
+      expect(screen.queryByText("—")).not.toBeInTheDocument();
+    });
+
+    it("formats authors cleanly with 'et al.' for >3 authors and renders year badge or dash", async () => {
+      const mockVariousDocs = {
+        data: [
+          {
+            id: "doc-team",
+            filename: "team_paper.pdf",
+            title: "Scaling Laws for Neural Language Models",
+            authors: ["Jared Kaplan", "Sam McCandlish", "Tom Henighan", "Tom B. Brown"],
+            publication_year: 2020,
+            status: "completed",
+            is_persistent: true,
+            created_at: "2026-11-01T00:00:00Z",
+          },
+          {
+            id: "doc-unknown",
+            filename: "untitled.pdf",
+            title: "Untitled Manuscript",
+            authors: null,
+            publication_year: null,
+            status: "completed",
+            is_persistent: true,
+            created_at: "2026-11-01T00:00:00Z",
+          },
+        ],
+        meta: { total: 2, page: 1, per_page: 24, total_pages: 1, request_id: "req-various", timestamp: "2026-11-01T00:00:00Z" },
+        links: mockLinks,
+      };
+
+      vi.spyOn(documentsApi, "listDocuments").mockResolvedValue(mockVariousDocs as any);
+      vi.spyOn(foldersApi, "listFolders").mockResolvedValue([]);
+
+      renderWithProviders(<LibraryWorkspaceView />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Scaling Laws for Neural Language Models")).toBeInTheDocument();
+      });
+
+      // > 3 authors: first author + et al. with tooltip title containing all authors
+      const etAlSpan = screen.getByText("Jared Kaplan et al.");
+      expect(etAlSpan).toBeInTheDocument();
+      expect(etAlSpan).toHaveAttribute(
+        "title",
+        "Jared Kaplan, Sam McCandlish, Tom Henighan, Tom B. Brown"
+      );
+
+      // Year badge
+      expect(screen.getByText("2020")).toBeInTheDocument();
+
+      // Missing authors and year: both show dash "—"
+      const dashes = screen.getAllByText("—");
+      expect(dashes.length).toBeGreaterThanOrEqual(2);
     });
 
     it("persists viewLayout to localStorage when toggling to 'grid' and back to 'list'", async () => {
