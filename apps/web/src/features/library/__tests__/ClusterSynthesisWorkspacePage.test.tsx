@@ -80,12 +80,41 @@ describe("ClusterSynthesisWorkspacePage", () => {
 
     await waitFor(() => {
       expect(screen.getAllByText(/Attention Mechanisms Cluster/i).length).toBeGreaterThan(0);
-      expect(screen.getByText(/Back to Knowledge Graph/i)).toBeInTheDocument();
-      expect(screen.getByText(/Export CSV/i)).toBeInTheDocument();
-      expect(screen.getByText(/Copy Academic Synthesis/i)).toBeInTheDocument();
+      // Breadcrumbs
+      expect(screen.getByText(/Bản đồ Tri thức/i)).toBeInTheDocument();
+      expect(screen.getByText(/Các Cụm Nghiên cứu/i)).toBeInTheDocument();
+      // Back button & Actions
+      expect(screen.getByText(/Quay lại Bản đồ Đồ thị/i)).toBeInTheDocument();
+      expect(screen.getByText(/Xuất dữ liệu CSV/i)).toBeInTheDocument();
+      expect(screen.getByText(/Sao chép Báo cáo Tổng hợp/i)).toBeInTheDocument();
+      // Section 1 Header & Cards
+      expect(screen.getByText(/ĐÚC KẾT CỐT LÕI CỦA CỤM/i)).toBeInTheDocument();
+      expect(screen.getByText(/Phạm vi & Mô thức nghiên cứu/i)).toBeInTheDocument();
+      expect(screen.getByText(/Những Đột phá Cốt lõi/i)).toBeInTheDocument();
+      expect(screen.getByText(/Điểm nghẽn & Thách thức Mở/i)).toBeInTheDocument();
+      // Section 2 Header
+      expect(screen.getByText(/MA TRẬN ĐỐI SÁNH CƠ CHẾ KỸ THUẬT/i)).toBeInTheDocument();
+      // Search placeholder
+      expect(
+        screen.getByPlaceholderText(/Tìm kiếm cơ chế, bài báo hoặc tác giả.../i)
+      ).toBeInTheDocument();
+      // Table Column Headers
+      expect(screen.getByText(/Tên bài báo/i)).toBeInTheDocument();
+      expect(screen.getByText(/Năm/i)).toBeInTheDocument();
+      expect(screen.getByText(/Cơ chế cốt lõi/i)).toBeInTheDocument();
+      expect(screen.getByText(/Ưu thế vượt trội/i)).toBeInTheDocument();
+      expect(screen.getByText(/Hạn chế chính/i)).toBeInTheDocument();
+      // Section 3 Header
+      expect(
+        screen.getByText(/GỢI Ý HƯỚNG NGHIÊN CỨU & ĐỀ TÀI TIỀM NĂNG/i)
+      ).toBeInTheDocument();
+      // Data items
       expect(screen.getByText(/Self-Attention/i)).toBeInTheDocument();
       expect(screen.getAllByText(/Parallel training/i).length).toBeGreaterThan(0);
       expect(screen.getAllByText(/Sub-quadratic sequence scaling/i).length).toBeGreaterThan(0);
+      // Zero developer jargon
+      expect(screen.queryByText(/bento grid/i)).toBeNull();
+      expect(screen.queryByText(/elicit pattern/i)).toBeNull();
     });
   });
 
@@ -101,11 +130,11 @@ describe("ClusterSynthesisWorkspacePage", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Cluster not found in current library/i)).toBeInTheDocument();
-      expect(screen.getByText(/Back to Knowledge Graph/i)).toBeInTheDocument();
+      expect(screen.getByText(/Không tìm thấy cụm nghiên cứu trong thư viện hiện tại/i)).toBeInTheDocument();
+      expect(screen.getByText(/Quay lại Bản đồ Đồ thị/i)).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText(/Back to Knowledge Graph/i));
+    fireEvent.click(screen.getByText(/Quay lại Bản đồ Đồ thị/i));
     expect(mockNavigate).toHaveBeenCalledWith("/graph");
   });
 
@@ -139,10 +168,10 @@ describe("ClusterSynthesisWorkspacePage", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Export CSV/i)).toBeInTheDocument();
+      expect(screen.getByText(/Xuất dữ liệu CSV/i)).toBeInTheDocument();
     });
 
-    const exportBtn = screen.getByText(/Export CSV/i);
+    const exportBtn = screen.getByText(/Xuất dữ liệu CSV/i);
     fireEvent.click(exportBtn);
 
     expect(createObjectURLMock).toHaveBeenCalled();
@@ -170,10 +199,10 @@ describe("ClusterSynthesisWorkspacePage", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Copy Academic Synthesis/i)).toBeInTheDocument();
+      expect(screen.getByText(/Sao chép Báo cáo Tổng hợp/i)).toBeInTheDocument();
     });
 
-    const copyBtn = screen.getByText(/Copy Academic Synthesis/i);
+    const copyBtn = screen.getByText(/Sao chép Báo cáo Tổng hợp/i);
     await act(async () => {
       fireEvent.click(copyBtn);
     });
@@ -204,17 +233,49 @@ describe("ClusterSynthesisWorkspacePage", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Read Full Narrative Thesis/i)).toBeInTheDocument();
+      expect(screen.getByText(/Xem Toàn Văn Luận Điểm Tổng Hợp/i)).toBeInTheDocument();
     });
 
     // Toggle full narrative thesis
-    fireEvent.click(screen.getByText(/Read Full Narrative Thesis/i));
-    expect(screen.getByText(/Hide Narrative Thesis/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/Xem Toàn Văn Luận Điểm Tổng Hợp/i));
+    expect(screen.getByText(/Thu gọn Luận điểm Tổng hợp/i)).toBeInTheDocument();
 
     // Draft exploration button
-    const draftBtns = screen.getAllByRole("button", { name: /Draft Exploration/i });
+    const draftBtns = screen.getAllByRole("button", { name: /Bắt đầu viết đề cương ↗/i });
     expect(draftBtns.length).toBeGreaterThan(0);
     fireEvent.click(draftBtns[0]);
     expect(mockNavigate).toHaveBeenCalledWith("/writing", expect.anything());
+
+    // Copy individual frontier
+    const copyBtns = screen.getAllByRole("button", { name: /^Sao chép$/i });
+    expect(copyBtns.length).toBeGreaterThan(0);
+    await act(async () => {
+      fireEvent.click(copyBtns[0]);
+    });
+    expect(writeTextMock).toHaveBeenCalledWith("Sub-quadratic sequence scaling");
+  });
+
+  it("renders localized empty states when cluster synthesis has empty data", async () => {
+    vi.mocked(libraryApi.getGraph).mockResolvedValue(mockGraph as any);
+    vi.mocked(libraryApi.getClusterSynthesis).mockResolvedValue({
+      cluster_id: "1",
+      topic_name: "Empty Cluster",
+      synthesis_narrative_markdown: "",
+      trade_off_matrix: [],
+      open_frontiers: [],
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/graph/clusters/1"]}>
+        <Routes>
+          <Route path="/graph/clusters/:clusterId" element={<ClusterSynthesisWorkspacePage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Chưa ghi nhận ưu thế vượt trội riêng biệt/i)).toBeInTheDocument();
+      expect(screen.getByText(/Chưa có dữ liệu đối chiếu cơ chế cho cụm nghiên cứu này/i)).toBeInTheDocument();
+    });
   });
 });
