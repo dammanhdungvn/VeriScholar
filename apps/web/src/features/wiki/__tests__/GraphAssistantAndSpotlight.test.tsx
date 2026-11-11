@@ -107,40 +107,6 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
       total_nodes: 2,
       total_edges: 1,
     });
-
-    vi.spyOn(libraryApi, "listWikiPages").mockResolvedValue([
-      {
-        id: "w-1",
-        slug: "attention-mechanism",
-        title: "Self-Attention Mechanism",
-        page_type: "concept",
-        markdown_content: "Chi tiết cơ chế Self-Attention...",
-        yaml_metadata: {},
-        wikilinks: ["transformer"],
-        created_at: "2026-10-25T10:00:00Z",
-        updated_at: "2026-10-25T10:00:00Z",
-      },
-    ]);
-
-    vi.spyOn(libraryApi, "getWikiPage").mockResolvedValue({
-      id: "w-1",
-      slug: "attention-mechanism",
-      title: "Self-Attention Mechanism",
-      page_type: "concept",
-      markdown_content: "Chi tiết cơ chế Self-Attention...",
-      yaml_metadata: {},
-      wikilinks: ["transformer"],
-      created_at: "2026-10-25T10:00:00Z",
-      updated_at: "2026-10-25T10:00:00Z",
-    });
-
-    vi.spyOn(libraryApi, "getResearchGaps").mockResolvedValue({
-      total_papers_analyzed: 2,
-      identified_limitations: [],
-      unsolved_frontiers: [],
-      recommended_directions: [],
-      synthesized_matrix_markdown: "",
-    });
   });
 
   afterEach(() => {
@@ -263,86 +229,6 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     await waitFor(() => {
       const canvasEl = screen.getByTestId("knowledge-graph-canvas");
       expect(canvasEl).toHaveAttribute("data-spotlight-nodes", "doc-1,doc-2");
-    });
-  });
-
-  it("displays floating pill [ Xem cụm liên quan trên đồ thị ] when switching to Wiki tab while spotlight is active, and clicking switches back to Graph tab", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: any) => {
-      const url = typeof input === "string" ? input : input.url;
-      if (url.includes("/library/graph/chat:stream")) {
-        return createSSEStreamResponse([
-          {
-            event: "graph_spotlight",
-            data: {
-              node_ids: ["doc-1", "doc-2"],
-              edge_ids: [],
-              path_order: [],
-            },
-          },
-          { event: "done", data: { status: "completed" } },
-        ]);
-      }
-      return new Response("Not found", { status: 404 });
-    });
-
-    renderWithProviders(<WikiGraphWorkspaceView />);
-
-    // Send spotlight query
-    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
-    fireEvent.change(input, { target: { value: "Show cluster" } });
-    fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
-
-    await waitFor(() => {
-      const canvasEl = screen.getByTestId("knowledge-graph-canvas");
-      expect(canvasEl).toHaveAttribute("data-spotlight-nodes", "doc-1,doc-2");
-    });
-
-    // Switch to Wiki Graph tab
-    const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
-    fireEvent.click(wikiTabBtn);
-
-    // Floating pill button should be visible with node count
-    const pillBtn = await screen.findByRole("button", {
-      name: /View subgraph in canvas \(2 nodes\)|Xem cụm liên quan trên đồ thị \(2 nút\)/i,
-    });
-    expect(pillBtn).toBeInTheDocument();
-
-    // Clicking pill button switches back to Graph tab
-    fireEvent.click(pillBtn);
-    expect(screen.getByTestId("knowledge-graph-canvas")).toBeInTheDocument();
-  });
-
-  it("handles open_wiki event by navigating to wiki slug and sub-tab", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: any) => {
-      const url = typeof input === "string" ? input : input.url;
-      if (url.includes("/library/graph/chat:stream")) {
-        return createSSEStreamResponse([
-          {
-            event: "open_wiki",
-            data: {
-              slug: "attention-mechanism",
-              heading_anchor: "scaled-dot-product",
-            },
-          },
-          {
-            event: "delta",
-            data: { content: "Mở trang wiki về cơ chế Attention." },
-          },
-          { event: "done", data: { status: "completed" } },
-        ]);
-      }
-      return new Response("Not found", { status: 404 });
-    });
-
-    renderWithProviders(<WikiGraphWorkspaceView />);
-
-    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
-    fireEvent.change(input, { target: { value: "Open attention wiki" } });
-    fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
-
-    // Auto navigate to wiki mode & active page
-    await waitFor(() => {
-      expect(screen.getAllByText("Self-Attention Mechanism").length).toBeGreaterThanOrEqual(1);
     });
   });
 

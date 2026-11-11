@@ -92,7 +92,7 @@ function renderWithProviders(ui: React.ReactElement, initialRoute: string = "/gr
   );
 }
 
-describe("Folder-Scoped Knowledge Graph & Wiki Workspace", () => {
+describe("Folder-Scoped Knowledge Graph Workspace", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     useWikiGraphStore.getState().reset();
@@ -114,33 +114,9 @@ describe("Folder-Scoped Knowledge Graph & Wiki Workspace", () => {
       total_nodes: 1,
       total_edges: 0,
     });
-
-    vi.spyOn(libraryApi, "listWikiPages").mockResolvedValue([
-      {
-        id: "w-1",
-        slug: "attention-mechanism",
-        title: "Self-Attention Mechanism",
-        page_type: "concept",
-        markdown_content: "Scaled Dot-Product Attention equation",
-        yaml_metadata: {},
-        wikilinks: [],
-        created_at: "2026-10-25T10:00:00Z",
-        updated_at: "2026-10-25T10:00:00Z",
-      },
-    ]);
-
-    vi.spyOn(libraryApi, "getResearchGaps").mockResolvedValue({
-      total_papers_analyzed: 5,
-      identified_limitations: [],
-      unsolved_frontiers: [],
-      recommended_directions: [],
-      synthesized_matrix_markdown: "### Research Gaps Summary",
-    });
-
-    vi.spyOn(libraryApi, "compileWikiPages").mockResolvedValue([]);
   });
 
-  it("Mounting inside /graph?folder=folder-arch initializes selectedFolderId === 'folder-arch' and calls graph, wiki, and gaps scoped to folder-arch", async () => {
+  it("Mounting inside /graph?folder=folder-arch initializes selectedFolderId === 'folder-arch' and calls graph scoped to folder-arch", async () => {
     renderWithProviders(<WikiGraphWorkspaceView />, "/graph?folder=folder-arch");
 
     // Scope Pill should exist
@@ -153,22 +129,17 @@ describe("Folder-Scoped Knowledge Graph & Wiki Workspace", () => {
     // Store holds selectedFolderId
     expect(useWikiGraphStore.getState().selectedFolderId).toBe("folder-arch");
 
-    // APIs called with folderId === 'folder-arch' and includeSubfolders === true
+    // API called with folderId === 'folder-arch' and includeSubfolders === true
     await waitFor(() => {
       expect(libraryApi.getLibraryGraph).toHaveBeenCalledWith(
         "folder-arch",
         true,
         expect.anything()
       );
-      expect(libraryApi.listWikiPages).toHaveBeenCalledWith("folder-arch", true);
-      expect(libraryApi.getResearchGaps).toHaveBeenCalledWith("folder-arch");
     });
   });
 
-  it("Clicking folder-scope-pill dropdown and picking another folder updates ?folder=folder-ai, resets activeWikiSlug, and refetches for folder-ai", async () => {
-    useWikiGraphStore.getState().setActiveWikiSlug("attention-mechanism");
-    expect(useWikiGraphStore.getState().activeWikiSlug).toBe("attention-mechanism");
-
+  it("Clicking folder-scope-pill dropdown and picking another folder updates ?folder=folder-ai and refetches for folder-ai", async () => {
     renderWithProviders(<WikiGraphWorkspaceView />, "/graph?folder=folder-arch");
 
     const scopePill = await screen.findByTestId("folder-scope-pill");
@@ -184,9 +155,8 @@ describe("Folder-Scoped Knowledge Graph & Wiki Workspace", () => {
       expect(screen.getByTestId("current-location")).toHaveTextContent("/graph?folder=folder-ai");
     });
 
-    // Store resets activeWikiSlug and sets selectedFolderId
+    // Store sets selectedFolderId
     expect(useWikiGraphStore.getState().selectedFolderId).toBe("folder-ai");
-    expect(useWikiGraphStore.getState().activeWikiSlug).toBeNull();
 
     // Refetched for folder-ai
     await waitFor(() => {
@@ -195,8 +165,6 @@ describe("Folder-Scoped Knowledge Graph & Wiki Workspace", () => {
         true,
         expect.anything()
       );
-      expect(libraryApi.listWikiPages).toHaveBeenCalledWith("folder-ai", true);
-      expect(libraryApi.getResearchGaps).toHaveBeenCalledWith("folder-ai");
     });
   });
 
@@ -216,8 +184,6 @@ describe("Folder-Scoped Knowledge Graph & Wiki Workspace", () => {
     expect(useWikiGraphStore.getState().selectedFolderId).toBeNull();
     await waitFor(() => {
       expect(libraryApi.getLibraryGraph).toHaveBeenCalledWith(null, true, expect.anything());
-      expect(libraryApi.listWikiPages).toHaveBeenCalledWith(null, true);
-      expect(libraryApi.getResearchGaps).toHaveBeenCalledWith(null);
     });
   });
 
@@ -241,7 +207,6 @@ describe("Folder-Scoped Knowledge Graph & Wiki Workspace", () => {
         false,
         expect.anything()
       );
-      expect(libraryApi.listWikiPages).toHaveBeenCalledWith("folder-arch", false);
     });
   });
 

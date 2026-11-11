@@ -11,7 +11,6 @@ import { SettingsPage } from "@/features/auth/components/SettingsPage";
 import { LibraryPage } from "@/features/library/components/LibraryPage";
 import { DiscoveryPage } from "@/features/discovery/components/DiscoveryPage";
 import { WikiGraphPage } from "@/features/wiki/components/WikiGraphPage";
-import { WikiKnowledgeBasePage } from "@/features/wiki/components/WikiKnowledgeBasePage";
 import { SessionsManagerPage } from "@/features/sessions/components/SessionsManagerPage";
 
 function LegacySessionRedirect() {
@@ -71,14 +70,6 @@ export const appRoutes: RouteObject[] = [
       {
         path: "/graph",
         element: <WikiGraphPage />,
-      },
-      {
-        path: "/wiki",
-        element: <WikiKnowledgeBasePage />,
-      },
-      {
-        path: "/wiki/:slug",
-        element: <WikiKnowledgeBasePage />,
       },
       {
         path: "/wiki-graph",
