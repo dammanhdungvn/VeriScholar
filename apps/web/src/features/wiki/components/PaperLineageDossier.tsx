@@ -41,6 +41,7 @@ export function PaperLineageDossier({
   const derivSlugs = (meta.derivative_slugs as string[]) || [];
   const formulas = (meta.formulas as any[]) || [];
   const benchmarks = (meta.benchmarks as any[]) || [];
+  const breakthrough = typeof meta.breakthrough === "string" ? meta.breakthrough : null;
 
   const markdownContent = sanitizeFrontmatter(
     fullPage?.markdown_content ||
@@ -77,7 +78,7 @@ export function PaperLineageDossier({
               {citationsCount !== null && (
                 <span className="inline-flex items-center gap-1 text-[11px] text-muted font-mono bg-black/5 dark:bg-white/5 px-2 py-0.5 rounded">
                   <Award className="w-3 h-3 text-amber-500" />
-                  <span>{citationsCount.toLocaleString()} citations</span>
+                  <span>{citationsCount.toLocaleString()} trích dẫn</span>
                 </span>
               )}
             </div>
@@ -111,10 +112,10 @@ export function PaperLineageDossier({
                 type="button"
                 onClick={() => onOpenOnGraph(page)}
                 className="px-3 py-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] hover:bg-[#f5f2eb] dark:hover:bg-[#282622] text-xs font-medium text-ink dark:text-zinc-200 flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
-                title="View in Knowledge Graph"
+                title="Xem trên Đồ thị Tri thức"
               >
                 <Network className="w-3.5 h-3.5 text-[#c15f3e]" />
-                <span>View in Graph</span>
+                <span>Xem trên Đồ thị</span>
               </button>
             )}
 
@@ -122,35 +123,41 @@ export function PaperLineageDossier({
               type="button"
               onClick={() => setIsCompareModalOpen(true)}
               className="px-3 py-1.5 rounded-lg border border-[#c15f3e]/30 bg-[#c15f3e]/10 hover:bg-[#c15f3e]/20 text-[#c15f3e] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
-              title="Compare with another paper"
+              title="Đối chiếu với bài báo khác"
             >
               <ArrowRightLeft className="w-3.5 h-3.5" />
-              <span>Compare Paper</span>
+              <span>Đối chiếu Bài báo</span>
             </button>
           </div>
         </div>
       </header>
 
-      {/* 2. Evolution Ribbon (Horizontal Visual Pipeline) */}
-      <section
+      {/* 2. Evolution Ribbon (Clean Academic Breadcrumb Flow) */}
+      <nav
         data-testid="evolution-ribbon"
+        aria-label="Tiến trình học thuật"
         className="p-4 rounded-2xl bg-white dark:bg-[#1a1916] border border-[#e8e4dc] dark:border-[#2e2b26] space-y-2.5 shadow-2xs"
       >
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] font-semibold text-muted uppercase tracking-wider font-mono">
-            Knowledge Evolution Lineage
+        <div className="flex items-center justify-between text-[11px] text-muted">
+          <span className="font-semibold tracking-wider font-mono uppercase flex items-center gap-1.5 text-muted">
+            <Sparkles className="w-3.5 h-3.5 text-[#c15f3e]" />
+            <span>Tiến trình Kế thừa & Phát triển Tri thức</span>
           </span>
-          <span className="text-[10px] text-muted italic">Click badge to navigate to paper</span>
+          <span className="text-[10px] text-muted italic hidden sm:inline">
+            Nhấn vào liên kết để chuyển đến bài báo liên quan
+          </span>
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto py-1 scrollbar-thin">
-          {/* 1. Prerequisites (Tiền đề) */}
+        <div className="flex items-center gap-2 overflow-x-auto py-1 scrollbar-thin text-xs">
+          {/* 1. Prerequisites (Kế thừa từ) */}
           <div className="flex items-center gap-1.5 shrink-0 bg-[#fbf9f5] dark:bg-[#201e1a] p-2 rounded-xl border border-[#ece8df] dark:border-[#2a2824]">
             <span className="text-[10px] font-semibold font-mono uppercase text-muted tracking-wider px-1">
-              Prerequisite:
+              Kế thừa từ:
             </span>
             {prereqSlugs.length === 0 ? (
-              <span className="text-xs text-muted italic px-1">Origin</span>
+              <span className="text-xs text-muted/70 italic px-1.5 py-0.5 rounded bg-black/3 dark:bg-white/3">
+                Gốc nghiên cứu
+              </span>
             ) : (
               prereqSlugs.map((slug) => {
                 const title = resolveTitle(slug);
@@ -160,7 +167,7 @@ export function PaperLineageDossier({
                     type="button"
                     onClick={() => onSelectSlug?.(slug)}
                     className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#282622] border border-[#e2dcd2] dark:border-[#38352f] text-xs text-ink dark:text-zinc-200 hover:border-[#c15f3e] hover:text-[#c15f3e] font-medium transition-colors cursor-pointer shadow-2xs truncate max-w-[160px]"
-                    title={`Navigate to: ${title}`}
+                    title={`Chuyển đến: ${title}`}
                   >
                     {title}
                   </button>
@@ -170,12 +177,12 @@ export function PaperLineageDossier({
           </div>
 
           {/* Arrow */}
-          <ArrowRight className="w-4 h-4 text-muted shrink-0" />
+          <ArrowRight className="w-3.5 h-3.5 text-muted/60 shrink-0" />
 
-          {/* 2. Current Paper (Trọng tâm) */}
-          <div className="flex items-center gap-1.5 shrink-0 bg-[#c15f3e]/10 border-2 border-[#c15f3e] p-2 rounded-xl shadow-xs">
+          {/* 2. Current Paper (Bài viết trọng tâm) */}
+          <div className="flex items-center gap-1.5 shrink-0 bg-[#c15f3e]/10 border border-[#c15f3e]/40 p-2 rounded-xl shadow-2xs">
             <span className="text-[10px] font-bold font-mono uppercase text-[#c15f3e] tracking-wider px-1">
-              Focus:
+              Bài viết trọng tâm:
             </span>
             <span className="text-xs font-serif font-bold text-ink dark:text-zinc-100 px-1 truncate max-w-[200px]">
               {page.title}
@@ -183,15 +190,17 @@ export function PaperLineageDossier({
           </div>
 
           {/* Arrow */}
-          <ArrowRight className="w-4 h-4 text-muted shrink-0" />
+          <ArrowRight className="w-3.5 h-3.5 text-muted/60 shrink-0" />
 
-          {/* 3. Derivatives (Kế thừa) */}
+          {/* 3. Derivatives (Công trình phát triển tiếp) */}
           <div className="flex items-center gap-1.5 shrink-0 bg-[#fbf9f5] dark:bg-[#201e1a] p-2 rounded-xl border border-[#ece8df] dark:border-[#2a2824]">
             <span className="text-[10px] font-semibold font-mono uppercase text-muted tracking-wider px-1">
-              Successor:
+              Công trình phát triển tiếp:
             </span>
             {derivSlugs.length === 0 ? (
-              <span className="text-xs text-muted italic px-1">None</span>
+              <span className="text-xs text-muted/70 italic px-1.5 py-0.5 rounded bg-black/3 dark:bg-white/3">
+                Chưa có công trình kế thừa
+              </span>
             ) : (
               derivSlugs.map((slug) => {
                 const title = resolveTitle(slug);
@@ -201,7 +210,7 @@ export function PaperLineageDossier({
                     type="button"
                     onClick={() => onSelectSlug?.(slug)}
                     className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#282622] border border-[#e2dcd2] dark:border-[#38352f] text-xs text-ink dark:text-zinc-200 hover:border-[#c15f3e] hover:text-[#c15f3e] font-medium transition-colors cursor-pointer shadow-2xs truncate max-w-[160px]"
-                    title={`Navigate to: ${title}`}
+                    title={`Chuyển đến: ${title}`}
                   >
                     {title}
                   </button>
@@ -210,7 +219,25 @@ export function PaperLineageDossier({
             )}
           </div>
         </div>
-      </section>
+      </nav>
+
+      {/* 2.5 Breakthrough Callout (Điểm Đột Phá Nổi Bật) */}
+      {breakthrough && (
+        <section
+          data-testid="breakthrough-callout"
+          className="p-4 rounded-2xl bg-[#c15f3e]/5 dark:bg-[#c15f3e]/10 border border-[#c15f3e]/20 space-y-1.5 shadow-2xs"
+        >
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-[#c15f3e]" />
+            <h2 className="text-xs font-semibold font-mono uppercase tracking-wider text-[#c15f3e]">
+              Điểm Đột Phá Nổi Bật
+            </h2>
+          </div>
+          <p className="text-sm text-ink dark:text-zinc-200 leading-relaxed font-serif">
+            {breakthrough}
+          </p>
+        </section>
+      )}
 
       {/* 3. Interactive Formula Stepper / Provenance Card */}
       {formulas.length > 0 && (
@@ -221,10 +248,10 @@ export function PaperLineageDossier({
           <div className="flex items-center justify-between pb-2 border-b border-[#ece8df] dark:border-[#2a2824]">
             <div className="flex items-center gap-2">
               <span className="text-sm font-serif font-bold text-ink dark:text-zinc-100">
-                Core Formula Provenance & Derivations
+                Nguồn gốc & Diễn giải Công thức Cốt lõi
               </span>
               <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#c15f3e]/10 text-[#c15f3e]">
-                Formula Provenance Stepper
+                Chuỗi diễn giải công thức
               </span>
             </div>
           </div>
@@ -241,7 +268,7 @@ export function PaperLineageDossier({
                 >
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <h3 className="font-serif font-bold text-sm text-ink dark:text-zinc-100">
-                      {formula.name || `Formula #${idx + 1}`}
+                      {formula.name || `Công thức #${idx + 1}`}
                     </h3>
 
                     {formula.prerequisite_slug && (
@@ -250,7 +277,7 @@ export function PaperLineageDossier({
                         onClick={() => onSelectSlug?.(formula.prerequisite_slug)}
                         className="text-[11px] text-[#c15f3e] hover:underline flex items-center gap-1 cursor-pointer font-medium"
                       >
-                        <span>Prerequisite: {prereqTitle || formula.prerequisite_slug}</span>
+                        <span>Tiền đề: {prereqTitle || formula.prerequisite_slug}</span>
                       </button>
                     )}
                   </div>
@@ -266,7 +293,7 @@ export function PaperLineageDossier({
                   {vars && Object.keys(vars).length > 0 && (
                     <div className="space-y-1.5 pt-1">
                       <span className="text-[10px] font-semibold font-mono uppercase text-muted tracking-wider block">
-                        Variable Legend:
+                        Chú giải biến số:
                       </span>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                         {Object.entries(vars).map(([sym, desc]) => (
@@ -294,7 +321,7 @@ export function PaperLineageDossier({
                       className="px-3 py-1.5 rounded-lg bg-[#c15f3e]/10 text-[#c15f3e] hover:bg-[#c15f3e]/20 border border-[#c15f3e]/30 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>Ask AI About Prerequisite</span>
+                      <span>Hỏi AI giải thích bước tiền đề</span>
                     </button>
                   </div>
                 </div>
@@ -312,18 +339,18 @@ export function PaperLineageDossier({
         >
           <div className="flex items-center justify-between pb-2 border-b border-[#ece8df] dark:border-[#2a2824]">
             <h3 className="font-serif font-bold text-sm text-ink dark:text-zinc-100">
-              Experimental Benchmarks
+              Kết quả Thực nghiệm (Benchmarks)
             </h3>
-            <span className="text-[10px] text-muted font-mono">{benchmarks.length} results</span>
+            <span className="text-[10px] text-muted font-mono">{benchmarks.length} kết quả</span>
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-[#ece8df] dark:border-[#2a2824] text-muted font-mono text-[11px]">
-                  <th className="py-2 px-3 font-semibold">Dataset</th>
-                  <th className="py-2 px-3 font-semibold">Metric</th>
-                  <th className="py-2 px-3 font-semibold text-right">Score</th>
+                  <th className="py-2 px-3 font-semibold">Tập dữ liệu</th>
+                  <th className="py-2 px-3 font-semibold">Chỉ số</th>
+                  <th className="py-2 px-3 font-semibold text-right">Điểm số</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#f2eee6] dark:divide-[#252320]">

@@ -115,7 +115,7 @@ describe("PaperLineageDossier & FormulaDerivationView", () => {
     useWikiGraphStore.getState().reset();
   });
 
-  it("Evolution Ribbon renders Tiền đề -> Current Paper -> Kế thừa and clicking invokes onSelectSlug", () => {
+  it("Evolution Ribbon renders clean academic breadcrumb flow and clicking invokes onSelectSlug", () => {
     const handleSelectSlug = vi.fn();
     render(
       <PaperLineageDossier
@@ -125,20 +125,37 @@ describe("PaperLineageDossier & FormulaDerivationView", () => {
       />
     );
 
-    // Evolution ribbon renders prerequisite, current paper, and derivatives
+    // Evolution ribbon renders prerequisite, current paper, and derivatives with zero jargon
     const ribbon = screen.getByTestId("evolution-ribbon");
     expect(ribbon).toBeInTheDocument();
-    expect(ribbon).toHaveTextContent(/Prerequisite|Tiền đề/i);
-    expect(ribbon).toHaveTextContent(/bahdanau-attention/i);
+    expect(screen.queryByText(/KNOWLEDGE EVOLUTION LINEAGE/i)).not.toBeInTheDocument();
+    expect(ribbon).toHaveTextContent("Kế thừa từ");
+    expect(ribbon).toHaveTextContent("bahdanau-attention");
+    expect(ribbon).toHaveTextContent("Bài viết trọng tâm");
     expect(ribbon).toHaveTextContent("Attention Is All You Need");
-    expect(ribbon).toHaveTextContent(/Successor|Kế thừa/i);
+    expect(ribbon).toHaveTextContent("Công trình phát triển tiếp");
     expect(ribbon).toHaveTextContent(/bert/i);
-    expect(ribbon).toHaveTextContent(/gpt-3/i);
+    expect(ribbon).toHaveTextContent("gpt-3");
 
     // Click on derivative badge inside ribbon
     const bertBadge = screen.getByRole("button", { name: /bert/i });
     fireEvent.click(bertBadge);
     expect(handleSelectSlug).toHaveBeenCalledWith("bert");
+  });
+
+  it("renders breakthrough callout with 'Điểm Đột Phá Nổi Bật' and no legacy jargon", () => {
+    render(
+      <PaperLineageDossier
+        page={mockPaperPage}
+        allPages={[mockPaperPage, mockComparePaper]}
+      />
+    );
+
+    expect(screen.queryByText(/Key Insights/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Điểm Đột Phá Nổi Bật")).toBeInTheDocument();
+    expect(
+      screen.getByText("Loại bỏ hồi quy RNN và tích chập bằng self-attention toàn cục")
+    ).toBeInTheDocument();
   });
 
   it("Interactive Formula Stepper renders KaTeX formula, variable glossary, and dispatches prompt to AI", () => {
@@ -173,26 +190,70 @@ describe("PaperLineageDossier & FormulaDerivationView", () => {
     expect(pendingPrompt).toContain("Scaled Dot-Product Attention Formula");
   });
 
-  it("MiniEgoGraph starts collapsed and toggles to render 1-hop SVG mini-graph", () => {
+  it("MiniEgoGraph starts collapsed, displays Vietnamese labels, and toggles SVG mini-graph", () => {
+    const handleOpenOnGraph = vi.fn();
     render(
       <PaperLineageDossier
         page={mockPaperPage}
         allPages={[mockPaperPage, mockComparePaper]}
+        onOpenOnGraph={handleOpenOnGraph}
       />
     );
 
-    // Initial button text is "Expand 1-Hop Graph" / "Mở rộng sơ đồ 1-hop"
-    const toggleBtn = screen.getByRole("button", { name: /Expand 1-Hop Graph|Mở rộng sơ đồ 1-hop/i });
+    // No developer jargon
+    expect(screen.queryByText(/1-Hop Ego Graph/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Mạng Lưới Liên Kết Nhanh")).toBeInTheDocument();
+    expect(screen.getByText(/\(1 tiền đề · 2 kế thừa · 1 công thức\)/i)).toBeInTheDocument();
+
+    // Action button to view on graph
+    const viewGraphBtns = screen.getAllByRole("button", { name: /Xem trên Đồ thị/i });
+    expect(viewGraphBtns.length).toBeGreaterThanOrEqual(1);
+
+    // Initial button text is "Mở rộng mạng lưới"
+    expect(screen.queryByText(/Expand 1-Hop Graph/i)).not.toBeInTheDocument();
+    const toggleBtn = screen.getByRole("button", { name: /Mở rộng mạng lưới/i });
     expect(toggleBtn).toBeInTheDocument();
     expect(screen.queryByTestId("mini-ego-graph-svg")).not.toBeInTheDocument();
 
     // Toggle open
     fireEvent.click(toggleBtn);
     expect(screen.getByTestId("mini-ego-graph-svg")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Collapse 1-Hop Graph|Thu gọn sơ đồ/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Thu gọn mạng lưới/i })).toBeInTheDocument();
+    expect(screen.queryByText(/Collapse 1-Hop Graph/i)).not.toBeInTheDocument();
   });
 
-  it("clicking 'Compare Paper' opens PaperComparisonModal rendering side-by-side comparison", () => {
+  it("handles empty prerequisites and successors gracefully with minimal indicators and collapsed ego graph", () => {
+    const emptyPaper: WikiPageItem = {
+      ...mockPaperPage,
+      id: "w-empty-1",
+      slug: "isolated-paper",
+      title: "Isolated Paper",
+      yaml_metadata: {
+        authors: ["Test Author"],
+        year: 2024,
+        prerequisite_slugs: [],
+        derivative_slugs: [],
+        formulas: [],
+      },
+    };
+
+    render(
+      <PaperLineageDossier
+        page={emptyPaper}
+        allPages={[emptyPaper]}
+      />
+    );
+
+    const ribbon = screen.getByTestId("evolution-ribbon");
+    expect(ribbon).toHaveTextContent("Gốc nghiên cứu");
+    expect(ribbon).toHaveTextContent("Chưa có công trình kế thừa");
+
+    // Ego graph displays 0 counts and starts collapsed
+    expect(screen.getByText(/\(0 tiền đề · 0 kế thừa · 0 công thức\)/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("mini-ego-graph-svg")).not.toBeInTheDocument();
+  });
+
+  it("clicking 'Đối chiếu Bài báo' opens PaperComparisonModal rendering side-by-side comparison", () => {
     render(
       <PaperLineageDossier
         page={mockPaperPage}
@@ -200,7 +261,7 @@ describe("PaperLineageDossier & FormulaDerivationView", () => {
       />
     );
 
-    const compareBtn = screen.getByRole("button", { name: /Compare Paper|So sánh trực tiếp/i });
+    const compareBtn = screen.getByRole("button", { name: /Đối chiếu Bài báo|Compare Paper|So sánh trực tiếp/i });
     expect(compareBtn).toBeInTheDocument();
     fireEvent.click(compareBtn);
 

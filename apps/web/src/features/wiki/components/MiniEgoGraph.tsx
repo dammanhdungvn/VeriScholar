@@ -20,12 +20,14 @@ export function MiniEgoGraph({
   className,
   initialOpen = false,
 }: MiniEgoGraphProps) {
-  const [isOpen, setIsOpen] = useState(initialOpen);
-
   const meta = activePage.yaml_metadata || {};
   const prereqSlugs = (meta.prerequisite_slugs as string[]) || [];
   const derivSlugs = (meta.derivative_slugs as string[]) || [];
   const formulas = (meta.formulas as Array<{ name: string; slug?: string; latex?: string }>) || [];
+
+  const totalConnections = prereqSlugs.length + derivSlugs.length + formulas.length;
+  // When connection count is 0, keep collapsed by default to eliminate visual clutter
+  const [isOpen, setIsOpen] = useState(totalConnections > 0 ? initialOpen : false);
 
   // Helper to resolve title from slug
   const resolveTitle = (slug: string) => {
@@ -39,30 +41,31 @@ export function MiniEgoGraph({
     <div
       data-testid="mini-ego-graph"
       className={cn(
-        "rounded-xl border border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fbf9f5] dark:bg-[#1c1b18] overflow-hidden transition-all",
+        "rounded-2xl border border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fbf9f5] dark:bg-[#1a1916]/80 overflow-hidden transition-all shadow-2xs",
         className
       )}
     >
       {/* Header bar with toggle */}
-      <div className="px-4 py-2.5 flex items-center justify-between gap-3 bg-[#f6f2ea] dark:bg-[#22201d] border-b border-[#e8e4dc] dark:border-[#2e2b26]">
-        <div className="flex items-center gap-2">
+      <div className="px-4 py-2.5 flex items-center justify-between gap-3 bg-[#f6f2ea]/80 dark:bg-[#201e1a]/80 border-b border-[#e8e4dc] dark:border-[#2a2824]">
+        <div className="flex items-center gap-2 flex-wrap">
           <Network className="w-4 h-4 text-[#c15f3e]" />
           <span className="text-xs font-semibold text-ink dark:text-zinc-200">
-            1-Hop Ego Graph
+            Mạng Lưới Liên Kết Nhanh
           </span>
           <span className="text-[10px] text-muted font-mono">
-            ({prereqSlugs.length} prerequisites · {derivSlugs.length} successors · {formulas.length} formulas)
+            ({prereqSlugs.length} tiền đề · {derivSlugs.length} kế thừa · {formulas.length} công thức)
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           {onOpenOnGraph && (
             <button
               type="button"
               onClick={() => onOpenOnGraph(activePage)}
               className="text-[11px] text-[#c15f3e] hover:underline font-medium cursor-pointer"
+              title="Xem trên Đồ thị Tri thức"
             >
-              View in Graph
+              Xem trên Đồ thị
             </button>
           )}
 
@@ -70,9 +73,9 @@ export function MiniEgoGraph({
             type="button"
             onClick={() => setIsOpen((prev) => !prev)}
             aria-expanded={isOpen}
-            className="px-2.5 py-1 rounded-md bg-white dark:bg-[#181715] border border-[#e2dcd2] dark:border-[#322f2a] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#ede7dd] dark:hover:bg-[#262420] transition-colors flex items-center gap-1 cursor-pointer shadow-2xs"
+            className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#181715] border border-[#e2dcd2] dark:border-[#322f2a] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#ede7dd] dark:hover:bg-[#262420] transition-colors flex items-center gap-1 cursor-pointer shadow-2xs"
           >
-            <span>{isOpen ? "Collapse 1-Hop Graph" : "Expand 1-Hop Graph"}</span>
+            <span>{isOpen ? "Thu gọn mạng lưới" : "Mở rộng mạng lưới"}</span>
             {isOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
           </button>
         </div>
@@ -163,11 +166,11 @@ export function MiniEgoGraph({
             {/* --- NODES --- */}
             {/* 1. Prerequisites (Left) */}
             <text x="30" y="24" className="text-[10px] font-mono uppercase fill-muted font-semibold tracking-wider">
-              Prerequisites (REQUIRES)
+              Tiền đề lý thuyết (REQUIRES)
             </text>
             {prereqSlugs.length === 0 ? (
               <text x="50" y="60" className="text-[11px] fill-zinc-400 font-serif italic">
-                (No prerequisites recorded)
+                (Không có tiền đề ghi nhận)
               </text>
             ) : (
               prereqSlugs.map((slug, idx) => {
@@ -248,11 +251,11 @@ export function MiniEgoGraph({
 
             {/* 3. Derivatives (Right) */}
             <text x="490" y="24" className="text-[10px] font-mono uppercase fill-muted font-semibold tracking-wider">
-              Successors (DERIVES_FROM)
+              Công trình kế thừa (DERIVES_FROM)
             </text>
             {derivSlugs.length === 0 ? (
               <text x="490" y="60" className="text-[11px] fill-zinc-400 font-serif italic">
-                (No successors recorded)
+                (Chưa có công trình kế thừa)
               </text>
             ) : (
               derivSlugs.map((slug, idx) => {
