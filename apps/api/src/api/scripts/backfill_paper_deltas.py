@@ -199,7 +199,18 @@ async def backfill_documents(
             if updated_year:
                 stats["year_updated"] += 1
 
+        # Decouple metadata persistence from delta generation
+        if (updated_authors or updated_year) and not dry_run:
+            try:
+                flag_modified(doc, "authors")
+            except Exception:
+                pass
+            db.add(doc)
+            await db.commit()
+
         if needs_delta:
+            if force_delta and isinstance(getattr(doc, "parsed_metadata", None), dict):
+                doc.parsed_metadata.pop("technical_delta", None)
             # Precompute and persist technical delta
             if not dry_run:
                 # get_technical_delta_for_document commits to db if db is provided
@@ -207,13 +218,6 @@ async def backfill_documents(
             else:
                 await service.get_technical_delta_for_document(doc, db=None)
             stats["delta_computed"] += 1
-        elif (updated_authors or updated_year) and not dry_run:
-            try:
-                flag_modified(doc, "authors")
-            except Exception:
-                pass
-            db.add(doc)
-            await db.commit()
 
         logger.info(
             "document_backfilled",
