@@ -11,7 +11,7 @@
 
 **Tech Stack:** FastAPI, SQLAlchemy 2.0 (asyncpg), Pydantic v2, React 19, TypeScript, Tailwind CSS, Lucide Icons, KaTeX, TanStack React Query, Vitest, Pytest.
 
-**Spec:** [`docs/superpowers/specs/2026-11-11-dedicated-cluster-and-wiki-workspaces-design.md`](file:///home/dammanhdungvn/Downloads/Workspace/VeriScholar/docs/superpowers/specs/2026-11-11-dedicated-cluster-and-wiki-workspaces-design.md)
+**Spec:** [`docs/superpowers/specs/2026-11-11-dedicated-cluster-and-wiki-workspaces-design.md`](../specs/2026-11-11-dedicated-cluster-and-wiki-workspaces-design.md)
 
 ## Global Constraints
 
