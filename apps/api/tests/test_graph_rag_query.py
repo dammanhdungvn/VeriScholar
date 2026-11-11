@@ -693,7 +693,7 @@ async def test_graph_router_handles_all_5_modes(
     )
 
     # 2. Routing with explicit modes
-    for mode in ["local", "global", "hybrid", "bibliometrics", "wiki"]:
+    for mode in ["local", "global", "hybrid", "wiki"]:
         routed = await router.route_and_query(
             db=db_session,
             user_id=user_a.id,
@@ -702,14 +702,23 @@ async def test_graph_router_handles_all_5_modes(
         )
         assert routed["mode_used"] == mode
 
+    # Legacy bibliometrics mode routes safely to hybrid without error
+    routed_bib = await router.route_and_query(
+        db=db_session,
+        user_id=user_a.id,
+        query="test query",
+        mode="bibliometrics",
+    )
+    assert routed_bib["mode_used"] == "hybrid"
+
 
 @pytest.mark.asyncio
-async def test_query_graph_supports_bibliometrics_and_wiki(
+async def test_query_graph_supports_wiki_and_bibliometrics_fallback(
     db_session: AsyncSession,
     user_a: UserModel,
     paper_vaswani: DocumentModel,
 ) -> None:
-    """query_graph supports bibliometrics and wiki modes end-to-end."""
+    """query_graph supports wiki mode and routes bibliometrics to hybrid end-to-end."""
     from api.db.models.wiki import WikiPageModel
 
     # Seed wiki page
@@ -738,15 +747,15 @@ async def test_query_graph_supports_bibliometrics_and_wiki(
     assert len(wiki_res["subgraph"]["nodes"]) >= 1
     assert "Transformer" in wiki_res["answer"]
 
-    # Query in bibliometrics mode
+    # Query in bibliometrics mode falls back to hybrid cleanly
     bib_res = await service.query_graph(
         db=db_session,
         user_id=user_a.id,
         query="Citation graph",
         mode="bibliometrics",
     )
-    assert bib_res["mode_used"] == "bibliometrics"
-    assert "prior_works" in bib_res.get("bibliometrics", {}) or "answer" in bib_res
+    assert bib_res["mode_used"] == "hybrid"
+    assert "answer" in bib_res
 
 
 @pytest.mark.asyncio

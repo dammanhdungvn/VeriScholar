@@ -4,7 +4,6 @@ import { documentsApi } from "@/features/documents/api/documentsApi";
 import type {
   GraphQueryRequest,
   GraphQueryResponseData,
-  BibliometricsResponseData,
   LibraryGraphResponseData,
   WikiPageItem,
   ResearchGapsResponseData,
@@ -30,15 +29,6 @@ export const libraryApi = {
         model: payload.model || undefined,
         reasoning_effort: payload.reasoning_effort || undefined,
       }),
-    });
-  },
-
-  /**
-   * Get Connected Papers bibliometrics analysis for a given folder
-   */
-  async getFolderBibliometrics(folderId: string): Promise<BibliometricsResponseData> {
-    return apiClient<BibliometricsResponseData>(`/folders/${folderId}/bibliometrics`, {
-      method: "GET",
     });
   },
 

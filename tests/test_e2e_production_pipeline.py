@@ -718,7 +718,7 @@ async def test_subflow_3_graph_rag_5_mode_routing_folder_scoping_and_community_i
     db_session.add(wiki_a)
     await db_session.commit()
 
-    modes = ["local", "global", "hybrid", "bibliometrics", "wiki"]
+    modes = ["local", "global", "hybrid", "wiki"]
     for m in modes:
         res = await graph_service.query_graph(
             db=db_session,
@@ -747,6 +747,18 @@ async def test_subflow_3_graph_rag_5_mode_routing_folder_scoping_and_community_i
             node_name = str(n.get("name", ""))
             assert "Qubit Superposition" not in canonical, f"Leaked in mode {m}"
             assert "Qubit Superposition" not in node_name, f"Leaked in mode {m}"
+
+    # Legacy bibliometrics mode routes safely to hybrid fallback without error
+    bib_res = await graph_service.query_graph(
+        db=db_session,
+        user_id=scholar_user.id,
+        query="Attention Mechanism",
+        mode="bibliometrics",
+        folder_id=folder_a.id,
+        top_k=5,
+    )
+    assert bib_res["mode_used"] == "hybrid"
+    assert "answer" in bib_res
 
 
 # ==============================================================================

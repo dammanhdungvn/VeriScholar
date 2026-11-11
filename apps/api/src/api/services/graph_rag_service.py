@@ -117,9 +117,9 @@ class GraphRAGService:
         "global_thematic_synthesis": "global",
         "hybrid": "hybrid",
         "graph_hybrid": "hybrid",
-        "bibliometrics": "bibliometrics",
-        "graph_bibliometrics": "bibliometrics",
-        "bibliometric_graph_trace": "bibliometrics",
+        "bibliometrics": "hybrid",
+        "graph_bibliometrics": "hybrid",
+        "bibliometric_graph_trace": "hybrid",
         "wiki": "wiki",
         "graph_wiki": "wiki",
         "wiki_synthesis": "wiki",
@@ -201,7 +201,6 @@ class GraphRAGService:
         edges: list[dict[str, Any]] = []
         evidence_chunks: list[dict[str, Any]] = []
         summaries: list[dict[str, Any]] = []
-        biblio_meta: dict[str, Any] | None = None
 
         scoped_folder_ids: list[UUID] | None = None
         if folder_id is not None:
@@ -248,81 +247,6 @@ class GraphRAGService:
                         nodes.append(hub)
                         existing_ids.add(hub["id"])
 
-        if canonical_mode == "bibliometrics":
-            biblio = await self.compute_bibliometrics(
-                db=db,
-                user_id=user_id,
-                folder_id=folder_id,
-                min_shared_references=1,
-                folder_ids=scoped_folder_ids,
-            )
-            biblio_meta = biblio
-            biblio_nodes: list[dict[str, Any]] = []
-            node_ids_seen: set[str] = set()
-
-            for p in biblio.get("prior_works", []):
-                nid = p["id"]
-                if nid not in node_ids_seen:
-                    biblio_nodes.append(
-                        {
-                            "id": nid,
-                            "type": "Paper",
-                            "name": p["title"],
-                            "degree_centrality": p.get("in_degree", 0),
-                            "role": "prior_work",
-                            "community_id": 0,
-                            "year": p.get("year"),
-                            "metadata": {
-                                "citation_key": p.get("citation_key"),
-                                "in_degree": p.get("in_degree"),
-                            },
-                        }
-                    )
-                    node_ids_seen.add(nid)
-
-            for d in biblio.get("derivative_works", []):
-                nid = d["id"]
-                if nid not in node_ids_seen:
-                    biblio_nodes.append(
-                        {
-                            "id": nid,
-                            "type": "Paper",
-                            "name": d["title"],
-                            "degree_centrality": d.get("out_degree", 0),
-                            "role": "derivative_work",
-                            "community_id": 0,
-                            "year": d.get("year"),
-                            "metadata": {
-                                "citation_key": d.get("citation_key"),
-                                "out_degree": d.get("out_degree"),
-                            },
-                        }
-                    )
-                    node_ids_seen.add(nid)
-
-            biblio_edges: list[dict[str, Any]] = []
-            for c in biblio.get("coupling_edges", []):
-                biblio_edges.append(
-                    {
-                        "id": f"bibcoupling-{c['paper_a_id'][:6]}-{c['paper_b_id'][:6]}",
-                        "source": c["paper_a_id"],
-                        "target": c["paper_b_id"],
-                        "type": "BIBLIOGRAPHIC_COUPLING",
-                        "metadata": {"shared_references": c["shared_reference_count"]},
-                    }
-                )
-
-            node_to_comm, _ = GraphCommunityService.partition_communities(
-                nodes=biblio_nodes,
-                edges=biblio_edges,
-            )
-            for node in biblio_nodes:
-                node["community_id"] = node_to_comm.get(node["id"], 0)
-
-            nodes = biblio_nodes
-            edges = biblio_edges
-            evidence_chunks = []
-
         if canonical_mode == "wiki":
             wiki_bundle = await self._execute_wiki_scan(
                 db=db,
@@ -345,7 +269,7 @@ class GraphRAGService:
             nodes=nodes,
             edges=edges,
             evidence=evidence_chunks,
-            biblio=biblio_meta,
+            biblio=None,
             api_key=effective_api_key,
             model=effective_model,
             reasoning_effort=effective_effort,
@@ -389,7 +313,6 @@ class GraphRAGService:
                             "available_skills": [
                                 "graph_rag",
                                 "knowledge_base",
-                                "bibliometrics",
                                 "wiki",
                             ]
                         }
@@ -451,8 +374,6 @@ class GraphRAGService:
                 "byok_used": byok_resolved,
             },
         }
-        if biblio_meta is not None:
-            res_payload["bibliometrics"] = biblio_meta
 
         return res_payload
 
@@ -551,180 +472,6 @@ class GraphRAGService:
         db.add(summary_model)
         await db.flush()
         return summary_model
-
-    async def compute_bibliometrics(
-        self,
-        db: AsyncSession,
-        user_id: UUID,
-        folder_id: UUID | None = None,
-        min_shared_references: int = 2,
-        folder_ids: list[UUID] | None = None,
-    ) -> dict[str, Any]:
-        """Compute Connected Papers bibliometric metrics for a scholar's library or folder."""
-        clamped_min_shared = max(1, min_shared_references)
-        effective_folder_ids = (
-            folder_ids
-            if folder_ids is not None
-            else ([folder_id] if folder_id is not None else None)
-        )
-
-        # 1. Bibliographic Coupling CTE
-        coupling_sql = text("""
-            WITH paper_citations AS (
-                SELECT 
-                    e.source_node_id AS paper_id, 
-                    e.target_node_id AS cited_ref_id
-                FROM graph_edges e
-                LEFT JOIN documents d ON d.id = e.document_id
-                WHERE e.user_id = :user_id 
-                  AND e.edge_type IN ('CITES', 'EXTENDS', 'CHALLENGES', 'SOLVES', 'COMPETES')
-                  AND (
-                      CAST(:folder_ids AS uuid[]) IS NULL
-                      OR d.folder_id = ANY(CAST(:folder_ids AS uuid[]))
-                  )
-            )
-            SELECT 
-                c1.paper_id AS paper_a_id,
-                c2.paper_id AS paper_b_id,
-                COUNT(DISTINCT c1.cited_ref_id) AS shared_reference_count
-            FROM paper_citations c1
-            JOIN paper_citations c2 ON c1.cited_ref_id = c2.cited_ref_id 
-                                   AND c1.paper_id < c2.paper_id
-            GROUP BY c1.paper_id, c2.paper_id
-            HAVING COUNT(DISTINCT c1.cited_ref_id) >= :min_shared_references
-            ORDER BY shared_reference_count DESC;
-        """)
-
-        res_coupling = await db.execute(
-            coupling_sql,
-            {
-                "user_id": user_id,
-                "folder_id": folder_id,
-                "folder_ids": effective_folder_ids,
-                "min_shared_references": clamped_min_shared,
-            },
-        )
-        coupling_edges = [
-            {
-                "paper_a_id": str(row.paper_a_id),
-                "paper_b_id": str(row.paper_b_id),
-                "shared_reference_count": int(row.shared_reference_count),
-            }
-            for row in res_coupling.all()
-        ]
-
-        # 2. Prior Works (Highest In-Degree on CITES)
-        prior_sql = text("""
-            WITH paper_citations AS (
-                SELECT 
-                    e.source_node_id AS citing_paper_id, 
-                    e.target_node_id AS cited_ref_id
-                FROM graph_edges e
-                LEFT JOIN documents d ON d.id = e.document_id
-                WHERE e.user_id = :user_id 
-                  AND e.edge_type IN ('CITES', 'EXTENDS', 'CHALLENGES', 'SOLVES', 'COMPETES')
-                  AND (
-                      CAST(:folder_ids AS uuid[]) IS NULL
-                      OR d.folder_id = ANY(CAST(:folder_ids AS uuid[]))
-                  )
-            )
-            SELECT 
-                n.id,
-                n.display_name,
-                n.canonical_name,
-                n.metadata_json,
-                COUNT(DISTINCT c.citing_paper_id) AS in_degree
-            FROM paper_citations c
-            JOIN graph_nodes n ON n.id = c.cited_ref_id
-            WHERE n.user_id = :user_id
-              AND n.node_type != 'Formula'
-            GROUP BY n.id, n.display_name, n.canonical_name, n.metadata_json
-            ORDER BY in_degree DESC, n.display_name ASC;
-        """)
-
-        res_prior = await db.execute(
-            prior_sql,
-            {
-                "user_id": user_id,
-                "folder_id": folder_id,
-                "folder_ids": effective_folder_ids,
-            },
-        )
-        prior_works = []
-        for row in res_prior.all():
-            meta = row.metadata_json or {}
-            title = meta.get("title") or row.display_name or row.canonical_name
-            year = meta.get("year") or meta.get("publication_year")
-            citation_key = meta.get("citation_key") or f"ref_{str(row.id)[:8]}"
-            prior_works.append(
-                {
-                    "id": str(row.id),
-                    "title": title,
-                    "year": year,
-                    "in_degree": int(row.in_degree),
-                    "citation_key": citation_key,
-                }
-            )
-
-        # 3. Derivative Works (Highest Out-Degree on CITES)
-        derivative_sql = text("""
-            WITH paper_citations AS (
-                SELECT 
-                    e.source_node_id AS citing_paper_id, 
-                    e.target_node_id AS cited_ref_id
-                FROM graph_edges e
-                LEFT JOIN documents d ON d.id = e.document_id
-                WHERE e.user_id = :user_id 
-                  AND e.edge_type IN ('CITES', 'EXTENDS', 'CHALLENGES', 'SOLVES', 'COMPETES')
-                  AND (
-                      CAST(:folder_ids AS uuid[]) IS NULL
-                      OR d.folder_id = ANY(CAST(:folder_ids AS uuid[]))
-                  )
-            )
-            SELECT 
-                n.id,
-                n.display_name,
-                n.canonical_name,
-                n.metadata_json,
-                COUNT(DISTINCT c.cited_ref_id) AS out_degree
-            FROM paper_citations c
-            JOIN graph_nodes n ON n.id = c.citing_paper_id
-            WHERE n.user_id = :user_id
-              AND n.node_type != 'Formula'
-            GROUP BY n.id, n.display_name, n.canonical_name, n.metadata_json
-            ORDER BY out_degree DESC, n.display_name ASC;
-        """)
-
-        res_derivative = await db.execute(
-            derivative_sql,
-            {
-                "user_id": user_id,
-                "folder_id": folder_id,
-                "folder_ids": effective_folder_ids,
-            },
-        )
-        derivative_works = []
-        for row in res_derivative.all():
-            meta = row.metadata_json or {}
-            title = meta.get("title") or row.display_name or row.canonical_name
-            year = meta.get("year") or meta.get("publication_year")
-            citation_key = meta.get("citation_key") or f"ref_{str(row.id)[:8]}"
-            derivative_works.append(
-                {
-                    "id": str(row.id),
-                    "title": title,
-                    "year": year,
-                    "out_degree": int(row.out_degree),
-                    "citation_key": citation_key,
-                }
-            )
-
-        return {
-            "folder_id": str(folder_id) if folder_id else None,
-            "prior_works": prior_works,
-            "derivative_works": derivative_works,
-            "coupling_edges": coupling_edges,
-        }
 
     async def _execute_wiki_scan(
         self,
@@ -1758,55 +1505,8 @@ class GraphRAGService:
         evidence: list[dict[str, Any]],
         biblio: dict[str, Any] | None = None,
     ) -> str:
-        """Deterministic rule-based answer synthesis across all 5 GraphRAG modes."""
-        # 1. Bibliometrics Mode
-        if mode == "bibliometrics":
-            parts: list[str] = []
-            if biblio:
-                prior = biblio.get("prior_works") or []
-                if prior:
-                    b_list = [
-                        (
-                            f"- **{p['title']}** ({p.get('year') or 'N/A'}) "
-                            f"[In-degree: {p['in_degree']}] - Nền tảng học thuật."
-                        )
-                        for p in prior[:5]
-                    ]
-                    parts.append("**Các công trình nền tảng (Prior Works):**\n" + "\n".join(b_list))
-
-                deriv = biblio.get("derivative_works") or []
-                if deriv:
-                    d_list = [
-                        (
-                            f"- **{d['title']}** ({d.get('year') or 'N/A'}) "
-                            f"[Out-degree: {d['out_degree']}] - Công trình phát triển tiếp nối."
-                        )
-                        for d in deriv[:5]
-                    ]
-                    parts.append(
-                        "**Các công trình kế thừa (Derivative Works):**\n" + "\n".join(d_list)
-                    )
-
-                coupling = biblio.get("coupling_edges") or []
-                if coupling:
-                    c_list = [
-                        (
-                            f"- Cặp bài báo ({c['paper_a_id'][:8]}... - {c['paper_b_id'][:8]}...): "
-                            f"{c['shared_reference_count']} tài liệu tham khảo chung."
-                        )
-                        for c in coupling[:5]
-                    ]
-                    parts.append(
-                        "**Liên kết tham chiếu tương đồng (Bibliographic Coupling):**\n"
-                        + "\n".join(c_list)
-                    )
-            if parts:
-                return "\n\n".join(parts)
-            return (
-                "Không tìm thấy dữ liệu mạng lưới trích dẫn bibliometrics trong thư viện của bạn."
-            )
-
-        # 2. Wiki Mode
+        """Deterministic rule-based answer synthesis across GraphRAG retrieval modes."""
+        # 1. Wiki Mode
         if mode == "wiki":
             wiki_nodes = [n for n in nodes if n.get("type") == "WikiPage"]
             wiki_bullets = []

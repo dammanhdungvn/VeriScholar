@@ -4,10 +4,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { KnowledgeSubgraphViewer } from "../components/KnowledgeSubgraphViewer";
-import { BibliometricsPriorWorksCard } from "../components/BibliometricsPriorWorksCard";
 import { GraphRagAssistantFab } from "../components/GraphRagAssistantFab";
+import { LibraryWorkspaceView } from "../components/LibraryWorkspaceView";
 import { libraryApi } from "../api/libraryApi";
-import type { GraphSubgraph, BibliometricsResponseData } from "../types";
+import { foldersApi } from "../api/foldersApi";
+import { documentsApi } from "@/features/documents/api/documentsApi";
+import type { GraphSubgraph } from "../types";
 
 const mockSubgraph: GraphSubgraph = {
   nodes: [
@@ -107,33 +109,12 @@ const mockSubgraph: GraphSubgraph = {
   ],
 };
 
-const mockBibliometrics: BibliometricsResponseData = {
-  folder_id: "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-  prior_works: [
-    {
-      id: "uuid-2",
-      title: "Attention Is All You Need",
-      year: 2017,
-      in_degree: 5,
-      citation_key: "vaswani2017",
-    },
-  ],
-  derivative_works: [
-    {
-      id: "uuid-3",
-      title: "An Image is Worth 16x16 Words",
-      year: 2020,
-      out_degree: 4,
-      citation_key: "dosovitskiy2020",
-    },
-  ],
-  coupling_edges: [
-    {
-      paper_a_id: "uuid-2",
-      paper_b_id: "uuid-3",
-      shared_reference_count: 4,
-    },
-  ],
+const mockLinks = {
+  first: "/api/v1/documents?page=1",
+  prev: null,
+  self: "/api/v1/documents?page=1",
+  next: null,
+  last: "/api/v1/documents?page=1",
 };
 
 function renderWithProviders(ui: React.ReactElement) {
@@ -203,23 +184,54 @@ describe("KnowledgeSubgraphViewer", () => {
   });
 });
 
-describe("BibliometricsPriorWorksCard", () => {
-  it("displays prior works with in-degree and derivative works with out-degree", () => {
-    render(<BibliometricsPriorWorksCard data={mockBibliometrics} />);
-
-    // Prior Works section
-    expect(screen.getByText("Attention Is All You Need")).toBeInTheDocument();
-    expect(screen.getByTestId("prior-work-in-degree")).toHaveTextContent("5");
-
-    // Derivative Works section
-    expect(screen.getByText("An Image is Worth 16x16 Words")).toBeInTheDocument();
-    expect(screen.getByTestId("derivative-work-out-degree")).toHaveTextContent("4");
+describe("LibraryWorkspaceView Bibliometrics Purge", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
   });
 
-  it("displays shared reference count between paper pairs in coupling_edges", () => {
-    render(<BibliometricsPriorWorksCard data={mockBibliometrics} />);
+  it("does not render View Bibliometrics button when drilling into a folder", async () => {
+    vi.spyOn(foldersApi, "listFolders").mockResolvedValue([
+      {
+        id: "folder-1",
+        name: "Deep Learning",
+        color: "#3B82F6",
+        description: null,
+        parent_id: null,
+        user_id: "user-1",
+        document_count: 0,
+        subfolder_count: 0,
+        created_at: "2026-10-25T10:00:00Z",
+        updated_at: "2026-10-25T10:00:00Z",
+      },
+    ]);
+    vi.spyOn(documentsApi, "listDocuments").mockResolvedValue({
+      data: [],
+      meta: {
+        total: 0,
+        page: 1,
+        per_page: 15,
+        total_pages: 1,
+        request_id: "req-1",
+        timestamp: "2026-10-25T10:00:00Z",
+      },
+      links: mockLinks,
+    });
 
-    expect(screen.getByText(/4 shared references|4 tài liệu tham khảo chung/i)).toBeInTheDocument();
+    renderWithProviders(<LibraryWorkspaceView />);
+
+    // Click on Folders tab
+    const foldersTab = await screen.findByRole("button", { name: /folders/i });
+    fireEvent.click(foldersTab);
+
+    // Click on folder to drill down
+    const folderCard = await screen.findByText("Deep Learning");
+    fireEvent.click(folderCard);
+
+    // Verify "Back to Folders" is displayed, but NO "View Bibliometrics" button exists
+    await waitFor(() => {
+      expect(screen.getByText("Back to Folders")).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/View Bibliometrics|Hide Bibliometrics/i)).not.toBeInTheDocument();
   });
 });
 

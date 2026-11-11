@@ -142,12 +142,12 @@ async def test_library_graph_query_folder_not_found(
 
 
 # ==============================================================================
-# 2. GET /api/v1/folders/{id}/bibliometrics
+# 2. GET /api/v1/folders/{id}/bibliometrics (Purged endpoint verification)
 # ==============================================================================
 
 
 @pytest.mark.asyncio
-async def test_get_folder_bibliometrics_success(
+async def test_get_folder_bibliometrics_endpoint_purged(
     async_client: AsyncClient,
     auth_headers: dict[str, str],
     current_user: UserModel,
@@ -167,29 +167,7 @@ async def test_get_folder_bibliometrics_success(
         f"/api/v1/folders/{folder.id}/bibliometrics",
         headers=auth_headers,
     )
-    assert res.status_code == 200, res.text
-    body = res.json()
-    payload = body.get("data", body)
-    assert str(payload.get("folder_id") or body.get("folder_id")) == str(folder.id)
-    assert "prior_works" in payload or "prior_works" in body
-    assert "derivative_works" in payload or "derivative_works" in body
-    assert "coupling_edges" in payload or "coupling_edges" in body
-
-
-@pytest.mark.asyncio
-async def test_get_folder_bibliometrics_not_found(
-    async_client: AsyncClient,
-    auth_headers: dict[str, str],
-) -> None:
-    fake_folder_id = uuid4()
-    res = await async_client.get(
-        f"/api/v1/folders/{fake_folder_id}/bibliometrics",
-        headers=auth_headers,
-    )
     assert res.status_code == 404
-    body = res.json()
-    err_code = body.get("error", {}).get("code") or body.get("detail", {}).get("code")
-    assert err_code == "FOLDER_NOT_FOUND"
 
 
 # ==============================================================================

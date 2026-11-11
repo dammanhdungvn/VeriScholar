@@ -132,39 +132,6 @@ export interface GraphQueryResponseData {
 }
 
 // ==============================================================================
-// Connected Papers Bibliometrics Types (Module 5)
-// ==============================================================================
-
-export interface PriorWorkItem {
-  id: string;
-  title: string;
-  year?: number | null;
-  in_degree: number;
-  citation_key?: string | null;
-}
-
-export interface DerivativeWorkItem {
-  id: string;
-  title: string;
-  year?: number | null;
-  out_degree: number;
-  citation_key?: string | null;
-}
-
-export interface BibliometricCouplingEdge {
-  paper_a_id: string;
-  paper_b_id: string;
-  shared_reference_count: number;
-}
-
-export interface BibliometricsResponseData {
-  folder_id: string;
-  prior_works: PriorWorkItem[];
-  derivative_works: DerivativeWorkItem[];
-  coupling_edges: BibliometricCouplingEdge[];
-}
-
-// ==============================================================================
 // Full Library Knowledge Graph (LLM Wiki - Andrej Karpathy)
 // ==============================================================================
 

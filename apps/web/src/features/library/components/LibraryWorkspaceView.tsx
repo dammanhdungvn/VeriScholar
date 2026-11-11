@@ -15,7 +15,6 @@ import {
   FolderInput,
   ArrowLeft,
   Pencil,
-  Sparkles,
   ChevronLeft,
   ChevronRight,
   BookOpen,
@@ -37,11 +36,6 @@ import {
 } from "../hooks/useFolderQueries";
 import type { FolderItem } from "../types";
 import { useDocumentIngestion } from "@/features/dashboard/hooks/useDocumentIngestion";
-import { BibliometricsPriorWorksCard } from "./BibliometricsPriorWorksCard";
-import { libraryApi } from "../api/libraryApi";
-import type {
-  BibliometricsResponseData,
-} from "../types";
 import { cn } from "@/lib/utils";
 
 interface LibraryWorkspaceViewProps {
@@ -71,11 +65,6 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
   useEffect(() => {
     setCurrentPage(1);
   }, [activeTab, selectedFolderId, isStarredOnly]);
-
-  // Bibliometrics States
-  const [folderBibliometrics, setFolderBibliometrics] = useState<BibliometricsResponseData | null>(null);
-  const [isLoadingBibliometrics, setIsLoadingBibliometrics] = useState(false);
-  const [showBibliometrics, setShowBibliometrics] = useState(false);
 
   // Modals state
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
@@ -135,34 +124,6 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
 
     return result;
   }, [rawDocuments, activeTab, isStarredOnly, selectedFolderId, searchQuery]);
-
-  // Fetch Bibliometrics when folder changes and tab is folders
-  useEffect(() => {
-    if (selectedFolderId && activeTab === "folders") {
-      let isSubscribed = true;
-      setIsLoadingBibliometrics(true);
-      libraryApi
-        .getFolderBibliometrics(selectedFolderId)
-        .then((res) => {
-          if (isSubscribed) {
-            setFolderBibliometrics(res);
-            setIsLoadingBibliometrics(false);
-          }
-        })
-        .catch(() => {
-          if (isSubscribed) {
-            setFolderBibliometrics(null);
-            setIsLoadingBibliometrics(false);
-          }
-        });
-
-      return () => {
-        isSubscribed = false;
-      };
-    } else {
-      setFolderBibliometrics(null);
-    }
-  }, [selectedFolderId, activeTab]);
 
   const handleToggleStar = async (doc: DocumentListItem, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -457,7 +418,6 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                 setActiveTab(id);
                 if (id !== "folders") {
                   setSelectedFolderId(null);
-                  setShowBibliometrics(false);
                 }
               }}
               className={cn(
@@ -498,30 +458,11 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
             </div>
           )}
         </div>
-
-        {activeTab === "folders" && selectedFolderId && (
-          <button
-            type="button"
-            onClick={() => setShowBibliometrics(!showBibliometrics)}
-            className="px-2.5 py-1 rounded-lg border border-[#e2dcd2] dark:border-[#33302b] bg-white dark:bg-[#201e1a] text-xs font-medium text-ink-muted hover:text-ink dark:text-zinc-300 flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-[#c15f3e]" />
-            <span>{showBibliometrics ? "Hide Bibliometrics" : "View Bibliometrics"}</span>
-          </button>
-        )}
       </div>
 
       {/* 3. Main Body */}
       <div className="flex-1 overflow-y-auto p-6 space-y-6">
         <div className="max-w-7xl mx-auto space-y-6">
-          {/* A. Bibliometrics Card (when toggled by user in folder drilldown) */}
-          {activeTab === "folders" && selectedFolderId && showBibliometrics && (
-            <BibliometricsPriorWorksCard
-              data={folderBibliometrics}
-              loading={isLoadingBibliometrics}
-            />
-          )}
-
           {/* Folders View or All Papers View */}
           {activeTab === "folders" ? (
             !selectedFolderId ? (
@@ -574,7 +515,6 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                           paperCount={count}
                           onClick={() => {
                             setSelectedFolderId(folder.id);
-                            setShowBibliometrics(false);
                           }}
                           onRename={(f) => setRenameFolderTarget(f)}
                           onDelete={(f) => handleDeleteFolder(f)}
@@ -593,7 +533,6 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                       type="button"
                       onClick={() => {
                         setSelectedFolderId(null);
-                        setShowBibliometrics(false);
                       }}
                       className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
