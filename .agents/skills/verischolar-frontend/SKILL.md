@@ -119,4 +119,16 @@ Tài liệu này là cẩm nang bắt buộc khi phát triển giao diện ngư�
 * **Khối Lập Luận Socratic (`SocraticThinkingBlock`):**
   * Tiếp nhận dòng sự kiện SSE `thought` hoặc `reasoning` và kết xuất giao diện suy luận dạng gập mở (ví dụ: `GPT-6 Luna • medium`), hỗ trợ học giả theo dõi trực quan từng mắt xích phân tích trước khi nhận câu trả lời cuối cùng.
 
+---
+
+## 9. Không Gian Đồ Thị Tri Thức Thuần Khiết (Knowledge Graph Workspace)
+* **Kiến trúc giao diện `/graph`:** Không gian làm việc thuần đồ thị tri thức (`Knowledge Graph Workspace`), tích hợp Cytoscape.js canvas trực quan, bộ lọc danh mục (`Papers`, `Concepts`, `Methods`) và thanh tìm kiếm thực thể.
+* **Động cơ 3 Giây Trích Xuất Delta Kỹ Thuật (`PaperDeltaDrawer`):**
+  * Khi học giả nhấp chọn một node bài báo trên canvas, drawer tự động mở hiển thị 3 thẻ nhận thức cốt lõi: Nền tảng kế thừa (*Inherited Foundation*), Đột phá kỹ thuật (*Breakthrough Delta*), và Điểm nghẽn chưa giải quyết (*Unsolved Bottleneck*) cùng 1-hop lineage; không tự động redirect sang `/reading`.
+* **Trực quan hóa Chiếu đèn Ego-Graph (Spotlight Canvas):**
+  * Hỗ trợ hiệu ứng ánh sáng trực quan (Blue = Ancestor/Outbound, Teal = Descendant/Inbound, làm mờ 85% các node ngoại vi).
+* **Trợ Lý Đồ Thị Socratic (`AI Graph Assistant`):**
+  * Khung chat Socratic phân tích mối quan hệ nhân quả và kiến trúc xuyên bài, đồng bộ luồng camera spotlight trên canvas thông qua tool `spotlight_canvas_subgraph`.
+* **Loại bỏ Hoàn toàn Thành phần Cũ:** Graph Wiki, Cluster Synthesis Dossier và Bibliometrics modal đã bị thanh lọc triệt để khỏi giao diện.
+
 

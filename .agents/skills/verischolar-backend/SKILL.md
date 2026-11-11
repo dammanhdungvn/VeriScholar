@@ -89,13 +89,11 @@ LIMIT 10;
 
 ---
 
-## 5. GraphRAG 5-Mode Query Routing & Folder Scoping
-* **5 Chế độ truy vấn tri thức (`mode`):**
+## 5. GraphRAG 3-Mode Query Routing & Folder Scoping
+* **3 Chế độ truy vấn tri thức (`mode`):**
   * `local`: Duyệt đồ thị lân cận 2-hop CTE quanh các anchor nodes.
   * `global`: Quét cụm cộng đồng vĩ mô (Community Summaries).
   * `hybrid`: Hợp nhất kết quả giữa lân cận cục bộ và trung tâm cộng đồng.
-  * `bibliometrics`: Mạng lưới trích dẫn, đồng trích dẫn (Bibliographic Coupling) và tiền lệ nghiên cứu.
-  * `wiki`: Khám phá tài liệu wiki học thuật tổng hợp và liên kết khái niệm (`wikilinks`).
 * **Khoanh vùng thư mục an toàn (Parenthesized Folder Scoping):** Mọi truy vấn SQL liên quan đến thư mục bắt buộc bọc ngoặc điều kiện OR:
   ```sql
   AND (CAST(:folder_id AS uuid) IS NULL OR d.folder_id = CAST(:folder_id AS uuid))
@@ -140,7 +138,7 @@ LIMIT 10;
   * Mọi Agent gọi `client.responses.create` (`SocraticAgent`, `GraphAgent`, `LatexCoauthorAgent`) **bắt buộc dùng schema phẳng**: `{"type": "function", "name": "...", "description": "...", "parameters": {...}}`. Tuyệt đối **cấm** bọc lồng `"function": {...}` (gây `HTTP 400 Missing required parameter: 'tools[0].name'`), và dùng `AsyncOpenAI` client chuẩn.
 * **Hợp Đồng Chuỗi Suy Luận Đa Bước SSE (Reasoning Trace SSE Contract):**
   * **Chat Phiên Đọc Sâu (`SocraticAgent`):** Phát sự kiện `event: thought` thể hiện 4 bước suy luận (`Bước 1` phân tích $\rightarrow$ `Bước 2` duyệt ngữ cảnh $\rightarrow$ `Bước 3` kiểm chứng trang/bbox $\rightarrow$ `Bước 4` tổng hợp `[Cite:...]`).
-  * **Trợ Lý Kho Tri Thức (`GraphAgent`):** Phát `event: spotlight`, `event: navigate_wiki`, và kết quả `GraphRAG ⇄ GraphWiki`.
+  * **Trợ Lý Kho Tri Thức (`GraphAgent`):** Phát `event: spotlight` điều khiển camera canvas, cùng các tool chuyên biệt đồ thị tri thức (`search_knowledge_graph`, `spotlight_canvas_subgraph`, `add_knowledge_node`).
   * **Trợ Lý Viết LaTeX Co-Author (`LatexCoauthorAgent`):** Phát sự kiện `event: reasoning` theo dõi chu trình ReAct `[reason_and_plan]` $\rightarrow$ `[execute_tool]` $\rightarrow$ `[compile_and_verify]` và sự kiện `done` kèm OCC `version` + `previous_snapshot`.
   * **Cơ Chế Phục Hồi AI (Zero Hardcoded Dummies):** Khi gặp sự cố xác thực hoặc lỗi mạng từ nhà cung cấp LLM, hệ thống tự động chuyển sang cơ chế tổng hợp trích xuất từ ngữ cảnh tài liệu, tuyệt đối cấm trả về chuỗi giả lập tĩnh.
 

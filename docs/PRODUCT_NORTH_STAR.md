@@ -36,7 +36,7 @@ Ba trợ lý tại 3 không gian làm việc dùng chung một ngôn ngữ giao 
 | Tuyến đường | Trợ lý Backend | Khối kiến trúc & Công cụ riêng biệt | Quy chuẩn Vỏ UI Thống nhất |
 | :--- | :--- | :--- | :--- |
 | `/reading` | `SocraticAssistant` (`SocraticAgent`) | Hybrid pgvector RRF RAG + Visual Page Inspection + 2D Bbox Grounding (`[Cite:...]`) + Reasoning Trace 4 bước | Header chuẩn + Nút `✕` thu gọn/nút nổi FAB + `ModelSelectorPopover` (4 model GPT-6, default Luna) + `ReasoningPopover` + `AcademicMarkdownRenderer` |
-| `/graph` | `GraphAgent` (`GraphRAG ⇄ GraphWiki`) | 5 chế độ truy vấn PostgreSQL (`local`, `global`, `hybrid`, `bibliometrics`, `wiki`), `search_knowledge_graph`, `spotlight_canvas_subgraph`, `open_wiki_section`, `add_knowledge_node` | Đồng bộ Header + `✕` thu gọn thành FAB bóng chat + cùng Popover 4 model GPT-6 + hiển thị công thức KaTeX & trạng thái bền vững theo phiên |
+| `/graph` | `GraphAgent` (Pure Knowledge Graph Workspace) | 3 chế độ truy vấn PostgreSQL (`local`, `global`, `hybrid`), `search_knowledge_graph`, `spotlight_canvas_subgraph`, `add_knowledge_node`, `PaperDeltaDrawer` (3-Second Technical Delta Engine: Foundation, Breakthrough Delta, Bottleneck) | Đồng bộ Header + `✕` thu gọn thành FAB bóng chat + cùng Popover 4 model GPT-6 + hiển thị công thức KaTeX & trạng thái bền vững theo phiên |
 | `/writing` | `LatexCoauthorAgent` | ReAct Sandbox (`SandboxWorkspace` filesystem actuators) + CLSI LaTeX self-healing loop + Modular Academic Skills (`booktabs`, typography, template safety) + OCC Snapshot Undo | Đồng bộ Header + `ModelSelectorPopover` không bị cắt mép trái (`align`) + Diff Review thêm–bớt + giữ bền vững lịch sử chat theo bản thảo |
 
 ---
@@ -77,13 +77,13 @@ Ba trợ lý tại 3 không gian làm việc dùng chung một ngôn ngữ giao 
 
 ---
 
-### GIAI ĐOẠN 2: Kho Paper Khổng Lồ — Tại `/graph` (`GraphAgent`: `GraphRAG ⇄ GraphWiki`)
+### GIAI ĐOẠN 2: Kho Paper Khổng Lồ — Tại `/graph` (`GraphAgent`: Pure Knowledge Graph Workspace)
 
 | # | Painpoint thực tế | Năng lực AI phải giải quyết | Đặc tả liên quan |
 | :--- | :--- | :--- | :--- |
 | **P2.1** | **Tab Graveyard (`2305.12345v2.pdf`), Nhớ ý niệm mơ hồ & Mạng nhện Hairball:** Hàng chục file PDF vô danh; nhớ mang máng *"bài giảm Attention xuống tuyến tính / tính trên SRAM"* nhưng quên tên bài; đồ thị hàng trăm nút rối mù. | Định danh gọn thư viện + **Chiếu đèn Ý niệm (Semantic Graph Spotlight)**: làm mờ 85% đồ thị nền, rực sáng + đánh số lộ trình tiến hóa cụm đích và tự lia/zoom camera canvas vào vùng đang bàn. | [Spec 05](./specs/05-favorite-library-and-graphrag-spec.md) |
 | **P2.2** | **Không phân nhánh theo Mảnh ghép Kỹ thuật & Lạc đường khi học mới (Cold-Start):** Gom tất cả vào 1 đám mà không tách theo *nhánh phần cứng IO (FlashAttention)* vs *nhánh toán học (Linear Attention)* vs *KV-Cache (MQA/GQA)*; kho mới chỉ 2–5 bài bị đứt mạch; tải 100 bài không biết đọc bài `#1` nào trước. | **Phân nhánh Theo Thành phần (Component-Level Taxonomy)** + **Cầu nối Hai bài (Conceptual Bridges)** + **Lộ trình Đọc từ Bài gốc & Cold-Start ArXiv Seeding** (tự gợi ý và nạp 1-click bài nền tảng uy tín nối mạch). | [Spec 05](./specs/05-favorite-library-and-graphrag-spec.md) |
-| **P2.3** | **Lệch Tên & Ký hiệu Xuyên bài + Hai bài Kết luận Trái ngược + Bảng Benchmark Khập khiễng:** *InfoNCE* vs *NT-Xent* ($\tau$ vs $1/\beta$) trông như khác nhau; bài A bảo *Synthetic Data* giúp mạnh lên còn bài B bảo gây *Model Collapse*; bảng so sánh thiếu điều kiện công bằng. | **Chuẩn hóa Ký hiệu/Thuật ngữ Xuyên bài**; **Giải mã Xung đột Thực nghiệm** (chỉ rõ hai bài khác nhau ở tỷ lệ/quy mô nào); và **GraphWiki Công bằng** đồng bộ hai chiều với Canvas (**bắt buộc kèm kích thước model, tập test, phiên bản metric, phần cứng**). | [Spec 05](./specs/05-favorite-library-and-graphrag-spec.md) |
+| **P2.3** | **Lệch Tên & Ký hiệu Xuyên bài + Hai bài Kết luận Trái ngược + Bảng Benchmark Khập khiễng:** *InfoNCE* vs *NT-Xent* ($\tau$ vs $1/\beta$) trông như khác nhau; bài A bảo *Synthetic Data* giúp mạnh lên còn bài B bảo gây *Model Collapse*; bảng so sánh thiếu điều kiện công bằng. | **Chuẩn hóa Ký hiệu/Thuật ngữ Xuyên bài**; **Giải mã Xung đột Thực nghiệm** (chỉ rõ hai bài khác nhau ở tỷ lệ/quy mô nào); và **So sánh Đối chiếu Tri thức Công bằng** qua Epistemic Edges (`EXTENDS`, `CHALLENGES`, `SOLVES`, `COMPETES`) và **Technical Delta Engine** (**bắt buộc kèm kích thước model, tập test, phiên bản metric, phần cứng**). | [Spec 05](./specs/05-favorite-library-and-graphrag-spec.md) |
 | **P2.4** | **Đọc 30 bài vẫn bí lựa chọn cho đề tài riêng, Ghi chú rời rạc & Gấp trước giờ họp Lab:** Có ràng buộc cứng (*5.000 mẫu, 1 GPU 24GB, <200ms*) mà không biết chọn phương pháp nào; ghi chú rải trên PDF/chat; cần tóm tắt nhanh trước buổi báo cáo. | **Ma trận Ra quyết định Theo Ràng buộc** + **Gom Ghi chú Cá nhân hóa (Personal Study Synthesis)** thành sổ tay theo chủ đề + **Xuất Dàn ý Báo cáo Lab 3 phút**. | [Spec 05](./specs/05-favorite-library-and-graphrag-spec.md) |
 
 ---
