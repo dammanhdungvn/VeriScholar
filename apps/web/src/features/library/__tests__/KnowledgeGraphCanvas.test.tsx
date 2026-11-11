@@ -183,8 +183,7 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
     expect(screen.getByRole("button", { name: "Reset focus" })).toBeInTheDocument();
   });
 
-  it("opens cluster synthesis in a new tab when clicking cluster action button", () => {
-    const windowOpenSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+  it("does not render cluster synthesis button when a community is selected", () => {
     render(
       <KnowledgeGraphCanvas
         graphData={mockGraphData}
@@ -196,11 +195,9 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
     const select = screen.getByRole("combobox", { name: /Filter by community/i });
     fireEvent.change(select, { target: { value: "0" } });
 
-    const openClusterBtn = screen.getByRole("button", { name: /Open Cluster Synthesis ↗/i });
-    expect(openClusterBtn).toBeInTheDocument();
-
-    fireEvent.click(openClusterBtn);
-    expect(windowOpenSpy).toHaveBeenCalledWith("/graph/clusters/0", "_blank");
+    expect(
+      screen.queryByRole("button", { name: /Open Cluster Synthesis|Cluster Dossier|Cụm Tổng hợp/i })
+    ).not.toBeInTheDocument();
   });
 
   it("handles trackpad wheel pan event gracefully without zoom explosion", () => {

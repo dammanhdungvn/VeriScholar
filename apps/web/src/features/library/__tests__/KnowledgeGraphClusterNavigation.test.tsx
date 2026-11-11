@@ -2,7 +2,6 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { SynthesisDossierPane } from "../components/SynthesisDossierPane";
 import { KnowledgeGraphCanvas } from "../components/KnowledgeGraphCanvas";
 import { WikiGraphWorkspaceView } from "@/features/wiki/components/WikiGraphWorkspaceView";
 import { libraryApi } from "../api/libraryApi";
@@ -33,13 +32,6 @@ vi.mock("../api/libraryApi", () => ({
   libraryApi: {
     getGraph: vi.fn(),
     getLibraryGraph: vi.fn(),
-    synthesizeCluster: vi.fn().mockResolvedValue({
-      cluster_id: "1",
-      topic_name: "Attention Cluster",
-      synthesis_narrative_markdown: "Summary",
-      trade_off_matrix: [],
-      open_frontiers: [],
-    }),
     getWikiPages: vi.fn().mockResolvedValue([]),
     getResearchGaps: vi.fn().mockResolvedValue({}),
     compileWikiPages: vi.fn().mockResolvedValue({}),
@@ -81,65 +73,7 @@ describe("KnowledgeGraphClusterNavigation", () => {
     mockNavigate.mockReset();
   });
 
-  describe("SynthesisDossierPane Navigation", () => {
-    const mockDossier1 = {
-      cluster_id: "1",
-      topic_name: "Attention Cluster",
-      synthesis_narrative_markdown: "Summary",
-      trade_off_matrix: [],
-      open_frontiers: [],
-    };
-
-    const mockDossier2 = {
-      cluster_id: "cluster-2",
-      topic_name: "Diffusion Models",
-      synthesis_narrative_markdown: "Summary",
-      trade_off_matrix: [],
-      open_frontiers: [],
-    };
-
-    it("renders 'Full Screen Workspace ↗' button with valid cluster link", () => {
-      const onOpenFullScreen = vi.fn();
-      render(
-        <MemoryRouter>
-          <SynthesisDossierPane
-            clusterId="1"
-            topicName="Attention Cluster"
-            isOpen={true}
-            onClose={() => {}}
-            onOpenFullScreen={onOpenFullScreen}
-            data={mockDossier1}
-          />
-        </MemoryRouter>
-      );
-
-      const fullScreenBtn = screen.getByRole("button", { name: /Full Screen Workspace/i });
-      expect(fullScreenBtn).toBeInTheDocument();
-      fireEvent.click(fullScreenBtn);
-      expect(onOpenFullScreen).toHaveBeenCalledWith("1");
-    });
-
-    it("navigates to /graph/clusters/:clusterId when onOpenFullScreen is omitted", () => {
-      render(
-        <MemoryRouter>
-          <SynthesisDossierPane
-            clusterId="cluster-2"
-            topicName="Diffusion Models"
-            isOpen={true}
-            onClose={() => {}}
-            data={mockDossier2}
-          />
-        </MemoryRouter>
-      );
-
-      const fullScreenBtn = screen.getByRole("button", { name: /Full Screen Workspace/i });
-      expect(fullScreenBtn).toBeInTheDocument();
-      fireEvent.click(fullScreenBtn);
-      expect(mockNavigate).toHaveBeenCalledWith("/graph/clusters/2");
-    });
-  });
-
-  describe("KnowledgeGraphCanvas Community Dropdown Navigation", () => {
+  describe("KnowledgeGraphCanvas Community Dropdown Filtering", () => {
     const mockGraphData = {
       nodes: [
         { id: "node-1", label: "Paper 1", type: "Paper", community_id: 1, degree: 1, group: "paper" },
@@ -154,29 +88,23 @@ describe("KnowledgeGraphClusterNavigation", () => {
       total_edges: 0,
     };
 
-    it("renders 'Open Cluster Synthesis ↗' button when a community is selected in the dropdown", () => {
-      const onOpenClusterSynthesis = vi.fn();
+    it("does not render cluster synthesis button when a community is selected in dropdown", () => {
       render(
         <MemoryRouter>
           <KnowledgeGraphCanvas
             graphData={mockGraphData}
-            onOpenClusterSynthesis={onOpenClusterSynthesis}
           />
         </MemoryRouter>
       );
-
-      // Initially no specific community selected ("all") -> button not rendered
-      expect(screen.queryByRole("button", { name: /Open Cluster Synthesis|Mở Cụm Tổng hợp/i })).not.toBeInTheDocument();
 
       // Select community 1
       const select = screen.getByLabelText(/Filter by community|Lọc theo cộng đồng/i);
       fireEvent.change(select, { target: { value: "1" } });
 
-      const openClusterBtn = screen.getByRole("button", { name: /Open Cluster Synthesis|Mở Cụm Tổng hợp/i });
-      expect(openClusterBtn).toBeInTheDocument();
-
-      fireEvent.click(openClusterBtn);
-      expect(onOpenClusterSynthesis).toHaveBeenCalledWith("1");
+      // Assert cluster synthesis buttons are completely purged
+      expect(
+        screen.queryByRole("button", { name: /Open Cluster Synthesis|Cluster Dossier|Cụm Tổng hợp/i })
+      ).not.toBeInTheDocument();
     });
   });
 
@@ -193,8 +121,7 @@ describe("KnowledgeGraphClusterNavigation", () => {
       total_edges: 0,
     };
 
-    it("renders 'Open Cluster Synthesis ↗' button in top toolbar when a community node or dropdown is active and opens in a new tab", async () => {
-      const windowOpenSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    it("does not render cluster synthesis or cluster dossier buttons in toolbar when a community is active", async () => {
       vi.mocked(libraryApi.getLibraryGraph).mockResolvedValue(mockGraphData as any);
 
       renderWithProviders(<WikiGraphWorkspaceView />);
@@ -207,13 +134,12 @@ describe("KnowledgeGraphClusterNavigation", () => {
       const select = screen.getByLabelText(/Filter by community/i);
       fireEvent.change(select, { target: { value: "1" } });
 
-      // Prominent toolbar button appears
-      const toolbarOpenBtn = screen.getByTestId("open-cluster-synthesis-btn");
-      expect(toolbarOpenBtn).toBeInTheDocument();
-      expect(toolbarOpenBtn).toHaveTextContent("Open Cluster Synthesis ↗");
-
-      fireEvent.click(toolbarOpenBtn);
-      expect(windowOpenSpy).toHaveBeenCalledWith("/graph/clusters/1", "_blank");
+      // Verify neither open-cluster-synthesis-btn nor cluster-dossier-toggle-btn exist
+      expect(screen.queryByTestId("open-cluster-synthesis-btn")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("cluster-dossier-toggle-btn")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Open Cluster Synthesis|Cluster Dossier/i })
+      ).not.toBeInTheDocument();
     });
   });
 });

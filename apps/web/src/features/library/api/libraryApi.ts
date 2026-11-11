@@ -10,8 +10,6 @@ import type {
   GraphThreadResponse,
   GraphMessageItem,
   TechnicalDeltaResponse,
-  ClusterSynthesisRequest,
-  ClusterSynthesisResponse,
 } from "../types";
 
 export const libraryApi = {
@@ -81,24 +79,6 @@ export const libraryApi = {
       method: "GET",
     });
     return res?.data ?? res;
-  },
-
-  /**
-   * Synthesize Living Synthesis Dossier for a cluster
-   */
-  async synthesizeCluster(payload: ClusterSynthesisRequest): Promise<ClusterSynthesisResponse> {
-    const res = await apiClient<any>("/wiki/synthesis/cluster", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-    return res?.data ?? res;
-  },
-
-  /**
-   * Alias for synthesizeCluster
-   */
-  async getClusterSynthesis(payload: ClusterSynthesisRequest): Promise<ClusterSynthesisResponse> {
-    return this.synthesizeCluster(payload);
   },
 
   /**

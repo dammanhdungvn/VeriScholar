@@ -314,27 +314,4 @@ export interface TechnicalDeltaResponse {
   descendants?: LineageNode[];
 }
 
-export interface TradeOffMatrixItem {
-  paper_title: string;
-  year?: number | null;
-  core_mechanism: string;
-  primary_advantage: string;
-  major_limitation: string;
-}
-
-export interface ClusterSynthesisRequest {
-  cluster_id: string;
-  topic_name: string;
-  document_ids: string[];
-  folder_id?: string | null;
-}
-
-export interface ClusterSynthesisResponse {
-  cluster_id: string;
-  topic_name: string;
-  synthesis_narrative_markdown: string;
-  trade_off_matrix: TradeOffMatrixItem[];
-  open_frontiers: string[];
-}
-
 

@@ -415,23 +415,6 @@ export function WikiGraphWorkspaceView({
         selectedNode.metadata?.document_id)
   );
 
-  const handleOpenDossierForPaper = (docId: string, _title?: string) => {
-    const node = rawNodes.find(
-      (n) =>
-        n.id === docId ||
-        n.metadata?.paper_id === docId ||
-        n.metadata?.document_id === docId
-    );
-    const commId = node?.community_id ?? selectedCommunityId ?? 0;
-    window.open(`/graph/clusters/${commId}`, "_blank");
-  };
-
-  const activeClusterId = useMemo(() => {
-    if (selectedCommunityId !== null) return String(selectedCommunityId);
-    if (selectedNode?.community_id != null) return String(selectedNode.community_id);
-    return null;
-  }, [selectedCommunityId, selectedNode]);
-
   // Auto-focus on node if focus parameter is present
   useEffect(() => {
     if (focusParam && rawNodes.length > 0) {
@@ -603,37 +586,6 @@ export function WikiGraphWorkspaceView({
 
         {/* Right Section: Refresh & AI Assistant */}
         <div className="flex items-center gap-2">
-          {/* Prominent Open Cluster Synthesis Workspace Button */}
-          {activeClusterId && (
-            <button
-              type="button"
-              data-testid="open-cluster-synthesis-btn"
-              onClick={() => window.open(`/graph/clusters/${activeClusterId}`, "_blank")}
-              className="px-2.5 py-1.5 rounded-lg border border-[#d97706]/40 bg-[#d97706]/10 text-[#f59e0b] hover:bg-[#d97706]/20 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer font-sans"
-              title="Open Cluster Synthesis"
-              aria-label="Open Cluster Synthesis ↗"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[#f59e0b]" />
-              <span className="hidden sm:inline">Open Cluster Synthesis ↗</span>
-            </button>
-          )}
-
-          {/* Living Synthesis Cluster Dossier Button (Opens in New Tab) */}
-          <button
-            type="button"
-            data-testid="cluster-dossier-toggle-btn"
-            onClick={() => {
-              const commId = selectedNode?.community_id ?? selectedCommunityId ?? 0;
-              window.open(`/graph/clusters/${commId}`, "_blank");
-            }}
-            className="px-2.5 py-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-muted hover:text-ink text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer font-sans"
-            title="Cluster Dossier ↗"
-            aria-label="Cluster Dossier ↗"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-[#f59e0b]" />
-            <span className="hidden sm:inline">Cluster Dossier ↗</span>
-          </button>
-
           <button
             type="button"
             onClick={() => {
@@ -685,7 +637,6 @@ export function WikiGraphWorkspaceView({
                 onSelectCommunityId={setSelectedCommunityId}
                 onSelectNode={(node) => handleSelectNode(node)}
                 onSelectDocument={onSelectDocument}
-                onOpenClusterSynthesis={(clusterId) => window.open(`/graph/clusters/${clusterId}`, "_blank")}
               />
 
             {/* Paper 3-Second Technical Delta Drawer */}
@@ -727,7 +678,6 @@ export function WikiGraphWorkspaceView({
                     }
                   }}
                   onOpenStudio={() => navigate("/writing")}
-                  onOpenDossier={handleOpenDossierForPaper}
                   onSelectPaper={(paperId) => {
                     const match = rawNodes.find(
                       (n) =>

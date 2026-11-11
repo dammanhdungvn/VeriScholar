@@ -14,7 +14,6 @@ import {
   RotateCcw,
   Search,
   Filter,
-  ExternalLink,
 } from "lucide-react";
 import type {
   LibraryGraphResponseData,
@@ -42,7 +41,6 @@ export interface KnowledgeGraphCanvasProps {
   onSelectCommunity?: (community: LibraryCommunity) => void;
   selectedCommunityId?: number | null;
   onSelectCommunityId?: (communityId: number | null) => void;
-  onOpenClusterSynthesis?: (clusterId: string) => void;
   onSpotlightChange?: (state: EgoGraphSpotlightState) => void;
   className?: string;
 }
@@ -169,7 +167,6 @@ export function KnowledgeGraphCanvas({
   onSelectCommunity,
   selectedCommunityId: propSelectedCommunityId,
   onSelectCommunityId,
-  onOpenClusterSynthesis,
   onSpotlightChange,
   defaultEntityType = "Paper",
   className,
@@ -184,7 +181,6 @@ export function KnowledgeGraphCanvas({
   const [internalCommunityId, setInternalCommunityId] = useState<number | null>(null);
   const selectedCommunityId =
     propSelectedCommunityId !== undefined ? propSelectedCommunityId : internalCommunityId;
-  const effectiveCommunityId = selectedCommunityId;
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredEdge, setHoveredEdge] = useState<{ link: SimLink; clientX: number; clientY: number } | null>(null);
   const [internalSelectedNodeId, setInternalSelectedNodeId] = useState<string | null>(null);
@@ -1270,25 +1266,6 @@ export function KnowledgeGraphCanvas({
                   ))}
                 </select>
               </div>
-
-              {selectedCommunityId !== null && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onOpenClusterSynthesis) {
-                      onOpenClusterSynthesis(String(effectiveCommunityId));
-                    } else if (typeof window !== "undefined") {
-                      window.open(`/graph/clusters/${effectiveCommunityId}`, "_blank");
-                    }
-                  }}
-                  className="px-2 py-0.5 rounded-lg border border-[#d97706]/40 bg-[#d97706]/10 text-[#d97706] hover:bg-[#d97706]/20 transition-colors text-[11px] font-medium flex items-center gap-1 cursor-pointer font-sans"
-                  aria-label="Open Cluster Synthesis ↗"
-                  title="Open dedicated cluster synthesis workspace"
-                >
-                  <ExternalLink className="w-3 h-3 text-[#f59e0b]" />
-                  <span>Open Cluster Synthesis ↗</span>
-                </button>
-              )}
             </div>
           )}
         </div>

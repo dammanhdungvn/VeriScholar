@@ -107,7 +107,7 @@ describe("WikiGraphWorkspaceView Component", () => {
     expect(screen.getByRole("button", { name: /Knowledge Graph/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Wiki Graph/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /AI Graph Assistant/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Cluster Dossier ↗/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Cluster Dossier ↗/i })).not.toBeInTheDocument();
 
     // Default: Graph Canvas is rendered
     expect(screen.getByTestId("knowledge-graph-canvas")).toBeInTheDocument();
@@ -419,8 +419,7 @@ describe("WikiGraphWorkspaceView Component", () => {
     expect(within(categorySelect).getByRole("option", { name: /All Pages \(2\)/i })).toBeInTheDocument();
   });
 
-  it("renders PaperDeltaDrawer when a paper node is selected via focus param and opens cluster dossier in a new tab", async () => {
-    const windowOpenSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+  it("renders PaperDeltaDrawer when a paper node is selected via focus param without cluster synthesis button", async () => {
     window.history.pushState({}, "", "/graph?focus=doc-1");
 
     vi.spyOn(libraryApi, "getLibraryGraph").mockResolvedValue({
@@ -464,17 +463,11 @@ describe("WikiGraphWorkspaceView Component", () => {
     expect(screen.getByText(/Điểm nghẽn chưa giải quyết/i)).toBeInTheDocument();
     expect(screen.getByText(/Pure self-attention without recurrence/i)).toBeInTheDocument();
 
-    // Click 'Open Cluster Synthesis ↗' inside PaperDeltaDrawer
-    const synthBtns = screen.getAllByRole("button", { name: /Open Cluster Synthesis ↗/i });
-    const synthBtn = synthBtns[synthBtns.length - 1];
-    fireEvent.click(synthBtn);
-
-    // Verify window.open was called with /graph/clusters/1 in a new tab
-    expect(windowOpenSpy).toHaveBeenCalledWith("/graph/clusters/1", "_blank");
+    // Verify cluster synthesis button is purged
+    expect(screen.queryByRole("button", { name: /Open Cluster Synthesis ↗/i })).not.toBeInTheDocument();
   });
 
-  it("opens cluster dossier in a new tab via header toolbar button 'Cluster Dossier ↗'", async () => {
-    const windowOpenSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+  it("does not render cluster dossier button in header toolbar", async () => {
     window.history.pushState({}, "", "/graph");
 
     vi.spyOn(libraryApi, "getLibraryGraph").mockResolvedValue({
@@ -495,13 +488,8 @@ describe("WikiGraphWorkspaceView Component", () => {
 
     renderWithProviders(<WikiGraphWorkspaceView />);
 
-    const dossierBtn = screen.getByTestId("cluster-dossier-toggle-btn");
-    expect(dossierBtn).toBeInTheDocument();
-    expect(dossierBtn).toHaveTextContent("Cluster Dossier ↗");
-
-    fireEvent.click(dossierBtn);
-
-    expect(windowOpenSpy).toHaveBeenCalledWith("/graph/clusters/0", "_blank");
+    expect(screen.queryByTestId("cluster-dossier-toggle-btn")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Cluster Dossier ↗/i })).not.toBeInTheDocument();
   });
 
   it("triggers onSelectDocument only when clicking Open in Reader inside PaperDeltaDrawer", async () => {

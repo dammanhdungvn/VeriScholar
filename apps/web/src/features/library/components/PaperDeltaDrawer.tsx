@@ -2,7 +2,6 @@ import { useMemo, useState, useEffect } from "react";
 import {
   X,
   BookOpen,
-  Sparkles,
   Layers,
   Zap,
   AlertTriangle,
@@ -26,7 +25,6 @@ export interface PaperDeltaDrawerProps {
   citationsCount?: number;
   onOpenReader?: (docId: string) => void;
   onOpenStudio?: (docId: string) => void;
-  onOpenDossier?: (docId: string, title?: string) => void;
   onSelectPaper?: (paperId: string) => void;
   className?: string;
 }
@@ -42,7 +40,6 @@ export function PaperDeltaDrawer({
   citationsCount,
   onOpenReader,
   onOpenStudio,
-  onOpenDossier,
   onSelectPaper,
   className,
 }: PaperDeltaDrawerProps) {
@@ -347,16 +344,6 @@ export function PaperDeltaDrawer({
             <span>Open Studio →</span>
           </button>
         </div>
-
-        <button
-          type="button"
-          onClick={() => onOpenDossier?.(activeDocId, deltaData?.title || undefined)}
-          className="w-full px-3 py-2.5 rounded-lg bg-gradient-to-r from-[#d97706] to-[#f59e0b] hover:from-[#b45309] hover:to-[#d97706] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer flex items-center justify-center gap-2"
-          aria-label="Open Cluster Synthesis ↗"
-        >
-          <Sparkles className="w-4 h-4 text-white" />
-          <span>Open Cluster Synthesis ↗</span>
-        </button>
       </footer>
     </aside>
   );

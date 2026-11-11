@@ -17,11 +17,9 @@ from api.db.models.folder import FolderModel
 from api.db.models.user import UserModel
 from api.db.models.wiki import WikiPageModel
 from api.db.session import get_db
-from api.deps import get_current_user, get_living_synthesis_service, get_wiki_service
+from api.deps import get_current_user, get_wiki_service
 from api.schemas.error import ErrorResponse
 from api.schemas.wiki import (
-    ClusterSynthesisRequest,
-    ClusterSynthesisResponse,
     CompileWikiRequest,
     ResearchGapsRequest,
     ResearchGapsResponse,
@@ -34,7 +32,6 @@ from api.schemas.wiki import (
     WikiPageResponseEnvelope,
     WikiPageSummary,
 )
-from api.services.living_synthesis_service import LivingSynthesisService
 from api.services.wiki_service import WikiService
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
@@ -567,44 +564,6 @@ async def post_wiki_gaps(
     """Synthesize academic research gaps via POST."""
     req = payload or ResearchGapsRequest()
     return await synthesize_research_gaps(payload=req, current_user=current_user, db=db)
-
-
-@wiki_router.post(
-    "/synthesis/cluster",
-    response_model=ClusterSynthesisResponse,
-    summary="Synthesize Living Cluster Dossier for academic community",
-    description=(
-        "Synthesizes a high-density living synthesis dossier for a paper cluster: "
-        "conceptual evolution literature review (Markdown & KaTeX), comparative "
-        "trade-off matrix, and open research frontiers. Cached in Redis (24h TTL) "
-        "and persisted to PostgreSQL (WikiPageModel)."
-    ),
-    responses={
-        200: {"description": "Living Synthesis Dossier synthesized successfully."},
-        401: {"model": ErrorResponse, "description": "Unauthorized user."},
-    },
-)
-@router.post(
-    "/wiki/synthesis/cluster",
-    response_model=ClusterSynthesisResponse,
-    include_in_schema=False,
-)
-async def post_cluster_synthesis(
-    payload: ClusterSynthesisRequest,
-    current_user: UserModel = Depends(get_current_user),
-    living_synthesis_service: LivingSynthesisService = Depends(get_living_synthesis_service),
-    db: AsyncSession = Depends(get_db),
-) -> ClusterSynthesisResponse:
-    """Synthesize living cluster dossier with narrative, trade-offs, and open frontiers."""
-    result = await living_synthesis_service.generate_cluster_dossier(
-        cluster_id=payload.cluster_id,
-        topic_name=payload.topic_name,
-        document_ids=payload.document_ids,
-        db=db,
-        user_id=current_user.id,
-        folder_id=payload.folder_id,
-    )
-    return ClusterSynthesisResponse(**result)
 
 
 @router.post(

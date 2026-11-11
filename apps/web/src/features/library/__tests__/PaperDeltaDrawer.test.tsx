@@ -32,7 +32,6 @@ describe("PaperDeltaDrawer", () => {
         isOpen={true}
         onClose={() => {}}
         data={mockDelta}
-        onOpenDossier={() => {}}
       />
     );
     expect(screen.getByText(/Technical Delta/i)).toBeDefined();
@@ -56,7 +55,6 @@ describe("PaperDeltaDrawer", () => {
         onClose={() => {}}
         data={mockDelta}
         citationsCount={42}
-        onOpenDossier={() => {}}
       />
     );
     expect(screen.getByText("Attention Is All You Need")).toBeDefined();
@@ -71,7 +69,6 @@ describe("PaperDeltaDrawer", () => {
         isOpen={true}
         onClose={() => {}}
         data={mockDelta}
-        onOpenDossier={() => {}}
       />
     );
     expect(screen.getByText(/PHẢ HỆ HỌC THUẬT LIÊN QUAN/i)).toBeDefined();
@@ -83,11 +80,10 @@ describe("PaperDeltaDrawer", () => {
     expect(screen.getByText(/SOLVES/i)).toBeDefined();
   });
 
-  it("triggers action button callbacks: reader, studio, dossier, and close", () => {
+  it("triggers action button callbacks: reader, studio, and close, without cluster synthesis button", () => {
     const handleClose = vi.fn();
     const handleOpenReader = vi.fn();
     const handleOpenStudio = vi.fn();
-    const handleOpenDossier = vi.fn();
 
     render(
       <PaperDeltaDrawer
@@ -96,7 +92,6 @@ describe("PaperDeltaDrawer", () => {
         data={mockDelta}
         onOpenReader={handleOpenReader}
         onOpenStudio={handleOpenStudio}
-        onOpenDossier={handleOpenDossier}
       />
     );
 
@@ -106,10 +101,10 @@ describe("PaperDeltaDrawer", () => {
     fireEvent.click(screen.getByRole("button", { name: /Open Studio/i }));
     expect(handleOpenStudio).toHaveBeenCalledWith("doc-1");
 
-    fireEvent.click(
-      screen.getByRole("button", { name: /Open Cluster Synthesis ↗/i })
-    );
-    expect(handleOpenDossier).toHaveBeenCalledWith("doc-1", "Attention Is All You Need");
+    // Assert cluster synthesis buttons are completely purged
+    expect(
+      screen.queryByRole("button", { name: /Open Cluster Synthesis|Synthesize Cluster Dossier|Cluster Dossier/i })
+    ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Close drawer/i }));
     expect(handleClose).toHaveBeenCalledTimes(1);
@@ -123,7 +118,6 @@ describe("PaperDeltaDrawer", () => {
         isOpen={true}
         onClose={() => {}}
         documentId="doc-1"
-        onOpenDossier={() => {}}
       />
     );
 
@@ -139,7 +133,6 @@ describe("PaperDeltaDrawer", () => {
         isOpen={false}
         onClose={() => {}}
         data={mockDelta}
-        onOpenDossier={() => {}}
       />
     );
     expect(container.firstChild).toBeNull();
@@ -163,7 +156,6 @@ describe("PaperDeltaDrawer", () => {
         isOpen={true}
         onClose={() => {}}
         documentId="doc-1"
-        onOpenDossier={() => {}}
       />
     );
 
@@ -177,7 +169,6 @@ describe("PaperDeltaDrawer", () => {
         isOpen={true}
         onClose={() => {}}
         documentId="doc-2-uncached"
-        onOpenDossier={() => {}}
       />
     );
 
@@ -232,7 +223,6 @@ describe("PaperDeltaDrawer", () => {
         isOpen={true}
         onClose={() => {}}
         documentId="doc-enveloped"
-        onOpenDossier={() => {}}
       />
     );
 
