@@ -526,9 +526,8 @@ async def run_graph_extraction_background(
 ) -> None:
     from api.db.models.chunk import DocumentChunkModel
     from api.db.session import AsyncSessionLocal
-    from api.deps import get_graph_extraction_service, get_wiki_service
+    from api.deps import get_graph_extraction_service
     from api.services.ai_tracing_service import AITracingService
-    from api.services.wiki_service import WikiPageDraft, resolve_clean_paper_title
 
     if graph_extraction_service is None:
         graph_extraction_service = get_graph_extraction_service()
@@ -537,7 +536,7 @@ async def run_graph_extraction_background(
 
     try:
         with ai_tracing.trace(
-            name="library_graph_and_wiki_ingestion",
+            name="library_graph_ingestion",
             user_id=user_id,
             document_id=document_id,
         ):
@@ -586,46 +585,6 @@ async def run_graph_extraction_background(
                         document_id=document_id,
                         payload=payload,
                     )
-
-                with ai_tracing.span(
-                    name="wiki_page_compiler",
-                    input={"document_id": str(document_id)},
-                ):
-                    try:
-                        wiki_service = get_wiki_service(db=session)
-                        title = resolve_clean_paper_title(
-                            doc.title if doc else None,
-                            doc.filename if doc else None,
-                            text_content,
-                        )
-                        sections_payload = {
-                            "Nội dung chính": (
-                                text_content[:1000]
-                                if text_content
-                                else "Chưa có nội dung trích xuất."
-                            )
-                        }
-                        draft = WikiPageDraft(
-                            title=title,
-                            summary=f"Tài liệu khoa học đã biên tập: {title}",
-                            key_insights=[f"Nguồn trích xuất từ văn bản bài báo {title}"],
-                            sections=sections_payload,
-                            related_concepts=[],
-                            custom_metadata={"source_document_id": str(document_id)},
-                        )
-                        await wiki_service.save_page(
-                            db=session,
-                            user_id=user_id,
-                            draft=draft,
-                            folder_id=doc.folder_id if doc else None,
-                            page_type="paper",
-                        )
-                    except Exception as wiki_err:
-                        logger.warning(
-                            "background_wiki_compilation_skipped",
-                            document_id=str(document_id),
-                            error=str(wiki_err),
-                        )
 
                 await session.commit()
     except Exception as err:

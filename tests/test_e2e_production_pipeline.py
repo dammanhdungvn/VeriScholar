@@ -9,7 +9,7 @@ Verifies all 4 unified subsystems working seamlessly together:
    knowledge_base.ragflow with all 16 canonical fields, synthesize, turn.closing),
    records real streaming token usage, and abstains cleanly without Ghost Transformer
    leakage when crag_abstain=True.
-3. Sub-flow 3: GraphRAG 5-mode routing (local, global, hybrid, bibliometrics, wiki) with
+3. Sub-flow 3: GraphRAG routing (local, global, hybrid) with
    strict parenthesized folder scoping and Louvain community_id on subgraph nodes +
    hierarchical Langfuse trace.
 4. Sub-flow 4: ReAct LatexCoauthorAgent & DraftService (SecretStr get_secret_value() auth,
@@ -60,16 +60,12 @@ from api.db.models.graph import (  # noqa: E402
 )
 from api.db.models.session import ResearchSessionModel, SessionDocumentModel  # noqa: E402
 from api.db.models.user import UserModel  # noqa: E402
-from api.db.models.wiki import WikiPageModel  # noqa: E402
 from api.deps import get_draft_service  # noqa: E402
 from api.schemas.session import SessionChatMessageRequest  # noqa: E402
 from api.services.auth_service import AuthService  # noqa: E402
 from api.services.draft_service import DraftService  # noqa: E402
 from api.services.graph_rag_service import GraphRAGService  # noqa: E402
-from api.services.landmark_wiki_data import LANDMARK_WIKI_PAGES  # noqa: E402
 from api.services.session_chat_service import SessionChatService  # noqa: E402
-from api.services.wiki_service import WikiService  # noqa: E402
-from api.v1.endpoints.wiki import get_wiki_page, list_wiki_pages  # noqa: E402
 from core.ports.scholarly_search import ScholarlyPaperSearchResult  # noqa: E402
 
 
@@ -703,22 +699,7 @@ async def test_subflow_3_graph_rag_5_mode_routing_folder_scoping_and_community_i
     )
     db_session.add(comm_summary_a)
 
-    # Add wiki page for wiki mode
-    wiki_a = WikiPageModel(
-        id=uuid4(),
-        user_id=scholar_user.id,
-        folder_id=folder_a.id,
-        slug=f"attention-wiki-{uuid4().hex[:6]}",
-        title="Attention Mechanism Wiki",
-        page_type="topic",
-        markdown_content="Attention mechanism overview.",
-        wikilinks=["self-attention-layer"],
-        embedding=[0.05] * 1536,
-    )
-    db_session.add(wiki_a)
-    await db_session.commit()
-
-    modes = ["local", "global", "hybrid", "wiki"]
+    modes = ["local", "global", "hybrid"]
     for m in modes:
         res = await graph_service.query_graph(
             db=db_session,
@@ -1533,74 +1514,3 @@ async def test_subflow_7_writing_coauthor_author_mutation_and_reasoning(
     # 4. Final done event is successful
     done_ev = next(e for e in events if (e.get("type") or e.get("event")) == "done")
     assert done_ev["data"]["success"] is True
-
-
-@pytest.mark.asyncio
-async def test_subflow_8_wiki_pages_clean_of_corruption_and_auto_repair(
-    db_session: AsyncSession,
-    scholar_user: UserModel,
-) -> None:
-    """Verifies that static seed wiki pages and live DB endpoint responses are free
-    of '922233' corruption, contain pristine KaTeX math formulas, and auto-repair.
-    """
-    # 1. Static seed verification
-    assert len(LANDMARK_WIKI_PAGES) >= 15
-    for page in LANDMARK_WIKI_PAGES:
-        slug = page.get("slug", "")
-        content = page.get("markdown_content", "")
-        assert "922233" not in content, f"Static page '{slug}' contains 922233"
-        assert "\x07" not in content
-        assert "\x08" not in content
-        assert "\x0c" not in content
-        assert " rac{" not in content
-        assert " ext{" not in content
-        assert content.count("$$") % 2 == 0
-
-    page_map = {p["slug"]: p["markdown_content"] for p in LANDMARK_WIKI_PAGES}
-    assert r"\frac{QK^T}{\sqrt{d_k}}" in page_map["attention-is-all-you-need"]
-    assert r"\frac{QK^T}{\sqrt{d_k}}" in page_map["scaled-dot-product-attention"]
-
-    # 2. Live DB endpoint auto-repair verification
-    wiki_svc = WikiService()
-
-    # Seed an intentionally corrupted landmark page row for scholar_user
-    corrupted_page = WikiPageModel(
-        id=uuid4(),
-        user_id=scholar_user.id,
-        folder_id=None,
-        slug="scaled-dot-product-attention",
-        title="Scaled Dot-Product Attention (Corrupted)",
-        page_type="topic",
-        markdown_content="# Scaled Dot-Product Attention\n\nCorrupted KaTeX with 922233 and rac{QK^T}{d_k}",
-        wikilinks=[],
-        yaml_metadata={},
-    )
-    db_session.add(corrupted_page)
-    await db_session.commit()
-
-    # GET /api/v1/library/wiki/scaled-dot-product-attention
-    retrieved_resp = await get_wiki_page(
-        slug="scaled-dot-product-attention",
-        current_user=scholar_user,
-        wiki_service=wiki_svc,
-        db=db_session,
-    )
-    assert retrieved_resp.success is True
-    repaired_detail = retrieved_resp.data
-    assert "922233" not in repaired_detail.markdown_content
-    assert r"\frac{QK^T}{\sqrt{d_k}}" in repaired_detail.markdown_content
-
-    # GET /api/v1/library/wiki
-    list_resp = await list_wiki_pages(
-        folder_id=None,
-        page_type=None,
-        limit=50,
-        offset=0,
-        current_user=scholar_user,
-        wiki_service=wiki_svc,
-        db=db_session,
-    )
-    assert list_resp.success is True
-    for p_sum in list_resp.data.pages:
-        if p_sum.markdown_content:
-            assert "922233" not in p_sum.markdown_content

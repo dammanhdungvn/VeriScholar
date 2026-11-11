@@ -1,4 +1,4 @@
-"""Tests for Folder Scoping, Recursive Subfolder Inclusion, UUID Title Hygiene, and Folder Lifecycle Sync.
+"""Tests for Folder Scoping, Recursive Subfolder Inclusion, and Folder Lifecycle Sync.
 
 Asserts:
 1. Empty folder GET /api/v1/library/graph?folder_id={empty_id} returns nodes: [], edges: [], total_nodes: 0.
@@ -6,10 +6,7 @@ Asserts:
 3. Parent folder with child folder: include_subfolders=true includes child folder papers, include_subfolders=false excludes them.
 4. Default include_benchmarks=false excludes Dataset & MetricResult canvas nodes while keeping benchmarks inside Paper.metadata,
    while include_benchmarks=true includes raw Dataset & MetricResult nodes.
-5. Moving doc into Folder B via FolderService.assign_documents updates primary WikiPageModel.folder_id to Folder B;
-   deleting Folder B resets wiki_pages.folder_id to None.
-6. Auto-compiling a document whose doc.title is None and filename is 'Attention_Mechanism.pdf' produces 'Attention Mechanism' (never 'Paper <uuid>').
-7. POST /api/v1/library/wiki:compile with {'folder_id': folder_id} compiles ONLY documents in that folder subtree instead of injecting global landmarks.
+5. Cross-folder citation edge does not leak external paper or edge into scoped graph queries.
 """
 
 from __future__ import annotations
@@ -18,15 +15,11 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from api.db.models.chunk import DocumentChunkModel
 from api.db.models.document import DocumentModel
 from api.db.models.folder import FolderModel
 from api.db.models.graph import GraphEdgeModel, GraphNodeModel
 from api.db.models.user import UserModel
 from api.services.auth_service import AuthService
-from api.services.folder_service import FolderService
-from api.services.wiki_service import WikiService, resolve_clean_paper_title
-from core.models.wiki import WikiPageDraft
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -411,165 +404,6 @@ async def test_include_benchmarks_parameter_filters_canvas_nodes_and_attaches_pa
     assert "MetricResult" in types_b, (
         "MetricResult node must be present when include_benchmarks=true"
     )
-
-
-@pytest.mark.asyncio
-async def test_folder_service_assign_remove_delete_synchronizes_wiki_page_folder_id(
-    current_user: UserModel,
-    db_session: AsyncSession,
-) -> None:
-    """Requirement 5: Moving doc_1 into Folder B via FolderService.assign_documents
-
-    updates primary WikiPageModel.folder_id for doc_1 to Folder B; deleting Folder B resets wiki_pages.folder_id to None.
-    """
-    folder_service = FolderService(db=db_session)
-    wiki_service = WikiService(db=db_session)
-
-    folder_b = FolderModel(id=uuid4(), user_id=current_user.id, name="Target Folder B")
-    doc_1 = DocumentModel(
-        id=uuid4(),
-        user_id=current_user.id,
-        folder_id=None,
-        title="Doc 1",
-        filename="doc1.pdf",
-        status="ready",
-        content_hash=f"hash_{uuid4().hex[:6]}",
-        file_size_bytes=1024,
-        is_persistent=True,
-    )
-    db_session.add_all([folder_b, doc_1])
-    await db_session.commit()
-
-    # Create matching wiki page with source_document_id
-    draft = WikiPageDraft(
-        title="Doc 1 Concept",
-        summary="Summary of Doc 1",
-        key_insights=["Insight 1"],
-        custom_metadata={"source_document_id": str(doc_1.id)},
-    )
-    wiki_page = await wiki_service.save_page(
-        db=db_session,
-        user_id=current_user.id,
-        draft=draft,
-        folder_id=None,
-        page_type="paper",
-    )
-    await db_session.commit()
-    assert wiki_page.folder_id is None
-
-    # Step A: Assign doc_1 to Folder B
-    assign_res = await folder_service.assign_documents(
-        user_id=current_user.id,
-        folder_id=folder_b.id,
-        document_ids=[doc_1.id],
-    )
-    assert assign_res["assigned_count"] >= 1
-
-    # Refresh wiki_page and assert folder_id is updated
-    await db_session.refresh(wiki_page)
-    assert wiki_page.folder_id == folder_b.id, (
-        f"Expected wiki_page.folder_id to be {folder_b.id}, got {wiki_page.folder_id}"
-    )
-
-    # Step B: Delete Folder B -> wiki_page.folder_id must reset to None
-    del_res = await folder_service.delete_folder(
-        user_id=current_user.id,
-        folder_id=folder_b.id,
-    )
-    assert del_res["status"] == "deleted"
-
-    await db_session.refresh(wiki_page)
-    assert wiki_page.folder_id is None, (
-        f"Expected wiki_page.folder_id to be None after folder deletion, got {wiki_page.folder_id}"
-    )
-
-
-def test_resolve_clean_paper_title_hygiene() -> None:
-    """Requirement 6: Auto-compiling a document produces clean human-readable title
-
-    and never outputs or persists 'Paper <uuid>'.
-    """
-    sample_uuid = uuid4()
-
-    # 1. Title is None, filename has underscores and extension
-    title1 = resolve_clean_paper_title(None, "Attention_Mechanism.pdf", None)
-    assert title1 == "Attention Mechanism"
-
-    # 2. Title is 'Paper <uuid>', filename should be used instead
-    title2 = resolve_clean_paper_title(
-        f"Paper {sample_uuid}", "Direct_Preference_Optimization.pdf", None
-    )
-    assert title2 == "Direct Preference Optimization"
-
-    # 3. Filename has leading UUID hash prefix
-    title3 = resolve_clean_paper_title(
-        None, f"{sample_uuid}_Retrieval_Augmented_Generation.pdf", None
-    )
-    assert title3 == "Retrieval Augmented Generation"
-
-    # 4. Fallback to first non-empty heading in first_chunk_text if filename is pure UUID
-    chunk_text = "# Transformer Architecture\nIn this work we propose..."
-    title4 = resolve_clean_paper_title(None, f"{sample_uuid}.pdf", chunk_text)
-    assert title4 == "Transformer Architecture"
-
-    # 5. Fallback if everything is missing
-    title5 = resolve_clean_paper_title(None, None, None)
-    assert title5 == "Untitled Academic Paper"
-    assert "Paper " not in title5 or not any(c in title5 for c in "-0123456789")
-
-
-@pytest.mark.asyncio
-async def test_compile_wiki_pages_with_folder_id_compiles_only_folder_subtree_without_global_landmarks(
-    async_client: AsyncClient,
-    auth_headers: dict[str, str],
-    current_user: UserModel,
-    db_session: AsyncSession,
-) -> None:
-    """Requirement 7: POST /api/v1/library/wiki:compile with {'folder_id': folder_id}
-
-    compiles ONLY documents in that folder subtree instead of injecting global landmarks.
-    """
-    folder_x = FolderModel(id=uuid4(), user_id=current_user.id, name="Project X")
-    doc_x = DocumentModel(
-        id=uuid4(),
-        user_id=current_user.id,
-        folder_id=folder_x.id,
-        title="Project X Novel Algorithm",
-        filename="project_x.pdf",
-        status="ready",
-        content_hash=f"hash_x_{uuid4().hex[:6]}",
-        file_size_bytes=1024,
-        is_persistent=True,
-    )
-    chunk_x = DocumentChunkModel(
-        id=uuid4(),
-        document_id=doc_x.id,
-        user_id=current_user.id,
-        chunk_index=0,
-        page_number=1,
-        content="# Project X Novel Algorithm\nWe introduce a specialized framework for distributed RL.",
-        token_count=20,
-    )
-    db_session.add_all([folder_x, doc_x])
-    await db_session.flush()
-
-    db_session.add(chunk_x)
-    await db_session.commit()
-
-    resp = await async_client.post(
-        "/api/v1/library/wiki:compile",
-        json={"folder_id": str(folder_x.id), "include_subfolders": True},
-        headers=auth_headers,
-    )
-    assert resp.status_code == 200, resp.text
-    pages = resp.json()["data"]["pages"]
-
-    titles = [p["title"] for p in pages]
-    assert "Project X Novel Algorithm" in titles
-
-    # Crucial: Global landmark papers must NOT be injected when folder_id is specified!
-    assert "Attention Is All You Need" not in titles
-    assert "BERT: Pre-training of Deep Bidirectional Transformers" not in titles
 
 
 @pytest.mark.asyncio

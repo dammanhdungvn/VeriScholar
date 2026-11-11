@@ -67,13 +67,13 @@
   - Test: [test_latex_coauthor_agent_fix.py](../../../apps/api/tests/test_latex_coauthor_agent_fix.py)
   - Test: [WritingAssistantPaneFix.test.tsx](../../../apps/web/src/features/writing/__tests__/WritingAssistantPaneFix.test.tsx)
 - **Task 6 (Academic Wiki `922233` KaTeX Repair + Auto-DB Repair & Library GraphRAG AI Recovery):**
-  - Modify: [landmark_wiki_data.py](../../../apps/api/src/api/services/landmark_wiki_data.py)
+  - Modify: `landmark_wiki_data.py`
   - Modify: [landmark_papers_seeder.py](../../../apps/api/src/api/services/landmark_papers_seeder.py)
-  - Modify: [wiki.py](../../../apps/api/src/api/v1/endpoints/wiki.py)
+  - Modify: `wiki.py`
   - Modify: [graph_rag_service.py](../../../apps/api/src/api/services/graph_rag_service.py)
   - Modify: [GraphRagAssistantFab.tsx](../../../apps/web/src/features/library/components/GraphRagAssistantFab.tsx)
   - Test: [test_landmark_papers_seeding.py](../../../apps/api/tests/test_landmark_papers_seeding.py)
-  - Test: [test_wiki_endpoints.py](../../../apps/api/tests/test_wiki_endpoints.py)
+  - Test: `test_wiki_endpoints.py`
 - **Task 7 (Live Database Wiki Repair, Co-Location Skill Sync & 4 Verification Gates):**
   - Modify: [test_e2e_production_pipeline.py](../../../tests/test_e2e_production_pipeline.py)
   - Modify: [SKILL.md](../../../.agents/skills/verischolar-backend/SKILL.md)

@@ -6,7 +6,7 @@
 - [scholarly_search_adapter.py](../../apps/api/src/api/adapters/scholarly_search_adapter.py)
 - [session_chat_service.py](../../apps/api/src/api/services/session_chat_service.py)
 - [latex_agent.py](../../apps/api/src/api/agents/latex_agent.py)
-- [landmark_wiki_data.py](../../apps/api/src/api/services/landmark_wiki_data.py)
+- `landmark_wiki_data.py`
 - [graph_rag_service.py](../../apps/api/src/api/services/graph_rag_service.py)
 - [routes.tsx](../../apps/web/src/app/routes.tsx)
 - [useDashboardStore.ts](../../apps/web/src/features/dashboard/stores/useDashboardStore.ts)

@@ -13,7 +13,7 @@ from api.agents.graph_agent import GraphAgent
 from api.db.models.user import UserModel
 from api.services.auth_service import AuthService
 from httpx import AsyncClient
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -265,89 +265,6 @@ async def test_graph_agent_research_gap_synthesis():
     full_output = "".join(e["data"]["content"] for e in events if e.get("event") == "delta")
     assert "Quadratic Memory" in full_output or "O(N^2)" in full_output
     assert "KV-Cache" in full_output or "memory" in full_output.lower()
-
-
-@pytest.mark.asyncio
-async def test_graph_rag_research_gaps_endpoint(
-    async_client: AsyncClient,
-    db_session: AsyncSession,
-):
-    """Verify /api/v1/wiki/gaps endpoint synthesizes research gaps on 100-paper corpus."""
-    user_id = UUID("86e50ea5-fb9b-4aff-a1ae-319857e6c8a4")
-    user = await db_session.get(UserModel, user_id)
-    if not user:
-        stmt = select(UserModel).where(UserModel.email == "dungdam.gg15@gmail.com")
-        user = (await db_session.execute(stmt)).scalar_one_or_none()
-
-    if not user:
-        user = UserModel(
-            id=user_id,
-            email="dungdam.gg15@gmail.com",
-            full_name="TS. Đàm Mạnh Dũng",
-            hashed_password=AuthService.hash_password("ScholarDev@123456"),
-            is_active=True,
-            is_verified=True,
-            role="researcher",
-        )
-        db_session.add(user)
-        await db_session.flush()
-
-    assert user is not None, "Target user dungdam.gg15@gmail.com must exist in database"
-
-    from api.db.models.document import DocumentModel
-    from api.scripts.seed_large_library import seed_large_library_for_user
-
-    doc_count_stmt = select(func.count(DocumentModel.id)).where(DocumentModel.user_id == user.id)
-    doc_count = await db_session.scalar(doc_count_stmt) or 0
-    if doc_count < 10:
-        await seed_large_library_for_user(db_session, user.id)
-
-    auth_service = AuthService(db=db_session)
-    tokens = auth_service.create_tokens_for_user(user)
-    token = tokens.access_token
-
-    # 1. Test GET /api/v1/wiki/gaps
-    response = await async_client.get(
-        "/api/v1/wiki/gaps",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert response.status_code == 200, (
-        f"Expected 200 OK, got {response.status_code}: {response.text}"
-    )
-
-    payload = response.json()
-    assert payload.get("success") is True
-    data = payload.get("data", {})
-    frontiers = data.get("unsolved_frontiers") or data.get("gaps") or []
-
-    assert len(frontiers) > 0, "Expected non-empty list of research gaps / unsolved frontiers"
-
-    for gap in frontiers:
-        # Verify category / domain
-        category = gap.get("category") or gap.get("domain")
-        assert category, f"Research gap missing category or domain: {gap}"
-
-        # Verify identified bottleneck
-        bottleneck = gap.get("bottleneck") or gap.get("bottleneck_description")
-        assert bottleneck, f"Research gap missing bottleneck description: {gap}"
-
-        # Verify linked document citations
-        citations = gap.get("citations") or gap.get("acknowledged_by")
-        assert isinstance(citations, list) and len(citations) > 0, (
-            f"Research gap missing linked document citations: {gap}"
-        )
-
-    # 2. Test POST /api/v1/wiki/gaps with focused query
-    post_resp = await async_client.post(
-        "/api/v1/wiki/gaps",
-        headers={"Authorization": f"Bearer {token}"},
-        json={"query": "KV-cache compression and long-context scaling"},
-    )
-    assert post_resp.status_code == 200
-    post_payload = post_resp.json()
-    assert post_payload.get("success") is True
-    post_data = post_payload.get("data", {})
-    assert len(post_data.get("unsolved_frontiers", [])) > 0
 
 
 @pytest.mark.asyncio

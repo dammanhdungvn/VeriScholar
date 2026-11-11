@@ -21,7 +21,6 @@ import pytest_asyncio
 from api.db.models.document import DocumentModel
 from api.db.models.graph import GraphEdgeModel, GraphNodeModel
 from api.db.models.user import UserModel
-from api.db.models.wiki import WikiPageModel
 from api.services.graph_extraction_service import GraphExtractionService
 from api.services.landmark_papers_seeder import seed_landmark_papers_for_user
 from core.services.graph_extractor import (
@@ -176,50 +175,6 @@ async def test_seeder_creates_provenance_dag_edges(
     )
     solves_edge = (await db_session.execute(solves_stmt)).first()
     assert solves_edge is not None, "Missing SOLVES_BOTTLENECK edge in graph"
-
-
-@pytest.mark.asyncio
-async def test_seeder_creates_paper_and_formula_wiki_pages_with_metadata(
-    db_session: AsyncSession, test_user: UserModel
-) -> None:
-    """Assertion 3: Seeds structured 'paper' and 'formula' Wiki pages with DAG metadata."""
-    await seed_landmark_papers_for_user(db_session, test_user.id)
-
-    # Query wiki pages for user
-    stmt = select(WikiPageModel).where(WikiPageModel.user_id == test_user.id)
-    res = await db_session.execute(stmt)
-    pages = res.scalars().all()
-    assert len(pages) >= 15
-
-    types = {p.page_type for p in pages}
-    assert "paper" in types, "Missing 'paper' page_type in seeded wiki pages"
-    assert "formula" in types, "Missing 'formula' page_type in seeded wiki pages"
-
-    # Verify paper wiki page has structured metadata
-    paper_pages = [p for p in pages if p.page_type == "paper"]
-    assert len(paper_pages) >= 1
-    sample_paper = paper_pages[0]
-    meta = sample_paper.yaml_metadata
-    assert "prerequisite_slugs" in meta, f"Missing prerequisite_slugs in {sample_paper.slug}"
-    assert "derivative_slugs" in meta, f"Missing derivative_slugs in {sample_paper.slug}"
-    assert "formulas" in meta, f"Missing formulas in {sample_paper.slug}"
-    assert "benchmarks" in meta, f"Missing benchmarks in {sample_paper.slug}"
-
-    # Verify formula wiki page has structured metadata
-    formula_pages = [p for p in pages if p.page_type == "formula"]
-    assert len(formula_pages) >= 1
-    sample_formula = formula_pages[0]
-    f_meta = sample_formula.yaml_metadata
-    assert "prerequisite_slugs" in f_meta, f"Missing prerequisite_slugs in {sample_formula.slug}"
-    assert "derivative_slugs" in f_meta, f"Missing derivative_slugs in {sample_formula.slug}"
-
-    # Verify idempotency: re-seeding updates safely without constraint errors
-    second_count = await seed_landmark_papers_for_user(db_session, test_user.id)
-    assert second_count >= 10
-
-    res_second = await db_session.execute(stmt)
-    pages_second = res_second.scalars().all()
-    assert len(pages_second) == len(pages)
 
 
 @pytest.mark.asyncio
