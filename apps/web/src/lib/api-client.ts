@@ -264,7 +264,7 @@ export async function apiClient<T>(
   }
 
   const json = await response.json();
-  if (json && typeof json === "object" && "data" in json) {
+  if (json && typeof json === "object" && "data" in json && "meta" in json) {
     return json.data;
   }
   return json as T;

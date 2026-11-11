@@ -391,3 +391,19 @@ async def test_skips_db_persistence_when_user_id_is_none():
         assert res["cluster_id"] == "cluster-nouser"
         mock_db.add.assert_not_called()
         mock_db.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_in_memory_cache_bounded_at_200_items():
+    """Verify in-memory fallback cache is capped at 200 items, evicting oldest keys."""
+    LivingSynthesisService.clear_shared_cache()
+    service = LivingSynthesisService(redis_client=None, redis_url="")
+
+    for i in range(205):
+        await service._set_cached_dossier(f"key-{i}", {"index": i})
+
+    assert len(service._in_memory_cache) == 200
+    for i in range(5):
+        assert f"key-{i}" not in service._in_memory_cache
+    for i in range(5, 205):
+        assert f"key-{i}" in service._in_memory_cache

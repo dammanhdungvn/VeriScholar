@@ -97,6 +97,7 @@ async def test_backfill_documents_populates_missing_metadata_and_delta() -> None
     )
 
     mock_db = AsyncMock()
+    mock_db.add = MagicMock()
     mock_scalars = MagicMock()
     mock_scalars.all.return_value = [doc_missing, doc_complete]
     mock_res = MagicMock()
@@ -145,6 +146,7 @@ async def test_backfill_documents_dry_run_does_not_commit() -> None:
     )
 
     mock_db = AsyncMock()
+    mock_db.add = MagicMock()
     mock_scalars = MagicMock()
     mock_scalars.all.return_value = [doc_missing]
     mock_res = MagicMock()

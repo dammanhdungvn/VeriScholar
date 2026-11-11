@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 logger = structlog.get_logger("api.services.living_synthesis_service")
 
 DEFAULT_DOSSIER_TTL_SECONDS: int = 86_400  # 24 hours
+MAX_IN_MEMORY_CACHE_ITEMS: int = 200
 
 CLUSTER_SYNTHESIS_JSON_SCHEMA = {
     "name": "cluster_synthesis_dossier",
@@ -335,6 +336,9 @@ class LivingSynthesisService:
     ) -> None:
         """Store dossier into Redis with 24-hour TTL and in-memory cache."""
         self._in_memory_cache[cache_key] = (time.time() + ttl, dict(data))
+        while len(self._in_memory_cache) > MAX_IN_MEMORY_CACHE_ITEMS:
+            oldest_key = next(iter(self._in_memory_cache))
+            del self._in_memory_cache[oldest_key]
 
         if self._redis_client is not None:
             try:

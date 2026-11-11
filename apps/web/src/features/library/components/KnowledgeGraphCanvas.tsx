@@ -62,11 +62,11 @@ export function computeEgoGraphSpotlight(
     const sId = typeof edge.source === "object" && edge.source !== null ? (edge.source as any).id : String(edge.source);
     const tId = typeof edge.target === "object" && edge.target !== null ? (edge.target as any).id : String(edge.target);
 
-    if (tId === selectedNodeId && sId !== selectedNodeId) {
-      ancestorIds.add(sId);
-    }
     if (sId === selectedNodeId && tId !== selectedNodeId) {
-      descendantIds.add(tId);
+      ancestorIds.add(tId);
+    }
+    if (tId === selectedNodeId && sId !== selectedNodeId) {
+      descendantIds.add(sId);
     }
   });
 
@@ -531,8 +531,8 @@ export function KnowledgeGraphCanvas({
             (hoveredEdge.link.target as SimNode).id === t.id);
 
         if (hasEgoSpotlight) {
-          const isAncestorEdge = t.id === egoSpotlight.selectedNodeId && s.id !== egoSpotlight.selectedNodeId;
-          const isDescendantEdge = s.id === egoSpotlight.selectedNodeId && t.id !== egoSpotlight.selectedNodeId;
+          const isAncestorEdge = s.id === egoSpotlight.selectedNodeId && t.id !== egoSpotlight.selectedNodeId;
+          const isDescendantEdge = t.id === egoSpotlight.selectedNodeId && s.id !== egoSpotlight.selectedNodeId;
 
           ctx.save();
           ctx.beginPath();

@@ -43,23 +43,25 @@ describe("KnowledgeGraphCanvas Ego-Graph Spotlight", () => {
   it("computes spotlight correctly when node is selected", () => {
     const onSelect = vi.fn();
     render(<KnowledgeGraphCanvas nodes={mockNodes} edges={mockEdges} onSelectNode={onSelect} />);
-    // Select node 2 -> node 1 is ancestor
+    // Select node 2 -> node 1 is descendant
     expect(screen.getByText("Paper B")).toBeDefined();
 
     // Verify pure computation logic for 1-hop inbound and outbound
+    // doc-1 cites doc-2 (mockEdges: [{ source: "doc-1", target: "doc-2" }])
+    // For doc-2 (inbound): source doc-1 is descendant
     const spotlightForB = computeEgoGraphSpotlight("doc-2", mockEdges);
     expect(spotlightForB.selectedNodeId).toBe("doc-2");
-    expect(spotlightForB.ancestorNodeIds).toEqual(["doc-1"]);
-    expect(spotlightForB.descendantNodeIds).toEqual([]);
+    expect(spotlightForB.ancestorNodeIds).toEqual([]);
+    expect(spotlightForB.descendantNodeIds).toEqual(["doc-1"]);
     expect(spotlightForB.connectedNodeIds).toContain("doc-1");
     expect(spotlightForB.connectedNodeIds).toContain("doc-2");
     expect(spotlightForB.connectedNodeIds).not.toContain("doc-3");
 
-    // For node 1: outbound edge to node 2 -> node 2 is descendant
+    // For doc-1 (outbound): target doc-2 is ancestor
     const spotlightForA = computeEgoGraphSpotlight("doc-1", mockEdges);
     expect(spotlightForA.selectedNodeId).toBe("doc-1");
-    expect(spotlightForA.ancestorNodeIds).toEqual([]);
-    expect(spotlightForA.descendantNodeIds).toEqual(["doc-2"]);
+    expect(spotlightForA.ancestorNodeIds).toEqual(["doc-2"]);
+    expect(spotlightForA.descendantNodeIds).toEqual([]);
     expect(spotlightForA.connectedNodeIds).toContain("doc-1");
     expect(spotlightForA.connectedNodeIds).toContain("doc-2");
     expect(spotlightForA.connectedNodeIds).not.toContain("doc-3");

@@ -572,16 +572,16 @@ async def post_wiki_gaps(
 @wiki_router.post(
     "/synthesis/cluster",
     response_model=ClusterSynthesisResponse,
-    summary="Tổng hợp Living Synthesis Dossier cho cụm tài liệu khoa học",
+    summary="Synthesize Living Cluster Dossier for academic community",
     description=(
-        "Sinh hồ sơ tổng hợp tri thức sống động (Living Synthesis Dossier) "
-        "cho một cụm bài báo (cluster / community): bài bình luận tổng quan tiến hóa khái niệm "
-        "(Markdown & KaTeX), ma trận đánh đổi (trade-off matrix), và các giới hạn nghiên cứu mở "
-        "(open frontiers). Lưu trữ vào Redis (TTL 24h) và PostgreSQL (WikiPageModel)."
+        "Synthesizes a high-density living synthesis dossier for a paper cluster: "
+        "conceptual evolution literature review (Markdown & KaTeX), comparative "
+        "trade-off matrix, and open research frontiers. Cached in Redis (24h TTL) "
+        "and persisted to PostgreSQL (WikiPageModel)."
     ),
     responses={
-        200: {"description": "Tổng hợp hồ sơ Living Synthesis Dossier thành công."},
-        401: {"model": ErrorResponse, "description": "Chưa xác thực người dùng."},
+        200: {"description": "Living Synthesis Dossier synthesized successfully."},
+        401: {"model": ErrorResponse, "description": "Unauthorized user."},
     },
 )
 @router.post(
