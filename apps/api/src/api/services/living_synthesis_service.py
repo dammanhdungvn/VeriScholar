@@ -40,8 +40,11 @@ CLUSTER_SYNTHESIS_JSON_SCHEMA = {
             "synthesis_narrative_markdown": {
                 "type": "string",
                 "description": (
-                    "Exhaustive scientific literature review narrative in Markdown "
-                    "tracing evolution, mechanisms, and trade-offs."
+                    "Academic explainer literature review narrative in Markdown featuring: "
+                    "## 1. Scientific Consensus & Active Debates, "
+                    "## 2. Evolutionary Trajectory & Milestones, and "
+                    "## 3. Executive Paradigm Takeaways. "
+                    "Integrate KaTeX mathematical notation ($...$ or $$...$$)."
                 ),
             },
             "trade_off_matrix": {
@@ -393,18 +396,30 @@ class LivingSynthesisService:
         docs_text = "\n".join(doc_summaries) if doc_summaries else "No document details provided."
 
         system_prompt = (
-            "You are an expert scientific researcher and literature synthesis specialist.\n"
-            "Given a cluster of academic papers within a research community, "
-            "produce a living synthesis dossier:\n"
-            "1. synthesis_narrative_markdown: A comprehensive, high-density scientific literature\n"
-            "review in Markdown detailing the chronological evolution of ideas, "
-            "architectural shifts,\n"
-            "and paradigm transitions. Integrate KaTeX mathematical notation ($...$ or $$...$$)\n"
-            "where relevant.\n"
-            "2. trade_off_matrix: An array of structured comparative trade-off objects for "
-            "key papers.\n"
-            "3. open_frontiers: A list of open research frontiers, bottlenecks, "
-            "and unaddressed challenges.\n"
+            "You are an expert scientific researcher and literature synthesis specialist "
+            "writing in the Academic Explainer style (intuitive, rigorous, grounded in empirical "
+            "metrics).\n"
+            "Given a cluster of academic papers within a research community, produce a living "
+            "synthesis dossier:\n\n"
+            "1. synthesis_narrative_markdown: A comprehensive, high-density scientific literature "
+            "review in Markdown.\n"
+            "You MUST structure the narrative using the following exact markdown sections:\n"
+            "- ## 1. Scientific Consensus & Active Debates: Contrast unanimous "
+            "architectural/theoretical findings (points of 100% consensus) against active debates "
+            "and conflicting approaches.\n"
+            "- ## 2. Evolutionary Trajectory & Milestones: Detail the chronological conceptual "
+            "lineage from foundational genesis works to optimizations and modern variants.\n"
+            "- ## 3. Executive Paradigm Takeaways: Highlight practical implications, architectural "
+            "design rules, and lessons for modern AI systems.\n"
+            "Rigorous Grounding & KaTeX Rules:\n"
+            "- Strictly ground all claims in the provided paper abstracts, key findings, and "
+            "technical deltas. Do NOT hallucinate benchmark numbers or mechanisms.\n"
+            "- Integrate KaTeX mathematical notation ($...$ for inline or $$...$$ for block "
+            "formulas) wherever relevant.\n\n"
+            "2. trade_off_matrix: An array of structured comparative trade-off objects for key "
+            "papers.\n"
+            "3. open_frontiers: A list of 3-5 open research frontiers, theoretical bottlenecks, "
+            "and actionable thesis opportunities.\n"
             "Output strictly according to the specified JSON schema."
         )
 
@@ -500,10 +515,18 @@ class LivingSynthesisService:
         """Deterministic fallback synthesis when LLM is offline or unconfigured."""
         narrative = (
             f"# Evolution of {topic_name}\n\n"
+            f"## 1. Scientific Consensus & Active Debates\n"
             f"This dossier synthesizes foundational advances and trade-offs across {len(docs)} "
-            f"papers in cluster `{cluster_id}`. Recent literature has evolved from dense matrix "
-            f"representations toward specialized attention mechanisms, balancing computational "
-            f"complexity $\\mathcal{{O}}(N^2)$ against exact recall."
+            f"papers in cluster `{cluster_id}`. Literature demonstrates strong consensus around "
+            f"core algorithmic principles, while active debates center on scalability vs "
+            f"representation capacity.\n\n"
+            f"## 2. Evolutionary Trajectory & Milestones\n"
+            f"Recent literature has evolved from dense matrix representations toward specialized "
+            f"attention mechanisms, balancing computational complexity $\\mathcal{{O}}(N^2)$ "
+            f"against exact recall.\n\n"
+            f"## 3. Executive Paradigm Takeaways\n"
+            f"Architectural efficiency remains the governing constraint for next-generation "
+            f"foundation models."
         )
         matrix = []
         for d in docs:
