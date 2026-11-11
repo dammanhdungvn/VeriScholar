@@ -145,6 +145,10 @@ def build_academic_explainer_wiki_markdown(doc_info: dict[str, Any] | Any) -> st
         key_findings = []
 
     formulas_raw = _extract_field(doc_info, "formulas") or parsed_meta.get("formulas") or []
+    if isinstance(formulas_raw, str):
+        formulas_raw = [formulas_raw.strip()] if formulas_raw.strip() else []
+    elif not isinstance(formulas_raw, (list, tuple)):
+        formulas_raw = []
     wikilinks_raw = _extract_field(doc_info, "wikilinks") or parsed_meta.get("wikilinks") or []
     if isinstance(wikilinks_raw, (list, tuple)):
         wikilinks = [str(w).strip() for w in wikilinks_raw if str(w).strip()]
@@ -398,6 +402,7 @@ def build_academic_explainer_wiki_draft(doc_info: dict[str, Any] | Any) -> WikiP
 
     return WikiPageDraft(
         title=title,
+        summary=f"Academic Explainer: {title}",
         content=markdown,
         custom_metadata=custom_metadata,
     )

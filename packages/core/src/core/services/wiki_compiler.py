@@ -196,10 +196,11 @@ class WikiCompiler:
                     yaml_metadata[k] = v
 
         sections: list[str] = []
-        if not (draft.content and draft.content.strip().startswith("#")):
+        content_starts_with_heading = bool(draft.content and draft.content.strip().startswith("#"))
+        if not content_starts_with_heading:
             sections.append(f"# {draft.title}")
-        if draft.summary and not (draft.content and draft.summary in draft.content):
-            sections.append(draft.summary)
+            if draft.summary and not (draft.content and draft.summary in draft.content):
+                sections.append(draft.summary)
 
         if draft.content:
             sections.append(draft.content)

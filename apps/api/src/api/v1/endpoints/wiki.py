@@ -623,10 +623,8 @@ async def compile_all_wiki_pages(
     from api.db.models.chunk import DocumentChunkModel
     from api.services.folder_service import get_descendant_folder_ids
     from api.services.wiki_service import (
-        build_academic_explainer_wiki_markdown,
-        resolve_clean_paper_title,
+        build_academic_explainer_wiki_draft,
     )
-    from core.models.wiki import WikiPageDraft
 
     folder_id = payload.folder_id if payload else None
     include_subfolders = payload.include_subfolders if payload else True
@@ -665,38 +663,15 @@ async def compile_all_wiki_pages(
                 .limit(1)
             )
             first_chunk = (await db.execute(chunk_stmt)).scalar_one_or_none()
-            title = resolve_clean_paper_title(doc.title, doc.filename, first_chunk)
             doc_info = {
                 "id": str(doc.id),
-                "title": title,
+                "title": doc.title,
                 "filename": doc.filename,
                 "year": doc.publication_year,
                 "first_chunk": first_chunk,
-                "chunks": [first_chunk] if first_chunk else [],
                 "parsed_metadata": doc.parsed_metadata,
-                "abstract": (
-                    doc.parsed_metadata.get("abstract")
-                    if isinstance(doc.parsed_metadata, dict)
-                    else None
-                ),
-                "technical_delta": (
-                    doc.parsed_metadata.get("technical_delta")
-                    if isinstance(doc.parsed_metadata, dict)
-                    else None
-                ),
-                "key_findings": (
-                    doc.parsed_metadata.get("key_findings")
-                    if isinstance(doc.parsed_metadata, dict)
-                    else None
-                ),
             }
-            explainer_markdown = build_academic_explainer_wiki_markdown(doc_info)
-            draft = WikiPageDraft(
-                title=title,
-                summary=f"Academic Explainer: {title}",
-                content=explainer_markdown,
-                custom_metadata={"source_document_id": str(doc.id)},
-            )
+            draft = build_academic_explainer_wiki_draft(doc_info)
             await wiki_service.save_page(
                 db=db,
                 user_id=current_user.id,
@@ -738,38 +713,15 @@ async def compile_all_wiki_pages(
                 .limit(1)
             )
             first_chunk = (await db.execute(chunk_stmt)).scalar_one_or_none()
-            title = resolve_clean_paper_title(doc.title, doc.filename, first_chunk)
             doc_info = {
                 "id": str(doc.id),
-                "title": title,
+                "title": doc.title,
                 "filename": doc.filename,
                 "year": doc.publication_year,
                 "first_chunk": first_chunk,
-                "chunks": [first_chunk] if first_chunk else [],
                 "parsed_metadata": doc.parsed_metadata,
-                "abstract": (
-                    doc.parsed_metadata.get("abstract")
-                    if isinstance(doc.parsed_metadata, dict)
-                    else None
-                ),
-                "technical_delta": (
-                    doc.parsed_metadata.get("technical_delta")
-                    if isinstance(doc.parsed_metadata, dict)
-                    else None
-                ),
-                "key_findings": (
-                    doc.parsed_metadata.get("key_findings")
-                    if isinstance(doc.parsed_metadata, dict)
-                    else None
-                ),
             }
-            explainer_markdown = build_academic_explainer_wiki_markdown(doc_info)
-            draft = WikiPageDraft(
-                title=title,
-                summary=f"Academic Explainer: {title}",
-                content=explainer_markdown,
-                custom_metadata={"source_document_id": str(doc.id)},
-            )
+            draft = build_academic_explainer_wiki_draft(doc_info)
             await wiki_service.save_page(
                 db=db,
                 user_id=current_user.id,

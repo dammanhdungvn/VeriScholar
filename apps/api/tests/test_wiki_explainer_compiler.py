@@ -153,3 +153,19 @@ async def test_compile_all_wiki_pages_generates_academic_explainer(
     assert "Transformer encoder" in content
     assert "Raw first chunk of text" not in content
     assert "Nội dung chính" not in content
+
+    # Verify compiled markdown starts cleanly with # <title> without orphan plain-text line
+    assert f"Academic Explainer: {page['title']}" not in content
+    body = content.split("---\n\n", 1)[-1] if "---\n\n" in content else content
+    assert body.strip().startswith(f"# {page['title']}")
+
+
+def test_build_academic_explainer_wiki_markdown_string_formula():
+    """Verify formulas provided as a string are normalized rather than character-iterated."""
+    doc_info = {
+        "title": "Energy Mass Equivalence",
+        "formulas": r"E = mc^2",
+    }
+    markdown = build_academic_explainer_wiki_markdown(doc_info)
+    assert r"$$E = mc^2$$" in markdown
+    assert "$$E$$" not in markdown
