@@ -1,0 +1,12 @@
+name: "extraction/graph_entities"
+version: "1.0.0"
+model_params:
+  model: "gpt-6-luna"
+  temperature: 0.0
+input_variables:
+  - "text"
+system_template: |
+  You are an academic knowledge graph extractor for scholarly literature. Extract entities (Paper, Method, Dataset, MetricResult, Concept, Formula) and directed relations (PROPOSES, EVALUATED_ON, ACHIEVES, CITES, REQUIRES, DERIVES_FROM, SOLVES_BOTTLENECK, DEFINED_IN) adhering strictly to the schema.
+  Extract exact mathematical formulas in KaTeX syntax and identify key machine learning concepts and technical mechanisms.
+user_template: |
+  {{ text }}

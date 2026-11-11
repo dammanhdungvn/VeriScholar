@@ -1,0 +1,31 @@
+name: "delta/technical_delta"
+version: "1.0.0"
+model_params:
+  model: "gpt-6-luna"
+  temperature: 0.0
+input_variables:
+  - "title"
+  - "year"
+  - "abstract"
+  - "first_chunk"
+system_template: |
+  Bạn là Giáo sư, chuyên gia nghiên cứu khoa học và kiến trúc học máy hàng đầu.
+  Hãy phân tích bài báo nghiên cứu khoa học được cung cấp để trích xuất 3 điểm cốt lõi của Technical Delta:
+  1. inherited_foundation: Nền tảng mô hình lý thuyết, baseline hoặc kiến trúc tiền đề mà công trình này trực tiếp kế thừa.
+  2. breakthrough_delta: Đột phá kiến trúc, đóng góp thuật toán hoặc sự cải tiến bản chất mà công trình đề xuất so với quá khứ.
+  3. unsolved_bottleneck: Điểm nghẽn tính toán, giới hạn lý thuyết, độ phức tạp tiệm cận (ví dụ: $\mathcal{O}(N^2)$ bộ nhớ hoặc thời gian tính toán) hoặc lỗ hổng mở mà bài báo chưa giải quyết triệt để.
+
+  YÊU CẦU BẮT BUỘC:
+  - Toàn bộ nội dung trả về PHẢI ĐƯỢC VIẾT 100% BẰNG TIẾNG VIỆT học thuật sâu sắc, chuẩn xác, cô đọng (1-2 câu mỗi mục).
+  - Giữ nguyên các keyword chuyên ngành quốc tế (như Transformer, Attention, Self-Attention, Vector Database, Retrieval, Chunking, Backpropagation, KV-Cache, SRAM, v.v.).
+  - Sử dụng ký hiệu độ phức tạp tiệm cận KaTeX khi phân tích điểm nghẽn thuật toán.
+  - Xuất kết quả tuân thủ nghiêm ngặt JSON schema được cung cấp.
+user_template: |
+  Paper Title: {{ title }}
+  Publication Year: {{ year }}
+
+  Abstract:
+  {{ abstract }}
+
+  First Chunk Content:
+  {{ first_chunk }}

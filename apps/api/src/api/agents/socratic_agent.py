@@ -23,6 +23,7 @@ from api.core.config import (
     is_reasoning_first_model,
     resolve_openai_model,
 )
+from api.services.prompt_manager import get_prompt_manager
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +147,14 @@ SOCRATIC_SYSTEM_PROMPT = (
     "được hỏi, hãy giải thích lịch sự, nhã nhặn và trung thực về giới hạn của tài liệu; tuyệt đối "
     "không suy diễn vô căn cứ hoặc hiển thị các phân đoạn thô chưa xử lý."
 )
+
+
+def _resolve_default_socratic_system_prompt() -> str:
+    """Resolve the default system prompt using PromptManager with fallback."""
+    try:
+        return get_prompt_manager().get_prompt("agents/socratic_agent").system_prompt
+    except Exception:
+        return SOCRATIC_SYSTEM_PROMPT
 
 
 async def _resolve_stream(stream_obj: Any) -> AsyncIterator[Any]:
@@ -699,7 +708,7 @@ class SocraticAgent:
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute a conversational research turn using native OpenAI Responses API."""
         canonical_model = resolve_openai_model(model)
-        effective_system = system_prompt or SOCRATIC_SYSTEM_PROMPT
+        effective_system = system_prompt or _resolve_default_socratic_system_prompt()
 
         effort_raw = ""
         if reasoning_effort is not None:
@@ -1118,7 +1127,7 @@ class SocraticAgent:
             canonical_model, reasoning_effort=reasoning_effort
         )
 
-        effective_system = system_prompt or SOCRATIC_SYSTEM_PROMPT
+        effective_system = system_prompt or _resolve_default_socratic_system_prompt()
         messages: list[dict[str, Any]] = [{"role": "system", "content": effective_system}]
 
         if conversation_history:

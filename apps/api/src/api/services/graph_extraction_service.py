@@ -17,6 +17,7 @@ from api.core.config import settings
 from api.db.models.chunk import DocumentChunkModel
 from api.db.models.graph import GraphEdgeModel, GraphNodeModel
 from api.services.embedding_service import EmbeddingService
+from api.services.prompt_manager import get_prompt_manager
 from core.services.graph_extractor import (
     VALID_EDGE_TYPES,
     VALID_NODE_TYPES,
@@ -222,13 +223,20 @@ class GraphExtractionService:
             },
         }
 
-        system_prompt = (
-            "You are an academic knowledge graph extractor for scholarly literature. "
-            "Extract entities (Paper, Method, Dataset, MetricResult, Concept, Formula) "
-            "and directed relations (PROPOSES, EVALUATED_ON, ACHIEVES, CITES, "
-            "REQUIRES, DERIVES_FROM, SOLVES_BOTTLENECK, DEFINED_IN) "
-            "adhering strictly to the schema."
-        )
+        try:
+            extracted_prompt = get_prompt_manager().get_prompt(
+                "extraction/graph_entities",
+                variables={"text": text[:12000]},
+            )
+            system_prompt = extracted_prompt.system_prompt
+        except Exception:
+            system_prompt = (
+                "You are an academic knowledge graph extractor for scholarly literature. "
+                "Extract entities (Paper, Method, Dataset, MetricResult, Concept, Formula) "
+                "and directed relations (PROPOSES, EVALUATED_ON, ACHIEVES, CITES, "
+                "REQUIRES, DERIVES_FROM, SOLVES_BOTTLENECK, DEFINED_IN) "
+                "adhering strictly to the schema."
+            )
 
         headers = {
             "Authorization": f"Bearer {api_key}",

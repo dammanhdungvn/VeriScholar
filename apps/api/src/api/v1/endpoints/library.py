@@ -178,13 +178,17 @@ async def get_library_graph(
     title_to_node_id: dict[str, str] = {}
     node_id_alias: dict[str, str] = {}
 
-    # Sort gnodes to prioritize primary nodes with document_id matching persistent docs
+    # Sort gnodes to prioritize primary Paper nodes with document_id matching persistent docs
     gnodes_sorted = sorted(
         gnodes,
         key=lambda n: (
             0
-            if (n.document_id and n.document_id in docs_by_id)
-            else (1 if n.node_type == "Paper" else 2)
+            if (n.document_id and n.document_id in docs_by_id and n.node_type == "Paper")
+            else (
+                1
+                if n.node_type == "Paper"
+                else (2 if (n.document_id and n.document_id in docs_by_id) else 3)
+            )
         ),
     )
 
@@ -211,7 +215,7 @@ async def get_library_graph(
                 node_id_alias[gn_id_str] = canonical_id
                 continue
 
-        if matching_doc:
+        if matching_doc and gn.node_type == "Paper":
             doc_id_to_node_id[matching_doc.id] = gn_id_str
         if gn.node_type == "Paper" and gn_title_lower:
             title_to_node_id[gn_title_lower] = gn_id_str

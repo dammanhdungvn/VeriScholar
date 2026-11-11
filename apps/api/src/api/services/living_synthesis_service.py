@@ -23,6 +23,7 @@ import structlog
 from api.core.config import get_openai_dispatch_params, settings
 from api.db.models.document import DocumentModel
 from api.db.models.wiki import WikiPageModel
+from api.services.prompt_manager import get_prompt_manager
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -395,40 +396,24 @@ class LivingSynthesisService:
 
         docs_text = "\n".join(doc_summaries) if doc_summaries else "No document details provided."
 
-        system_prompt = (
-            "You are a distinguished Professor of Artificial Intelligence and Computer Science writing a "
-            "comprehensive Living Synthesis Dossier in 100% formal, deeply insightful Vietnamese academic prose "
-            "(Tiếng Việt học thuật chuyên sâu). Maintain standard international CS/AI technical keywords in English "
-            "(e.g., Attention, Self-Attention, Multi-Head Attention, Scaled Dot-Product, KV-Cache, Transformer, "
-            "Latent Space, Perplexity, LoRA, FlashAttention, SRAM, HBM, GPU Flops, Backpropagation, Hallucination, "
-            "Retrieval, Chunking, Vector Database, Reranking).\n"
-            "Given a cluster of academic papers within a research community, produce a living synthesis dossier:\n\n"
-            "1. synthesis_narrative_markdown: A comprehensive, high-density scientific literature review in Markdown.\n"
-            "You MUST structure the narrative using the following exact markdown sections:\n"
-            "- ## 1. Scientific Consensus & Active Debates (Đồng thuận Khoa học & Tranh luận Mở): "
-            "Trình bày chi tiết những đồng thuận kiến trúc tuyệt đối và các bất đồng / tranh luận khoa học mở.\n"
-            "- ## 2. Evolutionary Trajectory & Milestones (Quỹ đạo Tiến hóa & Các Mốc Đột phá): "
-            "Làm rõ dòng thời gian phát triển từ khởi nguồn lý thuyết đến tối ưu hóa hiện đại.\n"
-            "- ## 3. Executive Paradigm Takeaways (Đúc kết Mô thức Kiến trúc Cốt lõi): "
-            "Đúc kết các bài học thiết kế hệ thống AI, quy luật mở rộng và hướng đi tương lai.\n"
-            "Rigorous Grounding & KaTeX Rules:\n"
-            "- Strictly ground all claims in the provided paper abstracts, key findings, and technical deltas. Do NOT hallucinate.\n"
-            "- Integrate KaTeX mathematical notation ($...$ for inline or $$...$$ for block formulas) wherever relevant.\n"
-            "- Do NOT output raw wikilink brackets [[...]] in the markdown prose.\n\n"
-            "2. trade_off_matrix: An array of structured comparative trade-off objects for key papers.\n"
-            "3. open_frontiers: A list of 3-5 open research frontiers, theoretical bottlenecks, and actionable thesis opportunities.\n"
-            "Output strictly according to the specified JSON schema."
-        )
-
         user_content = (
             f"Topic: {topic_name}\n"
             f"Cluster ID: {cluster_id}\n\n"
             f"Analyzed Papers ({len(docs)} papers):\n{docs_text}"
         )
 
+        prompt = get_prompt_manager().get_prompt(
+            "synthesis/cluster_dossier",
+            variables={
+                "topic_name": topic_name,
+                "cluster_id": cluster_id,
+                "doc_count": len(docs),
+                "docs_text": docs_text,
+            },
+        )
         messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_content},
+            {"role": "system", "content": prompt.system_prompt},
+            {"role": "user", "content": prompt.user_prompt or user_content},
         ]
 
         # 1. Try injected or configured AsyncOpenAI client

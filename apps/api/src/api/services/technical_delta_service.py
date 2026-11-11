@@ -19,6 +19,7 @@ from api.core.config import get_openai_dispatch_params, settings
 from api.db.models.chunk import DocumentChunkModel
 from api.db.models.document import DocumentModel
 from api.db.models.graph import GraphEdgeModel, GraphNodeModel
+from api.services.prompt_manager import get_prompt_manager
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -221,22 +222,20 @@ class TechnicalDeltaService:
             or "Academic Research Paper"
         )
 
-        system_prompt = (
-            "Bạn là Giáo sư, chuyên gia nghiên cứu khoa học và kiến trúc học máy hàng đầu.\n"
-            "Hãy phân tích bài báo nghiên cứu khoa học được cung cấp để trích xuất 3 điểm cốt lõi của Technical Delta:\n"
-            "1. inherited_foundation: Nền tảng mô hình lý thuyết, baseline hoặc kiến trúc tiền đề mà công trình này trực tiếp kế thừa.\n"
-            "2. breakthrough_delta: Đột phá kiến trúc, đóng góp thuật toán hoặc sự cải tiến bản chất mà công trình đề xuất so với quá khứ.\n"
-            "3. unsolved_bottleneck: Điểm nghẽn tính toán, giới hạn lý thuyết, độ phức tạp tiệm cận hoặc lỗ hổng mở mà bài báo chưa giải quyết triệt để.\n\n"
-            "YÊU CẦU BẮT BUỘC:\n"
-            "- Toàn bộ nội dung trả về PHẢI ĐƯỢC VIẾT 100% BẰNG TIẾNG VIỆT học thuật sâu sắc, chuẩn xác, cô đọng (1-2 câu mỗi mục).\n"
-            "- Giữ nguyên các keyword chuyên ngành quốc tế (như Transformer, Attention, Self-Attention, Vector Database, Retrieval, Chunking, Backpropagation, KV-Cache, SRAM, v.v.).\n"
-            "- Xuất kết quả tuân thủ nghiêm ngặt JSON schema được cung cấp."
-        )
-
         user_content = f"Title: {doc_title}\n\nContent:\n{context_text}"
+        pub_year = getattr(document, "publication_year", None)
+        prompt = get_prompt_manager().get_prompt(
+            "delta/technical_delta",
+            variables={
+                "title": doc_title,
+                "year": str(pub_year) if pub_year else "N/A",
+                "abstract": context_text,
+                "first_chunk": context_text[:1000],
+            },
+        )
         messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_content},
+            {"role": "system", "content": prompt.system_prompt},
+            {"role": "user", "content": prompt.user_prompt or user_content},
         ]
 
         # 1. Try injected or configured AsyncOpenAI client
