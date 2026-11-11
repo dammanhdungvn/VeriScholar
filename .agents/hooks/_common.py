@@ -186,7 +186,7 @@ def build_session_anchor_message(model_name: str | None = None) -> str:
         ),
         (
             "4. 3 Trợ lý thống nhất Vỏ UI - tách biệt Kiến trúc: /reading (SocraticAssistant), "
-            "/graph (GraphAgent: GraphRAG <-> GraphWiki), /writing (LatexCoauthorAgent)."
+            "/graph (GraphAgent: Pure Knowledge Graph Workspace), /writing (LatexCoauthorAgent)."
         ),
         (
             "5. OpenAI Responses API: tools schema PHẲNG "
