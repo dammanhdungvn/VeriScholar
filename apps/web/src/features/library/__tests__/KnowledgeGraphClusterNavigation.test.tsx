@@ -193,7 +193,8 @@ describe("KnowledgeGraphClusterNavigation", () => {
       total_edges: 0,
     };
 
-    it("renders 'Open Cluster Synthesis ↗' button in top toolbar when a community node or dropdown is active", async () => {
+    it("renders 'Mở Cụm Tổng hợp ↗' button in top toolbar when a community node or dropdown is active and opens in a new tab", async () => {
+      const windowOpenSpy = vi.spyOn(window, "open").mockImplementation(() => null);
       vi.mocked(libraryApi.getLibraryGraph).mockResolvedValue(mockGraphData as any);
 
       renderWithProviders(<WikiGraphWorkspaceView />);
@@ -209,9 +210,10 @@ describe("KnowledgeGraphClusterNavigation", () => {
       // Prominent toolbar button appears
       const toolbarOpenBtn = screen.getByTestId("open-cluster-synthesis-btn");
       expect(toolbarOpenBtn).toBeInTheDocument();
+      expect(toolbarOpenBtn).toHaveTextContent("Mở Cụm Tổng hợp ↗");
 
       fireEvent.click(toolbarOpenBtn);
-      expect(mockNavigate).toHaveBeenCalledWith("/graph/clusters/1");
+      expect(windowOpenSpy).toHaveBeenCalledWith("/graph/clusters/1", "_blank");
     });
   });
 });

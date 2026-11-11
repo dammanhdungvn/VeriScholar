@@ -462,7 +462,7 @@ export function WikiGraphWorkspaceView({
         <div className="flex items-center gap-3">
           {/* Mode Switcher Tabs (2 Modes) */}
           <nav
-            aria-label="Graph Mode"
+            aria-label="Chế độ Đồ thị"
             className="flex items-center gap-1 bg-[#ede8df]/70 dark:bg-[#252320] p-0.5 rounded-lg border border-[#e2dcd2]/70 dark:border-[#322f2a]"
           >
             <button
@@ -608,13 +608,13 @@ export function WikiGraphWorkspaceView({
             <button
               type="button"
               data-testid="open-cluster-synthesis-btn"
-              onClick={() => navigate(`/graph/clusters/${activeClusterId}`)}
+              onClick={() => window.open(`/graph/clusters/${activeClusterId}`, "_blank")}
               className="px-2.5 py-1.5 rounded-lg border border-[#d97706]/40 bg-[#d97706]/10 text-[#f59e0b] hover:bg-[#d97706]/20 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer font-sans"
-              title="Open full-screen cluster synthesis workspace"
-              aria-label="Open Cluster Synthesis ↗"
+              title="Mở không gian tổng hợp cụm toàn màn hình"
+              aria-label="Mở Cụm Tổng hợp ↗"
             >
               <Sparkles className="w-3.5 h-3.5 text-[#f59e0b]" />
-              <span className="hidden sm:inline">Open Cluster Synthesis ↗</span>
+              <span className="hidden sm:inline">Mở Cụm Tổng hợp ↗</span>
             </button>
           )}
 
@@ -685,7 +685,7 @@ export function WikiGraphWorkspaceView({
                 onSelectCommunityId={setSelectedCommunityId}
                 onSelectNode={(node) => handleSelectNode(node)}
                 onSelectDocument={onSelectDocument}
-                onOpenClusterSynthesis={(clusterId) => navigate(`/graph/clusters/${clusterId}`)}
+                onOpenClusterSynthesis={(clusterId) => window.open(`/graph/clusters/${clusterId}`, "_blank")}
               />
 
             {/* Paper 3-Second Technical Delta Drawer */}
