@@ -35,9 +35,13 @@ describe("PaperDeltaDrawer", () => {
         onOpenDossier={() => {}}
       />
     );
-    expect(screen.getByText(/Inherited Foundation/i)).toBeDefined();
-    expect(screen.getByText(/Breakthrough Delta/i)).toBeDefined();
-    expect(screen.getByText(/Unsolved Vulnerability/i)).toBeDefined();
+    expect(screen.getByText(/3 ĐỘT PHÁ BẢN CHẤT/i)).toBeDefined();
+    expect(screen.getByText(/NỀN TẢNG KẾ THỪA/i)).toBeDefined();
+    expect(screen.getByText(/ĐỘT PHÁ CỐT LÕI/i)).toBeDefined();
+    expect(screen.getByText(/ĐIỂM NGHẼN CHƯA GIẢI QUYẾT/i)).toBeDefined();
+    expect(screen.getByText(/Mô hình cơ sở \/ Lý thuyết nền/i)).toBeDefined();
+    expect(screen.getByText(/Sai biệt kiến trúc cốt lõi/i)).toBeDefined();
+    expect(screen.getByText(/Hạn chế còn mở/i)).toBeDefined();
     expect(
       screen.getByText(/Pure self-attention without recurrence/i)
     ).toBeDefined();
@@ -58,7 +62,7 @@ describe("PaperDeltaDrawer", () => {
     expect(screen.getByText("Attention Is All You Need")).toBeDefined();
     expect(screen.getByText(/Ashish Vaswani, Noam Shazeer/i)).toBeDefined();
     expect(screen.getByText("2017")).toBeDefined();
-    expect(screen.getByText(/42 citations/i)).toBeDefined();
+    expect(screen.getByText(/42 trích dẫn/i)).toBeDefined();
   });
 
   it("renders 1-hop lineage ancestors and descendants", () => {
@@ -70,6 +74,9 @@ describe("PaperDeltaDrawer", () => {
         onOpenDossier={() => {}}
       />
     );
+    expect(screen.getByText(/PHẢ HỆ HỌC THUẬT LIÊN QUAN/i)).toBeDefined();
+    expect(screen.getByText(/CÔNG TRÌNH TIỀN ĐỀ/i)).toBeDefined();
+    expect(screen.getByText(/CÔNG TRÌNH KẾ THỪA/i)).toBeDefined();
     expect(screen.getByText(/Neural Machine Translation/i)).toBeDefined();
     expect(screen.getByText(/EXTENDS/i)).toBeDefined();
     expect(screen.getByText(/FlashAttention/i)).toBeDefined();
@@ -93,18 +100,18 @@ describe("PaperDeltaDrawer", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /Open in Reader/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Đọc bài báo/i }));
     expect(handleOpenReader).toHaveBeenCalledWith("doc-1");
 
-    fireEvent.click(screen.getByRole("button", { name: /Open Studio/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Mở phòng viết/i }));
     expect(handleOpenStudio).toHaveBeenCalledWith("doc-1");
 
     fireEvent.click(
-      screen.getByRole("button", { name: /Synthesize Cluster Dossier/i })
+      screen.getByRole("button", { name: /Mở Hồ sơ Cụm Tri thức ↗/i })
     );
     expect(handleOpenDossier).toHaveBeenCalledWith("doc-1", "Attention Is All You Need");
 
-    fireEvent.click(screen.getByRole("button", { name: /Close drawer/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Đóng ngăn|Close drawer/i }));
     expect(handleClose).toHaveBeenCalledTimes(1);
   });
 
@@ -175,7 +182,7 @@ describe("PaperDeltaDrawer", () => {
     );
 
     // Should immediately display loading state and clear old delta content to prevent stale flash
-    expect(screen.getByText(/Extracting 3-second technical delta/i)).toBeDefined();
+    expect(screen.getByText(/Đang trích xuất 3 đột phá bản chất/i)).toBeDefined();
     expect(screen.queryByText("Attention Is All You Need")).toBeNull();
 
     // Now resolve second call
