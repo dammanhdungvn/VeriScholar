@@ -98,6 +98,7 @@ export function WikiWikilinkPopover({
           data-testid="wikilink-popover"
           className={cn(
             "absolute z-50 bottom-full left-1/2 -translate-x-1/2 mb-2 w-72 sm:w-80 p-3.5 rounded-xl shadow-xl pointer-events-auto",
+            "before:absolute before:top-full before:left-0 before:w-full before:h-2",
             "bg-[#1c1b18] text-[#e8e4dc] border border-[#38342e]",
             "animate-in fade-in zoom-in-95 duration-150 text-left"
           )}

@@ -9,6 +9,7 @@ export interface MiniEgoGraphProps {
   onSelectSlug?: (slug: string) => void;
   onOpenOnGraph?: (page: WikiPageItem) => void;
   className?: string;
+  initialOpen?: boolean;
 }
 
 export function MiniEgoGraph({
@@ -17,8 +18,9 @@ export function MiniEgoGraph({
   onSelectSlug,
   onOpenOnGraph,
   className,
+  initialOpen = false,
 }: MiniEgoGraphProps) {
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(initialOpen);
 
   const meta = activePage.yaml_metadata || {};
   const prereqSlugs = (meta.prerequisite_slugs as string[]) || [];
