@@ -250,16 +250,16 @@ export interface LibraryGraphResponseData {
 // ==============================================================================
 
 export interface WikiPageItem {
-  id: string;
+  id?: string;
   slug: string;
   title: string;
   page_type: "concept" | "sota_matrix" | "gap_synthesis" | string;
-  markdown_content: string;
+  markdown_content?: string;
   summary?: string | null;
-  yaml_metadata: Record<string, unknown>;
+  yaml_metadata?: Record<string, unknown>;
   wikilinks: string[];
-  created_at: string;
-  updated_at: string;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface UnsolvedFrontierItem {
