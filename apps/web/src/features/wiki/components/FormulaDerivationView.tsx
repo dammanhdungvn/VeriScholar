@@ -68,7 +68,7 @@ export function FormulaDerivationView({
                 {page.page_type}
               </span>
               <span className="text-xs text-muted font-mono">
-                [[{page.slug}]]
+                {page.slug}
               </span>
               {complexity && (
                 <span className="text-xs font-mono font-medium px-2 py-0.5 rounded bg-black/5 dark:bg-white/5 text-ink dark:text-zinc-200">

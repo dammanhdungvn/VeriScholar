@@ -86,9 +86,7 @@ export function WikiWikilinkPopover({
           data-testid="wikilink-trigger"
           className="inline-flex items-center gap-0.5 px-1.5 py-0.5 mx-0.5 rounded text-xs font-mono font-medium bg-[#f4efe6] dark:bg-[#22211e] text-[#c15f3e] hover:bg-[#ede5d8] dark:hover:bg-[#2c2924] border border-[#e3ded3] dark:border-[#38342e] transition-colors cursor-pointer select-none"
         >
-          <span>[[</span>
           <span className="underline underline-offset-2">{slug}</span>
-          <span>]]</span>
         </button>
       )}
 
@@ -116,7 +114,7 @@ export function WikiWikilinkPopover({
               )}
             </div>
             <span className="text-[10px] font-mono text-[#a8a29e] truncate max-w-[120px]">
-              [[{slug}]]
+              {slug}
             </span>
           </div>
 

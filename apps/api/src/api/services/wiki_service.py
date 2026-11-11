@@ -162,7 +162,7 @@ def build_academic_explainer_wiki_markdown(doc_info: dict[str, Any] | Any) -> st
     takeaway_parts: list[str] = []
     if breakthrough_delta:
         takeaway_parts.append(
-            f"Overcomes foundational architectural limitations by introducing {breakthrough_delta}."
+            f"Đột phá kiến trúc giải quyết triệt để rào cản nền tảng thông qua **{breakthrough_delta}**."
         )
     elif abstract:
         first_sent = abstract.strip().split(". ")[0].strip()
@@ -170,7 +170,7 @@ def build_academic_explainer_wiki_markdown(doc_info: dict[str, Any] | Any) -> st
             takeaway_parts.append(f"{first_sent.rstrip('.')}.")
 
     if key_findings:
-        takeaway_parts.append(f"Key empirical result: {key_findings[0]}.")
+        takeaway_parts.append(f"Kết quả thực nghiệm then chốt: {key_findings[0]}.")
     elif abstract and breakthrough_delta:
         first_sent = abstract.strip().split(". ")[0].strip()
         if first_sent and len(first_sent) > 20:
@@ -178,65 +178,64 @@ def build_academic_explainer_wiki_markdown(doc_info: dict[str, Any] | Any) -> st
 
     if not takeaway_parts:
         takeaway_parts.append(
-            "Presents rigorous theoretical formulations, empirical evaluations, "
-            "and architectural advances."
+            "Đề xuất khung lý thuyết chặt chẽ, tối ưu hóa thuật toán và kiểm chứng thực nghiệm xuất sắc."
         )
 
     takeaway_text = " ".join(takeaway_parts)
-    takeaway_block = f"> **The 1-Minute Takeaway:** {takeaway_text}"
+    takeaway_block = f"> **The 1-Minute Takeaway:** (Điểm cốt lõi 60 giây) {takeaway_text}"
 
     # 3. ## 1. Context & The Broken Past
     context_paras: list[str] = []
     if inherited_foundation:
         context_paras.append(
-            "Prior literature and conventional systems predominantly inherited the theoretical "
-            f"and operational framework of **{inherited_foundation}**. "
-            "While this foundation enabled initial advances, it imposed rigid architectural "
-            "constraints. Recurrent sequential dependencies, computational ceilings, and shallow "
-            "representation depth prevented prior paradigms from scaling effectively to "
-            "long-horizon, high-dimensional contexts."
+            "Trước khi công trình này ra đời, các nghiên cứu và hệ thống thực nghiệm chủ yếu dựa trên "
+            f"khung lý thuyết và mô hình vận hành của **{inherited_foundation}**. "
+            "Mặc dù nền tảng này đã thiết lập những bước tiến ban đầu, song cấu trúc cố hữu của nó "
+            "đã tạo nên điểm nghẽn nghiêm trọng: sự phụ thuộc tuần tự theo thời gian, độ phức tạp tính toán "
+            "gia tăng mất kiểm soát và trần giới hạn dung lượng biểu diễn khiến các mô hình trước đây "
+            "không thể mở rộng hiệu quả lên các ngữ cảnh dài hạn và đa chiều."
         )
     else:
         context_paras.append(
-            "Prior methodologies in this domain relied on heuristic baselines and constrained "
-            "architectural assumptions. These legacy approaches encountered severe "
-            "representational bottlenecks and computational scaling walls when handling "
-            "complex distributions."
+            "Các phương pháp tiếp cận truyền thống trong lĩnh vực này chủ yếu dựa trên các quy tắc heuristic "
+            "và giả định kiến trúc hạn hẹp. Những cách tiếp cận cũ gặp phải rào cản biểu diễn nghiêm trọng "
+            "và bức tường mở rộng tính toán khi đối mặt với các phân phối dữ liệu phức tạp."
         )
 
     if abstract:
         clean_abstract = abstract.strip()
         if clean_abstract:
-            context_paras.append(f'As framed in the foundational study: "{clean_abstract}"')
+            context_paras.append(f'Trích dẫn luận điểm từ công trình gốc: "{clean_abstract}"')
     elif first_chunk_text:
         chunk_clean = first_chunk_text.strip()[:400]
         if chunk_clean:
-            context_paras.append(f'Extracted background context: "{chunk_clean}..."')
+            context_paras.append(f'Bối cảnh nghiên cứu trích xuất: "{chunk_clean}..."')
 
-    section_1 = "## 1. Context & The Broken Past\n\n" + "\n\n".join(context_paras)
+    section_1 = (
+        "## 1. Context & The Broken Past (Bối cảnh Lịch sử & Điểm nghẽn Cũ)\n\n"
+        + "\n\n".join(context_paras)
+    )
 
     # 4. ## 2. Core Mechanism & Intuition
     mechanism_paras: list[str] = []
     if breakthrough_delta:
         mechanism_paras.append(
-            "The central mechanism departs from conventional designs through "
+            "Trọng tâm của kiến trúc tạo nên bước ngoặt đột phá mang tính cách mạng thông qua "
             f"**{breakthrough_delta}**. "
-            "Rather than computing transformations sequentially, the architecture formulates "
-            "interactions across high-dimensional latent manifolds where contextual relationships "
-            "are resolved simultaneously."
+            "Thay vì tính toán tuần tự từng bước rời rạc, kiến trúc thiết lập cơ chế ánh xạ vi phân toàn phần, "
+            "đồng thời giải quyết các mối tương quan ngữ cảnh đa chiều trên không gian tiềm ẩn một cách đồng thời."
         )
     else:
         mechanism_paras.append(
-            "The architecture introduces an end-to-end differentiable mechanism that projects "
-            "input distributions into an optimized latent subspace, maximizing mutual information "
-            "while preserving computational efficiency."
+            "Kiến trúc giới thiệu cơ chế vi phân toàn phần ánh xạ trực tiếp phân phối đầu vào vào không gian "
+            "tiềm ẩn tối ưu, tối đa hóa lượng tương hỗ (mutual information) trong khi duy trì hiệu quả tính toán vượt trội."
         )
 
     katex_blocks: list[str] = []
     if formulas_raw:
         for f in formulas_raw:
             if isinstance(f, dict):
-                fn = f.get("name", "Governing Equation")
+                fn = f.get("name", "Biểu thức Toán học Chi phối")
                 fl = f.get("latex", "").strip()
                 if fl:
                     katex_blocks.append(f"**{fn}:**\n$${fl}$$")
@@ -248,99 +247,104 @@ def build_academic_explainer_wiki_markdown(doc_info: dict[str, Any] | Any) -> st
         lower_delta = breakthrough_delta.lower()
         if "bert" in lower_title or "masked" in lower_delta or "mlm" in lower_delta:
             katex_blocks.append(
-                "The objective optimizes bidirectional contextual representations through "
-                "masked token reconstruction:\n\n"
+                "Mục tiêu tối ưu hóa biểu diễn ngữ cảnh hai chiều thông qua tái tạo token bị che khuất (Masked Language Modeling - MLM):\n\n"
                 r"$$\mathcal{L}_{\text{MLM}}(\theta) = -\sum_{i \in \mathcal{M}} "
                 r"\log P_\theta(x_i \mid \mathbf{\tilde{x}})$$"
-                "\n\nwhere $\\mathcal{M}$ indexes the masked positions and $\\mathbf{\\tilde{x}}$ "
-                "denotes the corrupted sequence."
+                "\n\ntrong đó $\\mathcal{M}$ là tập các vị trí token bị che và $\\mathbf{\\tilde{x}}$ "
+                "ký hiệu cho chuỗi đầu vào bị nhiễu."
             )
         elif (
             "attention" in lower_title or "transformer" in lower_title or "attention" in lower_delta
         ):
             katex_blocks.append(
-                "The core representation aligns query $\\mathbf{Q}$, key $\\mathbf{K}$, and "
-                "value $\\mathbf{V}$ tensors via scaled dot-product attention:\n\n"
+                "Biểu diễn cốt lõi đồng nhất các tensor Query $\\mathbf{Q}$, Key $\\mathbf{K}$, và "
+                "Value $\\mathbf{V}$ thông qua phép toán Scaled Dot-Product Attention:\n\n"
                 r"$$\text{Attention}(\mathbf{Q}, \mathbf{K}, \mathbf{V}) = "
                 r"\text{softmax}\left(\frac{\mathbf{Q}\mathbf{K}^T}{\sqrt{d_k}}\right)\mathbf{V}$$"
-                "\n\nMulti-head attention extends this mapping across $h$ distinct representation "
-                "subspaces:\n\n"
+                "\n\nCơ chế Multi-Head Attention mở rộng phép ánh xạ này qua $h$ không gian biểu diễn độc lập:\n\n"
                 r"$$\text{MultiHead}(\mathbf{Q}, \mathbf{K}, \mathbf{V}) = "
                 r"\text{Concat}(\text{head}_1, \ldots, \text{head}_h)\mathbf{W}^O$$"
             )
         elif "lora" in lower_title or "low-rank" in lower_delta or "adapter" in lower_delta:
             katex_blocks.append(
-                "The model parameterizes the weight update matrix $\\Delta \\mathbf{W}$ as a "
-                "low-rank factorization:\n\n"
+                "Mô hình tham số hóa ma trận biến thiên cập nhật trọng số $\\Delta \\mathbf{W}$ dưới dạng phân rã hạng thấp:\n\n"
                 r"$$\mathbf{W} = \mathbf{W}_0 + \Delta \mathbf{W} = "
                 r"\mathbf{W}_0 + \frac{\alpha}{r} \mathbf{B} \mathbf{A}$$"
-                "\n\nwhere $\\mathbf{B} \\in \\mathbb{R}^{d \\times r}$, $\\mathbf{A} \\in "
-                "\\mathbb{R}^{r \\times k}$, and intrinsic rank $r \\ll \\min(d, k)$."
+                "\n\ntrong đó $\\mathbf{B} \\in \\mathbb{R}^{d \\times r}$, $\\mathbf{A} \\in "
+                "\\mathbb{R}^{r \\times k}$, và hạng nội tại $r \\ll \\min(d, k)$."
             )
         else:
             katex_blocks.append(
-                "Formally, the parameterized mapping $f_\\theta: \\mathcal{X} \\rightarrow "
-                "\\mathcal{Y}$ minimizes the empirical risk objective:\n\n"
+                "Về mặt toán học, hàm ánh xạ tham số $f_\\theta: \\mathcal{X} \\rightarrow "
+                "\\mathcal{Y}$ tối thiểu hóa hàm mục tiêu tổn thất rủi ro thực nghiệm:\n\n"
                 r"$$\mathcal{L}(\theta) = \arg\min_{\theta} "
                 r"\mathbb{E}_{(\mathbf{x}, \mathbf{y}) \sim \mathcal{D}} "
                 r"\left[ \ell(f_\theta(\mathbf{x}), \mathbf{y}) \right] + \lambda \|\theta\|^2$$"
-                "\n\nwhere latent representations $\\mathbf{h} \\in \\mathbb{R}^d$ evolve "
-                "according to the state transition operator $\\mathcal{T}_\\theta$."
+                "\n\ntrong đó các biểu diễn tiềm ẩn $\\mathbf{h} \\in \\mathbb{R}^d$ tiến hóa "
+                "dưới toán tử chuyển dịch trạng thái $\\mathcal{T}_\\theta$."
             )
 
     mechanism_paras.extend(katex_blocks)
-    section_2 = "## 2. Core Mechanism & Intuition\n\n" + "\n\n".join(mechanism_paras)
+    section_2 = (
+        "## 2. Core Mechanism & Intuition (Cơ chế Bản chất & Trực quan Toán học)\n\n"
+        + "\n\n".join(mechanism_paras)
+    )
 
     # 5. ## 3. The Technical Delta: What Actually Changed
-    delta_lines: list[str] = ["## 3. The Technical Delta: What Actually Changed"]
+    delta_lines: list[str] = [
+        "## 3. The Technical Delta: What Actually Changed (Bước nhảy Kỹ thuật & Đột phá Kiến trúc)\n"
+    ]
     foundation_text = (
-        inherited_foundation or "Conventional deep learning and sequential baseline architectures"
+        inherited_foundation or "Các kiến trúc nền tảng và baseline học sâu tuần tự truyền thống"
     )
-    delta_lines.append(f"- **Inherited Foundation:** {foundation_text}")
+    delta_lines.append(f"- **Nền tảng Kế thừa (Inherited Foundation):** {foundation_text}")
     delta_text = (
         breakthrough_delta
-        or "Algorithmic restructuring eliminating structural performance ceilings"
+        or "Tái cấu trúc giải thuật triệt tiêu rào cản hiệu năng của kiến trúc cũ"
     )
-    delta_lines.append(f"- **Key Architectural Delta:** {delta_text}")
+    delta_lines.append(f"- **Đột phá Kiến trúc Cốt lõi (Key Architectural Delta):** {delta_text}")
 
     if key_findings:
-        delta_lines.append(f"- **Empirical Validation:** {'; '.join(key_findings)}")
+        delta_lines.append(
+            f"- **Kiểm chứng Thực nghiệm (Empirical Validation):** {'; '.join(key_findings)}"
+        )
     elif abstract:
         first_sent = abstract.strip().split(". ")[0].strip()
         delta_lines.append(
-            f"- **Empirical Validation:** Validated empirically: {first_sent.rstrip('.')}"
+            f"- **Kiểm chứng Thực nghiệm (Empirical Validation):** Đã được kiểm chứng thực nghiệm: {first_sent.rstrip('.')}"
         )
     else:
         delta_lines.append(
-            "- **Empirical Validation:** Demonstrates consistent, statistically significant "
-            "improvements across standard comparative benchmarks."
+            "- **Kiểm chứng Thực nghiệm (Empirical Validation):** Đạt sự vượt trội có ý nghĩa thống kê "
+            "trên các bộ chuẩn so sánh tiêu chuẩn quốc tế."
         )
 
     section_3 = "\n".join(delta_lines)
 
     # 6. ## 4. Honest Limitations & Failure Modes
-    limitations_lines: list[str] = ["## 4. Honest Limitations & Failure Modes\n"]
+    limitations_lines: list[str] = [
+        "## 4. Honest Limitations & Failure Modes (Giới hạn Thực tế & Thách thức Mở)\n"
+    ]
     if unsolved_bottleneck:
-        limitations_lines.append(f"- **Primary Unsolved Bottleneck:** {unsolved_bottleneck}.")
+        limitations_lines.append(f"- **Điểm nghẽn Cốt tử Chưa Giải quyết:** {unsolved_bottleneck}.")
     else:
         limitations_lines.append(
-            "- **Primary Unsolved Bottleneck:** High resource consumption during extensive "
-            "pre-training and scaling phases."
+            "- **Điểm nghẽn Cốt tử Chưa Giải quyết:** Chi phí tài nguyên tính toán lớn trong các giai đoạn "
+            "tiền huấn luyện và mở rộng quy mô."
         )
 
     limitations_lines.append(
-        "- **Computational & Memory Footprint:** Quadratic scaling complexity or extensive "
-        "parameter footprints demand substantial accelerator memory bandwidth."
+        "- **Chi phí Tính toán & Áp lực Bộ nhớ (Hardware Bottleneck):** Độ phức tạp tính toán và dung lượng bộ nhớ đệm KV-Cache gia tăng nhanh chóng theo độ dài chuỗi, đòi hỏi băng thông bộ nhớ tăng tốc lớn."
     )
     limitations_lines.append(
-        "- **Distributional Brittleness:** Generalization guarantees diminish when operating on "
-        "out-of-domain distributions or noisy input regimes."
+        "- **Độ Bền vững Phân phối (Distributional Brittleness):** Khả năng tổng quát hóa suy giảm khi hoạt động trên "
+        "các phân phối dữ liệu ngoài tập huấn luyện (Out-of-Distribution) hoặc ngữ cảnh chứa nhiều nhiễu ngữ nghĩa."
     )
 
     section_4 = "\n".join(limitations_lines)
 
     # 7. ## 5. Connections & Lineage
-    lineage_lines: list[str] = ["## 5. Connections & Lineage\n"]
+    lineage_lines: list[str] = ["## 5. Connections & Lineage (Mối liên hệ & Kế thừa Học thuật)\n"]
 
     collected_links: list[str] = []
     if inherited_foundation:
@@ -355,16 +359,16 @@ def build_academic_explainer_wiki_markdown(doc_info: dict[str, Any] | Any) -> st
         collected_links = ["Transformer", "Self-Attention", "Representation Learning"]
 
     if inherited_foundation:
-        lineage_lines.append(f"- **Foundational Predecessor:** [[{inherited_foundation}]]")
+        lineage_lines.append(f"- **Mô hình Tiền đề Kế thừa:** [[{inherited_foundation}]]")
     if breakthrough_delta:
-        lineage_lines.append(f"- **Core Innovation:** [[{breakthrough_delta}]]")
+        lineage_lines.append(f"- **Đột phá Kiến trúc Cốt lõi:** [[{breakthrough_delta}]]")
 
     remaining_links = [
         link for link in collected_links if link not in (inherited_foundation, breakthrough_delta)
     ]
     if remaining_links:
         links_formatted = ", ".join(f"[[{link}]]" for link in remaining_links)
-        lineage_lines.append(f"- **Related Concepts & Lineage:** {links_formatted}")
+        lineage_lines.append(f"- **Thực thể Liên quan & Dòng chảy Kế thừa:** {links_formatted}")
 
     section_5 = "\n".join(lineage_lines)
 

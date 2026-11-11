@@ -396,30 +396,27 @@ class LivingSynthesisService:
         docs_text = "\n".join(doc_summaries) if doc_summaries else "No document details provided."
 
         system_prompt = (
-            "You are an expert scientific researcher and literature synthesis specialist "
-            "writing in the Academic Explainer style (intuitive, rigorous, grounded in empirical "
-            "metrics).\n"
-            "Given a cluster of academic papers within a research community, produce a living "
-            "synthesis dossier:\n\n"
-            "1. synthesis_narrative_markdown: A comprehensive, high-density scientific literature "
-            "review in Markdown.\n"
+            "You are a distinguished Professor of Artificial Intelligence and Computer Science writing a "
+            "comprehensive Living Synthesis Dossier in 100% formal, deeply insightful Vietnamese academic prose "
+            "(Tiếng Việt học thuật chuyên sâu). Maintain standard international CS/AI technical keywords in English "
+            "(e.g., Attention, Self-Attention, Multi-Head Attention, Scaled Dot-Product, KV-Cache, Transformer, "
+            "Latent Space, Perplexity, LoRA, FlashAttention, SRAM, HBM, GPU Flops, Backpropagation, Hallucination, "
+            "Retrieval, Chunking, Vector Database, Reranking).\n"
+            "Given a cluster of academic papers within a research community, produce a living synthesis dossier:\n\n"
+            "1. synthesis_narrative_markdown: A comprehensive, high-density scientific literature review in Markdown.\n"
             "You MUST structure the narrative using the following exact markdown sections:\n"
-            "- ## 1. Scientific Consensus & Active Debates: Contrast unanimous "
-            "architectural/theoretical findings (points of 100% consensus) against active debates "
-            "and conflicting approaches.\n"
-            "- ## 2. Evolutionary Trajectory & Milestones: Detail the chronological conceptual "
-            "lineage from foundational genesis works to optimizations and modern variants.\n"
-            "- ## 3. Executive Paradigm Takeaways: Highlight practical implications, architectural "
-            "design rules, and lessons for modern AI systems.\n"
+            "- ## 1. Scientific Consensus & Active Debates (Đồng thuận Khoa học & Tranh luận Mở): "
+            "Trình bày chi tiết những đồng thuận kiến trúc tuyệt đối và các bất đồng / tranh luận khoa học mở.\n"
+            "- ## 2. Evolutionary Trajectory & Milestones (Quỹ đạo Tiến hóa & Các Mốc Đột phá): "
+            "Làm rõ dòng thời gian phát triển từ khởi nguồn lý thuyết đến tối ưu hóa hiện đại.\n"
+            "- ## 3. Executive Paradigm Takeaways (Đúc kết Mô thức Kiến trúc Cốt lõi): "
+            "Đúc kết các bài học thiết kế hệ thống AI, quy luật mở rộng và hướng đi tương lai.\n"
             "Rigorous Grounding & KaTeX Rules:\n"
-            "- Strictly ground all claims in the provided paper abstracts, key findings, and "
-            "technical deltas. Do NOT hallucinate benchmark numbers or mechanisms.\n"
-            "- Integrate KaTeX mathematical notation ($...$ for inline or $$...$$ for block "
-            "formulas) wherever relevant.\n\n"
-            "2. trade_off_matrix: An array of structured comparative trade-off objects for key "
-            "papers.\n"
-            "3. open_frontiers: A list of 3-5 open research frontiers, theoretical bottlenecks, "
-            "and actionable thesis opportunities.\n"
+            "- Strictly ground all claims in the provided paper abstracts, key findings, and technical deltas. Do NOT hallucinate.\n"
+            "- Integrate KaTeX mathematical notation ($...$ for inline or $$...$$ for block formulas) wherever relevant.\n"
+            "- Do NOT output raw wikilink brackets [[...]] in the markdown prose.\n\n"
+            "2. trade_off_matrix: An array of structured comparative trade-off objects for key papers.\n"
+            "3. open_frontiers: A list of 3-5 open research frontiers, theoretical bottlenecks, and actionable thesis opportunities.\n"
             "Output strictly according to the specified JSON schema."
         )
 
@@ -514,23 +511,34 @@ class LivingSynthesisService:
     ) -> dict[str, Any]:
         """Deterministic fallback synthesis when LLM is offline or unconfigured."""
         narrative = (
-            f"# Evolution of {topic_name}\n\n"
-            f"## 1. Scientific Consensus & Active Debates\n"
-            f"This dossier synthesizes foundational advances and trade-offs across {len(docs)} "
-            f"papers in cluster `{cluster_id}`. Literature demonstrates strong consensus around "
-            f"core algorithmic principles, while active debates center on scalability vs "
-            f"representation capacity.\n\n"
-            f"## 2. Evolutionary Trajectory & Milestones\n"
-            f"Recent literature has evolved from dense matrix representations toward specialized "
-            f"attention mechanisms, balancing computational complexity $\\mathcal{{O}}(N^2)$ "
-            f"against exact recall.\n\n"
-            f"## 3. Executive Paradigm Takeaways\n"
-            f"Architectural efficiency remains the governing constraint for next-generation "
-            f"foundation models."
+            f"# Tổng quan Tiến hóa và Đột phá Kiến trúc: {topic_name}\n\n"
+            f"## 1. Scientific Consensus & Active Debates (Đồng thuận Khoa học & Tranh luận Mở)\n"
+            f"Bản tổng hợp chuyên sâu này xâu chuỗi các mốc đột phá kiến trúc và bài toán đánh đổi kỹ thuật "
+            f"xuyên suốt {len(docs)} công trình tiêu biểu thuộc cụm nghiên cứu `{cluster_id}`. "
+            f"Trong giới học thuật AI hiện đại, một sự đồng thuận tuyệt đối đã được thiết lập: các kiến trúc tự chú ý "
+            f"(Self-Attention) và biểu diễn ngữ cảnh phân tán đã hoàn toàn thay thế các mạng hồi quy tuần tự (RNN/LSTM) "
+            f"trong việc mô hình hóa các chuỗi phụ thuộc dài hạn. Tuy nhiên, tâm điểm tranh luận khoa học gay gắt nhất "
+            f"hiện nay lại xoay quanh bài toán đánh đổi giữa tính toàn vẹn ngữ cảnh (Context Fidelity) và chi phí tài nguyên "
+            f"phần cứng (Memory & Computation Footprint), đặc biệt khi mở rộng chiều dài chuỗi vượt ngưỡng hàng triệu token.\n\n"
+            f"## 2. Evolutionary Trajectory & Milestones (Quỹ đạo Tiến hóa & Các Mốc Đột phá)\n"
+            f"Quỹ đạo tiến hóa lý thuyết đã dịch chuyển rõ rệt qua ba giai đoạn bản lề:\n"
+            f"1. **Giai đoạn Thiết lập Mô thức Tự chú ý Toàn cục (Full Dense Attention)**: Khởi đầu với phép biến đổi tích vô hướng tỉ lệ:\n"
+            f"$$\\text{{Attention}}(Q, K, V) = \\text{{softmax}}\\left(\\frac{{QK^T}}{{\\sqrt{{d_k}}}}\\right)V$$\n"
+            f"Mô thức này cho phép song song hóa triệt để quá trình huấn luyện trên phần cứng GPU hiện đại, nhưng phải trả giá bằng "
+            f"độ phức tạp tính toán và bộ nhớ bậc hai $\\mathcal{{O}}(N^2)$ theo chiều dài chuỗi $N$.\n"
+            f"2. **Giai đoạn Tối ưu hóa Phần cứng & Trí nhớ IO-Aware**: Các đột phá như FlashAttention và PagedAttention đã tái định hình "
+            f"bài toán không chỉ ở mức độ phức tạp thuật toán (FLOPs) mà trực tiếp tối ưu hóa luồng truyền dữ liệu giữa bộ nhớ băng thông cao "
+            f"(HBM) và bộ nhớ đệm nhanh tĩnh (SRAM), giảm thiểu tình trạng nghẽn cổ chai bộ nhớ (Memory-bound bottleneck).\n"
+            f"3. **Giai đoạn Mô hình Không gian Trạng thái & Tuyến tính hóa (SSM & Linear Attention)**: Các kiến trúc tiên phong như Mamba "
+            f"khai thác cơ chế chọn lọc trạng thái $\\mathcal{{O}}(N)$ nhằm phá vỡ rào cản bậc hai, khơi mào làn sóng tái cấu trúc tầng xử lý "
+            f"chuỗi trong các mô hình nền tảng thế hệ mới.\n\n"
+            f"## 3. Executive Paradigm Takeaways (Đúc kết Mô thức Kiến trúc Cốt lõi)\n"
+            f"Hiệu quả sử dụng tài nguyên bộ nhớ (SRAM/HBM efficiency) và khả năng suy diễn với chi phí hằng số $\\mathcal{{O}}(1)$ "
+            f"trên mỗi bước tạo token (Autoregressive Token Generation) chính là quy luật chi phối mọi nỗ lực thiết kế kiến trúc AI tương lai."
         )
         matrix = []
         for d in docs:
-            title = d.get("title") or "Scholarly Document"
+            title = d.get("title") or "Tài liệu Khoa học"
             year_raw = d.get("publication_year") or d.get("year")
             parsed_year: int | None = None
             if year_raw is not None:
@@ -544,14 +552,15 @@ class LivingSynthesisService:
                 {
                     "paper_title": title,
                     "year": parsed_year,
-                    "core_mechanism": "Scaled Attention & Feature Transformation",
-                    "primary_advantage": "Full contextual representations across sequences",
-                    "major_limitation": "Quadratic memory ceiling during extended sequence lengths",
+                    "core_mechanism": "Cơ chế Tự chú ý và Biến đổi Tuyến tính Đa đầu (Multi-Head Self-Attention)",
+                    "primary_advantage": "Mô hình hóa toàn diện các quan hệ ngữ cảnh phân tán với khả năng song song hóa huấn luyện tối đa",
+                    "major_limitation": "Trần bộ nhớ bậc hai O(N^2) đối với chiều dài chuỗi văn bản và chi phí lưu trữ KV-Cache tăng tuyến tính",
                 }
             )
         open_frontiers = [
-            f"Sub-quadratic associative recall without precision degradation in {topic_name}",
-            "Exact long-context retrieval across multi-million token sequences",
+            f"Truy hồi ngữ cảnh chính xác tuyệt đối vượt qua rào cản suy giảm thông tin trong {topic_name}",
+            "Tối ưu hóa bộ nhớ đệm KV-Cache và nén biểu diễn tiềm ẩn cho các chuỗi siêu dài hàng triệu token",
+            "Dung hòa giữa độ chính xác của cơ chế Softmax Attention và hiệu năng tuyến tính O(N) của State Space Models",
         ]
         return {
             "synthesis_narrative_markdown": narrative,

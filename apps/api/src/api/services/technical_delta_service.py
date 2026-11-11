@@ -222,13 +222,15 @@ class TechnicalDeltaService:
         )
 
         system_prompt = (
-            "You are an expert scientific researcher and literature analysis assistant.\n"
-            "Analyze the given academic paper to extract its precise 3-point technical delta:\n"
-            "1. inherited_foundation: Core paradigm, baseline, or theory directly inherited.\n"
-            "2. breakthrough_delta: Fundamental technical or architectural delta introduced.\n"
-            "3. unsolved_bottleneck: Key open limitation, vulnerability, or bottleneck.\n\n"
-            "Provide concise, precise technical explanations (1-2 sentences each).\n"
-            "Output strictly according to the provided JSON schema."
+            "Bạn là Giáo sư, chuyên gia nghiên cứu khoa học và kiến trúc học máy hàng đầu.\n"
+            "Hãy phân tích bài báo nghiên cứu khoa học được cung cấp để trích xuất 3 điểm cốt lõi của Technical Delta:\n"
+            "1. inherited_foundation: Nền tảng mô hình lý thuyết, baseline hoặc kiến trúc tiền đề mà công trình này trực tiếp kế thừa.\n"
+            "2. breakthrough_delta: Đột phá kiến trúc, đóng góp thuật toán hoặc sự cải tiến bản chất mà công trình đề xuất so với quá khứ.\n"
+            "3. unsolved_bottleneck: Điểm nghẽn tính toán, giới hạn lý thuyết, độ phức tạp tiệm cận hoặc lỗ hổng mở mà bài báo chưa giải quyết triệt để.\n\n"
+            "YÊU CẦU BẮT BUỘC:\n"
+            "- Toàn bộ nội dung trả về PHẢI ĐƯỢC VIẾT 100% BẰNG TIẾNG VIỆT học thuật sâu sắc, chuẩn xác, cô đọng (1-2 câu mỗi mục).\n"
+            "- Giữ nguyên các keyword chuyên ngành quốc tế (như Transformer, Attention, Self-Attention, Vector Database, Retrieval, Chunking, Backpropagation, KV-Cache, SRAM, v.v.).\n"
+            "- Xuất kết quả tuân thủ nghiêm ngặt JSON schema được cung cấp."
         )
 
         user_content = f"Title: {doc_title}\n\nContent:\n{context_text}"
@@ -344,15 +346,15 @@ class TechnicalDeltaService:
         title = (
             getattr(document, "title", None)
             or getattr(document, "filename", None)
-            or "the proposed work"
+            or "công trình nghiên cứu"
         )
         return {
-            "inherited_foundation": f"Prior foundational literature and methodology in {title}.",
+            "inherited_foundation": f"Kế thừa các công trình lý thuyết tiền đề và phương pháp luận tiêu chuẩn trước {title}.",
             "breakthrough_delta": (
-                f"Novel formulation and experimental contributions presented in {title}."
+                f"Đề xuất bước nhảy kiến trúc và đóng góp thực nghiệm quan trọng được kiểm chứng trong {title}."
             ),
             "unsolved_bottleneck": (
-                "Theoretical bounds under extreme scale and asymptotic complexity remain open."
+                "Giới hạn lý thuyết dưới quy mô dữ liệu cực lớn và độ phức tạp tính toán tiệm cận (asymptotic complexity) vẫn là bài toán mở."
             ),
         }
 

@@ -72,7 +72,7 @@ export function PaperLineageDossier({
                 {page.page_type}
               </span>
               <span className="text-xs text-muted font-mono">
-                [[{page.slug}]]
+                {page.slug}
               </span>
               {citationsCount !== null && (
                 <span className="inline-flex items-center gap-1 text-[11px] text-muted font-mono bg-black/5 dark:bg-white/5 px-2 py-0.5 rounded">

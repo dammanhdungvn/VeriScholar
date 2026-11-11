@@ -1009,7 +1009,7 @@ export function WikiGraphWorkspaceView({
                                 {activeWikiPage.page_type}
                               </span>
                               <span className="text-xs text-muted font-mono">
-                                [[{activeWikiPage.slug}]]
+                                {activeWikiPage.slug}
                               </span>
                             </div>
                             <h2 className="font-serif font-bold text-xl text-[#1a1918] dark:text-[#f4f1ea]">
@@ -1036,23 +1036,6 @@ export function WikiGraphWorkspaceView({
                           </button>
                         </header>
 
-                        {/* Wikilinks references */}
-                        {activeWikiPage.wikilinks.length > 0 && (
-                          <div className="flex items-center gap-1.5 flex-wrap text-xs text-muted font-sans">
-                            <span className="font-medium">Wikilinks:</span>
-                            {activeWikiPage.wikilinks.map((link) => (
-                              <button
-                                key={link}
-                                type="button"
-                                onClick={() => handleSelectWikilink(link)}
-                                className="px-2 py-0.5 rounded bg-surface dark:bg-[#22201d] border border-[#e2dcd2] dark:border-[#322f2a] text-[#c15f3e] hover:underline cursor-pointer font-sans text-[11px]"
-                              >
-                                [[{link}]]
-                              </button>
-                            ))}
-                          </div>
-                        )}
-
                         {/* Markdown Content */}
                         <div className="pt-2 text-ink dark:text-zinc-100 text-sm leading-relaxed">
                           {isLoadingPage && !activeMarkdownContent ? (
@@ -1060,7 +1043,10 @@ export function WikiGraphWorkspaceView({
                               Loading wiki article content...
                             </div>
                           ) : (
-                            <AcademicMarkdownRenderer content={activeMarkdownContent} />
+                            <AcademicMarkdownRenderer
+                              content={activeMarkdownContent}
+                              onWikilinkClick={handleSelectWikilink}
+                            />
                           )}
                         </div>
                       </article>

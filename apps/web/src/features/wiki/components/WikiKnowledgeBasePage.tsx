@@ -536,7 +536,7 @@ export function WikiKnowledgeBasePage() {
                           {page.page_type}
                         </span>
                         <span className="text-[10px] font-mono text-muted truncate">
-                          [[{page.slug}]]
+                          {page.slug}
                         </span>
                       </div>
                     </div>
@@ -618,7 +618,7 @@ export function WikiKnowledgeBasePage() {
                   {activePage.page_type}
                 </span>
                 <span className="text-[11px] font-mono text-muted">
-                  [[{activePage.slug}]]
+                  {activePage.slug}
                 </span>
                 {activeYear && (
                   <span className="px-2 py-0.5 rounded text-[10px] font-mono text-muted bg-black/5 dark:bg-white/10 border border-[#e2dcd2] dark:border-[#38342e]">

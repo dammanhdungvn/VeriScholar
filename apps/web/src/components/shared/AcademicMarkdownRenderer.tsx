@@ -307,9 +307,16 @@ function parseInlineCitationsAndMath(
   return parts.map((part, index) => {
     if (!part) return null;
 
-    // 0. Wikilink [[concept-or-slug]]
+    // 0. Wikilink [[concept-or-slug]] or [[slug|display_text]]
     if (part.startsWith("[[") && part.endsWith("]]") && part.length > 4) {
-      const slug = part.slice(2, -2).trim();
+      const raw = part.slice(2, -2).trim();
+      let slug = raw;
+      let displayText = raw;
+      if (raw.includes("|")) {
+        const [s, ...rest] = raw.split("|");
+        slug = s.trim();
+        displayText = rest.join("|").trim();
+      }
       return (
         <button
           key={index}
@@ -320,11 +327,10 @@ function parseInlineCitationsAndMath(
             e.stopPropagation();
             onWikilinkClick?.(slug);
           }}
-          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 mx-0.5 rounded text-xs font-mono font-medium bg-amber-500/10 text-amber-700 dark:text-amber-400 hover:bg-amber-500/20 border border-amber-500/30 transition-colors cursor-pointer select-none"
+          className="inline font-medium text-[#c15f3e] hover:text-[#a04828] dark:text-[#e07b5a] dark:hover:text-[#f09a7d] hover:underline underline-offset-2 transition-colors cursor-pointer select-text mx-0.5"
+          title={`Academic concept: ${slug}`}
         >
-          <span>[[</span>
-          <span className="underline underline-offset-2">{slug}</span>
-          <span>]]</span>
+          {displayText}
         </button>
       );
     }

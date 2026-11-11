@@ -242,7 +242,7 @@ export function MiniEgoGraph({
                 textAnchor="middle"
                 className="text-[10px] font-mono fill-muted"
               >
-                [[{activePage.slug}]]
+                {activePage.slug}
               </text>
             </g>
 
