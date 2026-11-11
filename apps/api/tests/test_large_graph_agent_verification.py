@@ -13,7 +13,7 @@ from api.agents.graph_agent import GraphAgent
 from api.db.models.user import UserModel
 from api.services.auth_service import AuthService
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -68,7 +68,30 @@ async def test_library_graph_scaling_on_seeded_100_papers(
         stmt = select(UserModel).where(UserModel.email == "dungdam.gg15@gmail.com")
         user = (await db_session.execute(stmt)).scalar_one_or_none()
 
+    if not user:
+        user = UserModel(
+            id=user_id,
+            email="dungdam.gg15@gmail.com",
+            full_name="TS. Đàm Mạnh Dũng",
+            hashed_password=AuthService.hash_password("ScholarDev@123456"),
+            is_active=True,
+            is_verified=True,
+            role="researcher",
+        )
+        db_session.add(user)
+        await db_session.flush()
+
     assert user is not None, "Target user dungdam.gg15@gmail.com must exist in database"
+
+    # Self-heal 100-paper graph if running against clean isolated database
+    from api.db.models.graph import GraphNodeModel
+    from api.scripts.seed_large_library import seed_large_library_for_user
+    from sqlalchemy import func
+
+    node_count_stmt = select(func.count(GraphNodeModel.id)).where(GraphNodeModel.user_id == user.id)
+    node_count = await db_session.scalar(node_count_stmt) or 0
+    if node_count < 100:
+        await seed_large_library_for_user(db_session, user.id)
 
     auth_service = AuthService(db=db_session)
     tokens = auth_service.create_tokens_for_user(user)
@@ -256,7 +279,28 @@ async def test_graph_rag_research_gaps_endpoint(
         stmt = select(UserModel).where(UserModel.email == "dungdam.gg15@gmail.com")
         user = (await db_session.execute(stmt)).scalar_one_or_none()
 
+    if not user:
+        user = UserModel(
+            id=user_id,
+            email="dungdam.gg15@gmail.com",
+            full_name="TS. Đàm Mạnh Dũng",
+            hashed_password=AuthService.hash_password("ScholarDev@123456"),
+            is_active=True,
+            is_verified=True,
+            role="researcher",
+        )
+        db_session.add(user)
+        await db_session.flush()
+
     assert user is not None, "Target user dungdam.gg15@gmail.com must exist in database"
+
+    from api.db.models.document import DocumentModel
+    from api.scripts.seed_large_library import seed_large_library_for_user
+
+    doc_count_stmt = select(func.count(DocumentModel.id)).where(DocumentModel.user_id == user.id)
+    doc_count = await db_session.scalar(doc_count_stmt) or 0
+    if doc_count < 10:
+        await seed_large_library_for_user(db_session, user.id)
 
     auth_service = AuthService(db=db_session)
     tokens = auth_service.create_tokens_for_user(user)
