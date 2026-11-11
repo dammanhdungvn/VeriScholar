@@ -57,8 +57,8 @@ export function PaperLineageDossier({
   };
 
   const handleAskAiPrereq = (formulaName: string, prereqName?: string) => {
-    const pName = prereqName || prereqSlugs[0] || "theoretical prerequisite";
-    const prompt = `Please explain in detail the transition step from prerequisite (${pName}) to formula (${formulaName}) in paper "${page.title}". Analyze mathematical intuition and why this step overcomes the previous limitation.`;
+    const pName = prereqName || prereqSlugs[0] || "tiền đề lý thuyết";
+    const prompt = `Hãy giải thích chi tiết bước chuyển từ tiền đề (${pName}) sang công thức (${formulaName}) trong bài báo "${page.title}". Phân tích trực giác toán học và lý do bước này vượt qua hạn chế trước đó.`;
     setPendingAssistantPrompt(prompt);
   };
 

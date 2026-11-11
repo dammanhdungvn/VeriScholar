@@ -112,12 +112,15 @@ describe("PaperInspectionDrawer Component (Wiki Peek Sheet)", () => {
       label: "Multi-Head Attention",
       type: "Method",
       group: "method",
+      degree: 1,
     };
     const edgesWithConcept: LibraryGraphEdge[] = [
       {
         source: dummyNode.id,
         target: "method-1",
         relation: "USES",
+        label: "uses",
+        weight: 1.0,
       },
     ];
 

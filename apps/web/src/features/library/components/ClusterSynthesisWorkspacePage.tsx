@@ -185,10 +185,10 @@ export function ClusterSynthesisWorkspacePage({
       const q = searchFilter.toLowerCase();
       list = list.filter(
         (item) =>
-          item.paper_title.toLowerCase().includes(q) ||
-          item.core_mechanism.toLowerCase().includes(q) ||
-          item.primary_advantage.toLowerCase().includes(q) ||
-          item.major_limitation.toLowerCase().includes(q)
+          (item.paper_title || "").toLowerCase().includes(q) ||
+          (item.core_mechanism || "").toLowerCase().includes(q) ||
+          (item.primary_advantage || "").toLowerCase().includes(q) ||
+          (item.major_limitation || "").toLowerCase().includes(q)
       );
     }
 
@@ -210,14 +210,17 @@ export function ClusterSynthesisWorkspacePage({
 
   // Match paper with user documents in library
   const resolveDoc = (title: string) => {
-    if (!userDocs || userDocs.length === 0) return null;
+    if (!userDocs || userDocs.length === 0 || !title?.trim()) return null;
     const clean = title.trim().toLowerCase();
-    return userDocs.find(
-      (d) =>
-        d.title?.trim().toLowerCase() === clean ||
-        clean.includes(d.title?.trim().toLowerCase()) ||
-        d.title?.trim().toLowerCase().includes(clean)
-    );
+    return userDocs.find((d) => {
+      const docTitle = d.title?.trim().toLowerCase();
+      if (!docTitle) return false;
+      return (
+        docTitle === clean ||
+        clean.includes(docTitle) ||
+        docTitle.includes(clean)
+      );
+    });
   };
 
   // Copy full academic synthesis markdown
