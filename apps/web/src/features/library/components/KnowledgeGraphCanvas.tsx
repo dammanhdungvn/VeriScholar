@@ -1,4 +1,6 @@
 import { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import { useInRouterContext } from "react-router-dom";
+import * as ReactRouter from "react-router-dom";
 import {
   forceSimulation,
   forceLink,
@@ -14,6 +16,7 @@ import {
   RotateCcw,
   Search,
   Filter,
+  ExternalLink,
 } from "lucide-react";
 import type {
   LibraryGraphResponseData,
@@ -39,6 +42,9 @@ export interface KnowledgeGraphCanvasProps {
   onSelectDocument?: (doc: { id: string; title?: string; filename: string }) => void;
   onSelectNode?: (node: LibraryGraphNode | null) => void;
   onSelectCommunity?: (community: LibraryCommunity) => void;
+  selectedCommunityId?: number | null;
+  onSelectCommunityId?: (communityId: number | null) => void;
+  onOpenClusterSynthesis?: (clusterId: string) => void;
   onSpotlightChange?: (state: EgoGraphSpotlightState) => void;
   className?: string;
 }
@@ -163,10 +169,17 @@ export function KnowledgeGraphCanvas({
   onSelectDocument: _onSelectDocument,
   onSelectNode,
   onSelectCommunity,
+  selectedCommunityId: propSelectedCommunityId,
+  onSelectCommunityId,
+  onOpenClusterSynthesis,
   onSpotlightChange,
   defaultEntityType = "Paper",
   className,
 }: KnowledgeGraphCanvasProps) {
+  const inRouter = useInRouterContext();
+  const getNav = (ReactRouter as Record<string, any>)["useNavigate"];
+  const navigate = inRouter && typeof getNav === "function" ? getNav() : null;
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -174,7 +187,9 @@ export function KnowledgeGraphCanvas({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedEntityType, setSelectedEntityType] = useState<string>(defaultEntityType);
-  const [selectedCommunityId, setSelectedCommunityId] = useState<number | null>(null);
+  const [internalCommunityId, setInternalCommunityId] = useState<number | null>(null);
+  const selectedCommunityId =
+    propSelectedCommunityId !== undefined ? propSelectedCommunityId : internalCommunityId;
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredEdge, setHoveredEdge] = useState<{ link: SimLink; clientX: number; clientY: number } | null>(null);
   const [internalSelectedNodeId, setInternalSelectedNodeId] = useState<string | null>(null);
@@ -1227,35 +1242,57 @@ export function KnowledgeGraphCanvas({
 
           {/* Compact Community Selector Dropdown */}
           {communities.length > 0 && (
-            <div className="flex items-center gap-1 bg-[#ede8df]/60 dark:bg-[#252320] px-2 py-0.5 rounded-lg border border-[#e2dcd2]/70 dark:border-[#322f2a] text-[11px] font-sans">
-              <Filter className="w-3 h-3 text-muted shrink-0" />
-              <select
-                aria-label="Filter by community"
-                value={selectedCommunityId === null ? "all" : String(selectedCommunityId)}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  const commId = val === "all" ? null : Number(val);
-                  setSelectedCommunityId(commId);
-                  if (commId !== null) {
-                    const match = communities.find((c) => c.id === commId);
-                    if (match) onSelectCommunity?.(match);
-                  }
-                }}
-                className="bg-transparent text-ink dark:text-zinc-200 outline-none cursor-pointer text-[11px] font-medium font-sans"
-              >
-                <option value="all" className="bg-white dark:bg-[#201e1b] text-ink dark:text-zinc-200">
-                  All Communities ({communities.length})
-                </option>
-                {communities.map((c) => (
-                  <option
-                    key={c.id}
-                    value={c.id}
-                    className="bg-white dark:bg-[#201e1b] text-ink dark:text-zinc-200"
-                  >
-                    {c.label} ({c.paper_count} papers)
+            <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1 bg-[#ede8df]/60 dark:bg-[#252320] px-2 py-0.5 rounded-lg border border-[#e2dcd2]/70 dark:border-[#322f2a] text-[11px] font-sans">
+                <Filter className="w-3 h-3 text-muted shrink-0" />
+                <select
+                  aria-label="Filter by community"
+                  value={selectedCommunityId === null ? "all" : String(selectedCommunityId)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const commId = val === "all" ? null : Number(val);
+                    setInternalCommunityId(commId);
+                    onSelectCommunityId?.(commId);
+                    if (commId !== null) {
+                      const match = communities.find((c) => c.id === commId);
+                      if (match) onSelectCommunity?.(match);
+                    }
+                  }}
+                  className="bg-transparent text-ink dark:text-zinc-200 outline-none cursor-pointer text-[11px] font-medium font-sans"
+                >
+                  <option value="all" className="bg-white dark:bg-[#201e1b] text-ink dark:text-zinc-200">
+                    All Communities ({communities.length})
                   </option>
-                ))}
-              </select>
+                  {communities.map((c) => (
+                    <option
+                      key={c.id}
+                      value={c.id}
+                      className="bg-white dark:bg-[#201e1b] text-ink dark:text-zinc-200"
+                    >
+                      {c.label} ({c.paper_count} papers)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {selectedCommunityId !== null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onOpenClusterSynthesis) {
+                      onOpenClusterSynthesis(String(selectedCommunityId));
+                    } else if (navigate) {
+                      navigate(`/graph/clusters/${selectedCommunityId}`);
+                    }
+                  }}
+                  className="px-2 py-0.5 rounded-lg border border-[#d97706]/40 bg-[#d97706]/10 text-[#d97706] hover:bg-[#d97706]/20 transition-colors text-[11px] font-medium flex items-center gap-1 cursor-pointer font-sans"
+                  aria-label="Open Cluster Synthesis ↗"
+                  title="Open dedicated cluster synthesis workspace"
+                >
+                  <ExternalLink className="w-3 h-3 text-[#f59e0b]" />
+                  <span>Open Cluster Synthesis ↗</span>
+                </button>
+              )}
             </div>
           )}
         </div>

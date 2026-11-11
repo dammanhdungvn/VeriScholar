@@ -1,4 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
+import { useInRouterContext } from "react-router-dom";
+import * as ReactRouter from "react-router-dom";
 import {
   X,
   Sparkles,
@@ -265,10 +267,17 @@ export interface SynthesisDossierPaneProps {
   onSelectPaperTitle?: (title: string) => void;
   className?: string;
   isFullWidth?: boolean;
+  onOpenFullScreen?: (clusterId: string) => void;
 }
 
 // Module-level cache for living synthesis responses
 const clusterSynthesisCache = new Map<string, ClusterSynthesisResponse>();
+
+function useSafeNavigate() {
+  const inRouter = useInRouterContext();
+  const getNav = (ReactRouter as Record<string, any>)["useNavigate"];
+  return inRouter && typeof getNav === "function" ? getNav() : null;
+}
 
 export function SynthesisDossierPane({
   isOpen,
@@ -281,7 +290,9 @@ export function SynthesisDossierPane({
   onSelectPaperTitle,
   className,
   isFullWidth,
+  onOpenFullScreen,
 }: SynthesisDossierPaneProps) {
+  const navigate = useSafeNavigate();
   const cacheKey = useMemo(() => {
     if (propsData?.cluster_id) return propsData.cluster_id;
     if (clusterId) return clusterId;
@@ -416,6 +427,26 @@ export function SynthesisDossierPane({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {!isFullWidth && (
+            <button
+              type="button"
+              onClick={() => {
+                const targetId = dossier?.cluster_id || clusterId || activeClusterId;
+                if (onOpenFullScreen) {
+                  onOpenFullScreen(targetId);
+                } else if (navigate) {
+                  navigate(`/graph/clusters/${targetId}`);
+                }
+              }}
+              aria-label="Full Screen Workspace ↗"
+              className="px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-200 hover:text-white"
+              title="Open full-screen cluster synthesis workspace"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-[#f59e0b]" />
+              <span className="hidden sm:inline">Full Screen Workspace ↗</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleCopy}

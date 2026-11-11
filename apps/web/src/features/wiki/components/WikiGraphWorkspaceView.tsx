@@ -134,6 +134,7 @@ export function WikiGraphWorkspaceView({
   );
   const [wikiSubTab, setWikiSubTab] = useState<WikiSubTab>("all");
   const [selectedNode, setSelectedNode] = useState<LibraryGraphNode | null>(null);
+  const [selectedCommunityId, setSelectedCommunityId] = useState<number | null>(null);
   const [isDossierOpen, setIsDossierOpen] = useState(false);
   const [dossierClusterInfo, setDossierClusterInfo] = useState<{
     clusterId: string;
@@ -441,6 +442,13 @@ export function WikiGraphWorkspaceView({
     setIsDossierOpen(true);
   };
 
+  const activeClusterId = useMemo(() => {
+    if (selectedCommunityId !== null) return String(selectedCommunityId);
+    if (selectedNode?.community_id != null) return String(selectedNode.community_id);
+    if (dossierClusterInfo?.clusterId) return dossierClusterInfo.clusterId.replace(/^cluster-/, "");
+    return null;
+  }, [selectedCommunityId, selectedNode, dossierClusterInfo]);
+
   // Auto-focus on node if focus parameter is present
   useEffect(() => {
     if (focusParam && rawNodes.length > 0) {
@@ -603,6 +611,21 @@ export function WikiGraphWorkspaceView({
 
         {/* Right Section: Refresh & AI Assistant */}
         <div className="flex items-center gap-2">
+          {/* Prominent Open Cluster Synthesis Workspace Button */}
+          {activeClusterId && (
+            <button
+              type="button"
+              data-testid="open-cluster-synthesis-btn"
+              onClick={() => navigate(`/graph/clusters/${activeClusterId}`)}
+              className="px-2.5 py-1.5 rounded-lg border border-[#d97706]/40 bg-[#d97706]/10 text-[#f59e0b] hover:bg-[#d97706]/20 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer font-sans"
+              title="Open full-screen cluster synthesis workspace"
+              aria-label="Open Cluster Synthesis ↗"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#f59e0b]" />
+              <span className="hidden sm:inline">Open Cluster Synthesis ↗</span>
+            </button>
+          )}
+
           {/* Living Synthesis Cluster Dossier Button */}
           <button
             type="button"
@@ -694,8 +717,11 @@ export function WikiGraphWorkspaceView({
                 spotlightNodeIds={spotlightState?.nodeIds || null}
                 spotlightEdgeIds={spotlightState?.edgeIds || null}
                 pathOrder={spotlightState?.pathOrder || null}
+                selectedCommunityId={selectedCommunityId}
+                onSelectCommunityId={setSelectedCommunityId}
                 onSelectNode={(node) => setSelectedNode(node)}
                 onSelectDocument={onSelectDocument}
+                onOpenClusterSynthesis={(clusterId) => navigate(`/graph/clusters/${clusterId}`)}
               />
 
             {/* Paper 3-Second Technical Delta Drawer */}
@@ -815,6 +841,7 @@ export function WikiGraphWorkspaceView({
                 topicName={dossierClusterInfo?.topicName}
                 documentIds={dossierClusterInfo?.documentIds}
                 folderId={selectedFolderId}
+                onOpenFullScreen={(cId) => navigate(`/graph/clusters/${cId.replace(/^cluster-/, "")}`)}
                 onSelectPaperTitle={(title) => {
                   const matched = rawNodes.find(
                     (n) =>
