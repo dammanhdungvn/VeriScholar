@@ -195,26 +195,28 @@ class WikiCompiler:
                 if k not in yaml_metadata:
                     yaml_metadata[k] = v
 
-        sections: list[str] = [f"# {draft.title}"]
-        if draft.summary:
+        sections: list[str] = []
+        if not (draft.content and draft.content.strip().startswith("#")):
+            sections.append(f"# {draft.title}")
+        if draft.summary and not (draft.content and draft.summary in draft.content):
             sections.append(draft.summary)
 
         if draft.content:
             sections.append(draft.content)
 
-        if draft.key_insights:
+        if draft.key_insights and not (draft.content and "Key Insights" in draft.content):
             insights_lines = ["## Key Insights"]
             for insight in draft.key_insights:
                 insights_lines.append(f"- {insight}")
             sections.append("\n".join(insights_lines))
 
-        if draft.related_entities:
+        if draft.related_entities and not (draft.content and "Related Concepts" in draft.content):
             entities_lines = ["## Related Concepts"]
             for entity in draft.related_entities:
                 entities_lines.append(f"- [[{entity}]]")
             sections.append("\n".join(entities_lines))
 
-        if draft.source_papers:
+        if draft.source_papers and not (draft.content and "Source Papers" in draft.content):
             papers_lines = ["## Source Papers"]
             for paper in draft.source_papers:
                 papers_lines.append(f"- {paper}")

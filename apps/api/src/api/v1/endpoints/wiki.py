@@ -622,7 +622,10 @@ async def compile_all_wiki_pages(
     """Compile or re-seed academic wiki pages for current user."""
     from api.db.models.chunk import DocumentChunkModel
     from api.services.folder_service import get_descendant_folder_ids
-    from api.services.wiki_service import resolve_clean_paper_title
+    from api.services.wiki_service import (
+        build_academic_explainer_wiki_markdown,
+        resolve_clean_paper_title,
+    )
     from core.models.wiki import WikiPageDraft
 
     folder_id = payload.folder_id if payload else None
@@ -663,17 +666,35 @@ async def compile_all_wiki_pages(
             )
             first_chunk = (await db.execute(chunk_stmt)).scalar_one_or_none()
             title = resolve_clean_paper_title(doc.title, doc.filename, first_chunk)
-            sections_payload = {
-                "Nội dung chính": (
-                    first_chunk[:1000] if first_chunk else "Chưa có nội dung trích xuất."
-                )
+            doc_info = {
+                "id": str(doc.id),
+                "title": title,
+                "filename": doc.filename,
+                "year": doc.publication_year,
+                "first_chunk": first_chunk,
+                "chunks": [first_chunk] if first_chunk else [],
+                "parsed_metadata": doc.parsed_metadata,
+                "abstract": (
+                    doc.parsed_metadata.get("abstract")
+                    if isinstance(doc.parsed_metadata, dict)
+                    else None
+                ),
+                "technical_delta": (
+                    doc.parsed_metadata.get("technical_delta")
+                    if isinstance(doc.parsed_metadata, dict)
+                    else None
+                ),
+                "key_findings": (
+                    doc.parsed_metadata.get("key_findings")
+                    if isinstance(doc.parsed_metadata, dict)
+                    else None
+                ),
             }
+            explainer_markdown = build_academic_explainer_wiki_markdown(doc_info)
             draft = WikiPageDraft(
                 title=title,
-                summary=f"Tài liệu khoa học đã biên soạn: {title}",
-                key_insights=[f"Nguồn trích xuất từ văn bản bài báo {title}"],
-                sections=sections_payload,
-                related_concepts=[],
+                summary=f"Academic Explainer: {title}",
+                content=explainer_markdown,
                 custom_metadata={"source_document_id": str(doc.id)},
             )
             await wiki_service.save_page(
@@ -718,17 +739,35 @@ async def compile_all_wiki_pages(
             )
             first_chunk = (await db.execute(chunk_stmt)).scalar_one_or_none()
             title = resolve_clean_paper_title(doc.title, doc.filename, first_chunk)
-            sections_payload = {
-                "Nội dung chính": (
-                    first_chunk[:1000] if first_chunk else "Chưa có nội dung trích xuất."
-                )
+            doc_info = {
+                "id": str(doc.id),
+                "title": title,
+                "filename": doc.filename,
+                "year": doc.publication_year,
+                "first_chunk": first_chunk,
+                "chunks": [first_chunk] if first_chunk else [],
+                "parsed_metadata": doc.parsed_metadata,
+                "abstract": (
+                    doc.parsed_metadata.get("abstract")
+                    if isinstance(doc.parsed_metadata, dict)
+                    else None
+                ),
+                "technical_delta": (
+                    doc.parsed_metadata.get("technical_delta")
+                    if isinstance(doc.parsed_metadata, dict)
+                    else None
+                ),
+                "key_findings": (
+                    doc.parsed_metadata.get("key_findings")
+                    if isinstance(doc.parsed_metadata, dict)
+                    else None
+                ),
             }
+            explainer_markdown = build_academic_explainer_wiki_markdown(doc_info)
             draft = WikiPageDraft(
                 title=title,
-                summary=f"Tài liệu khoa học đã biên soạn: {title}",
-                key_insights=[f"Nguồn trích xuất từ văn bản bài báo {title}"],
-                sections=sections_payload,
-                related_concepts=[],
+                summary=f"Academic Explainer: {title}",
+                content=explainer_markdown,
                 custom_metadata={"source_document_id": str(doc.id)},
             )
             await wiki_service.save_page(
