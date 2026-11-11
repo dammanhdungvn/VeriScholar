@@ -179,6 +179,284 @@ async def test_search_integrates_exa_and_arxiv(monkeypatch: pytest.MonkeyPatch):
     assert "High-Resolution Image Synthesis with Latent Diffusion Models" in titles
     assert "Denoising Diffusion Probabilistic Models" in titles
 
-    # Peer-reviewed papers should rank before non-peer-reviewed papers
-    assert results[0].is_peer_reviewed is True
-    assert results[0].title == "Deep Residual Learning for Image Recognition"
+    # Open-access arXiv PDFs should rank before abstract-only entries
+    assert results[0].access_status == "open_access_pdf"
+    assert results[-1].title == "Deep Residual Learning for Image Recognition"
+
+
+@pytest.mark.asyncio
+async def test_search_papers_executes_exa_and_arxiv_concurrently_via_gather(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import asyncio
+
+    from core.ports.scholarly_search import ScholarlyPaperSearchResult
+
+    adapter = ScholarlySearchAdapter(timeout_seconds=5.0, exa_api_key="test-key")
+    gather_called = False
+    original_gather = asyncio.gather
+
+    async def spy_gather(*coros, **kwargs):
+        nonlocal gather_called
+        if len(coros) == 2 and kwargs.get("return_exceptions") is True:
+            gather_called = True
+        return await original_gather(*coros, **kwargs)
+
+    async def mock_search_exa(query: str, limit: int = 10, api_key: str | None = None):
+        await asyncio.sleep(0.01)
+        return [
+            ScholarlyPaperSearchResult(
+                title="Exa Concurrent Diffusion Paper",
+                authors=["Alice"],
+                publication_year=2024,
+                venue="NeurIPS",
+                doi="10.1000/neurips.2024.1",
+                arxiv_id="2401.00001",
+                abstract="A detailed study of concurrent diffusion models with theoretical guarantees and empirical validation across benchmarks.",
+                access_status="open_access_pdf",
+                pdf_url="https://arxiv.org/pdf/2401.00001.pdf",
+                is_peer_reviewed=True,
+            )
+        ]
+
+    async def mock_search_arxiv_api(
+        clean_query: str,
+        limit: int = 10,
+        year_from: int | None = None,
+        open_access_only: bool = False,
+        **kwargs,
+    ):
+        await asyncio.sleep(0.01)
+        return [
+            ScholarlyPaperSearchResult(
+                title="ArXiv Concurrent Diffusion Paper",
+                authors=["Bob"],
+                publication_year=2023,
+                venue="arXiv",
+                doi="10.48550/arXiv.2301.00002",
+                arxiv_id="2301.00002",
+                abstract="An arXiv preprint investigating diffusion architectures for fast sampling in high dimensional spaces.",
+                access_status="open_access_pdf",
+                pdf_url="https://arxiv.org/pdf/2301.00002.pdf",
+                is_peer_reviewed=False,
+            )
+        ]
+
+    monkeypatch.setattr(asyncio, "gather", spy_gather)
+    monkeypatch.setattr(adapter, "_search_exa", mock_search_exa)
+    monkeypatch.setattr(adapter, "_search_arxiv_api", mock_search_arxiv_api, raising=False)
+
+    results = await adapter.search_papers("concurrent diffusion models", limit=5)
+
+    assert gather_called is True
+    assert len(results) == 2
+    assert results[0].title == "Exa Concurrent Diffusion Paper"
+    assert results[1].title == "ArXiv Concurrent Diffusion Paper"
+
+
+@pytest.mark.asyncio
+async def test_search_papers_ranks_open_access_peer_reviewed_first(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from core.ports.scholarly_search import ScholarlyPaperSearchResult
+
+    adapter = ScholarlySearchAdapter(timeout_seconds=5.0, exa_api_key="test-key")
+
+    async def mock_search_exa(query: str, limit: int = 10, api_key: str | None = None):
+        return [
+            ScholarlyPaperSearchResult(
+                title="Graph Neural Networks Abstract Only Peer Reviewed",
+                authors=["Author 1"],
+                publication_year=2024,
+                venue="Nature",
+                doi="10.1038/s41586-024-00001-1",
+                arxiv_id=None,
+                abstract="Peer reviewed paper in Nature but without an open access PDF link available for direct reading.",
+                access_status="abstract_only",
+                pdf_url=None,
+                is_peer_reviewed=True,
+            ),
+            ScholarlyPaperSearchResult(
+                title="Graph Neural Networks Preprint With PDF",
+                authors=["Author 2"],
+                publication_year=2024,
+                venue="arXiv",
+                doi="10.48550/arXiv.2402.00002",
+                arxiv_id="2402.00002",
+                abstract="Open access preprint with direct arXiv PDF but not yet peer reviewed in a conference or journal.",
+                access_status="open_access_pdf",
+                pdf_url="https://arxiv.org/pdf/2402.00002.pdf",
+                is_peer_reviewed=False,
+            ),
+            ScholarlyPaperSearchResult(
+                title="Graph Neural Networks Peer Reviewed With Open Access PDF",
+                authors=["Author 3"],
+                publication_year=2023,
+                venue="ICML 2023",
+                doi="10.5555/icml.2023.100",
+                arxiv_id="2306.00100",
+                abstract="Both peer reviewed at ICML and providing a direct open access PDF link for immediate verification.",
+                access_status="open_access_pdf",
+                pdf_url="https://arxiv.org/pdf/2306.00100.pdf",
+                is_peer_reviewed=True,
+            ),
+        ]
+
+    async def mock_search_arxiv_api(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(adapter, "_search_exa", mock_search_exa)
+    monkeypatch.setattr(adapter, "_search_arxiv_api", mock_search_arxiv_api, raising=False)
+
+    results = await adapter.search_papers("Graph Neural Networks", limit=10)
+
+    assert [r.title for r in results] == [
+        "Graph Neural Networks Peer Reviewed With Open Access PDF",
+        "Graph Neural Networks Preprint With PDF",
+        "Graph Neural Networks Abstract Only Peer Reviewed",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_search_papers_ranks_arxiv_pdf_above_generic_open_access_pdf(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from core.ports.scholarly_search import ScholarlyPaperSearchResult
+
+    adapter = ScholarlySearchAdapter(timeout_seconds=5.0, exa_api_key="test-key")
+
+    async def mock_search_exa(query: str, limit: int = 10, api_key: str | None = None):
+        return [
+            ScholarlyPaperSearchResult(
+                title="Quantum Error Correction Generic Open Access PDF",
+                authors=["Author A"],
+                publication_year=2024,
+                venue="IEEE Quantum",
+                doi="10.1109/TQE.2024.111",
+                arxiv_id=None,
+                abstract="Open access peer reviewed paper hosted on generic publisher domain without arXiv identifier.",
+                access_status="open_access_pdf",
+                pdf_url="https://ieeexplore.ieee.org/stamp/111.pdf",
+                is_peer_reviewed=True,
+            ),
+            ScholarlyPaperSearchResult(
+                title="Quantum Error Correction ArXiv Open Access PDF",
+                authors=["Author B"],
+                publication_year=2024,
+                venue="IEEE Quantum",
+                doi="10.1109/TQE.2024.222",
+                arxiv_id="2403.00222",
+                abstract="Open access peer reviewed paper with direct arxiv.org PDF link for reliable zero-to-reading ingestion.",
+                access_status="open_access_pdf",
+                pdf_url="https://arxiv.org/pdf/2403.00222.pdf",
+                is_peer_reviewed=True,
+            ),
+        ]
+
+    async def mock_search_arxiv_api(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(adapter, "_search_exa", mock_search_exa)
+    monkeypatch.setattr(adapter, "_search_arxiv_api", mock_search_arxiv_api, raising=False)
+
+    results = await adapter.search_papers("Quantum Error Correction", limit=10)
+
+    assert [r.title for r in results] == [
+        "Quantum Error Correction ArXiv Open Access PDF",
+        "Quantum Error Correction Generic Open Access PDF",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_search_papers_filters_unverified_junk_entries(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from core.ports.scholarly_search import ScholarlyPaperSearchResult
+
+    adapter = ScholarlySearchAdapter(timeout_seconds=5.0, exa_api_key="test-key")
+
+    async def mock_search_exa(query: str, limit: int = 10, api_key: str | None = None):
+        return [
+            ScholarlyPaperSearchResult(
+                title="Sparse Autoencoders Junk Blog Post",
+                authors=[],
+                publication_year=2024,
+                venue=None,
+                doi=None,
+                arxiv_id=None,
+                abstract="Short stub.",
+                access_status="abstract_only",
+                pdf_url=None,
+                is_peer_reviewed=False,
+            ),
+            ScholarlyPaperSearchResult(
+                title="Sparse Autoencoders for Mechanistic Interpretability",
+                authors=["Chris Olah"],
+                publication_year=2024,
+                venue="arXiv",
+                doi="10.48550/arXiv.2405.12345",
+                arxiv_id="2405.12345",
+                abstract="We train sparse autoencoders on language model activations to extract monosemantic features reliably.",
+                access_status="open_access_pdf",
+                pdf_url="https://arxiv.org/pdf/2405.12345.pdf",
+                is_peer_reviewed=False,
+            ),
+        ]
+
+    async def mock_search_arxiv_api(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(adapter, "_search_exa", mock_search_exa)
+    monkeypatch.setattr(adapter, "_search_arxiv_api", mock_search_arxiv_api, raising=False)
+
+    results = await adapter.search_papers("Sparse Autoencoders", limit=10)
+
+    assert len(results) == 1
+    assert results[0].title == "Sparse Autoencoders for Mechanistic Interpretability"
+
+
+@pytest.mark.asyncio
+async def test_search_papers_hits_ttl_cache_on_repeated_queries(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from core.ports.scholarly_search import ScholarlyPaperSearchResult
+
+    adapter = ScholarlySearchAdapter(timeout_seconds=5.0, exa_api_key="test-key")
+    exa_calls = 0
+    arxiv_calls = 0
+
+    async def mock_search_exa(query: str, limit: int = 10, api_key: str | None = None):
+        nonlocal exa_calls
+        exa_calls += 1
+        return [
+            ScholarlyPaperSearchResult(
+                title="Cached State Space Models Paper",
+                authors=["Albert Gu", "Tri Dao"],
+                publication_year=2024,
+                venue="COLM",
+                doi="10.1000/colm.2024.1",
+                arxiv_id="2312.00752",
+                abstract="Linear-time sequence modeling with selective state spaces achieving strong language modeling performance.",
+                access_status="open_access_pdf",
+                pdf_url="https://arxiv.org/pdf/2312.00752.pdf",
+                is_peer_reviewed=True,
+            )
+        ]
+
+    async def mock_search_arxiv_api(*args, **kwargs):
+        nonlocal arxiv_calls
+        arxiv_calls += 1
+        return []
+
+    monkeypatch.setattr(adapter, "_search_exa", mock_search_exa)
+    monkeypatch.setattr(adapter, "_search_arxiv_api", mock_search_arxiv_api, raising=False)
+
+    first = await adapter.search_papers("State Space Models", limit=5)
+    second = await adapter.search_papers("  state space models  ", limit=5)
+
+    assert len(first) == 1
+    assert len(second) == 1
+    assert first[0].title == "Cached State Space Models Paper"
+    assert second[0].title == "Cached State Space Models Paper"
+    assert exa_calls == 1
+    assert arxiv_calls == 1

@@ -8,7 +8,7 @@ import math
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -20,6 +20,7 @@ from api.db.models.blob import DocumentStorageBlobModel
 from api.db.models.chunk import DocumentChunkModel
 from api.db.models.document import DocumentModel
 from api.db.models.folder import FolderModel
+from api.db.models.graph import GraphEdgeModel, GraphNodeModel
 from api.db.models.reference import ReferenceItemModel
 from api.db.models.session import ResearchSessionModel, SessionDocumentModel
 from api.db.models.summary import DocumentSummaryModel
@@ -55,6 +56,8 @@ from api.schemas.document import (
 from api.schemas.envelope import PaginationLinks, PaginationMeta
 from api.services.ai_tracing_service import AITracingService
 from api.services.embedding_service import EmbeddingService
+from api.services.graph_rag_service import classify_epistemic_relation
+from api.services.metadata_extraction_service import MetadataExtractionService
 from core.domain.entities.blob import MAX_FILE_SIZE_BYTES
 from core.domain.entities.chunk import DocumentChunk
 from core.domain.entities.reference import (
@@ -385,6 +388,29 @@ class DocumentService:
                         str(e),
                     )
 
+                # 6b. Enrich metadata via Tier 3 if authors or publication_year still missing
+                if (doc.authors is None or doc.publication_year is None) and pdf_bytes:
+                    try:
+                        extracted = await MetadataExtractionService.extract_paper_metadata(
+                            pdf_bytes, filename=doc.filename
+                        )
+                        if extracted:
+                            is_placeholder_title = not doc.title or doc.title in (
+                                doc.filename.removesuffix(".pdf"),
+                                doc.filename.removesuffix(".PDF"),
+                            )
+                            if is_placeholder_title and extracted.title:
+                                doc.title = extracted.title
+                            if not doc.authors and extracted.authors:
+                                doc.authors = extracted.authors
+                            if not doc.publication_year and extracted.publication_year:
+                                doc.publication_year = extracted.publication_year
+                            if not doc.doi and extracted.doi:
+                                doc.doi = extracted.doi
+                            await session.flush()
+                    except Exception as meta_err:
+                        logger.warning("Tier 3 metadata enrichment failed: %s", meta_err)
+
                 # 7. Finalize document state
                 doc.status = DocumentStatus.COMPLETED.value
                 doc.stage = DocumentStage.COMPLETED.value
@@ -589,12 +615,34 @@ class DocumentService:
         )
         target_folder_id = folder_id if folder_id is not None else inherited_folder_id
 
+        # Deterministic 3-Tier Metadata Extraction (Sync Tiers 1 & 2 on upload)
+        try:
+            extracted_meta = await MetadataExtractionService.extract_sync_tiers(
+                chunks, filename=filename
+            )
+        except Exception as exc:
+            logger.warning("Failed sync metadata extraction on upload: %s", exc)
+            extracted_meta = None
+
+        doc_title = (
+            extracted_meta.title
+            if extracted_meta and extracted_meta.title
+            else filename.removesuffix(".pdf").removesuffix(".PDF")
+        )
+        doc_authors = extracted_meta.authors if extracted_meta and extracted_meta.authors else None
+        doc_year = extracted_meta.publication_year if extracted_meta else None
+        doc_doi = extracted_meta.doi if extracted_meta else None
+
         # Create user Document record
         doc = DocumentModel(
             id=uuid4(),
             user_id=user_id,
             blob_id=blob.id,
             filename=filename,
+            title=doc_title,
+            authors=doc_authors,
+            publication_year=doc_year,
+            doi=doc_doi,
             content_hash=content_hash,
             file_size_bytes=total_size,
             chunk_count=0,
@@ -631,6 +679,9 @@ class DocumentService:
         return DocumentUploadResponseData(
             id=doc.id,
             filename=doc.filename,
+            title=doc.title,
+            authors=doc.authors,
+            publication_year=doc.publication_year,
             file_size_bytes=doc.file_size_bytes,
             content_hash=doc.content_hash,
             status=doc.status,
@@ -878,10 +929,12 @@ class DocumentService:
         user_id: UUID,
         db: AsyncSession,
         page: int = 1,
-        per_page: int = 20,
+        per_page: int = 15,
         status_filter: str | None = None,
         search: str | None = None,
         star: bool | None = None,
+        is_starred: bool | None = None,
+        folder_id: UUID | None = None,
     ) -> DocumentListPaginatedEnvelope:
         """Retrieve paginated list of user documents conforming to RFC 8288.
 
@@ -893,6 +946,8 @@ class DocumentService:
             status_filter: Optional status filter.
             search: Optional search keyword matching title or filename.
             star: Optional boolean filter for persistent/starred documents.
+            is_starred: Optional boolean filter for favorites/starred documents.
+            folder_id: Optional UUID filter for documents belonging to a folder.
 
         Returns:
             DocumentListPaginatedEnvelope with data, meta, and navigation links.
@@ -902,6 +957,10 @@ class DocumentService:
             where_clauses.append(DocumentModel.status == status_filter)
         if star is not None:
             where_clauses.append(DocumentModel.is_persistent == star)
+        if is_starred is not None:
+            where_clauses.append(DocumentModel.is_starred == is_starred)
+        if folder_id is not None:
+            where_clauses.append(DocumentModel.folder_id == folder_id)
         if search and search.strip():
             term = f"%{search.strip()}%"
             where_clauses.append(
@@ -939,6 +998,14 @@ class DocumentService:
                 status=doc.status,
                 is_persistent=doc.is_persistent,
                 created_at=doc.created_at,
+                folder_id=getattr(doc, "folder_id", None),
+                starred_at=getattr(doc, "starred_at", None)
+                or (doc.created_at if getattr(doc, "is_starred", False) else None),
+                is_starred=bool(
+                    getattr(doc, "is_starred", False) or getattr(doc, "starred_at", None)
+                ),
+                authors=getattr(doc, "authors", None) or [],
+                publication_year=getattr(doc, "publication_year", None),
             )
             for doc in documents
         ]
@@ -952,6 +1019,10 @@ class DocumentService:
                 url += f"&search={search.strip()}"
             if star is not None:
                 url += f"&star={str(star).lower()}"
+            if is_starred is not None:
+                url += f"&is_starred={str(is_starred).lower()}"
+            if folder_id is not None:
+                url += f"&folder_id={folder_id}"
             return url
 
         first_link = _build_url(1)
@@ -1456,16 +1527,25 @@ class DocumentService:
             )
 
         # 3. Update persistence and folder association atomically
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
         if toggle:
-            doc.is_persistent = not doc.is_persistent
-            if not doc.is_persistent:
-                doc.folder_id = None
-            elif folder_id is not None:
-                doc.folder_id = folder_id
+            is_currently_starred = bool(doc.is_starred)
+            if is_currently_starred:
+                doc.is_starred = False
+                doc.starred_at = None
+                # Retain is_persistent and folder_id so paper stays in library
+            else:
+                doc.is_starred = True
+                doc.starred_at = now
+                doc.is_persistent = True
+                if folder_id is not None:
+                    doc.folder_id = folder_id
         else:
             doc.is_persistent = True
-            doc.folder_id = folder_id
+            doc.is_starred = True
+            doc.starred_at = now
+            if folder_id is not None:
+                doc.folder_id = folder_id
 
         doc.updated_at = now
         await db.flush()
@@ -1476,6 +1556,8 @@ class DocumentService:
             title=doc.title,
             status=doc.status,
             is_persistent=doc.is_persistent,
+            is_starred=doc.is_starred,
+            starred_at=doc.starred_at,
             folder_id=doc.folder_id,
             updated_at=doc.updated_at,
         )
@@ -1962,8 +2044,40 @@ class DocumentService:
             if not item.parsed_year and resolved.year:
                 item.parsed_year = resolved.year
 
+            # Attempt cross-document resolution within library if not yet resolved
+            if item.resolved_document_id is None:
+                match_stmt = select(DocumentModel).where(
+                    DocumentModel.user_id == user_id,
+                    DocumentModel.id != document_id,
+                )
+                matched_doc = None
+                if item.doi:
+                    res_m = await db.execute(match_stmt.where(DocumentModel.doi == item.doi))
+                    matched_doc = res_m.scalars().first()
+                if not matched_doc and item.parsed_title:
+                    res_m = await db.execute(
+                        match_stmt.where(
+                            func.lower(DocumentModel.title) == item.parsed_title.strip().lower()
+                        )
+                    )
+                    matched_doc = res_m.scalars().first()
+                if matched_doc:
+                    item.resolved_document_id = matched_doc.id
+
             is_ingested = item.resolved_document_id is not None
             resolved_doc_id = item.resolved_document_id
+
+            if item.resolved_document_id:
+                try:
+                    await self.create_or_update_epistemic_edge(
+                        db=db,
+                        user_id=user_id,
+                        source_doc=doc,
+                        target_doc_id=item.resolved_document_id,
+                        ref_item=item,
+                    )
+                except Exception as edge_err:
+                    logger.warning("failed_to_create_epistemic_edge: %s", edge_err)
 
             resolved_responses.append(
                 ResolvedAcademicReferenceResponse(
@@ -1991,6 +2105,149 @@ class DocumentService:
             total_resolved=len(resolved_responses),
             references=resolved_responses,
         )
+
+    async def _find_citation_context(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        document_id: UUID,
+        ref_index: int,
+    ) -> str | None:
+        """Find the surrounding sentence mentioning [ref_index] within document chunks."""
+        ref_marker = f"[{ref_index}]"
+        chunk_stmt = (
+            select(DocumentChunkModel.content)
+            .where(
+                DocumentChunkModel.user_id == user_id,
+                DocumentChunkModel.document_id == document_id,
+                DocumentChunkModel.content.contains(ref_marker),
+            )
+            .order_by(DocumentChunkModel.chunk_index.asc())
+            .limit(1)
+        )
+        res = await db.execute(chunk_stmt)
+        chunk_text = res.scalar_one_or_none()
+        if not chunk_text:
+            return None
+
+        sentences = re.split(r"(?<=[.!?])\s+", chunk_text)
+        for s in sentences:
+            if ref_marker in s:
+                return s.strip()
+        return chunk_text[:300].strip()
+
+    async def _ensure_paper_node(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        doc: DocumentModel,
+    ) -> GraphNodeModel:
+        """Ensure a canonical Paper GraphNodeModel exists for the given document."""
+        node_stmt = select(GraphNodeModel).where(
+            GraphNodeModel.user_id == user_id,
+            GraphNodeModel.document_id == doc.id,
+            GraphNodeModel.node_type == "Paper",
+        )
+        res = await db.execute(node_stmt)
+        node = res.scalars().first()
+        if node:
+            return node
+
+        canonical_name = (doc.title or doc.filename or str(doc.id)).strip()
+        node = GraphNodeModel(
+            id=uuid4(),
+            user_id=user_id,
+            document_id=doc.id,
+            node_type="Paper",
+            canonical_name=canonical_name[:255],
+            display_name=canonical_name[:255],
+            description=(
+                doc.parsed_metadata.get("abstract")
+                if isinstance(doc.parsed_metadata, dict)
+                else None
+            ),
+            metadata_json={
+                "title": doc.title,
+                "authors": doc.authors,
+                "publication_year": doc.publication_year,
+                "doi": doc.doi,
+            },
+        )
+        db.add(node)
+        await db.flush()
+        return node
+
+    async def create_or_update_epistemic_edge(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        source_doc: DocumentModel,
+        target_doc_id: UUID,
+        ref_item: ReferenceItemModel,
+        citation_context: str | None = None,
+    ) -> GraphEdgeModel | None:
+        """Create or update an epistemic graph edge between two documents based on citation context.
+
+        Consumes: ReferenceModel / ReferenceItemModel, DocumentModel, GraphEdgeModel
+        Produces: GraphEdgeModel with edge_type in EXTENDS, CHALLENGES, SOLVES, COMPETES
+        """
+        if source_doc.id == target_doc_id:
+            return None
+
+        ctx = citation_context
+        if not ctx:
+            ctx = await self._find_citation_context(db, user_id, source_doc.id, ref_item.ref_index)
+        if not ctx:
+            ctx = ref_item.raw_text
+
+        epistemic_type = classify_epistemic_relation(ctx)
+
+        src_node = await self._ensure_paper_node(db, user_id, source_doc)
+
+        tgt_doc_stmt = select(DocumentModel).where(
+            DocumentModel.id == target_doc_id,
+            DocumentModel.user_id == user_id,
+        )
+        res_tgt = await db.execute(tgt_doc_stmt)
+        tgt_doc = res_tgt.scalar_one_or_none()
+        if not tgt_doc:
+            return None
+
+        tgt_node = await self._ensure_paper_node(db, user_id, tgt_doc)
+
+        edge_stmt = select(GraphEdgeModel).where(
+            GraphEdgeModel.user_id == user_id,
+            GraphEdgeModel.source_node_id == src_node.id,
+            GraphEdgeModel.target_node_id == tgt_node.id,
+        )
+        res_edge = await db.execute(edge_stmt)
+        existing_edge = res_edge.scalars().first()
+
+        meta_payload = {
+            "citation_context": ctx,
+            "ref_index": ref_item.ref_index,
+            "epistemic_type": epistemic_type.value,
+        }
+
+        if existing_edge:
+            existing_edge.edge_type = epistemic_type.value
+            existing_edge.metadata_json = {**(existing_edge.metadata_json or {}), **meta_payload}
+            await db.flush()
+            return existing_edge
+
+        new_edge = GraphEdgeModel(
+            id=uuid4(),
+            user_id=user_id,
+            document_id=source_doc.id,
+            source_node_id=src_node.id,
+            target_node_id=tgt_node.id,
+            edge_type=epistemic_type.value,
+            weight=1.0,
+            metadata_json=meta_payload,
+        )
+        db.add(new_edge)
+        await db.flush()
+        return new_edge
 
     async def get_document_structure(
         self,

@@ -6,6 +6,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from api.schemas.envelope import SingleResponseEnvelope
+from core.domain.value_objects.reasoning_effort import ReasoningEffortLevel
 from pydantic import BaseModel, Field
 
 
@@ -39,6 +40,14 @@ class GraphQueryRequest(BaseModel):
         description="Number of anchor nodes or top communities (1..50)",
         examples=[5],
     )
+    model: str | None = Field(
+        default=None,
+        description="Optional LLM model override (e.g. gpt-4o, gpt-4o-mini).",
+    )
+    reasoning_effort: ReasoningEffortLevel | None = Field(
+        default="medium",
+        description="Reasoning effort level (off, low, medium, high, light, extra_high).",
+    )
 
 
 class GraphQueryResponseData(BaseModel):
@@ -53,6 +62,10 @@ class GraphQueryResponseData(BaseModel):
         default_factory=list,
         description="Grounding evidence chunks with page numbers and bounding boxes",
     )
+    reasoning_trace: str | list[str] | None = Field(
+        default=None,
+        description="Structured step-by-step reasoning trace explaining retrieval and synthesis",
+    )
     meta: dict[str, Any] = Field(
         default_factory=dict,
         description="Retrieval trace and match metadata",
@@ -65,6 +78,9 @@ class GraphQueryResponseEnvelope(SingleResponseEnvelope[GraphQueryResponseData])
     mode_used: str | None = Field(default=None, description="Direct mirror of mode_used")
     answer: str | None = Field(default=None, description="Direct mirror of answer")
     subgraph: dict[str, Any] | None = Field(default=None, description="Direct mirror of subgraph")
+    reasoning_trace: str | list[str] | None = Field(
+        default=None, description="Direct mirror of reasoning_trace"
+    )
 
 
 class LibraryCommunity(BaseModel):

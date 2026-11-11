@@ -1,5 +1,6 @@
 import { Folder, MoreVertical, Pencil, Trash2 } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import type { FolderItem } from "../types";
 
 interface FolderCardProps {
@@ -17,6 +18,7 @@ export function FolderCard({
   onRename,
   onDelete,
 }: FolderCardProps) {
+  const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -54,52 +56,67 @@ export function FolderCard({
           <Folder className="w-5 h-5 fill-[#c15f3e]/20 stroke-[2]" />
         </div>
 
-        {/* Action Menu */}
-        <div className="relative" ref={menuRef}>
+        {/* Action Menu & Open Graph Button */}
+        <div className="flex items-center gap-1.5" ref={menuRef}>
           <button
             type="button"
-            data-testid={`folder-menu-btn-${folder.id}`}
+            data-testid={`folder-open-graph-${folder.id}`}
             onClick={(e) => {
               e.stopPropagation();
-              setMenuOpen((prev) => !prev);
+              navigate(`/graph?folder=${folder.id}`);
             }}
-            aria-label="Folder actions"
-            className="p-1 rounded-lg text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+            className="px-2 py-0.5 rounded-lg text-xs font-medium text-[#c15f3e] hover:bg-[#c15f3e]/10 border border-transparent hover:border-[#c15f3e]/20 transition-colors cursor-pointer flex items-center gap-1"
+            title="View Graph ↗"
           >
-            <MoreVertical className="w-4 h-4" />
+            <span>View Graph ↗</span>
           </button>
 
-          {menuOpen && (
-            <div
-              className="absolute right-0 top-full mt-1 w-36 bg-white dark:bg-[#201e1a] border border-[#e2dcd2] dark:border-[#322f2a] rounded-xl shadow-lg py-1 z-30 animate-in fade-in zoom-in-95 duration-100"
-              onClick={(e) => e.stopPropagation()}
+          <div className="relative">
+            <button
+              type="button"
+              data-testid={`folder-menu-btn-${folder.id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenuOpen((prev) => !prev);
+              }}
+              aria-label="Folder actions"
+              className="p-1 rounded-lg text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
             >
-              <button
-                type="button"
-                data-testid={`folder-rename-btn-${folder.id}`}
-                onClick={() => {
-                  setMenuOpen(false);
-                  onRename(folder);
-                }}
-                className="w-full px-3 py-1.5 text-xs text-left text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#2a2722] flex items-center gap-2 cursor-pointer transition-colors"
+              <MoreVertical className="w-4 h-4" />
+            </button>
+
+            {menuOpen && (
+              <div
+                className="absolute right-0 top-full mt-1 w-36 bg-white dark:bg-[#201e1a] border border-[#e2dcd2] dark:border-[#322f2a] rounded-xl shadow-lg py-1 z-30 animate-in fade-in zoom-in-95 duration-100"
+                onClick={(e) => e.stopPropagation()}
               >
-                <Pencil className="w-3.5 h-3.5 text-muted" />
-                <span>Rename</span>
-              </button>
-              <button
-                type="button"
-                data-testid={`folder-delete-btn-${folder.id}`}
-                onClick={() => {
-                  setMenuOpen(false);
-                  onDelete(folder);
-                }}
-                className="w-full px-3 py-1.5 text-xs text-left text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-2 cursor-pointer transition-colors"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete</span>
-              </button>
-            </div>
-          )}
+                <button
+                  type="button"
+                  data-testid={`folder-rename-btn-${folder.id}`}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onRename(folder);
+                  }}
+                  className="w-full px-3 py-1.5 text-xs text-left text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#2a2722] flex items-center gap-2 cursor-pointer transition-colors"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-muted" />
+                  <span>Rename</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid={`folder-delete-btn-${folder.id}`}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onDelete(folder);
+                  }}
+                  className="w-full px-3 py-1.5 text-xs text-left text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-2 cursor-pointer transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

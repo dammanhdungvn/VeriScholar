@@ -189,7 +189,7 @@ Bảng danh mục hiện đang bỏ sót các thuật ngữ xuất hiện cốt 
 ### MỤC 3: ĐÁNH GIÁ CHI TIẾT TỪNG HÌNH ẢNH / SƠ ĐỒ / LOGO
 
 #### 1. Huy hiệu / Logo Trường Đại học Mỏ - Địa chất (`figures/logos/logo_humg.png`)
-- **Tệp nguồn:** `/home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn/figures/logos/logo_humg.png`
+- **Tệp nguồn:** `report-datn/figures/logos/logo_humg.png`
 - **Vị trí xuất hiện:** Duy nhất tại tệp `frontmatter/bia_chinh.tex` (dòng 20):
   ```latex
   \includegraphics[width=3.8cm, height=3.8cm, keepaspectratio]{figures/logos/logo_humg.png} \\[0.8cm]

@@ -168,6 +168,47 @@ def test_agent_harness_integrity():
         "agent-maintenance/SKILL.md must include Locked Anti-Recurrence Registry (/learn protocol)"
     )
 
+    # 4b. Anti-Amnesia North Star, Handoff, Scoped Rules & Clean Skill Models check
+    north_star = ROOT_DIR / "docs" / "PRODUCT_NORTH_STAR.md"
+    handoff = ROOT_DIR / "docs" / "HANDOFF.md"
+    hooks_json = ROOT_DIR / ".agents" / "hooks.json"
+    assert north_star.exists(), "docs/PRODUCT_NORTH_STAR.md is missing"
+    assert handoff.exists(), "docs/HANDOFF.md is missing"
+    assert hooks_json.exists(), ".agents/hooks.json is missing"
+
+    north_star_text = north_star.read_text(encoding="utf-8")
+    for token in (
+        "gpt-6-luna",
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+        "gpt-6-astra",
+        "SocraticAssistant",
+        "GraphAgent",
+        "LatexCoauthorAgent",
+    ):
+        assert token in north_star_text, f"docs/PRODUCT_NORTH_STAR.md missing '{token}'"
+
+    handoff_lines = handoff.read_text(encoding="utf-8").splitlines()
+    assert len(handoff_lines) <= 80, (
+        f"docs/HANDOFF.md must stay concise (<= 80 lines, got {len(handoff_lines)})"
+    )
+
+    for scoped_agents in (
+        ROOT_DIR / "apps" / "api" / "AGENTS.md",
+        ROOT_DIR / "apps" / "web" / "AGENTS.md",
+    ):
+        assert scoped_agents.exists(), f"Missing scoped rules file: {scoped_agents}"
+        assert len(scoped_agents.read_text(encoding="utf-8").splitlines()) <= 60
+
+    for skill_name in ("verischolar-backend", "verischolar-frontend"):
+        skill_text = (ROOT_DIR / ".agents" / "skills" / skill_name / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+        assert "gpt-6-luna" in skill_text, f"{skill_name}/SKILL.md must document gpt-6-luna"
+        assert (
+            "Primary (`gpt-4o" not in skill_text and "Nhóm chính (`gpt-4o-mini" not in skill_text
+        ), f"{skill_name}/SKILL.md still promotes legacy gpt-4o primary models"
+
     # 5. Developer scripts check
     setup_sh = ROOT_DIR / "scripts" / "dev" / "setup.sh"
     seed_py = ROOT_DIR / "scripts" / "dev" / "seed.py"
@@ -429,6 +470,13 @@ def test_no_engineering_brag_or_forbidden_copy_in_frontend():
         "• Đang hoạt động",
         "bits)",
         "Độ an toàn:",
+        "Overleaf-grade",
+        "Truy vấn dữ liệu mở",
+        "arXiv • Semantic Scholar • Exa",
+        "BÀI BÁO TIÊU BIỂU",
+        "Kho tài liệu mở",
+        "Chưa rõ tác giả",
+        "Tra cứu bài báo khoa học",
     )
 
     violations: list[str] = []

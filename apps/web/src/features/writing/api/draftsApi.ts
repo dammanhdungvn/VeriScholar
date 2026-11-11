@@ -19,6 +19,8 @@ import type {
   DraftAssetListResponse,
   SyncTexForwardResult,
   SyncTexInverseResult,
+  DraftThreadResponse,
+  DraftMessageItem,
 } from "../types";
 
 export const draftsApi = {
@@ -247,6 +249,46 @@ export const draftsApi = {
   },
 
   /**
+   * GET /api/v1/drafts/{id}/threads
+   * List conversation threads for a writing draft.
+   */
+  async listDraftThreads(draftId: string): Promise<DraftThreadResponse[]> {
+    return apiClient<DraftThreadResponse[]>(`/drafts/${draftId}/threads`, {
+      method: "GET",
+    });
+  },
+
+  /**
+   * POST /api/v1/drafts/{id}/threads
+   * Create a new conversation thread for a writing draft.
+   */
+  async createDraftThread(
+    draftId: string,
+    title?: string
+  ): Promise<DraftThreadResponse> {
+    return apiClient<DraftThreadResponse>(`/drafts/${draftId}/threads`, {
+      method: "POST",
+      body: JSON.stringify(title ? { title } : {}),
+    });
+  },
+
+  /**
+   * GET /api/v1/drafts/{id}/threads/{thread_id}/messages
+   * List persisted messages for a specific draft conversation thread.
+   */
+  async listThreadMessages(
+    draftId: string,
+    threadId: string
+  ): Promise<DraftMessageItem[]> {
+    return apiClient<DraftMessageItem[]>(
+      `/drafts/${draftId}/threads/${threadId}/messages`,
+      {
+        method: "GET",
+      }
+    );
+  },
+
+  /**
    * POST /api/v1/drafts/{id}/chat:stream
    * Stream unbuffered SSE responses for AI Co-Author assistant.
    */
@@ -256,9 +298,30 @@ export const draftsApi = {
     callbacks: {
       onToken?: (token: string) => void;
       onBadge?: (badge: string) => void;
+      onReasoning?: (text: string) => void;
       onComplete?: (data: any) => void;
       onError?: (err: any) => void;
+      onThreadCreated?: (payload: {
+        thread_id: string;
+        title: string;
+        workspace_type?: string;
+      }) => void;
       signal?: AbortSignal;
+      model?: string;
+      reasoningEffort?: string;
+      threadId?: string | null;
+      thread_id?: string | null;
+    },
+    options?: {
+      model?: string;
+      reasoningEffort?: string;
+      threadId?: string | null;
+      thread_id?: string | null;
+      onThreadCreated?: (payload: {
+        thread_id: string;
+        title: string;
+        workspace_type?: string;
+      }) => void;
     }
   ): Promise<void> {
     const url = resolveApiUrl(`/drafts/${id}/chat:stream`);
@@ -278,10 +341,34 @@ export const draftsApi = {
       // Ignore storage errors
     }
 
+    const effectiveModel = options?.model ?? callbacks.model;
+    const effectiveReasoningEffort = options?.reasoningEffort ?? callbacks.reasoningEffort;
+    const effectiveThreadId =
+      options?.thread_id ??
+      options?.threadId ??
+      callbacks.thread_id ??
+      callbacks.threadId;
+
+    const bodyPayload: Record<string, any> = {
+      prompt,
+      message: prompt,
+    };
+    if (effectiveModel) {
+      bodyPayload.model = effectiveModel;
+    }
+    if (effectiveReasoningEffort) {
+      bodyPayload.reasoning_effort = effectiveReasoningEffort;
+    }
+    if (effectiveThreadId) {
+      bodyPayload.thread_id = effectiveThreadId;
+    }
+
+    let hasStreamedTokens = false;
+
     await fetchEventSource(url, {
       method: "POST",
       headers,
-      body: JSON.stringify({ prompt, message: prompt }),
+      body: JSON.stringify(bodyPayload),
       signal: callbacks.signal,
       async onopen(response) {
         if (!response.ok) {
@@ -294,9 +381,38 @@ export const draftsApi = {
           const parsed = JSON.parse(event.data);
           const evName = event.event || parsed.type || parsed.event;
 
+          // Multi-thread notification
+          if (evName === "thread") {
+            const threadPayload = {
+              thread_id:
+                parsed.thread_id ||
+                parsed.data?.thread_id ||
+                parsed.id ||
+                parsed.data?.id,
+              title: parsed.title || parsed.data?.title || "",
+              workspace_type:
+                parsed.workspace_type || parsed.data?.workspace_type || "writing",
+            };
+            callbacks.onThreadCreated?.(threadPayload);
+            options?.onThreadCreated?.(threadPayload);
+          }
+
+          // Reasoning trace detection
+          if (evName === "reasoning" || evName === "thought") {
+            const reasoningText =
+              parsed.text ||
+              parsed.data?.text ||
+              parsed.message ||
+              parsed.data?.message ||
+              "";
+            if (reasoningText) {
+              callbacks.onReasoning?.(reasoningText);
+            }
+          }
+
           // Badge detection
           if (evName === "thinking" || evName === "status" || evName === "badge") {
-            const badgeText = parsed.badge || parsed.message || parsed.status;
+            const badgeText = parsed.badge || parsed.message || parsed.status || parsed.data?.message;
             if (badgeText) {
               callbacks.onBadge?.(badgeText);
             }
@@ -314,20 +430,28 @@ export const draftsApi = {
           }
 
           // Token emission
-          if (evName === "token") {
+          if (evName === "token" || evName === "delta") {
             const tokenStr =
               typeof parsed === "string"
                 ? parsed
                 : parsed.token || parsed.delta || parsed.text || "";
-            if (tokenStr) callbacks.onToken?.(tokenStr);
+            if (tokenStr) {
+              hasStreamedTokens = true;
+              callbacks.onToken?.(tokenStr);
+            }
           } else if (parsed.token) {
+            hasStreamedTokens = true;
             callbacks.onToken?.(parsed.token);
           }
 
           // Completion
           if (evName === "done") {
-            const answer = parsed.final_answer || parsed.data?.final_answer;
-            if (answer) {
+            const answer =
+              parsed.final_answer ||
+              parsed.data?.final_answer ||
+              parsed.answer ||
+              parsed.data?.answer;
+            if (!hasStreamedTokens && answer) {
               callbacks.onToken?.(answer);
             }
             callbacks.onComplete?.(parsed.data || parsed);
@@ -339,6 +463,7 @@ export const draftsApi = {
           }
         } catch {
           if (event.data) {
+            hasStreamedTokens = true;
             callbacks.onToken?.(event.data);
           }
         }
@@ -348,6 +473,47 @@ export const draftsApi = {
         throw err;
       },
     });
+  },
+
+  /**
+   * POST /api/v1/drafts/{id}/chat:stream
+   * Stream unbuffered SSE responses for AI Co-Author assistant (alias for streamDraftChat).
+   */
+  async streamCoauthorChat(
+    id: string,
+    prompt: string,
+    callbacks: {
+      onToken?: (token: string) => void;
+      onBadge?: (badge: string) => void;
+      onReasoning?: (text: string) => void;
+      onComplete?: (data: any) => void;
+      onError?: (err: any) => void;
+      onThreadCreated?: (payload: {
+        thread_id: string;
+        title: string;
+        workspace_type?: string;
+      }) => void;
+      signal?: AbortSignal;
+      model?: string;
+      reasoningEffort?: string;
+      threadId?: string | null;
+      thread_id?: string | null;
+    },
+    options?: {
+      model?: string;
+      reasoningEffort?: string;
+      threadId?: string | null;
+      thread_id?: string | null;
+      onThreadCreated?: (payload: {
+        thread_id: string;
+        title: string;
+        workspace_type?: string;
+      }) => void;
+    }
+  ): Promise<void> {
+    return options !== undefined
+      ? this.streamDraftChat(id, prompt, callbacks, options)
+      : this.streamDraftChat(id, prompt, callbacks);
   },
 };
 

@@ -1,4 +1,4 @@
-"""Database models re-export (20 PostgreSQL 16 + pgvector models)."""
+"""Database models re-export (21 PostgreSQL 16 + pgvector models)."""
 
 from api.db.models.base import Base, IdentifiableTimestampedModel
 from api.db.models.blob import DocumentStorageBlobModel
@@ -13,8 +13,9 @@ from api.db.models.graph import (
     GraphEdgeModel,
     GraphNodeModel,
 )
+from api.db.models.graph_message import GraphMessageModel
 from api.db.models.note import ResearchNoteModel
-from api.db.models.reference import ReferenceItemModel
+from api.db.models.reference import ReferenceItemModel, ReferenceModel
 from api.db.models.scholar_profile import ScholarProfileModel
 from api.db.models.session import (
     ResearchSessionModel,
@@ -37,6 +38,7 @@ __all__ = [
     "DocumentChunkModel",
     "DocumentSummaryModel",
     "ReferenceItemModel",
+    "ReferenceModel",
     "ResearchSessionModel",
     "SessionDocumentModel",
     "SessionTurnModel",
@@ -48,5 +50,6 @@ __all__ = [
     "DraftModel",
     "DraftAssetModel",
     "DraftMessageModel",
+    "GraphMessageModel",
     "WikiPageModel",
 ]

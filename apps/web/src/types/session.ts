@@ -22,9 +22,14 @@ export interface SessionDocumentItem {
   display_order: number;
 }
 
+export type WorkspaceType = "reading" | "writing" | "graph";
+
 export interface SessionCreateRequest {
   title?: string | null;
   initial_document_ids?: string[];
+  workspace_type?: WorkspaceType;
+  draft_id?: string | null;
+  folder_id?: string | null;
 }
 
 export interface SessionResponseData {
@@ -37,6 +42,10 @@ export interface SessionResponseData {
   is_archived: boolean;
   version: number;
   message_count?: number;
+  workspace_type?: WorkspaceType;
+  draft_id?: string | null;
+  folder_id?: string | null;
+  target_route?: string;
   documents?: SessionDocumentItem[] | null;
   warnings?: string[];
   created_at: string;
@@ -49,8 +58,27 @@ export interface SessionHistoryItem {
   document_count: number;
   active_tab: string;
   is_archived: boolean;
+  workspace_type?: WorkspaceType;
+  draft_id?: string | null;
+  folder_id?: string | null;
+  target_route?: string;
+  message_count?: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface SessionBatchDeleteRequest {
+  ids: string[];
+}
+
+export interface SessionBatchArchiveRequest {
+  ids: string[];
+  is_archived?: boolean;
+}
+
+export interface SessionBatchActionResponse {
+  affected_count: number;
+  ids: string[];
 }
 
 export interface SessionUpdateMetadataRequest {
@@ -104,6 +132,8 @@ export interface SessionChatMessageRequest {
   focused_document_id?: string | null;
   enable_thinking?: boolean;
   interactive_response?: Record<string, unknown> | null;
+  model?: string | null;
+  reasoning_effort?: string | null;
 }
 
 export type {

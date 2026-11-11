@@ -36,7 +36,7 @@
 **Interfaces:**
 - CLI Flags: `--dry-run` (simulate actions), `--skip-gate` (skip local tests for fast hotfix), `--help` (display usage)
 - Environment Variables:
-  - `SSH_KEY`: Path to private key (default: `/home/dammanhdungvn/Downloads/VPS/VeriScholar_key.pem`)
+  - `SSH_KEY`: Path to private key (default: `~/.ssh/VeriScholar_key.pem`)
   - `SSH_HOST`: Target host or IP (default: `48.193.46.15`)
   - `SSH_USER`: Remote username (default: `VeriScholar`)
   - `REMOTE_DIR`: Remote workspace directory (default: `/home/VeriScholar/Workspace/VeriScholar`)
@@ -109,7 +109,7 @@ def test_deploy_script_dry_run_with_skip_gate():
         ["bash", str(script_path), "--dry-run", "--skip-gate"],
         capture_output=True,
         text=True,
-        env={"SSH_KEY": "/home/dammanhdungvn/Downloads/VPS/VeriScholar_key.pem", "PATH": subprocess.os.environ["PATH"]}
+        env={"SSH_KEY": "~/.ssh/VeriScholar_key.pem", "PATH": subprocess.os.environ["PATH"]}
     )
     assert res.returncode == 0
     assert "[DRY-RUN]" in res.stdout

@@ -5,6 +5,9 @@ import {
   type ListChunksParams,
 } from "../api/documentsApi";
 
+export type DocumentsListParams = ListDocumentsParams;
+export type { ListDocumentsParams };
+
 export const DOCUMENT_QUERY_KEYS = {
   all: ["documents"] as const,
   lists: () => [...DOCUMENT_QUERY_KEYS.all, "list"] as const,
@@ -26,6 +29,7 @@ export function useDocumentsList(params: ListDocumentsParams = {}) {
     queryKey: DOCUMENT_QUERY_KEYS.list(params),
     queryFn: () => documentsApi.listDocuments(params),
     staleTime: 1000 * 30,
+    placeholderData: (previousData) => previousData,
   });
 }
 

@@ -4,10 +4,13 @@ import {
   useDashboardStore,
   type ReasoningEffortLevel,
 } from "../stores/useDashboardStore";
+import { ModelSelectorPopover, getModelDisplayName } from "@/components/shared/ModelSelectorPopover";
 
-interface ReasoningPopoverProps {
+export interface ReasoningPopoverProps {
   isOpen: boolean;
   onClose: () => void;
+  align?: "left" | "right";
+  position?: "top" | "bottom";
 }
 
 const EFFORT_LEVELS: Array<{
@@ -21,10 +24,16 @@ const EFFORT_LEVELS: Array<{
   { id: "extra_high", label: "Extra High", percent: 100 },
 ];
 
-export function ReasoningPopover({ isOpen, onClose }: ReasoningPopoverProps) {
+export function ReasoningPopover({
+  isOpen,
+  onClose,
+  align = "right",
+  position = "top",
+}: ReasoningPopoverProps) {
   const popoverRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
 
   const reasoningEffort = useDashboardStore((s) => s.reasoningEffort);
   const selectedModel = useDashboardStore((s) => s.selectedModel);
@@ -124,12 +133,16 @@ export function ReasoningPopover({ isOpen, onClose }: ReasoningPopoverProps) {
     }
   };
 
+  const posClass = position === "bottom" ? "top-full mt-2" : "bottom-full mb-3";
+  const alignClass = align === "left" ? "left-0" : "right-0";
+
   return (
     <div
       ref={popoverRef}
       role="dialog"
-      aria-label="Cài đặt mức độ suy luận 5.6 Luna"
-      className="absolute bottom-full mb-3 right-0 z-40 w-64 p-4 rounded-2xl bg-[#212120] text-white border border-[#38342e] shadow-[0_12px_36px_rgba(0,0,0,0.5)] select-none animate-in fade-in zoom-in-95 duration-150"
+      data-testid="reasoning-popover"
+      aria-label={`Cài đặt mức độ suy luận (${getModelDisplayName(selectedModel)})`}
+      className={`absolute ${posClass} ${alignClass} z-40 w-64 p-4 rounded-2xl bg-[#212120] text-white border border-[#38342e] shadow-[0_12px_36px_rgba(0,0,0,0.5)] select-none animate-in fade-in zoom-in-95 duration-150`}
     >
       {/* Header: Level Label + Reset Button */}
       <div className="flex items-center justify-between mb-0.5">
@@ -156,10 +169,25 @@ export function ReasoningPopover({ isOpen, onClose }: ReasoningPopoverProps) {
         </button>
       </div>
 
-      {/* Model Name Subtitle */}
-      <div className="flex items-center justify-center gap-0.5 text-xs text-zinc-400 mb-4 cursor-default">
-        <span>{selectedModel}</span>
-        <ChevronRight className="w-3 h-3 opacity-70" />
+      {/* Model Name Subtitle / Selector Trigger */}
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => setIsModelSelectorOpen((prev) => !prev)}
+          data-testid="reasoning-model-trigger"
+          aria-label={`Mô hình: ${selectedModel}. Nhấp để đổi mô hình.`}
+          className="w-full flex items-center justify-center gap-0.5 text-xs text-zinc-400 hover:text-white mb-4 cursor-pointer transition-colors focus:outline-none"
+        >
+          <span>{selectedModel}</span>
+          <ChevronRight className="w-3 h-3 opacity-70" />
+        </button>
+
+        {isModelSelectorOpen && (
+          <ModelSelectorPopover
+            isOpen={isModelSelectorOpen}
+            onClose={() => setIsModelSelectorOpen(false)}
+          />
+        )}
       </div>
 
       {/* Stepped Interactive Slider Track with Mouse Drag Support (Rule Item 7) */}

@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
+from core.domain.value_objects.reasoning_effort import ReasoningEffortLevel
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -301,6 +302,57 @@ class DraftChatStreamRequest(BaseModel):
         ge=1,
         description="Draft version for concurrency check.",
     )
+    model: str | None = Field(
+        default=None,
+        description="Optional LLM model override (e.g. gpt-4o, gpt-4o-mini).",
+    )
+    reasoning_effort: ReasoningEffortLevel | None = Field(
+        default="medium",
+        description="Reasoning effort level (off, low, medium, high, light, extra_high).",
+    )
+    thread_id: UUID | None = Field(
+        default=None,
+        description="Optional ID of existing writing session/thread.",
+    )
+
+
+class DraftThreadCreateRequest(BaseModel):
+    """Payload to create an explicit writing workspace chat thread."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(
+        default=None,
+        description="Optional title for the writing thread.",
+    )
+
+
+class DraftThreadResponse(BaseModel):
+    """Public representation of a writing workspace chat thread."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    title: str
+    workspace_type: str = "writing"
+    draft_id: UUID | None = None
+    created_at: datetime
+    updated_at: datetime
+    message_count: int = 0
+
+
+class DraftMessageItem(BaseModel):
+    """Item representation of a persisted Writing Agent conversation turn."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    thread_id: UUID | None = None
+    role: str
+    content: str
+    tool_calls: dict | list | None = None
+    compile_attempts: int = 0
+    created_at: datetime
 
 
 class DraftSyncTexForwardRequest(BaseModel):

@@ -10,7 +10,7 @@ logger = structlog.get_logger("api.db.init")
 
 
 async def ensure_database_schema(conn: AsyncConnection) -> None:
-    """Ensure all 19 tables, columns, constraints, triggers, and vector/GIN indexes exist."""
+    """Ensure all 21 tables, columns, constraints, triggers, and vector/GIN indexes exist."""
     dialect_name = conn.dialect.name
     if dialect_name == "postgresql":
         # 1. Enable pgvector extension (fail-fast if extension is missing)
@@ -130,6 +130,7 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                     ) THEN
                         ALTER TABLE documents
                         ADD COLUMN IF NOT EXISTS is_starred BOOLEAN DEFAULT FALSE NOT NULL,
+                        ADD COLUMN IF NOT EXISTS starred_at TIMESTAMP WITH TIME ZONE NULL,
                         ADD COLUMN IF NOT EXISTS access_status VARCHAR(30)
                             DEFAULT 'open_access_pdf' NOT NULL;
                     END IF;
@@ -189,10 +190,71 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                             DEFAULT 'chat' NOT NULL,
                         ADD COLUMN IF NOT EXISTS is_archived BOOLEAN 
                             DEFAULT FALSE NOT NULL,
-                        ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP WITH TIME ZONE NULL;
+                        ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP WITH TIME ZONE NULL,
+                        ADD COLUMN IF NOT EXISTS workspace_type VARCHAR(20)
+                            DEFAULT 'reading' NOT NULL,
+                        ADD COLUMN IF NOT EXISTS draft_id UUID
+                            REFERENCES drafts(id) ON DELETE CASCADE,
+                        ADD COLUMN IF NOT EXISTS folder_id UUID
+                            REFERENCES folders(id) ON DELETE SET NULL;
+
+                        IF NOT EXISTS (
+                            SELECT 1 FROM pg_constraint
+                            WHERE conname = 'ck_research_sessions_workspace_type'
+                        ) THEN
+                            ALTER TABLE research_sessions
+                            ADD CONSTRAINT ck_research_sessions_workspace_type
+                            CHECK (workspace_type IN ('reading', 'writing', 'graph'));
+                        END IF;
 
                         CREATE INDEX IF NOT EXISTS idx_sessions_user_archived 
                         ON research_sessions (user_id, is_archived, updated_at);
+
+                        CREATE INDEX IF NOT EXISTS idx_sessions_user_workspace_archived
+                        ON research_sessions (user_id, workspace_type, is_archived, updated_at);
+                    END IF;
+
+                    -- draft_messages upgrades
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.tables 
+                        WHERE table_name = 'draft_messages'
+                    ) THEN
+                        ALTER TABLE draft_messages
+                        ADD COLUMN IF NOT EXISTS thread_id UUID
+                            REFERENCES research_sessions(id) ON DELETE CASCADE;
+
+                        CREATE INDEX IF NOT EXISTS idx_draft_messages_thread_time
+                        ON draft_messages (thread_id, created_at);
+                    END IF;
+
+                    -- graph_messages upgrades
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.tables 
+                        WHERE table_name = 'graph_messages'
+                    ) THEN
+                        ALTER TABLE graph_messages
+                        ADD COLUMN IF NOT EXISTS thread_id UUID
+                            REFERENCES research_sessions(id) ON DELETE CASCADE,
+                        ADD COLUMN IF NOT EXISTS folder_id UUID
+                            REFERENCES folders(id) ON DELETE SET NULL,
+                        ADD COLUMN IF NOT EXISTS role VARCHAR(20) DEFAULT 'user' NOT NULL,
+                        ADD COLUMN IF NOT EXISTS content TEXT DEFAULT '' NOT NULL,
+                        ADD COLUMN IF NOT EXISTS reasoning_trace TEXT NULL,
+                        ADD COLUMN IF NOT EXISTS tool_calls JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS spotlight_data JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS arxiv_candidates JSONB NULL;
+
+                        IF NOT EXISTS (
+                            SELECT 1 FROM pg_constraint
+                            WHERE conname = 'ck_graph_messages_role'
+                        ) THEN
+                            ALTER TABLE graph_messages
+                            ADD CONSTRAINT ck_graph_messages_role
+                            CHECK (role IN ('user', 'assistant', 'tool'));
+                        END IF;
+
+                        CREATE INDEX IF NOT EXISTS idx_graph_messages_thread_time
+                        ON graph_messages (thread_id, created_at);
                     END IF;
 
                     -- session_documents upgrades
@@ -219,6 +281,18 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ON session_turns (session_id, created_at ASC);
                     END IF;
 
+                    -- graph_nodes upgrades
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.tables 
+                        WHERE table_name = 'graph_nodes'
+                    ) THEN
+                        ALTER TABLE graph_nodes DROP CONSTRAINT IF EXISTS ck_graph_nodes_type;
+                        ALTER TABLE graph_nodes ADD CONSTRAINT ck_graph_nodes_type
+                            CHECK (node_type IN (
+                                'Paper', 'Method', 'Concept', 'Formula', 'Dataset', 'MetricResult'
+                            ));
+                    END IF;
+
                     -- graph_edges upgrades
                     IF EXISTS (
                         SELECT 1 FROM information_schema.tables 
@@ -227,6 +301,27 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ALTER TABLE graph_edges 
                         ADD COLUMN IF NOT EXISTS page_number INTEGER NULL,
                         ADD COLUMN IF NOT EXISTS metadata_json JSONB NULL;
+
+                        ALTER TABLE graph_edges DROP CONSTRAINT IF EXISTS ck_graph_edges_type;
+                        ALTER TABLE graph_edges ADD CONSTRAINT ck_graph_edges_type
+                            CHECK (edge_type IN (
+                                'PROPOSES', 'EVALUATED_ON', 'ACHIEVES', 'CITES',
+                                'REQUIRES', 'DERIVES_FROM', 'SOLVES_BOTTLENECK', 'DEFINED_IN',
+                                'EXTENDS', 'CHALLENGES', 'SOLVES', 'COMPETES'
+                            ));
+                    END IF;
+
+                    -- wiki_pages upgrades
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.tables 
+                        WHERE table_name = 'wiki_pages'
+                    ) THEN
+                        ALTER TABLE wiki_pages DROP CONSTRAINT IF EXISTS ck_wiki_pages_page_type;
+                        ALTER TABLE wiki_pages ADD CONSTRAINT ck_wiki_pages_page_type
+                            CHECK (page_type IN (
+                                'paper', 'formula', 'method', 'dataset',
+                                'topic', 'research_gap', 'comparison', 'synthesis'
+                            ));
                     END IF;
 
                     -- Triggers for research_notes

@@ -52,7 +52,10 @@ class WikiPageModel(IdentifiableTimestampedModel):
     __table_args__ = (
         UniqueConstraint("user_id", "slug", name="uq_wiki_pages_user_slug"),
         CheckConstraint(
-            "page_type IN ('method', 'dataset', 'topic', 'research_gap', 'comparison')",
+            "page_type IN ("
+            "'paper', 'formula', 'method', 'dataset', 'topic', "
+            "'research_gap', 'comparison', 'synthesis'"
+            ")",
             name="ck_wiki_pages_page_type",
         ),
         Index("idx_wiki_pages_user_folder", "user_id", "folder_id"),

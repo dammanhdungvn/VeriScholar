@@ -118,7 +118,7 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
       />
     );
 
-    expect(screen.getByPlaceholderText(/Lọc thực thể/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/Filter nodes by name|Lọc thực thể/i)).toBeInTheDocument();
     expect(screen.getByText(/Transformer Architectures/i)).toBeInTheDocument();
     expect(screen.getByText(/Attention Mechanisms/i)).toBeInTheDocument();
   });
@@ -133,7 +133,7 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
       />
     );
 
-    const select = screen.getByRole("combobox", { name: /Lọc theo cụm cộng đồng/i });
+    const select = screen.getByRole("combobox", { name: /Filter by community/i });
     fireEvent.change(select, { target: { value: "0" } });
     expect(handleSelectCommunity).toHaveBeenCalledWith(
       expect.objectContaining({ label: "Transformer Architectures" })
@@ -148,16 +148,21 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
       />
     );
 
-    // Entity filter buttons exist with counts
-    expect(screen.getByRole("button", { name: /^Tất cả\s*3/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Bài báo\s*2/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Phương pháp\s*1/i })).toBeInTheDocument();
+    // Entity filter buttons exist with counts (Methods & Benchmarks removed per Epistemic Canvas spec)
+    expect(screen.getByRole("button", { name: /^All\s*3|^Tất cả\s*3/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Papers\s*2|^Bài báo\s*2/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Methods & Concepts|^Phương pháp & Khái niệm/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Formulas|^Công thức/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Show Benchmarks|Hiện Benchmark/i })).toBeNull();
 
-    // Floating legend displays entity categories
-    expect(screen.getByText("📄 Bài báo")).toBeInTheDocument();
-    expect(screen.getByText("⚡ Phương pháp")).toBeInTheDocument();
-    expect(screen.getByText("📊 Tập dữ liệu")).toBeInTheDocument();
-    expect(screen.getByText("🎯 Chỉ số")).toBeInTheDocument();
+    // Floating legend displays Paper and Epistemic Lineage relations
+    expect(screen.getByText("📄 Paper")).toBeInTheDocument();
+    expect(screen.getByText("Ancestor")).toBeInTheDocument();
+    expect(screen.getByText("Descendant")).toBeInTheDocument();
+    expect(screen.queryByText(/⚡ Method/i)).toBeNull();
+    expect(screen.queryByText(/∑ Formula/i)).toBeNull();
+    expect(screen.queryByText(/📊 Dataset/i)).toBeNull();
+    expect(screen.queryByText(/🎯 Metric/i)).toBeNull();
   });
 
   it("handles trackpad wheel pan event gracefully without zoom explosion", () => {

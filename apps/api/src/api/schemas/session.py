@@ -35,6 +35,9 @@ class SessionDocumentItem(BaseModel):
     display_order: int
 
 
+WorkspaceType = Literal["reading", "writing", "graph"]
+
+
 class SessionCreateRequest(BaseModel):
     """Payload for creating a new research session."""
 
@@ -51,6 +54,21 @@ class SessionCreateRequest(BaseModel):
         default_factory=list,
         description="Danh sách tài liệu ban đầu nạp vào phiên (tối đa 5 bài)",
         examples=[["c7a2e8c5-9231-419b-a0eb-4a1796d8e05c"]],
+    )
+    workspace_type: WorkspaceType = Field(
+        default="reading",
+        description=(
+            "Không gian làm việc: reading (đọc bài báo), writing (viết bản thảo), "
+            "graph (khám phá đồ thị)"
+        ),
+    )
+    draft_id: UUID | None = Field(
+        default=None,
+        description="UUID bản thảo gắn kèm khi workspace_type=writing",
+    )
+    folder_id: UUID | None = Field(
+        default=None,
+        description="UUID thư mục đề tài gắn kèm khi workspace_type=graph",
     )
 
     @field_validator("title")
@@ -81,6 +99,10 @@ class SessionResponseData(BaseModel):
     is_archived: bool
     version: int
     message_count: int = 0
+    workspace_type: WorkspaceType = "reading"
+    draft_id: UUID | None = None
+    folder_id: UUID | None = None
+    target_route: str | None = None
     documents: list[SessionDocumentItem] | None = None
     warnings: list[str] = Field(default_factory=list)
     created_at: datetime
@@ -103,12 +125,58 @@ class SessionHistoryItem(BaseModel):
     document_count: int
     active_tab: str
     is_archived: bool
+    workspace_type: WorkspaceType = "reading"
+    draft_id: UUID | None = None
+    folder_id: UUID | None = None
+    target_route: str | None = None
+    message_count: int = 0
     created_at: datetime
     updated_at: datetime
 
 
 class SessionHistoryEnvelope(PaginatedResponseEnvelope[SessionHistoryItem]):
     """Paginated collection envelope for session sidebar history."""
+
+    pass
+
+
+class SessionBatchDeleteRequest(BaseModel):
+    """Payload for batch deleting research sessions."""
+
+    ids: list[UUID] = Field(
+        ...,
+        min_length=1,
+        max_length=200,
+        description="Danh sách UUID các phiên cần xóa",
+    )
+
+
+class SessionBatchArchiveRequest(BaseModel):
+    """Payload for batch archiving or unarchiving research sessions."""
+
+    ids: list[UUID] = Field(
+        ...,
+        min_length=1,
+        max_length=200,
+        description="Danh sách UUID các phiên cần lưu trữ hoặc hoàn tác",
+    )
+    is_archived: bool = Field(
+        default=True,
+        description="Trạng thái lưu trữ mong muốn: True (lưu trữ) hoặc False (hoàn tác lưu trữ)",
+    )
+
+
+class SessionBatchActionResponse(BaseModel):
+    """Response payload for session batch operations."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    affected_count: int
+    ids: list[UUID]
+
+
+class SessionBatchActionEnvelope(SingleResponseEnvelope[SessionBatchActionResponse]):
+    """Standard API envelope for session batch actions."""
 
     pass
 
@@ -224,9 +292,15 @@ class SessionChatMessageRequest(BaseModel):
     enable_thinking: bool = Field(
         False, description="Kích hoạt cơ chế suy luận phản biện chuyên sâu (Thinking Mode)"
     )
+    model: str | None = Field(
+        default=None,
+        description="Mô hình LLM tùy chọn (OpenAI models: gpt-4o, gpt-4o-mini, o3-mini, o1,...)",
+    )
     reasoning_effort: ReasoningEffortLevel | None = Field(
-        default="high",
-        description="Mức độ suy luận độc lập với nhà cung cấp (off, low, medium, high)",
+        default="medium",
+        description=(
+            "Mức độ suy luận độc lập với nhà cung cấp (off, low, medium, high, light, extra_high)"
+        ),
     )
     interactive_response: dict[str, Any] | None = Field(
         default=None,

@@ -404,4 +404,4 @@ Hội đồng Tổng hợp ĐATN trân trọng bàn giao bản báo cáo tổng 
 
 ---
 *Báo cáo được lưu trữ chính thức tại:*  
-`/home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn/review_reports/SUMMARY_REVIEW.md`
+`report-datn/review_reports/SUMMARY_REVIEW.md`

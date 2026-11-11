@@ -41,7 +41,7 @@ export function LibraryPage({ hideTaskbar = true }: { hideTaskbar?: boolean } = 
         console.warn("Failed to attach document to session:", err);
       }
       selectSession(newSession.id);
-      navigate(`/dashboard/${newSession.id}`);
+      navigate(`/reading/${newSession.id}`);
     } catch {
       navigate("/dashboard");
     }
@@ -57,7 +57,7 @@ export function LibraryPage({ hideTaskbar = true }: { hideTaskbar?: boolean } = 
       {!hideTaskbar && (
         <DashboardTaskbar
           sessions={sessions}
-          onSelectSession={(id) => navigate(`/dashboard/${id}`)}
+          onSelectSession={(id) => navigate(`/reading/${id}`)}
           onNewSession={handleNewSession}
         />
       )}

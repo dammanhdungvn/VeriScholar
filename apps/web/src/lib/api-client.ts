@@ -263,8 +263,11 @@ export async function apiClient<T>(
     await handleResponseError(response);
   }
 
-  const json = (await response.json()) as SingleResponse<T>;
-  return json.data;
+  const json = await response.json();
+  if (json && typeof json === "object" && "data" in json && "meta" in json) {
+    return json.data;
+  }
+  return json as T;
 }
 
 /**

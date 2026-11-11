@@ -26,6 +26,9 @@ export interface ListSessionsParams {
   page?: number;
   per_page?: number;
   include_archived?: boolean;
+  workspace_type?: "all" | "reading" | "writing" | "graph";
+  draft_id?: string;
+  folder_id?: string;
 }
 
 export interface ListSessionMessagesParams {
@@ -81,6 +84,9 @@ export const sessionsApi = {
     if (params.page !== undefined) query.set("page", String(params.page));
     if (params.per_page !== undefined) query.set("per_page", String(params.per_page));
     if (params.include_archived !== undefined) query.set("include_archived", String(params.include_archived));
+    if (params.workspace_type !== undefined) query.set("workspace_type", params.workspace_type);
+    if (params.draft_id !== undefined) query.set("draft_id", params.draft_id);
+    if (params.folder_id !== undefined) query.set("folder_id", params.folder_id);
 
     const queryString = query.toString();
     const endpoint = queryString ? `/sessions?${queryString}` : "/sessions";
@@ -138,6 +144,31 @@ export const sessionsApi = {
   async deleteSession(sessionId: string): Promise<void> {
     return apiClient<void>(`/sessions/${sessionId}`, {
       method: "DELETE",
+    });
+  },
+
+  /**
+   * POST /api/v1/sessions:batch-delete
+   * Xóa hàng loạt phiên nghiên cứu
+   */
+  async batchDeleteSessions(ids: string[]): Promise<{ affected_count: number; ids: string[] }> {
+    return apiClient<{ affected_count: number; ids: string[] }>("/sessions:batch-delete", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
+    });
+  },
+
+  /**
+   * POST /api/v1/sessions:batch-archive
+   * Lưu trữ / Hoàn tác lưu trữ hàng loạt phiên nghiên cứu
+   */
+  async batchArchiveSessions(
+    ids: string[],
+    isArchived = true
+  ): Promise<{ affected_count: number; ids: string[] }> {
+    return apiClient<{ affected_count: number; ids: string[] }>("/sessions:batch-archive", {
+      method: "POST",
+      body: JSON.stringify({ ids, is_archived: isArchived }),
     });
   },
 

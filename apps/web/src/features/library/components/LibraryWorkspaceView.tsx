@@ -37,7 +37,6 @@ import {
 } from "../hooks/useFolderQueries";
 import type { FolderItem } from "../types";
 import { useDocumentIngestion } from "@/features/dashboard/hooks/useDocumentIngestion";
-import { GraphRagAssistantFab } from "./GraphRagAssistantFab";
 import { BibliometricsPriorWorksCard } from "./BibliometricsPriorWorksCard";
 import { libraryApi } from "../api/libraryApi";
 import type {
@@ -55,10 +54,23 @@ type ViewLayout = "grid" | "list";
 export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewProps) {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<LibraryFilterTab>("all");
-  const [viewLayout, setViewLayout] = useState<ViewLayout>("grid");
+  const [isStarredOnly, setIsStarredOnly] = useState(false);
+  const [viewLayout, setViewLayout] = useState<ViewLayout>(() => {
+    try {
+      const saved = localStorage.getItem("verischolar:library:layout");
+      if (saved === "grid" || saved === "list") return saved;
+    } catch {}
+    return "list";
+  });
   const [searchQuery, setSearchQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(15);
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+
+  // Reset pagination on tab, folder, or star filter change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeTab, selectedFolderId, isStarredOnly]);
 
   // Bibliometrics States
   const [folderBibliometrics, setFolderBibliometrics] = useState<BibliometricsResponseData | null>(null);
@@ -82,15 +94,17 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
     refetch,
   } = useDocumentsList({
     star: true,
+    is_starred: activeTab === "all" && isStarredOnly ? true : undefined,
     page: currentPage,
-    per_page: 24,
+    per_page: pageSize,
+    folder_id: activeTab === "folders" && selectedFolderId ? selectedFolderId : undefined,
   });
 
   const deleteMutation = useDeleteDocumentMutation();
 
   const rawDocuments = useMemo(() => paginatedData?.data || [], [paginatedData]);
   const meta = paginatedData?.meta;
-  const totalPages = meta?.total_pages ?? Math.max(1, Math.ceil((meta?.total ?? rawDocuments.length) / 24));
+  const totalPages = meta?.total_pages ?? Math.max(1, Math.ceil((meta?.total ?? rawDocuments.length) / pageSize));
 
   const selectedFolder = useMemo(
     () => folders.find((f) => f.id === selectedFolderId) || null,
@@ -99,9 +113,13 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
 
   // Filter based on active tab and search query - strict persistence for My Library
   const documents = useMemo(() => {
-    let result = rawDocuments.filter((d) => Boolean(d.is_persistent || d.starred_at || d.folder_id));
+    let result = rawDocuments.filter((d) =>
+      Boolean(d.is_persistent || d.starred_at || d.is_starred || d.folder_id)
+    );
 
-    if (activeTab === "folders" && selectedFolderId) {
+    if (activeTab === "all" && isStarredOnly) {
+      result = result.filter((d) => Boolean(d.starred_at || d.is_starred));
+    } else if (activeTab === "folders" && selectedFolderId) {
       result = result.filter((d) => d.folder_id === selectedFolderId);
     }
 
@@ -116,7 +134,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
     }
 
     return result;
-  }, [rawDocuments, activeTab, selectedFolderId, searchQuery]);
+  }, [rawDocuments, activeTab, isStarredOnly, selectedFolderId, searchQuery]);
 
   // Fetch Bibliometrics when folder changes and tab is folders
   useEffect(() => {
@@ -148,7 +166,12 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
 
   const handleToggleStar = async (doc: DocumentListItem, e: React.MouseEvent) => {
     e.stopPropagation();
-    setMoveDocTarget(doc);
+    try {
+      await documentsApi.toggleStarDocument(doc.id);
+      await refetch();
+    } catch (err) {
+      console.warn("Failed to toggle star:", err);
+    }
   };
 
   const handleDeleteFolder = async (folder: FolderItem) => {
@@ -204,6 +227,117 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
     }
   };
 
+  const getPageNumbers = (current: number, total: number): (number | "...")[] => {
+    if (total <= 7) {
+      return Array.from({ length: Math.max(1, total) }, (_, i) => i + 1);
+    }
+    const pages: (number | "...")[] = [1];
+    const start = Math.max(2, current - 1);
+    const end = Math.min(total - 1, current + 1);
+
+    if (start > 2) {
+      pages.push("...");
+    }
+    for (let i = start; i <= end; i++) {
+      pages.push(i);
+    }
+    if (end < total - 1) {
+      pages.push("...");
+    }
+    pages.push(total);
+    return pages;
+  };
+
+  const renderPagination = () => {
+    if (documents.length === 0 || (meta?.total ?? 0) === 0) return null;
+
+    return (
+      <div
+        data-testid="library-pagination-bar"
+        className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-[#ece8df] dark:border-[#282622]"
+      >
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-muted dark:text-zinc-400 font-mono">
+            Page {currentPage} / {totalPages}
+          </span>
+          <div className="flex items-center gap-1.5 pl-2 border-l border-[#ece8df] dark:border-[#282622]">
+            <label htmlFor="library-page-size-select" className="text-xs text-muted dark:text-zinc-400">
+              Per page:
+            </label>
+            <select
+              id="library-page-size-select"
+              data-testid="page-size-selector"
+              aria-label="Items per page"
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setCurrentPage(1);
+              }}
+              className="h-7 px-2 text-xs rounded-lg border border-[#e2dcd2] dark:border-[#302d28] bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 outline-none focus:border-[#c15f3e] transition-colors cursor-pointer"
+            >
+              <option value={15}>15</option>
+              <option value={30}>30</option>
+              <option value={50}>50</option>
+              <option value={100}>100</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="library-pagination-prev"
+            disabled={currentPage <= 1}
+            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+            className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer flex items-center gap-1"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+            <span>Prev</span>
+          </button>
+
+          <div className="flex items-center gap-1">
+            {getPageNumbers(currentPage, totalPages).map((p, idx) =>
+              p === "..." ? (
+                <span
+                  key={`ellipsis-${idx}`}
+                  className="px-2 text-xs text-muted dark:text-zinc-500"
+                >
+                  …
+                </span>
+              ) : (
+                <button
+                  key={`page-${p}`}
+                  type="button"
+                  data-testid={`library-page-btn-${p}`}
+                  onClick={() => setCurrentPage(p)}
+                  className={cn(
+                    "min-w-8 h-8 px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center justify-center",
+                    currentPage === p
+                      ? "bg-[#c15f3e] text-white shadow-xs font-semibold"
+                      : "border border-[#e2dcd2] dark:border-[#302d28] text-ink dark:text-zinc-300 hover:bg-[#ece8df] dark:hover:bg-[#282622]"
+                  )}
+                >
+                  {p}
+                </button>
+              )
+            )}
+          </div>
+
+          <button
+            type="button"
+            data-testid="library-pagination-next"
+            disabled={currentPage >= totalPages}
+            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+            className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer flex items-center gap-1"
+          >
+            <span>Next</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="flex-1 flex h-full bg-[#fbf9f5] dark:bg-[#181715] overflow-hidden select-none">
       {/* Main Workspace Area */}
@@ -215,13 +349,13 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
           <div className="w-8 h-8 rounded-lg bg-stone-500/10 dark:bg-stone-500/20 flex items-center justify-center text-stone-700 dark:text-stone-300">
             <Library className="w-4 h-4 stroke-[2]" />
           </div>
-          <div>
+          <div className="flex items-center gap-2">
             <h1 className="text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100">
               My Library
             </h1>
-            <p className="text-[11px] text-muted dark:text-zinc-400">
-              {meta?.total ?? rawDocuments.length} documents
-            </p>
+            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#f2ece1] dark:bg-[#282622] text-muted dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]">
+              {meta?.total ?? rawDocuments.length}
+            </span>
           </div>
         </div>
 
@@ -243,7 +377,12 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
           <div className="flex items-center bg-[#eae5db] dark:bg-[#24221e] p-0.5 rounded-lg border border-[#ded8cc] dark:border-[#302d28]">
             <button
               type="button"
-              onClick={() => setViewLayout("grid")}
+              onClick={() => {
+                setViewLayout("grid");
+                try {
+                  localStorage.setItem("verischolar:library:layout", "grid");
+                } catch {}
+              }}
               className={cn(
                 "p-1 rounded-md transition-colors cursor-pointer",
                 viewLayout === "grid"
@@ -256,7 +395,12 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
             </button>
             <button
               type="button"
-              onClick={() => setViewLayout("list")}
+              onClick={() => {
+                setViewLayout("list");
+                try {
+                  localStorage.setItem("verischolar:library:layout", "list");
+                } catch {}
+              }}
               className={cn(
                 "p-1 rounded-md transition-colors cursor-pointer",
                 viewLayout === "list"
@@ -274,7 +418,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
             type="button"
             onClick={() => navigate("/graph")}
             className="h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-1.5 border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] transition-colors cursor-pointer"
-            title="Mở Không gian Graph & Wiki"
+            title="Open Knowledge Graph & Wiki"
           >
             <Network className="w-3.5 h-3.5 text-[#c15f3e]" />
             <span className="hidden sm:inline">Graph Hub →</span>
@@ -301,17 +445,23 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
 
       {/* 2. Filter Tabs Ribbon */}
       <div className="px-6 py-2 border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#f8f6f0] dark:bg-[#1a1916] flex items-center justify-between shrink-0 overflow-x-auto">
-        <div className="flex items-center gap-1 text-xs font-medium">
+        <div className="flex items-center gap-2 text-xs font-medium">
           {[
-            { id: "all" as const, label: "All Papers", icon: Library },
-            { id: "folders" as const, label: "Folders", icon: Folder },
-          ].map(({ id, label, icon: Icon }) => (
+            { id: "all" as const, label: "All Papers", icon: Library, count: meta?.total ?? rawDocuments.length },
+            { id: "folders" as const, label: "Folders", icon: Folder, count: folders.length },
+          ].map(({ id, label, icon: Icon, count }) => (
             <button
               key={id}
               type="button"
-              onClick={() => setActiveTab(id)}
+              onClick={() => {
+                setActiveTab(id);
+                if (id !== "folders") {
+                  setSelectedFolderId(null);
+                  setShowBibliometrics(false);
+                }
+              }}
               className={cn(
-                "px-2.5 py-1 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap",
+                "px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap",
                 activeTab === id
                   ? "bg-white dark:bg-[#24221e] text-ink dark:text-zinc-100 font-semibold shadow-xs border border-[#e2dcd2] dark:border-[#33302b]"
                   : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
@@ -319,8 +469,34 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
             >
               <Icon className="w-3.5 h-3.5 stroke-[2]" />
               <span>{label}</span>
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-[#f0eae1] dark:bg-[#2e2b26] text-muted dark:text-zinc-400">
+                {count}
+              </span>
             </button>
           ))}
+
+          {/* Inline Starred filter toggle within All Papers */}
+          {activeTab === "all" && (
+            <div className="pl-2 ml-1 border-l border-[#e2dcd2] dark:border-[#33302b]">
+              <button
+                type="button"
+                data-testid="filter-starred-btn"
+                onClick={() => {
+                  setIsStarredOnly((prev) => !prev);
+                  setCurrentPage(1);
+                }}
+                className={cn(
+                  "px-2.5 py-1 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer",
+                  isStarredOnly
+                    ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 font-semibold"
+                    : "bg-white dark:bg-[#201e1a] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 border-[#e2dcd2] dark:border-[#322f2a]"
+                )}
+              >
+                <Star className={cn("w-3.5 h-3.5", isStarredOnly ? "fill-amber-500 text-amber-500" : "text-muted")} />
+                <span>Starred</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {activeTab === "folders" && selectedFolderId && (
@@ -338,8 +514,8 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
       {/* 3. Main Body */}
       <div className="flex-1 overflow-y-auto p-6 space-y-6">
         <div className="max-w-7xl mx-auto space-y-6">
-          {/* A. Bibliometrics Card (when toggled or available in folder) */}
-          {activeTab === "folders" && (showBibliometrics || folderBibliometrics) && (
+          {/* A. Bibliometrics Card (when toggled by user in folder drilldown) */}
+          {activeTab === "folders" && selectedFolderId && showBibliometrics && (
             <BibliometricsPriorWorksCard
               data={folderBibliometrics}
               loading={isLoadingBibliometrics}
@@ -390,13 +566,16 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
                     {folders.map((folder) => {
-                      const count = rawDocuments.filter((d) => d.folder_id === folder.id).length;
+                      const count = folder.document_count ?? rawDocuments.filter((d) => d.folder_id === folder.id).length;
                       return (
                         <FolderCard
                           key={folder.id}
                           folder={folder}
                           paperCount={count}
-                          onClick={() => setSelectedFolderId(folder.id)}
+                          onClick={() => {
+                            setSelectedFolderId(folder.id);
+                            setShowBibliometrics(false);
+                          }}
                           onRename={(f) => setRenameFolderTarget(f)}
                           onDelete={(f) => handleDeleteFolder(f)}
                         />
@@ -412,7 +591,10 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                   <div className="flex items-center gap-3">
                     <button
                       type="button"
-                      onClick={() => setSelectedFolderId(null)}
+                      onClick={() => {
+                        setSelectedFolderId(null);
+                        setShowBibliometrics(false);
+                      }}
                       className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
@@ -423,7 +605,8 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                         <Folder className="w-4 h-4 text-[#c15f3e]" />
                         <span>{selectedFolder?.name || "Folder"}</span>
                         <span className="text-xs font-normal text-muted dark:text-zinc-400 font-mono">
-                          ({documents.length} {documents.length === 1 ? "paper" : "papers"})
+                          ({meta?.total ?? selectedFolder?.document_count ?? documents.length}{" "}
+                          {(meta?.total ?? selectedFolder?.document_count ?? documents.length) === 1 ? "paper" : "papers"})
                         </span>
                       </h2>
                     </div>
@@ -431,14 +614,26 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
 
                   <div className="flex items-center gap-2">
                     {selectedFolder && (
-                      <button
-                        type="button"
-                        onClick={() => setRenameFolderTarget(selectedFolder)}
-                        className="p-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 hover:bg-black/5 transition-colors cursor-pointer"
-                        title="Rename Folder"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          data-testid={`folder-open-graph-${selectedFolder.id}`}
+                          onClick={() => navigate(`/graph?folder=${selectedFolder.id}`)}
+                          className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] flex items-center gap-1.5 transition-colors cursor-pointer"
+                          title="View Graph ↗"
+                        >
+                          <Network className="w-3.5 h-3.5 text-[#c15f3e]" />
+                          <span>View Graph ↗</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRenameFolderTarget(selectedFolder)}
+                          className="p-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 hover:bg-black/5 transition-colors cursor-pointer"
+                          title="Rename Folder"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      </>
                     )}
                     <button
                       type="button"
@@ -463,6 +658,9 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                     navigate(`/graph?focus=${encodeURIComponent(doc.id)}`);
                   }}
                 />
+
+                {/* Folder Pagination */}
+                {renderPagination()}
               </div>
             )
           ) : (
@@ -477,42 +675,21 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                 onFocusGraph={(doc) => {
                   navigate(`/graph?focus=${encodeURIComponent(doc.id)}`);
                 }}
+                emptyTitle={isStarredOnly ? "No starred papers yet" : undefined}
+                emptyDescription={
+                  isStarredOnly
+                    ? "Click the star icon on any paper to add it to your favorites."
+                    : undefined
+                }
               />
 
               {/* Pagination Controls */}
-              {totalPages > 1 && (
-                <div className="flex items-center justify-between pt-4 border-t border-[#ece8df] dark:border-[#282622]">
-                  <span className="text-xs text-muted dark:text-zinc-400 font-mono">
-                    Page {currentPage} / {totalPages}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={currentPage <= 1}
-                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                      className="p-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] disabled:opacity-40 hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={currentPage >= totalPages}
-                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                      className="p-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] disabled:opacity-40 hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              )}
+              {renderPagination()}
             </div>
           )}
         </div>
       </div>
     </div>
-
-    {/* Floating GraphRAG Assistant Bubble */}
-      <GraphRagAssistantFab folderId={selectedFolderId} />
 
       {/* Create Folder Modal */}
       <CreateFolderModal
@@ -561,6 +738,8 @@ interface DocumentGridProps {
   onDelete: (docId: string, e: React.MouseEvent) => void;
   onFocusGraph?: (doc: DocumentListItem) => void;
   focusedDocId?: string | null;
+  emptyTitle?: string;
+  emptyDescription?: string;
 }
 
 function DocumentGrid({
@@ -572,16 +751,18 @@ function DocumentGrid({
   onDelete,
   onFocusGraph,
   focusedDocId,
+  emptyTitle,
+  emptyDescription,
 }: DocumentGridProps) {
   if (documents.length === 0) {
     return (
       <div className="p-12 text-center rounded-2xl border border-dashed border-[#e2dcd2] dark:border-[#2e2b26] bg-[#f8f6f0]/50 dark:bg-[#1a1916]/50">
         <BookOpen className="w-8 h-8 text-muted dark:text-zinc-600 mx-auto mb-2" />
         <p className="text-sm font-anthropic-serif font-semibold text-ink dark:text-zinc-200">
-          No documents found
+          {emptyTitle || "No documents found"}
         </p>
         <p className="text-xs text-muted dark:text-zinc-400 mt-1">
-          Upload a PDF or refine your search query.
+          {emptyDescription || "Upload a PDF or refine your search query."}
         </p>
       </div>
     );
@@ -611,13 +792,16 @@ function DocumentGrid({
                 <td className="py-3 px-4 text-center">
                   <button
                     type="button"
+                    data-testid={`doc-star-btn-${doc.id}`}
+                    title={Boolean(doc.starred_at || doc.is_starred) ? "Unstar paper" : "Star paper"}
+                    aria-label={Boolean(doc.starred_at || doc.is_starred) ? "Unstar paper" : "Star paper"}
                     onClick={(e) => onToggleStar(doc, e)}
                     className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                   >
                     <Star
                       className={cn(
                         "w-4 h-4",
-                        doc.starred_at
+                        Boolean(doc.starred_at || doc.is_starred)
                           ? "fill-amber-400 text-amber-500"
                           : "text-muted hover:text-amber-500"
                       )}
@@ -631,17 +815,51 @@ function DocumentGrid({
                   </div>
                 </td>
                 <td className="py-3 px-4 text-muted dark:text-zinc-400">
-                  {doc.authors && doc.authors.length > 0 ? doc.authors.join(", ") : "—"}
+                  {doc.authors && doc.authors.length > 0 ? (
+                    <span
+                      title={doc.authors.join(", ")}
+                      className="line-clamp-1 max-w-[220px]"
+                    >
+                      {doc.authors.length <= 3
+                        ? doc.authors.join(", ")
+                        : `${doc.authors[0]} et al.`}
+                    </span>
+                  ) : (
+                    "—"
+                  )}
                 </td>
                 <td className="py-3 px-4 text-muted dark:text-zinc-400 font-mono">
-                  {doc.publication_year ?? "—"}
+                  {(doc.publication_year ?? doc.year) ? (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-black/5 dark:bg-[#181614] text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-[#282522]">
+                      {doc.publication_year ?? doc.year}
+                    </span>
+                  ) : (
+                    "—"
+                  )}
                 </td>
                 <td className="py-3 px-4">
-                  {doc.status !== "completed" && (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-amber-500/10 text-amber-700 dark:text-amber-400">
-                      {doc.status}
-                    </span>
-                  )}
+                  <span
+                    className={cn(
+                      "px-2 py-0.5 rounded-full text-[10px] font-mono capitalize inline-flex items-center gap-1",
+                      doc.status === "completed"
+                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20"
+                        : doc.status === "failed"
+                        ? "bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20"
+                        : "bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20"
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "w-1.5 h-1.5 rounded-full",
+                        doc.status === "completed"
+                          ? "bg-emerald-500"
+                          : doc.status === "failed"
+                          ? "bg-rose-500"
+                          : "bg-amber-500 animate-pulse"
+                      )}
+                    />
+                    {doc.status || "completed"}
+                  </span>
                 </td>
                 <td className="py-3 px-4 text-right">
                   <div className="flex items-center justify-end gap-1">
@@ -656,7 +874,7 @@ function DocumentGrid({
                         "p-1.5 rounded-lg text-muted hover:text-[#c15f3e] hover:bg-[#c15f3e]/10 cursor-pointer transition-colors",
                         focusedDocId === doc.id && "text-[#c15f3e] bg-[#c15f3e]/10"
                       )}
-                      title="Xem trên Graph"
+                      title="View in Graph"
                     >
                       <Share2 className="w-3.5 h-3.5" />
                     </button>
@@ -705,18 +923,45 @@ function DocumentGrid({
         >
           <div>
             <div className="flex items-start justify-between gap-2 mb-2">
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-black/5 dark:bg-white/5 text-muted">
-                {doc.publication_year || "Paper"}
-              </span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-black/5 dark:bg-white/5 text-muted">
+                  {doc.publication_year || doc.year || "Paper"}
+                </span>
+                <span
+                  className={cn(
+                    "px-2 py-0.5 rounded-full text-[10px] font-mono capitalize inline-flex items-center gap-1",
+                    doc.status === "completed"
+                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20"
+                      : doc.status === "failed"
+                      ? "bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20"
+                      : "bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20"
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "w-1.5 h-1.5 rounded-full",
+                      doc.status === "completed"
+                        ? "bg-emerald-500"
+                        : doc.status === "failed"
+                        ? "bg-rose-500"
+                        : "bg-amber-500 animate-pulse"
+                    )}
+                  />
+                  {doc.status || "completed"}
+                </span>
+              </div>
               <button
                 type="button"
+                data-testid={`doc-star-btn-${doc.id}`}
+                title={Boolean(doc.starred_at || doc.is_starred) ? "Unstar paper" : "Star paper"}
+                aria-label={Boolean(doc.starred_at || doc.is_starred) ? "Unstar paper" : "Star paper"}
                 onClick={(e) => onToggleStar(doc, e)}
                 className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
               >
                 <Star
                   className={cn(
                     "w-4 h-4",
-                    doc.starred_at
+                    Boolean(doc.starred_at || doc.is_starred)
                       ? "fill-amber-400 text-amber-500"
                       : "text-muted hover:text-amber-500"
                   )}
@@ -728,16 +973,25 @@ function DocumentGrid({
               {doc.title || doc.filename}
             </h4>
 
-            {doc.authors && doc.authors.length > 0 && (
-              <p className="text-[11px] text-muted dark:text-zinc-400 line-clamp-1 mb-2">
-                {doc.authors.join(", ")}
+            {doc.authors && doc.authors.length > 0 ? (
+              <p
+                className="text-[11px] text-muted dark:text-zinc-400 line-clamp-1 mb-2"
+                title={doc.authors.join(", ")}
+              >
+                {doc.authors.length <= 3
+                  ? doc.authors.join(", ")
+                  : `${doc.authors[0]} et al.`}
+              </p>
+            ) : (
+              <p className="text-[11px] text-muted/60 dark:text-zinc-500 line-clamp-1 mb-2 italic">
+                Unknown authors
               </p>
             )}
           </div>
 
           <div className="flex items-center justify-between pt-3 border-t border-[#f0eae1] dark:border-[#262420] text-[10px] text-muted dark:text-zinc-500">
             <span className="font-mono">
-              {doc.status !== "completed" ? doc.status : ""}
+              {doc.publication_year ? `Est. ${doc.publication_year}` : ""}
             </span>
             <div className="flex items-center gap-1">
               <button
@@ -751,7 +1005,7 @@ function DocumentGrid({
                   "p-1 rounded-lg text-muted hover:text-[#c15f3e] hover:bg-[#c15f3e]/10 cursor-pointer transition-colors",
                   focusedDocId === doc.id && "text-[#c15f3e] bg-[#c15f3e]/10"
                 )}
-                title="Xem trên Graph"
+                title="View in Graph"
               >
                 <Share2 className="w-3.5 h-3.5" />
               </button>

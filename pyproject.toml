@@ -26,6 +26,7 @@ dependencies = [
     "langgraph>=1.2.18",
     "networkx>=3.4.0",
     "flashrank>=0.2.9",
+    "openai>=1.50.0",
 ]
 
 [dependency-groups]
@@ -66,9 +67,12 @@ select = ["E", "F", "I"]
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/**" = ["E501", "E402"]
+"tests/**" = ["E501"]
 "apps/api/tests/**" = ["E501"]
 "packages/core/tests/**" = ["E501"]
 "apps/api/src/api/templates/**" = ["E501"]
+"apps/api/src/api/services/landmark_wiki_data.py" = ["E501"]
+"apps/api/src/api/agents/latex_agent.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = [

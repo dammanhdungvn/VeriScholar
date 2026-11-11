@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect, type KeyboardEvent, type ChangeEvent } from "react";
-import { Plus, Mic, ArrowUp, Paperclip, X, Brain, Loader2, FileText } from "lucide-react";
+import { Plus, Mic, ArrowUp, Paperclip, X, Brain, Loader2, FileText, ChevronDown } from "lucide-react";
 import { useDashboardStore } from "../stores/useDashboardStore";
 import type { ActiveContextChip } from "../stores/useWorkspaceStore";
 import { ReasoningPopover } from "./ReasoningPopover";
+import { ModelSelectorPopover, getModelDisplayName } from "@/components/shared/ModelSelectorPopover";
 import { cn } from "@/lib/utils";
 
 export interface DashboardChatInputBoxProps {
@@ -44,11 +45,13 @@ export function DashboardChatInputBox({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
+  const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
   const [stagedFiles, setStagedFiles] = useState<File[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
 
   const setVoiceModalOpen = useDashboardStore((s) => s.setVoiceModalOpen);
   const reasoningEffort = useDashboardStore((s) => s.reasoningEffort);
+  const selectedModel = useDashboardStore((s) => s.selectedModel);
 
   // Auto-resize textarea height up to 240px
   useEffect(() => {
@@ -154,6 +157,7 @@ export function DashboardChatInputBox({
 
   const handleReasoningButtonClick = () => {
     setIsPopoverOpen((prev) => !prev);
+    setIsModelSelectorOpen(false);
   };
 
   const hasText = inputText.trim().length > 0;
@@ -252,8 +256,8 @@ export function DashboardChatInputBox({
             placeholder={
               placeholder ||
               (contextChip
-                ? "Đặt câu hỏi về đoạn trích dẫn này hoặc nhấn Enter để giải thích chi tiết..."
-                : "Tôi có thể giúp gì cho bạn hôm nay?")
+                ? "Ask about this quote..."
+                : "How can I help you?")
             }
             rows={1}
             className="w-full bg-transparent text-ink dark:text-[#f5f3ed] placeholder-muted/70 dark:placeholder-zinc-500 text-sm sm:text-base focus:outline-none resize-none min-h-[44px] max-h-[220px] leading-relaxed font-anthropic-sans"
@@ -288,8 +292,33 @@ export function DashboardChatInputBox({
             <div />
           )}
 
-          {/* Right Controls: Reasoning Brain Icon, Mic, Send Button */}
+          {/* Right Controls: Model Selector, Reasoning Brain Icon, Mic, Send Button */}
           <div className="flex items-center gap-1.5 sm:gap-2 relative">
+            {/* Dynamic OpenAI Model Selector (media_1794028235986_c6a5c9ed.png) */}
+            {mode !== "search" && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsModelSelectorOpen((prev) => !prev);
+                    setIsPopoverOpen(false);
+                  }}
+                  data-testid="model-selector-btn"
+                  aria-label={`Chọn mô hình AI (hiện tại: ${selectedModel})`}
+                  className="h-8 px-2.5 rounded-full flex items-center gap-1 text-xs font-medium bg-black/[0.04] dark:bg-white/[0.05] text-muted dark:text-zinc-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.08] hover:text-ink dark:hover:text-white transition-colors cursor-pointer"
+                >
+                  <span data-testid="model-selector-label" className="max-w-[100px] truncate">
+                    {getModelDisplayName(selectedModel)}
+                  </span>
+                  <ChevronDown className="w-3 h-3 opacity-60" />
+                </button>
+                <ModelSelectorPopover
+                  isOpen={isModelSelectorOpen}
+                  onClose={() => setIsModelSelectorOpen(false)}
+                />
+              </div>
+            )}
+
             {showReasoning && (
               <>
                 <ReasoningPopover
@@ -302,8 +331,7 @@ export function DashboardChatInputBox({
                   type="button"
                   onClick={handleReasoningButtonClick}
                   data-testid="toggle-reasoning-btn"
-                  aria-label="Cài đặt Mức độ Suy luận 5.6 Luna"
-                  title={`Mức độ Suy luận: ${reasoningEffort.toUpperCase()}. Nhấp để tinh chỉnh.`}
+                  aria-label={`Cài đặt mức độ suy luận (${getModelDisplayName(selectedModel)})`}
                   className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer relative ${
                     reasoningEffort !== "light" && reasoningEffort !== "off"
                       ? "bg-sky-500/15 dark:bg-sky-400/20 text-sky-600 dark:text-sky-300 ring-1 ring-sky-400/40 shadow-2xs"

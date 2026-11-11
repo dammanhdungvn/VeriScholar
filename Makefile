@@ -1,10 +1,22 @@
-.PHONY: setup dev verify lint test build
+.PHONY: setup dev start start-project stop status verify lint test build
 
 setup:
 	bash scripts/dev/setup.sh
 
+start:
+	bash scripts/start-project.sh
+
+start-project:
+	bash scripts/start-project.sh
+
+stop:
+	bash scripts/start-project.sh --stop
+
+status:
+	bash scripts/start-project.sh --status
+
 dev:
-	bash scripts/dev/setup.sh --start
+	bash scripts/start-project.sh
 
 verify:
 	bash scripts/dev/verify.sh
@@ -17,3 +29,4 @@ test:
 
 build:
 	npm --prefix apps/web run build
+

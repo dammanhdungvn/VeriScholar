@@ -36,7 +36,7 @@ describe("DashboardChatInputBox Component", () => {
     fireEvent.click(brainBtn);
 
     // Popover elements: Default is Light (Rule Item 7)
-    expect(screen.getByText(/5.6 Luna/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/5.6 Luna/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByTestId("reasoning-effort-label")).toHaveTextContent("Light");
     expect(screen.getByTestId("reasoning-slider")).toBeInTheDocument();
 
@@ -63,6 +63,46 @@ describe("DashboardChatInputBox Component", () => {
 
     expect(screen.queryByTitle(/Đính kèm bài báo PDF/i)).not.toBeInTheDocument();
     expect(screen.queryByTitle(/Nhập bằng giọng nói/i)).not.toBeInTheDocument();
+  });
+
+  it("hides model selector button when mode is 'search'", () => {
+    render(
+      <DashboardChatInputBox
+        inputText=""
+        onChangeText={vi.fn()}
+        onSend={vi.fn()}
+        mode="search"
+      />
+    );
+    expect(screen.queryByTestId("model-selector-btn")).not.toBeInTheDocument();
+  });
+
+  it("shows model selector button when mode is 'chat'", () => {
+    render(
+      <DashboardChatInputBox
+        inputText=""
+        onChangeText={vi.fn()}
+        onSend={vi.fn()}
+        mode="chat"
+      />
+    );
+    expect(screen.getByTestId("model-selector-btn")).toBeInTheDocument();
+  });
+
+  it("does not render conflicting native browser title attributes on model and reasoning buttons", () => {
+    render(
+      <DashboardChatInputBox
+        inputText=""
+        onChangeText={vi.fn()}
+        onSend={vi.fn()}
+        isGenerating={false}
+      />
+    );
+    const modelBtn = screen.getByTestId("model-selector-btn");
+    expect(modelBtn).not.toHaveAttribute("title");
+
+    const reasoningBtn = screen.getByTestId("toggle-reasoning-btn");
+    expect(reasoningBtn).not.toHaveAttribute("title");
   });
 
   it("stages dropped PDF files, displays dismissible chips, and submits files with prompt", () => {
@@ -120,5 +160,29 @@ describe("DashboardChatInputBox Component", () => {
     const spinner = screen.getByTestId("send-spinner");
     expect(spinner).toBeInTheDocument();
     expect(spinner).toHaveClass("animate-spin");
+  });
+
+  it("opens ModelSelectorPopover when clicking Model button and updates selectedModel", () => {
+    render(
+      <DashboardChatInputBox
+        inputText=""
+        onChangeText={vi.fn()}
+        onSend={vi.fn()}
+      />
+    );
+
+    const modelBtn = screen.getByTestId("model-selector-btn");
+    expect(modelBtn).toBeInTheDocument();
+
+    // Click to open popover
+    fireEvent.click(modelBtn);
+
+    expect(screen.getByTestId("model-selector-popover")).toBeInTheDocument();
+    expect(screen.getByText("GPT-6 Luna")).toBeInTheDocument();
+
+    // Select gpt-6-astra
+    fireEvent.click(screen.getByTestId("model-option-gpt-6-astra"));
+    expect(useDashboardStore.getState().selectedModel).toBe("gpt-6-astra");
+    expect(screen.queryByTestId("model-selector-popover")).not.toBeInTheDocument();
   });
 });

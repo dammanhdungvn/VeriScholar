@@ -12,12 +12,12 @@ import type { ScholarlyPaper } from "../api/discoveryApi";
 
 export function formatScholarlyAuthors(authors?: string[]): string {
   if (!authors || authors.length === 0) {
-    return "Chưa rõ tác giả";
+    return "Unknown authors";
   }
   if (authors.length <= 2) {
     return authors.join(", ");
   }
-  return `${authors[0]}, ${authors[1]} và cộng sự`;
+  return `${authors[0]}, ${authors[1]} et al.`;
 }
 
 export function sanitizeAcademicTitle(title: string): string {
@@ -94,18 +94,18 @@ export function ScholarlyResultCard({
             ) : (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-zinc-500/10 text-zinc-700 dark:text-zinc-400 border border-zinc-500/20">
                 <span className="w-1.5 h-1.5 rounded-full bg-zinc-400" />
-                <span>Tóm tắt</span>
+                <span>Abstract</span>
               </span>
             )}
 
             {paper.is_peer_reviewed && (
               <span
                 data-testid="peer-reviewed-badge"
-                title="Bài báo đã qua hội đồng chuyên gia phản biện và công bố chính thức (Peer-Reviewed)"
+                title="Peer-reviewed research publication"
                 className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-purple-500/10 text-purple-700 dark:text-purple-400 border border-purple-500/20"
               >
                 <CheckCircle2 className="w-3 h-3 text-purple-600 dark:text-purple-400" />
-                <span>Đã bình duyệt</span>
+                <span>Peer-Reviewed</span>
               </span>
             )}
           </div>
@@ -151,12 +151,12 @@ export function ScholarlyResultCard({
               >
                 {isExpanded ? (
                   <>
-                    <span>Thu gọn</span>
+                    <span>Collapse</span>
                     <ChevronUp className="w-3 h-3" />
                   </>
                 ) : (
                   <>
-                    <span>Xem thêm tóm tắt</span>
+                    <span>Read full abstract</span>
                     <ChevronDown className="w-3 h-3" />
                   </>
                 )}
@@ -207,17 +207,17 @@ export function ScholarlyResultCard({
           {isLoading ? (
             <>
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>Đang mở...</span>
+              <span>Opening...</span>
             </>
           ) : isOpenAccess ? (
             <>
               <BookOpen className="w-3.5 h-3.5" />
-              <span>Mở Đọc Sâu</span>
+              <span>Deep Read</span>
             </>
           ) : (
             <>
               <FileText className="w-3.5 h-3.5" />
-              <span>Xem Tóm Tắt</span>
+              <span>View Abstract</span>
             </>
           )}
         </button>

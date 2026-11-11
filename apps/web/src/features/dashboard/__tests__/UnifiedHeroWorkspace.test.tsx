@@ -1,11 +1,17 @@
+import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { UnifiedHeroWorkspace } from "../components/UnifiedHeroWorkspace";
 import { discoveryApi } from "@/features/discovery/api/discoveryApi";
 
+function renderWithRouter(ui: React.ReactElement, initialEntries: string[] = ["/dashboard"]) {
+  return render(<MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>);
+}
+
 describe("UnifiedHeroWorkspace Component", () => {
   it("renders centered heading, mode switchers, topic chips, and upload trigger", () => {
-    render(
+    renderWithRouter(
       <UnifiedHeroWorkspace
         inputText=""
         onChangeText={vi.fn()}
@@ -16,16 +22,17 @@ describe("UnifiedHeroWorkspace Component", () => {
     );
 
     expect(screen.getByRole("heading", { name: "Workspace" })).toBeInTheDocument();
-    expect(screen.getByText(/Tìm bài báo/i)).toBeInTheDocument();
-    expect(screen.getByText(/Nghiên cứu/i)).toBeInTheDocument();
+    expect(screen.getByText(/Paper Search/i)).toBeInTheDocument();
+    expect(screen.getByText(/Research/i)).toBeInTheDocument();
     expect(screen.getByText(/Attention Mechanism/i)).toBeInTheDocument();
     // Standalone dropzone is removed (Rule Item 9)
     expect(screen.queryByText(/Kéo thả tệp PDF bài báo vào đây/i)).not.toBeInTheDocument();
     expect(screen.queryByTestId("toggle-reasoning-btn")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("model-selector-btn")).not.toBeInTheDocument();
   });
 
   it("renders workspace logo horizontally aligned with the Workspace title", () => {
-    const { container } = render(
+    const { container } = renderWithRouter(
       <UnifiedHeroWorkspace
         inputText=""
         onChangeText={vi.fn()}
@@ -40,7 +47,7 @@ describe("UnifiedHeroWorkspace Component", () => {
   });
 
   it("switches to chat mode and renders reasoning control button", () => {
-    render(
+    renderWithRouter(
       <UnifiedHeroWorkspace
         inputText=""
         onChangeText={vi.fn()}
@@ -50,13 +57,14 @@ describe("UnifiedHeroWorkspace Component", () => {
       />
     );
 
-    const chatModeBtn = screen.getByText(/Nghiên cứu/i);
+    const chatModeBtn = screen.getByText(/Research/i);
     fireEvent.click(chatModeBtn);
 
     expect(
-      screen.getByPlaceholderText(/Đặt câu hỏi nghiên cứu, kéo thả PDF hoặc yêu cầu tóm tắt/i)
+      screen.getByPlaceholderText(/How can I help you|Ask research questions/i)
     ).toBeInTheDocument();
     expect(screen.getByTestId("toggle-reasoning-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("model-selector-btn")).toBeInTheDocument();
   });
 
   it("executes search when topic chip is clicked and displays result cards", async () => {
@@ -72,7 +80,7 @@ describe("UnifiedHeroWorkspace Component", () => {
     ]);
 
     const onOpenPaper = vi.fn();
-    render(
+    renderWithRouter(
       <UnifiedHeroWorkspace
         inputText=""
         onChangeText={vi.fn()}
@@ -90,7 +98,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       expect(screen.getByText(/Open Access PDF/i)).toBeInTheDocument();
     });
 
-    const openReadingBtn = screen.getByText(/Mở Đọc Sâu/i);
+    const openReadingBtn = screen.getByText(/Deep Read|Đọc sâu/i);
     fireEvent.click(openReadingBtn);
 
     expect(onOpenPaper).toHaveBeenCalledWith(
@@ -114,7 +122,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       },
     ]);
 
-    render(
+    renderWithRouter(
       <UnifiedHeroWorkspace
         inputText="Transformer"
         onChangeText={vi.fn()}
@@ -124,7 +132,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       />
     );
 
-    const searchInput = screen.getByPlaceholderText(/Tìm kiếm bài báo khoa học/i);
+    const searchInput = screen.getByPlaceholderText(/Search papers|Search academic papers/i);
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
     await waitFor(() => {
@@ -156,7 +164,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       },
     ]);
 
-    render(
+    renderWithRouter(
       <UnifiedHeroWorkspace
         inputText="Transformer"
         onChangeText={vi.fn()}
@@ -166,7 +174,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       />
     );
 
-    const searchInput = screen.getByPlaceholderText(/Tìm kiếm bài báo khoa học/i);
+    const searchInput = screen.getByPlaceholderText(/Search papers|Search academic papers/i);
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
     await waitFor(() => {
@@ -214,7 +222,7 @@ describe("UnifiedHeroWorkspace Component", () => {
     });
     vi.spyOn(discoveryApi, "search").mockReturnValue(searchPromise as any);
 
-    render(
+    renderWithRouter(
       <UnifiedHeroWorkspace
         inputText="Attention"
         onChangeText={vi.fn()}
@@ -224,7 +232,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       />
     );
 
-    const searchInput = screen.getByPlaceholderText(/Tìm kiếm bài báo khoa học/i);
+    const searchInput = screen.getByPlaceholderText(/Search papers|Search academic papers/i);
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
     // Skeleton list is rendered with data-testid="scholarly-skeleton-list"
@@ -266,7 +274,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       },
     ]);
 
-    render(
+    renderWithRouter(
       <UnifiedHeroWorkspace
         inputText="Transformers"
         onChangeText={vi.fn()}
@@ -276,7 +284,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       />
     );
 
-    const searchInput = screen.getByPlaceholderText(/Tìm kiếm bài báo khoa học/i);
+    const searchInput = screen.getByPlaceholderText(/Search papers|Search academic papers/i);
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
     await waitFor(() => {
@@ -286,9 +294,9 @@ describe("UnifiedHeroWorkspace Component", () => {
 
     // Pill filter buttons
     const peerReviewedBtn = screen.getByTestId("filter-peer-reviewed-btn");
-    expect(peerReviewedBtn).toHaveTextContent("Đã bình duyệt (1)");
+    expect(peerReviewedBtn).toHaveTextContent(/(?:Peer-Reviewed|Đã bình duyệt)\s*\(1\)/i);
     const allBtn = screen.getByTestId("filter-all-btn");
-    expect(allBtn).toHaveTextContent("Tất cả (2)");
+    expect(allBtn).toHaveTextContent(/(?:All|Tất cả)\s*\(2\)/i);
 
     // Switch to peer-reviewed
     fireEvent.click(peerReviewedBtn);
@@ -307,7 +315,7 @@ describe("UnifiedHeroWorkspace Component", () => {
     it("blocks untrusted URL without calling search API and displays polite notice", async () => {
       const searchSpy = vi.spyOn(discoveryApi, "search");
 
-      render(
+      renderWithRouter(
         <UnifiedHeroWorkspace
           inputText="https://pornhub.com/video"
           onChangeText={vi.fn()}
@@ -317,7 +325,7 @@ describe("UnifiedHeroWorkspace Component", () => {
         />
       );
 
-      const searchInput = screen.getByPlaceholderText(/Tìm kiếm bài báo khoa học/i);
+      const searchInput = screen.getByPlaceholderText(/Search papers|Search academic papers/i);
       fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
       expect(searchSpy).not.toHaveBeenCalled();
@@ -333,7 +341,7 @@ describe("UnifiedHeroWorkspace Component", () => {
         .spyOn(discoveryApi, "search")
         .mockResolvedValue([]);
 
-      render(
+      renderWithRouter(
         <UnifiedHeroWorkspace
           inputText="https://arxiv.org/abs/2305.18290"
           onChangeText={vi.fn()}
@@ -343,7 +351,7 @@ describe("UnifiedHeroWorkspace Component", () => {
         />
       );
 
-      const searchInput = screen.getByPlaceholderText(/Tìm kiếm bài báo khoa học/i);
+      const searchInput = screen.getByPlaceholderText(/Search papers|Search academic papers/i);
       fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
       expect(searchSpy).toHaveBeenCalledWith("2305.18290", 8);
@@ -354,7 +362,7 @@ describe("UnifiedHeroWorkspace Component", () => {
         .spyOn(discoveryApi, "search")
         .mockResolvedValue([]);
 
-      render(
+      renderWithRouter(
         <UnifiedHeroWorkspace
           inputText="https://doi.org/10.1145/3805774"
           onChangeText={vi.fn()}
@@ -364,7 +372,7 @@ describe("UnifiedHeroWorkspace Component", () => {
         />
       );
 
-      const searchInput = screen.getByPlaceholderText(/Tìm kiếm bài báo khoa học/i);
+      const searchInput = screen.getByPlaceholderText(/Search papers|Search academic papers/i);
       fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
       expect(searchSpy).toHaveBeenCalledWith("10.1145/3805774", 8);
@@ -374,7 +382,7 @@ describe("UnifiedHeroWorkspace Component", () => {
       vi.spyOn(discoveryApi, "search").mockResolvedValue([]);
       const onChangeText = vi.fn();
 
-      render(
+      renderWithRouter(
         <UnifiedHeroWorkspace
           inputText="Unknown Query 12345"
           onChangeText={onChangeText}
@@ -384,27 +392,157 @@ describe("UnifiedHeroWorkspace Component", () => {
         />
       );
 
-      const searchInput = screen.getByPlaceholderText(/Tìm kiếm bài báo khoa học/i);
+      const searchInput = screen.getByPlaceholderText(/Search papers|Search academic papers/i);
       fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
       await waitFor(() => {
         expect(
-          screen.getByText("Không tìm thấy bài báo phù hợp với yêu cầu này.")
+          screen.getByText("No papers found matching your query.")
         ).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Làm mới" })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Reset" })).toBeInTheDocument();
       });
 
-      // Click "Làm mới"
-      const resetBtn = screen.getByRole("button", { name: "Làm mới" });
+      // Click "Reset"
+      const resetBtn = screen.getByRole("button", { name: "Reset" });
       fireEvent.click(resetBtn);
 
       await waitFor(() => {
         expect(
-          screen.queryByText("Không tìm thấy bài báo phù hợp với yêu cầu này.")
+          screen.queryByText("No papers found matching your query.")
         ).not.toBeInTheDocument();
         expect(screen.getByText(/Attention Mechanism/i)).toBeInTheDocument();
       });
       expect(onChangeText).toHaveBeenCalledWith("");
+    });
+
+    it("toggles between Cards view and List view for search results", async () => {
+      vi.spyOn(discoveryApi, "search").mockResolvedValue([
+        {
+          title: "Graph Neural Networks in Action",
+          authors: ["Kipf et al."],
+          publication_year: 2022,
+          venue: "ICLR",
+          access_status: "open_access_pdf",
+          pdf_url: "https://arxiv.org/pdf/2201.00001.pdf",
+          citation_count: 320,
+          abstract: "A survey of graph neural networks and node representation learning.",
+        },
+      ]);
+
+      const onOpenPaper = vi.fn();
+      renderWithRouter(
+        <UnifiedHeroWorkspace
+          inputText=""
+          onChangeText={vi.fn()}
+          onSendChat={vi.fn()}
+          onIngestFile={vi.fn()}
+          onOpenPaper={onOpenPaper}
+        />
+      );
+
+      const chip = screen.getByText(/Graph Neural Networks/i);
+      fireEvent.click(chip);
+
+      await waitFor(() => {
+        expect(screen.getByTestId("scholarly-carousel-track")).toBeInTheDocument();
+        expect(screen.getByTestId("view-cards-btn")).toBeInTheDocument();
+        expect(screen.getByTestId("view-list-btn")).toBeInTheDocument();
+      });
+
+      // Switch to List view
+      fireEvent.click(screen.getByTestId("view-list-btn"));
+
+      await waitFor(() => {
+        expect(screen.getByTestId("scholarly-list-track")).toBeInTheDocument();
+        expect(screen.getByTestId("scholarly-list-item")).toBeInTheDocument();
+        expect(screen.getByText("Graph Neural Networks in Action")).toBeInTheDocument();
+        expect(screen.getByText(/320 citations/i)).toBeInTheDocument();
+      });
+
+      // Click Deep Read button in list view
+      fireEvent.click(screen.getByTestId("list-item-deep-read-btn"));
+      expect(onOpenPaper).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Graph Neural Networks in Action" })
+      );
+
+      // Switch back to Cards view
+      fireEvent.click(screen.getByTestId("view-cards-btn"));
+      await waitFor(() => {
+        expect(screen.getByTestId("scholarly-carousel-track")).toBeInTheDocument();
+        expect(screen.queryByTestId("scholarly-list-track")).not.toBeInTheDocument();
+      });
+    });
+
+    it("automatically syncs search query from URL params and executes search on mount", async () => {
+      const searchSpy = vi.spyOn(discoveryApi, "search").mockResolvedValue([
+        {
+          title: "Graph RAG Paper",
+          authors: ["Darren Edge et al."],
+          publication_year: 2024,
+          venue: "arXiv",
+          doi: null,
+          arxiv_id: "2404.16130",
+          abstract: "Graph RAG paper abstract.",
+          access_status: "open_access_pdf",
+          pdf_url: "https://arxiv.org/pdf/2404.16130.pdf",
+          is_peer_reviewed: false,
+        },
+      ]);
+
+      const onChangeText = vi.fn();
+      renderWithRouter(
+        <UnifiedHeroWorkspace
+          inputText=""
+          onChangeText={onChangeText}
+          onSendChat={vi.fn()}
+          onIngestFile={vi.fn()}
+          onOpenPaper={vi.fn()}
+        />,
+        ["/dashboard?tab=search&q=Graph+RAG"]
+      );
+
+      await waitFor(() => {
+        expect(searchSpy).toHaveBeenCalledWith("Graph RAG", 8);
+        expect(screen.getByText("Graph RAG Paper")).toBeInTheDocument();
+        expect(onChangeText).toHaveBeenCalledWith("Graph RAG");
+      });
+    });
+
+    it("updates URL search params when switching tabs", async () => {
+      let currentLocation = { search: "" };
+      function LocationTracker() {
+        const loc = useLocation();
+        currentLocation = loc;
+        return null;
+      }
+
+      render(
+        <MemoryRouter initialEntries={["/dashboard?tab=search&q=Attention"]}>
+          <LocationTracker />
+          <UnifiedHeroWorkspace
+            inputText="Attention"
+            onChangeText={vi.fn()}
+            onSendChat={vi.fn()}
+            onIngestFile={vi.fn()}
+            onOpenPaper={vi.fn()}
+          />
+        </MemoryRouter>
+      );
+
+      const researchBtn = screen.getByText(/Research/i);
+      fireEvent.click(researchBtn);
+
+      await waitFor(() => {
+        expect(currentLocation.search).toContain("tab=research");
+        expect(currentLocation.search).not.toContain("q=Attention");
+      });
+
+      const paperSearchBtn = screen.getByText(/Paper Search/i);
+      fireEvent.click(paperSearchBtn);
+
+      await waitFor(() => {
+        expect(currentLocation.search).toContain("tab=search");
+      });
     });
   });
 });

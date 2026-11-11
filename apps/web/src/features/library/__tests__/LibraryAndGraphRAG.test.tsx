@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { KnowledgeSubgraphViewer } from "../components/KnowledgeSubgraphViewer";
 import { BibliometricsPriorWorksCard } from "../components/BibliometricsPriorWorksCard";
-import { LibraryWorkspaceView } from "../components/LibraryWorkspaceView";
+import { GraphRagAssistantFab } from "../components/GraphRagAssistantFab";
 import { libraryApi } from "../api/libraryApi";
 import type { GraphSubgraph, BibliometricsResponseData } from "../types";
 
@@ -219,7 +219,7 @@ describe("BibliometricsPriorWorksCard", () => {
   it("displays shared reference count between paper pairs in coupling_edges", () => {
     render(<BibliometricsPriorWorksCard data={mockBibliometrics} />);
 
-    expect(screen.getByText(/4 tài liệu tham khảo chung/i)).toBeInTheDocument();
+    expect(screen.getByText(/4 shared references|4 tài liệu tham khảo chung/i)).toBeInTheDocument();
   });
 });
 
@@ -236,7 +236,7 @@ describe("LibraryWorkspaceView GraphRAG Search", () => {
       meta: { matched_entities: 6 },
     });
 
-    renderWithProviders(<LibraryWorkspaceView />);
+    renderWithProviders(<GraphRagAssistantFab folderId={null} />);
 
     // Open floating GraphRAG assistant
     const fab = screen.getByRole("button", { name: /Trợ lý GraphRAG/i });
@@ -244,7 +244,7 @@ describe("LibraryWorkspaceView GraphRAG Search", () => {
     fireEvent.click(fab);
 
     // Type query in smart search box inside drawer
-    const searchInput = screen.getByPlaceholderText(/Đặt câu hỏi đối chiếu, tổng hợp tri thức/i);
+    const searchInput = screen.getByPlaceholderText(/Ask a question|Đặt câu hỏi đối chiếu, tổng hợp tri thức/i);
     fireEvent.change(searchInput, { target: { value: "Transformer BLEU accuracy" } });
 
     // Submit search
@@ -252,12 +252,15 @@ describe("LibraryWorkspaceView GraphRAG Search", () => {
     fireEvent.click(submitBtn);
 
     await waitFor(() => {
-      expect(querySpy).toHaveBeenCalledWith({
-        query: "Transformer BLEU accuracy",
-        mode: "auto",
-        folder_id: null,
-        top_k: 5,
-      });
+      expect(querySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: "Transformer BLEU accuracy",
+          mode: "auto",
+          folder_id: null,
+          top_k: 5,
+          model: "gpt-6-luna",
+        })
+      );
     });
 
     // Check synthesized answer is displayed

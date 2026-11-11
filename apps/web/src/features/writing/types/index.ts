@@ -145,3 +145,28 @@ export interface DraftAssetListResponse {
   total: number;
 }
 
+// =============================================================================
+// Multi-Thread Chat Types (/drafts/{id}/threads)
+// =============================================================================
+
+export interface DraftThreadResponse {
+  id: string;
+  title: string;
+  workspace_type: "writing" | string;
+  draft_id?: string | null;
+  created_at: string;
+  updated_at: string;
+  message_count?: number;
+}
+
+export interface DraftMessageItem {
+  id: string;
+  thread_id?: string | null;
+  role: "user" | "assistant" | "system" | string;
+  content: string;
+  tool_calls?: any;
+  compile_attempts?: number;
+  created_at: string;
+}
+
+

@@ -1,5 +1,6 @@
 """API Endpoints for Research Sessions (Module 1: Dual-Pane Research Workspace)."""
 
+from typing import Literal
 from uuid import UUID, uuid4
 
 import structlog
@@ -22,6 +23,9 @@ from api.schemas.envelope import PaginationLinks, PaginationMeta, ResponseMeta
 from api.schemas.error import ErrorResponse
 from api.schemas.session import (
     SessionAddDocumentRequest,
+    SessionBatchActionEnvelope,
+    SessionBatchArchiveRequest,
+    SessionBatchDeleteRequest,
     SessionChatMessageRequest,
     SessionCreateRequest,
     SessionHistoryEnvelope,
@@ -437,6 +441,9 @@ async def create_session(
         title=payload.title,
         initial_document_ids=payload.initial_document_ids,
         include_documents=include_documents,
+        workspace_type=payload.workspace_type,
+        draft_id=payload.draft_id,
+        folder_id=payload.folder_id,
     )
 
     response.headers["Location"] = f"/api/v1/sessions/{data.id}"
@@ -474,6 +481,11 @@ async def list_sessions(
         False, description="Bao gồm cả các phiên đã lưu trữ quá hạn TTL"
     ),
     q: str | None = Query(None, description="Từ khóa tìm kiếm theo tiêu đề phiên"),
+    workspace_type: Literal["all", "reading", "writing", "graph"] = Query(
+        "all", description="Bộ lọc loại không gian làm việc (all, reading, writing, graph)"
+    ),
+    draft_id: UUID | None = Query(None, description="Lọc theo UUID bản thảo liên kết"),
+    folder_id: UUID | None = Query(None, description="Lọc theo UUID thư mục liên kết"),
     current_user: UserModel = Depends(get_current_user),
     session_service: SessionService = Depends(get_session_service),
 ) -> SessionHistoryEnvelope:
@@ -484,6 +496,9 @@ async def list_sessions(
         per_page=per_page,
         include_archived=include_archived,
         query=q,
+        workspace_type=workspace_type,
+        draft_id=draft_id,
+        folder_id=folder_id,
     )
     total_pages = (total + per_page - 1) // per_page if total > 0 else 0
 
@@ -504,6 +519,79 @@ async def list_sessions(
         last=f"/api/v1/sessions?page={max(1, total_pages)}&per_page={per_page}",
     )
     return SessionHistoryEnvelope(data=items, meta=meta, links=links)
+
+
+# ==============================================================================
+# POST /api/v1/sessions:batch-delete (Xóa hàng loạt phiên nghiên cứu)
+# ==============================================================================
+@router.post(
+    ":batch-delete",
+    response_model=SessionBatchActionEnvelope,
+    summary="Xóa hàng loạt phiên nghiên cứu (Batch Delete)",
+    description="Xóa vĩnh viễn nhiều phiên nghiên cứu thuộc quyền sở hữu của người dùng hiện tại.",
+    responses={
+        200: {"description": "Xóa hàng loạt thành công."},
+        422: {"model": ErrorResponse, "description": "Dữ liệu không hợp lệ."},
+    },
+)
+@router.post(
+    "/batch-delete",
+    response_model=SessionBatchActionEnvelope,
+    include_in_schema=False,
+)
+@router.post(
+    "/:batch-delete",
+    response_model=SessionBatchActionEnvelope,
+    include_in_schema=False,
+)
+async def batch_delete_sessions(
+    payload: SessionBatchDeleteRequest,
+    current_user: UserModel = Depends(get_current_user),
+    session_service: SessionService = Depends(get_session_service),
+) -> SessionBatchActionEnvelope:
+    """Batch delete sessions belonging to current user."""
+    result = await session_service.batch_delete_sessions(
+        user_id=current_user.id,
+        session_ids=payload.ids,
+    )
+    return SessionBatchActionEnvelope(data=result, meta=ResponseMeta())
+
+
+# ==============================================================================
+# POST /api/v1/sessions:batch-archive (Lưu trữ / Hoàn tác lưu trữ hàng loạt)
+# ==============================================================================
+@router.post(
+    ":batch-archive",
+    response_model=SessionBatchActionEnvelope,
+    summary="Lưu trữ / Hoàn tác lưu trữ hàng loạt phiên nghiên cứu (Batch Archive)",
+    description="Lưu trữ hoặc hoàn tác lưu trữ hàng loạt phiên nghiên cứu của người dùng.",
+    responses={
+        200: {"description": "Lưu trữ / Hoàn tác thành công."},
+        422: {"model": ErrorResponse, "description": "Dữ liệu không hợp lệ."},
+    },
+)
+@router.post(
+    "/batch-archive",
+    response_model=SessionBatchActionEnvelope,
+    include_in_schema=False,
+)
+@router.post(
+    "/:batch-archive",
+    response_model=SessionBatchActionEnvelope,
+    include_in_schema=False,
+)
+async def batch_archive_sessions(
+    payload: SessionBatchArchiveRequest,
+    current_user: UserModel = Depends(get_current_user),
+    session_service: SessionService = Depends(get_session_service),
+) -> SessionBatchActionEnvelope:
+    """Batch archive or unarchive sessions belonging to current user."""
+    result = await session_service.batch_archive_sessions(
+        user_id=current_user.id,
+        session_ids=payload.ids,
+        is_archived=payload.is_archived,
+    )
+    return SessionBatchActionEnvelope(data=result, meta=ResponseMeta())
 
 
 # ==============================================================================
@@ -745,6 +833,11 @@ async def remove_document_from_session(
         404: {"model": ErrorResponse, "description": "Phiên không tồn tại."},
         403: {"model": ErrorResponse, "description": "Phiên đã bị lưu trữ."},
     },
+)
+@router.post(
+    "/{id}/chat",
+    summary="# 52b. Gửi câu hỏi & Stream SSE (Alias for /{id}/messages)",
+    include_in_schema=False,
 )
 async def post_session_message(
     id: UUID,

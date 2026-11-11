@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, Sparkles } from "lucide-react";
+import { ChevronDown, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export interface ReasoningThinkingAccordionProps {
@@ -12,7 +12,7 @@ export interface ReasoningThinkingAccordionProps {
 /**
  * Scholarly Chain-of-Thought Reasoning Accordion:
  * Displays active thinking state with shimmer animation during streaming inference,
- * and collapses into a "✓ Thinking Finished" accordion once reasoning concludes.
+ * and collapses into a "Thinking Finished" accordion once reasoning concludes.
  */
 export function ReasoningThinkingAccordion({
   thoughtContent = "",
@@ -34,49 +34,47 @@ export function ReasoningThinkingAccordion({
   return (
     <div
       data-testid="reasoning-thinking-accordion"
-      className={cn(
-        "rounded-xl border border-hairline/70 dark:border-zinc-800 bg-sand-50/70 dark:bg-zinc-900/60 overflow-hidden my-2 text-xs transition-all duration-200",
-        className
-      )}
+      className={cn("my-2 text-xs", className)}
     >
       <button
         type="button"
         onClick={toggleOpen}
         aria-expanded={isOpen}
-        className="w-full flex items-center justify-between px-3.5 py-2.5 select-none text-left font-medium transition-colors hover:bg-sand-100/50 dark:hover:bg-zinc-800/50 cursor-pointer"
+        aria-controls="reasoning-thought-content"
+        className="group inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors select-none py-1 px-1.5 -ml-1.5 rounded cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400"
       >
         {isStreaming ? (
-          <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-medium">
-            <Sparkles className="w-4 h-4 animate-spin text-amber-500" style={{ animationDuration: "3s" }} />
-            <span className="font-medium tracking-tight animate-pulse">
+          <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-medium">
+            <Sparkles className="w-3.5 h-3.5 animate-spin text-amber-500 shrink-0" style={{ animationDuration: "3s" }} />
+            <span className="font-medium tracking-tight animate-pulse font-mono text-xs">
               Thinking...
             </span>
           </div>
         ) : (
-          <div className="flex items-center gap-2">
-            <span className="flex items-center justify-center w-4 h-4 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[11px] font-bold">
+          <div className="flex items-center gap-1.5">
+            <span className="flex items-center justify-center w-3.5 h-3.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold shrink-0">
               ✓
             </span>
-            <span className="tracking-tight text-ink/80 dark:text-zinc-300">
+            <span className="font-medium tracking-tight text-zinc-600 dark:text-zinc-300 font-mono text-xs">
               Thinking Finished
             </span>
           </div>
         )}
 
-        <div className="flex items-center gap-1.5 text-ink-muted/70 dark:text-zinc-500">
-          {isOpen ? (
-            <ChevronDown className="w-3.5 h-3.5" />
-          ) : (
-            <ChevronRight className="w-3.5 h-3.5" />
+        <ChevronDown
+          className={cn(
+            "w-3.5 h-3.5 text-zinc-400 transition-transform duration-200 shrink-0",
+            isOpen && "rotate-180"
           )}
-        </div>
+        />
       </button>
 
       {/* Collapsible Chain-of-Thought Content */}
       {isOpen && (
         <div
+          id="reasoning-thought-content"
           data-testid="reasoning-thought-content"
-          className="px-3.5 py-2.5 border-t border-hairline/60 dark:border-zinc-800 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-muted dark:text-zinc-400 bg-sand-100/30 dark:bg-zinc-950/40"
+          className="border-l-2 border-stone-200 dark:border-stone-800 pl-3.5 my-2 text-xs text-zinc-600 dark:text-zinc-400 font-sans leading-relaxed whitespace-pre-wrap"
         >
           {thoughtContent}
         </div>

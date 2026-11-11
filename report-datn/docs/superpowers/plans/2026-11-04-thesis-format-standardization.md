@@ -8,7 +8,7 @@
 
 **Tech Stack:** XeLaTeX, TeX Live 2024, `fontspec` (Times New Roman), `scrextend` (13pt), `setspace` (`\setstretch{1.45}`), `tocloft`, `tabularx`, TikZ, Python 3.12 (pytest, PyPDF/pdftotext).
 
-**Spec:** `/home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn/docs/superpowers/specs/2026-11-04-thesis-format-hieupdf-design.md`
+**Spec:** `report-datn/docs/superpowers/specs/2026-11-04-thesis-format-hieupdf-design.md`
 
 ## Global Constraints
 
@@ -37,7 +37,7 @@
 ### Task 1: Setup Automated Verification Suite
 
 **Files:**
-- Create: `/home/dammanhdungvn/Downloads/Workspace/VeriScholar/tests/report_datn/test_thesis_format_hieu.py`
+- Create: `tests/report_datn/test_thesis_format_hieu.py`
 
 **Interfaces:**
 - Consumes: `report-datn/` LaTeX source files and `report-datn/main.pdf`.
@@ -116,13 +116,13 @@ def test_all_external_figures_png():
 
 - [ ] **Step 2: Run test suite to verify failures**
 
-Run: `cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py -v`
+Run: `cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py -v`
 Expected: FAIL on multiple checks (line compression, table fonts, bia_phu title, body italics).
 
 - [ ] **Step 3: Commit initial test suite**
 
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar
+cd .
 git add tests/report_datn/test_thesis_format_hieu.py
 git commit -m "test: add automated test suite for HIeu.pdf formatting requirements"
 ```
@@ -163,13 +163,13 @@ git commit -m "test: add automated test suite for HIeu.pdf formatting requiremen
 
 - [ ] **Step 3: Run pytest to verify configuration checks pass**
 
-Run: `cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py -k "test_no_line_compression or test_toc_non_bold" -v`
+Run: `cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py -k "test_no_line_compression or test_toc_non_bold" -v`
 Expected: PASS
 
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn
+cd report-datn
 git add config/preamble.tex main.tex
 git commit -m "fix(config): enforce uncompressed 1.5 line spacing and non-bold TOC"
 ```
@@ -218,13 +218,13 @@ git commit -m "fix(config): enforce uncompressed 1.5 line spacing and non-bold T
 
 - [ ] **Step 6: Run pytest on frontmatter checks**
 
-Run: `cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py -k "frontmatter or cover or role or date" -v`
+Run: `cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py -k "frontmatter or cover or role or date" -v`
 Expected: PASS
 
 - [ ] **Step 7: Commit**
 
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn
+cd report-datn
 git add frontmatter/bia_chinh.tex frontmatter/bia_phu.tex frontmatter/phieu_giao_de_tai.tex frontmatter/de_cuong_datn.tex frontmatter/loi_cam_on.tex
 git commit -m "fix(frontmatter): align covers and admin forms 100% with HIeu.pdf"
 ```
@@ -252,13 +252,13 @@ git commit -m "fix(frontmatter): align covers and admin forms 100% with HIeu.pdf
 
 - [ ] **Step 3: Run pytest on TOC checks**
 
-Run: `cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py -k "toc" -v`
+Run: `cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py -k "toc" -v`
 Expected: PASS
 
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn
+cd report-datn
 git add frontmatter/muc_luc.tex frontmatter/danh_muc_hinh.tex frontmatter/danh_muc_bang.tex
 git commit -m "fix(toc): add self-referencing entry MỤC LỤC at page 1 and standardize listing"
 ```
@@ -297,13 +297,13 @@ git commit -m "fix(toc): add self-referencing entry MỤC LỤC at page 1 and st
 
 - [ ] **Step 4: Run pytest on body typography and citation checks**
 
-Run: `cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py -k "test_no_arbitrary_bold_or_italic_in_body" -v`
+Run: `cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py -k "test_no_arbitrary_bold_or_italic_in_body" -v`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn
+cd report-datn
 git add chapters/
 git commit -m "fix(chapters): prune redundant citations, strip body bold/italic, enforce 13pt in tables"
 ```
@@ -332,13 +332,13 @@ git commit -m "fix(chapters): prune redundant citations, strip body bold/italic,
 
 - [ ] **Step 3: Run pytest on figure checks**
 
-Run: `cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py -k "test_all_external_figures_png" -v`
+Run: `cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py -k "test_all_external_figures_png" -v`
 Expected: PASS
 
 - [ ] **Step 4: Commit**
 
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn
+cd report-datn
 git add figures/ chapters/ch4/
 git commit -m "fix(figures): ensure 100% PNG format and generous A4 display width"
 ```
@@ -372,7 +372,7 @@ git commit -m "fix(figures): ensure 100% PNG format and generous A4 display widt
 - [ ] **Step 2: Commit**
 
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn
+cd report-datn
 git add AGENTS.md
 git commit -m "docs(agents): update AGENTS.md with 11 immutable thesis format commandments"
 ```
@@ -393,7 +393,7 @@ git commit -m "docs(agents): update AGENTS.md with 11 immutable thesis format co
 - [ ] **Step 1: Execute two-pass XeLaTeX compilation**
 
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn
+cd report-datn
 xelatex -interaction=nonstopmode main.tex
 xelatex -interaction=nonstopmode main.tex
 ```
@@ -402,7 +402,7 @@ Expected: Exit code 0, non-empty `main.pdf`, 0 fatal errors.
 - [ ] **Step 2: Run full automated acceptance tests**
 
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar
+cd .
 .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py -v
 .venv/bin/python3 scripts/verify_thesis_format.py
 ```
@@ -415,7 +415,7 @@ Expected: 100% tests PASS.
 - [ ] **Step 4: Final commit and synchronization**
 
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn
+cd report-datn
 git add main.pdf
 git commit -m "build(pdf): publish standardized thesis PDF conforming 100% to HIeu.pdf"
 ```

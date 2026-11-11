@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "langfuse": {
+      "command": "python3",
+      "args": [
+        "scripts/langfuse_mcp_server.py"
+      ],
+      "env": {
+        "PYTHONUNBUFFERED": "1"
+      }
+    }
+  }
+}

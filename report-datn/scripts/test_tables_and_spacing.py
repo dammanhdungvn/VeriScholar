@@ -51,6 +51,27 @@ def test_global_parindent_is_1cm():
     )
 
 
+def test_global_parskip_is_zero():
+    """Đảm bảo khoảng cách đoạn Before = After = 0pt (\\parskip = 0pt)."""
+    preamble = CONFIG_DIR / "preamble.tex"
+    content = preamble.read_text(encoding="utf-8")
+    assert "\\setlength{\\parskip}{0pt}" in content, (
+        "Thiếu \\setlength{\\parskip}{0pt} trong config/preamble.tex"
+    )
+
+
+def test_agents_md_contains_spacing_and_line_spacing_standards():
+    """Đảm bảo AGENTS.md đặc tả đầy đủ quy chuẩn Before = After = 0pt
+    và Line spacing = 1.5 lines.
+    """
+    agents_md = Path(__file__).resolve().parent.parent / "AGENTS.md"
+    content = agents_md.read_text(encoding="utf-8")
+    assert "Before = 0 pt" in content or "Before = 0pt" in content
+    assert "After = 0 pt" in content or "After = 0pt" in content
+    assert "\\setlength{\\parskip}{0pt}" in content
+    assert "1.5 lines" in content
+
+
 def test_phieu_giao_de_tai_matches_hieu_pdf():
     """Đảm bảo Phiếu giao đề tài khớp 100% mẫu khoa và HIeu.pdf trang 3-4."""
     phieu_file = FRONTMATTER_DIR / "phieu_giao_de_tai.tex"

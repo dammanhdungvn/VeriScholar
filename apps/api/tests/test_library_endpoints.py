@@ -261,9 +261,48 @@ async def test_toggle_star_document_lifecycle(
         or data_off.get("graph_extraction_status") == "pruned"
     )
 
-    # Verify db state updated
+    # Verify db state updated: is_starred is False, but is_persistent remains True (paper not deleted/evicted from library)
     await db_session.refresh(doc)
     assert doc.is_starred is False
+    assert doc.is_persistent is True
+
+    # 4. Direct library document (is_persistent=True, is_starred=False): toggle star ON and OFF
+    doc_direct = DocumentModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        filename="direct_lib_paper.pdf",
+        title="Direct Library Paper",
+        content_hash="hash_direct_lib_01",
+        file_size_bytes=4096,
+        status="ready",
+        access_status="open_access_pdf",
+        is_starred=False,
+        is_persistent=True,
+    )
+    db_session.add(doc_direct)
+    await db_session.commit()
+
+    # Toggle Star ON on direct library paper
+    res_direct_on = await async_client.post(
+        f"/api/v1/documents/{doc_direct.id}:toggle-star",
+        headers=auth_headers,
+        json={},
+    )
+    assert res_direct_on.status_code == 200
+    await db_session.refresh(doc_direct)
+    assert doc_direct.is_starred is True
+    assert doc_direct.is_persistent is True
+
+    # Toggle Star OFF on direct library paper
+    res_direct_off = await async_client.post(
+        f"/api/v1/documents/{doc_direct.id}:toggle-star",
+        headers=auth_headers,
+        json={},
+    )
+    assert res_direct_off.status_code == 200
+    await db_session.refresh(doc_direct)
+    assert doc_direct.is_starred is False
+    assert doc_direct.is_persistent is True
 
 
 @pytest.mark.asyncio
@@ -523,3 +562,205 @@ async def test_get_library_graph_citation_counts_and_communities(
     assert "language representation" in node_a["metadata"]["abstract"]
     assert node_a["community_id"] is not None
     assert node_b["community_id"] is not None
+
+
+# ==============================================================================
+# 5. GET /api/v1/documents with folder_id pagination filter
+# ==============================================================================
+
+
+@pytest.mark.asyncio
+async def test_list_documents_with_folder_id_filters_correctly(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    current_user: UserModel,
+    db_session: AsyncSession,
+) -> None:
+    # 1. Create folders
+    folder_target = FolderModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        name="Target Folder",
+        color="#3B82F6",
+    )
+    folder_other = FolderModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        name="Other Folder",
+        color="#EF4444",
+    )
+    db_session.add_all([folder_target, folder_other])
+    await db_session.flush()
+
+    # 2. Create documents: 2 in target folder, 1 in other folder, 1 unassigned
+    doc_in_target_1 = DocumentModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        filename="folder_doc_1.pdf",
+        title="Folder Paper 1",
+        content_hash="hash_folder_doc_1_" + uuid4().hex,
+        file_size_bytes=1024,
+        is_persistent=True,
+        folder_id=folder_target.id,
+        status="completed",
+    )
+    doc_in_target_2 = DocumentModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        filename="folder_doc_2.pdf",
+        title="Folder Paper 2",
+        content_hash="hash_folder_doc_2_" + uuid4().hex,
+        file_size_bytes=1024,
+        is_persistent=True,
+        folder_id=folder_target.id,
+        status="completed",
+    )
+    doc_in_other = DocumentModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        filename="other_doc.pdf",
+        title="Other Paper",
+        content_hash="hash_other_doc_" + uuid4().hex,
+        file_size_bytes=1024,
+        is_persistent=True,
+        folder_id=folder_other.id,
+        status="completed",
+    )
+    doc_unassigned = DocumentModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        filename="unassigned_doc.pdf",
+        title="Unassigned Paper",
+        content_hash="hash_unassigned_doc_" + uuid4().hex,
+        file_size_bytes=1024,
+        is_persistent=True,
+        folder_id=None,
+        status="completed",
+    )
+    db_session.add_all([doc_in_target_1, doc_in_target_2, doc_in_other, doc_unassigned])
+    await db_session.commit()
+
+    # Query /api/v1/documents with folder_id
+    res = await async_client.get(
+        f"/api/v1/documents?folder_id={folder_target.id}&page=1&per_page=10",
+        headers=auth_headers,
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["meta"]["total"] == 2
+    assert body["meta"]["page"] == 1
+    assert len(body["data"]) == 2
+    returned_ids = {doc["id"] for doc in body["data"]}
+    assert str(doc_in_target_1.id) in returned_ids
+    assert str(doc_in_target_2.id) in returned_ids
+    assert str(doc_in_other.id) not in returned_ids
+    assert str(doc_unassigned.id) not in returned_ids
+
+
+@pytest.mark.asyncio
+async def test_get_library_graph_deduplicates_duplicate_paper_nodes(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    current_user: UserModel,
+    db_session: AsyncSession,
+) -> None:
+    """Verify that multiple GraphNodeModel entries for the same paper are merged to a single canonical node and edges are remapped."""
+    from api.db.models.graph import GraphEdgeModel, GraphNodeModel
+
+    # 1. Create two persistent documents
+    doc_transformer = DocumentModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        filename="Attention Is All You Need.pdf",
+        title="Attention Is All You Need",
+        content_hash="hash_transformer_" + uuid4().hex,
+        file_size_bytes=1024,
+        is_persistent=True,
+        status="completed",
+        publication_year=2017,
+        parsed_metadata={"abstract": "Transformer model based on attention."},
+    )
+    doc_bert = DocumentModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        filename="BERT.pdf",
+        title="BERT: Pre-training",
+        content_hash="hash_bert_" + uuid4().hex,
+        file_size_bytes=1024,
+        is_persistent=True,
+        status="completed",
+        publication_year=2018,
+        parsed_metadata={"abstract": "Bidirectional encoder representations."},
+    )
+    db_session.add_all([doc_transformer, doc_bert])
+
+    # 2. Primary GraphNode for Transformer (has document_id)
+    node_trans_primary = GraphNodeModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        document_id=doc_transformer.id,
+        canonical_name="Attention Is All You Need",
+        display_name="Attention Is All You Need",
+        node_type="Paper",
+        metadata_json={"source": "seed"},
+    )
+    # 3. Ghost duplicate GraphNode for Transformer (document_id is None, created from citation extraction)
+    node_trans_ghost = GraphNodeModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        document_id=None,
+        canonical_name="attention is all you need",
+        display_name="Attention Is All You Need",
+        node_type="Paper",
+        metadata_json={"source": "reference_extraction"},
+    )
+    # 4. Primary GraphNode for BERT
+    node_bert_primary = GraphNodeModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        document_id=doc_bert.id,
+        canonical_name="BERT: Pre-training",
+        display_name="BERT: Pre-training",
+        node_type="Paper",
+        metadata_json={"source": "seed"},
+    )
+    db_session.add_all([node_trans_primary, node_trans_ghost, node_bert_primary])
+    await db_session.flush()
+
+    # 5. Citation edge: BERT cites the ghost node (not the primary node)
+    edge_citation = GraphEdgeModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        source_node_id=node_bert_primary.id,
+        target_node_id=node_trans_ghost.id,
+        edge_type="CITES",
+        weight=1.0,
+    )
+    db_session.add(edge_citation)
+    await db_session.commit()
+
+    # 6. Fetch graph via API
+    res = await async_client.get("/api/v1/library/graph", headers=auth_headers)
+    assert res.status_code == 200
+    data = res.json()["data"]
+
+    # Deduplication assertions:
+    paper_nodes = [n for n in data["nodes"] if n["type"] == "Paper"]
+    paper_labels = [n["label"] for n in paper_nodes]
+
+    # Exactly 2 distinct paper labels, zero duplicates
+    assert len(paper_nodes) == 2
+    assert "Attention Is All You Need" in paper_labels
+    assert "BERT: Pre-training" in paper_labels
+
+    # Primary node was preserved, ghost node was removed
+    paper_ids = {n["id"] for n in paper_nodes}
+    assert str(node_trans_primary.id) in paper_ids
+    assert str(node_trans_ghost.id) not in paper_ids
+
+    # Citation edge was remapped from ghost node to primary node
+    assert len(data["edges"]) == 1
+    edge = data["edges"][0]
+    assert edge["source"] == str(node_bert_primary.id)
+    assert edge["target"] == str(node_trans_primary.id)
+    assert edge["relation"] == "CITES"

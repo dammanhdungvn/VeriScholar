@@ -21,6 +21,18 @@ class DocumentUploadResponseData(BaseModel):
 
     id: UUID = Field(description="Unique document ID")
     filename: str = Field(description="Original uploaded filename")
+    title: str | None = Field(
+        default=None,
+        description="Extracted academic paper title if available",
+    )
+    authors: list[str] | None = Field(
+        default=None,
+        description="Extracted or cataloged paper authors",
+    )
+    publication_year: int | None = Field(
+        default=None,
+        description="Academic publication year",
+    )
     file_size_bytes: int = Field(description="Total file size in bytes")
     content_hash: str = Field(description="SHA-256 content digest")
     status: str = Field(description="Document processing status")
@@ -57,6 +69,26 @@ class DocumentListItem(BaseModel):
         description="Whether document is permanently saved to library",
     )
     created_at: datetime = Field(description="Document creation timestamp")
+    folder_id: UUID | None = Field(
+        default=None,
+        description="Associated folder UUID if categorized",
+    )
+    starred_at: datetime | None = Field(
+        default=None,
+        description="Timestamp when document was starred, or None",
+    )
+    is_starred: bool = Field(
+        default=False,
+        description="Whether document is starred in user library",
+    )
+    authors: list[str] | None = Field(
+        default=None,
+        description="Extracted or cataloged paper authors",
+    )
+    publication_year: int | None = Field(
+        default=None,
+        description="Academic publication year",
+    )
 
 
 class DocumentListPaginatedEnvelope(PaginatedResponseEnvelope[DocumentListItem]):
@@ -191,6 +223,14 @@ class DocumentStarResponseData(BaseModel):
         default=True,
         description="Whether document is permanently saved to library (always True after star)",
     )
+    is_starred: bool = Field(
+        default=True,
+        description="Whether document is currently starred",
+    )
+    starred_at: datetime | None = Field(
+        default=None,
+        description="Timestamp when document was starred",
+    )
     folder_id: UUID | None = Field(
         default=None,
         description="Associated folder UUID if organized into a folder",
@@ -217,6 +257,7 @@ class DocumentToggleStarResponseData(BaseModel):
 
     document_id: UUID = Field(description="Unique document identifier")
     is_starred: bool = Field(description="Whether document is currently starred")
+    starred_at: datetime | None = Field(default=None, description="Timestamp when starred")
     folder_id: UUID | None = Field(default=None, description="Associated folder identifier")
     graph_extraction_status: str = Field(
         description="Graph extraction lifecycle status: 'queued' or 'pruned'"
@@ -228,6 +269,7 @@ class DocumentToggleStarEnvelope(SingleResponseEnvelope[DocumentToggleStarRespon
 
     document_id: UUID | None = Field(default=None, description="Direct mirror of document_id")
     is_starred: bool | None = Field(default=None, description="Direct mirror of is_starred")
+    starred_at: datetime | None = Field(default=None, description="Direct mirror of starred_at")
     folder_id: UUID | None = Field(default=None, description="Direct mirror of folder_id")
     graph_extraction_status: str | None = Field(
         default=None, description="Direct mirror of graph_extraction_status"

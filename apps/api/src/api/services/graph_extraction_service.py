@@ -20,7 +20,9 @@ from api.services.embedding_service import EmbeddingService
 from core.services.graph_extractor import (
     VALID_EDGE_TYPES,
     VALID_NODE_TYPES,
+    ExtractedConcept,
     ExtractedEntity,
+    ExtractedFormula,
     ExtractedGraphPayload,
     ExtractedRelation,
     MetricContextTuple,
@@ -107,7 +109,14 @@ class GraphExtractionService:
                             "properties": {
                                 "type": {
                                     "type": "string",
-                                    "enum": ["Paper", "Method", "Dataset", "MetricResult"],
+                                    "enum": [
+                                        "Paper",
+                                        "Method",
+                                        "Dataset",
+                                        "MetricResult",
+                                        "Concept",
+                                        "Formula",
+                                    ],
                                 },
                                 "name": {"type": "string"},
                                 "description": {"type": ["string", "null"]},
@@ -152,7 +161,16 @@ class GraphExtractionService:
                                 "target_name": {"type": "string"},
                                 "type": {
                                     "type": "string",
-                                    "enum": ["PROPOSES", "EVALUATED_ON", "ACHIEVES", "CITES"],
+                                    "enum": [
+                                        "PROPOSES",
+                                        "EVALUATED_ON",
+                                        "ACHIEVES",
+                                        "CITES",
+                                        "REQUIRES",
+                                        "DERIVES_FROM",
+                                        "SOLVES_BOTTLENECK",
+                                        "DEFINED_IN",
+                                    ],
                                 },
                                 "page_number": {"type": "integer"},
                             },
@@ -160,16 +178,56 @@ class GraphExtractionService:
                             "additionalProperties": False,
                         },
                     },
+                    "formulas": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string"},
+                                "latex": {"type": "string"},
+                                "bottleneck_solved": {"type": ["string", "null"]},
+                                "prerequisite_names": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                },
+                                "page_number": {"type": "integer"},
+                            },
+                            "required": [
+                                "name",
+                                "latex",
+                                "bottleneck_solved",
+                                "prerequisite_names",
+                                "page_number",
+                            ],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "concepts": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string"},
+                                "description": {"type": ["string", "null"]},
+                                "domain": {"type": ["string", "null"]},
+                                "page_number": {"type": "integer"},
+                            },
+                            "required": ["name", "description", "domain", "page_number"],
+                            "additionalProperties": False,
+                        },
+                    },
                 },
-                "required": ["entities", "relations"],
+                "required": ["entities", "relations", "formulas", "concepts"],
                 "additionalProperties": False,
             },
         }
 
         system_prompt = (
             "You are an academic knowledge graph extractor for scholarly literature. "
-            "Extract entities (Paper, Method, Dataset, MetricResult) and directed relations "
-            "(PROPOSES, EVALUATED_ON, ACHIEVES, CITES) adhering strictly to the schema."
+            "Extract entities (Paper, Method, Dataset, MetricResult, Concept, Formula) "
+            "and directed relations (PROPOSES, EVALUATED_ON, ACHIEVES, CITES, "
+            "REQUIRES, DERIVES_FROM, SOLVES_BOTTLENECK, DEFINED_IN) "
+            "adhering strictly to the schema."
         )
 
         headers = {
@@ -227,6 +285,8 @@ class GraphExtractionService:
         """Deterministic regex-based fallback extractor for tests and offline usage."""
         entities: list[ExtractedEntity] = []
         relations: list[ExtractedRelation] = []
+        formulas: list[ExtractedFormula] = []
+        concepts: list[ExtractedConcept] = []
 
         seen_entities: dict[str, ExtractedEntity] = {}
 
@@ -234,10 +294,10 @@ class GraphExtractionService:
         lines = [line.strip() for line in text.splitlines() if line.strip()]
 
         entity_pattern = re.compile(
-            r"^(Paper|Method|Dataset|MetricResult)\s*:\s*(.+)$", re.IGNORECASE
+            r"^(Paper|Method|Dataset|MetricResult|Concept|Formula)\s*:\s*(.+)$", re.IGNORECASE
         )
         relation_pattern = re.compile(
-            r"^(.+?)\s+(PROPOSES|EVALUATED_ON|ACHIEVES|CITES)\s+(.+?)(?:\s*\(p\.?(\d+)\))?$",
+            r"^(.+?)\s+(PROPOSES|EVALUATED_ON|ACHIEVES|CITES|REQUIRES|DERIVES_FROM|SOLVES_BOTTLENECK|DEFINED_IN)\s+(.+?)(?:\s*\(p\.?(\d+)\))?$",
             re.IGNORECASE,
         )
 
@@ -272,6 +332,49 @@ class GraphExtractionService:
                                 ctx_dict[k] = v
                     if ctx_dict:
                         context_tuple = MetricContextTuple(**ctx_dict)
+
+                if etype == "Formula":
+                    f_name = clean_name
+                    f_latex = ""
+                    f_vars: dict[str, Any] = {}
+                    f_prereqs: list[str] = []
+                    f_bottleneck: str | None = None
+
+                    if "|" in clean_name:
+                        parts = [p.strip() for p in clean_name.split("|")]
+                        f_name = parts[0]
+                        for part in parts[1:]:
+                            if "=" in part:
+                                k, v = part.split("=", 1)
+                                k, v = k.strip().lower(), v.strip()
+                                if k == "latex":
+                                    f_latex = v
+                                elif k in ("prerequisites", "prereqs"):
+                                    f_prereqs = [x.strip() for x in v.split(",") if x.strip()]
+                                elif k in ("bottleneck", "bottleneck_solved"):
+                                    f_bottleneck = v
+                                elif k == "variables":
+                                    for v_item in v.split(","):
+                                        if ":" in v_item:
+                                            vk, vv = v_item.split(":", 1)
+                                            f_vars[vk.strip()] = vv.strip()
+                    clean_name = f_name
+                    formula_obj = ExtractedFormula(
+                        name=f_name,
+                        latex=f_latex,
+                        variables=f_vars,
+                        bottleneck_solved=f_bottleneck,
+                        prerequisite_names=f_prereqs,
+                        page_number=1,
+                    )
+                    formulas.append(formula_obj)
+                elif etype == "Concept":
+                    concept_obj = ExtractedConcept(
+                        name=clean_name,
+                        description=None,
+                        page_number=1,
+                    )
+                    concepts.append(concept_obj)
 
                 entity = ExtractedEntity(
                     type=etype,  # type: ignore[arg-type]
@@ -364,7 +467,12 @@ class GraphExtractionService:
                             )
                         )
 
-        return ExtractedGraphPayload(entities=entities, relations=relations)
+        return ExtractedGraphPayload(
+            entities=entities,
+            relations=relations,
+            formulas=formulas,
+            concepts=concepts,
+        )
 
     async def ingest_paper_graph(
         self,
@@ -385,7 +493,45 @@ class GraphExtractionService:
         # Mapping from entity name variants to resolved node ID
         entity_name_to_node_id: dict[str, UUID] = {}
 
-        for entity in payload.entities:
+        # Collect formulas and concepts by name for metadata enhancement
+        formula_map: dict[str, ExtractedFormula] = {}
+        for f in payload.formulas:
+            formula_map[f.name] = f
+            formula_map[normalize_canonical_name(f.name)] = f
+
+        concept_map: dict[str, ExtractedConcept] = {}
+        for c in payload.concepts:
+            concept_map[c.name] = c
+            concept_map[normalize_canonical_name(c.name)] = c
+
+        # Combine payload entities with explicit formulas and concepts
+        entities_to_process: list[ExtractedEntity] = list(payload.entities)
+        existing_names = {normalize_canonical_name(e.name) for e in entities_to_process}
+
+        for f in payload.formulas:
+            if normalize_canonical_name(f.name) not in existing_names:
+                entities_to_process.append(
+                    ExtractedEntity(
+                        type="Formula",
+                        name=f.name,
+                        page_number=f.page_number,
+                    )
+                )
+                existing_names.add(normalize_canonical_name(f.name))
+
+        for c in payload.concepts:
+            if normalize_canonical_name(c.name) not in existing_names:
+                entities_to_process.append(
+                    ExtractedEntity(
+                        type="Concept",
+                        name=c.name,
+                        description=c.description,
+                        page_number=c.page_number,
+                    )
+                )
+                existing_names.add(normalize_canonical_name(c.name))
+
+        for entity in entities_to_process:
             # MetricResult nodes are contextual bindings specific to an evaluation/document
             if entity.type == "MetricResult":
                 ctx = entity.context_tuple
@@ -469,6 +615,39 @@ class GraphExtractionService:
                     if entity.context_tuple:
                         meta = entity.context_tuple.model_dump(exclude_none=True)
                     meta["page_number"] = entity.page_number
+                elif entity.type == "Formula":
+                    f_match = formula_map.get(entity.name) or formula_map.get(
+                        normalize_canonical_name(entity.name)
+                    )
+                    if f_match:
+                        meta = {
+                            "latex": f_match.latex,
+                            "variables": f_match.variables,
+                            "prerequisites": f_match.prerequisite_names,
+                            "bottleneck_solved": f_match.bottleneck_solved,
+                            "aliases": [entity.name],
+                        }
+                    else:
+                        meta = {
+                            "latex": entity.description or "",
+                            "variables": {},
+                            "aliases": [entity.name],
+                        }
+                elif entity.type == "Concept":
+                    c_match = concept_map.get(entity.name) or concept_map.get(
+                        normalize_canonical_name(entity.name)
+                    )
+                    if c_match:
+                        meta = {
+                            "description": c_match.description or entity.description,
+                            "domain": c_match.domain,
+                            "aliases": [entity.name],
+                        }
+                    else:
+                        meta = {
+                            "description": entity.description,
+                            "aliases": [entity.name],
+                        }
                 else:
                     meta = {"aliases": [entity.name]}
                     if entity.description:
@@ -495,7 +674,38 @@ class GraphExtractionService:
             entity_name_to_node_id[canonical_name] = resolved_node_id
 
         # Step 3: Ingest edges connecting resolved nodes
-        for rel in payload.relations:
+        all_relations = list(payload.relations)
+        for f in payload.formulas:
+            for prereq in f.prerequisite_names:
+                if not any(
+                    r.source_name == f.name and r.target_name == prereq and r.type == "REQUIRES"
+                    for r in all_relations
+                ):
+                    all_relations.append(
+                        ExtractedRelation(
+                            source_name=f.name,
+                            target_name=prereq,
+                            type="REQUIRES",
+                            page_number=f.page_number,
+                        )
+                    )
+            if f.bottleneck_solved:
+                if not any(
+                    r.source_name == f.name
+                    and r.target_name == f.bottleneck_solved
+                    and r.type == "SOLVES_BOTTLENECK"
+                    for r in all_relations
+                ):
+                    all_relations.append(
+                        ExtractedRelation(
+                            source_name=f.name,
+                            target_name=f.bottleneck_solved,
+                            type="SOLVES_BOTTLENECK",
+                            page_number=f.page_number,
+                        )
+                    )
+
+        for rel in all_relations:
             src_id = entity_name_to_node_id.get(rel.source_name) or entity_name_to_node_id.get(
                 normalize_canonical_name(rel.source_name)
             )
@@ -533,6 +743,44 @@ class GraphExtractionService:
                 )
                 t_res = await db.execute(t_stmt)
                 tgt_id = t_res.scalars().first()
+
+            # Dynamic node creation for unresolved provenance endpoints
+            if tgt_id is None and rel.type in ("REQUIRES", "DERIVES_FROM"):
+                tgt_canon = normalize_canonical_name(rel.target_name)
+                if len(tgt_canon) > 250:
+                    tgt_canon = _safe_canonical_name(tgt_canon, max_len=250)
+                tgt_node = GraphNodeModel(
+                    user_id=user_id,
+                    document_id=None,
+                    node_type="Formula",
+                    canonical_name=tgt_canon,
+                    display_name=rel.target_name[:255],
+                    description=f"Prerequisite formula: {rel.target_name}",
+                    metadata_json={},
+                )
+                db.add(tgt_node)
+                await db.flush()
+                tgt_id = tgt_node.id
+                nodes_created += 1
+                entity_name_to_node_id[rel.target_name] = tgt_id
+            elif tgt_id is None and rel.type == "SOLVES_BOTTLENECK":
+                tgt_canon = normalize_canonical_name(rel.target_name)
+                if len(tgt_canon) > 250:
+                    tgt_canon = _safe_canonical_name(tgt_canon, max_len=250)
+                tgt_node = GraphNodeModel(
+                    user_id=user_id,
+                    document_id=document_id,
+                    node_type="Concept",
+                    canonical_name=tgt_canon,
+                    display_name=rel.target_name[:255],
+                    description=f"Theoretical/Architecture bottleneck: {rel.target_name}",
+                    metadata_json={},
+                )
+                db.add(tgt_node)
+                await db.flush()
+                tgt_id = tgt_node.id
+                nodes_created += 1
+                entity_name_to_node_id[rel.target_name] = tgt_id
 
             if src_id is None or tgt_id is None:
                 logger.warning(
@@ -582,6 +830,68 @@ class GraphExtractionService:
             )
             db.add(edge)
             edges_created += 1
+
+        # Step 4: Summarize benchmarks + formulas into Paper node metadata_json
+        stmt_paper = select(GraphNodeModel).where(
+            GraphNodeModel.user_id == user_id,
+            GraphNodeModel.document_id == document_id,
+            GraphNodeModel.node_type == "Paper",
+        )
+        res_paper = await db.execute(stmt_paper)
+        paper_node = res_paper.scalar_one_or_none()
+        if not paper_node:
+            for ent in entities_to_process:
+                if ent.type == "Paper":
+                    stmt_p2 = select(GraphNodeModel).where(
+                        GraphNodeModel.user_id == user_id,
+                        GraphNodeModel.node_type == "Paper",
+                        GraphNodeModel.canonical_name == normalize_canonical_name(ent.name),
+                    )
+                    paper_node = (await db.execute(stmt_p2)).scalar_one_or_none()
+                    if paper_node:
+                        break
+
+        if paper_node is not None:
+            p_meta = dict(paper_node.metadata_json or {})
+            benchmarks_list = [
+                {
+                    "dataset": e.context_tuple.dataset if e.context_tuple else None,
+                    "metric": (
+                        (e.context_tuple.metric_name or e.name) if e.context_tuple else e.name
+                    ),
+                    "value": e.context_tuple.value if e.context_tuple else None,
+                    "unit": e.context_tuple.unit if e.context_tuple else None,
+                }
+                for e in entities_to_process
+                if e.type == "MetricResult"
+            ]
+            formula_summaries = [
+                {
+                    "name": f.name,
+                    "latex": f.latex,
+                    "bottleneck_solved": f.bottleneck_solved,
+                    "prerequisites": f.prerequisite_names,
+                }
+                for f in payload.formulas
+            ]
+            for e in entities_to_process:
+                if e.type == "Formula" and not any(
+                    fs["name"] == e.name for fs in formula_summaries
+                ):
+                    formula_summaries.append(
+                        {
+                            "name": e.name,
+                            "latex": (e.description or ""),
+                            "bottleneck_solved": None,
+                            "prerequisites": [],
+                        }
+                    )
+            if benchmarks_list:
+                p_meta["benchmarks"] = benchmarks_list
+            if formula_summaries:
+                p_meta["formulas"] = formula_summaries
+            paper_node.metadata_json = p_meta
+            db.add(paper_node)
 
         await db.flush()
 

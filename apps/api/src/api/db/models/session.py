@@ -1,14 +1,27 @@
 """Research Session database models."""
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from api.db.models.base import Base, IdentifiableTimestampedModel
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
+
+if TYPE_CHECKING:
+    from api.db.models.draft_message import DraftMessageModel
+    from api.db.models.graph_message import GraphMessageModel
 
 
 class ResearchSessionModel(IdentifiableTimestampedModel):
@@ -19,6 +32,7 @@ class ResearchSessionModel(IdentifiableTimestampedModel):
     user_id: Mapped[UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    user = relationship("UserModel", foreign_keys=[user_id])
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     active_document_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("documents.id", ondelete="SET NULL"), nullable=True, index=True
@@ -36,8 +50,49 @@ class ResearchSessionModel(IdentifiableTimestampedModel):
     is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    workspace_type: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="reading",
+        server_default="reading",
+    )
+    draft_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("drafts.id", ondelete="CASCADE", use_alter=True), nullable=True, index=True
+    )
+    folder_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("folders.id", ondelete="SET NULL"), nullable=True, index=True
+    )
 
-    __table_args__ = (Index("idx_sessions_user_archived", "user_id", "is_archived", "updated_at"),)
+    draft_messages: Mapped[list["DraftMessageModel"]] = relationship(
+        "DraftMessageModel",
+        foreign_keys="DraftMessageModel.thread_id",
+        cascade="all, delete-orphan",
+    )
+    graph_messages: Mapped[list["GraphMessageModel"]] = relationship(
+        "GraphMessageModel",
+        foreign_keys="GraphMessageModel.thread_id",
+        cascade="all, delete-orphan",
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "workspace_type IN ('reading', 'writing', 'graph')",
+            name="ck_research_sessions_workspace_type",
+        ),
+        Index("idx_sessions_user_archived", "user_id", "is_archived", "updated_at"),
+        Index(
+            "idx_sessions_user_workspace_archived",
+            "user_id",
+            "workspace_type",
+            "is_archived",
+            "updated_at",
+        ),
+    )
+
+    def __init__(self, **kwargs: Any) -> None:
+        if "workspace_type" not in kwargs:
+            kwargs["workspace_type"] = "reading"
+        super().__init__(**kwargs)
 
 
 class SessionDocumentModel(Base):

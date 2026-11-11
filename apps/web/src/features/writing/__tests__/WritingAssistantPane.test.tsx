@@ -45,7 +45,7 @@ describe("WritingAssistantPane", () => {
     const undoBtn = screen.getByTestId("undo-draft-btn");
     expect(undoBtn).toBeInTheDocument();
     expect(undoBtn).not.toBeDisabled();
-    expect(undoBtn.textContent).toBe("Hoàn tác");
+    expect(undoBtn.textContent).toMatch(/Undo|Hoàn tác/);
     expect(undoBtn.textContent).not.toContain("↩️");
   });
 
@@ -75,7 +75,7 @@ describe("WritingAssistantPane", () => {
 
     const redoBtn = screen.getByTestId("undo-draft-btn");
     expect(redoBtn).toBeInTheDocument();
-    expect(redoBtn.textContent).toBe("Khôi phục (Redo)");
+    expect(redoBtn.textContent).toMatch(/Redo|Khôi phục/);
   });
 
   it("calls draftsApi.undoDraft when clicked", async () => {

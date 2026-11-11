@@ -86,3 +86,37 @@ Tài liệu này là cẩm nang bắt buộc khi phát triển giao diện ngư�
   * ❌ `Chế độ Hiển thị & Bảng màu Học thuật` / `Obsidian đen ấm (#181715)` / 2 icon trùng (`<Sun />` + `☀️`) $\rightarrow$ ✅ `Tùy chọn giao diện` / 3 nút `<Sun /> Sáng`, `<Moon /> Tối`, `<Monitor /> Tự động`.
   * ❌ `Quy trình Zero-Retention Cascade Purge` $\rightarrow$ ✅ `Xóa tài liệu và dữ liệu liên quan`.
   * ❌ `Phiên làm việc hiện tại (Active Session) • Thời hạn 30 ngày` / `• Đang hoạt động` $\rightarrow$ ✅ `Thiết bị này`.
+
+---
+
+## 6. Xử Lý Sự Kiện SSE Đồng Bộ OCC & Thư Viện Tài Liệu
+* **Đồng bộ OCC khi nhận SSE `done` event:**
+  * Payload của sự kiện `done` chứa `version` mới nhất và `previous_snapshot`.
+  * Store `useDraftStore` lập tức cập nhật `version` vào state hiện tại nhằm tránh xung đột phiên bản (OCC Conflict HTTP 409) cho các thao tác gõ hoặc chat tiếp theo.
+  * Đồng thời kích hoạt quy trình làm mới bản xem trước PDF (`triggerCompile`) tự động.
+* **Tài liệu thư viện & Thư mục:**
+  * Schema `DocumentListItem` cung cấp trường `folder_id`, `is_starred`, và `starred_at`.
+  * Giao diện cập nhật phản hồi lạc quan (Optimistic UI) khi người dùng đánh dấu sao hoặc chuyển thư mục, trong khi backend tự động kích hoạt bóc tách tri thức đồ thị (Graph Extraction) ở chế độ nền.
+
+---
+
+## 7. Tuyến Đường Ngữ Nghĩa & Trải Nghiệm Tìm Kiếm Tập Trung
+* **Tuyến đường Định danh Ngữ nghĩa (Dedicated Semantic Routes):**
+  * `/reading/:sessionId`: Đường dẫn trực tiếp cho phiên đọc sâu tài liệu khoa học, kích hoạt theo dõi `loadedSessionIdRef` tại `DashboardContainer` để tải phiên mượt mà không gây vòng lặp render.
+  * `/search`: Không gian tìm kiếm bài báo tập trung (`DiscoveryPage`), hỗ trợ đồng bộ từ khóa với URLSearchParams `?q=...` và bộ lọc bình duyệt `is_peer_reviewed_only`.
+* **Hiển thị Kết Quả Tìm Kiếm (`ScholarlyResultCard`):**
+  * Làm nổi bật nhãn `Bình duyệt (Peer-Reviewed)` cho các bài báo xuất bản từ tạp chí/hội nghị uy tín.
+  * Phân biệt rõ liên kết `PDF Mở (Open Access)` so với `Chỉ có Tóm tắt (Abstract Only)`, cho phép học giả đọc nhanh hoặc nhập trực tiếp bài báo vào kho thư viện cá nhân.
+
+---
+
+## 8. Popover Chọn 4 Mô Hình Chính Thức, Vỏ UI Thống Nhất & Khối Lập Luận
+* **Menu Chọn Mô Hình Chính Thức (`ModelSelectorPopover`):**
+  * Chỉ hiển thị **đúng 4 mô hình Flagship GPT-6**: `gpt-6-luna` **(Mặc định toàn hệ thống)**, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`. **Tuyệt đối cấm** thêm lại `gpt-4o`, `gpt-4o-mini`, `Claude` hay danh sách phụ cũ lên giao diện.
+  * Tích hợp popover cấu hình mức độ suy luận `ReasoningPopover` (`none`/`off`, `low`, `medium`, `high`, `xhigh`, `max`) và kiểm soát hướng căn lề (`align="left" | "right"`) để không bị cắt mép viewport ở thanh sidebar hẹp (`/writing`, `/graph`).
+* **Đồng Bộ Vỏ Giao Diện 3 Trợ Lý (`/reading`, `/graph`, `/writing`):**
+  * Ba khung trợ lý dùng chung Header nhất quán, nút `✕` thu gọn thành bong bóng nổi (FAB), `ModelSelectorPopover`, `ReasoningPopover`, và `AcademicMarkdownRenderer` (KaTeX) nhưng gọi đúng API & trạng thái chuyên biệt từng workspace và giữ bền vững lịch sử chat.
+* **Khối Lập Luận Socratic (`SocraticThinkingBlock`):**
+  * Tiếp nhận dòng sự kiện SSE `thought` hoặc `reasoning` và kết xuất giao diện suy luận dạng gập mở (ví dụ: `GPT-6 Luna • medium`), hỗ trợ học giả theo dõi trực quan từng mắt xích phân tích trước khi nhận câu trả lời cuối cùng.
+
+

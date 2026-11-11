@@ -1,5 +1,6 @@
 """Document endpoints implementing Module 1 Deep Reading & Ingestion API."""
 
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -217,6 +218,7 @@ STAR_DESCRIPTION = (
     },
 )
 async def upload_document(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(..., description="Tệp bài báo học thuật định dạng PDF"),
     session_id: UUID | None = Form(
         None,
@@ -229,6 +231,7 @@ async def upload_document(
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: DocumentService = Depends(get_document_service),
+    graph_extraction_service: GraphExtractionService = Depends(get_graph_extraction_service),
 ) -> DocumentUploadEnvelope:
     """Handle multipart upload of academic PDF document."""
     data = await service.upload_document(
@@ -237,6 +240,12 @@ async def upload_document(
         db=db,
         session_id=session_id,
         folder_id=folder_id,
+    )
+    background_tasks.add_task(
+        run_graph_extraction_background,
+        document_id=data.id,
+        user_id=current_user.id,
+        graph_extraction_service=graph_extraction_service,
     )
     return DocumentUploadEnvelope(
         success=True,
@@ -263,7 +272,7 @@ async def list_documents(
         description="Số thứ tự trang kết quả (1-indexed)",
     ),
     per_page: int = Query(
-        20,
+        15,
         ge=1,
         le=100,
         description="Số lượng bài báo tối đa trên mỗi trang (1-100)",
@@ -290,7 +299,11 @@ async def list_documents(
     ),
     is_starred: bool | None = Query(
         None,
-        description="Lọc theo trạng thái đã lưu vào thư viện (alias của star)",
+        description="Lọc theo trạng thái yêu thích (is_starred = true/false)",
+    ),
+    folder_id: UUID | None = Query(
+        None,
+        description="Optional folder UUID filter",
     ),
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -298,7 +311,6 @@ async def list_documents(
 ) -> DocumentListPaginatedEnvelope:
     """Retrieve paginated documents collection for current user."""
     search_term = search or q
-    star_filter = star if star is not None else is_starred
     return await service.list_documents(
         user_id=current_user.id,
         db=db,
@@ -306,7 +318,9 @@ async def list_documents(
         per_page=per_page,
         status_filter=status_filter,
         search=search_term,
-        star=star_filter,
+        star=star,
+        is_starred=is_starred,
+        folder_id=folder_id,
     )
 
 
@@ -463,11 +477,15 @@ async def star_document(
         False,
         description="Nếu True, đảo ngược trạng thái star (đã star -> unstar, chưa star -> star)",
     ),
+    background_tasks: BackgroundTasks = None,  # type: ignore[assignment]
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: DocumentService = Depends(get_document_service),
+    graph_extraction_service: GraphExtractionService = Depends(get_graph_extraction_service),
 ) -> DocumentStarEnvelope:
     """Promote a document to persistent user library retention (Star) or toggle status."""
+    if background_tasks is None:
+        background_tasks = BackgroundTasks()
     folder_id = payload.folder_id if payload else None
     should_toggle = toggle or (payload.toggle if payload and payload.toggle is not None else False)
     data = await service.star_document(
@@ -477,6 +495,20 @@ async def star_document(
         folder_id=folder_id,
         toggle=should_toggle,
     )
+    if data.is_persistent:
+        background_tasks.add_task(
+            run_graph_extraction_background,
+            document_id=document_id,
+            user_id=current_user.id,
+            graph_extraction_service=graph_extraction_service,
+        )
+    else:
+        background_tasks.add_task(
+            run_graph_prune_background,
+            document_id=document_id,
+            user_id=current_user.id,
+            graph_extraction_service=graph_extraction_service,
+        )
     return DocumentStarEnvelope(
         success=True,
         data=data,
@@ -484,28 +516,43 @@ async def star_document(
     )
 
 
+star_document_endpoint = star_document
+
+
 async def run_graph_extraction_background(
     document_id: UUID,
     user_id: UUID,
-    graph_extraction_service: GraphExtractionService,
+    graph_extraction_service: GraphExtractionService | None = None,
 ) -> None:
     from api.db.models.chunk import DocumentChunkModel
     from api.db.session import AsyncSessionLocal
+    from api.deps import get_graph_extraction_service, get_wiki_service
+    from api.services.ai_tracing_service import AITracingService
+    from api.services.wiki_service import WikiPageDraft, resolve_clean_paper_title
+
+    if graph_extraction_service is None:
+        graph_extraction_service = get_graph_extraction_service()
+
+    ai_tracing = AITracingService()
 
     try:
-        async with AsyncSessionLocal() as session:
-            stmt = (
-                select(DocumentChunkModel.content)
-                .where(
-                    DocumentChunkModel.document_id == document_id,
-                    DocumentChunkModel.user_id == user_id,
+        with ai_tracing.trace(
+            name="library_graph_and_wiki_ingestion",
+            user_id=user_id,
+            document_id=document_id,
+        ):
+            async with AsyncSessionLocal() as session:
+                stmt = (
+                    select(DocumentChunkModel.content)
+                    .where(
+                        DocumentChunkModel.document_id == document_id,
+                        DocumentChunkModel.user_id == user_id,
+                    )
+                    .order_by(DocumentChunkModel.chunk_index)
                 )
-                .order_by(DocumentChunkModel.chunk_index)
-            )
-            chunks_res = await session.execute(stmt)
-            chunk_texts = chunks_res.scalars().all()
-            text_content = "\n\n".join(chunk_texts)
-            if not text_content:
+                chunks_res = await session.execute(stmt)
+                chunk_texts = chunks_res.scalars().all()
+                text_content = "\n\n".join(chunk_texts)
                 doc_res = await session.execute(
                     select(DocumentModel).where(
                         DocumentModel.id == document_id,
@@ -513,20 +560,74 @@ async def run_graph_extraction_background(
                     )
                 )
                 doc = doc_res.scalar_one_or_none()
-                if doc:
+                if not text_content and doc:
                     text_content = f"Paper: {doc.title or doc.filename}"
 
-            payload = await graph_extraction_service.extract_paper_entities(
-                document_id=document_id,
-                text=text_content,
-            )
-            await graph_extraction_service.ingest_paper_graph(
-                db=session,
-                user_id=user_id,
-                document_id=document_id,
-                payload=payload,
-            )
-            await session.commit()
+                with ai_tracing.span(
+                    name="graph_entity_extraction",
+                    input={"document_id": str(document_id), "text_length": len(text_content)},
+                ):
+                    payload = await graph_extraction_service.extract_paper_entities(
+                        document_id=document_id,
+                        text=text_content,
+                    )
+
+                with ai_tracing.span(
+                    name="graph_disambiguation_ingest",
+                    input={
+                        "entities_count": (
+                            len(payload.get("nodes", [])) if isinstance(payload, dict) else 0
+                        )
+                    },
+                ):
+                    await graph_extraction_service.ingest_paper_graph(
+                        db=session,
+                        user_id=user_id,
+                        document_id=document_id,
+                        payload=payload,
+                    )
+
+                with ai_tracing.span(
+                    name="wiki_page_compiler",
+                    input={"document_id": str(document_id)},
+                ):
+                    try:
+                        wiki_service = get_wiki_service(db=session)
+                        title = resolve_clean_paper_title(
+                            doc.title if doc else None,
+                            doc.filename if doc else None,
+                            text_content,
+                        )
+                        sections_payload = {
+                            "Nội dung chính": (
+                                text_content[:1000]
+                                if text_content
+                                else "Chưa có nội dung trích xuất."
+                            )
+                        }
+                        draft = WikiPageDraft(
+                            title=title,
+                            summary=f"Tài liệu khoa học đã biên tập: {title}",
+                            key_insights=[f"Nguồn trích xuất từ văn bản bài báo {title}"],
+                            sections=sections_payload,
+                            related_concepts=[],
+                            custom_metadata={"source_document_id": str(document_id)},
+                        )
+                        await wiki_service.save_page(
+                            db=session,
+                            user_id=user_id,
+                            draft=draft,
+                            folder_id=doc.folder_id if doc else None,
+                            page_type="paper",
+                        )
+                    except Exception as wiki_err:
+                        logger.warning(
+                            "background_wiki_compilation_skipped",
+                            document_id=str(document_id),
+                            error=str(wiki_err),
+                        )
+
+                await session.commit()
     except Exception as err:
         logger.warning(
             "graph_extraction_background_failed",
@@ -538,9 +639,13 @@ async def run_graph_extraction_background(
 async def run_graph_prune_background(
     document_id: UUID,
     user_id: UUID,
-    graph_extraction_service: GraphExtractionService,
+    graph_extraction_service: GraphExtractionService | None = None,
 ) -> None:
     from api.db.session import AsyncSessionLocal
+    from api.deps import get_graph_extraction_service
+
+    if graph_extraction_service is None:
+        graph_extraction_service = get_graph_extraction_service()
 
     try:
         async with AsyncSessionLocal() as session:
@@ -588,12 +693,14 @@ async def toggle_star_document(
             },
         },
     ),
-    background_tasks: BackgroundTasks = BackgroundTasks(),
+    background_tasks: BackgroundTasks = None,  # type: ignore[assignment]
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     graph_extraction_service: GraphExtractionService = Depends(get_graph_extraction_service),
 ) -> DocumentToggleStarEnvelope:
     """Toggle persistent library retention status of a document."""
+    if background_tasks is None:
+        background_tasks = BackgroundTasks()
     # 1. Query document with multi-tenant scoping
     doc_stmt = select(DocumentModel).where(
         DocumentModel.id == document_id,
@@ -632,9 +739,11 @@ async def toggle_star_document(
             )
 
     # 3. Toggle star state
-    is_currently_starred = bool(doc.is_starred or doc.is_persistent)
+    is_currently_starred = bool(doc.is_starred)
+    now = datetime.now(timezone.utc)
     if not is_currently_starred:
         doc.is_starred = True
+        doc.starred_at = now
         doc.is_persistent = True
         if folder_id is not None:
             doc.folder_id = folder_id
@@ -647,21 +756,10 @@ async def toggle_star_document(
         )
     else:
         doc.is_starred = False
-        doc.is_persistent = False
-        doc.folder_id = None
+        doc.starred_at = None
+        # Retain is_persistent and folder_id so un-favoriting does not delete
+        # or evict paper from library
         graph_extraction_status = "pruned"
-        background_tasks.add_task(
-            run_graph_prune_background,
-            document_id=doc.id,
-            user_id=current_user.id,
-            graph_extraction_service=graph_extraction_service,
-        )
-        # Also execute prune on current session for immediate consistency
-        await graph_extraction_service.prune_document_graph(
-            db=db,
-            user_id=current_user.id,
-            document_id=doc.id,
-        )
 
     await db.commit()
     await db.refresh(doc)
@@ -669,6 +767,7 @@ async def toggle_star_document(
     data_payload = DocumentToggleStarResponseData(
         document_id=doc.id,
         is_starred=doc.is_starred,
+        starred_at=doc.starred_at,
         folder_id=doc.folder_id,
         graph_extraction_status=graph_extraction_status,
     )
@@ -678,6 +777,7 @@ async def toggle_star_document(
         data=data_payload,
         document_id=doc.id,
         is_starred=doc.is_starred,
+        starred_at=doc.starred_at,
         folder_id=doc.folder_id,
         graph_extraction_status=graph_extraction_status,
         meta=ResponseMeta(),

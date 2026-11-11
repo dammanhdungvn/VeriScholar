@@ -4,6 +4,11 @@
   "description": "",
   "main": "index.js",
   "scripts": {
+    "start": "bash scripts/start-project.sh",
+    "start-project": "bash scripts/start-project.sh",
+    "dev": "bash scripts/start-project.sh",
+    "stop": "bash scripts/start-project.sh --stop",
+    "status": "bash scripts/start-project.sh --status",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

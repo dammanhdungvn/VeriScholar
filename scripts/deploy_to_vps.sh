@@ -9,7 +9,11 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 # Defaults
-SSH_KEY="${SSH_KEY:-/home/dammanhdungvn/Downloads/VPS/VeriScholar_key.pem}"
+DEFAULT_KEY="$HOME/.ssh/VeriScholar_key.pem"
+if [[ -f "$HOME/Downloads/VPS/VeriScholar_key.pem" ]]; then
+    DEFAULT_KEY="$HOME/Downloads/VPS/VeriScholar_key.pem"
+fi
+SSH_KEY="${SSH_KEY:-$DEFAULT_KEY}"
 SSH_HOST="${SSH_HOST:-48.193.46.15}"
 SSH_USER="${SSH_USER:-VeriScholar}"
 REMOTE_DIR="${REMOTE_DIR:-/home/VeriScholar/Workspace/VeriScholar}"
@@ -92,7 +96,7 @@ chmod 400 "$SSH_KEY" 2>/dev/null || true
 # 2. Remote Host Pre-flight Probe (Instant 1s Failover before any builds or tests)
 if [[ "$DRY_RUN" != "true" ]]; then
     echo "-> Probing remote VPS reachability ($SSH_USER@$SSH_HOST:22)..."
-    if ! ssh -i "$SSH_KEY" -o ConnectTimeout=1 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$SSH_USER@$SSH_HOST" "true" 2>/dev/null; then
+    if ! ssh -i "$SSH_KEY" -o ConnectTimeout=2 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$SSH_USER@$SSH_HOST" "true" 2>/dev/null; then
         echo "======================================================================"
         echo "⚠️ Remote VPS host ($SSH_USER@$SSH_HOST) is currently offline / unreachable."
         echo "-> Skipping remote deployment to save cloud computing costs."

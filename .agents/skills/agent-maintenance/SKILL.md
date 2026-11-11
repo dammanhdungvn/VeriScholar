@@ -25,18 +25,22 @@ Nếu một quy tắc trong Skill mâu thuẫn với bài test đang PASS, Agent
 
 ---
 
-## 3. Giao Thức Học Từ Lỗi & Chống Tái Phạm (`/learn` Zero-Recurrence Protocol)
+## 3. Giao Thức Tự Học Lỗi & Đồng Bộ Tài Liệu Tự Động (Zero-Tag Auto-Learn Protocol)
 
-Khi User phản hồi AI làm sai hoặc kích hoạt `/learn`, TUYỆT ĐỐI KHÔNG chỉ xin lỗi và sửa tạm thời. Bắt buộc thực hiện đúng 4 bước:
+Khi User phản hồi AI làm sai, review kỹ thuật, nhắc quên mục tiêu/painpoint, hoặc kích hoạt `/learn`, TUYỆT ĐỐI KHÔNG chỉ xin lỗi và sửa tạm thời, và **không chờ người dùng tag skill mới sửa tài liệu**. Hệ thống hook (`.agents/hooks.json`: `SessionStart`, `PreInvocation`, `PostToolUse`, `Stop`) ép buộc tự động vòng lặp 4 bước sau:
 
 1. **Bước 1 — Cô lập nguyên nhân & Lời biện minh (Root Cause Isolation):**
-   Xác định chính xác: (a) Hành vi sai là gì, (b) Tại sao AI lại chọn hành vi đó (áp lực ngữ cảnh, hiểu sai phạm vi, hay thiếu cổng kiểm tra), và (c) Quy tắc thuộc phạm vi toàn cục (`.agents/AGENTS.md`) hay chuyên biệt (`.agents/skills/<skill>/SKILL.md`).
-2. **Bước 2 — Trình duyệt `learning_proposal.md` (Proposal Gate):**
-   Tạo/cập nhật artifact `learning_proposal.md` (`RequestFeedback: true`) nêu rõ file dự kiến sửa và bài test dự kiến thêm. Dừng lại chờ User phê duyệt trước khi sửa `.agents/`.
+   Xác định chính xác: (a) Hành vi sai là gì, (b) Tại sao AI lại chọn hành vi đó (quên ngữ cảnh session cũ, skill lỗi thời chứa thông tin cũ, hay thiếu cổng kiểm tra), và (c) Phân loại nơi cần cập nhật.
+2. **Bước 2 — Sửa ngay & Đồng bộ Theo Nguyên Tắc "Supersede, Don't Append":**
+   * *Quy tắc lặp lại / lệnh cấm kỹ thuật:* Cập nhật 1 dòng `Cấm X -> Phải Y` vào `.agents/AGENTS.md` (hoặc `apps/api/AGENTS.md` / `apps/web/AGENTS.md`), **xóa bỏ dòng cũ sai/mâu thuẫn**. Giữ `.agents/AGENTS.md` `< 200` dòng (`< 24 KB`).
+   * *Thay đổi painpoint / luồng sản phẩm:* Sửa đè mục tương ứng trong `docs/PRODUCT_NORTH_STAR.md` hoặc `docs/specs/`.
+   * *Tài liệu kỹ năng mâu thuẫn (`Tháp thẩm quyền`):* Quét và sửa ngay skill sai (ví dụ xóa chỉ dẫn model lỗi thời).
+   * *Trạng thái bàn giao phiên:* Cập nhật `docs/HANDOFF.md`.
+   * *(Chỉ dừng xin xác nhận trước bằng `learning_proposal.md` nếu thay đổi mang tính phá hủy dữ liệu/kiến trúc lớn hoặc chưa rõ ý đồ sản phẩm; với review/lỗi kỹ thuật rõ ràng thì tự động thực hiện và báo lại 2 dòng cuối lượt.)*
 3. **Bước 3 — Chuyển hóa thành Cổng Chặn Cơ Học (Mechanical Gate First):**
-   Nếu lỗi có thể phát hiện bằng AST, Regex, cấu trúc file hoặc độ dài dòng, BẮT BUỘC viết thêm hàm kiểm thử vào `apps/api/tests/test_architecture_boundary.py` (chứng minh RED khi có lỗi $\rightarrow$ GREEN khi sửa lỗi).
+   Nếu lỗi có thể phát hiện bằng AST, Regex, schema hoặc cấu trúc file, BẮT BUỘC viết thêm hàm kiểm thử vào `apps/api/tests/test_architecture_boundary.py` (RED $\rightarrow$ GREEN).
 4. **Bước 4 — Chuẩn hóa Công Thức Dương & Bảng Chặn Biện Minh (Positive Recipe & Red-Flag Table):**
-   Với các quy tắc về văn phong/nghiệp vụ không thể bắt hoàn toàn bằng Regex, ghi nhận vào bảng **Locked Anti-Recurrence Registry** bên dưới dưới dạng **Positive Recipe (Công thức cấu trúc đầu ra)** kèm **Red-Flag Rationalizations**.
+   Với các quy tắc về văn phong/nghiệp vụ, ghi nhận vào bảng **Locked Anti-Recurrence Registry** bên dưới dưới dạng **Positive Recipe** kèm **Red-Flag Rationalizations**.
 
 ### Locked Anti-Recurrence Registry (Danh Mục Các Lỗi Đã Khóa)
 
@@ -51,6 +55,8 @@ Khi User phản hồi AI làm sai hoặc kích hoạt `/learn`, TUYỆT ĐỐI K
 | **ERR-07: Implementation Leakage in Theoretical Foundations** | Đưa đường dẫn file repo (`packages/core/`, `apps/api/`) hoặc tên interface code (`IAcademicSearchResolverPort`) vào Chương 2. | *"Muốn chỉ ra file code cụ thể để chứng minh hệ thống đã làm thật"* | **Mechanical Gate:** `test_thesis_chapter2_academic_purity()` trong `tests/test_thesis_rules.py` quét toàn bộ `report-datn/chapters/ch2/*.tex`, fail ngay nếu có đường dẫn code hoặc interface nội bộ. |
 | **ERR-08: Machine-Centric Software Diagram in Academic Thesis** | Vẽ sơ đồ hệ thống theo kiểu tài liệu code cho máy đọc (class diagram vụn vặt, getter/setter, endpoint REST, đường dẫn file, thao tác CRUD) thay vì sơ đồ kiến trúc chuẩn paper khoa học cho người đọc. | *"Vẽ chi tiết class diagram và endpoint để chứng minh hệ thống có nhiều chức năng phần mềm"* | **Positive Recipe:** Mọi sơ đồ hệ thống phải tuân thủ chuẩn Paper Quốc Tế (như Attention Transformer, RAG, GraphRAG): mô hình hóa dòng chảy tri thức (Dataflow), khối xử lý toán học/thuật toán, trừu tượng hóa cao độ, tôn vinh tính mới và đóng góp khoa học của đề tài. |
 | **ERR-09: Over-Bloated Bibliography in Thesis Report** | Thêm quá nhiều tài liệu tham khảo (> 20 tài liệu) hoặc đưa vào các trích dẫn mang tính lấp chỗ trống làm loãng chất lượng học thuật. | *"Nghĩ rằng càng nhiều tài liệu tham khảo thì đồ án trông càng uy tín"* | **Mechanical Gate:** `test_thesis_reference_count_within_cap()` trong `tests/test_thesis_rules.py` đếm số lượng `\bibitem`, fail ngay lập tức nếu $N_{\text{refs}} > 20$ hoặc $N_{\text{refs}} == 0$. |
+| **ERR-10: Session Amnesia, Stale Model Hallucination & Unsynced Docs** | Sang session mới hoặc đổi model là quên vai trò 3 trợ lý, đề xuất `gpt-4o`/`gpt-4o-mini` do đọc nhầm skill cũ, hoặc sửa lỗi xong không cập nhật `AGENTS.md` / `docs/`. | *"Người dùng chưa gõ `/learn` nên chưa sửa tài liệu", hoặc "Chép theo mục cũ trong SKILL.md mà không đối chiếu code"* | **Lifecycle Hooks + Gate:** `.agents/hooks.json` (`SessionStart`, `PreInvocation`, `PostToolUse`, `Stop`) ép bơm `PRODUCT_NORTH_STAR.md` + `HANDOFF.md` và chặn dừng nếu chưa đồng bộ tài liệu sau review; `test_agent_harness_integrity()` kiểm tra skill sạch model cũ. |
+| **ERR-11: Nested Chat-Completions Tool Schema on Responses API** | Khai báo `tools` dạng `{"type": "function", "function": {"name": ...}}` hoặc inject `OpenAIChatCompletionsAdapter` cho `client.responses.create`, gây `400 Missing required parameter: 'tools[0].name'`. | *"Chat Completions trước đây bọc trong `function` nên Responses API chắc cũng vậy"* | **Mechanical / Spec Gate:** Schema `tools` cho Responses API bắt buộc đặt phẳng `{"type": "function", "name": ..., "parameters": ...}` và phải tra OpenAI Docs MCP trước khi viết adapter. |
 
 ---
 

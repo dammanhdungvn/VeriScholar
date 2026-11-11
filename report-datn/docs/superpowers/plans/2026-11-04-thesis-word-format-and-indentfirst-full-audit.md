@@ -69,14 +69,14 @@ Kế hoạch này thực hiện rà soát và chuẩn hóa triệt để 100% đ
 - [ ] Bổ sung bài kiểm tra trong `scripts/test_tables_and_spacing.py`:
   - `test_no_reduced_font_in_tables`: Quét toàn bộ 17 bảng trong `chapters/` bảo đảm không có `\small`, `\footnotesize`, `\scriptsize`, `\fontsize{10pt}`, `\fontsize{11pt}` nào trong nội dung ô bảng.
   - `test_casual_inline_bolds`: Chạy logic tương đương `scan_inline_bolds.py` xác nhận 0 thẻ `\textbf` dùng tùy tiện trong văn xuôi.
-- [ ] Chạy `python3 /home/dammanhdungvn/Downloads/Workspace/VeriScholar/scripts/scan_inline_bolds.py` xác nhận 0 vi phạm.
+- [ ] Chạy `python3 scripts/scan_inline_bolds.py` xác nhận 0 vi phạm.
 - [ ] Kiểm tra đánh số trang: Xác nhận Mục lục bắt đầu bằng số 1 Ả Rập, các trang hồ sơ trước Mục lục không đánh số Ả Rập, Chương 1 nối tiếp đánh số liên tục.
 - [ ] Chạy `uv run pytest scripts/test_tables_and_spacing.py` xác nhận pass 100%.
 - [ ] Commit với thông điệp: `test(audit): add comprehensive assertions for 13pt table fonts, zero casual bolds, and continuous Arabic numbering`.
 
 ### Task 5: Chạy toàn diện 4 Verification Gates và kiểm tra trực quan sản phẩm PDF cuối cùng
 - [ ] Cập nhật `scripts/audit_full_thesis_sequential.py` tích hợp các kiểm tra mới về `indentfirst`, `singlespace`, và continuation headers.
-- [ ] Chạy `python3 /home/dammanhdungvn/Downloads/Workspace/VeriScholar/scripts/audit_full_thesis_sequential.py` (yêu cầu 100% 44/44 files pass).
+- [ ] Chạy `python3 scripts/audit_full_thesis_sequential.py` (yêu cầu 100% 44/44 files pass).
 - [ ] Biên dịch 2-pass XeLaTeX ra `main.pdf`:
   - Lệnh: `xelatex -interaction=nonstopmode main.tex && xelatex -interaction=nonstopmode main.tex`.
   - Xác nhận exit code 0, không có lỗi cú pháp.
@@ -90,6 +90,6 @@ Kế hoạch này thực hiện rà soát và chuẩn hóa triệt để 100% đ
 - [ ] Chạy 4 Cổng Xác Minh Bắt Buộc (The 4 Verification Gates):
   ```bash
   uv run pytest scripts/test_tables_and_spacing.py
-  python3 /home/dammanhdungvn/Downloads/Workspace/VeriScholar/scripts/audit_full_thesis_sequential.py
+  python3 scripts/audit_full_thesis_sequential.py
   ```
 - [ ] Commit và đẩy thay đổi lên `origin/main`.

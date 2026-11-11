@@ -68,7 +68,7 @@ describe("DiscoveryPage Component", () => {
 
     renderWithProviders(<DiscoveryPage />);
 
-    const searchInput = screen.getByPlaceholderText(/tìm kiếm bài báo/i);
+    const searchInput = screen.getByPlaceholderText(/search papers|keywords|title|doi|arxiv/i);
     expect(searchInput).toBeInTheDocument();
 
     fireEvent.change(searchInput, { target: { value: "Transformer language models" } });
@@ -76,13 +76,13 @@ describe("DiscoveryPage Component", () => {
 
     await waitFor(() => {
       expect(screen.getByText(/Attention Is All You Need/i)).toBeInTheDocument();
-      expect(screen.getByText(/Mở Đọc Sâu/i)).toBeInTheDocument();
+      expect(screen.getByText(/Deep Read/i)).toBeInTheDocument();
       expect(screen.getByText(/Scaling Laws for Neural Language Models/i)).toBeInTheDocument();
-      expect(screen.getByText(/Xem Tóm Tắt/i)).toBeInTheDocument();
+      expect(screen.getByText(/View Abstract/i)).toBeInTheDocument();
     });
   });
 
-  it("calls openReading API and redirects to /dashboard/{sessionId} on click Mở Đọc Sâu", async () => {
+  it("calls openReading API and redirects to /reading/{sessionId} on click Mở Đọc Sâu", async () => {
     vi.spyOn(discoveryApi, "search").mockResolvedValue(mockPapers);
     vi.spyOn(discoveryApi, "openReading").mockResolvedValue({
       session_id: "session-abc-123",
@@ -93,7 +93,7 @@ describe("DiscoveryPage Component", () => {
 
     renderWithProviders(<DiscoveryPage />);
 
-    const searchInput = screen.getByPlaceholderText(/tìm kiếm bài báo/i);
+    const searchInput = screen.getByPlaceholderText(/search papers|keywords|title|doi|arxiv/i);
     fireEvent.change(searchInput, { target: { value: "Transformer" } });
     fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
 
@@ -101,7 +101,7 @@ describe("DiscoveryPage Component", () => {
       expect(screen.getByText(/Attention Is All You Need/i)).toBeInTheDocument();
     });
 
-    const openReadingBtn = screen.getByText(/Mở Đọc Sâu/i);
+    const openReadingBtn = screen.getByText(/Deep Read/i);
     fireEvent.click(openReadingBtn);
 
     await waitFor(() => {
@@ -111,7 +111,88 @@ describe("DiscoveryPage Component", () => {
           pdf_url: "https://arxiv.org/pdf/1706.03762.pdf",
         })
       );
-      expect(mockNavigate).toHaveBeenCalledWith("/dashboard/session-abc-123");
+      expect(mockNavigate).toHaveBeenCalledWith("/reading/session-abc-123");
+    });
+  });
+
+  it("renders Warm Academic Minimalist Hero view when no query is typed", () => {
+    renderWithProviders(<DiscoveryPage />);
+
+    // Hero title
+    expect(
+      screen.getByText(/Search Academic Literature/i)
+    ).toBeInTheDocument();
+
+    // Suggestion chips
+    expect(screen.getByText("Direct Preference Optimization")).toBeInTheDocument();
+    expect(screen.getAllByText("Transformer").length).toBeGreaterThanOrEqual(1);
+
+    // Landmark Papers Showcase
+    expect(
+      screen.getByText(/Featured Papers/i)
+    ).toBeInTheDocument();
+    expect(screen.getByText("Attention Is All You Need")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Direct Preference Optimization: Your Language Model is Secretly a Reward Model/i)
+    ).toBeInTheDocument();
+  });
+
+  it("filters search results using filter pills and allows returning to Hero view", async () => {
+    vi.spyOn(discoveryApi, "search").mockResolvedValue(mockPapers);
+
+    renderWithProviders(<DiscoveryPage />);
+
+    const searchInput = screen.getByPlaceholderText(/search papers|keywords|title|doi|arxiv/i);
+    fireEvent.change(searchInput, { target: { value: "Language Models" } });
+    fireEvent.keyDown(searchInput, { key: "Enter", code: "Enter" });
+
+    await waitFor(() => {
+      expect(screen.getByText(/2 results/i)).toBeInTheDocument();
+    });
+
+    // Both results initially shown
+    expect(screen.getByText(/Attention Is All You Need/i)).toBeInTheDocument();
+    expect(screen.getByText(/Scaling Laws for Neural Language Models/i)).toBeInTheDocument();
+
+    // Filter to Open Access PDF only
+    const openAccessPill = screen.getByText(/Open Access \(1\)/i);
+    fireEvent.click(openAccessPill);
+
+    expect(screen.getByText(/Attention Is All You Need/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Scaling Laws for Neural Language Models/i)).not.toBeInTheDocument();
+
+    // Clear search and return to Hero view
+    const clearBtn = screen.getByRole("button", { name: /reset search/i });
+    fireEvent.click(clearBtn);
+
+    expect(
+      screen.getByText(/Search Academic Literature/i)
+    ).toBeInTheDocument();
+  });
+
+  it("clicking Mở Đọc Sâu on a Landmark card directly initiates openReading", async () => {
+    vi.spyOn(discoveryApi, "openReading").mockResolvedValue({
+      session_id: "session-landmark-999",
+      document_id: "doc-landmark-999",
+      status: "parsing",
+      access_status: "open_access_pdf",
+    });
+
+    renderWithProviders(<DiscoveryPage />);
+
+    // Find Landmark cards and click first "Read"
+    const openBtns = screen.getAllByText(/^Read$/i);
+    expect(openBtns.length).toBeGreaterThan(0);
+    fireEvent.click(openBtns[0]);
+
+    await waitFor(() => {
+      expect(discoveryApi.openReading).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Attention Is All You Need",
+          arxiv_id: "1706.03762",
+        })
+      );
+      expect(mockNavigate).toHaveBeenCalledWith("/reading/session-landmark-999");
     });
   });
 });

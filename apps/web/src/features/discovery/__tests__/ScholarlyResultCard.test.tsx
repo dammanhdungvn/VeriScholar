@@ -9,8 +9,8 @@ import type { ScholarlyPaper } from "../api/discoveryApi";
 
 describe("ScholarlyResultCard Utilities", () => {
   describe("formatScholarlyAuthors", () => {
-    it("returns 'Chưa rõ tác giả' when author list is empty", () => {
-      expect(formatScholarlyAuthors([])).toBe("Chưa rõ tác giả");
+    it("returns 'Unknown authors' when author list is empty", () => {
+      expect(formatScholarlyAuthors([])).toBe("Unknown authors");
     });
 
     it("joins up to 2 authors directly with comma", () => {
@@ -18,13 +18,13 @@ describe("ScholarlyResultCard Utilities", () => {
       expect(formatScholarlyAuthors(["Alice", "Bob"])).toBe("Alice, Bob");
     });
 
-    it("truncates 3 or more authors to first two followed by 'và cộng sự'", () => {
+    it("truncates 3 or more authors to first two followed by 'et al.'", () => {
       expect(formatScholarlyAuthors(["Alice", "Bob", "Charlie"])).toBe(
-        "Alice, Bob và cộng sự"
+        "Alice, Bob et al."
       );
       const fiftyAuthors = Array.from({ length: 50 }, (_, i) => `Researcher ${i + 1}`);
       expect(formatScholarlyAuthors(fiftyAuthors)).toBe(
-        "Researcher 1, Researcher 2 và cộng sự"
+        "Researcher 1, Researcher 2 et al."
       );
     });
   });
@@ -71,7 +71,7 @@ describe("ScholarlyResultCard Component", () => {
 
     // Truncated authors
     expect(
-      screen.getByText("CMS Collaboration, LHCb Collaboration và cộng sự")
+      screen.getByText("CMS Collaboration, LHCb Collaboration et al.")
     ).toBeInTheDocument();
 
     // Sanitized title
@@ -82,7 +82,7 @@ describe("ScholarlyResultCard Component", () => {
 
     // Badges
     expect(screen.getByText("Open Access PDF")).toBeInTheDocument();
-    expect(screen.getByText("Đã bình duyệt")).toBeInTheDocument();
+    expect(screen.getByText("Peer-Reviewed")).toBeInTheDocument();
 
     // Year and venue
     expect(screen.getByText("2024")).toBeInTheDocument();
@@ -95,11 +95,11 @@ describe("ScholarlyResultCard Component", () => {
     const abstractElem = screen.getByText(basePaper.abstract!);
     expect(abstractElem).toHaveClass("line-clamp-2");
 
-    const expandBtn = screen.getByText("Xem thêm tóm tắt");
+    const expandBtn = screen.getByText("Read full abstract");
     fireEvent.click(expandBtn);
 
     expect(abstractElem).not.toHaveClass("line-clamp-2");
-    expect(screen.getByText("Thu gọn")).toBeInTheDocument();
+    expect(screen.getByText("Collapse")).toBeInTheDocument();
   });
 
   it("renders external DOI and arXiv links with target='_blank' and rel='noreferrer'", () => {
@@ -116,7 +116,7 @@ describe("ScholarlyResultCard Component", () => {
     expect(arxivLink).toHaveAttribute("href", `https://arxiv.org/abs/${basePaper.arxiv_id}`);
   });
 
-  it("renders 'Tóm tắt' badge for abstract_only paper without peer-reviewed tag when false", () => {
+  it("renders 'Abstract' badge for abstract_only paper without peer-reviewed tag when false", () => {
     const paywalledPaper: ScholarlyPaper = {
       ...basePaper,
       access_status: "abstract_only",
@@ -125,7 +125,7 @@ describe("ScholarlyResultCard Component", () => {
 
     render(<ScholarlyResultCard paper={paywalledPaper} onOpenReading={vi.fn()} />);
 
-    expect(screen.getByText("Tóm tắt")).toBeInTheDocument();
-    expect(screen.queryByText("Đã bình duyệt")).not.toBeInTheDocument();
+    expect(screen.getByText("Abstract")).toBeInTheDocument();
+    expect(screen.queryByText("Peer-Reviewed")).not.toBeInTheDocument();
   });
 });

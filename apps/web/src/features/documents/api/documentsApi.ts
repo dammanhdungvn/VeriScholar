@@ -48,6 +48,8 @@ export interface ListDocumentsParams {
   per_page?: number;
   status?: string;
   star?: boolean;
+  is_starred?: boolean;
+  folder_id?: string | null;
 }
 
 export interface ListChunksParams {
@@ -118,6 +120,8 @@ export const documentsApi = {
     if (params.per_page !== undefined) query.set("per_page", String(params.per_page));
     if (params.status) query.set("status", params.status);
     if (params.star !== undefined) query.set("star", String(params.star));
+    if (params.is_starred !== undefined) query.set("is_starred", String(params.is_starred));
+    if (params.folder_id) query.set("folder_id", params.folder_id);
 
     const queryString = query.toString();
     const endpoint = queryString ? `/documents?${queryString}` : "/documents";
@@ -162,6 +166,17 @@ export const documentsApi = {
    */
   async starDocument(documentId: string, folderId?: string | null): Promise<DocumentStarResponseData> {
     return apiClient<DocumentStarResponseData>(`/documents/${documentId}:star`, {
+      method: "POST",
+      body: JSON.stringify({ folder_id: folderId ?? null }),
+    });
+  },
+
+  /**
+   * POST /api/v1/documents/{id}:toggle-star
+   * Chuyển đổi trạng thái lưu trữ giữa starred và unstarred.
+   */
+  async toggleStarDocument(documentId: string, folderId?: string | null): Promise<DocumentStarResponseData> {
+    return apiClient<DocumentStarResponseData>(`/documents/${documentId}:toggle-star`, {
       method: "POST",
       body: JSON.stringify({ folder_id: folderId ?? null }),
     });
@@ -392,6 +407,26 @@ export const documentsApi = {
     requestId?: string
   ): Promise<void> {
     return this.streamSummary(documentId, callbacks, requestId);
+  },
+
+  /**
+   * Ingest a scholarly paper candidate (e.g. from arXiv) into personal library.
+   */
+  async ingestDocument(payload: {
+    title: string;
+    arxiv_id?: string | null;
+    doi?: string | null;
+    pdf_url?: string | null;
+    abstract?: string | null;
+    authors?: string[];
+    publication_year?: number | null;
+    folder_id?: string | null;
+  }): Promise<any> {
+    return apiClient("/discovery/open-reading", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
   },
 };
 

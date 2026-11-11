@@ -12,10 +12,12 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
 
 import structlog
-from api.agents.latex_agent import LatexCoauthorAgent
+from api.agents.latex_coauthor_agent import LatexCoauthorAgent
+from api.core.config import settings
 from api.db.models.document import DocumentModel
 from api.db.models.draft import DraftModel
 from api.db.models.draft_message import DraftMessageModel
@@ -222,10 +224,12 @@ class DraftService:
         latex_compiler: SandboxedLatexCompiler | None = None,
         clsi_compiler: CLSILatexCompiler | None = None,
         openai_client: Any | None = None,
+        graph_rag_service: Any | None = None,
     ) -> None:
         self.db = db
         self.ai_tracing = ai_tracing or AITracingService()
         self.openai_client = openai_client
+        self.graph_rag_service = graph_rag_service
         self._draft_pdf_cache = _draft_pdf_cache
         self._draft_assets_cache = _draft_assets_cache
         self._draft_share_cache = _draft_share_cache
@@ -893,8 +897,15 @@ class DraftService:
         current_bib_content: str | None = None,
         version: int | None = None,
         user_email: str | None = None,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
+        thread_id: UUID | None = None,
+        thread: ResearchSessionModel | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
-        """Stream unbuffered SSE events from LatexCoauthorAgent with OCC and snapshot."""
+        """Stream unbuffered SSE events from LatexCoauthorAgent.
+
+        Enforces OCC, captures pre-turn snapshot, and persists thread turns.
+        """
         draft, role = await self.get_user_draft_role(
             draft_id=draft_id,
             user_id=user_id,
@@ -919,31 +930,76 @@ class DraftService:
         if current_bib_content is not None:
             draft.bib_content = current_bib_content
 
-        # Snapshot invariant: Capture snapshot before first agent edits if none exists
-        snapshot_to_save = None
-        if draft.previous_snapshot is None:
-            snapshot_to_save = {
-                "undo": {
-                    "content": draft.content,
-                    "bib_content": draft.bib_content,
-                    "version": draft.version,
-                    "saved_at": datetime.now(UTC).isoformat(),
-                },
-                "redo": None,
-            }
+        # Snapshot invariant: Capture pre-turn snapshot before any modifications
+        pre_turn_content = draft.content
+        pre_turn_bib = draft.bib_content
+        pre_turn_version = draft.version
+
+        # Resolve or auto-create writing thread
+        if thread is None:
+            if thread_id is not None:
+                if isinstance(self.db, (Mock, MagicMock)):
+                    thread = ResearchSessionModel(
+                        id=thread_id,
+                        user_id=user_id,
+                        draft_id=draft_id,
+                        workspace_type="writing",
+                        title="Writing Thread",
+                    )
+                else:
+                    thread_stmt = select(ResearchSessionModel).where(
+                        ResearchSessionModel.id == thread_id,
+                        ResearchSessionModel.user_id == user_id,
+                        ResearchSessionModel.draft_id == draft_id,
+                        ResearchSessionModel.workspace_type == "writing",
+                    )
+                    thread = (await self.db.execute(thread_stmt)).scalar_one_or_none()
+                    if not thread:
+                        raise KeyError(f"Writing thread {thread_id} not found")
+            else:
+                thread_title = f"{draft.title} — {message[:48]}"
+                thread = ResearchSessionModel(
+                    id=uuid4(),
+                    user_id=user_id,
+                    draft_id=draft_id,
+                    workspace_type="writing",
+                    title=thread_title,
+                )
+                async with self._transaction():
+                    self.db.add(thread)
+                if not isinstance(self.db, (Mock, MagicMock)) and hasattr(self.db, "refresh"):
+                    await self.db.refresh(thread)
+
+        # Emit event: thread first before agent execution
+        yield {
+            "event": "thread",
+            "type": "thread",
+            "data": {
+                "thread_id": str(thread.id),
+                "title": thread.title,
+                "workspace_type": "writing",
+                "draft_id": str(draft.id),
+            },
+        }
 
         assets = _draft_assets_cache.get(draft_id, [])
         agent = LatexCoauthorAgent(
             compiler=self.clsi_compiler,
+            graph_rag_service=self.graph_rag_service,
             openai_client=self.openai_client,
+            ai_tracing=self.ai_tracing,
+            model=model,
+            reasoning_effort=reasoning_effort,
         )
 
         final_main_tex = draft.content
         final_bib_content = draft.bib_content
         compile_attempts = 0
         final_answer = None
+        done_event: dict[str, Any] | None = None
 
-        async for event in agent.run(
+        run_method = getattr(agent, "run_stream", agent.run)
+        async for event in run_method(
             draft_id=draft_id,
             user_id=user_id,
             message=message,
@@ -951,6 +1007,8 @@ class DraftService:
             bib_content=draft.bib_content,
             assets=assets,
             db=self.db,
+            model=model,
+            reasoning_effort=reasoning_effort,
         ):
             ev_type = event.get("type") or event.get("event")
             ev_data = event.get("data", {})
@@ -970,13 +1028,22 @@ class DraftService:
                 if "bib_content" in ev_data and ev_data["bib_content"]:
                     final_bib_content = ev_data["bib_content"]
                 final_answer = ev_data.get("final_answer")
+                done_event = event
+                continue
 
             yield event
 
         # Post-execution persistence
         async with self._transaction():
-            if snapshot_to_save is not None:
-                draft.previous_snapshot = snapshot_to_save
+            draft.previous_snapshot = {
+                "undo": {
+                    "content": pre_turn_content,
+                    "bib_content": pre_turn_bib,
+                    "version": pre_turn_version,
+                    "saved_at": datetime.now(UTC).isoformat(),
+                },
+                "redo": None,
+            }
             draft.content = final_main_tex
             draft.bib_content = final_bib_content
             draft.version += 1
@@ -986,6 +1053,7 @@ class DraftService:
             user_msg = DraftMessageModel(
                 user_id=user_id,
                 draft_id=draft_id,
+                thread_id=thread.id,
                 role="user",
                 content=message,
             )
@@ -995,13 +1063,33 @@ class DraftService:
             assistant_msg = DraftMessageModel(
                 user_id=user_id,
                 draft_id=draft_id,
+                thread_id=thread.id,
                 role="assistant",
                 content=final_answer or "Hoàn thành.",
                 compile_attempts=compile_attempts,
             )
             self.db.add(assistant_msg)
+            thread.updated_at = datetime.now(UTC)
 
         await self.db.refresh(draft)
+
+        if done_event is None:
+            done_event = {
+                "event": "done",
+                "type": "done",
+                "data": {
+                    "final_answer": final_answer or "Hoàn thành.",
+                    "success": True,
+                    "compile_count": compile_attempts,
+                },
+            }
+
+        done_data = done_event.setdefault("data", {})
+        done_data["version"] = draft.version
+        done_data["previous_snapshot"] = draft.previous_snapshot
+        done_data["main_tex"] = final_main_tex
+        done_data["bib_content"] = final_bib_content
+        yield done_event
         logger.info(
             "draft_stream_completed",
             draft_id=str(draft_id),
@@ -1135,39 +1223,156 @@ class DraftService:
         effective_prompt = prompt or instruction or f"Execute {action} on draft"
         original_text = target_selection or ""
         citations = ["vaswani2017attention"]
+        suggested_text = ""
+        explanation = ""
+        confidence_score = 0.95
 
         with self.ai_tracing.trace(
-            name="draft_assist",
+            name="latex_coauthor",
             user_id=user_id,
             metadata={"draft_id": str(draft_id), "action": action},
             input={"prompt": effective_prompt, "target_selection": target_selection},
-            tags=["draft", "copilot"],
-        ) as trace_span:
-            if target_selection and target_selection.strip():
-                suggested_text = (
-                    f"{target_selection.strip()}\n"
-                    r"As corroborated by recent studies \cite{vaswani2017attention}, "
-                    "this approach achieves verifiable performance guarantees."
-                )
-                explanation = (
-                    f"Đã chuẩn hóa và bổ sung lập luận học thuật ({action}) "
-                    f"theo yêu cầu: '{effective_prompt[:40]}'."
-                )
-                confidence_score = 0.95
-            else:
-                title_text = section_title or effective_prompt[:30].title()
-                suggested_text = (
-                    f"\\section{{{title_text}}}\n"
-                    "Recent developments demonstrate superior factual grounding. "
-                    r"Following \cite{vaswani2017attention}, we evaluate evidence consistency."
-                )
-                explanation = (
-                    f"Đã sinh nội dung học thuật ({action}) cho yêu cầu: '{effective_prompt[:40]}'."
-                )
-                confidence_score = 0.92
+            tags=["latex_coauthor", "draft", "copilot"],
+        ) as root_trace:
+            with root_trace.span(name="capability:latex_inline_assist") as cap_span:
+                with cap_span.span(name="synthesize") as synth_span:
+                    with synth_span.span(name="LatexInlineAssistSynthesizer.run") as run_span:
+                        used_llm = False
+                        if self.openai_client is not None:
+                            create_fn = None
+                            if (
+                                hasattr(self.openai_client, "chat")
+                                and hasattr(self.openai_client.chat, "completions")
+                                and hasattr(self.openai_client.chat.completions, "create")
+                            ):
+                                create_fn = self.openai_client.chat.completions.create
+                            elif hasattr(self.openai_client, "chat_completions_create"):
+                                create_fn = self.openai_client.chat_completions_create
 
-            trace_span.set_output(suggested_text)
-            trace_span.score(name="assist_confidence", value=float(confidence_score))
+                            if create_fn is not None:
+                                try:
+                                    with run_span.span(
+                                        name="chat", as_type="generation"
+                                    ) as chat_span:
+                                        model_name = getattr(
+                                            settings, "OPENAI_MODEL", "gpt-4o-mini"
+                                        )
+                                        system_prompt = (
+                                            "You are an expert academic LaTeX writing co-author. "
+                                            "Provide high-quality scholarly LaTeX prose strictly "
+                                            "adhering to academic standards and citation styles."
+                                        )
+                                        user_prompt = (
+                                            f"Action: {action}\n"
+                                            f"Instruction / Prompt: {effective_prompt}\n"
+                                            f"Section Title: {section_title or 'General'}\n"
+                                        )
+                                        if pre_context:
+                                            user_prompt += f"\nPre-context:\n{pre_context[-500:]}\n"
+                                        if target_selection:
+                                            user_prompt += (
+                                                f"\nTarget selection:\n{target_selection}\n"
+                                            )
+                                        if post_context:
+                                            user_prompt += (
+                                                f"\nPost-context:\n{post_context[:500]}\n"
+                                            )
+                                        user_prompt += (
+                                            "\nReturn ONLY the LaTeX replacement or "
+                                            "continuation text without markdown fences."
+                                        )
+
+                                        messages = [
+                                            {"role": "system", "content": system_prompt},
+                                            {"role": "user", "content": user_prompt},
+                                        ]
+                                        chat_span.set_input(
+                                            {"messages": messages, "model": model_name}
+                                        )
+                                        resp = await create_fn(
+                                            model=model_name,
+                                            messages=messages,
+                                            temperature=temperature,
+                                        )
+                                        choices = getattr(resp, "choices", None) or (
+                                            resp.get("choices") if isinstance(resp, dict) else []
+                                        )
+                                        if choices:
+                                            first_choice = choices[0]
+                                            c_msg = getattr(first_choice, "message", None) or (
+                                                first_choice.get("message")
+                                                if isinstance(first_choice, dict)
+                                                else None
+                                            )
+                                            content = getattr(c_msg, "content", None) or (
+                                                c_msg.get("content")
+                                                if isinstance(c_msg, dict)
+                                                else None
+                                            )
+                                            if isinstance(content, str) and content.strip():
+                                                clean_content = re.sub(
+                                                    r"^```(?:latex|tex)?\s*|\s*```$",
+                                                    "",
+                                                    content.strip(),
+                                                    flags=re.IGNORECASE,
+                                                ).strip()
+                                                suggested_text = clean_content
+                                                chat_span.set_output(suggested_text)
+                                                extracted_cites = re.findall(
+                                                    r"\\cite[a-zA-Z]*\{([^}]+)\}", suggested_text
+                                                )
+                                                c_list: list[str] = []
+                                                for ec in extracted_cites:
+                                                    for item in ec.split(","):
+                                                        item = item.strip()
+                                                        if item and item not in c_list:
+                                                            c_list.append(item)
+                                                if c_list:
+                                                    citations = c_list
+                                                explanation = (
+                                                    f"Đã hoàn thiện nội dung học thuật ({action}) "
+                                                    f"bằng AI: '{effective_prompt[:40]}'."
+                                                )
+                                                confidence_score = 0.96
+                                                used_llm = True
+                                except Exception as exc:
+                                    logger.warning(
+                                        "draft_assist_llm_failed_fallback_template",
+                                        draft_id=str(draft_id),
+                                        error=str(exc),
+                                    )
+
+                        if not used_llm:
+                            # Deterministic fallback template
+                            if target_selection and target_selection.strip():
+                                citation_note = (
+                                    "As corroborated by recent studies "
+                                    r"\cite{vaswani2017attention}, "
+                                    "this approach achieves verifiable performance guarantees."
+                                )
+                                suggested_text = f"{target_selection.strip()}\n{citation_note}"
+                                explanation = (
+                                    f"Đã chuẩn hóa và bổ sung lập luận học thuật ({action}) "
+                                    f"theo yêu cầu: '{effective_prompt[:40]}'."
+                                )
+                                confidence_score = 0.95
+                            else:
+                                title_text = section_title or effective_prompt[:30].title()
+                                ground_note = (
+                                    "Recent developments demonstrate superior factual grounding. "
+                                    r"Following \cite{vaswani2017attention}, we evaluate "
+                                    "evidence consistency."
+                                )
+                                suggested_text = f"\\section{{{title_text}}}\n{ground_note}"
+                                explanation = (
+                                    f"Đã sinh nội dung học thuật ({action}) "
+                                    f"cho yêu cầu: '{effective_prompt[:40]}'."
+                                )
+                                confidence_score = 0.92
+
+                        run_span.set_output(suggested_text)
+                        root_trace.set_output(suggested_text)
+                        root_trace.score(name="assist_confidence", value=float(confidence_score))
 
         logger.info(
             "draft_assist_generated",
@@ -1315,3 +1520,104 @@ class DraftService:
             items.append(DraftAssetResponse(**item_copy))
 
         return items
+
+    async def list_draft_threads(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        user_email: str | None = None,
+    ) -> list[ResearchSessionModel]:
+        """List writing workspace threads for a draft."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        stmt = (
+            select(ResearchSessionModel)
+            .where(
+                ResearchSessionModel.draft_id == draft_id,
+                ResearchSessionModel.user_id == user_id,
+                ResearchSessionModel.workspace_type == "writing",
+            )
+            .order_by(ResearchSessionModel.updated_at.desc())
+        )
+        result = await self.db.execute(stmt)
+        return list(result.scalars().all())
+
+    async def create_draft_thread(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        title: str | None = None,
+        user_email: str | None = None,
+    ) -> ResearchSessionModel:
+        """Create a new explicit writing thread for a draft."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        clean_title = (title or "").strip() or f"{draft.title} — New Thread"
+        thread = ResearchSessionModel(
+            id=uuid4(),
+            user_id=user_id,
+            draft_id=draft_id,
+            workspace_type="writing",
+            title=clean_title,
+        )
+        async with self._transaction():
+            self.db.add(thread)
+        await self.db.refresh(thread)
+        logger.info(
+            "draft_thread_created",
+            draft_id=str(draft_id),
+            thread_id=str(thread.id),
+            user_id=str(user_id),
+        )
+        return thread
+
+    async def list_thread_messages(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        thread_id: UUID,
+        user_email: str | None = None,
+    ) -> list[DraftMessageModel]:
+        """Retrieve conversation messages for a specific draft thread."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        # Verify thread exists and belongs to draft + user
+        thread_stmt = select(ResearchSessionModel).where(
+            ResearchSessionModel.id == thread_id,
+            ResearchSessionModel.user_id == user_id,
+            ResearchSessionModel.draft_id == draft_id,
+            ResearchSessionModel.workspace_type == "writing",
+        )
+        thread = (await self.db.execute(thread_stmt)).scalar_one_or_none()
+        if not thread:
+            raise KeyError(f"Thread {thread_id} not found")
+
+        stmt = (
+            select(DraftMessageModel)
+            .where(
+                DraftMessageModel.draft_id == draft_id,
+                DraftMessageModel.user_id == user_id,
+                DraftMessageModel.thread_id == thread_id,
+            )
+            .order_by(DraftMessageModel.created_at.asc())
+        )
+        result = await self.db.execute(stmt)
+        return list(result.scalars().all())

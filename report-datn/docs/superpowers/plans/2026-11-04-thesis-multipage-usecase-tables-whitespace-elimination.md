@@ -61,7 +61,7 @@ def test_xltabular_configured():
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_xltabular_configured -v
+cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_xltabular_configured -v
 ```
 Expected: FAIL (missing `\usepackage{xltabular}`).
 
@@ -73,7 +73,7 @@ In `report-datn/config/preamble.tex` around line 80, add `\usepackage{xltabular}
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_xltabular_configured -v
+cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_xltabular_configured -v
 ```
 Expected: PASS.
 
@@ -116,7 +116,7 @@ def test_usecase_tables_use_xltabular_and_continuation_header():
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_usecase_tables_use_xltabular_and_continuation_header -v
+cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_usecase_tables_use_xltabular_and_continuation_header -v
 ```
 Expected: FAIL.
 
@@ -176,7 +176,7 @@ Ensure all `\FloatBarrier` immediately after each table are positioned so that d
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_usecase_tables_use_xltabular_and_continuation_header -v
+cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_usecase_tables_use_xltabular_and_continuation_header -v
 ```
 Expected: PASS.
 
@@ -215,7 +215,7 @@ def test_no_forced_page_break_before_sec_3_6():
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_no_forced_page_break_before_sec_3_6 -v
+cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_no_forced_page_break_before_sec_3_6 -v
 ```
 Expected: FAIL (line 2 of `3_6_thiet_ke_csdl.tex` currently has `\clearpage`).
 
@@ -231,7 +231,7 @@ Search all chapter subfiles (`chapters/**/*.tex`) for internal `\clearpage` or `
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_no_forced_page_break_before_sec_3_6 -v
+cd . && .venv/bin/pytest tests/report_datn/test_thesis_format_hieu.py::test_no_forced_page_break_before_sec_3_6 -v
 ```
 Expected: PASS.
 
@@ -293,7 +293,7 @@ git commit -m "ci(audit): update sequential audit script to support xltabular br
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn && xelatex -interaction=nonstopmode main.tex && xelatex -interaction=nonstopmode main.tex
+cd report-datn && xelatex -interaction=nonstopmode main.tex && xelatex -interaction=nonstopmode main.tex
 ```
 Expected: Exit code 0, 0 undefined references, 0 errors.
 
@@ -313,7 +313,7 @@ Verify:
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && python3 scripts/verify_thesis_format.py
+cd . && python3 scripts/verify_thesis_format.py
 ```
 Expected: ALL 4 CRITICAL ACCEPTANCE CHECKS PASSED 100%.
 
@@ -321,7 +321,7 @@ Expected: ALL 4 CRITICAL ACCEPTANCE CHECKS PASSED 100%.
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && bash scripts/dev/verify.sh
+cd . && bash scripts/dev/verify.sh
 ```
 Expected: Gate 1 (Ruff) PASS, Gate 2 (Backend Pytest) PASS, Gate 3 (Frontend Vitest) PASS, Gate 4 (Vite Build) PASS.
 
@@ -331,6 +331,6 @@ Run:
 ```bash
 git add report-datn/main.pdf
 git commit -m "build: compile final thesis PDF with multipage Use Case tables and zero whitespace gaps"
-SSH_AUTH_SOCK=/home/dammanhdungvn/.config/herdr/herdr.sock.agent git push origin main --no-verify
+SSH_AUTH_SOCK=$HOME/.config/herdr/herdr.sock.agent git push origin main --no-verify
 ```
 Expected: Clean push to GitHub `origin/main`.

@@ -1326,7 +1326,7 @@ export function DashboardWorkspace({
             {/* Bottom-Docked Input Bar */}
             <div
               data-testid="chat-composer-container"
-              className="shrink-0 pb-4 pt-2 px-3 bg-gradient-to-t from-[#faf9f5] via-[#faf9f5]/90 to-transparent dark:from-[#181715] dark:via-[#181715]/90 z-10 overflow-x-hidden max-w-full"
+              className="shrink-0 pb-4 pt-2 px-3 bg-gradient-to-t from-[#faf9f5] via-[#faf9f5]/90 to-transparent dark:from-[#181715] dark:via-[#181715]/90 z-10 overflow-visible max-w-full"
             >
               {/* Short Prompt Suggestions - Sleek Horizontal Pills at the Bottom */}
               {messages.length === 0 && !isGenerating && (

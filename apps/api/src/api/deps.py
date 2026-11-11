@@ -12,7 +12,7 @@ from core.ports.storage import IBlobStoragePort
 from core.ports.summary import IDocumentSummarizerPort
 from core.services.academic_cache import GlobalAcademicCache
 from core.services.exa_resolver import ExaAcademicResolverAdapter
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, params, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,9 +31,11 @@ from api.services.folder_service import FolderService
 from api.services.graph_extraction_service import GraphExtractionService
 from api.services.graph_rag_service import GraphRAGService
 from api.services.library_synthesis_service import LibrarySynthesisService
+from api.services.living_synthesis_service import LivingSynthesisService
 from api.services.note_service import NoteService
 from api.services.session_chat_service import SessionChatService
 from api.services.session_service import SessionService
+from api.services.technical_delta_service import TechnicalDeltaService
 from api.services.wiki_service import WikiService
 
 DEFAULT_DEV_USER_ID = UUID("00000000-0000-0000-0000-000000000001")
@@ -127,6 +129,23 @@ def get_embedding_service() -> EmbeddingService | None:
         return None
 
 
+def _is_unresolved_dependency(val: object) -> bool:
+    """Check if a parameter is an unresolved FastAPI Depends instance.
+
+    Prevents mocks (MagicMock, Mock, AsyncMock, NonCallableMagicMock) from being
+    mistakenly treated as unresolved dependencies in unit tests.
+    """
+    if type(val).__name__ in (
+        "MagicMock",
+        "Mock",
+        "AsyncMock",
+        "NonCallableMagicMock",
+        "AsyncContextManagerMock",
+    ):
+        return False
+    return isinstance(val, params.Depends) or hasattr(val, "dependency")
+
+
 def get_document_service(
     storage: IBlobStoragePort = Depends(get_storage),
     summarizer: IDocumentSummarizerPort = Depends(get_document_summarizer),
@@ -134,11 +153,17 @@ def get_document_service(
     embedding_service: EmbeddingService | None = Depends(get_embedding_service),
 ) -> DocumentService:
     """Dependency providing DocumentService instance."""
-    real_storage = get_storage() if hasattr(storage, "dependency") else storage
-    real_summarizer = get_document_summarizer() if hasattr(summarizer, "dependency") else summarizer
-    real_ai_tracing = get_ai_tracing_service() if hasattr(ai_tracing, "dependency") else ai_tracing
+    real_storage = get_storage() if _is_unresolved_dependency(storage) else storage
+    real_summarizer = (
+        get_document_summarizer() if _is_unresolved_dependency(summarizer) else summarizer
+    )
+    real_ai_tracing = (
+        get_ai_tracing_service() if _is_unresolved_dependency(ai_tracing) else ai_tracing
+    )
     real_embedding = (
-        get_embedding_service() if hasattr(embedding_service, "dependency") else embedding_service
+        get_embedding_service()
+        if _is_unresolved_dependency(embedding_service)
+        else embedding_service
     )
     return DocumentService(
         storage=real_storage,
@@ -162,9 +187,13 @@ def get_session_chat_service(
     embedding_service: EmbeddingService | None = Depends(get_embedding_service),
 ) -> SessionChatService:
     """Dependency providing SessionChatService instance bound to request database session."""
-    real_ai_tracing = get_ai_tracing_service() if hasattr(ai_tracing, "dependency") else ai_tracing
+    real_ai_tracing = (
+        get_ai_tracing_service() if _is_unresolved_dependency(ai_tracing) else ai_tracing
+    )
     real_embedding = (
-        get_embedding_service() if hasattr(embedding_service, "dependency") else embedding_service
+        get_embedding_service()
+        if _is_unresolved_dependency(embedding_service)
+        else embedding_service
     )
     return SessionChatService(db=db, ai_tracing=real_ai_tracing, embedding_service=real_embedding)
 
@@ -183,23 +212,54 @@ def get_auth_service(
     return AuthService(db=db)
 
 
+def get_graph_rag_service(
+    embedding_service: EmbeddingService | None = Depends(get_embedding_service),
+    ai_tracing: AITracingService = Depends(get_ai_tracing_service),
+) -> GraphRAGService:
+    """Dependency providing GraphRAGService for dual-level knowledge graph queries."""
+    real_embedding = (
+        get_embedding_service()
+        if _is_unresolved_dependency(embedding_service)
+        else embedding_service
+    )
+    real_tracing = get_ai_tracing_service() if _is_unresolved_dependency(ai_tracing) else ai_tracing
+    return GraphRAGService(embedding_service=real_embedding, ai_tracing=real_tracing)
+
+
 def get_draft_service(
     db: AsyncSession = Depends(get_db),
     ai_tracing: AITracingService = Depends(get_ai_tracing_service),
+    graph_rag_service: GraphRAGService = Depends(get_graph_rag_service),
 ) -> DraftService:
     """Dependency providing DraftService bound to request database session."""
     openai_client = None
     if settings.OPENAI_API_KEY and settings.ENVIRONMENT != "test":
-        from api.agents.latex_agent import OpenAIChatCompletionsAdapter
+        from openai import AsyncOpenAI
 
-        openai_client = OpenAIChatCompletionsAdapter(
-            api_key=settings.OPENAI_API_KEY,
+        raw_api_key = (
+            settings.OPENAI_API_KEY.get_secret_value()
+            if hasattr(settings.OPENAI_API_KEY, "get_secret_value")
+            else str(settings.OPENAI_API_KEY)
+        )
+        openai_client = AsyncOpenAI(
+            api_key=raw_api_key,
             base_url=settings.OPENAI_BASE_URL,
         )
+
+    real_ai_tracing = (
+        get_ai_tracing_service() if _is_unresolved_dependency(ai_tracing) else ai_tracing
+    )
+    real_graph_rag = (
+        get_graph_rag_service(ai_tracing=real_ai_tracing)
+        if _is_unresolved_dependency(graph_rag_service)
+        else graph_rag_service
+    )
+
     return DraftService(
         db=db,
-        ai_tracing=ai_tracing,
+        ai_tracing=real_ai_tracing,
         openai_client=openai_client,
+        graph_rag_service=real_graph_rag,
     )
 
 
@@ -226,24 +286,52 @@ def get_library_synthesis_service(
     return LibrarySynthesisService(db=db, ai_tracing=ai_tracing, cache=idempotency_port)
 
 
-def get_graph_rag_service(
-    embedding_service: EmbeddingService | None = Depends(get_embedding_service),
-) -> GraphRAGService:
-    """Dependency providing GraphRAGService for dual-level knowledge graph queries."""
-    real_embedding = (
-        get_embedding_service() if hasattr(embedding_service, "dependency") else embedding_service
-    )
-    return GraphRAGService(embedding_service=real_embedding)
-
-
 def get_graph_extraction_service(
     embedding_service: EmbeddingService | None = Depends(get_embedding_service),
 ) -> GraphExtractionService:
     """Dependency providing GraphExtractionService for academic graph parsing & ingestion."""
     real_embedding = (
-        get_embedding_service() if hasattr(embedding_service, "dependency") else embedding_service
+        get_embedding_service()
+        if _is_unresolved_dependency(embedding_service)
+        else embedding_service
     )
     return GraphExtractionService(embedding_service=real_embedding)
+
+
+def get_technical_delta_service() -> TechnicalDeltaService:
+    """Dependency providing TechnicalDeltaService for 3-Second Technical Delta extraction."""
+    openai_client = None
+    if settings.OPENAI_API_KEY and settings.ENVIRONMENT != "test":
+        from openai import AsyncOpenAI
+
+        raw_api_key = (
+            settings.OPENAI_API_KEY.get_secret_value()
+            if hasattr(settings.OPENAI_API_KEY, "get_secret_value")
+            else str(settings.OPENAI_API_KEY)
+        )
+        openai_client = AsyncOpenAI(
+            api_key=raw_api_key,
+            base_url=settings.OPENAI_BASE_URL,
+        )
+    return TechnicalDeltaService(openai_client=openai_client)
+
+
+def get_living_synthesis_service() -> LivingSynthesisService:
+    """Dependency providing LivingSynthesisService for Living Synthesis Dossier generation."""
+    openai_client = None
+    if settings.OPENAI_API_KEY and settings.ENVIRONMENT != "test":
+        from openai import AsyncOpenAI
+
+        raw_api_key = (
+            settings.OPENAI_API_KEY.get_secret_value()
+            if hasattr(settings.OPENAI_API_KEY, "get_secret_value")
+            else str(settings.OPENAI_API_KEY)
+        )
+        openai_client = AsyncOpenAI(
+            api_key=raw_api_key,
+            base_url=settings.OPENAI_BASE_URL,
+        )
+    return LivingSynthesisService(openai_client=openai_client)
 
 
 async def get_current_user(

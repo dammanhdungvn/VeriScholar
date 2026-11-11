@@ -25,6 +25,7 @@ interface DashboardState {
   setReasoningEnabled: (enabled: boolean) => void;
   setReasoningEffort: (effort: ReasoningEffortLevel) => void;
   resetReasoningEffort: () => void;
+  setSelectedModel: (model: string) => void;
   toggleSidebar: () => void;
   setSidebarState: (state: SidebarState) => void;
   setAppMode: (mode: AppMode) => void;
@@ -70,7 +71,7 @@ export const useDashboardStore = create<DashboardState>((set) => ({
   isVoiceModalOpen: false,
   isReasoningEnabled: false,
   reasoningEffort: "light",
-  selectedModel: "5.6 Luna",
+  selectedModel: "gpt-6-luna",
 
   toggleReasoning: () =>
     set((state) => {
@@ -100,6 +101,20 @@ export const useDashboardStore = create<DashboardState>((set) => ({
       isReasoningEnabled: false,
     }),
 
+  setSelectedModel: (selectedModel) =>
+    set((state) => {
+      const isReasoningRequired =
+        selectedModel === "gpt-6.1-sol" || selectedModel === "gpt-6-astra";
+      if (isReasoningRequired && !state.isReasoningEnabled) {
+        return {
+          selectedModel,
+          isReasoningEnabled: true,
+          reasoningEffort: "medium",
+        };
+      }
+      return { selectedModel };
+    }),
+
   toggleSidebar: () =>
     set((state) => {
       const nextState: SidebarState = state.sidebarState === "collapsed" ? "expanded" : "collapsed";
@@ -127,7 +142,7 @@ export const useDashboardStore = create<DashboardState>((set) => ({
       isVoiceModalOpen: false,
       isReasoningEnabled: false,
       reasoningEffort: "light",
-      selectedModel: "5.6 Luna",
+      selectedModel: "gpt-6-luna",
     })
 }));
 

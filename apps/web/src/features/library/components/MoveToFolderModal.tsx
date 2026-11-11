@@ -93,7 +93,7 @@ export function MoveToFolderModal({
         {/* Paper title info */}
         {documentTitle && (
           <div className="px-3 py-2 rounded-xl bg-[#fbf9f5] dark:bg-[#201e1a] border border-[#f0eae1] dark:border-[#2e2b26]">
-            <p className="text-[11px] text-muted dark:text-zinc-400 font-mono">Selected Paper:</p>
+            <p className="text-[11px] text-muted dark:text-zinc-400 font-sans font-medium">Selected Paper:</p>
             <p className="text-xs font-medium text-ink dark:text-zinc-100 line-clamp-2 mt-0.5 font-anthropic-serif">
               {documentTitle}
             </p>

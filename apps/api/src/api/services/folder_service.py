@@ -7,6 +7,7 @@ from uuid import UUID
 import structlog
 from api.db.models.document import DocumentModel
 from api.db.models.folder import FolderModel
+from api.db.models.wiki import WikiPageModel
 from api.schemas.folder import (
     FolderCreateRequest,
     FolderResponseData,
@@ -269,6 +270,13 @@ class FolderService:
             .values(folder_id=None)
         )
 
+        # 1b. Reset associated wiki_pages folder_id to None
+        await self.db.execute(
+            update(WikiPageModel)
+            .where(WikiPageModel.user_id == user_id, WikiPageModel.folder_id == folder_id)
+            .values(folder_id=None)
+        )
+
         # 2. Reassign direct subfolders to parent
         await self.db.execute(
             update(FolderModel)
@@ -286,7 +294,7 @@ class FolderService:
     async def assign_documents(
         self, user_id: UUID, folder_id: UUID, document_ids: list[UUID]
     ) -> dict[str, int]:
-        """Assign documents to a folder."""
+        """Assign documents to a folder and synchronize associated wiki pages."""
         folder = await self._get_user_folder(user_id, folder_id)
         if not folder:
             raise HTTPException(
@@ -300,6 +308,22 @@ class FolderService:
             .values(folder_id=folder_id)
         )
         res = await self.db.execute(stmt)
+
+        # Synchronize WikiPageModel.folder_id for assigned documents
+        doc_id_strs = {str(did) for did in document_ids}
+        wiki_stmt = select(WikiPageModel).where(WikiPageModel.user_id == user_id)
+        wiki_pages = (await self.db.execute(wiki_stmt)).scalars().all()
+        for wp in wiki_pages:
+            meta = wp.yaml_metadata or {}
+            src_id = str(
+                meta.get("source_document_id")
+                or meta.get("document_id")
+                or meta.get("paper_id")
+                or ""
+            )
+            if src_id in doc_id_strs:
+                wp.folder_id = folder_id
+
         await self.db.commit()
 
         updated_count = res.rowcount or len(document_ids)
@@ -308,7 +332,7 @@ class FolderService:
     async def remove_documents(
         self, user_id: UUID, folder_id: UUID, document_ids: list[UUID]
     ) -> dict[str, int]:
-        """Remove documents from folder back to root library."""
+        """Remove documents from folder to root library and synchronize associated wiki pages."""
         stmt = (
             update(DocumentModel)
             .where(
@@ -319,6 +343,22 @@ class FolderService:
             .values(folder_id=None)
         )
         res = await self.db.execute(stmt)
+
+        # Synchronize WikiPageModel.folder_id back to None
+        doc_id_strs = {str(did) for did in document_ids}
+        wiki_stmt = select(WikiPageModel).where(WikiPageModel.user_id == user_id)
+        wiki_pages = (await self.db.execute(wiki_stmt)).scalars().all()
+        for wp in wiki_pages:
+            meta = wp.yaml_metadata or {}
+            src_id = str(
+                meta.get("source_document_id")
+                or meta.get("document_id")
+                or meta.get("paper_id")
+                or ""
+            )
+            if src_id in doc_id_strs:
+                wp.folder_id = None
+
         await self.db.commit()
         return {"removed_count": res.rowcount or len(document_ids)}
 
@@ -356,3 +396,45 @@ class FolderService:
                 break
             curr_id = parent_f.parent_id
         return False
+
+    async def get_descendant_folder_ids(
+        self, user_id: UUID, folder_id: UUID, include_subfolders: bool = True
+    ) -> set[UUID]:
+        """Resolve a folder and optionally its recursive descendant subfolder IDs."""
+        return await get_descendant_folder_ids(
+            self.db, user_id, folder_id, include_subfolders=include_subfolders
+        )
+
+
+async def get_descendant_folder_ids(
+    db: AsyncSession,
+    user_id: UUID,
+    folder_id: UUID,
+    include_subfolders: bool = True,
+) -> set[UUID]:
+    """Resolve a folder and optionally all its recursive descendant subfolder IDs (BFS, cycle-safe).
+
+    100% SQLite and PostgreSQL compatible, loop-guarded against cyclic graphs.
+    """
+    if not include_subfolders:
+        return {folder_id}
+
+    stmt = select(FolderModel.id, FolderModel.parent_id).where(FolderModel.user_id == user_id)
+    rows = (await db.execute(stmt)).all()
+
+    children_map: dict[UUID, list[UUID]] = {}
+    for f_id, p_id in rows:
+        if p_id is not None:
+            children_map.setdefault(p_id, []).append(f_id)
+
+    visited: set[UUID] = {folder_id}
+    queue: list[UUID] = [folder_id]
+
+    while queue:
+        curr = queue.pop(0)
+        for child_id in children_map.get(curr, []):
+            if child_id not in visited:
+                visited.add(child_id)
+                queue.append(child_id)
+
+    return visited

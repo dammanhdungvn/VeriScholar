@@ -266,7 +266,7 @@ git commit -m "fix(format): restore standard 1.20 arraystretch in tables 1-1, 2-
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn && xelatex -interaction=nonstopmode main.tex && xelatex -interaction=nonstopmode main.tex
+cd report-datn && xelatex -interaction=nonstopmode main.tex && xelatex -interaction=nonstopmode main.tex
 ```
 Expected: Exit code 0, 0 undefined references, 0 fatal errors.
 
@@ -274,7 +274,7 @@ Expected: Exit code 0, 0 undefined references, 0 fatal errors.
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn && python3 scripts/verify_thesis_format.py
+cd report-datn && python3 scripts/verify_thesis_format.py
 ```
 Expected: All checks PASS (Bìa 1, Bìa phụ, Phiếu giao đề tài, Đề cương, Lời cảm ơn, Mục lục, Danh mục hình/bảng, Tài liệu tham khảo, Số trang).
 
@@ -289,7 +289,7 @@ Render pages of Bảng 1-1 and Bảng 3-2 to 3-5 to `/tmp/inspect_*.png` and ver
 
 Run:
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar && bash scripts/dev/verify.sh
+cd . && bash scripts/dev/verify.sh
 ```
 Expected: Gate 1 (XeLaTeX) PASS, Gate 2 (Unit & Format Tests) PASS, Gate 3 (Visual Layout) PASS, Gate 4 (Doc Sync) PASS.
 

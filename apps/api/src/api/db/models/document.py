@@ -1,9 +1,10 @@
 """Multi-tenant Document database model."""
 
+from datetime import datetime
 from uuid import UUID
 
 from api.db.models.base import IdentifiableTimestampedModel
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import JSON
@@ -41,6 +42,7 @@ class DocumentModel(IdentifiableTimestampedModel):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_persistent: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_starred: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    starred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     access_status: Mapped[str] = mapped_column(
         String(30), default="open_access_pdf", nullable=False
     )

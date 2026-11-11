@@ -4,6 +4,7 @@ import type { ChatMessage, CitationBadgeData } from "@/types/dashboard";
 import { AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
 import { generateRequestId } from "@/lib/api-client";
+import { useDashboardStore } from "../stores/useDashboardStore";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 const API_PREFIX = import.meta.env.VITE_API_PREFIX || "/api/v1";
@@ -255,6 +256,8 @@ export function useStreamingChat({
       const url = `${API_BASE_URL}${API_PREFIX}/sessions/${effectiveSessionId}/messages`;
       const finalRequestId = generateRequestId(customRequestId);
 
+      const { selectedModel, reasoningEffort } = useDashboardStore.getState();
+
       try {
         await fetchEventSource(url, {
           method: "POST",
@@ -265,6 +268,8 @@ export function useStreamingChat({
           },
           body: JSON.stringify({
             message: textToSend,
+            model: selectedModel,
+            reasoning_effort: reasoningEffort,
           }),
           signal: controller.signal,
           openWhenHidden: true,
@@ -338,7 +343,12 @@ export function useStreamingChat({
                   ? [parsed.citation]
                   : [];
                 const newCites: CitationBadgeData[] = rawCites.map(normalizeCitation);
-                citationsList = [...citationsList, ...newCites];
+                const merged = new Map<string, CitationBadgeData>();
+                for (const c of [...citationsList, ...newCites]) {
+                  const key = c.citation_id || `${c.paper_id}:${c.page}:${c.snippet?.slice(0, 50)}`;
+                  merged.set(key, c);
+                }
+                citationsList = Array.from(merged.values());
                 setMessages((prev) =>
                   prev.map((msg) =>
                     msg.id === assistantMsgId

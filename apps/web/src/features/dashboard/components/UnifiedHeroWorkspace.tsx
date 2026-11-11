@@ -1,5 +1,15 @@
 import { useState, useRef, useMemo, useCallback, useEffect } from "react";
-import { Search, Sparkles, X, ChevronLeft, ChevronRight } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import {
+  Search,
+  Sparkles,
+  X,
+  ChevronLeft,
+  ChevronRight,
+  LayoutGrid,
+  List,
+  BookOpen,
+} from "lucide-react";
 import { AcademicLogo } from "@/components/shared/AcademicLogo";
 import { useTheme } from "@/hooks/useTheme";
 import { DashboardChatInputBox } from "./DashboardChatInputBox";
@@ -7,6 +17,7 @@ import { ScholarlyResultCard } from "@/features/discovery/components/ScholarlyRe
 import { ScholarlySkeletonList } from "@/features/discovery/components/ScholarlySkeletonList";
 import { discoveryApi, type ScholarlyPaper } from "@/features/discovery/api/discoveryApi";
 import { parseScholarlyInput } from "@/features/discovery/lib/urlGuardrail";
+import { compareScholarlyPriority } from "@/features/discovery/lib/scholarlyRanking";
 import type { ReasoningEffortLevel } from "@/features/dashboard/stores/useDashboardStore";
 
 interface UnifiedHeroWorkspaceProps {
@@ -16,13 +27,14 @@ interface UnifiedHeroWorkspaceProps {
   onSendChatWithFiles?: (prompt: string, files: File[]) => void;
   onIngestFile: (file: File) => void | Promise<void>;
   onOpenPaper: (paper: ScholarlyPaper) => void | Promise<void>;
+  onOpenFullSearch?: (query?: string) => void;
   isGenerating?: boolean;
 }
 
 const TOPIC_CHIPS = [
-  { label: "Attention Mechanism", query: "Attention Is All You Need Transformer" },
-  { label: "Graph Neural Networks", query: "Graph Neural Networks Review" },
-  { label: "Deep Residual Learning", query: "Deep Residual Learning for Image Recognition ResNet" },
+  { label: "Attention Mechanism", query: "Attention Is All You Need" },
+  { label: "Graph Neural Networks", query: "Graph Neural Networks" },
+  { label: "Deep Residual Learning", query: "Deep Residual Learning for Image Recognition" },
   { label: "Diffusion Models", query: "Denoising Diffusion Probabilistic Models" },
 ];
 
@@ -38,7 +50,14 @@ export function UnifiedHeroWorkspace({
   const { theme } = useTheme();
   const isDark = theme === "dark";
 
-  const [mode, setMode] = useState<"search" | "chat">("search");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get("tab") || searchParams.get("mode");
+  const queryParam = searchParams.get("q") || "";
+
+  const [mode, setMode] = useState<"search" | "chat">(() => {
+    return tabParam === "research" || tabParam === "chat" ? "chat" : "search";
+  });
+  const [viewMode, setViewMode] = useState<"cards" | "list">("cards");
   const [isSearching, setIsSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<ScholarlyPaper[]>([]);
   const [filterMode, setFilterMode] = useState<"all" | "peer_reviewed">("all");
@@ -48,6 +67,7 @@ export function UnifiedHeroWorkspace({
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const carouselRef = useRef<HTMLDivElement>(null);
+  const lastSearchedQueryRef = useRef<string | null>(null);
 
   const updateScrollButtons = useCallback(() => {
     const el = carouselRef.current;
@@ -71,12 +91,8 @@ export function UnifiedHeroWorkspace({
       filterMode === "peer_reviewed"
         ? searchResults.filter((p) => Boolean(p.is_peer_reviewed))
         : searchResults;
-    // Academic Priority Re-ranking: Prioritize peer-reviewed papers at top
-    return [...list].sort((a, b) => {
-      if (a.is_peer_reviewed && !b.is_peer_reviewed) return -1;
-      if (!a.is_peer_reviewed && b.is_peer_reviewed) return 1;
-      return (b.publication_year || 0) - (a.publication_year || 0);
-    });
+    // 5-tier Academic Priority Re-ranking: OA + Peer-Reviewed -> arXiv PDF -> OA PDF -> Peer-Reviewed -> Year
+    return [...list].sort(compareScholarlyPriority);
   }, [searchResults, filterMode]);
 
   useEffect(() => {
@@ -95,7 +111,56 @@ export function UnifiedHeroWorkspace({
     };
   }, [displayedResults, updateScrollButtons]);
 
-  const handleResetSearch = () => {
+  const executeSearch = useCallback(
+    async (query: string, updateUrl: boolean = true) => {
+      const raw = query.trim();
+      if (!raw) return;
+
+      lastSearchedQueryRef.current = raw;
+
+      if (updateUrl) {
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev);
+            next.set("tab", "search");
+            next.set("q", raw);
+            return next;
+          },
+          { replace: true }
+        );
+      }
+
+      const parsed = parseScholarlyInput(raw);
+      if (parsed.type === "invalid_url") {
+        setSearchError(parsed.message);
+        setSearchResults([]);
+        setHasSearched(false);
+        return;
+      }
+
+      setIsSearching(true);
+      setSearchError(null);
+      setFilterMode("all");
+
+      const searchQuery =
+        parsed.type === "scholarly_url" ? parsed.identifier : parsed.query;
+
+      try {
+        const results = await discoveryApi.search(searchQuery, 8);
+        setSearchResults(results);
+        setHasSearched(true);
+      } catch {
+        setSearchError("Unable to connect to scholarly search servers. Please try again later.");
+        setHasSearched(true);
+      } finally {
+        setIsSearching(false);
+      }
+    },
+    [setSearchParams]
+  );
+
+  const handleResetSearch = useCallback(() => {
+    lastSearchedQueryRef.current = null;
     setSearchResults([]);
     setHasSearched(false);
     setSearchError(null);
@@ -103,45 +168,46 @@ export function UnifiedHeroWorkspace({
     setCanScrollLeft(false);
     setCanScrollRight(false);
     onChangeText("");
-  };
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("q");
+        return next;
+      },
+      { replace: true }
+    );
+  }, [onChangeText, setSearchParams]);
 
-  const executeSearch = async (query: string) => {
-    const raw = query.trim();
-    if (!raw) return;
+  // Synchronize URL query params on mount or back/forward browser navigation
+  useEffect(() => {
+    if (tabParam === "research" || tabParam === "chat") {
+      setMode("chat");
+    } else if (tabParam === "search" || queryParam) {
+      setMode("search");
+    }
 
-    const parsed = parseScholarlyInput(raw);
-    if (parsed.type === "invalid_url") {
-      setSearchError(parsed.message);
+    const trimmedQuery = queryParam.trim();
+    if (trimmedQuery) {
+      if (trimmedQuery !== inputText) {
+        onChangeText(trimmedQuery);
+      }
+      if (lastSearchedQueryRef.current !== trimmedQuery) {
+        executeSearch(trimmedQuery, false);
+      }
+    } else if (!queryParam && lastSearchedQueryRef.current !== null) {
+      lastSearchedQueryRef.current = null;
       setSearchResults([]);
       setHasSearched(false);
-      return;
+      setSearchError(null);
     }
-
-    setIsSearching(true);
-    setSearchError(null);
-    setFilterMode("all");
-
-    const searchQuery =
-      parsed.type === "scholarly_url" ? parsed.identifier : parsed.query;
-
-    try {
-      const results = await discoveryApi.search(searchQuery, 8);
-      setSearchResults(results);
-      setHasSearched(true);
-    } catch {
-      setSearchError("Không thể kết nối máy chủ tìm kiếm. Vui lòng thử lại sau.");
-      setHasSearched(true);
-    } finally {
-      setIsSearching(false);
-    }
-  };
+  }, [tabParam, queryParam, inputText, onChangeText, executeSearch]);
 
   const handleSend = (textToSend?: string) => {
     const text = textToSend || inputText;
     if (!text.trim()) return;
 
     if (mode === "search") {
-      executeSearch(text);
+      executeSearch(text, true);
     } else {
       onSendChat(text);
     }
@@ -200,13 +266,20 @@ export function UnifiedHeroWorkspace({
         </h1>
       </div>
 
-      {/* 2. Mode Selector Pill Tabs (Rule Item 6: "Nghiên cứu") */}
+      {/* 2. Mode Selector Pill Tabs: Paper Search & Research */}
       <div className="flex items-center gap-1.5 p-1 rounded-full bg-[#ede8df] dark:bg-[#252320] border border-[#ded8cd] dark:border-[#35322d] mb-4">
         <button
           type="button"
           onClick={() => {
             setMode("search");
-            handleResetSearch();
+            setSearchParams(
+              (prev) => {
+                const next = new URLSearchParams(prev);
+                next.set("tab", "search");
+                return next;
+              },
+              { replace: true }
+            );
           }}
           className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer ${
             mode === "search"
@@ -215,7 +288,7 @@ export function UnifiedHeroWorkspace({
           }`}
         >
           <Search className="w-3.5 h-3.5" />
-          <span>Tìm bài báo</span>
+          <span>Paper Search</span>
         </button>
 
         <button
@@ -223,6 +296,15 @@ export function UnifiedHeroWorkspace({
           onClick={() => {
             setMode("chat");
             handleResetSearch();
+            setSearchParams(
+              (prev) => {
+                const next = new URLSearchParams(prev);
+                next.set("tab", "research");
+                next.delete("q");
+                return next;
+              },
+              { replace: true }
+            );
           }}
           className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer ${
             mode === "chat"
@@ -231,7 +313,7 @@ export function UnifiedHeroWorkspace({
           }`}
         >
           <Sparkles className="w-3.5 h-3.5" />
-          <span>Nghiên cứu</span>
+          <span>Research</span>
         </button>
       </div>
 
@@ -248,8 +330,8 @@ export function UnifiedHeroWorkspace({
           showReasoning={mode === "chat"}
           placeholder={
             mode === "search"
-              ? "Tìm kiếm bài báo khoa học theo tiêu đề, tác giả, DOI hoặc arXiv ID..."
-              : "Đặt câu hỏi nghiên cứu, kéo thả PDF hoặc yêu cầu tóm tắt..."
+              ? "Search papers..."
+              : "How can I help you?"
           }
         />
       </div>
@@ -265,14 +347,14 @@ export function UnifiedHeroWorkspace({
       {hasSearched && searchResults.length === 0 && !isSearching && !searchError && (
         <div className="w-full max-w-md my-8 flex flex-col items-center justify-center text-center p-6 rounded-2xl border border-[#ded8cd] dark:border-[#35322d] bg-white/60 dark:bg-[#201e1a]/60">
           <p className="text-sm text-muted dark:text-zinc-400 mb-4">
-            Không tìm thấy bài báo phù hợp với yêu cầu này.
+            No papers found matching your query.
           </p>
           <button
             type="button"
             onClick={handleResetSearch}
             className="px-4 py-1.5 rounded-full text-xs font-medium bg-[#cc785c] hover:bg-[#b8684e] text-white transition-all cursor-pointer shadow-xs"
           >
-            Làm mới
+            Reset
           </button>
         </div>
       )}
@@ -280,32 +362,69 @@ export function UnifiedHeroWorkspace({
       {searchResults.length > 0 && !isSearching && (
         <div className="w-full mt-6 space-y-3 pb-8">
           <div className="flex items-center justify-between text-xs text-muted dark:text-zinc-400 px-1 flex-wrap gap-2 mb-2">
-            {/* Pill filter toggle */}
-            <div className="flex items-center gap-1 p-0.5 rounded-full bg-[#ede8df] dark:bg-[#252320] border border-[#ded8cd] dark:border-[#35322d]">
-              <button
-                type="button"
-                onClick={() => setFilterMode("all")}
-                data-testid="filter-all-btn"
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-all cursor-pointer ${
-                  filterMode === "all"
-                    ? "bg-white dark:bg-[#1a1916] text-ink dark:text-[#f3f2ef] shadow-xs"
-                    : "text-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-200"
-                }`}
+            {/* Pill filter toggle & View mode toggle */}
+            <div className="flex items-center gap-3 flex-wrap">
+              <div className="flex items-center gap-1 p-0.5 rounded-full bg-[#ede8df] dark:bg-[#252320] border border-[#ded8cd] dark:border-[#35322d]">
+                <button
+                  type="button"
+                  onClick={() => setFilterMode("all")}
+                  data-testid="filter-all-btn"
+                  className={`px-3 py-1 rounded-full text-xs font-medium transition-all cursor-pointer ${
+                    filterMode === "all"
+                      ? "bg-white dark:bg-[#1a1916] text-ink dark:text-[#f3f2ef] shadow-xs"
+                      : "text-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-200"
+                  }`}
+                >
+                  All ({totalCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterMode("peer_reviewed")}
+                  data-testid="filter-peer-reviewed-btn"
+                  className={`px-3 py-1 rounded-full text-xs font-medium transition-all cursor-pointer ${
+                    filterMode === "peer_reviewed"
+                      ? "bg-white dark:bg-[#1a1916] text-ink dark:text-[#f3f2ef] shadow-xs"
+                      : "text-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-200"
+                  }`}
+                >
+                  Peer-Reviewed ({peerReviewedCount})
+                </button>
+              </div>
+
+              {/* View Mode Toggle: Cards vs List */}
+              <div
+                data-testid="view-mode-toggle"
+                className="flex items-center gap-1 p-0.5 rounded-full bg-[#ede8df] dark:bg-[#252320] border border-[#ded8cd] dark:border-[#35322d]"
               >
-                Tất cả ({totalCount})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterMode("peer_reviewed")}
-                data-testid="filter-peer-reviewed-btn"
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-all cursor-pointer ${
-                  filterMode === "peer_reviewed"
-                    ? "bg-white dark:bg-[#1a1916] text-ink dark:text-[#f3f2ef] shadow-xs"
-                    : "text-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-200"
-                }`}
-              >
-                Đã bình duyệt ({peerReviewedCount})
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("cards")}
+                  data-testid="view-cards-btn"
+                  title="Cards view"
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium transition-all cursor-pointer ${
+                    viewMode === "cards"
+                      ? "bg-white dark:bg-[#1a1916] text-ink dark:text-[#f3f2ef] shadow-xs"
+                      : "text-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-200"
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>Cards</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("list")}
+                  data-testid="view-list-btn"
+                  title="List view"
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium transition-all cursor-pointer ${
+                    viewMode === "list"
+                      ? "bg-white dark:bg-[#1a1916] text-ink dark:text-[#f3f2ef] shadow-xs"
+                      : "text-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-200"
+                  }`}
+                >
+                  <List className="w-3.5 h-3.5" />
+                  <span>List</span>
+                </button>
+              </div>
             </div>
 
             <button
@@ -314,13 +433,102 @@ export function UnifiedHeroWorkspace({
               className="flex items-center gap-1 hover:text-ink dark:hover:text-zinc-200 transition-colors cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
-              <span>Đóng kết quả</span>
+              <span>Close results</span>
             </button>
           </div>
 
           {displayedResults.length === 0 ? (
             <div className="py-8 text-center text-xs text-muted dark:text-zinc-400">
-              Không có bài báo đã bình duyệt trong kết quả tìm kiếm này.
+              No peer-reviewed papers found in this search.
+            </div>
+          ) : viewMode === "list" ? (
+            /* 4c. Compact Academic List View */
+            <div
+              data-testid="scholarly-list-track"
+              className="w-full flex flex-col gap-2.5 mt-2"
+            >
+              {displayedResults.map((paper, idx) => {
+                const isOpening = openingPaperTitle === paper.title;
+                return (
+                  <div
+                    key={paper.doi || paper.arxiv_id || `${paper.title}-${idx}`}
+                    data-testid="scholarly-list-item"
+                    className="group p-4 rounded-xl bg-white dark:bg-[#201e1a] border border-[#e5dfd4] dark:border-[#35322d] hover:border-[#cc785c]/40 dark:hover:border-[#cc785c]/40 shadow-xs hover:shadow-sm transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left"
+                  >
+                    <div className="flex-1 min-w-0 space-y-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {paper.is_peer_reviewed && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-purple-500/10 text-purple-700 dark:text-purple-400 border border-purple-500/20">
+                            Đã bình duyệt
+                          </span>
+                        )}
+                        {paper.access_status === "open_access_pdf" ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
+                            Open Access PDF
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-zinc-500/10 text-zinc-700 dark:text-zinc-400 border border-zinc-500/20">
+                            Tóm tắt
+                          </span>
+                        )}
+                      </div>
+
+                      <h3
+                        onClick={() => handlePaperClick(paper)}
+                        className="font-serif text-sm sm:text-base font-semibold text-ink dark:text-[#f7f5ef] group-hover:text-[#cc785c] transition-colors cursor-pointer line-clamp-2"
+                      >
+                        {paper.title}
+                      </h3>
+
+                      <div className="flex items-center gap-2 text-xs text-muted dark:text-zinc-400 flex-wrap">
+                        {paper.authors && paper.authors.length > 0 && (
+                          <span>
+                            {paper.authors.slice(0, 3).join(", ")}
+                            {paper.authors.length > 3 ? " et al." : ""}
+                          </span>
+                        )}
+                        {paper.publication_year && (
+                          <>
+                            <span>•</span>
+                            <span>{paper.publication_year}</span>
+                          </>
+                        )}
+                        {paper.venue && (
+                          <>
+                            <span>•</span>
+                            <span className="italic">{paper.venue}</span>
+                          </>
+                        )}
+                        {typeof paper.citation_count === "number" && (
+                          <>
+                            <span>•</span>
+                            <span>{paper.citation_count.toLocaleString()} citations</span>
+                          </>
+                        )}
+                      </div>
+
+                      {paper.abstract && (
+                        <p className="text-xs text-muted dark:text-zinc-400 line-clamp-2 leading-relaxed">
+                          {paper.abstract}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="shrink-0 flex items-center gap-2 pt-2 sm:pt-0">
+                      <button
+                        type="button"
+                        onClick={() => handlePaperClick(paper)}
+                        disabled={isOpening}
+                        data-testid="list-item-deep-read-btn"
+                        className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-[#cc785c] hover:bg-[#b8684e] text-white transition-all cursor-pointer shadow-xs disabled:opacity-50"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>{isOpening ? "Opening..." : "Deep Read"}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <div className="relative w-full mt-2">
@@ -330,7 +538,7 @@ export function UnifiedHeroWorkspace({
                   type="button"
                   onClick={() => scrollCarousel("left")}
                   data-testid="carousel-prev-btn"
-                  aria-label="Cuộn sang trái"
+                  aria-label="Scroll left"
                   className="absolute -left-3 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-white/90 dark:bg-[#201e1a]/90 backdrop-blur-xs border border-[#ded8cd] dark:border-[#35322d] shadow-md flex items-center justify-center text-ink dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-[#2a2723] transition-all cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -348,7 +556,7 @@ export function UnifiedHeroWorkspace({
                   <div
                     key={`${paper.title}-${idx}`}
                     data-testid="scholarly-carousel-item"
-                    className="w-[320px] sm:w-[380px] shrink-0 snap-start flex flex-col"
+                    className="w-[320px] sm:w-[380px] shrink-0 snap-start flex flex-col gap-1.5"
                   >
                     <ScholarlyResultCard
                       paper={paper}
@@ -365,7 +573,7 @@ export function UnifiedHeroWorkspace({
                   type="button"
                   onClick={() => scrollCarousel("right")}
                   data-testid="carousel-next-btn"
-                  aria-label="Cuộn sang phải"
+                  aria-label="Scroll right"
                   className="absolute -right-3 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-white/90 dark:bg-[#201e1a]/90 backdrop-blur-xs border border-[#ded8cd] dark:border-[#35322d] shadow-md flex items-center justify-center text-ink dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-[#2a2723] transition-all cursor-pointer"
                 >
                   <ChevronRight className="w-4 h-4" />

@@ -2,7 +2,7 @@ import { useState, useMemo, useRef, useEffect, useContext } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import {
   Plus,
-  MessageSquare,
+  BookOpen,
   Library,
   PenTool,
   Network,
@@ -21,6 +21,7 @@ import {
   Trash2,
   Check,
   X,
+  Filter,
 } from "lucide-react";
 import { AcademicLogo } from "@/components/shared/AcademicLogo";
 import { useDashboardStore } from "../stores/useDashboardStore";
@@ -75,6 +76,8 @@ function saveUnreadSessionIds(ids: Set<string>): void {
   }
 }
 
+type RecentsFilter = "all" | "reading" | "writing" | "graph" | "archived";
+
 interface DashboardTaskbarProps {
   sessions?: SessionItem[];
   activeSessionId?: string;
@@ -105,12 +108,30 @@ export function DashboardTaskbar({
   const queryClient = useContext(QueryClientContext);
 
   const sessions = useMemo(() => propSessions ?? [], [propSessions]);
-  const onSelectSession = propOnSelectSession ?? ((id: string) => navigate(`/dashboard/${id}`));
+  const onSelectSession =
+    propOnSelectSession ??
+    ((id: string) => {
+      const session = sessions.find((s) => s.id === id);
+      if (session?.target_route) {
+        navigate(session.target_route);
+      } else if (session?.workspace_type === "writing") {
+        navigate(
+          session.draft_id
+            ? `/writing/${session.draft_id}?thread=${session.id}`
+            : `/writing?thread=${session.id}`
+        );
+      } else if (session?.workspace_type === "graph") {
+        navigate(`/graph?folder=${session.folder_id ?? "all"}&thread=${session.id}`);
+      } else {
+        navigate(`/reading/${id}`);
+      }
+    });
   const onNewSession = propOnNewSession ?? (() => navigate("/dashboard"));
 
   const isExpanded = sidebarState === "expanded";
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterArchived, setFilterArchived] = useState(false);
+  const [recentsFilter, setRecentsFilter] = useState<RecentsFilter>("all");
+  const [isFilterPopoverOpen, setIsFilterPopoverOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAvatarDropdownOpen, setIsAvatarDropdownOpen] = useState(false);
   const [isRecentsCollapsed, setIsRecentsCollapsed] = useState(false);
@@ -132,8 +153,9 @@ export function DashboardTaskbar({
   const [isSubmittingDelete, setIsSubmittingDelete] = useState(false);
 
   const menuContainerRef = useRef<HTMLDivElement>(null);
+  const filterContainerRef = useRef<HTMLDivElement>(null);
 
-  // Click-outside listener for context menu
+  // Click-outside listener for context menu & filter popover
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (
@@ -142,14 +164,20 @@ export function DashboardTaskbar({
       ) {
         setActiveMenuSessionId(null);
       }
+      if (
+        filterContainerRef.current &&
+        !filterContainerRef.current.contains(event.target as Node)
+      ) {
+        setIsFilterPopoverOpen(false);
+      }
     }
-    if (activeMenuSessionId) {
+    if (activeMenuSessionId || isFilterPopoverOpen) {
       document.addEventListener("mousedown", handleClickOutside);
     }
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, [activeMenuSessionId]);
+  }, [activeMenuSessionId, isFilterPopoverOpen]);
 
   const handleSelectSession = (sessionId: string) => {
     if (unreadSessionIds.has(sessionId)) {
@@ -252,8 +280,14 @@ export function DashboardTaskbar({
 
   const displayedSessions = useMemo(() => {
     const filtered = sessions.filter((session) => {
-      if (filterArchived) {
+      if (recentsFilter === "archived") {
         if (!session.is_archived) return false;
+      } else {
+        if (session.is_archived) return false;
+        const wsType = session.workspace_type ?? "reading";
+        if (recentsFilter !== "all" && wsType !== recentsFilter) {
+          return false;
+        }
       }
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
@@ -270,7 +304,7 @@ export function DashboardTaskbar({
       }
       return 0;
     });
-  }, [sessions, searchQuery, filterArchived, pinnedSessionIds]);
+  }, [sessions, searchQuery, recentsFilter, pinnedSessionIds]);
 
   const handleItemClick = (callback?: () => void) => {
     if (callback) callback();
@@ -282,11 +316,20 @@ export function DashboardTaskbar({
   const userInitials = getScholarInitials(user?.full_name, user?.email);
 
   const pathname = location.pathname;
+  const isSearch = pathname.startsWith("/search") || pathname.startsWith("/discovery");
   const isLibrary = pathname.startsWith("/library");
   const isWriting = pathname.startsWith("/writing");
   const isGraph = pathname.startsWith("/graph") || pathname.startsWith("/wiki-graph");
 
   const navItems = [
+    {
+      id: "search",
+      label: "Paper Search",
+      title: "Paper Search",
+      icon: Search,
+      isActive: isSearch,
+      onClick: () => navigate("/search"),
+    },
     {
       id: "library",
       label: "My Library",
@@ -330,7 +373,7 @@ export function DashboardTaskbar({
       )}
 
       <aside
-        aria-label="Thanh điều hướng chính"
+        aria-label="Main Navigation"
         className={cn(
           "h-screen border-r border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fbf9f5] dark:bg-[#1c1b18] flex flex-col justify-between select-none transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] shrink-0 overflow-hidden",
           isExpanded
@@ -339,7 +382,7 @@ export function DashboardTaskbar({
         )}
       >
       {/* 1. Top Section */}
-      <div className="flex flex-col w-full">
+      <div className="flex-1 min-h-0 flex flex-col w-full overflow-hidden">
         {/* Top Header Row with Seamless Synchronized Transition */}
         <div className="h-14 px-2 flex items-center border-b border-[#ece8df] dark:border-[#2a2824] relative overflow-hidden shrink-0">
           {/* Collapsed State: Logo Button (Hover reveals Expand icon) */}
@@ -353,8 +396,8 @@ export function DashboardTaskbar({
             <button
               type="button"
               onClick={toggleSidebar}
-              aria-label="Mở rộng thanh điều hướng"
-              title="Mở rộng sidebar"
+              aria-label="Expand sidebar"
+              title="Expand sidebar"
               className="group min-h-[44px] min-w-[44px] w-10 h-10 flex items-center justify-center rounded-xl transition-colors cursor-pointer relative text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-[#f2ece1] dark:hover:bg-[#262420] focus:outline-none"
             >
               <span className="flex items-center justify-center transition-transform group-hover:hidden">
@@ -380,8 +423,8 @@ export function DashboardTaskbar({
             <button
               type="button"
               onClick={toggleSidebar}
-              aria-label="Thu gọn thanh điều hướng"
-              title="Thu gọn sidebar"
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
               className="min-h-[44px] min-w-[44px] w-9 h-9 flex items-center justify-center text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-surface-cream-strong dark:hover:bg-[#282623] rounded-xl transition-colors cursor-pointer focus:outline-none"
             >
               <PanelLeftClose className="w-4 h-4" />
@@ -390,7 +433,7 @@ export function DashboardTaskbar({
         </div>
 
         {/* Action Controls - Fixed Axis Icons, Fluid Animated Text */}
-        <div className="p-2 space-y-1 shrink-0 overflow-y-auto max-h-[calc(48vh)] scrollbar-none">
+        <div className="p-2 space-y-1 shrink-0">
           {/* 1. New Chat Button */}
           <button
             type="button"
@@ -457,19 +500,20 @@ export function DashboardTaskbar({
 
         {/* Sessions List - Graceful Collapse Transition, Hidden in Collapsed State */}
         <div
-          className={`transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] overflow-hidden ${
+          className={cn(
+            "transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)]",
             isExpanded
-              ? "max-h-[calc(100vh-280px)] opacity-100 translate-y-0"
-              : "max-h-0 opacity-0 -translate-y-2 pointer-events-none"
-          }`}
+              ? "flex-1 min-h-0 flex flex-col opacity-100"
+              : "h-0 opacity-0 pointer-events-none overflow-hidden"
+          )}
         >
           {/* Divider between Actions & Recent Sessions */}
-          <div className="px-2 py-1">
+          <div className="px-2 py-1 shrink-0">
             <div className="border-t border-[#ece8df] dark:border-[#2a2824]" />
           </div>
 
           {/* Search & Filter Bar */}
-          <div className="px-2 py-1 space-y-1.5">
+          <div className="px-2 py-1 space-y-1.5 shrink-0">
             <div className="relative">
               <Search className="w-3 h-3 text-muted absolute left-2 top-1/2 -translate-y-1/2" />
               <input
@@ -480,7 +524,7 @@ export function DashboardTaskbar({
                 className="w-full pl-6 pr-2 py-1 rounded-lg bg-canvas dark:bg-[#141311] border border-hairline focus:border-coral-500 outline-none text-[11px] font-sans text-ink dark:text-zinc-200"
               />
             </div>
-            <div className="flex items-center justify-between text-[11px] pt-1">
+            <div className="flex items-center justify-between text-[11px] pt-1 relative">
               <button
                 type="button"
                 data-testid="recents-collapse-toggle"
@@ -491,27 +535,87 @@ export function DashboardTaskbar({
                 <ChevronDown className={cn("w-3.5 h-3.5 transition-transform duration-200", isRecentsCollapsed && "-rotate-90")} />
                 <span className="text-[10px] text-muted font-normal">({displayedSessions.length})</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setFilterArchived(!filterArchived)}
-                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors cursor-pointer text-[10px] ${
-                  filterArchived
-                    ? "bg-amber-500/10 text-amber-700 dark:text-amber-400 font-semibold"
-                    : "text-muted hover:text-ink"
-                }`}
-                title={filterArchived ? "View active sessions" : "View archived sessions"}
-              >
-                <Archive className="w-3 h-3" />
-                <span>{filterArchived ? "Archived" : "View archived"}</span>
-              </button>
+
+              {/* Perplexity-style Recents Filter Trigger & Popover */}
+              <div className="relative" ref={filterContainerRef}>
+                <button
+                  type="button"
+                  data-testid="recents-filter-btn"
+                  aria-label="Filter recents"
+                  aria-haspopup="menu"
+                  aria-expanded={isFilterPopoverOpen}
+                  onClick={() => setIsFilterPopoverOpen((prev) => !prev)}
+                  className={cn(
+                    "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg transition-colors cursor-pointer text-[10px] font-medium focus:outline-none",
+                    recentsFilter !== "all"
+                      ? "bg-coral-500/10 text-coral-600 dark:text-coral-400 font-semibold"
+                      : "text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-[#eae4d8] dark:hover:bg-[#282622]"
+                  )}
+                  title="Filter recents by workspace"
+                >
+                  <Filter className="w-3 h-3" />
+                  <span className="capitalize">{recentsFilter === "all" ? "Filter" : recentsFilter}</span>
+                </button>
+
+                {isFilterPopoverOpen && (
+                  <div
+                    role="menu"
+                    data-testid="recents-filter-popover"
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute right-0 top-full mt-1 z-50 w-36 p-1 rounded-xl bg-white dark:bg-[#201e1b] border border-[#e5dfd4] dark:border-[#38332c] shadow-xl text-xs select-none animate-in fade-in zoom-in-95 duration-100"
+                  >
+                    {([
+                      { id: "all", label: "All" },
+                      { id: "reading", label: "Reading" },
+                      { id: "writing", label: "Writing" },
+                      { id: "graph", label: "Graph" },
+                    ] as const).map((opt) => (
+                      <button
+                        key={opt.id}
+                        role="menuitem"
+                        type="button"
+                        onClick={() => {
+                          setRecentsFilter(opt.id);
+                          setIsFilterPopoverOpen(false);
+                        }}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-ink dark:text-zinc-200 hover:bg-[#f4efe6] dark:hover:bg-[#2c2925] transition-colors cursor-pointer text-xs"
+                      >
+                        <span>{opt.label}</span>
+                        {recentsFilter === opt.id && (
+                          <Check className="w-3.5 h-3.5 text-coral-500" />
+                        )}
+                      </button>
+                    ))}
+                    <div className="my-1 border-t border-hairline dark:border-[#2f2b26]" />
+                    <button
+                      role="menuitem"
+                      type="button"
+                      onClick={() => {
+                        setRecentsFilter("archived");
+                        setIsFilterPopoverOpen(false);
+                      }}
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-ink dark:text-zinc-200 hover:bg-[#f4efe6] dark:hover:bg-[#2c2925] transition-colors cursor-pointer text-xs"
+                    >
+                      <span>Archived</span>
+                      {recentsFilter === "archived" && (
+                        <Check className="w-3.5 h-3.5 text-coral-500" />
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
           {!isRecentsCollapsed && (
-            <div className="px-2 pt-1 pb-1 space-y-1 overflow-y-auto max-h-[calc(100vh-340px)] scrollbar-none">
+            <div data-testid="recents-scroll-container" className="flex-1 min-h-0 overflow-y-auto px-2 pt-1 pb-1 space-y-1 scrollbar-none">
               {displayedSessions.length === 0 ? (
                 <div className="py-6 text-center text-muted text-[11px]">
-                  {searchQuery.trim() ? "No sessions found" : filterArchived ? "No archived sessions" : "No sessions yet"}
+                  {searchQuery.trim()
+                    ? "No sessions found"
+                    : recentsFilter === "archived"
+                    ? "No archived sessions"
+                    : "No sessions yet"}
                 </div>
               ) : (
                 displayedSessions.map((session, index) => {
@@ -521,6 +625,12 @@ export function DashboardTaskbar({
                   const isUnread = unreadSessionIds.has(session.id);
                   const isPinned = pinnedSessionIds.has(session.id);
                   const isNearBottom = index >= Math.max(0, displayedSessions.length - 2);
+                  const WorkspaceIcon =
+                    session.workspace_type === "writing"
+                      ? PenTool
+                      : session.workspace_type === "graph"
+                      ? Network
+                      : BookOpen;
 
                   return (
                     <div key={session.id} className="relative group">
@@ -574,7 +684,7 @@ export function DashboardTaskbar({
                             {isActive && (
                               <span className="absolute left-1 top-2 bottom-2 w-1 rounded-full bg-coral-500" />
                             )}
-                            <MessageSquare
+                            <WorkspaceIcon
                               className={cn(
                                 "w-3.5 h-3.5 shrink-0",
                                 isActive ? "text-coral-500" : "text-muted dark:text-zinc-500 group-hover:text-coral-500"
@@ -695,6 +805,18 @@ export function DashboardTaskbar({
               )}
             </div>
           )}
+
+          {/* Pinned View All Footer Link */}
+          <div className="px-3 py-2 shrink-0 border-t border-[#ece8df]/60 dark:border-[#2a2824]/60">
+            <Link
+              to="/sessions"
+              data-testid="recents-view-all-link"
+              className="flex items-center justify-between text-xs font-medium text-muted hover:text-ink dark:hover:text-zinc-200 transition-colors"
+            >
+              <span>View all</span>
+              <span aria-hidden="true" className="text-muted">→</span>
+            </Link>
+          </div>
         </div>
       </div>
 
@@ -704,8 +826,8 @@ export function DashboardTaskbar({
           type="button"
           onClick={() => setIsAvatarDropdownOpen((prev) => !prev)}
           data-testid="taskbar-avatar-btn"
-          title={user?.full_name ? `${user.full_name} — Tùy chọn tài khoản` : "Tùy chọn tài khoản"}
-          aria-label="Tùy chọn tài khoản"
+          title={user?.full_name ? `${user.full_name} — Account Settings` : "Account Settings"}
+          aria-label="Account Settings"
           className={cn(
             "w-full min-h-[44px] flex items-center rounded-xl transition-all duration-200 cursor-pointer text-left group",
             isExpanded

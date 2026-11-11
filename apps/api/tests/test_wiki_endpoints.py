@@ -15,6 +15,7 @@ from api.db.models.user import UserModel
 from api.db.models.wiki import WikiPageModel
 from api.services.auth_service import AuthService
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -262,3 +263,61 @@ async def test_wiki_compile_endpoint(
     assert "attention-is-all-you-need" in slugs
     assert "transformer" in slugs
     assert "quadratic-memory-bottleneck" in slugs
+
+
+@pytest.mark.asyncio
+async def test_list_wiki_pages_auto_repairs_corrupted_rows(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    current_user: UserModel,
+    db_session: AsyncSession,
+):
+    """Verify GET /api/v1/library/wiki auto-repairs existing DB rows containing 922233 or control chars."""
+    corrupted_page = WikiPageModel(
+        user_id=current_user.id,
+        slug="attention-is-all-you-need",
+        title="Attention Is All You Need",
+        page_type="topic",
+        markdown_content="Old corrupted formula: 922233  ext{Attention}(Q, K, V) = rac{QK^T}{\\sqrt{d_k}} ight)V922233",
+        yaml_metadata={"summary": "Old corrupted"},
+        wikilinks=["transformer"],
+    )
+    corrupted_lora = WikiPageModel(
+        user_id=current_user.id,
+        slug="lora",
+        title="LoRA: Low-Rank Adaptation",
+        page_type="method",
+        markdown_content="922233W = W_0 + \x0crac{\x07lpha}{r} B \\cdot A922233",
+        yaml_metadata={"summary": "LoRA corrupted"},
+        wikilinks=["transformer"],
+    )
+    db_session.add(corrupted_page)
+    db_session.add(corrupted_lora)
+    await db_session.commit()
+
+    # Call GET /api/v1/library/wiki
+    resp = await async_client.get("/api/v1/library/wiki", headers=auth_headers)
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    pages = {p["slug"]: p for p in data["pages"]}
+
+    # Verify response has clean content
+    assert "attention-is-all-you-need" in pages
+    assert "922233" not in pages["attention-is-all-you-need"]["markdown_content"]
+    assert r"\frac" in pages["attention-is-all-you-need"]["markdown_content"]
+
+    assert "lora" in pages
+    assert "922233" not in pages["lora"]["markdown_content"]
+    assert "\x0c" not in pages["lora"]["markdown_content"]
+
+    # Verify directly in DB
+    refetched_attn = (
+        await db_session.execute(
+            select(WikiPageModel).where(
+                WikiPageModel.user_id == current_user.id,
+                WikiPageModel.slug == "attention-is-all-you-need",
+            )
+        )
+    ).scalar_one()
+    assert "922233" not in refetched_attn.markdown_content
+    assert r"\text{Attention}" in refetched_attn.markdown_content

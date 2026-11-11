@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Save,
   Download,
@@ -12,6 +13,7 @@ import {
   Loader2,
   FolderArchive,
   ChevronDown,
+  ChevronLeft,
   Wrench,
   Sparkles,
   FileText,
@@ -33,6 +35,7 @@ export function WritingHeaderBar({
   onExportBundle,
   onOpenAssets,
 }: WritingHeaderBarProps) {
+  const navigate = useNavigate();
   const {
     editorTitle,
     setEditorTitle,
@@ -67,11 +70,11 @@ export function WritingHeaderBar({
   }, []);
 
   const modeButtons: { mode: WorkspaceMode; label: string; icon: typeof Columns3 }[] = [
-    { mode: "tri-pane", label: "3-Pane", icon: Columns3 },
-    { mode: "dual-code", label: "Code & PDF", icon: SplitSquareVertical },
-    { mode: "dual-ai", label: "PDF & AI", icon: Sidebar },
-    { mode: "zen-pdf", label: "PDF Only", icon: Maximize2 },
+    { mode: "tri-pane", label: "Omni Studio (3-Pane)", icon: Columns3 },
+    { mode: "dual-code", label: "Typeset & Preview", icon: SplitSquareVertical },
+    { mode: "dual-ai", label: "Focus Drafting (Code + AI)", icon: Sidebar },
     { mode: "zen-code", label: "Code Only", icon: FileCode },
+    { mode: "zen-pdf", label: "PDF Only", icon: Maximize2 },
   ];
 
   const currentModeObj = modeButtons.find((m) => m.mode === workspaceMode) || modeButtons[0];
@@ -88,6 +91,17 @@ export function WritingHeaderBar({
       <header className="h-14 px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-3 relative z-30">
         {/* Left: Draft Title & Save status */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => navigate("/writing")}
+            className="flex items-center gap-1 text-xs font-sans font-medium text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors shrink-0 mr-1 cursor-pointer"
+            title="Back to Paper Projects"
+            data-testid="header-back-projects-btn"
+          >
+            <ChevronLeft className="w-4 h-4" />
+            <span className="hidden sm:inline">Projects</span>
+          </button>
+          <span className="text-muted/40 dark:text-zinc-600 hidden sm:inline select-none">/</span>
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             {isEditingTitle ? (
               <input
@@ -111,23 +125,23 @@ export function WritingHeaderBar({
             )}
 
             {/* Save Status Indicator */}
-            <div className="flex items-center gap-1 text-[11px] text-muted dark:text-zinc-500 ml-0.5 sm:ml-1 shrink-0">
+            <div className="flex items-center gap-1 text-[11px] text-muted dark:text-zinc-500 ml-0.5 sm:ml-1 shrink-0 font-sans">
               {isSaving ? (
                 <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400">
                   <Loader2 className="w-3 h-3 animate-spin" />
-                  <span className="sr-only">Đang lưu...</span>
+                  <span className="sr-only">Saving...</span>
                   <span className="hidden sm:inline">Saving...</span>
                 </span>
               ) : isDirty ? (
                 <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400">
                   <AlertCircle className="w-3 h-3" />
-                  <span className="sr-only">Chưa lưu</span>
+                  <span className="sr-only">Unsaved</span>
                   <span className="hidden sm:inline">Unsaved</span>
                 </span>
               ) : (
                 <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
                   <CheckCircle2 className="w-3 h-3" />
-                  <span className="sr-only">Đã lưu</span>
+                  <span className="sr-only">Saved</span>
                   <span className="hidden sm:inline">Saved</span>
                 </span>
               )}
@@ -136,7 +150,7 @@ export function WritingHeaderBar({
         </div>
 
         {/* Center / Right: Pockets & Prominent Actions */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 font-sans">
           {/* POCKET 1: Layout Popover/Dropdown (Desktop only) */}
           <div className="relative hidden md:block" ref={layoutRef}>
             <button
@@ -164,8 +178,8 @@ export function WritingHeaderBar({
                 data-testid="layout-popover-content"
                 className="absolute left-0 sm:right-0 sm:left-auto top-10 w-52 bg-white dark:bg-[#24221e] border border-[#e2dcd2] dark:border-[#33302b] rounded-xl shadow-xl z-50 p-1.5 text-xs space-y-1 animate-in fade-in zoom-in-95 duration-100"
               >
-                <div className="px-2 py-1 text-[10px] font-mono font-semibold text-muted dark:text-zinc-400 uppercase tracking-wider">
-                  Chế độ hiển thị
+                <div className="px-2 py-1 text-[10px] font-sans font-semibold text-muted dark:text-zinc-400 uppercase tracking-wider">
+                  Display Layout
                 </div>
                 {modeButtons.map(({ mode, label, icon: Icon }) => (
                   <button
@@ -216,7 +230,7 @@ export function WritingHeaderBar({
                 data-testid="tools-popover-content"
                 className="absolute right-0 top-10 w-56 bg-white dark:bg-[#24221e] border border-[#e2dcd2] dark:border-[#33302b] rounded-xl shadow-xl z-50 p-1.5 text-xs space-y-1 animate-in fade-in zoom-in-95 duration-100"
               >
-                <div className="px-2 py-1 text-[10px] font-mono font-semibold text-muted dark:text-zinc-400 uppercase tracking-wider">
+                <div className="px-2 py-1 text-[10px] font-sans font-semibold text-muted dark:text-zinc-400 uppercase tracking-wider">
                   Assets & Export
                 </div>
 
@@ -289,7 +303,7 @@ export function WritingHeaderBar({
             )}
           >
             <FileCode className="w-3.5 h-3.5" />
-            <span className="sr-only">Soạn thảo</span>
+            <span className="sr-only">Editor</span>
             <span>Editor</span>
           </button>
           <button
@@ -297,14 +311,14 @@ export function WritingHeaderBar({
             data-testid="mobile-tab-preview"
             onClick={() => setMobileActiveTab("preview")}
             className={cn(
-              "flex-1 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 min-h-[32px] rounded-md transition-all cursor-pointer text-xs font-medium select-none",
+              "flex-1 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 min-h-[32px] rounded-md transition-all cursor-pointer text-xs font-medium select-none font-sans",
               mobileActiveTab === "preview"
                 ? "bg-white dark:bg-[#322f2b] text-[#c15f3e] font-semibold shadow-xs"
                 : "text-muted hover:text-ink dark:text-zinc-400"
             )}
           >
             <FileText className="w-3.5 h-3.5" />
-            <span className="sr-only">Xem PDF</span>
+            <span className="sr-only">PDF Preview</span>
             <span>PDF</span>
           </button>
           <button
@@ -312,14 +326,14 @@ export function WritingHeaderBar({
             data-testid="mobile-tab-assistant"
             onClick={() => setMobileActiveTab("assistant")}
             className={cn(
-              "flex-1 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 min-h-[32px] rounded-md transition-all cursor-pointer text-xs font-medium select-none",
+              "flex-1 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 min-h-[32px] rounded-md transition-all cursor-pointer text-xs font-medium select-none font-sans",
               mobileActiveTab === "assistant"
                 ? "bg-white dark:bg-[#322f2b] text-[#c15f3e] font-semibold shadow-xs"
                 : "text-muted hover:text-ink dark:text-zinc-400"
             )}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span className="sr-only">Trợ lý AI</span>
+            <span className="sr-only">AI Assistant</span>
             <span>AI</span>
           </button>
         </div>

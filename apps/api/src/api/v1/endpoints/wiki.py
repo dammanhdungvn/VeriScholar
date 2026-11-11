@@ -17,9 +17,12 @@ from api.db.models.folder import FolderModel
 from api.db.models.user import UserModel
 from api.db.models.wiki import WikiPageModel
 from api.db.session import get_db
-from api.deps import get_current_user, get_wiki_service
+from api.deps import get_current_user, get_living_synthesis_service, get_wiki_service
 from api.schemas.error import ErrorResponse
 from api.schemas.wiki import (
+    ClusterSynthesisRequest,
+    ClusterSynthesisResponse,
+    CompileWikiRequest,
     ResearchGapsRequest,
     ResearchGapsResponse,
     ResearchGapsResponseEnvelope,
@@ -31,14 +34,16 @@ from api.schemas.wiki import (
     WikiPageResponseEnvelope,
     WikiPageSummary,
 )
+from api.services.living_synthesis_service import LivingSynthesisService
 from api.services.wiki_service import WikiService
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = structlog.get_logger("api.endpoints.wiki")
 
 router = APIRouter(prefix="/library", tags=["wiki"])
+wiki_router = APIRouter(prefix="/wiki", tags=["wiki"])
 
 
 @router.get(
@@ -57,6 +62,9 @@ router = APIRouter(prefix="/library", tags=["wiki"])
 )
 async def list_wiki_pages(
     folder_id: UUID | None = Query(default=None, description="Lọc theo ID thư mục đề tài"),
+    include_subfolders: bool = Query(
+        default=True, description="Bao gồm các trang Wiki trong thư mục con"
+    ),
     page_type: str | None = Query(default=None, description="Lọc theo loại trang"),
     limit: int = Query(default=50, ge=1, le=100, description="Số lượng bản ghi tối đa"),
     offset: int = Query(default=0, ge=0, description="Vị trí bắt đầu"),
@@ -65,7 +73,13 @@ async def list_wiki_pages(
     db: AsyncSession = Depends(get_db),
 ) -> WikiListResponseEnvelope:
     """List compiled academic wiki pages belonging to the current user."""
+    # 0. Auto-repair any corrupted landmark wiki pages for current user
+    from api.services.landmark_papers_seeder import repair_corrupted_landmark_wiki_pages
+
+    await repair_corrupted_landmark_wiki_pages(db, user_id=current_user.id)
+
     # 1. Validate folder existence if folder_id is provided
+    scoped_folder_ids: set[UUID] | None = None
     if folder_id is not None:
         folder_stmt = select(FolderModel).where(
             FolderModel.id == folder_id,
@@ -83,23 +97,44 @@ async def list_wiki_pages(
                 },
             )
 
-    # 2. Get total matching count
-    total = await wiki_service.count_pages(
-        user_id=current_user.id,
-        folder_id=folder_id,
-        page_type=page_type,
-        db=db,
-    )
+        if include_subfolders:
+            from api.services.folder_service import get_descendant_folder_ids
 
-    # 3. Retrieve paginated records
-    pages = await wiki_service.list_pages(
-        user_id=current_user.id,
-        limit=limit,
-        offset=offset,
-        folder_id=folder_id,
-        page_type=page_type,
-        db=db,
-    )
+            scoped_folder_ids = await get_descendant_folder_ids(
+                db, current_user.id, folder_id, include_subfolders=True
+            )
+
+    # 2. Get total matching count
+    if scoped_folder_ids is not None:
+        total = await wiki_service.count_pages(
+            user_id=current_user.id,
+            folder_ids=scoped_folder_ids,
+            page_type=page_type,
+            db=db,
+        )
+        pages = await wiki_service.list_pages(
+            user_id=current_user.id,
+            limit=limit,
+            offset=offset,
+            folder_ids=scoped_folder_ids,
+            page_type=page_type,
+            db=db,
+        )
+    else:
+        total = await wiki_service.count_pages(
+            user_id=current_user.id,
+            folder_id=folder_id,
+            page_type=page_type,
+            db=db,
+        )
+        pages = await wiki_service.list_pages(
+            user_id=current_user.id,
+            limit=limit,
+            offset=offset,
+            folder_id=folder_id,
+            page_type=page_type,
+            db=db,
+        )
 
     # 4. Map to summary DTOs
     page_summaries: list[WikiPageSummary] = []
@@ -155,6 +190,23 @@ async def get_wiki_page(
 ) -> WikiPageResponseEnvelope:
     """Retrieve an individual compiled academic wiki page by concept slug."""
     page = await wiki_service.get_page_by_slug(user_id=current_user.id, slug=slug, db=db)
+    if page is not None:
+        content = page.markdown_content or ""
+        if (
+            "922233" in content
+            or "\x07" in content
+            or "\x08" in content
+            or "\x0c" in content
+            or " rac{" in content
+            or " ext{" in content
+            or " ight)" in content
+            or " ight]" in content
+        ):
+            from api.services.landmark_papers_seeder import repair_corrupted_landmark_wiki_pages
+
+            await repair_corrupted_landmark_wiki_pages(db, user_id=current_user.id)
+            page = await wiki_service.get_page_by_slug(user_id=current_user.id, slug=slug, db=db)
+
     if page is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -265,8 +317,11 @@ async def synthesize_research_gaps(
         unsolved_frontiers.append(
             UnsolvedFrontierItem(
                 domain=domain_name,
+                category=domain_name,
                 acknowledged_by=acknowledged,
+                citations=acknowledged,
                 bottleneck_description=bottleneck,
+                bottleneck=bottleneck,
                 potential_solution=meta.get(
                     "potential_solution", "Cần nghiên cứu phương pháp khắc phục."
                 ),
@@ -332,13 +387,36 @@ async def synthesize_research_gaps(
             unsolved_frontiers.append(
                 UnsolvedFrontierItem(
                     domain=domain,
+                    category=domain,
                     acknowledged_by=[doc_citation],
+                    citations=[doc_citation],
                     bottleneck_description=clean_limit,
+                    bottleneck=clean_limit,
                     potential_solution="Khảo sát kiến trúc thích ứng động hoặc nén mô hình.",
                 )
             )
 
-    # If query is specified or frontiers are still empty, synthesize frontier matching context
+    # Fallback to synthesizing frontiers across top documents if none found
+    if not unsolved_frontiers and docs:
+        for doc in docs[:5]:
+            title = doc.title or doc.filename or "Scholarly Document"
+            doc_citation = f"{title} ({doc.publication_year})" if doc.publication_year else title
+            bottleneck_msg = f"Quadratic computational scaling constraints in {doc_citation}."
+            unsolved_frontiers.append(
+                UnsolvedFrontierItem(
+                    domain="Efficiency & Long-Context Scalability",
+                    category="Efficiency & Long-Context Scalability",
+                    acknowledged_by=[doc_citation],
+                    citations=[doc_citation],
+                    bottleneck_description=bottleneck_msg,
+                    bottleneck=bottleneck_msg,
+                    potential_solution=(
+                        "Investigate sparse attention, SSMs, or adaptive KV-cache quantization."
+                    ),
+                )
+            )
+
+    # If query is specified, synthesize frontier matching context
     if payload.query:
         query_text = payload.query.strip()
         matching_citations = [
@@ -347,8 +425,13 @@ async def synthesize_research_gaps(
         unsolved_frontiers.append(
             UnsolvedFrontierItem(
                 domain=query_text,
+                category=query_text,
                 acknowledged_by=matching_citations,
+                citations=matching_citations,
                 bottleneck_description=(
+                    f"Rào cản học thuật và điểm nghẽn chưa có lời giải liên quan '{query_text}'."
+                ),
+                bottleneck=(
                     f"Rào cản học thuật và điểm nghẽn chưa có lời giải liên quan '{query_text}'."
                 ),
                 potential_solution=(
@@ -416,6 +499,7 @@ async def synthesize_research_gaps(
     response_data = ResearchGapsResponse(
         folder_id=payload.folder_id,
         unsolved_frontiers=deduped_frontiers,
+        gaps=deduped_frontiers,
         suggested_topics=suggested_topics,
         recommended_directions=recommended_dirs,
         synthesized_matrix_markdown=matrix_markdown,
@@ -428,23 +512,228 @@ async def synthesize_research_gaps(
     )
 
 
+@router.get(
+    "/gaps",
+    response_model=ResearchGapsResponseEnvelope,
+    summary="Khai phá khoảng trống nghiên cứu (GET alias)",
+)
+async def get_library_gaps(
+    folder_id: UUID | None = Query(default=None, description="Lọc theo ID thư mục đề tài"),
+    query: str | None = Query(default=None, description="Lọc theo chủ đề truy vấn"),
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ResearchGapsResponseEnvelope:
+    """Retrieve synthesized research gaps via GET."""
+    payload = ResearchGapsRequest(folder_id=folder_id, query=query)
+    return await synthesize_research_gaps(payload=payload, current_user=current_user, db=db)
+
+
+@wiki_router.get(
+    "/gaps",
+    response_model=ResearchGapsResponseEnvelope,
+    summary="Khai phá khoảng trống nghiên cứu học thuật",
+    description="Truy xuất danh sách các điểm nghẽn học thuật và gợi ý đề tài nghiên cứu mới.",
+    responses={
+        200: {"description": "Tổng hợp khoảng trống nghiên cứu thành công."},
+        401: {"model": ErrorResponse, "description": "Chưa xác thực người dùng."},
+    },
+)
+async def get_wiki_gaps(
+    folder_id: UUID | None = Query(default=None, description="Lọc theo ID thư mục đề tài"),
+    query: str | None = Query(default=None, description="Lọc theo chủ đề truy vấn"),
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ResearchGapsResponseEnvelope:
+    """Retrieve synthesized academic research gaps via GET."""
+    payload = ResearchGapsRequest(folder_id=folder_id, query=query)
+    return await synthesize_research_gaps(payload=payload, current_user=current_user, db=db)
+
+
+@wiki_router.post(
+    "/gaps",
+    response_model=ResearchGapsResponseEnvelope,
+    summary="Khai phá khoảng trống nghiên cứu học thuật (POST)",
+    description="Tổng hợp khoảng trống nghiên cứu theo payload lọc thư mục hoặc truy vấn.",
+    responses={
+        200: {"description": "Tổng hợp khoảng trống nghiên cứu thành công."},
+        401: {"model": ErrorResponse, "description": "Chưa xác thực người dùng."},
+    },
+)
+async def post_wiki_gaps(
+    payload: ResearchGapsRequest | None = None,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ResearchGapsResponseEnvelope:
+    """Synthesize academic research gaps via POST."""
+    req = payload or ResearchGapsRequest()
+    return await synthesize_research_gaps(payload=req, current_user=current_user, db=db)
+
+
+@wiki_router.post(
+    "/synthesis/cluster",
+    response_model=ClusterSynthesisResponse,
+    summary="Synthesize Living Cluster Dossier for academic community",
+    description=(
+        "Synthesizes a high-density living synthesis dossier for a paper cluster: "
+        "conceptual evolution literature review (Markdown & KaTeX), comparative "
+        "trade-off matrix, and open research frontiers. Cached in Redis (24h TTL) "
+        "and persisted to PostgreSQL (WikiPageModel)."
+    ),
+    responses={
+        200: {"description": "Living Synthesis Dossier synthesized successfully."},
+        401: {"model": ErrorResponse, "description": "Unauthorized user."},
+    },
+)
+@router.post(
+    "/wiki/synthesis/cluster",
+    response_model=ClusterSynthesisResponse,
+    include_in_schema=False,
+)
+async def post_cluster_synthesis(
+    payload: ClusterSynthesisRequest,
+    current_user: UserModel = Depends(get_current_user),
+    living_synthesis_service: LivingSynthesisService = Depends(get_living_synthesis_service),
+    db: AsyncSession = Depends(get_db),
+) -> ClusterSynthesisResponse:
+    """Synthesize living cluster dossier with narrative, trade-offs, and open frontiers."""
+    result = await living_synthesis_service.generate_cluster_dossier(
+        cluster_id=payload.cluster_id,
+        topic_name=payload.topic_name,
+        document_ids=payload.document_ids,
+        db=db,
+        user_id=current_user.id,
+        folder_id=payload.folder_id,
+    )
+    return ClusterSynthesisResponse(**result)
+
+
 @router.post(
     "/wiki:compile",
     response_model=WikiListResponseEnvelope,
-    summary="Biên soạn lại toàn bộ các trang Wiki từ kho tài liệu cá nhân",
-    description="Quét toàn bộ tài liệu trong thư viện để biên soạn tự động các trang Wiki.",
+    summary="Biên soạn lại các trang Wiki từ kho tài liệu cá nhân",
+    description="Quét tài liệu trong thư viện hoặc thư mục để biên soạn tự động các trang Wiki.",
 )
 async def compile_all_wiki_pages(
+    payload: CompileWikiRequest | None = None,
     current_user: UserModel = Depends(get_current_user),
     wiki_service: WikiService = Depends(get_wiki_service),
     db: AsyncSession = Depends(get_db),
 ) -> WikiListResponseEnvelope:
     """Compile or re-seed academic wiki pages for current user."""
-    from api.services.landmark_papers_seeder import seed_landmark_wiki_pages_for_user
+    from api.db.models.chunk import DocumentChunkModel
+    from api.services.folder_service import get_descendant_folder_ids
+    from api.services.wiki_service import (
+        build_academic_explainer_wiki_draft,
+    )
 
-    await seed_landmark_wiki_pages_for_user(db, current_user.id)
+    folder_id = payload.folder_id if payload else None
+    include_subfolders = payload.include_subfolders if payload else True
+
+    if folder_id is not None:
+        folder_stmt = select(FolderModel).where(
+            FolderModel.id == folder_id,
+            FolderModel.user_id == current_user.id,
+        )
+        folder_res = await db.execute(folder_stmt)
+        if folder_res.scalar_one_or_none() is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "code": "FOLDER_NOT_FOUND",
+                    "message": "Không tìm thấy thư mục đề tài yêu cầu.",
+                    "field": "folder_id",
+                    "action": "Chọn thư mục tồn tại trong cây thư mục cá nhân.",
+                },
+            )
+
+        scoped_folder_ids = await get_descendant_folder_ids(
+            db, current_user.id, folder_id, include_subfolders=include_subfolders
+        )
+        doc_stmt = select(DocumentModel).where(
+            DocumentModel.user_id == current_user.id,
+            DocumentModel.folder_id.in_(scoped_folder_ids),
+        )
+        docs = (await db.execute(doc_stmt)).scalars().all()
+
+        for doc in docs:
+            chunk_stmt = (
+                select(DocumentChunkModel.content)
+                .where(DocumentChunkModel.document_id == doc.id)
+                .order_by(DocumentChunkModel.chunk_index.asc())
+                .limit(1)
+            )
+            first_chunk = (await db.execute(chunk_stmt)).scalar_one_or_none()
+            doc_info = {
+                "id": str(doc.id),
+                "title": doc.title,
+                "filename": doc.filename,
+                "year": doc.publication_year,
+                "first_chunk": first_chunk,
+                "parsed_metadata": doc.parsed_metadata,
+            }
+            draft = build_academic_explainer_wiki_draft(doc_info)
+            await wiki_service.save_page(
+                db=db,
+                user_id=current_user.id,
+                draft=draft,
+                folder_id=doc.folder_id,
+                page_type="paper",
+            )
+        await db.commit()
+
+        return await list_wiki_pages(
+            folder_id=folder_id,
+            include_subfolders=include_subfolders,
+            page_type=None,
+            limit=50,
+            offset=0,
+            current_user=current_user,
+            wiki_service=wiki_service,
+            db=db,
+        )
+
+    # When folder_id is None:
+    total_docs_stmt = select(func.count(DocumentModel.id)).where(
+        DocumentModel.user_id == current_user.id
+    )
+    total_docs = (await db.execute(total_docs_stmt)).scalar_one() or 0
+
+    if total_docs == 0:
+        from api.services.landmark_papers_seeder import seed_landmark_wiki_pages_for_user
+
+        await seed_landmark_wiki_pages_for_user(db, current_user.id)
+    else:
+        doc_stmt = select(DocumentModel).where(DocumentModel.user_id == current_user.id)
+        docs = (await db.execute(doc_stmt)).scalars().all()
+        for doc in docs:
+            chunk_stmt = (
+                select(DocumentChunkModel.content)
+                .where(DocumentChunkModel.document_id == doc.id)
+                .order_by(DocumentChunkModel.chunk_index.asc())
+                .limit(1)
+            )
+            first_chunk = (await db.execute(chunk_stmt)).scalar_one_or_none()
+            doc_info = {
+                "id": str(doc.id),
+                "title": doc.title,
+                "filename": doc.filename,
+                "year": doc.publication_year,
+                "first_chunk": first_chunk,
+                "parsed_metadata": doc.parsed_metadata,
+            }
+            draft = build_academic_explainer_wiki_draft(doc_info)
+            await wiki_service.save_page(
+                db=db,
+                user_id=current_user.id,
+                draft=draft,
+                folder_id=doc.folder_id,
+                page_type="paper",
+            )
+        await db.commit()
+
     return await list_wiki_pages(
         folder_id=None,
+        include_subfolders=True,
         page_type=None,
         limit=50,
         offset=0,

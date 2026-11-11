@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { LibraryGraphNode, LibraryGraphEdge } from "../types";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
+import { MathRenderer } from "@/components/shared/MathRenderer";
 import { cn } from "@/lib/utils";
 
 export interface PaperInspectionDrawerProps {
@@ -26,6 +27,20 @@ export interface PaperInspectionDrawerProps {
   onViewWiki?: (node: LibraryGraphNode) => void;
 }
 
+interface FormulaItem {
+  name: string;
+  latex?: string;
+  prerequisites?: string[];
+  bottleneck_solved?: string;
+}
+
+interface BenchmarkItem {
+  dataset: string;
+  metric: string;
+  score: string | number;
+  unit?: string;
+}
+
 export function PaperInspectionDrawer({
   isOpen,
   node,
@@ -37,34 +52,55 @@ export function PaperInspectionDrawer({
   onSelectNode,
   onViewWiki,
 }: PaperInspectionDrawerProps) {
-  // Derive connected nodes from edges
-  const { priorWorks, derivativeWorks, connectedConcepts } = useMemo(() => {
+  // 1. Derive connected citation genealogy and prerequisites
+  const { priorWorks, derivativeWorks, prerequisites, connectedConcepts } = useMemo(() => {
     if (!node) {
-      return { priorWorks: [], derivativeWorks: [], connectedConcepts: [] };
+      return { priorWorks: [], derivativeWorks: [], prerequisites: [], connectedConcepts: [] };
     }
     const nodeMap = new Map(allNodes.map((n) => [n.id, n]));
     const prior: LibraryGraphNode[] = [];
     const derivative: LibraryGraphNode[] = [];
+    const prereqs: LibraryGraphNode[] = [];
     const concepts: LibraryGraphNode[] = [];
 
     allEdges.forEach((edge) => {
-      if (edge.source === node.id) {
-        const target = nodeMap.get(edge.target);
-        if (target) {
-          if (target.type === "Paper") {
-            prior.push(target);
-          } else {
-            concepts.push(target);
+      const isSource = edge.source === node.id;
+      const isTarget = edge.target === node.id;
+      if (!isSource && !isTarget) return;
+
+      const otherId = isSource ? edge.target : edge.source;
+      const other = nodeMap.get(otherId);
+      if (!other) return;
+
+      const relationUpper = (edge.relation || "").toUpperCase();
+
+      if (relationUpper === "REQUIRES") {
+        if (isSource) {
+          if (!prereqs.some((p) => p.id === other.id)) prereqs.push(other);
+        }
+      } else if (relationUpper === "CITES" || relationUpper === "CITATIONS") {
+        if (isSource) {
+          if (other.type === "Paper" && !prior.some((p) => p.id === other.id)) {
+            prior.push(other);
+          }
+        } else {
+          if (other.type === "Paper" && !derivative.some((d) => d.id === other.id)) {
+            derivative.push(other);
           }
         }
-      } else if (edge.target === node.id) {
-        const source = nodeMap.get(edge.source);
-        if (source) {
-          if (source.type === "Paper") {
-            derivative.push(source);
-          } else {
-            concepts.push(source);
-          }
+      } else if (other.type === "Paper") {
+        if (isSource) {
+          if (!prior.some((p) => p.id === other.id)) prior.push(other);
+        } else {
+          if (!derivative.some((d) => d.id === other.id)) derivative.push(other);
+        }
+      } else if (
+        other.type !== "Formula" &&
+        other.type !== "Dataset" &&
+        other.type !== "MetricResult"
+      ) {
+        if (!concepts.some((c) => c.id === other.id)) {
+          concepts.push(other);
         }
       }
     });
@@ -72,8 +108,96 @@ export function PaperInspectionDrawer({
     return {
       priorWorks: prior,
       derivativeWorks: derivative,
+      prerequisites: prereqs,
       connectedConcepts: concepts,
     };
+  }, [node, allNodes, allEdges]);
+
+  // 2. Extract formulas from node metadata or adjacent Formula nodes
+  const formulas = useMemo<FormulaItem[]>(() => {
+    if (!node) return [];
+    const list: FormulaItem[] = [];
+
+    const rawFormulas = node.formulas || (node.metadata?.formulas as FormulaItem[]) || [];
+    if (Array.isArray(rawFormulas)) {
+      rawFormulas.forEach((f) => {
+        if (f && (f.name || f.latex)) {
+          list.push(f);
+        }
+      });
+    }
+
+    const nodeMap = new Map(allNodes.map((n) => [n.id, n]));
+    allEdges.forEach((edge) => {
+      if (edge.source === node.id || edge.target === node.id) {
+        const otherId = edge.source === node.id ? edge.target : edge.source;
+        const otherNode = nodeMap.get(otherId);
+        if (otherNode && otherNode.type === "Formula") {
+          if (Array.isArray(otherNode.formulas) && otherNode.formulas.length > 0) {
+            otherNode.formulas.forEach((f) => {
+              if (!list.some((existing) => existing.name === f.name || existing.latex === f.latex)) {
+                list.push(f);
+              }
+            });
+          } else if (!list.some((existing) => existing.name === otherNode.label)) {
+            list.push({
+              name: otherNode.label,
+              latex:
+                (otherNode.metadata?.latex as string) ||
+                (otherNode.metadata?.formula as string) ||
+                otherNode.label,
+            });
+          }
+        }
+      }
+    });
+
+    return list;
+  }, [node, allNodes, allEdges]);
+
+  // 3. Extract benchmarks from node metadata or adjacent Dataset/Metric nodes
+  const benchmarks = useMemo<BenchmarkItem[]>(() => {
+    if (!node) return [];
+    const list: BenchmarkItem[] = [];
+
+    const rawList = node.benchmarks || (node.metadata?.benchmarks as any[]) || [];
+    if (Array.isArray(rawList)) {
+      rawList.forEach((b) => {
+        if (b) {
+          list.push({
+            dataset: b.dataset || b.dataset_name || "Dataset",
+            metric: b.metric || b.metric_name || "Metric",
+            score: b.value ?? b.score ?? "-",
+            unit: b.unit,
+          });
+        }
+      });
+    }
+
+    const nodeMap = new Map(allNodes.map((n) => [n.id, n]));
+    allEdges.forEach((edge) => {
+      if (edge.source === node.id || edge.target === node.id) {
+        const otherId = edge.source === node.id ? edge.target : edge.source;
+        const other = nodeMap.get(otherId);
+        if (other && (other.type === "Dataset" || other.type === "MetricResult")) {
+          const dsName = other.type === "Dataset" ? other.label : (other.metadata?.dataset as string) || "Dataset";
+          const metricName = other.type === "MetricResult" ? other.label : (other.metadata?.metric as string) || "Metric";
+          const scoreVal =
+            (other.metadata?.score as string | number) ??
+            (other.metadata?.value as string | number) ??
+            other.label;
+          if (!list.some((existing) => existing.dataset === dsName && existing.metric === metricName)) {
+            list.push({
+              dataset: dsName,
+              metric: metricName,
+              score: scoreVal,
+            });
+          }
+        }
+      }
+    });
+
+    return list;
   }, [node, allNodes, allEdges]);
 
   if (!isOpen || !node) {
@@ -142,62 +266,176 @@ export function PaperInspectionDrawer({
           </div>
         </div>
 
-        {/* Prior Works */}
-        {priorWorks.length > 0 && (
-          <div className="space-y-1.5 pt-2 border-t border-[#ece8df] dark:border-[#282622]">
-            <span className="text-[11px] font-medium text-ink-muted dark:text-zinc-400 flex items-center gap-1">
-              <ArrowDownLeft className="w-3 h-3 text-[#059669]" />
-              <span>Prior Works Cited ({priorWorks.length})</span>
+        {/* Core Formulas Section */}
+        {formulas.length > 0 && (
+          <div className="space-y-2 pt-2 border-t border-[#ece8df] dark:border-[#282622]" data-testid="formula-section">
+            <span className="text-[11px] font-medium text-ink-muted dark:text-zinc-400 flex items-center gap-1.5">
+              <span className="text-[#0891b2] font-serif font-bold text-sm">∑</span>
+              <span>Công thức cốt lõi ({formulas.length})</span>
             </span>
-            <div className="space-y-1">
-              {priorWorks.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => onSelectNode?.(p.id)}
-                  className="w-full text-left p-1.5 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e8e4dc] dark:border-[#2e2b26] hover:border-[#c15f3e] transition-colors flex items-center justify-between group cursor-pointer"
+            <div className="space-y-2">
+              {formulas.map((f, idx) => (
+                <div
+                  key={idx}
+                  className="p-2.5 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e8e4dc] dark:border-[#2e2b26] space-y-1.5 shadow-2xs"
                 >
-                  <span className="truncate pr-2 font-medium text-ink dark:text-zinc-200">
-                    {p.label}
-                  </span>
-                  <ExternalLink className="w-3 h-3 text-muted group-hover:text-[#c15f3e] shrink-0" />
-                </button>
+                  <div className="flex items-center justify-between text-[11px] font-medium text-ink dark:text-zinc-200">
+                    <span>{f.name}</span>
+                    {f.bottleneck_solved && (
+                      <span className="text-[10px] text-amber-600 dark:text-amber-400 bg-amber-500/10 px-1.5 py-0.5 rounded">
+                        {f.bottleneck_solved}
+                      </span>
+                    )}
+                  </div>
+                  <div className="math-renderer overflow-x-auto py-1 px-2 rounded bg-[#f5f2eb] dark:bg-[#181715] text-ink dark:text-zinc-100">
+                    <MathRenderer math={f.latex || f.name} block />
+                  </div>
+                  {f.prerequisites && f.prerequisites.length > 0 && (
+                    <div className="text-[10px] text-muted dark:text-zinc-400 flex items-center gap-1 flex-wrap">
+                      <span>Tiền đề:</span>
+                      {f.prerequisites.map((p, pIdx) => (
+                        <span
+                          key={pIdx}
+                          className="px-1.5 py-0.2 rounded bg-[#ece8df] dark:bg-[#282622] text-ink dark:text-zinc-300 font-mono"
+                        >
+                          {p}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
           </div>
         )}
 
-        {/* Derivative Works (Citing Papers) */}
-        {derivativeWorks.length > 0 && (
-          <div className="space-y-1.5 pt-2 border-t border-[#ece8df] dark:border-[#282622]">
-            <span className="text-[11px] font-medium text-ink-muted dark:text-zinc-400 flex items-center gap-1">
-              <ArrowUpRight className="w-3 h-3 text-[#4f46e5]" />
-              <span>Derivative Citations ({derivativeWorks.length})</span>
+        {/* Experimental Benchmark Results Table */}
+        {benchmarks.length > 0 && (
+          <div className="space-y-2 pt-2 border-t border-[#ece8df] dark:border-[#282622]" data-testid="benchmark-section">
+            <span className="text-[11px] font-medium text-ink-muted dark:text-zinc-400 flex items-center gap-1.5">
+              <span className="text-amber-600 dark:text-amber-500 font-serif font-bold text-sm">📊</span>
+              <span>Bảng Kết quả Thực nghiệm ({benchmarks.length})</span>
             </span>
-            <div className="space-y-1">
-              {derivativeWorks.map((d) => (
-                <button
-                  key={d.id}
-                  type="button"
-                  onClick={() => onSelectNode?.(d.id)}
-                  className="w-full text-left p-1.5 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e8e4dc] dark:border-[#2e2b26] hover:border-[#c15f3e] transition-colors flex items-center justify-between group cursor-pointer"
-                >
-                  <span className="truncate pr-2 font-medium text-ink dark:text-zinc-200">
-                    {d.label}
-                  </span>
-                  <ExternalLink className="w-3 h-3 text-muted group-hover:text-[#c15f3e] shrink-0" />
-                </button>
-              ))}
+            <div className="rounded-lg border border-[#e8e4dc] dark:border-[#2e2b26] overflow-hidden bg-white dark:bg-[#201e1a]">
+              <table className="w-full text-left text-[11px] border-collapse">
+                <thead>
+                  <tr className="bg-[#f5f2eb] dark:bg-[#262420] text-muted dark:text-zinc-400 border-b border-[#e8e4dc] dark:border-[#2e2b26]">
+                    <th className="py-1.5 px-2.5 font-medium">Dataset</th>
+                    <th className="py-1.5 px-2.5 font-medium">Metric</th>
+                    <th className="py-1.5 px-2.5 font-medium text-right">Score</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ece8df] dark:divide-[#282622]">
+                  {benchmarks.map((b, idx) => (
+                    <tr key={idx} className="hover:bg-[#faf8f4] dark:hover:bg-[#25231f]">
+                      <td className="py-1.5 px-2.5 text-ink dark:text-zinc-200 font-medium">{b.dataset}</td>
+                      <td className="py-1.5 px-2.5 text-muted dark:text-zinc-400 font-mono text-[10px]">{b.metric}</td>
+                      <td className="py-1.5 px-2.5 text-right font-mono font-semibold text-[#c15f3e] dark:text-amber-500">
+                        {b.score}
+                        {b.unit ? ` ${b.unit}` : ""}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         )}
+
+        {/* Citation Genealogy & Technical Prerequisites */}
+        <div className="space-y-3 pt-2 border-t border-[#ece8df] dark:border-[#282622]" data-testid="genealogy-section">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted dark:text-zinc-400">
+            <GitFork className="w-3.5 h-3.5 text-[#4f46e5]" />
+            <span>Phả hệ trích dẫn & Tiền đề</span>
+          </div>
+
+          {/* Technical Prerequisites (REQUIRES) */}
+          {prerequisites.length > 0 && (
+            <div className="space-y-1">
+              <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                <span>Tiền đề kỹ thuật (REQUIRES) ({prerequisites.length})</span>
+              </span>
+              <div className="space-y-1">
+                {prerequisites.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onSelectNode?.(p.id)}
+                    className="w-full text-left p-1.5 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e8e4dc] dark:border-[#2e2b26] hover:border-amber-500 transition-colors flex items-center justify-between group cursor-pointer"
+                  >
+                    <span className="truncate pr-2 font-medium text-ink dark:text-zinc-200">
+                      {p.label}
+                    </span>
+                    <span className="text-[10px] text-muted font-mono">{p.type}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Prior Works Cited */}
+          {priorWorks.length > 0 && (
+            <div className="space-y-1">
+              <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                <ArrowDownLeft className="w-3 h-3 text-[#059669]" />
+                <span>Prior Works Cited ({priorWorks.length})</span>
+              </span>
+              <div className="space-y-1">
+                {priorWorks.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onSelectNode?.(p.id)}
+                    className="w-full text-left p-1.5 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e8e4dc] dark:border-[#2e2b26] hover:border-[#c15f3e] transition-colors flex items-center justify-between group cursor-pointer"
+                  >
+                    <span className="truncate pr-2 font-medium text-ink dark:text-zinc-200">
+                      {p.label}
+                    </span>
+                    <ExternalLink className="w-3 h-3 text-muted group-hover:text-[#c15f3e] shrink-0" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Derivative Citations */}
+          {derivativeWorks.length > 0 && (
+            <div className="space-y-1">
+              <span className="text-[10px] font-medium text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
+                <ArrowUpRight className="w-3 h-3 text-[#4f46e5]" />
+                <span>Derivative Citations ({derivativeWorks.length})</span>
+              </span>
+              <div className="space-y-1">
+                {derivativeWorks.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => onSelectNode?.(d.id)}
+                    className="w-full text-left p-1.5 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e8e4dc] dark:border-[#2e2b26] hover:border-[#c15f3e] transition-colors flex items-center justify-between group cursor-pointer"
+                  >
+                    <span className="truncate pr-2 font-medium text-ink dark:text-zinc-200">
+                      {d.label}
+                    </span>
+                    <ExternalLink className="w-3 h-3 text-muted group-hover:text-[#c15f3e] shrink-0" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {prerequisites.length === 0 && priorWorks.length === 0 && derivativeWorks.length === 0 && (
+            <div className="text-[11px] text-muted italic p-2 rounded bg-[#f5f2eb] dark:bg-[#23211d]">
+              Chưa ghi nhận liên kết trích dẫn hoặc tiền đề trực tiếp trong thư viện.
+            </div>
+          )}
+        </div>
 
         {/* Connected Concepts */}
         {connectedConcepts.length > 0 && (
           <div className="space-y-1.5 pt-2 border-t border-[#ece8df] dark:border-[#282622]">
             <span className="text-[11px] font-medium text-ink-muted dark:text-zinc-400 flex items-center gap-1">
               <Layers className="w-3 h-3 text-[#d97706]" />
-              <span>Methods & Datasets ({connectedConcepts.length})</span>
+              <span>Methods & Concepts ({connectedConcepts.length})</span>
             </span>
             <div className="flex flex-wrap gap-1.5">
               {connectedConcepts.map((c) => (

@@ -11,6 +11,7 @@ export interface AcademicMarkdownRendererProps {
   className?: string;
   citations?: CitationBadgeData[];
   onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void;
+  onWikilinkClick?: (target: string) => void;
   isStreaming?: boolean;
 }
 
@@ -23,16 +24,54 @@ export interface ConceptPillProps {
 
 /**
  * Formats a concept title by separating PascalCase/camelCase into human-readable words with spaces,
- * replacing underscores with spaces, and normalizing whitespace.
+ * replacing underscores with spaces, sanitizing verbose prompt instructions (e.g. from visual inspection tools),
+ * and normalizing whitespace.
  * e.g. "SelectiveAttention" -> "Selective Attention"
- * e.g. "ContextNoise" -> "Context Noise"
+ * e.g. "Table 3: transcribe all contents..." -> "Table 3"
  */
 export function formatConceptTitle(raw: string): string {
   if (!raw) return "";
-  let formatted = raw.replace(/_+/g, " ").trim();
+  let text = raw.trim();
+
+  // 1. Academic entity prefix (e.g. "Table 3: transcribe...", "Figure 1: architecture...")
+  const entityMatch = text.match(
+    /^(Table\s*\d+|Figure\s*\d+|Bảng\s*\d+|Hình\s*\d+|Eq(?:uation)?\.?\s*\d+)/i
+  );
+  if (entityMatch && (text.includes(":") || text.includes("\n") || text.length > 25)) {
+    const matched = entityMatch[1].trim();
+    const parts = matched.split(/\s+/);
+    if (parts.length === 2) {
+      const prefix = parts[0];
+      const normalizedPrefix = prefix.charAt(0).toUpperCase() + prefix.slice(1).toLowerCase();
+      return `${normalizedPrefix} ${parts[1]}`;
+    }
+    return matched;
+  }
+
+  // 2. Strip prompt directives like ": transcribe...", ": extract...", ": trích xuất..."
+  text = text.replace(
+    /\s*:\s*(?:transcribe|extract|trích xuất|lấy|chi tiết|read|xem|đọc|analyze)[\s\S]*/i,
+    ""
+  );
+
+  // 3. Take first line if multiline
+  text = text.split("\n")[0].trim();
+
+  // 4. If there's a colon and left side is concise (<= 30 chars), keep the entity name
+  if (text.includes(":") && text.split(":")[0].trim().length <= 30) {
+    text = text.split(":")[0].trim();
+  }
+
+  let formatted = text.replace(/_+/g, " ").trim();
   formatted = formatted.replace(/([a-z\d])([A-Z])/g, "$1 $2");
   formatted = formatted.replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2");
-  return formatted.replace(/\s+/g, " ").trim();
+  formatted = formatted.replace(/\s+/g, " ").trim();
+
+  if (formatted.length > 40) {
+    formatted = formatted.slice(0, 37) + "...";
+  }
+
+  return formatted;
 }
 
 function normalizeKey(str: string): string {
@@ -46,6 +85,19 @@ function findBestCitationMatch(
   citations?: CitationBadgeData[]
 ): CitationBadgeData | null {
   if (!citations || citations.length === 0) return null;
+
+  // 0. Purely numeric index mapping (e.g. [Cite:2], [Cite:3])
+  const trimmedConcept = conceptName.trim();
+  if (/^\d+$/.test(trimmedConcept) && citations.length > 0) {
+    const idx = parseInt(trimmedConcept, 10) - 1;
+    if (idx >= 0 && idx < citations.length) {
+      return citations[idx];
+    }
+    // Check if any citation has citation_id === "cit_" + trimmedConcept
+    const byCitId = citations.find((c) => c.citation_id === `cit_${trimmedConcept}`);
+    if (byCitId) return byCitId;
+    return null;
+  }
 
   // 1. Direct chunk ID / citation ID match
   if (chunkId) {
@@ -182,12 +234,30 @@ export function ConceptPill({
 }
 
 /**
+ * Strips standard YAML frontmatter (delimited by --- or ```yaml), single-line metadata dumps,
+ * and raw multiline key-value metadata headers from the beginning of markdown content.
+ */
+export function sanitizeFrontmatter(content: string): string {
+  if (!content) return "";
+  let text = content;
+  // 1. Strip standard YAML frontmatter blocks with or without leading whitespace
+  text = text.replace(/^\s*---\s*[\s\S]*?---\s*/, "");
+  // 2. Strip raw YAML code fences if present at the start
+  text = text.replace(/^\s*```ya?ml\s*[\s\S]*?```\s*/i, "");
+  // 3. Strip multiline raw key-value headers (case-insensitive)
+  text = text.replace(/^(?:\s*(?:title|slug|source_document_id|id|document_id|created_at|updated_at):\s*.*(?:\n|$))+/i, "");
+  // 4. Strip single-line space-separated metadata dumps
+  text = text.replace(/^\s*title:\s*.*?\s+slug:\s*.*?\s+source_document_id:\s*[^\s\n]+(?:\n|$)/i, "");
+  return text.trimStart();
+}
+
+/**
  * Normalizes LaTeX display math and bracketed math expressions so KaTeX renders them
  * cleanly in dedicated blocks, and sanitizes broken citation artifacts.
  */
 function normalizeMathAndDelimiters(content: string): string {
   if (!content) return "";
-  let text = content;
+  let text = sanitizeFrontmatter(content);
 
   // 0. Sanitize broken LaTeX citation tokens e.g. [^\text{cit}], [^{\text{cit}}], [^\text{cit_1}], [^\text{cit}_1], [^cit]
   text = text.replace(
@@ -218,9 +288,11 @@ function normalizeMathAndDelimiters(content: string): string {
 function parseInlineCitationsAndMath(
   text: string,
   citations?: CitationBadgeData[],
-  onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void
+  onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void,
+  onWikilinkClick?: (target: string) => void
 ): React.ReactNode {
   // Regex matches:
+  // 0. [[concept-or-slug]] (wikilink)
   // 1. [cite:concept_name] or [cite:chunk_id:page:concept_name]
   // 2. [ ↪ concept_name ]
   // 3. [1], [2], [^1], [^2], [^cit_x], [cit_x]
@@ -228,21 +300,47 @@ function parseInlineCitationsAndMath(
   // 5. $...$ (inline math)
   // 6. \(...\) (LaTeX inline math)
   const regex =
-    /(\[cite:[^\]]+\]|\[\s*↪\s*[^\]]+\]|\[\^?\d+\]|\[\^(?:cit_)?[\w-]+\]|\[cit_[\w-]+\]|\[[A-Z][\w\s-]{1,50}\]|\$(?:\\.|[^$\n])+\$|\\\((?:\\.|[^)\n])+\\\))/g;
+    /(\[\[[^\]]+\]\]|\[(?:cite|Cite):[^\]]+\]|\[\s*↪\s*[^\]]+\]|\[\^?\d+\]|\[\^(?:cit_)?[\w-]+\]|\[cit_[\w-]+\]|\[[A-Z][\w\s-]{1,50}\]|\$(?:\\.|[^$\n])+\$|\\\((?:\\.|[^)\n])+\\\))/g;
   const parts = text.split(regex);
   if (parts.length === 1) return text;
 
   return parts.map((part, index) => {
     if (!part) return null;
 
+    // 0. Wikilink [[concept-or-slug]]
+    if (part.startsWith("[[") && part.endsWith("]]") && part.length > 4) {
+      const slug = part.slice(2, -2).trim();
+      return (
+        <button
+          key={index}
+          type="button"
+          data-testid="wikilink-pill"
+          data-slug={slug}
+          onClick={(e) => {
+            e.stopPropagation();
+            onWikilinkClick?.(slug);
+          }}
+          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 mx-0.5 rounded text-xs font-mono font-medium bg-amber-500/10 text-amber-700 dark:text-amber-400 hover:bg-amber-500/20 border border-amber-500/30 transition-colors cursor-pointer select-none"
+        >
+          <span>[[</span>
+          <span className="underline underline-offset-2">{slug}</span>
+          <span>]]</span>
+        </button>
+      );
+    }
+
     // 1. Explicit [cite:...] concept tag
-    if (part.startsWith("[cite:") && part.endsWith("]")) {
+    if ((part.startsWith("[cite:") || part.startsWith("[Cite:")) && part.endsWith("]")) {
       const inner = part.slice(6, -1).trim();
       const segments = inner.split(":");
       const conceptName = segments[segments.length - 1].trim();
       const pageStr = segments.length >= 2 ? segments[segments.length - 2] : "";
       const pageNum = parseInt(pageStr, 10);
-      const chunkId = segments.length >= 3 ? segments[0] : "";
+      let chunkId = segments.length >= 3 ? segments[0] : "";
+
+      if (!chunkId && /^\d+$/.test(conceptName)) {
+        chunkId = `cit_${conceptName}`;
+      }
 
       const matched = findBestCitationMatch(
         conceptName,
@@ -251,12 +349,21 @@ function parseInlineCitationsAndMath(
         citations
       );
 
+      // If numeric citation index is ungrounded (out of bounds), preserve as plain text
+      if (!matched && /^\d+$/.test(conceptName)) {
+        return part;
+      }
+
       const citId = matched?.citation_id || chunkId || "cit_1";
+      const resolvedConcept =
+        matched?.concept_name ||
+        matched?.paper_title ||
+        (/^\d+$/.test(conceptName) ? `Tài liệu ${conceptName}` : conceptName);
 
       return (
         <ConceptPill
           key={index}
-          concept={matched?.concept_name || conceptName}
+          concept={resolvedConcept}
           citation={matched}
           citId={citId}
           onClick={onCitationClick}
@@ -362,13 +469,16 @@ function parseInlineCitationsAndMath(
 function renderFormattedNode(
   node: React.ReactNode,
   citations?: CitationBadgeData[],
-  onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void
+  onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void,
+  onWikilinkClick?: (target: string) => void
 ): React.ReactNode {
   if (typeof node === "string") {
-    return parseInlineCitationsAndMath(node, citations, onCitationClick);
+    return parseInlineCitationsAndMath(node, citations, onCitationClick, onWikilinkClick);
   }
   if (Array.isArray(node)) {
-    return React.Children.map(node, (child) => renderFormattedNode(child, citations, onCitationClick));
+    return React.Children.map(node, (child) =>
+      renderFormattedNode(child, citations, onCitationClick, onWikilinkClick)
+    );
   }
   return node;
 }
@@ -377,11 +487,12 @@ function renderFormattedNode(
  * Pre-processes content to separate Math blocks ($$...$$ / \[...\]) from Markdown content,
  * renders Mermaid diagrams for architecture/mindmaps, and handles inline citation chips.
  */
-export function AcademicMarkdownRenderer({
+export const AcademicMarkdownRenderer = React.memo(function AcademicMarkdownRenderer({
   content,
   className,
   citations,
   onCitationClick,
+  onWikilinkClick,
   isStreaming = false,
 }: AcademicMarkdownRendererProps) {
   // 1. Split block math ($$...$$) so KaTeX renders blocks cleanly without markdown interference
@@ -421,27 +532,27 @@ export function AcademicMarkdownRenderer({
             components={{
               h1: ({ children }) => (
                 <h1 className="font-serif text-lg sm:text-xl font-medium tracking-tight text-[#141413] dark:text-zinc-100 mt-4 mb-2 first:mt-0">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </h1>
               ),
               h2: ({ children }) => (
                 <h2 className="font-serif text-base sm:text-lg font-medium tracking-tight text-[#141413] dark:text-zinc-100 mt-3.5 mb-2 first:mt-0 pb-1 border-b border-hairline/60 dark:border-zinc-800">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </h2>
               ),
               h3: ({ children }) => (
                 <h3 className="font-serif text-sm sm:text-base font-medium text-[#141413] dark:text-zinc-100 mt-3 mb-1.5 first:mt-0">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </h3>
               ),
               h4: ({ children }) => (
                 <h4 className="font-serif text-xs sm:text-sm font-semibold text-[#141413] dark:text-zinc-200 mt-2.5 mb-1 first:mt-0">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </h4>
               ),
               p: ({ children }) => (
                 <p className="my-2 leading-[1.55] text-[#3d3d3a] dark:text-zinc-200">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </p>
               ),
               ul: ({ children }) => (
@@ -456,22 +567,22 @@ export function AcademicMarkdownRenderer({
               ),
               li: ({ children }) => (
                 <li className="leading-[1.55] pl-1 text-[#3d3d3a] dark:text-zinc-200">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </li>
               ),
               strong: ({ children }) => (
                 <strong className="font-semibold text-[#141413] dark:text-zinc-100">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </strong>
               ),
               em: ({ children }) => (
                 <em className="italic text-[#3d3d3a] dark:text-zinc-200">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </em>
               ),
               blockquote: ({ children }) => (
                 <blockquote className="border-l-2 border-primary/60 dark:border-primary/40 pl-3.5 py-1 my-3 italic text-muted dark:text-zinc-400 bg-surface-soft/40 dark:bg-[#201e1b]/40 rounded-r-md">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </blockquote>
               ),
               code: ({ className: codeClassName, children, ...props }) => {
@@ -597,12 +708,12 @@ export function AcademicMarkdownRenderer({
               ),
               th: ({ children }) => (
                 <th className="px-3 py-2 font-semibold text-ink dark:text-zinc-100 border-r border-hairline/60 dark:border-[#38332c] last:border-r-0">
-                  {children}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </th>
               ),
               td: ({ children }) => (
                 <td className="px-3 py-2 border-b border-hairline/60 dark:border-[#38332c] border-r border-hairline/40 dark:border-[#38332c] last:border-r-0 text-[#3d3d3a] dark:text-zinc-200">
-                  {renderFormattedNode(children, citations, onCitationClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
                 </td>
               ),
               a: ({ href, children, ...props }) => {
@@ -673,4 +784,4 @@ export function AcademicMarkdownRenderer({
       )}
     </div>
   );
-}
+});

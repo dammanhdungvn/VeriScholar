@@ -7,6 +7,7 @@ import type {
 
 interface WritingState {
   activeDraftId?: string;
+  activeThreadId: string | null;
   draft: Draft | null;
   editorContent: string;
   editorBibContent: string;
@@ -42,6 +43,7 @@ interface WritingState {
   setFileTreeOpen: (open: boolean) => void;
   setActiveSidebarTab: (tab: "files" | "outline") => void;
   setMobileActiveTab: (tab: "editor" | "preview" | "assistant") => void;
+  setActiveThreadId: (threadId: string | null) => void;
   setDraft: (draft: Draft) => void;
   setEditorContent: (content: string) => void;
   setEditorBibContent: (bibContent: string) => void;
@@ -121,6 +123,7 @@ const DEFAULT_BIB_CONTENT = `@article{vaswani2017attention,
 
 export const useWritingStore = create<WritingState>((set) => ({
   activeDraftId: undefined,
+  activeThreadId: null,
   draft: null,
   editorContent: DEFAULT_LATEX_CONTENT,
   editorBibContent: DEFAULT_BIB_CONTENT,
@@ -154,9 +157,12 @@ export const useWritingStore = create<WritingState>((set) => ({
 
   setMobileActiveTab: (mobileActiveTab) => set({ mobileActiveTab }),
 
+  setActiveThreadId: (activeThreadId) => set({ activeThreadId }),
+
   setDraft: (draft) =>
-    set({
+    set((state) => ({
       activeDraftId: draft.id,
+      activeThreadId: state.activeDraftId === draft.id ? state.activeThreadId : null,
       draft,
       editorContent: draft.content,
       editorBibContent: draft.bib_content || DEFAULT_BIB_CONTENT,
@@ -165,7 +171,7 @@ export const useWritingStore = create<WritingState>((set) => ({
       activeHighlightBox: null,
       executionBadges: [],
       isDirty: false,
-    }),
+    })),
 
   setEditorContent: (editorContent) =>
     set({
@@ -266,6 +272,7 @@ export const useWritingStore = create<WritingState>((set) => ({
   reset: () =>
     set({
       activeDraftId: undefined,
+      activeThreadId: null,
       draft: null,
       editorContent: DEFAULT_LATEX_CONTENT,
       editorBibContent: DEFAULT_BIB_CONTENT,

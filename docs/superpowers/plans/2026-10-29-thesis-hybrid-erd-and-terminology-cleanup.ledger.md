@@ -2,7 +2,7 @@
 
 ## Pre-flight
 - Plan: `docs/superpowers/plans/2026-10-29-thesis-hybrid-erd-and-terminology-cleanup.md`
-- Worktree: `/home/dammanhdungvn/Downloads/Workspace/VeriScholar/.worktrees/thesis-architecture-update`
+- Worktree: `.worktrees/thesis-architecture-update`
 - Branch: `docs/thesis-architecture-update`
 - Invariants: 51 pages ($N_{\text{pages}} = 51$), 0 Overfull \hbox, clean academic terminology (Pipeline, Retrieval, Chunking, Embedding).
 

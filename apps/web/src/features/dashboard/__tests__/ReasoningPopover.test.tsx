@@ -77,4 +77,18 @@ describe("ReasoningPopover Component", () => {
 
     fireEvent.mouseUp(slider);
   });
+
+  it("opens ModelSelectorPopover when clicking the model subtitle trigger", () => {
+    render(<ReasoningPopover isOpen={true} onClose={vi.fn()} />);
+
+    const modelTrigger = screen.getByTestId("reasoning-model-trigger");
+    expect(modelTrigger).toBeInTheDocument();
+
+    fireEvent.click(modelTrigger);
+    expect(screen.getByTestId("model-selector-popover")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("model-option-gpt-6.1-terra"));
+    expect(useDashboardStore.getState().selectedModel).toBe("gpt-6.1-terra");
+    expect(screen.queryByTestId("model-selector-popover")).not.toBeInTheDocument();
+  });
 });

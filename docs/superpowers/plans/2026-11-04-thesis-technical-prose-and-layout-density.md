@@ -8,7 +8,7 @@
 
 **Tech Stack:** XeLaTeX, TeX Live 2023, Python 3.12, Pytest, PyPDF.
 
-**Spec:** `/home/dammanhdungvn/Downloads/Workspace/VeriScholar/docs/superpowers/specs/2026-11-04-thesis-technical-prose-and-layout-density-design.md`
+**Spec:** `docs/superpowers/specs/2026-11-04-thesis-technical-prose-and-layout-density-design.md`
 
 ## Global Constraints
 
@@ -328,7 +328,7 @@ git commit -m "docs(rules): synchronize SSOT INFORMATION.md and codify reference
 - [ ] **Step 1: Biên dịch XeLaTeX 2 lần để cập nhật số trang và Mục lục**
 
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar/report-datn
+cd report-datn
 xelatex -interaction=nonstopmode main.tex
 xelatex -interaction=nonstopmode main.tex
 ```
@@ -337,7 +337,6 @@ Xác nhận trong `main.log`: 0 lỗi biên dịch, không có overfull hbox tro
 - [ ] **Step 2: Chạy kiểm tra định dạng báo cáo nghiệm thu**
 
 ```bash
-cd /home/dammanhdungvn/Downloads/Workspace/VeriScholar
 uv run python scripts/verify_thesis_format.py
 ```
 Expected: `ALL 4 CRITICAL ACCEPTANCE CHECKS PASSED 100%!`

@@ -42,3 +42,9 @@ class ReferenceItemModel(IdentifiableTimestampedModel):
     __table_args__ = (
         UniqueConstraint("document_id", "ref_index", name="uq_reference_items_document_ref_index"),
     )
+
+
+# Alias for backward compatibility and domain interfaces
+ReferenceModel = ReferenceItemModel
+
+__all__ = ["ReferenceItemModel", "ReferenceModel"]

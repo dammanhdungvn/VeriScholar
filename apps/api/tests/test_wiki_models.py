@@ -44,8 +44,9 @@ def test_wiki_page_table_constraints():
     # Check check constraint ck_wiki_pages_page_type
     check_constraints = {c.name: c for c in table.constraints if isinstance(c, CheckConstraint)}
     assert "ck_wiki_pages_page_type" in check_constraints
-    assert "page_type IN ('method', 'dataset', 'topic', 'research_gap', 'comparison')" in str(
-        check_constraints["ck_wiki_pages_page_type"].sqltext
+    assert (
+        "page_type IN ('paper', 'formula', 'method', 'dataset', 'topic', 'research_gap', 'comparison', 'synthesis')"
+        in str(check_constraints["ck_wiki_pages_page_type"].sqltext)
     )
 
     # Check Vector(1536) embedding column
@@ -75,3 +76,30 @@ def test_wiki_page_synonyms_and_aliases():
     assert page.content_markdown == "# FlashAttention\nIO-aware exact attention."
     assert page.yaml_metadata == {"complexity": "O(N)"}
     assert page.metadata_json == {"complexity": "O(N)"}
+
+
+def test_wiki_page_formula_and_paper_page_types():
+    """Verify wiki pages can be instantiated with 'paper' and 'formula' page_type."""
+    uid = uuid4()
+    paper_page = WikiPageModel(
+        user_id=uid,
+        slug="paper-attention-is-all-you-need",
+        title="Attention Is All You Need",
+        page_type="paper",
+        markdown_content="# Attention Is All You Need\nLandmark paper.",
+    )
+    assert paper_page.page_type == "paper"
+
+    formula_page = WikiPageModel(
+        user_id=uid,
+        slug="formula-attention",
+        title="Attention Formula",
+        page_type="formula",
+        markdown_content=r"# Attention\n$$\text{Attention}(Q, K, V)$$",
+        yaml_metadata={"latex": r"\text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V"},
+    )
+    assert formula_page.page_type == "formula"
+    assert (
+        formula_page.yaml_metadata["latex"]
+        == r"\text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V"
+    )

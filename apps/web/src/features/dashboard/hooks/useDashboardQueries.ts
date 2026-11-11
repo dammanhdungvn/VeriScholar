@@ -22,11 +22,12 @@ export function useSessionsQuery(
   page = 1,
   perPage = 20,
   q?: string,
-  includeArchived = false
+  includeArchived = false,
+  workspaceType?: "all" | "reading" | "writing" | "graph"
 ) {
   return useQuery<SessionItem[]>({
-    queryKey: [...DASHBOARD_QUERY_KEYS.allSessions, page, perPage, q, includeArchived],
-    queryFn: () => dashboardApi.listSessions(page, perPage, q, includeArchived),
+    queryKey: [...DASHBOARD_QUERY_KEYS.allSessions, page, perPage, q, includeArchived, workspaceType],
+    queryFn: () => dashboardApi.listSessions(page, perPage, q, includeArchived, workspaceType),
     staleTime: 30 * 1000,
   });
 }
@@ -203,6 +204,37 @@ export function useAddDocumentMutation() {
         });
         queryClient.invalidateQueries({ queryKey: DASHBOARD_QUERY_KEYS.allSessions });
       }
+    },
+  });
+}
+
+/**
+ * Hook to batch delete research sessions
+ */
+export function useBatchDeleteSessionsMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (ids: string[]) => dashboardApi.batchDeleteSessions(ids),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: DASHBOARD_QUERY_KEYS.allSessions });
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
+    },
+  });
+}
+
+/**
+ * Hook to batch archive or unarchive research sessions
+ */
+export function useBatchArchiveSessionsMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ ids, isArchived }: { ids: string[]; isArchived?: boolean }) =>
+      dashboardApi.batchArchiveSessions(ids, isArchived),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: DASHBOARD_QUERY_KEYS.allSessions });
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
     },
   });
 }

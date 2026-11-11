@@ -27,6 +27,9 @@ class DraftMessageModel(IdentifiableTimestampedModel):
     draft_id: Mapped[UUID] = mapped_column(
         ForeignKey("drafts.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    thread_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("research_sessions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     role: Mapped[str] = mapped_column(String(20), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     tool_calls: Mapped[dict | list | None] = mapped_column(JSONType, nullable=True)
@@ -39,6 +42,7 @@ class DraftMessageModel(IdentifiableTimestampedModel):
             name="ck_draft_messages_role",
         ),
         Index("idx_draft_messages_user_draft_time", "user_id", "draft_id", "created_at"),
+        Index("idx_draft_messages_thread_time", "thread_id", "created_at"),
     )
 
     def __init__(self, **kwargs: Any) -> None:

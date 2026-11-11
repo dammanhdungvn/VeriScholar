@@ -85,7 +85,7 @@ describe("LibraryPaperSelectionNavigation", () => {
         document_id: "doc-target-123",
       });
       expect(mockSelectSession).toHaveBeenCalledWith("sess-new-456");
-      expect(mockNavigate).toHaveBeenCalledWith("/dashboard/sess-new-456");
+      expect(mockNavigate).toHaveBeenCalledWith("/reading/sess-new-456");
     });
   });
 });

@@ -129,3 +129,29 @@ def test_reference_item_model_user_id_and_fields():
     assert ref.document_id == doc_id
     assert ref.ref_index == 1
     assert ref.doi == "10.48550/arXiv.1706.03762"
+
+
+def test_document_list_item_schema_enrichment():
+    from datetime import datetime, timezone
+
+    from api.schemas.document import DocumentListItem
+
+    doc_id = uuid4()
+    folder_id = uuid4()
+    now = datetime.now(timezone.utc)
+
+    item = DocumentListItem(
+        id=doc_id,
+        filename="paper.pdf",
+        status="completed",
+        is_persistent=True,
+        created_at=now,
+        folder_id=folder_id,
+        starred_at=now,
+        is_starred=True,
+    )
+
+    assert item.id == doc_id
+    assert item.folder_id == folder_id
+    assert item.starred_at == now
+    assert item.is_starred is True

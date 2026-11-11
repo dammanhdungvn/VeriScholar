@@ -21,13 +21,28 @@ export function AppLayout() {
     navigate("/dashboard");
   };
 
+  const handleSelectSession = (id: string) => {
+    const session = sessions.find((s) => s.id === id);
+    if (session?.target_route) {
+      navigate(session.target_route);
+    } else if (session?.workspace_type === "writing") {
+      navigate(
+        session.draft_id
+          ? `/writing/${session.draft_id}?thread=${session.id}`
+          : `/writing?thread=${session.id}`
+      );
+    } else if (session?.workspace_type === "graph") {
+      navigate(`/graph?folder=${session.folder_id ?? "all"}&thread=${session.id}`);
+    } else {
+      navigate(`/reading/${id}`);
+    }
+  };
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-canvas dark:bg-[#181715] text-ink dark:text-[#f3f2ef]">
       <DashboardTaskbar
         sessions={sessions}
-        onSelectSession={(id) => {
-          navigate(`/dashboard/${id}`);
-        }}
+        onSelectSession={handleSelectSession}
         onNewSession={handleNewSession}
         onRenameSession={(id, title) => updateTitle(id, title)}
         onDeleteSession={deleteSession}
