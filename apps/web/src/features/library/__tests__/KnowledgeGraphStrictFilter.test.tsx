@@ -168,6 +168,7 @@ describe("KnowledgeGraphCanvas Strict Subgraph Filtering & PaperInspectionDrawer
       <KnowledgeGraphCanvas
         graphData={sampleGraphData}
         isLoading={false}
+        defaultEntityType="all"
       />
     );
 
@@ -194,6 +195,7 @@ describe("KnowledgeGraphCanvas Strict Subgraph Filtering & PaperInspectionDrawer
       <KnowledgeGraphCanvas
         graphData={sampleGraphData}
         isLoading={false}
+        defaultEntityType="all"
       />
     );
 
@@ -210,6 +212,7 @@ describe("KnowledgeGraphCanvas Strict Subgraph Filtering & PaperInspectionDrawer
       <KnowledgeGraphCanvas
         graphData={sampleGraphData}
         isLoading={false}
+        defaultEntityType="all"
       />
     );
 

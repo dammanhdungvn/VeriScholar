@@ -35,6 +35,7 @@ export interface KnowledgeGraphCanvasProps {
   spotlightNodeIds?: string[] | null;
   spotlightEdgeIds?: string[] | null;
   pathOrder?: string[] | null;
+  defaultEntityType?: string;
   onSelectDocument?: (doc: { id: string; title?: string; filename: string }) => void;
   onSelectNode?: (node: LibraryGraphNode | null) => void;
   onSelectCommunity?: (community: LibraryCommunity) => void;
@@ -163,6 +164,7 @@ export function KnowledgeGraphCanvas({
   onSelectNode,
   onSelectCommunity,
   onSpotlightChange,
+  defaultEntityType = "Paper",
   className,
 }: KnowledgeGraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -171,7 +173,7 @@ export function KnowledgeGraphCanvas({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedEntityType, setSelectedEntityType] = useState<string>("all");
+  const [selectedEntityType, setSelectedEntityType] = useState<string>(defaultEntityType);
   const [selectedCommunityId, setSelectedCommunityId] = useState<number | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredEdge, setHoveredEdge] = useState<{ link: SimLink; clientX: number; clientY: number } | null>(null);
