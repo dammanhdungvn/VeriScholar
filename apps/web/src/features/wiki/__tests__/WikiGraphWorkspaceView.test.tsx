@@ -104,30 +104,39 @@ describe("WikiGraphWorkspaceView Component", () => {
     renderWithProviders(<WikiGraphWorkspaceView />);
 
     expect(screen.getByTestId("wiki-graph-workspace")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Knowledge Graph/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Wiki Graph/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Đồ thị Tri thức/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Bách khoa Wiki/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Trợ lý AI Đồ thị/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Hồ sơ Cụm học thuật ↗/i })).toBeInTheDocument();
 
     // Default: Graph Canvas is rendered
     expect(screen.getByTestId("knowledge-graph-canvas")).toBeInTheDocument();
 
+    // Workspace Scope Pill shows Vietnamese default
+    const scopePill = screen.getByTestId("folder-scope-pill");
+    expect(scopePill).toHaveTextContent("Toàn bộ Thư viện");
+    fireEvent.click(scopePill);
+    expect(screen.getByText("Bao gồm thư mục con")).toBeInTheDocument();
+    fireEvent.click(scopePill);
+
     // Switch to Wiki Graph mode
-    const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
+    const wikiTabBtn = screen.getByRole("button", { name: /Bách khoa Wiki/i });
     fireEvent.click(wikiTabBtn);
 
-    // Category dropdown selector should be rendered
+    // Category dropdown selector should be rendered with Vietnamese options
     const categorySelect = screen.getByTestId("wiki-category-select");
     expect(categorySelect).toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.getAllByText("Self-Attention Mechanism").length).toBeGreaterThanOrEqual(1);
       expect(screen.getAllByText("Attention Is All You Need").length).toBeGreaterThanOrEqual(1);
-      expect(within(categorySelect).getByRole("option", { name: /All Pages \(2\)/i })).toBeInTheDocument();
-      expect(within(categorySelect).getByRole("option", { name: /Papers \(1\)/i })).toBeInTheDocument();
-      expect(within(categorySelect).getByRole("option", { name: /Formulas & Concepts \(1\)/i })).toBeInTheDocument();
-      expect(within(categorySelect).getByRole("option", { name: /Research Gaps/i })).toBeInTheDocument();
+      expect(within(categorySelect).getByRole("option", { name: /Tất cả tài liệu \(2\)/i })).toBeInTheDocument();
+      expect(within(categorySelect).getByRole("option", { name: /Bài báo khoa học \(1\)/i })).toBeInTheDocument();
+      expect(within(categorySelect).getByRole("option", { name: /Công thức & Khái niệm \(1\)/i })).toBeInTheDocument();
+      expect(within(categorySelect).getByRole("option", { name: /Khoảng trống Nghiên cứu/i })).toBeInTheDocument();
     });
 
-    const sidebar = screen.getByRole("complementary", { name: /Wiki Pages List|Danh sách trang wiki/i });
+    const sidebar = screen.getByRole("complementary", { name: /Danh sách trang wiki/i });
     const itemButtons = within(sidebar).getAllByRole("button");
     expect(itemButtons.length).toBe(2);
 
@@ -161,7 +170,10 @@ describe("WikiGraphWorkspaceView Component", () => {
     fireEvent.change(categorySelect, { target: { value: "gaps" } });
 
     await waitFor(() => {
-      expect(screen.getByText(/Research Gaps Matrix|Ma trận khoảng trống nghiên cứu/i)).toBeInTheDocument();
+      expect(screen.getByText(/Ma trận Khoảng trống Nghiên cứu/i)).toBeInTheDocument();
+      expect(screen.getByText(/Điểm nghẽn Kỹ thuật & Chân trời Chưa giải quyết/i)).toBeInTheDocument();
+      expect(screen.getByText(/5 bài báo đã phân tích/i)).toBeInTheDocument();
+      expect(screen.getByText(/Thách thức & Điểm nghẽn Cốt tử/i)).toBeInTheDocument();
       expect(screen.getByText(/FlashAttention hardware alignment/i)).toBeInTheDocument();
     });
   });
@@ -196,7 +208,7 @@ describe("WikiGraphWorkspaceView Component", () => {
     renderWithProviders(<WikiGraphWorkspaceView />);
 
     // Switch to Wiki Graph mode
-    const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
+    const wikiTabBtn = screen.getByRole("button", { name: /Bách khoa Wiki/i });
     fireEvent.click(wikiTabBtn);
 
     await waitFor(() => {
@@ -217,14 +229,14 @@ describe("WikiGraphWorkspaceView Component", () => {
 
     renderWithProviders(<WikiGraphWorkspaceView />);
 
-    const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
+    const wikiTabBtn = screen.getByRole("button", { name: /Bách khoa Wiki/i });
     fireEvent.click(wikiTabBtn);
 
     await waitFor(() => {
-      expect(screen.getByText(/No Knowledge Wiki Pages Yet|Chưa có trang Wiki tri thức nào/i)).toBeInTheDocument();
+      expect(screen.getByText(/Chưa có trang Wiki tri thức nào/i)).toBeInTheDocument();
     });
 
-    const compileBtn = screen.getByRole("button", { name: /Compile Wiki from Library|Biên soạn Wiki từ Thư viện/i });
+    const compileBtn = screen.getByRole("button", { name: /Biên soạn Wiki từ Thư viện/i });
     expect(compileBtn).toBeInTheDocument();
     fireEvent.click(compileBtn);
 
@@ -266,7 +278,7 @@ describe("WikiGraphWorkspaceView Component", () => {
 
     renderWithProviders(<WikiGraphWorkspaceView />);
 
-    const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
+    const wikiTabBtn = screen.getByRole("button", { name: /Bách khoa Wiki/i });
     fireEvent.click(wikiTabBtn);
 
     await waitFor(() => {
@@ -309,7 +321,7 @@ describe("WikiGraphWorkspaceView Component", () => {
 
     renderWithProviders(<WikiGraphWorkspaceView />);
 
-    const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
+    const wikiTabBtn = screen.getByRole("button", { name: /Bách khoa Wiki/i });
     fireEvent.click(wikiTabBtn);
 
     await waitFor(() => {
@@ -382,11 +394,11 @@ describe("WikiGraphWorkspaceView Component", () => {
 
     renderWithProviders(<WikiGraphWorkspaceView />);
 
-    const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
+    const wikiTabBtn = screen.getByRole("button", { name: /Bách khoa Wiki/i });
     fireEvent.click(wikiTabBtn);
 
     const sidebar = await screen.findByRole("complementary", {
-      name: /Wiki Pages List|Danh sách trang wiki/i,
+      name: /Danh sách trang wiki/i,
     });
 
     await waitFor(() => {
@@ -404,10 +416,11 @@ describe("WikiGraphWorkspaceView Component", () => {
 
     // Verify category counts reflect filtered valid items (2 valid items)
     const categorySelect = screen.getByTestId("wiki-category-select");
-    expect(within(categorySelect).getByRole("option", { name: /All Pages \(2\)/i })).toBeInTheDocument();
+    expect(within(categorySelect).getByRole("option", { name: /Tất cả tài liệu \(2\)/i })).toBeInTheDocument();
   });
 
-  it("renders PaperDeltaDrawer when a paper node is selected via focus param and opens cluster dossier", async () => {
+  it("renders PaperDeltaDrawer when a paper node is selected via focus param and opens cluster dossier in a new tab", async () => {
+    const windowOpenSpy = vi.spyOn(window, "open").mockImplementation(() => null);
     window.history.pushState({}, "", "/graph?focus=doc-1");
 
     vi.spyOn(libraryApi, "getLibraryGraph").mockResolvedValue({
@@ -443,40 +456,24 @@ describe("WikiGraphWorkspaceView Component", () => {
       descendants: [],
     });
 
-    vi.spyOn(libraryApi, "synthesizeCluster").mockResolvedValue({
-      cluster_id: "cluster-1",
-      topic_name: "Attention Mechanisms",
-      synthesis_narrative_markdown: "# Evolution of Attention\nSelf-attention replaces recurrence.",
-      trade_off_matrix: [
-        {
-          paper_title: "Attention Is All You Need",
-          year: 2017,
-          core_mechanism: "Multi-Head Attention",
-          primary_advantage: "High parallelism",
-          major_limitation: "O(N^2) complexity",
-        },
-      ],
-      open_frontiers: ["Sub-quadratic recall"],
-    });
-
     renderWithProviders(<WikiGraphWorkspaceView />);
 
-    // Verify 3-Second Technical Delta Drawer renders
-    expect(await screen.findByText(/Inherited Foundation/i)).toBeInTheDocument();
-    expect(screen.getByText(/Breakthrough Delta/i)).toBeInTheDocument();
-    expect(screen.getByText(/Unsolved Vulnerability/i)).toBeInTheDocument();
+    // Verify 3-Second Technical Delta Drawer renders with Vietnamese labels
+    expect(await screen.findByText(/Nền tảng kế thừa/i)).toBeInTheDocument();
+    expect(screen.getByText(/Đột phá cốt lõi/i)).toBeInTheDocument();
+    expect(screen.getByText(/Điểm nghẽn chưa giải quyết/i)).toBeInTheDocument();
     expect(screen.getByText(/Pure self-attention without recurrence/i)).toBeInTheDocument();
 
-    // Click 'Synthesize Cluster Dossier' inside PaperDeltaDrawer
-    const synthBtn = screen.getByRole("button", { name: /Synthesize Cluster Dossier/i });
+    // Click 'Mở Hồ sơ Cụm Tri thức ↗' inside PaperDeltaDrawer
+    const synthBtn = screen.getByRole("button", { name: /Mở Hồ sơ Cụm Tri thức ↗/i });
     fireEvent.click(synthBtn);
 
-    // Verify SynthesisDossierPane opens
-    expect(await screen.findByText("Attention Mechanisms")).toBeInTheDocument();
-    expect(screen.getByText(/Multi-Head Attention/i)).toBeInTheDocument();
+    // Verify window.open was called with /graph/clusters/1 in a new tab
+    expect(windowOpenSpy).toHaveBeenCalledWith("/graph/clusters/1", "_blank");
   });
 
-  it("toggles Living Synthesis Dossier side-panel via header toolbar button", async () => {
+  it("opens cluster dossier in a new tab via header toolbar button 'Hồ sơ Cụm học thuật ↗'", async () => {
+    const windowOpenSpy = vi.spyOn(window, "open").mockImplementation(() => null);
     window.history.pushState({}, "", "/graph");
 
     vi.spyOn(libraryApi, "getLibraryGraph").mockResolvedValue({
@@ -495,22 +492,15 @@ describe("WikiGraphWorkspaceView Component", () => {
       total_edges: 0,
     });
 
-    vi.spyOn(libraryApi, "synthesizeCluster").mockResolvedValue({
-      cluster_id: "cluster-0",
-      topic_name: "Core Literature Cluster",
-      synthesis_narrative_markdown: "# Cluster Review\nOverview of core literature.",
-      trade_off_matrix: [],
-      open_frontiers: [],
-    });
-
     renderWithProviders(<WikiGraphWorkspaceView />);
 
-    const dossierToggleBtn = screen.getByTestId("cluster-dossier-toggle-btn");
-    expect(dossierToggleBtn).toBeInTheDocument();
+    const dossierBtn = screen.getByTestId("cluster-dossier-toggle-btn");
+    expect(dossierBtn).toBeInTheDocument();
+    expect(dossierBtn).toHaveTextContent("Hồ sơ Cụm học thuật ↗");
 
-    fireEvent.click(dossierToggleBtn);
+    fireEvent.click(dossierBtn);
 
-    expect(await screen.findByText(/Living Synthesis Dossier/i)).toBeInTheDocument();
+    expect(windowOpenSpy).toHaveBeenCalledWith("/graph/clusters/0", "_blank");
   });
 
   it("triggers onSelectDocument only when clicking Open in Reader inside PaperDeltaDrawer", async () => {
@@ -550,13 +540,13 @@ describe("WikiGraphWorkspaceView Component", () => {
 
     renderWithProviders(<WikiGraphWorkspaceView onSelectDocument={onSelectDocMock} />);
 
-    expect(await screen.findByText(/Inherited Foundation/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Nền tảng kế thừa/i)).toBeInTheDocument();
 
     // Verify onSelectDocument has NOT been invoked yet
     expect(onSelectDocMock).not.toHaveBeenCalled();
 
-    // Click 'Open in Reader' button
-    const openReaderBtn = screen.getByRole("button", { name: /Open in Reader/i });
+    // Click 'Đọc bài báo' button
+    const openReaderBtn = screen.getByRole("button", { name: /Đọc bài báo/i });
     fireEvent.click(openReaderBtn);
 
     // Verify onSelectDocument is now explicitly invoked
@@ -564,6 +554,88 @@ describe("WikiGraphWorkspaceView Component", () => {
       id: "doc-reader-test",
       title: "Attention Is All You Need",
       filename: "vaswani2017.pdf",
+    });
+  });
+
+  it("automatically collapses AI assistant when a paper node is selected on standard screens (< 1600px)", async () => {
+    // Simulate standard screen (< 1600px)
+    Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 1440 });
+    window.history.pushState({}, "", "/graph?focus=doc-collapse-test");
+
+    vi.spyOn(libraryApi, "getLibraryGraph").mockResolvedValue({
+      nodes: [
+        {
+          id: "doc-collapse-test",
+          label: "Attention Is All You Need",
+          type: "Paper",
+          degree: 1,
+          group: "paper",
+        },
+      ],
+      edges: [],
+      communities: [],
+      total_nodes: 1,
+      total_edges: 0,
+    });
+
+    vi.spyOn(libraryApi, "getTechnicalDelta").mockResolvedValue({
+      document_id: "doc-collapse-test",
+      title: "Attention Is All You Need",
+      authors: ["Ashish Vaswani"],
+      publication_year: 2017,
+      technical_delta: {
+        inherited_foundation: "Recurrent models",
+        breakthrough_delta: "Self-attention",
+        unsolved_bottleneck: "Quadratic complexity",
+      },
+    });
+
+    renderWithProviders(<WikiGraphWorkspaceView />);
+
+    await waitFor(() => {
+      // Paper delta drawer is open, assistant container should be collapsed automatically on <1600px
+      expect(screen.queryByTestId("graph-assistant-container")).not.toBeInTheDocument();
+      expect(screen.getByTestId("graph-assistant-fab")).toBeInTheDocument();
+    });
+  });
+
+  it("keeps AI assistant open when a paper node is selected on ultrawide screens (>= 1600px)", async () => {
+    Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 1920 });
+    window.history.pushState({}, "", "/graph?focus=doc-ultrawide-test");
+
+    vi.spyOn(libraryApi, "getLibraryGraph").mockResolvedValue({
+      nodes: [
+        {
+          id: "doc-ultrawide-test",
+          label: "Attention Is All You Need",
+          type: "Paper",
+          degree: 1,
+          group: "paper",
+        },
+      ],
+      edges: [],
+      communities: [],
+      total_nodes: 1,
+      total_edges: 0,
+    });
+
+    vi.spyOn(libraryApi, "getTechnicalDelta").mockResolvedValue({
+      document_id: "doc-ultrawide-test",
+      title: "Attention Is All You Need",
+      authors: ["Ashish Vaswani"],
+      publication_year: 2017,
+      technical_delta: {
+        inherited_foundation: "Recurrent models",
+        breakthrough_delta: "Self-attention",
+        unsolved_bottleneck: "Quadratic complexity",
+      },
+    });
+
+    renderWithProviders(<WikiGraphWorkspaceView />);
+
+    await waitFor(() => {
+      // Paper delta drawer is open, but on ultrawide (1920px), assistant container remains open
+      expect(screen.getByTestId("graph-assistant-container")).toBeInTheDocument();
     });
   });
 

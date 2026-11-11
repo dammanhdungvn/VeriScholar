@@ -14,7 +14,6 @@ import {
 import { KnowledgeGraphCanvas } from "@/features/library/components/KnowledgeGraphCanvas";
 import { PaperInspectionDrawer } from "@/features/library/components/PaperInspectionDrawer";
 import { PaperDeltaDrawer } from "@/features/library/components/PaperDeltaDrawer";
-import { SynthesisDossierPane } from "@/features/library/components/SynthesisDossierPane";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { GraphAssistantPane } from "./GraphAssistantPane";
 import { PaperLineageDossier } from "./PaperLineageDossier";
@@ -135,12 +134,6 @@ export function WikiGraphWorkspaceView({
   const [wikiSubTab, setWikiSubTab] = useState<WikiSubTab>("all");
   const [selectedNode, setSelectedNode] = useState<LibraryGraphNode | null>(null);
   const [selectedCommunityId, setSelectedCommunityId] = useState<number | null>(null);
-  const [isDossierOpen, setIsDossierOpen] = useState(false);
-  const [dossierClusterInfo, setDossierClusterInfo] = useState<{
-    clusterId: string;
-    topicName: string;
-    documentIds: string[];
-  } | null>(null);
   const [wikiSearch, setWikiSearch] = useState("");
   const [isAssistantOpen, setIsAssistantOpen] = useState(true);
   const [assistantWidth, setAssistantWidth] = useState<number>(380);
@@ -152,6 +145,21 @@ export function WikiGraphWorkspaceView({
     edgeIds: string[];
     pathOrder?: string[];
   } | null>(null);
+
+  const handleSelectNode = (node: LibraryGraphNode | null) => {
+    setSelectedNode(node);
+    if (node) {
+      const isPaper = Boolean(
+        node.type?.toLowerCase() === "paper" ||
+          node.group?.toLowerCase() === "paper" ||
+          node.metadata?.paper_id ||
+          node.metadata?.document_id
+      );
+      if (isPaper && typeof window !== "undefined" && window.innerWidth < 1600) {
+        setIsAssistantOpen(false);
+      }
+    }
+  };
 
   const pendingAssistantPrompt = useWikiGraphStore((s) => s.pendingAssistantPrompt);
   useEffect(() => {
@@ -214,7 +222,7 @@ export function WikiGraphWorkspaceView({
     () => folders.find((f) => f.id === selectedFolderId) || null,
     [folders, selectedFolderId]
   );
-  const displayFolderName = selectedFolder ? selectedFolder.name : "All Library Papers";
+  const displayFolderName = selectedFolder ? selectedFolder.name : "Toàn bộ Thư viện";
   const dotColor = selectedFolder?.color || "#c15f3e";
 
   const handleSelectFolder = (newFolderId: string | null) => {
@@ -407,47 +415,22 @@ export function WikiGraphWorkspaceView({
         selectedNode.metadata?.document_id)
   );
 
-  const handleOpenDossierForPaper = (docId: string, title?: string) => {
+  const handleOpenDossierForPaper = (docId: string, _title?: string) => {
     const node = rawNodes.find(
       (n) =>
         n.id === docId ||
         n.metadata?.paper_id === docId ||
         n.metadata?.document_id === docId
     );
-    const commId = node?.community_id ?? 0;
-    const commLabel =
-      node?.community_label ||
-      title ||
-      (selectedFolder ? selectedFolder.name : "Thematic Lineage Cluster");
-    const clusterDocIds = rawNodes
-      .filter(
-        (n) =>
-          (node?.community_id != null ? n.community_id === node.community_id : true) &&
-          (n.metadata?.paper_id || n.metadata?.document_id)
-      )
-      .map(
-        (n) =>
-          (n.metadata?.paper_id as string) ||
-          (n.metadata?.document_id as string) ||
-          n.id
-      );
-
-    const docIds = Array.from(new Set([docId, ...clusterDocIds]));
-
-    setDossierClusterInfo({
-      clusterId: `cluster-${commId}`,
-      topicName: commLabel,
-      documentIds: docIds,
-    });
-    setIsDossierOpen(true);
+    const commId = node?.community_id ?? selectedCommunityId ?? 0;
+    window.open(`/graph/clusters/${commId}`, "_blank");
   };
 
   const activeClusterId = useMemo(() => {
     if (selectedCommunityId !== null) return String(selectedCommunityId);
     if (selectedNode?.community_id != null) return String(selectedNode.community_id);
-    if (dossierClusterInfo?.clusterId) return dossierClusterInfo.clusterId.replace(/^cluster-/, "");
     return null;
-  }, [selectedCommunityId, selectedNode, dossierClusterInfo]);
+  }, [selectedCommunityId, selectedNode]);
 
   // Auto-focus on node if focus parameter is present
   useEffect(() => {
@@ -456,11 +439,18 @@ export function WikiGraphWorkspaceView({
         (n) => n.id === focusParam || (n.metadata?.paper_id && String(n.metadata.paper_id) === focusParam)
       );
       if (match) {
-        setSelectedNode(match);
+        handleSelectNode(match);
         setMode("graph");
       }
     }
   }, [focusParam, rawNodes]);
+
+  // Auto-collapse AI Assistant if paper drawer is open on standard screens (< 1600px)
+  useEffect(() => {
+    if (selectedNode && isPaperNode && typeof window !== "undefined" && window.innerWidth < 1600) {
+      setIsAssistantOpen(false);
+    }
+  }, [selectedNode, isPaperNode]);
 
   return (
     <div
@@ -478,6 +468,7 @@ export function WikiGraphWorkspaceView({
             <button
               type="button"
               onClick={() => setMode("graph")}
+              aria-label="Đồ thị Tri thức (Knowledge Graph)"
               className={cn(
                 "px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5",
                 mode === "graph"
@@ -486,11 +477,12 @@ export function WikiGraphWorkspaceView({
               )}
             >
               <Network className="w-3.5 h-3.5" />
-              <span>Knowledge Graph</span>
+              <span>Đồ thị Tri thức</span>
             </button>
             <button
               type="button"
               onClick={() => setMode("wiki")}
+              aria-label="Bách khoa Wiki (Wiki Graph)"
               className={cn(
                 "px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5",
                 mode === "wiki"
@@ -499,7 +491,7 @@ export function WikiGraphWorkspaceView({
               )}
             >
               <BookOpen className="w-3.5 h-3.5" />
-              <span>Wiki Graph</span>
+              <span>Bách khoa Wiki</span>
               {wikiPages.length > 0 && (
                 <span className="text-[10px] opacity-75 font-mono">
                   ({wikiPages.length})
@@ -517,7 +509,7 @@ export function WikiGraphWorkspaceView({
               className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] flex items-center gap-2 transition-colors cursor-pointer shadow-2xs font-sans"
               aria-haspopup="listbox"
               aria-expanded={isFolderDropdownOpen}
-              title="Workspace Scope"
+              title="Phạm vi Thư viện"
             >
               <span
                 className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -538,7 +530,7 @@ export function WikiGraphWorkspaceView({
                 className="absolute left-0 top-full mt-1.5 w-64 max-h-80 overflow-y-auto scrollbar-thin z-50 p-1.5 rounded-2xl bg-white dark:bg-[#212120] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl animate-in fade-in zoom-in-95 duration-150"
               >
                 <div className="px-2.5 py-1 text-3xs font-semibold uppercase tracking-wider text-muted dark:text-zinc-500 font-sans">
-                  Workspace Scope
+                  Phạm vi Làm việc
                 </div>
 
                 {/* Option: All Library Papers */}
@@ -554,7 +546,7 @@ export function WikiGraphWorkspaceView({
                   )}
                 >
                   <span className="w-2.5 h-2.5 rounded-full bg-[#c15f3e]/40 shrink-0" />
-                  <span className="flex-1 truncate">All Library Papers</span>
+                  <span className="flex-1 truncate">Toàn bộ Thư viện</span>
                   {selectedFolderId === null && <Check className="w-3.5 h-3.5 text-[#c15f3e]" />}
                 </button>
 
@@ -594,7 +586,7 @@ export function WikiGraphWorkspaceView({
                   onClick={(e) => e.stopPropagation()}
                 >
                   <span className="text-muted dark:text-zinc-400 select-none">
-                    Include subfolders
+                    Bao gồm thư mục con
                   </span>
                   <input
                     type="checkbox"
@@ -626,48 +618,20 @@ export function WikiGraphWorkspaceView({
             </button>
           )}
 
-          {/* Living Synthesis Cluster Dossier Button */}
+          {/* Living Synthesis Cluster Dossier Button (Opens in New Tab) */}
           <button
             type="button"
             data-testid="cluster-dossier-toggle-btn"
             onClick={() => {
-              const communityId = selectedNode?.community_id ?? 0;
-              const communityLabel =
-                selectedNode?.community_label ||
-                (selectedFolder ? selectedFolder.name : "Cluster Synthesis Dossier");
-              const clusterDocIds = rawNodes
-                .filter(
-                  (n) =>
-                    (n.metadata?.paper_id || n.metadata?.document_id) &&
-                    (selectedNode?.community_id != null
-                      ? n.community_id === selectedNode.community_id
-                      : true)
-                )
-                .map(
-                  (n) =>
-                    (n.metadata?.paper_id as string) ||
-                    (n.metadata?.document_id as string) ||
-                    n.id
-                );
-
-              setDossierClusterInfo({
-                clusterId: `cluster-${communityId}`,
-                topicName: communityLabel,
-                documentIds: clusterDocIds,
-              });
-              setIsDossierOpen((prev) => !prev);
+              const commId = selectedNode?.community_id ?? selectedCommunityId ?? 0;
+              window.open(`/graph/clusters/${commId}`, "_blank");
             }}
-            className={cn(
-              "px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer font-sans",
-              isDossierOpen
-                ? "bg-[#d97706]/15 border-[#d97706]/40 text-[#f59e0b]"
-                : "bg-white dark:bg-[#201e1a] border-[#e2dcd2] dark:border-[#322f2a] text-muted hover:text-ink"
-            )}
-            title="Cluster Dossier"
-            aria-label="Cluster Dossier"
+            className="px-2.5 py-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-muted hover:text-ink text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer font-sans"
+            title="Hồ sơ Cụm học thuật ↗"
+            aria-label="Hồ sơ Cụm học thuật ↗"
           >
             <Sparkles className="w-3.5 h-3.5 text-[#f59e0b]" />
-            <span className="hidden sm:inline">Cluster Dossier</span>
+            <span className="hidden sm:inline">Hồ sơ Cụm học thuật ↗</span>
           </button>
 
           <button
@@ -680,7 +644,7 @@ export function WikiGraphWorkspaceView({
               }
             }}
             className="p-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] hover:bg-[#f5f2eb] dark:hover:bg-[#282622] text-muted hover:text-ink transition-colors cursor-pointer"
-            title="Refresh"
+            title="Làm mới"
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
@@ -695,11 +659,11 @@ export function WikiGraphWorkspaceView({
                 ? "bg-[#c15f3e]/10 border-[#c15f3e]/30 text-[#c15f3e]"
                 : "bg-white dark:bg-[#201e1a] border-[#e2dcd2] dark:border-[#322f2a] text-muted hover:text-ink"
             )}
-            title="AI Graph Assistant"
-            aria-label="AI Graph Assistant"
+            title="Trợ lý AI Đồ thị (AI Graph Assistant)"
+            aria-label="Trợ lý AI Đồ thị (AI Graph Assistant)"
           >
             <Sparkles className="w-3.5 h-3.5 text-[#c15f3e]" />
-            <span className="hidden sm:inline">AI Graph Assistant</span>
+            <span className="hidden sm:inline">Trợ lý AI Đồ thị</span>
           </button>
         </div>
       </header>
@@ -719,7 +683,7 @@ export function WikiGraphWorkspaceView({
                 pathOrder={spotlightState?.pathOrder || null}
                 selectedCommunityId={selectedCommunityId}
                 onSelectCommunityId={setSelectedCommunityId}
-                onSelectNode={(node) => setSelectedNode(node)}
+                onSelectNode={(node) => handleSelectNode(node)}
                 onSelectDocument={onSelectDocument}
                 onOpenClusterSynthesis={(clusterId) => navigate(`/graph/clusters/${clusterId}`)}
               />
@@ -728,7 +692,7 @@ export function WikiGraphWorkspaceView({
             <div
               className={cn(
                 "absolute top-0 right-0 bottom-0 transition-transform duration-300 ease-[cubic-bezier(0.2,0,0,1)] z-30 shadow-2xl",
-                selectedNode && isPaperNode && !isDossierOpen
+                selectedNode && isPaperNode
                   ? "translate-x-0"
                   : "translate-x-full pointer-events-none"
               )}
@@ -740,7 +704,7 @@ export function WikiGraphWorkspaceView({
                     (selectedNode.metadata?.document_id as string) ||
                     selectedNode.id
                   }
-                  isOpen={!!selectedNode && isPaperNode && !isDossierOpen}
+                  isOpen={!!selectedNode && isPaperNode}
                   documentId={
                     (selectedNode.metadata?.paper_id as string) ||
                     (selectedNode.metadata?.document_id as string) ||
@@ -771,7 +735,7 @@ export function WikiGraphWorkspaceView({
                         n.metadata?.paper_id === paperId ||
                         n.metadata?.document_id === paperId
                     );
-                    if (match) setSelectedNode(match);
+                    if (match) handleSelectNode(match);
                   }}
                 />
               )}
@@ -781,21 +745,21 @@ export function WikiGraphWorkspaceView({
             <div
               className={cn(
                 "absolute top-0 right-0 bottom-0 w-80 md:w-96 transition-transform duration-300 ease-[cubic-bezier(0.2,0,0,1)] z-30 shadow-2xl",
-                selectedNode && !isPaperNode && !isDossierOpen
+                selectedNode && !isPaperNode
                   ? "translate-x-0"
                   : "translate-x-full pointer-events-none"
               )}
             >
               {selectedNode && !isPaperNode && (
                 <PaperInspectionDrawer
-                  isOpen={!!selectedNode && !isPaperNode && !isDossierOpen}
+                  isOpen={!!selectedNode && !isPaperNode}
                   node={selectedNode}
                   allNodes={rawNodes}
                   allEdges={rawEdges}
                   onClose={() => setSelectedNode(null)}
                   onSelectNode={(id) => {
                     const target = rawNodes.find((n) => n.id === id);
-                    if (target) setSelectedNode(target);
+                    if (target) handleSelectNode(target);
                   }}
                   onOpenReader={(docId) => {
                     if (onSelectDocument && selectedNode) {
@@ -825,36 +789,6 @@ export function WikiGraphWorkspaceView({
                 />
               )}
             </div>
-
-            {/* Living Synthesis Dossier Side-Panel */}
-            <div
-              className={cn(
-                "absolute top-0 right-0 bottom-0 transition-transform duration-300 ease-[cubic-bezier(0.2,0,0,1)] z-40 shadow-2xl",
-                isDossierOpen ? "translate-x-0" : "translate-x-full pointer-events-none"
-              )}
-            >
-              <SynthesisDossierPane
-                key={dossierClusterInfo?.clusterId || "dossier-panel"}
-                isOpen={isDossierOpen}
-                onClose={() => setIsDossierOpen(false)}
-                clusterId={dossierClusterInfo?.clusterId}
-                topicName={dossierClusterInfo?.topicName}
-                documentIds={dossierClusterInfo?.documentIds}
-                folderId={selectedFolderId}
-                onOpenFullScreen={(cId) => navigate(`/graph/clusters/${cId.replace(/^cluster-/, "")}`)}
-                onSelectPaperTitle={(title) => {
-                  const matched = rawNodes.find(
-                    (n) =>
-                      n.label.toLowerCase().includes(title.toLowerCase()) ||
-                      title.toLowerCase().includes(n.label.toLowerCase())
-                  );
-                  if (matched) {
-                    setSelectedNode(matched);
-                    setIsDossierOpen(false);
-                  }
-                }}
-              />
-            </div>
           </div>
         )}
 
@@ -864,17 +798,17 @@ export function WikiGraphWorkspaceView({
             {/* Sub-tab Switcher for Wiki Graph */}
             <div className="h-10 px-4 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f8f6f0] dark:bg-[#1c1b18] flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
-                <span className="text-xs text-muted font-medium font-sans">Category:</span>
+                <span className="text-xs text-muted font-medium font-sans">Danh mục:</span>
                 <select
                   data-testid="wiki-category-select"
                   value={wikiSubTab}
                   onChange={(e) => setWikiSubTab(e.target.value as any)}
                   className="h-7 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-xs font-medium text-ink dark:text-zinc-200 outline-none focus:border-[#c15f3e] shadow-2xs font-sans cursor-pointer"
                 >
-                  <option value="all">All Pages ({allPagesCount})</option>
-                  <option value="paper">Papers ({paperPagesCount})</option>
-                  <option value="formula">Formulas & Concepts ({formulaPagesCount})</option>
-                  <option value="gaps">Research Gaps</option>
+                  <option value="all">Tất cả tài liệu ({allPagesCount})</option>
+                  <option value="paper">Bài báo khoa học ({paperPagesCount})</option>
+                  <option value="formula">Công thức & Khái niệm ({formulaPagesCount})</option>
+                  <option value="gaps">Khoảng trống Nghiên cứu</option>
                 </select>
               </div>
 
@@ -887,7 +821,7 @@ export function WikiGraphWorkspaceView({
                 className="px-2.5 py-1 rounded-lg bg-[#c15f3e] text-white text-xs font-medium hover:bg-[#a54f33] transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs disabled:opacity-50 font-sans"
               >
                 <RefreshCw className={cn("w-3 h-3", isCompiling && "animate-spin")} />
-                <span>{isCompiling ? "Compiling..." : "Compile Wiki from Library"}</span>
+                <span>{isCompiling ? "Đang biên soạn..." : "Biên soạn Wiki từ Thư viện"}</span>
               </button>
             </div>
 
@@ -896,7 +830,7 @@ export function WikiGraphWorkspaceView({
               <div className="flex-1 flex overflow-hidden font-sans">
                 {/* Left: Wiki Pages Sidebar List */}
                 <aside
-                  aria-label="Wiki Pages List"
+                  aria-label="Danh sách trang wiki"
                   className="w-72 border-r border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fcfbf7] dark:bg-[#1a1916] flex flex-col shrink-0"
                 >
                   <div className="p-2.5 border-b border-[#ece8df] dark:border-[#2a2824]">
@@ -906,7 +840,7 @@ export function WikiGraphWorkspaceView({
                         type="text"
                         value={wikiSearch}
                         onChange={(e) => setWikiSearch(e.target.value)}
-                        placeholder="Search wiki pages..."
+                        placeholder="Tìm kiếm bài viết wiki..."
                         className="w-full h-7 pl-8 pr-2 rounded-md bg-white dark:bg-[#22201d] border border-[#e2dcd2] dark:border-[#322f2a] text-xs text-ink dark:text-zinc-100 placeholder:text-muted outline-none focus:border-[#c15f3e] font-sans"
                       />
                     </div>
@@ -915,11 +849,11 @@ export function WikiGraphWorkspaceView({
                   <div className="flex-1 overflow-y-auto p-2 space-y-1 scrollbar-none font-sans">
                     {isLoadingWiki ? (
                       <div className="p-4 text-center text-xs text-muted">
-                        Loading wiki pages...
+                        Đang tải danh sách bài viết wiki...
                       </div>
                     ) : filteredWikiPages.length === 0 ? (
                       <div className="p-4 text-center text-xs text-muted">
-                        No compiled wiki pages found.
+                        Không tìm thấy bài viết wiki nào.
                       </div>
                     ) : (
                       filteredWikiPages.map((page) => {
@@ -1029,10 +963,10 @@ export function WikiGraphWorkspaceView({
                               if (matched) setSelectedNode(matched);
                             }}
                             className="px-2.5 py-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] hover:bg-[#f5f2eb] dark:hover:bg-[#282622] text-xs font-medium text-ink dark:text-zinc-200 flex items-center gap-1.5 cursor-pointer font-sans"
-                            title="View in Graph"
+                            title="Xem trên Đồ thị"
                           >
                             <Network className="w-3.5 h-3.5 text-[#c15f3e]" />
-                            <span>View in Graph</span>
+                            <span>Xem trên Đồ thị</span>
                           </button>
                         </header>
 
@@ -1040,7 +974,7 @@ export function WikiGraphWorkspaceView({
                         <div className="pt-2 text-ink dark:text-zinc-100 text-sm leading-relaxed">
                           {isLoadingPage && !activeMarkdownContent ? (
                             <div className="py-8 text-center text-xs text-muted font-sans">
-                              Loading wiki article content...
+                              Đang tải nội dung bài viết wiki...
                             </div>
                           ) : (
                             <AcademicMarkdownRenderer
@@ -1058,16 +992,16 @@ export function WikiGraphWorkspaceView({
                       </div>
                       <div className="space-y-1">
                         <h3 className="font-serif font-bold text-base text-ink dark:text-zinc-100">
-                          No Knowledge Wiki Pages Yet
+                          Chưa có trang Wiki tri thức nào
                         </h3>
                         <p className="text-xs text-muted leading-relaxed font-sans">
-                          Compile academic concepts, mathematical formulations, and [[wikilinks]] from library papers.
+                          Biên soạn các khái niệm học thuật, công thức toán học và [[liên kết wiki]] từ tài liệu thư viện.
                         </p>
                       </div>
                     </div>
                   ) : (
                     <div className="h-full flex items-center justify-center text-xs text-muted font-sans">
-                      Select a wiki page to view detailed analysis.
+                      Chọn một trang wiki để xem phân tích chi tiết.
                     </div>
                   )}
                 </main>
@@ -1083,22 +1017,22 @@ export function WikiGraphWorkspaceView({
                       <div className="flex items-center gap-2 mb-1">
                         <Sparkles className="w-4 h-4 text-[#c15f3e]" />
                         <span className="text-xs font-semibold text-[#c15f3e] uppercase tracking-wider font-sans">
-                          Research Gaps Matrix
+                          Ma trận Khoảng trống Nghiên cứu
                         </span>
                       </div>
                       <h2 className="font-serif font-bold text-xl text-[#1a1918] dark:text-[#f4f1ea]">
-                        Synthesized Bottlenecks & Frontiers
+                        Điểm nghẽn Kỹ thuật & Chân trời Chưa giải quyết
                       </h2>
                     </div>
 
                     <span className="text-xs text-muted font-sans">
-                      {gapsData?.total_papers_analyzed || 0} papers analyzed
+                      {gapsData?.total_papers_analyzed || 0} bài báo đã phân tích
                     </span>
                   </header>
 
                   {isLoadingGaps ? (
                     <div className="py-12 text-center text-xs text-muted font-sans">
-                      Analyzing research gaps from library papers...
+                      Đang phân tích khoảng trống nghiên cứu từ các bài báo...
                     </div>
                   ) : gapsData ? (
                     <div className="space-y-6">
@@ -1107,7 +1041,7 @@ export function WikiGraphWorkspaceView({
                         gapsData.unsolved_frontiers.length > 0 && (
                           <div className="space-y-3">
                             <h3 className="font-serif font-semibold text-xs text-muted uppercase tracking-wider">
-                              Unresolved Frontiers & Bottlenecks ({gapsData.unsolved_frontiers.length})
+                              Thách thức & Điểm nghẽn Cốt tử ({gapsData.unsolved_frontiers.length})
                             </h3>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                               {gapsData.unsolved_frontiers.map((f, idx) => (
@@ -1124,13 +1058,13 @@ export function WikiGraphWorkspaceView({
                                     </p>
                                     {f.acknowledged_by && f.acknowledged_by.length > 0 && (
                                       <p className="text-[10px] text-muted font-sans">
-                                        Reported by: {f.acknowledged_by.join(", ")}
+                                        Báo cáo bởi: {f.acknowledged_by.join(", ")}
                                       </p>
                                     )}
                                   </div>
                                   {f.potential_solution && (
                                     <div className="pt-2 border-t border-[#f0ede6] dark:border-[#282622] text-[11px] text-muted font-sans">
-                                      <span className="font-semibold text-ink dark:text-zinc-200">Recommendation: </span>
+                                      <span className="font-semibold text-ink dark:text-zinc-200">Khuyến nghị: </span>
                                       {f.potential_solution}
                                     </div>
                                   )}
@@ -1146,7 +1080,7 @@ export function WikiGraphWorkspaceView({
                           <div className="p-4 rounded-xl bg-[#c15f3e]/5 border border-[#c15f3e]/20 space-y-2 font-sans">
                             <h3 className="font-serif font-semibold text-xs text-[#c15f3e] uppercase tracking-wider flex items-center gap-1.5">
                               <ArrowRight className="w-3.5 h-3.5" />
-                              Recommended Directions
+                              Định hướng Đề xuất
                             </h3>
                             <ul className="space-y-1.5 text-xs text-ink dark:text-zinc-200 font-sans">
                               {gapsData.recommended_directions.map((dir, idx) => (
@@ -1170,7 +1104,7 @@ export function WikiGraphWorkspaceView({
                     </div>
                   ) : (
                     <div className="py-12 text-center text-xs text-muted font-sans">
-                      No research gap data available. Star ⭐ library papers to activate causal gap synthesis.
+                      Chưa có dữ liệu khoảng trống nghiên cứu. Đánh dấu sao ⭐ các bài báo để kích hoạt phân tích quan hệ nhân quả.
                     </div>
                   )}
                 </div>
@@ -1187,10 +1121,10 @@ export function WikiGraphWorkspaceView({
               data-testid="spotlight-return-pill"
               onClick={() => setMode("graph")}
               className="px-4 py-2 rounded-full bg-[#1c1b18] text-[#fdfcf9] dark:bg-[#fdfcf9] dark:text-[#1c1b18] shadow-lg border border-[#e2dcd2]/20 dark:border-[#322f2a] text-xs font-medium flex items-center gap-2 hover:scale-105 transition-all cursor-pointer font-sans"
-              aria-label={`View subgraph in canvas (${spotlightState.nodeIds.length} nodes)`}
+              aria-label={`Xem cụm liên quan trên đồ thị (${spotlightState.nodeIds.length} nút)`}
             >
               <span>🗺️</span>
-              <span>View subgraph in canvas ({spotlightState.nodeIds.length} nodes)</span>
+              <span>Xem cụm liên quan trên đồ thị ({spotlightState.nodeIds.length} nút)</span>
             </button>
           </div>
         )}
@@ -1211,7 +1145,7 @@ export function WikiGraphWorkspaceView({
               setIsDraggingAssistant(true);
             }}
             className="absolute inset-y-0 -left-1.5 w-3 cursor-col-resize hover:bg-coral-500/25 active:bg-coral-500/40 transition-colors z-30 flex items-center justify-center group touch-none select-none"
-            title="Drag to resize assistant (320px - 850px)"
+            title="Kéo để điều chỉnh kích thước trợ lý (320px - 850px)"
           >
             <div className="w-0.5 h-8 rounded-full bg-stone-300 dark:bg-stone-600 group-hover:bg-coral-500 transition-colors" />
           </div>
@@ -1249,11 +1183,11 @@ export function WikiGraphWorkspaceView({
           data-testid="graph-assistant-fab"
           onClick={() => setIsAssistantOpen(true)}
           className="fixed bottom-20 right-6 z-30 px-3.5 py-2.5 rounded-full bg-[#1c1b18] text-[#fdfcf9] dark:bg-[#fdfcf9] dark:text-[#1c1b18] shadow-lg border border-[#e2dcd2]/20 dark:border-[#322f2a] text-xs font-medium flex items-center gap-2 hover:scale-105 active:scale-95 transition-all cursor-pointer"
-          aria-label="Open AI Graph Assistant"
-          title="Open AI Graph Assistant"
+          aria-label="Trợ lý AI Đồ thị (AI Graph Assistant)"
+          title="Trợ lý AI Đồ thị (AI Graph Assistant)"
         >
           <Sparkles className="w-4 h-4 text-[#c15f3e]" />
-          <span>AI Graph Assistant</span>
+          <span>Trợ lý AI Đồ thị</span>
         </button>
       )}
     </div>
