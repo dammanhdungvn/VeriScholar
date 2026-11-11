@@ -4,16 +4,18 @@
 
 ## 1. Trạng thái & Điểm neo Hiện tại
 * **Nhánh Git:** `feat/production-rag-langfuse-graphrag-coauthor`
-* **Tiến độ vừa hoàn thành (Header Counts, Starred Tab Removal & Accurate Pagination, VPS Deploy):**
-  1. **Paper Projects & Library Header Alignment:** Loại bỏ dòng count subtitle nằm dưới tiêu đề, thay bằng pill badge `[15]` và `[102]` cùng hàng tiêu đề, chuẩn single-line (`h-14`) đồng bộ tuyệt đối với `/search`.
-  2. **Removed Redundant Starred Tab & Added Inline Filter:** Tối giản tab thư viện chỉ còn `All Papers` và `Folders`. Thêm nút lọc `[★ Starred]` trực tiếp trong `All Papers`.
-  3. **Decoupled is_starred & Starred 0-Count Pagination Fix:** Backend phân biệt độc lập `is_starred` và `is_persistent`. Ẩn thanh phân trang ảo khi không có bài viết (0 papers), thêm Empty State *"No starred papers yet"*.
-  4. **Deploy thành công lên Live VPS:** Đã deploy và verify HTTP 200 tại `https://verischolar.duckdns.org`.
+* **Tiến độ vừa hoàn thành (Cognitive GraphRAG & Living Synthesis, 7 Tasks + Review Fix + Entity Resolution):**
+  1. **3-Tier Metadata Extraction Pipeline:** Tự động điền `authors` và `publication_year` trên `/library` qua PyMuPDF XMP, arXiv/DOI regex lookups, và gpt-6-luna fallback.
+  2. **Epistemic Graph Ontology & Semantic Edges:** Loại bỏ công thức toán rời rạc; thay bằng quan hệ nhận thức (`EXTENDS`, `CHALLENGES`, `SOLVES`, `COMPETES`) từ ngữ cảnh trích dẫn.
+  3. **3-Second Technical Delta Engine:** Drawer 3-giây trích xuất 3 thẻ nhận thức (Inherited Foundation, Breakthrough Delta, Unsolved Bottleneck) cùng 1-hop lineage; không còn tự động redirect sang `/reading` khi click canvas node.
+  4. **Living Synthesis Dossier:** Hợp nhất Wiki Graph vào hồ sơ tổng hợp cụm đề tài sống động (literature review Markdown/KaTeX + trade-off matrix + open frontiers).
+  5. **Ego-Graph Spotlight Canvas:** Đổi màu ánh sáng trực quan (Blue = Ancestor/Outbound, Teal = Descendant/Inbound, 15% opacity dimming cho node ngoại vi); gọt bỏ hoàn toàn nút Formulas & Benchmarks thừa.
+  6. **Graph Entity Resolution & Edge Remapping:** Tự động hợp nhất duplicate paper nodes (từ reference extraction vs upload/seed) về 1 Primary Node duy nhất và re-map toàn bộ citation edges.
 * **4 Cổng Xác Minh Bắt Buộc Đều XANH 100%:**
-  1. `uv run ruff check . && uv run ruff format --check .` (0 errors, 305 files formatted).
-  2. `uv run pytest` (653/653 backend & boundary tests PASSED in 54s).
-  3. `npm --prefix apps/web run test` (75/75 files, 403/403 frontend tests PASSED in 22s).
-  4. `npm --prefix apps/web run build` (tsc -b && vite build PASSED in 1.97s).
+  1. `uv run ruff check . && uv run ruff format --check .` (0 errors, 315 files formatted).
+  2. `uv run pytest` (703/703 backend & boundary tests PASSED in 55s).
+  3. `npm --prefix apps/web run test` (80/80 files, 443/443 frontend tests PASSED in 23s).
+  4. `npm --prefix apps/web run build` (tsc -b && vite build PASSED in 1.71s).
 
 ## 2. Hệ thống Đang Ổn Định — Cấm Làm Hỏng (Protected Invariants)
 * **3 Trợ lý AI (`/reading`, `/graph`, `/writing`):** OpenAI Responses API schema phẳng, 4 canonical models: `gpt-6-luna` (mặc định), `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`. Không đưa model cũ vào UI hay default.
@@ -21,4 +23,4 @@
 * **Ranh giới Kiến trúc:** Cô lập Hexagonal `packages/core`, cấm URL `file:///` trong Markdown, các cổng kiểm tra Agent Harness.
 
 ## 3. Việc Kế Tiếp
-* Sẵn sàng bàn giao hoặc tiếp tục các tinh chỉnh trải nghiệm người dùng theo phản hồi tiếp theo.
+* Khi người dùng bật VPS (hoặc muốn deploy lên VPS), chạy `bash scripts/deploy_to_vps.sh` để cập nhật bản build mới nhất lên `https://verischolar.duckdns.org`.
