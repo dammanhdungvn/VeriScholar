@@ -44,10 +44,11 @@ describe("PaperInspectionDrawer Component (Wiki Peek Sheet)", () => {
     },
   ];
 
-  it("renders paper details, year, abstract, and action buttons", () => {
+  it("renders paper details, year, abstract, and action buttons in Vietnamese", () => {
     const handleClose = vi.fn();
     const handleOpenReader = vi.fn();
     const handleAskAI = vi.fn();
+    const handleViewWiki = vi.fn();
 
     render(
       <PaperInspectionDrawer
@@ -58,8 +59,12 @@ describe("PaperInspectionDrawer Component (Wiki Peek Sheet)", () => {
         onClose={handleClose}
         onOpenReader={handleOpenReader}
         onAskAI={handleAskAI}
+        onViewWiki={handleViewWiki}
       />
     );
+
+    // Header label
+    expect(screen.getByText("Chi tiết Thực thể / Khái niệm")).toBeInTheDocument();
 
     expect(screen.getByText("Attention Is All You Need")).toBeInTheDocument();
     expect(screen.getByText("2017")).toBeInTheDocument();
@@ -69,18 +74,23 @@ describe("PaperInspectionDrawer Component (Wiki Peek Sheet)", () => {
     // Connected derivatives (BERT cites Attention)
     expect(screen.getByText(/BERT: Pre-training/i)).toBeInTheDocument();
 
-    // Action buttons
-    const readerBtn = screen.getByRole("button", { name: /Open in Deep Reader/i });
-    const aiBtn = screen.getByRole("button", { name: /Ask AI About Paper/i });
+    // Action buttons in Vietnamese
+    const readerBtn = screen.getByRole("button", { name: /Mở bài báo/i });
+    const aiBtn = screen.getByRole("button", { name: /Hỏi AI về bài báo/i });
+    const wikiBtn = screen.getByRole("button", { name: /Xem trên Wiki/i });
 
     expect(readerBtn).toBeInTheDocument();
     expect(aiBtn).toBeInTheDocument();
+    expect(wikiBtn).toBeInTheDocument();
 
     fireEvent.click(readerBtn);
     expect(handleOpenReader).toHaveBeenCalledWith("doc-attention");
 
     fireEvent.click(aiBtn);
     expect(handleAskAI).toHaveBeenCalled();
+
+    fireEvent.click(wikiBtn);
+    expect(handleViewWiki).toHaveBeenCalledWith(dummyNode);
   });
 
   it("returns null when not open", () => {
@@ -96,7 +106,36 @@ describe("PaperInspectionDrawer Component (Wiki Peek Sheet)", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("does not render 'Open in Deep Reader' button for non-Paper entity nodes", () => {
+  it("renders connected concepts as 'Liên kết liên quan'", () => {
+    const methodNode: LibraryGraphNode = {
+      id: "method-1",
+      label: "Multi-Head Attention",
+      type: "Method",
+      group: "method",
+    };
+    const edgesWithConcept: LibraryGraphEdge[] = [
+      {
+        source: dummyNode.id,
+        target: "method-1",
+        relation: "USES",
+      },
+    ];
+
+    render(
+      <PaperInspectionDrawer
+        isOpen={true}
+        node={dummyNode}
+        allNodes={[dummyNode, methodNode]}
+        allEdges={edgesWithConcept}
+        onClose={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText(/Liên kết liên quan/i)).toBeInTheDocument();
+    expect(screen.getByText("Multi-Head Attention")).toBeInTheDocument();
+  });
+
+  it("does not render 'Mở bài báo' button for non-Paper entity nodes", () => {
     const conceptNode: LibraryGraphNode = {
       id: "concept-attention",
       label: "Self-Attention Mechanism",
@@ -118,7 +157,7 @@ describe("PaperInspectionDrawer Component (Wiki Peek Sheet)", () => {
       />
     );
 
-    expect(screen.queryByRole("button", { name: /Open in Deep Reader/i })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Ask AI About Paper/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Mở bài báo/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Hỏi AI về bài báo/i })).toBeInTheDocument();
   });
 });

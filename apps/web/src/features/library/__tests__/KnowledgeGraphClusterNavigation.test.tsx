@@ -166,13 +166,13 @@ describe("KnowledgeGraphClusterNavigation", () => {
       );
 
       // Initially no specific community selected ("all") -> button not rendered
-      expect(screen.queryByRole("button", { name: /Open Cluster Synthesis/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Open Cluster Synthesis|Mở Cụm Tổng hợp/i })).not.toBeInTheDocument();
 
       // Select community 1
-      const select = screen.getByLabelText(/Filter by community/i);
+      const select = screen.getByLabelText(/Filter by community|Lọc theo cộng đồng/i);
       fireEvent.change(select, { target: { value: "1" } });
 
-      const openClusterBtn = screen.getByRole("button", { name: /Open Cluster Synthesis/i });
+      const openClusterBtn = screen.getByRole("button", { name: /Open Cluster Synthesis|Mở Cụm Tổng hợp/i });
       expect(openClusterBtn).toBeInTheDocument();
 
       fireEvent.click(openClusterBtn);
@@ -200,11 +200,11 @@ describe("KnowledgeGraphClusterNavigation", () => {
       renderWithProviders(<WikiGraphWorkspaceView />);
 
       await waitFor(() => {
-        expect(screen.getByLabelText(/Filter by community/i)).toBeInTheDocument();
+        expect(screen.getByLabelText(/Filter by community|Lọc theo cộng đồng/i)).toBeInTheDocument();
       });
 
       // Filter by community 1 in dropdown
-      const select = screen.getByLabelText(/Filter by community/i);
+      const select = screen.getByLabelText(/Filter by community|Lọc theo cộng đồng/i);
       fireEvent.change(select, { target: { value: "1" } });
 
       // Prominent toolbar button appears
