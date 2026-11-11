@@ -74,10 +74,10 @@ describe("PaperInspectionDrawer Component (Wiki Peek Sheet)", () => {
     // Connected derivatives (BERT cites Attention)
     expect(screen.getByText(/BERT: Pre-training/i)).toBeInTheDocument();
 
-    // Action buttons in Vietnamese
-    const readerBtn = screen.getByRole("button", { name: /Mở bài báo/i });
-    const aiBtn = screen.getByRole("button", { name: /Hỏi AI về bài báo/i });
-    const wikiBtn = screen.getByRole("button", { name: /Xem trên Wiki/i });
+    // Action buttons in standard English
+    const readerBtn = screen.getByRole("button", { name: /Open in Reader/i });
+    const aiBtn = screen.getByRole("button", { name: /Ask AI About Paper/i });
+    const wikiBtn = screen.getByRole("button", { name: /Wiki ↗/i });
 
     expect(readerBtn).toBeInTheDocument();
     expect(aiBtn).toBeInTheDocument();
@@ -160,7 +160,7 @@ describe("PaperInspectionDrawer Component (Wiki Peek Sheet)", () => {
       />
     );
 
-    expect(screen.queryByRole("button", { name: /Mở bài báo/i })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Hỏi AI về bài báo/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Open in Reader/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Ask AI About Paper/i })).toBeInTheDocument();
   });
 });

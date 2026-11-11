@@ -231,7 +231,7 @@ export function PaperInspectionDrawer({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Đóng bảng chi tiết"
+          aria-label="Close inspection drawer"
           className="p-1 rounded-md text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
         >
           <X className="w-4 h-4" />
@@ -254,7 +254,7 @@ export function PaperInspectionDrawer({
             )}
             <div className="flex items-center gap-1 font-mono">
               <GitFork className="w-3 h-3" />
-              <span>{citations} trích dẫn</span>
+              <span>{citations} citations</span>
             </div>
           </div>
         </div>
@@ -469,7 +469,7 @@ export function PaperInspectionDrawer({
             className="flex-1 h-8 px-3 rounded-lg bg-[#c15f3e] hover:bg-[#a84f32] text-white font-medium text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
           >
             <BookOpen className="w-3.5 h-3.5" />
-            <span>Mở bài báo</span>
+            <span>Open in Reader</span>
           </button>
         )}
 
@@ -478,10 +478,10 @@ export function PaperInspectionDrawer({
             type="button"
             onClick={() => onViewWiki(node)}
             className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#33302b] bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] font-medium text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-            title="Xem bài viết trên Wiki"
+            title="View in Wiki"
           >
             <BookOpen className="w-3.5 h-3.5 text-[#c15f3e]" />
-            <span className="hidden sm:inline">Xem trên Wiki</span>
+            <span className="hidden sm:inline">Wiki ↗</span>
           </button>
         )}
 
@@ -504,10 +504,10 @@ export function PaperInspectionDrawer({
               !node.metadata?.document_id &&
               "flex-1"
           )}
-          title="Hỏi AI về bài báo"
+          title="Ask AI About Paper"
         >
           <Sparkles className="w-3.5 h-3.5 text-[#c15f3e]" />
-          <span>Hỏi AI về bài báo</span>
+          <span>Ask AI About Paper</span>
         </button>
       </div>
     </div>

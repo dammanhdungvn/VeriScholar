@@ -110,7 +110,7 @@ export function PaperDeltaDrawer({
 
   return (
     <aside
-      aria-label="3 Đột phá Bản chất"
+      aria-label="Technical Delta Drawer"
       className={cn(
         "w-[440px] max-w-full h-full flex flex-col bg-[#0f0e0d]/95 backdrop-blur-md text-[#f4f1ea] border-l border-white/5 shadow-2xl z-30 font-sans select-text overflow-hidden transition-all duration-300",
         className
@@ -122,7 +122,7 @@ export function PaperDeltaDrawer({
           <div className="flex items-center gap-2 flex-wrap">
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono uppercase tracking-wider font-semibold bg-[#f59e0b]/15 text-[#f59e0b] border border-[#f59e0b]/30">
               <Zap className="w-3 h-3" />
-              3 ĐỘT PHÁ BẢN CHẤT
+              Technical Delta
             </span>
             {deltaData?.publication_year && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-zinc-800/80 text-zinc-300 border border-stone-700/50">
@@ -133,7 +133,7 @@ export function PaperDeltaDrawer({
             {typeof citationsCount === "number" && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-zinc-800/80 text-zinc-300 border border-stone-700/50">
                 <Quote className="w-3 h-3 text-zinc-400" />
-                {citationsCount} trích dẫn
+                {citationsCount} citations
               </span>
             )}
           </div>
@@ -155,7 +155,7 @@ export function PaperDeltaDrawer({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Đóng ngăn"
+          aria-label="Close drawer"
           className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800/80 transition-colors cursor-pointer shrink-0"
         >
           <X className="w-4 h-4" />
@@ -331,20 +331,20 @@ export function PaperDeltaDrawer({
             type="button"
             onClick={() => onOpenReader?.(activeDocId)}
             className="w-full px-3 py-2 rounded-lg bg-zinc-800/80 hover:bg-zinc-700/80 border border-white/10 text-xs font-medium text-zinc-200 hover:text-white transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-            aria-label="Đọc bài báo"
+            aria-label="Open in Reader"
           >
             <BookOpen className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Đọc bài báo →</span>
+            <span>Open in Reader →</span>
           </button>
 
           <button
             type="button"
             onClick={() => onOpenStudio?.(activeDocId)}
             className="w-full px-3 py-2 rounded-lg bg-zinc-800/80 hover:bg-zinc-700/80 border border-white/10 text-xs font-medium text-zinc-200 hover:text-white transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-            aria-label="Mở phòng viết"
+            aria-label="Open Studio / Co-Author"
           >
             <PenTool className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Mở phòng viết →</span>
+            <span>Open Studio →</span>
           </button>
         </div>
 
@@ -352,10 +352,10 @@ export function PaperDeltaDrawer({
           type="button"
           onClick={() => onOpenDossier?.(activeDocId, deltaData?.title || undefined)}
           className="w-full px-3 py-2.5 rounded-lg bg-gradient-to-r from-[#d97706] to-[#f59e0b] hover:from-[#b45309] hover:to-[#d97706] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer flex items-center justify-center gap-2"
-          aria-label="Mở Hồ sơ Cụm Tri thức ↗"
+          aria-label="Open Cluster Synthesis ↗"
         >
           <Sparkles className="w-4 h-4 text-white" />
-          <span>Mở Hồ sơ Cụm Tri thức ↗</span>
+          <span>Open Cluster Synthesis ↗</span>
         </button>
       </footer>
     </aside>

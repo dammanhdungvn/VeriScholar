@@ -50,10 +50,10 @@ export function MiniEgoGraph({
         <div className="flex items-center gap-2 flex-wrap">
           <Network className="w-4 h-4 text-[#c15f3e]" />
           <span className="text-xs font-semibold text-ink dark:text-zinc-200">
-            Mạng Lưới Liên Kết Nhanh
+            1-Hop Ego Graph
           </span>
           <span className="text-[10px] text-muted font-mono">
-            ({prereqSlugs.length} tiền đề · {derivSlugs.length} kế thừa · {formulas.length} công thức)
+            ({prereqSlugs.length} prerequisites · {derivSlugs.length} successors · {formulas.length} formulas)
           </span>
         </div>
 
@@ -63,9 +63,9 @@ export function MiniEgoGraph({
               type="button"
               onClick={() => onOpenOnGraph(activePage)}
               className="text-[11px] text-[#c15f3e] hover:underline font-medium cursor-pointer"
-              title="Xem trên Đồ thị Tri thức"
+              title="View in Knowledge Graph"
             >
-              Xem trên Đồ thị
+              View in Graph
             </button>
           )}
 
@@ -75,7 +75,7 @@ export function MiniEgoGraph({
             aria-expanded={isOpen}
             className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#181715] border border-[#e2dcd2] dark:border-[#322f2a] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#ede7dd] dark:hover:bg-[#262420] transition-colors flex items-center gap-1 cursor-pointer shadow-2xs"
           >
-            <span>{isOpen ? "Thu gọn mạng lưới" : "Mở rộng mạng lưới"}</span>
+            <span>{isOpen ? "Collapse 1-Hop Graph" : "Expand 1-Hop Graph"}</span>
             {isOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
           </button>
         </div>

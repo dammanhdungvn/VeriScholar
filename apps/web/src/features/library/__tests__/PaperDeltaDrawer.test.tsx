@@ -35,7 +35,7 @@ describe("PaperDeltaDrawer", () => {
         onOpenDossier={() => {}}
       />
     );
-    expect(screen.getByText(/3 ĐỘT PHÁ BẢN CHẤT/i)).toBeDefined();
+    expect(screen.getByText(/Technical Delta/i)).toBeDefined();
     expect(screen.getByText(/NỀN TẢNG KẾ THỪA/i)).toBeDefined();
     expect(screen.getByText(/ĐỘT PHÁ CỐT LÕI/i)).toBeDefined();
     expect(screen.getByText(/ĐIỂM NGHẼN CHƯA GIẢI QUYẾT/i)).toBeDefined();
@@ -62,7 +62,7 @@ describe("PaperDeltaDrawer", () => {
     expect(screen.getByText("Attention Is All You Need")).toBeDefined();
     expect(screen.getByText(/Ashish Vaswani, Noam Shazeer/i)).toBeDefined();
     expect(screen.getByText("2017")).toBeDefined();
-    expect(screen.getByText(/42 trích dẫn/i)).toBeDefined();
+    expect(screen.getByText(/42 citations/i)).toBeDefined();
   });
 
   it("renders 1-hop lineage ancestors and descendants", () => {
@@ -100,18 +100,18 @@ describe("PaperDeltaDrawer", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /Đọc bài báo/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Open in Reader/i }));
     expect(handleOpenReader).toHaveBeenCalledWith("doc-1");
 
-    fireEvent.click(screen.getByRole("button", { name: /Mở phòng viết/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Open Studio/i }));
     expect(handleOpenStudio).toHaveBeenCalledWith("doc-1");
 
     fireEvent.click(
-      screen.getByRole("button", { name: /Mở Hồ sơ Cụm Tri thức ↗/i })
+      screen.getByRole("button", { name: /Open Cluster Synthesis ↗/i })
     );
     expect(handleOpenDossier).toHaveBeenCalledWith("doc-1", "Attention Is All You Need");
 
-    fireEvent.click(screen.getByRole("button", { name: /Đóng ngăn|Close drawer/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Close drawer/i }));
     expect(handleClose).toHaveBeenCalledTimes(1);
   });
 

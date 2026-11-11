@@ -339,7 +339,7 @@ export function ClusterSynthesisWorkspacePage({
           className="px-4 py-2 rounded-lg bg-[#c15f3e] hover:bg-[#a94f32] text-white text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer shadow-lg shadow-[#c15f3e]/20"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Quay lại Bản đồ Đồ thị</span>
+          <span>Back to Knowledge Graph</span>
         </button>
       </div>
     );
@@ -351,7 +351,7 @@ export function ClusterSynthesisWorkspacePage({
       <div className="min-h-screen bg-[#0f0e0d] text-[#f4f1ea] flex flex-col items-center justify-center p-6 space-y-3">
         <Loader2 className="w-8 h-8 animate-spin text-[#c15f3e]" />
         <p className="text-xs font-mono text-zinc-400">
-          Đang tải tổng hợp cụm & ma trận đối sánh...
+          Loading cluster synthesis & trade-off matrix...
         </p>
       </div>
     );
@@ -365,7 +365,7 @@ export function ClusterSynthesisWorkspacePage({
           <AlertTriangle className="w-6 h-6" />
         </div>
         <h2 className="text-lg font-serif font-bold text-red-200">
-          Không thể tải không gian tổng hợp cụm nghiên cứu
+          Failed to load cluster synthesis workspace
         </h2>
         <div className="flex items-center gap-3">
           <button
@@ -373,14 +373,14 @@ export function ClusterSynthesisWorkspacePage({
             onClick={() => window.location.reload()}
             className="px-3.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium border border-zinc-700 transition-colors cursor-pointer"
           >
-            Thử lại
+            Retry
           </button>
           <button
             type="button"
             onClick={() => navigate("/graph")}
             className="px-3.5 py-1.5 rounded-lg bg-[#c15f3e] hover:bg-[#a94f32] text-white text-xs font-medium transition-colors cursor-pointer"
           >
-            Quay lại Bản đồ Đồ thị
+            Back to Knowledge Graph
           </button>
         </div>
       </div>
@@ -402,7 +402,7 @@ export function ClusterSynthesisWorkspacePage({
               onClick={() => navigate("/graph")}
               className="hover:text-zinc-200 transition-colors cursor-pointer"
             >
-              Bản đồ Tri thức
+              Knowledge Graph
             </button>
             <span>/</span>
             <button
@@ -410,7 +410,7 @@ export function ClusterSynthesisWorkspacePage({
               onClick={() => navigate("/graph")}
               className="hover:text-zinc-200 transition-colors cursor-pointer"
             >
-              Các Cụm Nghiên cứu
+              Clusters
             </button>
             <span>/</span>
             <span className="text-zinc-200 font-semibold truncate max-w-[280px] sm:max-w-[420px]">
@@ -433,17 +433,17 @@ export function ClusterSynthesisWorkspacePage({
           <button
             type="button"
             onClick={() => navigate("/graph")}
-            aria-label="Quay lại Bản đồ Đồ thị"
+            aria-label="Back to Knowledge Graph"
             className="px-3.5 py-1.5 rounded-lg border border-white/10 bg-zinc-800/60 hover:bg-zinc-700/80 text-zinc-200 hover:text-white text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Quay lại Bản đồ Đồ thị</span>
+            <span>Back to Knowledge Graph</span>
           </button>
 
           <button
             type="button"
             onClick={handleCopySynthesis}
-            aria-label="Sao chép Báo cáo Tổng hợp"
+            aria-label="Copy Academic Synthesis"
             className={cn(
               "px-3.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer",
               copiedSynthesis
@@ -454,12 +454,12 @@ export function ClusterSynthesisWorkspacePage({
             {copiedSynthesis ? (
               <>
                 <Check className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Đã sao chép!</span>
+                <span>Copied!</span>
               </>
             ) : (
               <>
                 <Copy className="w-3.5 h-3.5 text-zinc-400" />
-                <span>Sao chép Báo cáo Tổng hợp</span>
+                <span>Copy Academic Synthesis</span>
               </>
             )}
           </button>
@@ -467,11 +467,11 @@ export function ClusterSynthesisWorkspacePage({
           <button
             type="button"
             onClick={handleExportCsv}
-            aria-label="Xuất dữ liệu CSV"
+            aria-label="Export CSV"
             className="px-3.5 py-1.5 rounded-lg border border-[#c15f3e]/40 bg-[#c15f3e]/15 hover:bg-[#c15f3e]/25 text-[#f59e0b] hover:text-[#fbbf24] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Xuất dữ liệu CSV</span>
+            <span>Export CSV</span>
           </button>
         </div>
       </header>
@@ -493,8 +493,8 @@ export function ClusterSynthesisWorkspacePage({
               <BookOpen className="w-3.5 h-3.5" />
               <span>
                 {showFullNarrative
-                  ? "Thu gọn Luận điểm Tổng hợp"
-                  : "Xem Toàn Văn Luận Điểm Tổng Hợp"}
+                  ? "Hide Full Narrative Thesis"
+                  : "Read Full Narrative Thesis"}
               </span>
               {showFullNarrative ? (
                 <ChevronUp className="w-3.5 h-3.5" />
@@ -624,7 +624,7 @@ export function ClusterSynthesisWorkspacePage({
                 type="text"
                 value={searchFilter}
                 onChange={(e) => setSearchFilter(e.target.value)}
-                placeholder="Tìm kiếm cơ chế, bài báo hoặc tác giả..."
+                placeholder="Filter mechanisms or papers..."
                 className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-[#181614] border border-white/10 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-[#c15f3e] transition-colors"
               />
             </div>
@@ -743,7 +743,7 @@ export function ClusterSynthesisWorkspacePage({
                                 }}
                                 className="px-2.5 py-1 rounded bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 text-xs font-medium transition-colors cursor-pointer"
                               >
-                                Đọc bài
+                                Reader
                               </button>
                             ) : null}
                             <button
@@ -755,7 +755,7 @@ export function ClusterSynthesisWorkspacePage({
                               }}
                               className="px-2.5 py-1 rounded bg-stone-800/60 hover:bg-stone-700 text-zinc-300 text-xs font-medium transition-colors cursor-pointer"
                             >
-                              Đồ thị
+                              Graph
                             </button>
                             <button
                               type="button"
@@ -765,7 +765,7 @@ export function ClusterSynthesisWorkspacePage({
                                   "_blank"
                                 );
                               }}
-                              title="Tìm kiếm bên ngoài"
+                              title="Search external"
                               className="p-1 rounded text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
                             >
                               <ExternalLink className="w-3.5 h-3.5" />
@@ -817,18 +817,18 @@ export function ClusterSynthesisWorkspacePage({
                     <button
                       type="button"
                       onClick={() => handleCopyFrontier(frontier, idx)}
-                      aria-label="Sao chép"
+                      aria-label="Copy"
                       className="px-3 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-700 border border-white/10 text-zinc-300 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       {copiedFrontierIdx === idx ? (
                         <>
                           <Check className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>Đã sao chép!</span>
+                          <span>Copied!</span>
                         </>
                       ) : (
                         <>
                           <Copy className="w-3.5 h-3.5 text-zinc-400" />
-                          <span>Sao chép</span>
+                          <span>Copy</span>
                         </>
                       )}
                     </button>
@@ -836,11 +836,11 @@ export function ClusterSynthesisWorkspacePage({
                     <button
                       type="button"
                       onClick={() => handleDraftExploration(frontier)}
-                      aria-label="Bắt đầu viết đề cương ↗"
+                      aria-label="Draft Exploration ↗"
                       className="px-3 py-1.5 rounded-lg bg-[#c15f3e] hover:bg-[#a94f32] text-white text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm shadow-[#c15f3e]/20"
                     >
                       <FileEdit className="w-3.5 h-3.5" />
-                      <span>Bắt đầu viết đề cương ↗</span>
+                      <span>Draft Exploration ↗</span>
                     </button>
                   </div>
                 </div>

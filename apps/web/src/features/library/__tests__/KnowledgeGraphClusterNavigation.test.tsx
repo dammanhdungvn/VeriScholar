@@ -193,24 +193,24 @@ describe("KnowledgeGraphClusterNavigation", () => {
       total_edges: 0,
     };
 
-    it("renders 'Mở Cụm Tổng hợp ↗' button in top toolbar when a community node or dropdown is active and opens in a new tab", async () => {
+    it("renders 'Open Cluster Synthesis ↗' button in top toolbar when a community node or dropdown is active and opens in a new tab", async () => {
       const windowOpenSpy = vi.spyOn(window, "open").mockImplementation(() => null);
       vi.mocked(libraryApi.getLibraryGraph).mockResolvedValue(mockGraphData as any);
 
       renderWithProviders(<WikiGraphWorkspaceView />);
 
       await waitFor(() => {
-        expect(screen.getByLabelText(/Filter by community|Lọc theo cộng đồng/i)).toBeInTheDocument();
+        expect(screen.getByLabelText(/Filter by community/i)).toBeInTheDocument();
       });
 
       // Filter by community 1 in dropdown
-      const select = screen.getByLabelText(/Filter by community|Lọc theo cộng đồng/i);
+      const select = screen.getByLabelText(/Filter by community/i);
       fireEvent.change(select, { target: { value: "1" } });
 
       // Prominent toolbar button appears
       const toolbarOpenBtn = screen.getByTestId("open-cluster-synthesis-btn");
       expect(toolbarOpenBtn).toBeInTheDocument();
-      expect(toolbarOpenBtn).toHaveTextContent("Mở Cụm Tổng hợp ↗");
+      expect(toolbarOpenBtn).toHaveTextContent("Open Cluster Synthesis ↗");
 
       fireEvent.click(toolbarOpenBtn);
       expect(windowOpenSpy).toHaveBeenCalledWith("/graph/clusters/1", "_blank");

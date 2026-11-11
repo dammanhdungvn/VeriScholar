@@ -107,7 +107,7 @@ export function GraphRagAssistantFab({ folderId, className }: GraphRagAssistantF
               </div>
               <div>
                 <h3 className="font-serif font-semibold text-xs text-ink dark:text-zinc-100">
-                  Hỏi đáp Đồ thị Tri thức GraphRAG
+                  GraphRAG Assistant
                 </h3>
                 <p className="text-[10px] text-muted">
                   {folderId ? "Phạm vi: Thư mục hiện tại" : "Phạm vi: Toàn bộ thư viện"}

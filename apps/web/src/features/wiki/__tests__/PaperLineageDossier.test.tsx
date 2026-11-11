@@ -200,26 +200,23 @@ describe("PaperLineageDossier & FormulaDerivationView", () => {
       />
     );
 
-    // No developer jargon
-    expect(screen.queryByText(/1-Hop Ego Graph/i)).not.toBeInTheDocument();
-    expect(screen.getByText("Mạng Lưới Liên Kết Nhanh")).toBeInTheDocument();
-    expect(screen.getByText(/\(1 tiền đề · 2 kế thừa · 1 công thức\)/i)).toBeInTheDocument();
+    // 1-Hop Ego Graph
+    expect(screen.getByText("1-Hop Ego Graph")).toBeInTheDocument();
+    expect(screen.getByText(/\(1 prerequisites · 2 successors · 1 formulas\)/i)).toBeInTheDocument();
 
     // Action button to view on graph
-    const viewGraphBtns = screen.getAllByRole("button", { name: /Xem trên Đồ thị/i });
+    const viewGraphBtns = screen.getAllByRole("button", { name: /View in Graph/i });
     expect(viewGraphBtns.length).toBeGreaterThanOrEqual(1);
 
-    // Initial button text is "Mở rộng mạng lưới"
-    expect(screen.queryByText(/Expand 1-Hop Graph/i)).not.toBeInTheDocument();
-    const toggleBtn = screen.getByRole("button", { name: /Mở rộng mạng lưới/i });
+    // Initial button text is "Expand 1-Hop Graph"
+    const toggleBtn = screen.getByRole("button", { name: /Expand 1-Hop Graph/i });
     expect(toggleBtn).toBeInTheDocument();
     expect(screen.queryByTestId("mini-ego-graph-svg")).not.toBeInTheDocument();
 
     // Toggle open
     fireEvent.click(toggleBtn);
     expect(screen.getByTestId("mini-ego-graph-svg")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Thu gọn mạng lưới/i })).toBeInTheDocument();
-    expect(screen.queryByText(/Collapse 1-Hop Graph/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Collapse 1-Hop Graph/i })).toBeInTheDocument();
   });
 
   it("handles empty prerequisites and successors gracefully with minimal indicators and collapsed ego graph", () => {
@@ -249,7 +246,7 @@ describe("PaperLineageDossier & FormulaDerivationView", () => {
     expect(ribbon).toHaveTextContent("Chưa có công trình kế thừa");
 
     // Ego graph displays 0 counts and starts collapsed
-    expect(screen.getByText(/\(0 tiền đề · 0 kế thừa · 0 công thức\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/\(0 prerequisites · 0 successors · 0 formulas\)/i)).toBeInTheDocument();
     expect(screen.queryByTestId("mini-ego-graph-svg")).not.toBeInTheDocument();
   });
 

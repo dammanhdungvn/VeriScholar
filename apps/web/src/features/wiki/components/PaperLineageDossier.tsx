@@ -112,10 +112,10 @@ export function PaperLineageDossier({
                 type="button"
                 onClick={() => onOpenOnGraph(page)}
                 className="px-3 py-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] hover:bg-[#f5f2eb] dark:hover:bg-[#282622] text-xs font-medium text-ink dark:text-zinc-200 flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
-                title="Xem trên Đồ thị Tri thức"
+                title="View in Knowledge Graph"
               >
                 <Network className="w-3.5 h-3.5 text-[#c15f3e]" />
-                <span>Xem trên Đồ thị</span>
+                <span>View in Graph</span>
               </button>
             )}
 
@@ -123,10 +123,10 @@ export function PaperLineageDossier({
               type="button"
               onClick={() => setIsCompareModalOpen(true)}
               className="px-3 py-1.5 rounded-lg border border-[#c15f3e]/30 bg-[#c15f3e]/10 hover:bg-[#c15f3e]/20 text-[#c15f3e] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
-              title="Đối chiếu với bài báo khác"
+              title="Compare Paper"
             >
               <ArrowRightLeft className="w-3.5 h-3.5" />
-              <span>Đối chiếu Bài báo</span>
+              <span>Compare Paper</span>
             </button>
           </div>
         </div>
@@ -135,7 +135,7 @@ export function PaperLineageDossier({
       {/* 2. Evolution Ribbon (Clean Academic Breadcrumb Flow) */}
       <nav
         data-testid="evolution-ribbon"
-        aria-label="Tiến trình học thuật"
+        aria-label="Knowledge Evolution Lineage"
         className="p-4 rounded-2xl bg-white dark:bg-[#1a1916] border border-[#e8e4dc] dark:border-[#2e2b26] space-y-2.5 shadow-2xs"
       >
         <div className="flex items-center justify-between text-[11px] text-muted">

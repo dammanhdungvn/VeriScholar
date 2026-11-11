@@ -379,7 +379,7 @@ describe("LibraryWorkspaceViewFix (Task 6)", () => {
       // Floating button should not exist
       expect(screen.queryByRole("button", { name: /Trợ lý GraphRAG/i })).not.toBeInTheDocument();
       expect(screen.queryByText(/Trợ lý GraphRAG/i)).not.toBeInTheDocument();
-      expect(screen.queryByText(/Hỏi đáp Đồ thị Tri thức GraphRAG/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/GraphRAG Assistant/i)).not.toBeInTheDocument();
     });
   });
 

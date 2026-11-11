@@ -104,10 +104,10 @@ describe("WikiGraphWorkspaceView Component", () => {
     renderWithProviders(<WikiGraphWorkspaceView />);
 
     expect(screen.getByTestId("wiki-graph-workspace")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Đồ thị Tri thức/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Bách khoa Wiki/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Trợ lý AI Đồ thị/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Hồ sơ Cụm học thuật ↗/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Knowledge Graph/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Wiki Graph/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /AI Graph Assistant/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Cluster Dossier ↗/i })).toBeInTheDocument();
 
     // Default: Graph Canvas is rendered
     expect(screen.getByTestId("knowledge-graph-canvas")).toBeInTheDocument();
@@ -120,23 +120,23 @@ describe("WikiGraphWorkspaceView Component", () => {
     fireEvent.click(scopePill);
 
     // Switch to Wiki Graph mode
-    const wikiTabBtn = screen.getByRole("button", { name: /Bách khoa Wiki/i });
+    const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
     fireEvent.click(wikiTabBtn);
 
-    // Category dropdown selector should be rendered with Vietnamese options
+    // Category dropdown selector should be rendered
     const categorySelect = screen.getByTestId("wiki-category-select");
     expect(categorySelect).toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.getAllByText("Self-Attention Mechanism").length).toBeGreaterThanOrEqual(1);
       expect(screen.getAllByText("Attention Is All You Need").length).toBeGreaterThanOrEqual(1);
-      expect(within(categorySelect).getByRole("option", { name: /Tất cả tài liệu \(2\)/i })).toBeInTheDocument();
-      expect(within(categorySelect).getByRole("option", { name: /Bài báo khoa học \(1\)/i })).toBeInTheDocument();
-      expect(within(categorySelect).getByRole("option", { name: /Công thức & Khái niệm \(1\)/i })).toBeInTheDocument();
-      expect(within(categorySelect).getByRole("option", { name: /Khoảng trống Nghiên cứu/i })).toBeInTheDocument();
+      expect(within(categorySelect).getByRole("option", { name: /All Pages \(2\)/i })).toBeInTheDocument();
+      expect(within(categorySelect).getByRole("option", { name: /Papers \(1\)/i })).toBeInTheDocument();
+      expect(within(categorySelect).getByRole("option", { name: /Formulas & Concepts \(1\)/i })).toBeInTheDocument();
+      expect(within(categorySelect).getByRole("option", { name: /Research Gaps/i })).toBeInTheDocument();
     });
 
-    const sidebar = screen.getByRole("complementary", { name: /Danh sách trang wiki/i });
+    const sidebar = screen.getByRole("complementary", { name: /Wiki pages list/i });
     const itemButtons = within(sidebar).getAllByRole("button");
     expect(itemButtons.length).toBe(2);
 
@@ -208,7 +208,7 @@ describe("WikiGraphWorkspaceView Component", () => {
     renderWithProviders(<WikiGraphWorkspaceView />);
 
     // Switch to Wiki Graph mode
-    const wikiTabBtn = screen.getByRole("button", { name: /Bách khoa Wiki/i });
+    const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
     fireEvent.click(wikiTabBtn);
 
     await waitFor(() => {
@@ -229,14 +229,14 @@ describe("WikiGraphWorkspaceView Component", () => {
 
     renderWithProviders(<WikiGraphWorkspaceView />);
 
-    const wikiTabBtn = screen.getByRole("button", { name: /Bách khoa Wiki/i });
+    const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
     fireEvent.click(wikiTabBtn);
 
     await waitFor(() => {
       expect(screen.getByText(/Chưa có trang Wiki tri thức nào/i)).toBeInTheDocument();
     });
 
-    const compileBtn = screen.getByRole("button", { name: /Biên soạn Wiki từ Thư viện/i });
+    const compileBtn = screen.getByRole("button", { name: /Compile Wiki from Library/i });
     expect(compileBtn).toBeInTheDocument();
     fireEvent.click(compileBtn);
 
@@ -278,7 +278,7 @@ describe("WikiGraphWorkspaceView Component", () => {
 
     renderWithProviders(<WikiGraphWorkspaceView />);
 
-    const wikiTabBtn = screen.getByRole("button", { name: /Bách khoa Wiki/i });
+    const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
     fireEvent.click(wikiTabBtn);
 
     await waitFor(() => {
@@ -286,7 +286,7 @@ describe("WikiGraphWorkspaceView Component", () => {
     });
   });
 
-  it("always shows 'Biên soạn Wiki từ Thư viện' button in toolbar even when wiki pages exist", async () => {
+  it("always shows 'Compile Wiki from Library' button in toolbar even when wiki pages exist", async () => {
     vi.spyOn(libraryApi, "getLibraryGraph").mockResolvedValue({
       nodes: [],
       edges: [],
@@ -321,7 +321,7 @@ describe("WikiGraphWorkspaceView Component", () => {
 
     renderWithProviders(<WikiGraphWorkspaceView />);
 
-    const wikiTabBtn = screen.getByRole("button", { name: /Bách khoa Wiki/i });
+    const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
     fireEvent.click(wikiTabBtn);
 
     await waitFor(() => {
@@ -394,11 +394,11 @@ describe("WikiGraphWorkspaceView Component", () => {
 
     renderWithProviders(<WikiGraphWorkspaceView />);
 
-    const wikiTabBtn = screen.getByRole("button", { name: /Bách khoa Wiki/i });
+    const wikiTabBtn = screen.getByRole("button", { name: /Wiki Graph/i });
     fireEvent.click(wikiTabBtn);
 
     const sidebar = await screen.findByRole("complementary", {
-      name: /Danh sách trang wiki/i,
+      name: /Wiki pages list/i,
     });
 
     await waitFor(() => {
@@ -416,7 +416,7 @@ describe("WikiGraphWorkspaceView Component", () => {
 
     // Verify category counts reflect filtered valid items (2 valid items)
     const categorySelect = screen.getByTestId("wiki-category-select");
-    expect(within(categorySelect).getByRole("option", { name: /Tất cả tài liệu \(2\)/i })).toBeInTheDocument();
+    expect(within(categorySelect).getByRole("option", { name: /All Pages \(2\)/i })).toBeInTheDocument();
   });
 
   it("renders PaperDeltaDrawer when a paper node is selected via focus param and opens cluster dossier in a new tab", async () => {
@@ -464,15 +464,16 @@ describe("WikiGraphWorkspaceView Component", () => {
     expect(screen.getByText(/Điểm nghẽn chưa giải quyết/i)).toBeInTheDocument();
     expect(screen.getByText(/Pure self-attention without recurrence/i)).toBeInTheDocument();
 
-    // Click 'Mở Hồ sơ Cụm Tri thức ↗' inside PaperDeltaDrawer
-    const synthBtn = screen.getByRole("button", { name: /Mở Hồ sơ Cụm Tri thức ↗/i });
+    // Click 'Open Cluster Synthesis ↗' inside PaperDeltaDrawer
+    const synthBtns = screen.getAllByRole("button", { name: /Open Cluster Synthesis ↗/i });
+    const synthBtn = synthBtns[synthBtns.length - 1];
     fireEvent.click(synthBtn);
 
     // Verify window.open was called with /graph/clusters/1 in a new tab
     expect(windowOpenSpy).toHaveBeenCalledWith("/graph/clusters/1", "_blank");
   });
 
-  it("opens cluster dossier in a new tab via header toolbar button 'Hồ sơ Cụm học thuật ↗'", async () => {
+  it("opens cluster dossier in a new tab via header toolbar button 'Cluster Dossier ↗'", async () => {
     const windowOpenSpy = vi.spyOn(window, "open").mockImplementation(() => null);
     window.history.pushState({}, "", "/graph");
 
@@ -496,7 +497,7 @@ describe("WikiGraphWorkspaceView Component", () => {
 
     const dossierBtn = screen.getByTestId("cluster-dossier-toggle-btn");
     expect(dossierBtn).toBeInTheDocument();
-    expect(dossierBtn).toHaveTextContent("Hồ sơ Cụm học thuật ↗");
+    expect(dossierBtn).toHaveTextContent("Cluster Dossier ↗");
 
     fireEvent.click(dossierBtn);
 
@@ -545,8 +546,8 @@ describe("WikiGraphWorkspaceView Component", () => {
     // Verify onSelectDocument has NOT been invoked yet
     expect(onSelectDocMock).not.toHaveBeenCalled();
 
-    // Click 'Đọc bài báo' button
-    const openReaderBtn = screen.getByRole("button", { name: /Đọc bài báo/i });
+    // Click 'Open in Reader' button
+    const openReaderBtn = screen.getByRole("button", { name: /Open in Reader/i });
     fireEvent.click(openReaderBtn);
 
     // Verify onSelectDocument is now explicitly invoked

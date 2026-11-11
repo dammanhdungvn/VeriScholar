@@ -110,7 +110,7 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
     expect(canvas).toBeInTheDocument();
   });
 
-  it("renders community clusters and search filter in Vietnamese", () => {
+  it("renders community clusters and search filter in English controls", () => {
     render(
       <KnowledgeGraphCanvas
         graphData={mockGraphData}
@@ -118,13 +118,13 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
       />
     );
 
-    expect(screen.getByPlaceholderText("Lọc nút theo tên...")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Filter nodes by name...")).toBeInTheDocument();
     expect(screen.getByText(/Transformer Architectures/i)).toBeInTheDocument();
     expect(screen.getByText(/Attention Mechanisms/i)).toBeInTheDocument();
-    expect(screen.getByText(/Tất cả Cụm cộng đồng/i)).toBeInTheDocument();
+    expect(screen.getByText(/All Communities/i)).toBeInTheDocument();
   });
 
-  it("allows selecting a community filter option in Vietnamese", () => {
+  it("allows selecting a community filter option in English controls", () => {
     const handleSelectCommunity = vi.fn();
     render(
       <KnowledgeGraphCanvas
@@ -134,14 +134,14 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
       />
     );
 
-    const select = screen.getByRole("combobox", { name: /Lọc theo cộng đồng/i });
+    const select = screen.getByRole("combobox", { name: /Filter by community/i });
     fireEvent.change(select, { target: { value: "0" } });
     expect(handleSelectCommunity).toHaveBeenCalledWith(
       expect.objectContaining({ label: "Transformer Architectures" })
     );
   });
 
-  it("renders entity filter tabs with count badges and floating legend in Vietnamese", () => {
+  it("renders entity filter tabs with count badges and floating legend in standard English", () => {
     render(
       <KnowledgeGraphCanvas
         graphData={mockGraphData}
@@ -149,26 +149,26 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
       />
     );
 
-    // Entity filter buttons in Vietnamese
-    expect(screen.getByRole("button", { name: /^Tất cả\s*3/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Bài báo\s*2/i })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^All/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Papers/i })).toBeNull();
+    // Entity filter buttons in standard English
+    expect(screen.getByRole("button", { name: /^All\s*3/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Papers\s*2/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Tất cả/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Bài báo/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Methods & Concepts|^Phương pháp & Khái niệm/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Formulas|^Công thức/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /Show Benchmarks|Hiện Benchmark/i })).toBeNull();
 
-    // Floating legend displays Paper and Epistemic Lineage relations in Vietnamese
-    expect(screen.getByText("📄 Bài báo")).toBeInTheDocument();
-    expect(screen.getByText("Tiền đề")).toBeInTheDocument();
-    expect(screen.getByText("Kế thừa")).toBeInTheDocument();
+    // Floating legend displays Paper and Epistemic Lineage relations
+    expect(screen.getByText("📄 Paper")).toBeInTheDocument();
+    expect(screen.getByText("Ancestor")).toBeInTheDocument();
+    expect(screen.getByText("Descendant")).toBeInTheDocument();
     expect(screen.queryByText(/⚡ Method/i)).toBeNull();
     expect(screen.queryByText(/∑ Formula/i)).toBeNull();
     expect(screen.queryByText(/📊 Dataset/i)).toBeNull();
     expect(screen.queryByText(/🎯 Metric/i)).toBeNull();
   });
 
-  it("renders spotlight banner with 'Tiêu điểm:' and 'Đặt lại' when a node is focused", () => {
+  it("renders spotlight banner with 'Spotlight:' and 'Reset focus' when a node is focused", () => {
     render(
       <KnowledgeGraphCanvas
         graphData={mockGraphData}
@@ -177,10 +177,10 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
       />
     );
 
-    const banner = screen.getByText(/Tiêu điểm:/i);
+    const banner = screen.getByText(/Spotlight:/i);
     expect(banner).toBeInTheDocument();
     expect(banner).toHaveTextContent("Attention Is All You Need");
-    expect(screen.getByRole("button", { name: "Đặt lại" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reset focus" })).toBeInTheDocument();
   });
 
   it("opens cluster synthesis in a new tab when clicking cluster action button", () => {
@@ -193,10 +193,10 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
     );
 
     // Select community 0
-    const select = screen.getByRole("combobox", { name: /Lọc theo cộng đồng/i });
+    const select = screen.getByRole("combobox", { name: /Filter by community/i });
     fireEvent.change(select, { target: { value: "0" } });
 
-    const openClusterBtn = screen.getByRole("button", { name: /Mở Cụm Tổng hợp ↗/i });
+    const openClusterBtn = screen.getByRole("button", { name: /Open Cluster Synthesis ↗/i });
     expect(openClusterBtn).toBeInTheDocument();
 
     fireEvent.click(openClusterBtn);

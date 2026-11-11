@@ -24,13 +24,13 @@ describe("GraphRagAssistantFab", () => {
     expect(fabButton).toBeInTheDocument();
 
     // Drawer should initially not be open
-    expect(screen.queryByText(/Hỏi đáp Đồ thị Tri thức GraphRAG/i)).toBeNull();
+    expect(screen.queryByText(/GraphRAG Assistant/i)).toBeNull();
 
     // Click FAB
     fireEvent.click(fabButton);
 
     // Drawer should open
-    expect(screen.getByText(/Hỏi đáp Đồ thị Tri thức GraphRAG/i)).toBeInTheDocument();
+    expect(screen.getByText(/GraphRAG Assistant/i)).toBeInTheDocument();
   });
 
   it("renders flagship model selector defaulting to GPT-6 Luna and passes model in queryGraph", async () => {

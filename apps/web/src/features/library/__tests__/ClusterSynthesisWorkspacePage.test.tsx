@@ -81,12 +81,12 @@ describe("ClusterSynthesisWorkspacePage", () => {
     await waitFor(() => {
       expect(screen.getAllByText(/Attention Mechanisms Cluster/i).length).toBeGreaterThan(0);
       // Breadcrumbs
-      expect(screen.getByText(/Bản đồ Tri thức/i)).toBeInTheDocument();
-      expect(screen.getByText(/Các Cụm Nghiên cứu/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/Knowledge Graph/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText(/Clusters/i)).toBeInTheDocument();
       // Back button & Actions
-      expect(screen.getByText(/Quay lại Bản đồ Đồ thị/i)).toBeInTheDocument();
-      expect(screen.getByText(/Xuất dữ liệu CSV/i)).toBeInTheDocument();
-      expect(screen.getByText(/Sao chép Báo cáo Tổng hợp/i)).toBeInTheDocument();
+      expect(screen.getByText(/Back to Knowledge Graph/i)).toBeInTheDocument();
+      expect(screen.getByText(/Export CSV/i)).toBeInTheDocument();
+      expect(screen.getByText(/Copy Academic Synthesis/i)).toBeInTheDocument();
       // Section 1 Header & Cards
       expect(screen.getByText(/ĐÚC KẾT CỐT LÕI CỦA CỤM/i)).toBeInTheDocument();
       expect(screen.getByText(/Phạm vi & Mô thức nghiên cứu/i)).toBeInTheDocument();
@@ -96,7 +96,7 @@ describe("ClusterSynthesisWorkspacePage", () => {
       expect(screen.getByText(/MA TRẬN ĐỐI SÁNH CƠ CHẾ KỸ THUẬT/i)).toBeInTheDocument();
       // Search placeholder
       expect(
-        screen.getByPlaceholderText(/Tìm kiếm cơ chế, bài báo hoặc tác giả.../i)
+        screen.getByPlaceholderText(/Filter mechanisms or papers.../i)
       ).toBeInTheDocument();
       // Table Column Headers
       expect(screen.getByText(/Tên bài báo/i)).toBeInTheDocument();
@@ -131,10 +131,10 @@ describe("ClusterSynthesisWorkspacePage", () => {
 
     await waitFor(() => {
       expect(screen.getByText(/Không tìm thấy cụm nghiên cứu trong thư viện hiện tại/i)).toBeInTheDocument();
-      expect(screen.getByText(/Quay lại Bản đồ Đồ thị/i)).toBeInTheDocument();
+      expect(screen.getByText(/Back to Knowledge Graph/i)).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText(/Quay lại Bản đồ Đồ thị/i));
+    fireEvent.click(screen.getByText(/Back to Knowledge Graph/i));
     expect(mockNavigate).toHaveBeenCalledWith("/graph");
   });
 
@@ -168,10 +168,10 @@ describe("ClusterSynthesisWorkspacePage", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Xuất dữ liệu CSV/i)).toBeInTheDocument();
+      expect(screen.getByText(/Export CSV/i)).toBeInTheDocument();
     });
 
-    const exportBtn = screen.getByText(/Xuất dữ liệu CSV/i);
+    const exportBtn = screen.getByText(/Export CSV/i);
     fireEvent.click(exportBtn);
 
     expect(createObjectURLMock).toHaveBeenCalled();
@@ -199,10 +199,10 @@ describe("ClusterSynthesisWorkspacePage", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Sao chép Báo cáo Tổng hợp/i)).toBeInTheDocument();
+      expect(screen.getByText(/Copy Academic Synthesis/i)).toBeInTheDocument();
     });
 
-    const copyBtn = screen.getByText(/Sao chép Báo cáo Tổng hợp/i);
+    const copyBtn = screen.getByText(/Copy Academic Synthesis/i);
     await act(async () => {
       fireEvent.click(copyBtn);
     });
@@ -233,21 +233,21 @@ describe("ClusterSynthesisWorkspacePage", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Xem Toàn Văn Luận Điểm Tổng Hợp/i)).toBeInTheDocument();
+      expect(screen.getByText(/Read Full Narrative Thesis/i)).toBeInTheDocument();
     });
 
     // Toggle full narrative thesis
-    fireEvent.click(screen.getByText(/Xem Toàn Văn Luận Điểm Tổng Hợp/i));
-    expect(screen.getByText(/Thu gọn Luận điểm Tổng hợp/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/Read Full Narrative Thesis/i));
+    expect(screen.getByText(/Hide Full Narrative Thesis/i)).toBeInTheDocument();
 
     // Draft exploration button
-    const draftBtns = screen.getAllByRole("button", { name: /Bắt đầu viết đề cương ↗/i });
+    const draftBtns = screen.getAllByRole("button", { name: /Draft Exploration ↗/i });
     expect(draftBtns.length).toBeGreaterThan(0);
     fireEvent.click(draftBtns[0]);
     expect(mockNavigate).toHaveBeenCalledWith("/writing", expect.anything());
 
     // Copy individual frontier
-    const copyBtns = screen.getAllByRole("button", { name: /^Sao chép$/i });
+    const copyBtns = screen.getAllByRole("button", { name: /^Copy$/i });
     expect(copyBtns.length).toBeGreaterThan(0);
     await act(async () => {
       fireEvent.click(copyBtns[0]);
