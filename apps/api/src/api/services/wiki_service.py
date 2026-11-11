@@ -14,6 +14,7 @@ from uuid import UUID
 
 import structlog
 from api.db.models.wiki import WikiPageModel
+from api.services.prompt_manager import get_prompt_manager
 from core.models.wiki import WikiPageDraft
 from core.services.wiki_compiler import WikiCompiler
 from sqlalchemy import func, select
@@ -154,6 +155,23 @@ def build_academic_explainer_wiki_markdown(doc_info: dict[str, Any] | Any) -> st
         wikilinks = [str(w).strip() for w in wikilinks_raw if str(w).strip()]
     else:
         wikilinks = []
+
+    # Warm or retrieve academic explainer prompt template from PromptManager
+    try:
+        get_prompt_manager().get_prompt(
+            "wiki/academic_explainer",
+            variables={
+                "title": title,
+                "abstract": abstract,
+                "inherited_foundation": inherited_foundation,
+                "breakthrough_delta": breakthrough_delta,
+                "unsolved_bottleneck": unsolved_bottleneck,
+                "key_findings": "; ".join(key_findings) if key_findings else "",
+                "formulas": "; ".join(str(f) for f in formulas_raw) if formulas_raw else "",
+            },
+        )
+    except Exception:
+        pass
 
     # 1. Header
     header = f"# {title}"
