@@ -26,7 +26,10 @@ def mock_chat_prompt():
         topic = kwargs.get("topic_name", "{{ topic_name }}")
         return [
             {"role": "system", "content": "You are a distinguished Professor of AI."},
-            {"role": "user", "content": f"Topic: {topic}\nCluster ID: {kwargs.get('cluster_id', '')}"},
+            {
+                "role": "user",
+                "content": f"Topic: {topic}\nCluster ID: {kwargs.get('cluster_id', '')}",
+            },
         ]
 
     prompt.compile.side_effect = compile_fn
@@ -135,7 +138,9 @@ class TestLocalYamlLoadingAndMustacheInterpolation:
         assert compiled.user_prompt is not None
         assert "Topic: Self-Attention" in compiled.user_prompt
         # Missing variables should be preserved without crash
-        assert "{{ cluster_id }}" in compiled.user_prompt or "{{cluster_id}}" in compiled.user_prompt
+        assert (
+            "{{ cluster_id }}" in compiled.user_prompt or "{{cluster_id}}" in compiled.user_prompt
+        )
 
     def test_latex_backslashes_fidelity_not_corrupted(self, tmp_path: Path):
         """Ensure backslashes in formulas like \\mathcal{O}(N^2) or \\text{...} are not mangled."""

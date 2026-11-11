@@ -255,9 +255,7 @@ class PromptManager:
                     cache_ttl_seconds=self.cache_ttl_seconds,
                 )
                 if langfuse_prompt is not None:
-                    compiled = self._compile_langfuse_prompt(
-                        langfuse_prompt, clean_name, variables
-                    )
+                    compiled = self._compile_langfuse_prompt(langfuse_prompt, clean_name, variables)
                     if self.cache_ttl_seconds > 0:
                         self._cache[cache_key] = (compiled, time.monotonic())
                     return compiled
