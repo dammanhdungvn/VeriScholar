@@ -197,3 +197,108 @@ async def test_in_memory_resolver_handles_openreview_and_acl():
     resolved_acl = await adapter.resolve_reference(ref_acl)
     assert resolved_acl.open_access_pdf_url == "https://aclanthology.org/2023.emnlp-main.99.pdf"
     assert resolved_acl.access_status == "open_access_pdf"
+
+
+@pytest.mark.asyncio
+async def test_html_meta_tag_pdf_url_resolution(monkeypatch: pytest.MonkeyPatch):
+    """Verify HTML meta tag extraction (<meta name='citation_pdf_url' content='...'>) takes precedence before Exa AI."""
+    from core.services.exa_resolver import extract_citation_pdf_url_from_html
+
+    html_sample = """
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <title>Publisher Landing Page</title>
+        <meta name="citation_title" content="Publisher Landmark Paper">
+        <meta name="citation_pdf_url" content="https://publisher.com/downloads/landmark.pdf">
+    </head>
+    <body><h1>Content</h1></body>
+    </html>
+    """
+    assert (
+        extract_citation_pdf_url_from_html(html_sample)
+        == "https://publisher.com/downloads/landmark.pdf"
+    )
+
+    async def mock_get(self, url, *args, **kwargs):
+        url_str = str(url)
+        if "api.semanticscholar.org" in url_str:
+            return httpx.Response(404, json={})
+        return httpx.Response(
+            200,
+            text=html_sample,
+            headers={"content-type": "text/html; charset=utf-8"},
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", mock_get)
+
+    adapter = ExaAcademicResolverAdapter()
+    ref = ExtractedReference(
+        ref_index=7,
+        raw_text="Publisher Study (2023). 10.1000/publisher.2023.01",
+        parsed=ParsedReferenceInfo(
+            title="Publisher Landmark Paper",
+            doi="10.1000/publisher.2023.01",
+        ),
+    )
+    resolved = await adapter.resolve_reference(ref)
+    assert resolved.open_access_pdf_url == "https://publisher.com/downloads/landmark.pdf"
+    assert resolved.access_status == "open_access_pdf"
+    assert "HTML Meta Tag" in resolved.sources
+
+
+@pytest.mark.asyncio
+async def test_semantic_scholar_abstract_falls_back_to_exa_when_configured(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Verify that when S2 returns only an abstract and openAccessPdf is None, Exa AI is queried as last resort."""
+    s2_payload = {
+        "paperId": "s2_only_abstract",
+        "openAccessPdf": None,
+        "abstract": "S2 discovered structured abstract.",
+        "isOpenAccess": False,
+    }
+
+    async def mock_get(self, url, *args, **kwargs):
+        url_str = str(url)
+        if "api.semanticscholar.org" in url_str:
+            return httpx.Response(200, json=s2_payload)
+        return httpx.Response(404, text="Not Found")
+
+    exa_called = False
+
+    async def mock_post(self, url, *args, **kwargs):
+        nonlocal exa_called
+        exa_called = True
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "title": "Frontier Discovery Paper",
+                        "url": "https://arxiv.org/abs/2301.99999",
+                        "publishedDate": "2023-01-01",
+                        "summary": "Exa summary text.",
+                    }
+                ]
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", mock_get)
+    monkeypatch.setattr(httpx.AsyncClient, "post", mock_post)
+
+    adapter = ExaAcademicResolverAdapter(api_key="test-exa-key")
+    ref = ExtractedReference(
+        ref_index=8,
+        raw_text="Author et al. (2023). Frontier Discovery Paper. 10.1000/frontier.2023.01",
+        parsed=ParsedReferenceInfo(
+            title="Frontier Discovery Paper",
+            doi="10.1000/frontier.2023.01",
+        ),
+    )
+    resolved = await adapter.resolve_reference(ref)
+    assert exa_called is True
+    assert resolved.open_access_pdf_url == "https://arxiv.org/pdf/2301.99999.pdf"
+    assert resolved.access_status == "open_access_pdf"
+    assert resolved.arxiv_id == "2301.99999"
+    assert "Exa" in resolved.sources

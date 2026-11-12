@@ -14,6 +14,7 @@ from api.db.models.session import (
 from api.db.models.user import UserModel
 from api.db.session import get_db
 from api.deps import (
+    get_academic_resolver,
     get_current_user,
     get_document_service,
     get_idempotency_port,
@@ -43,7 +44,7 @@ from api.services.session_chat_service import SessionChatService
 from api.services.session_service import SessionService
 from core.ports.academic_resolver import IAcademicSearchResolverPort
 from core.ports.idempotency import IIdempotencyPort
-from core.services.exa_resolver import detect_acl, detect_openreview
+from core.services.exa_resolver import resolve_open_access_pdf_url
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -1038,7 +1039,15 @@ async def ingest_reference_tier2_background(
                         metadata = dict(doc.parsed_metadata or {})
                         metadata["abstract"] = resolved.abstract
                         doc.parsed_metadata = metadata
-                        await session.commit()
+                    if resolved.title and (not doc.title or doc.title.startswith("Reference [")):
+                        doc.title = resolved.title
+                    if resolved.authors and not doc.authors:
+                        doc.authors = resolved.authors
+                    if resolved.year and not doc.publication_year:
+                        doc.publication_year = resolved.year
+                    if resolved.doi and not doc.doi:
+                        doc.doi = resolved.doi
+                    await session.commit()
             except Exception as exc:
                 logger.warning(
                     "ingest_reference_tier2_background_resolve_failed",
@@ -1098,6 +1107,7 @@ async def ingest_session_references(
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     doc_service: DocumentService = Depends(get_document_service),
+    resolver: IAcademicSearchResolverPort = Depends(get_academic_resolver),
 ) -> SessionReferenceIngestEnvelope:
     """Fast 2-tier reference ingestion into active session (< 500ms Tier 1 sync, async Tier 2)."""
     # 1. Extract target ref_index
@@ -1206,14 +1216,8 @@ async def ingest_session_references(
     pdf_url: str | None = None
     if ref_item.arxiv_id:
         pdf_url = f"https://arxiv.org/pdf/{ref_item.arxiv_id}.pdf"
-    elif ref_item.raw_text:
-        or_id = detect_openreview(ref_item.raw_text)
-        if or_id:
-            pdf_url = f"https://openreview.net/pdf?id={or_id}"
-        else:
-            acl_id = detect_acl(ref_item.raw_text)
-            if acl_id:
-                pdf_url = f"https://aclanthology.org/{acl_id}.pdf"
+    if not pdf_url and ref_item.raw_text:
+        pdf_url, _ = resolve_open_access_pdf_url(ref_item.raw_text)
 
     is_open = bool(pdf_url)
     doc_status = "parsing" if is_open else "abstract_only"
@@ -1270,6 +1274,7 @@ async def ingest_session_references(
         doi=ref_item.doi,
         arxiv_id=ref_item.arxiv_id,
         title=ref_item.parsed_title,
+        resolver=resolver,
     )
 
     session_doc_id = f"{id}_{target_doc.id}"

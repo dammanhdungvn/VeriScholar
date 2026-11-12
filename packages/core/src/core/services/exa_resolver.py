@@ -101,6 +101,58 @@ def resolve_open_access_pdf_url(url_or_text: str) -> tuple[str | None, str]:
     return None, "abstract_only"
 
 
+CITATION_PDF_URL_PATTERN = re.compile(
+    r'<meta\s+[^>]*?(?:name=["\']citation_pdf_url["\'][^>]*?content=["\']([^"\']+)["\']|content=["\']([^"\']+)["\'][^>]*?name=["\']citation_pdf_url["\'])',
+    re.IGNORECASE,
+)
+
+
+def extract_citation_pdf_url_from_html(html: str) -> str | None:
+    """Extract open-access PDF URL from HTML <meta name="citation_pdf_url" content="...">."""
+    if not html:
+        return None
+    m = CITATION_PDF_URL_PATTERN.search(html)
+    if m:
+        return m.group(1) or m.group(2)
+    return None
+
+
+async def query_html_meta_pdf_url(
+    url: str,
+    client: httpx.AsyncClient | None = None,
+    timeout: float = 5.0,
+) -> str | None:
+    """Fetch landing page HTML and extract citation_pdf_url meta tag."""
+    if not url:
+        return None
+    should_close = client is None
+    active_client = client or httpx.AsyncClient(timeout=timeout)
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    }
+    try:
+        resp = await active_client.get(url, headers=headers, follow_redirects=True)
+        if resp.status_code == 200:
+            content_type = resp.headers.get("content-type", "").lower()
+            if (
+                "text/html" in content_type
+                or "application/xhtml" in content_type
+                or not content_type
+            ):
+                return extract_citation_pdf_url_from_html(resp.text[:262144])
+        return None
+    except Exception as exc:
+        logger.debug("Failed to extract HTML meta pdf url from '%s': %s", url, exc)
+        return None
+    finally:
+        if should_close:
+            await active_client.aclose()
+
+
 async def query_semantic_scholar(
     doi: str,
     client: httpx.AsyncClient | None = None,
@@ -300,6 +352,20 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
             if should_close:
                 await client.aclose()
 
+    async def _query_html_meta(self, url: str) -> str | None:
+        """Fetch landing page and extract citation_pdf_url meta tag."""
+        client = await self._get_client()
+        should_close = self._external_client is None
+        try:
+            return await query_html_meta_pdf_url(
+                url=url,
+                client=client,
+                timeout=self.timeout,
+            )
+        finally:
+            if should_close:
+                await client.aclose()
+
     async def resolve_reference(self, reference: ExtractedReference) -> ResolvedAcademicReference:
         """Resolve reference with cache check, Free-First regex, S2 lookup, Exa search,
         and deterministic fallback.
@@ -409,14 +475,51 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
             if doi_match:
                 doi = normalize_doi(doi_match.group(1))
 
+        s2_abstract: str | None = None
         if doi:
             s2_data = await self._query_semantic_scholar(doi)
-            if s2_data and (s2_data.get("pdf_url") or s2_data.get("abstract")):
-                pdf_url = s2_data.get("pdf_url")
-                abstract = s2_data.get("abstract")
+            if s2_data:
+                s2_pdf_url = s2_data.get("pdf_url")
+                s2_abstract = s2_data.get("abstract")
+                # Direct OpenAccess PDF found by Semantic Scholar
+                if s2_pdf_url:
+                    title = reference.parsed.title or reference.raw_text.strip()
+                    landing_url = f"https://doi.org/{doi}"
+                    resolved = ResolvedAcademicReference(
+                        ref_index=reference.ref_index,
+                        raw_text=reference.raw_text,
+                        title=title,
+                        authors=reference.parsed.authors or [],
+                        year=reference.parsed.year,
+                        doi=doi,
+                        arxiv_id=reference.parsed.arxiv_id,
+                        open_access_pdf_url=s2_pdf_url,
+                        abstract=s2_abstract or f"Semantic Scholar publication for {title}.",
+                        citation_count=None,
+                        sources=["Semantic Scholar", "Crossref"],
+                        landing_url=landing_url,
+                        is_ingested=False,
+                        resolved_document_id=None,
+                        is_publicly_validated=True,
+                        access_status="open_access_pdf",
+                    )
+                    self.cache.set(resolved, is_public=True)
+                    return resolved
+
+        # 4. Free-First Precedence: HTML Meta Tag (citation_pdf_url)
+        landing_candidates: list[str] = []
+        if doi:
+            landing_candidates.append(f"https://doi.org/{doi}")
+        urls_in_raw = re.findall(r"https?://[^\s]+", reference.raw_text)
+        for u in urls_in_raw:
+            clean_u = u.rstrip(".,;)>]")
+            if not clean_u.lower().endswith(".pdf") and clean_u not in landing_candidates:
+                landing_candidates.append(clean_u)
+
+        for candidate_url in landing_candidates[:2]:
+            meta_pdf = await self._query_html_meta(candidate_url)
+            if meta_pdf:
                 title = reference.parsed.title or reference.raw_text.strip()
-                access_status = "open_access_pdf" if pdf_url else "abstract_only"
-                landing_url = f"https://doi.org/{doi}"
                 resolved = ResolvedAcademicReference(
                     ref_index=reference.ref_index,
                     raw_text=reference.raw_text,
@@ -425,23 +528,27 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
                     year=reference.parsed.year,
                     doi=doi,
                     arxiv_id=reference.parsed.arxiv_id,
-                    open_access_pdf_url=pdf_url,
-                    abstract=abstract or f"Semantic Scholar publication for {title}.",
+                    open_access_pdf_url=meta_pdf,
+                    abstract=s2_abstract or f"Publication for {title}.",
                     citation_count=None,
-                    sources=["Semantic Scholar", "Crossref"],
-                    landing_url=landing_url,
+                    sources=["HTML Meta Tag", "Crossref"] if doi else ["HTML Meta Tag"],
+                    landing_url=candidate_url,
                     is_ingested=False,
                     resolved_document_id=None,
-                    is_publicly_validated=True,
-                    access_status=access_status,
+                    is_publicly_validated=bool(doi),
+                    access_status="open_access_pdf",
                 )
                 self.cache.set(resolved, is_public=True)
                 return resolved
 
-        # 4. Exa Neural Search (or Fallback if no API key)
+        # 5. Last Resort: Exa AI Neural Search (or Fallback if no API key)
         if not self.api_key or not self.api_key.strip():
             logger.info("EXA_API_KEY not configured, using fallback adapter.")
             resolved = await self.fallback_adapter.resolve_reference(reference)
+            if s2_abstract:
+                resolved.abstract = s2_abstract
+            if doi and not resolved.doi:
+                resolved.doi = doi
             self.cache.set(
                 resolved,
                 is_public=resolved.is_publicly_validated
@@ -449,7 +556,7 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
             )
             return resolved
 
-        # 3. Construct Exa Search query
+        # Construct Exa Search query
         title = reference.parsed.title or reference.raw_text.split(". ")[0].strip()
         authors_hint = " ".join(reference.parsed.authors[:2]) if reference.parsed.authors else ""
         query = f"{title} {authors_hint}".strip()
@@ -486,6 +593,10 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
                         response.text[:200],
                     )
                     resolved = await self.fallback_adapter.resolve_reference(reference)
+                    if s2_abstract:
+                        resolved.abstract = s2_abstract
+                    if doi and not resolved.doi:
+                        resolved.doi = doi
                     self.cache.set(
                         resolved,
                         is_public=resolved.is_publicly_validated
@@ -502,6 +613,10 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
             if not results:
                 logger.info("Exa API returned 0 results for query: '%s'", query)
                 resolved = await self.fallback_adapter.resolve_reference(reference)
+                if s2_abstract:
+                    resolved.abstract = s2_abstract
+                if doi and not resolved.doi:
+                    resolved.doi = doi
                 self.cache.set(
                     resolved,
                     is_public=resolved.is_publicly_validated
@@ -511,6 +626,10 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
 
             top_result = results[0]
             resolved = self._parse_exa_result(top_result, reference)
+            if s2_abstract:
+                resolved.abstract = s2_abstract
+            if doi and not resolved.doi:
+                resolved.doi = doi
             self.cache.set(
                 resolved,
                 is_public=resolved.is_publicly_validated
@@ -525,6 +644,10 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
                 exc,
             )
             resolved = await self.fallback_adapter.resolve_reference(reference)
+            if s2_abstract:
+                resolved.abstract = s2_abstract
+            if doi and not resolved.doi:
+                resolved.doi = doi
             self.cache.set(
                 resolved,
                 is_public=resolved.is_publicly_validated
@@ -644,11 +767,14 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
 
 __all__ = [
     "ACL_ANTHOLOGY_PATTERN",
+    "CITATION_PDF_URL_PATTERN",
     "ExaAcademicResolverAdapter",
     "InMemoryAcademicResolverAdapter",
     "OPENREVIEW_PATTERN",
     "detect_acl",
     "detect_openreview",
+    "extract_citation_pdf_url_from_html",
+    "query_html_meta_pdf_url",
     "query_semantic_scholar",
     "resolve_open_access_pdf_url",
 ]

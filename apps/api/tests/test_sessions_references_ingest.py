@@ -451,3 +451,70 @@ async def test_session_references_tier2_background_discovers_pdf(
     assert (
         target_doc.parsed_metadata.get("abstract") == "Discovered structured abstract from S2/Exa."
     )
+
+
+@pytest.mark.asyncio
+async def test_ingest_reference_tier2_background_handles_unresolved_depends_and_backfills(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+) -> None:
+    """Verify ingest_reference_tier2_background runs safely with resolver=None and backfills newly discovered metadata."""
+    # 1. Create a session to get authenticated user_id
+    sess_res = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={"title": "Unresolved Depends Safe Test Session"},
+    )
+    assert sess_res.status_code == 201
+    session_id = sess_res.json()["data"]["id"]
+    sess_obj = await db_session.get(ResearchSessionModel, session_id)
+    assert sess_obj is not None
+    user_id = sess_obj.user_id
+
+    doc_id = uuid4()
+    target_doc = DocumentModel(
+        id=doc_id,
+        user_id=user_id,
+        filename="target_doc_placeholder.pdf",
+        title="Reference [4]",  # placeholder title to be backfilled
+        authors=[],
+        publication_year=None,
+        doi=None,
+        content_hash=f"hash_{uuid4().hex[:12]}",
+        file_size_bytes=0,
+        status="abstract_only",
+        access_status="paywalled",
+        parsed_metadata={
+            "abstract": "OpenReview Paper: https://openreview.net/forum?id=backfill_id_123"
+        },
+    )
+    db_session.add(target_doc)
+    await db_session.commit()
+
+    class DummyDocService:
+        async def ingest_pdf_from_url(self, url: str, db: AsyncSession):
+            return "hash_backfilled_pdf_456", 4096
+
+        async def parse_document_background(self, document_id, user_id):
+            pass
+
+    # Invoke with resolver=None so that get_academic_resolver() is called directly outside FastAPI DI
+    # Must NOT raise AttributeError: 'Depends' object has no attribute 'get_by_reference'
+    await ingest_reference_tier2_background(
+        document_id=doc_id,
+        user_id=user_id,
+        pdf_url=None,
+        doc_service=DummyDocService(),  # type: ignore
+        raw_text="Attention Paper (2024). https://openreview.net/forum?id=backfill_id_123",
+        title="Attention Paper (2024)",
+        doi="10.1000/backfill.2024",
+        resolver=None,
+        db=db_session,
+    )
+
+    await db_session.refresh(target_doc)
+    assert target_doc.status == "processing"
+    assert target_doc.access_status == "open_access_pdf"
+    assert target_doc.doi == "10.1000/backfill.2024"
+    assert target_doc.title == "Attention Paper (2024)"

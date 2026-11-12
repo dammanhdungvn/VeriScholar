@@ -53,16 +53,34 @@ def get_academic_cache() -> GlobalAcademicCache:
     return _academic_cache
 
 
+def _is_unresolved_dependency(val: object) -> bool:
+    """Check if a parameter is an unresolved FastAPI Depends instance.
+
+    Prevents mocks (MagicMock, Mock, AsyncMock, NonCallableMagicMock) from being
+    mistakenly treated as unresolved dependencies in unit tests.
+    """
+    if type(val).__name__ in (
+        "MagicMock",
+        "Mock",
+        "AsyncMock",
+        "NonCallableMagicMock",
+        "AsyncContextManagerMock",
+    ):
+        return False
+    return isinstance(val, params.Depends) or hasattr(val, "dependency")
+
+
 def get_academic_resolver(
     cache: GlobalAcademicCache = Depends(get_academic_cache),
 ) -> IAcademicSearchResolverPort:
     """Dependency providing ExaAcademicResolverAdapter with InMemory fallback."""
     global _academic_resolver
+    real_cache = get_academic_cache() if _is_unresolved_dependency(cache) else cache
     if _academic_resolver is None:
         api_key = settings.EXA_API_KEY.get_secret_value() if settings.EXA_API_KEY else None
         _academic_resolver = ExaAcademicResolverAdapter(
             api_key=api_key,
-            cache=cache,
+            cache=real_cache,
         )
     return _academic_resolver
 
@@ -125,23 +143,6 @@ def get_embedding_service() -> EmbeddingService | None:
         return EmbeddingService()
     except Exception:
         return None
-
-
-def _is_unresolved_dependency(val: object) -> bool:
-    """Check if a parameter is an unresolved FastAPI Depends instance.
-
-    Prevents mocks (MagicMock, Mock, AsyncMock, NonCallableMagicMock) from being
-    mistakenly treated as unresolved dependencies in unit tests.
-    """
-    if type(val).__name__ in (
-        "MagicMock",
-        "Mock",
-        "AsyncMock",
-        "NonCallableMagicMock",
-        "AsyncContextManagerMock",
-    ):
-        return False
-    return isinstance(val, params.Depends) or hasattr(val, "dependency")
 
 
 def get_document_service(
