@@ -5,6 +5,8 @@ import {
   forceManyBody,
   forceCenter,
   forceCollide,
+  forceX,
+  forceY,
   type SimulationNodeDatum,
   type SimulationLinkDatum,
 } from "d3-force";
@@ -354,8 +356,10 @@ export function KnowledgeGraphCanvas({
           .distance(90)
           .strength(0.35)
       )
-      .force("charge", forceManyBody().strength(-280))
+      .force("charge", forceManyBody().strength(-200).distanceMax(600))
       .force("center", forceCenter(width / 2, height / 2).strength(0.08))
+      .force("x", forceX(width / 2).strength(0.04))
+      .force("y", forceY(height / 2).strength(0.04))
       .force(
         "collision",
         forceCollide<SimNode>()
@@ -492,6 +496,7 @@ export function KnowledgeGraphCanvas({
       const spotlightNodeSet = new Set(spotlightNodeIds || []);
       const spotlightEdgeSet = new Set(spotlightEdgeIds || []);
       const effectivePathOrder = pathOrder || [];
+      const now = performance.now() * 0.001;
 
       // 1. Render Community Soft Halos
       const nodes = simNodesRef.current;
@@ -645,6 +650,8 @@ export function KnowledgeGraphCanvas({
       nodes.forEach((n) => {
         if (n.x === undefined || n.y === undefined) return;
 
+        const pulse = Math.sin(now * 1.8 + n.x * 0.04 + n.y * 0.04) * 0.5 + 0.5;
+
         const nodeColor =
           selectedCommunityId !== null && n.community_id !== undefined && n.community_id !== null
             ? COMMUNITY_PALETTE[Math.abs(n.community_id) % COMMUNITY_PALETTE.length]
@@ -700,6 +707,12 @@ export function KnowledgeGraphCanvas({
             ctx.lineWidth = 2.5;
             ctx.stroke();
           } else if (isAncestor) {
+            // Soft celestial twinkle halo for unselected connected node
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, n.radius + 1.2 + pulse * 2.2, 0, 2 * Math.PI);
+            ctx.fillStyle = `${nodeColor}${Math.floor((0.15 + pulse * 0.12) * 255).toString(16).padStart(2, "0")}`;
+            ctx.fill();
+
             // 1-hop inbound Ancestor highlight (#38bdf8)
             ctx.beginPath();
             ctx.arc(n.x, n.y, n.radius * 1.8, 0, 2 * Math.PI);
@@ -712,6 +725,12 @@ export function KnowledgeGraphCanvas({
             ctx.lineWidth = 2.5;
             ctx.stroke();
           } else if (isDescendant) {
+            // Soft celestial twinkle halo for unselected connected node
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, n.radius + 1.2 + pulse * 2.2, 0, 2 * Math.PI);
+            ctx.fillStyle = `${nodeColor}${Math.floor((0.15 + pulse * 0.12) * 255).toString(16).padStart(2, "0")}`;
+            ctx.fill();
+
             // 1-hop outbound Descendant highlight (#2dd4bf)
             ctx.beginPath();
             ctx.arc(n.x, n.y, n.radius * 1.8, 0, 2 * Math.PI);
@@ -870,6 +889,14 @@ export function KnowledgeGraphCanvas({
 
         ctx.save();
         ctx.globalAlpha = alpha;
+
+        // Celestial galaxy twinkle pulse halo for idle unselected nodes
+        if (alpha > 0.5 && !isHovered && !isFocus) {
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, n.radius + 1.2 + pulse * 2.2, 0, 2 * Math.PI);
+          ctx.fillStyle = `${nodeColor}${Math.floor((0.15 + pulse * 0.12) * 255).toString(16).padStart(2, "0")}`;
+          ctx.fill();
+        }
 
         // Outer stroke ring
         ctx.beginPath();
@@ -1270,8 +1297,8 @@ export function KnowledgeGraphCanvas({
           )}
         </div>
 
-        {/* Counter */}
-        <span className="text-[11px] text-muted font-sans whitespace-nowrap">
+        {/* Counter Badge */}
+        <span className="px-2.5 py-1 rounded-lg bg-white/80 dark:bg-[#201e1a]/80 backdrop-blur-md border border-[#e2dcd2] dark:border-[#33302b] text-xs font-medium text-ink dark:text-zinc-200 shadow-2xs font-sans whitespace-nowrap">
           {filteredSubgraph.nodes.length} nodes • {filteredSubgraph.edges.length} edges
         </span>
       </div>

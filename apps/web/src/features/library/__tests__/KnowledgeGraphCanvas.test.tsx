@@ -247,4 +247,18 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
     // Canvas should remain intact and responsive
     expect(canvas).toBeInTheDocument();
   });
+
+  it("renders node/edge count badge with prominent floating backdrop badge styling", () => {
+    render(
+      <KnowledgeGraphCanvas
+        graphData={mockGraphData}
+        isLoading={false}
+        defaultEntityType="all"
+      />
+    );
+
+    const badge = screen.getByText(/3 nodes • 2 edges/i);
+    expect(badge).toBeInTheDocument();
+    expect(badge).toHaveClass("backdrop-blur-md", "rounded-lg");
+  });
 });
