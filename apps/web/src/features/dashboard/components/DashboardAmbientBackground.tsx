@@ -59,7 +59,13 @@ export function DashboardAmbientBackground({ isHero = true }: DashboardAmbientBa
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    if (
+      !ctx ||
+      typeof ctx.createLinearGradient !== "function" ||
+      typeof ctx.createRadialGradient !== "function"
+    ) {
+      return;
+    }
 
     let animationFrameId: number | null = null;
     let meteorInterval: ReturnType<typeof setInterval> | null = null;

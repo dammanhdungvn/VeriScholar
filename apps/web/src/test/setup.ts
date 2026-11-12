@@ -62,3 +62,35 @@ if (typeof globalThis.ResizeObserver === "undefined") {
   };
 }
 
+// Mock Canvas 2D methods for jsdom
+if (typeof HTMLCanvasElement !== "undefined") {
+  const originalGetContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (contextId: string, ...args: any[]) {
+    if (contextId === "2d") {
+      const ctx = originalGetContext ? originalGetContext.call(this, contextId, ...args) : null;
+      if (ctx) {
+        if (typeof (ctx as any).createLinearGradient !== "function") {
+          (ctx as any).createLinearGradient = () => ({ addColorStop: () => {} });
+        }
+        if (typeof (ctx as any).createRadialGradient !== "function") {
+          (ctx as any).createRadialGradient = () => ({ addColorStop: () => {} });
+        }
+        return ctx;
+      }
+      return {
+        clearRect: () => {},
+        fillRect: () => {},
+        beginPath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        stroke: () => {},
+        fill: () => {},
+        arc: () => {},
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+      } as any;
+    }
+    return originalGetContext ? originalGetContext.call(this, contextId, ...args) : null;
+  };
+}
+
