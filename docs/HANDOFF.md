@@ -4,12 +4,11 @@
 
 ## 1. Trạng thái & Điểm neo Hiện tại
 * **Nhánh Git:** `main`
-* **Tiến độ vừa hoàn thành (Purge Wiki, Cluster Synthesis & Bibliometrics — Streamline Pure Knowledge Graph):**
-  1. **Purge Bibliometrics:** Loại bỏ hoàn toàn modal và router `bibliometrics` trên cả frontend (`/library`) và backend API.
-  2. **Purge Cluster Synthesis & Living Dossier:** Loại bỏ toàn bộ workspace, drawer, tab và router liên quan đến Cluster Synthesis.
-  3. **Purge Graph Wiki & Streamline Pure Knowledge Graph:** Xóa bỏ chế độ Wiki Graph, các view/tabs liên quan; chuẩn hóa `/graph` thành không gian đồ thị thực thể thuần khiết (Knowledge Graph Canvas + Ego-Graph Spotlight + PaperDeltaDrawer + Socratic Graph Assistant).
-  4. **Purge Wiki Backend Endpoints & Services:** Dọn sạch router `wiki.py`, services, schemas, migrations/tests liên quan trên backend API; chuẩn hóa GraphRAG về 3 chế độ (`local`, `global`, `hybrid`).
-  5. **Architectural & Document Consistency:** Đồng bộ North Star, Handoff và Agent Rules; đảm bảo 100% liên kết tương đối và các quy tắc vận hành bất biến.
+* **Tiến độ vừa hoàn thành (Frontend UI/UX Cosmic Galaxy Refinements):**
+  1. **Knowledge Graph (`/graph`):** Header badge pill "KNOWLEDGE GRAPH", consolidated controls dropdown, dynamic legend node counts, và trợ lý AI mặc định thu gọn dạng FAB.
+  2. **Galaxy Physics & Idle Twinkle:** Bounding force simulation chống trôi node, hiệu ứng ánh sao nhấp nháy thiên hà (idle twinkle pulse) và elevated metrics pill.
+  3. **Paper Projects (`/writing`):** Loại bỏ word count ở status bar, tinh chỉnh typography và tích hợp cosmic ambient background đồng bộ.
+  4. **My Library (`/library`):** Header icon badge màu đất nung (terracotta), badge phân loại tài liệu đa sắc trong bảng và cosmic ambient background.
 * **4 Cổng Xác Minh Bắt Buộc Đều XANH 100%:**
   1. `uv run ruff check . && uv run ruff format --check .` (0 errors).
   2. `uv run pytest` (Backend & boundary tests PASSED).
