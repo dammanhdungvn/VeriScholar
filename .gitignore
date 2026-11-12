@@ -115,6 +115,7 @@ report-datn/*.blg
 
 # Superpowers SDD workspace
 .superpowers/
+docs/superpowers/
 
 # Git Worktrees
 .worktrees/
