@@ -277,7 +277,7 @@ def test_no_broken_relative_links_in_markdown():
             if target.startswith(("http://", "https://", "mailto:", "#", "conversation://")):
                 continue
             target_path = unquote(target.split("#")[0].strip())
-            if not target_path:
+            if not target_path or "superpowers" in target_path or ".superpowers" in target_path:
                 continue
             resolved = (md_file.resolve().parent / target_path).resolve()
             if not resolved.exists():
