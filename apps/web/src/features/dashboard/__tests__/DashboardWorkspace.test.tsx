@@ -1,5 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DashboardWorkspace } from "../components/DashboardWorkspace";
 import { useWorkspaceStore } from "../stores/useWorkspaceStore";
@@ -143,16 +144,18 @@ describe("DashboardWorkspace Conditional Reader Routing", () => {
 
     render(
       <QueryClientProvider client={queryClient}>
-        <DashboardWorkspace
-          messages={[]}
-          inputText=""
-          onChangeText={vi.fn()}
-          onSend={vi.fn()}
-          isGenerating={false}
-          onStopGeneration={vi.fn()}
-          onResetChat={vi.fn()}
-          sessionId="session-1"
-        />
+        <MemoryRouter>
+          <DashboardWorkspace
+            messages={[]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={vi.fn()}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-1"
+          />
+        </MemoryRouter>
       </QueryClientProvider>
     );
 
@@ -183,20 +186,171 @@ describe("DashboardWorkspace Conditional Reader Routing", () => {
 
     render(
       <QueryClientProvider client={queryClient}>
-        <DashboardWorkspace
-          messages={[]}
-          inputText=""
-          onChangeText={vi.fn()}
-          onSend={vi.fn()}
-          isGenerating={false}
-          onStopGeneration={vi.fn()}
-          onResetChat={vi.fn()}
-          sessionId="session-1"
-        />
+        <MemoryRouter>
+          <DashboardWorkspace
+            messages={[]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={vi.fn()}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-1"
+          />
+        </MemoryRouter>
       </QueryClientProvider>
     );
 
     expect(screen.getByTestId("mock-pdf-canvas-viewer")).toBeInTheDocument();
     expect(screen.queryByTestId("mock-abstract-only-viewer")).not.toBeInTheDocument();
+  });
+});
+
+describe("DashboardWorkspace URL Synchronization (?view=references)", () => {
+  let queryClient: QueryClient;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    useWorkspaceStore.setState({
+      activeSessionId: "session-1",
+      activeDocumentId: "doc-1",
+      documentTitle: "Sample Paper",
+      activeRightTab: "chat",
+      splitRatio: 50,
+      zenMode: "none",
+    });
+
+    useReaderStore.setState({
+      activeDocumentId: "doc-1",
+      openDocumentIds: ["doc-1"],
+      currentPage: 1,
+      totalPages: 10,
+      zoomRatio: 1.0,
+      rotationDeg: 0,
+    });
+
+    vi.spyOn(documentHooks, "useDocumentsList").mockReturnValue({
+      data: {
+        data: [{ id: "doc-1", filename: "sample.pdf", title: "Sample Paper", status: "completed", is_persistent: true }],
+        meta: { total: 1, page: 1, per_page: 10, total_pages: 1 },
+      },
+      isLoading: false,
+    } as any);
+
+    vi.spyOn(documentHooks, "useDocumentDetail").mockReturnValue({
+      data: { id: "doc-1", title: "Sample Paper", access_status: "open_access_pdf" },
+      isLoading: false,
+    } as any);
+
+    vi.spyOn(documentHooks, "useDocumentStructure").mockReturnValue({ data: undefined } as any);
+    vi.spyOn(documentHooks, "useDocumentReferences").mockReturnValue({
+      data: {
+        document_id: "doc-1",
+        references: [
+          {
+            ref_index: 1,
+            raw_text: "Vaswani et al. (2017)",
+            parsed: { title: "Attention Is All You Need", authors: ["Vaswani et al."], year: 2017 },
+          },
+        ],
+      },
+    } as any);
+    vi.spyOn(documentHooks, "useDocumentSummary").mockReturnValue({ data: undefined } as any);
+    vi.spyOn(sessionHooks, "useSessionDetail").mockReturnValue({
+      data: { data: { id: "session-1", title: "Session 1", viewport_state: { page: 1 } } },
+    } as any);
+  });
+
+  it("mounts reference drawer when URL has ?view=references and closes it when clicking close button", async () => {
+    function LocationWatcher() {
+      const location = useLocation();
+      return <div data-testid="test-location">{location.pathname + location.search}</div>;
+    }
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/reading/session-1?view=references"]}>
+          <DashboardWorkspace
+            messages={[]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={vi.fn()}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-1"
+          />
+          <LocationWatcher />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    // Modal/Drawer should be open because ?view=references is present
+    expect(screen.getByTestId("smart-reference-drawer")).toBeInTheDocument();
+    expect(screen.getByTestId("test-location")).toHaveTextContent("/reading/session-1?view=references");
+
+    // Click close button
+    const closeBtn = screen.getByTestId("close-drawer-btn");
+    fireEvent.click(closeBtn);
+
+    // URL parameter view=references should be removed
+    await waitFor(() => {
+      expect(screen.getByTestId("test-location")).toHaveTextContent("/reading/session-1");
+      expect(screen.getByTestId("test-location")).not.toHaveTextContent("view=references");
+    });
+  });
+
+  it("opens reference drawer and sets view=references while preserving other search params", async () => {
+    function LocationWatcher() {
+      const location = useLocation();
+      return <div data-testid="test-location">{location.pathname + location.search}</div>;
+    }
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/reading/session-1?page=2"]}>
+          <DashboardWorkspace
+            messages={[]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={vi.fn()}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-1"
+          />
+          <LocationWatcher />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(screen.queryByTestId("smart-reference-drawer")).not.toBeInTheDocument();
+    expect(screen.getByTestId("test-location")).toHaveTextContent("/reading/session-1?page=2");
+
+    // Open overflow menu and click open references
+    const overflowMenuBtn = screen.getByTestId("viewport-overflow-menu-btn");
+    fireEvent.click(overflowMenuBtn);
+
+    const openRefBtn = screen.getByTestId("overflow-open-references-btn");
+    fireEvent.click(openRefBtn);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("smart-reference-drawer")).toBeInTheDocument();
+      expect(screen.getByTestId("test-location")).toHaveTextContent("page=2");
+      expect(screen.getByTestId("test-location")).toHaveTextContent("view=references");
+    });
+
+    // Close the drawer and ensure page=2 is still preserved
+    const closeBtn = screen.getByTestId("close-drawer-btn");
+    fireEvent.click(closeBtn);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("test-location")).toHaveTextContent("page=2");
+      expect(screen.getByTestId("test-location")).not.toHaveTextContent("view=references");
+    });
   });
 });

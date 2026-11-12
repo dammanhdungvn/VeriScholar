@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 // Mock hooks to simulate initial session & document loading
@@ -66,7 +67,9 @@ describe("DashboardWorkspace Loading State", () => {
     const { DashboardWorkspace } = await import("../components/DashboardWorkspace");
     render(
       <QueryClientProvider client={queryClient}>
-        <DashboardWorkspace />
+        <MemoryRouter>
+          <DashboardWorkspace />
+        </MemoryRouter>
       </QueryClientProvider>
     );
     

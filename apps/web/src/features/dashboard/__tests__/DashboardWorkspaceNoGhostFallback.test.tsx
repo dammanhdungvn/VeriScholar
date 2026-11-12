@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DashboardWorkspace } from "../components/DashboardWorkspace";
 import { useReaderStore } from "@/features/reader/stores/useReaderStore";
@@ -96,10 +97,12 @@ describe("DashboardWorkspace No Ghost Fallback", () => {
   it("renders Empty State and does NOT display Attention Is All You Need when session has 0 documents", () => {
     render(
       <QueryClientProvider client={queryClient}>
-        <DashboardWorkspace
-          sessionId="session-empty"
-          sessionTitle="Nghiên cứu: Empty Session"
-        />
+        <MemoryRouter>
+          <DashboardWorkspace
+            sessionId="session-empty"
+            sessionTitle="Nghiên cứu: Empty Session"
+          />
+        </MemoryRouter>
       </QueryClientProvider>
     );
 

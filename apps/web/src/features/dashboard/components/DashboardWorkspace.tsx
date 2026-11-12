@@ -1,4 +1,5 @@
-import { useState, useRef, useEffect, useMemo } from "react";
+import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   RotateCcw,
   Sparkles,
@@ -257,7 +258,24 @@ export function DashboardWorkspace({
   const [notePageNumber, setNotePageNumber] = useState(1);
   const [isStructureSheetOpen, setIsStructureSheetOpen] = useState(false);
   const [isChunksSheetOpen, setIsChunksSheetOpen] = useState(false);
-  const [isRefModalOpen, setIsRefModalOpen] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const isRefModalOpen = searchParams.get("view") === "references";
+
+  const handleOpenReferences = useCallback(() => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("view", "references");
+      return next;
+    });
+  }, [setSearchParams]);
+
+  const handleCloseReferences = useCallback(() => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete("view");
+      return next;
+    });
+  }, [setSearchParams]);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   // Academic Context Menu State (guards against accidental browser back / gestures)
@@ -854,7 +872,7 @@ export function DashboardWorkspace({
             const docId = activeDocumentId || effectiveOpenIds[0];
             if (docId) handleToggleStar(docId);
           }}
-          onOpenReferences={isRealDocument ? () => setIsRefModalOpen(true) : undefined}
+          onOpenReferences={isRealDocument ? handleOpenReferences : undefined}
           onOpenNotes={() => {
             if (!isAssistantOpen) setIsAssistantOpen(true);
             setActiveRightTab("notes");
@@ -1621,7 +1639,7 @@ export function DashboardWorkspace({
 
       <ReferenceListModal
         isOpen={isRefModalOpen}
-        onClose={() => setIsRefModalOpen(false)}
+        onClose={handleCloseReferences}
         references={documentReferences?.references || []}
         onReextract={handleReextractReferences}
         documentId={activeDocumentId && activeDocumentId !== "doc-default" ? activeDocumentId : ""}

@@ -1,5 +1,6 @@
 import { render, screen, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DashboardWorkspace } from "../components/DashboardWorkspace";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
@@ -96,16 +97,18 @@ describe("LayoutScrollAndCaretFix", () => {
     it("enforces overflow-hidden and overflow-x-hidden on the root layout container", () => {
       const { container } = render(
         <QueryClientProvider client={queryClient}>
-          <DashboardWorkspace
-            messages={[]}
-            inputText=""
-            onChangeText={vi.fn()}
-            onSend={vi.fn()}
-            isGenerating={false}
-            onStopGeneration={vi.fn()}
-            onResetChat={vi.fn()}
-            sessionId="session-1"
-          />
+          <MemoryRouter>
+            <DashboardWorkspace
+              messages={[]}
+              inputText=""
+              onChangeText={vi.fn()}
+              onSend={vi.fn()}
+              isGenerating={false}
+              onStopGeneration={vi.fn()}
+              onResetChat={vi.fn()}
+              sessionId="session-1"
+            />
+          </MemoryRouter>
         </QueryClientProvider>
       );
 
@@ -117,16 +120,18 @@ describe("LayoutScrollAndCaretFix", () => {
     it("enforces overflow-x-hidden on the chat scroll container", () => {
       render(
         <QueryClientProvider client={queryClient}>
-          <DashboardWorkspace
-            messages={[]}
-            inputText=""
-            onChangeText={vi.fn()}
-            onSend={vi.fn()}
-            isGenerating={false}
-            onStopGeneration={vi.fn()}
-            onResetChat={vi.fn()}
-            sessionId="session-1"
-          />
+          <MemoryRouter>
+            <DashboardWorkspace
+              messages={[]}
+              inputText=""
+              onChangeText={vi.fn()}
+              onSend={vi.fn()}
+              isGenerating={false}
+              onStopGeneration={vi.fn()}
+              onResetChat={vi.fn()}
+              sessionId="session-1"
+            />
+          </MemoryRouter>
         </QueryClientProvider>
       );
 
@@ -143,16 +148,18 @@ describe("LayoutScrollAndCaretFix", () => {
 
       render(
         <QueryClientProvider client={queryClient}>
-          <DashboardWorkspace
-            messages={[]}
-            inputText=""
-            onChangeText={vi.fn()}
-            onSend={vi.fn()}
-            isGenerating={false}
-            onStopGeneration={vi.fn()}
-            onResetChat={vi.fn()}
-            sessionId="session-1"
-          />
+          <MemoryRouter>
+            <DashboardWorkspace
+              messages={[]}
+              inputText=""
+              onChangeText={vi.fn()}
+              onSend={vi.fn()}
+              isGenerating={false}
+              onStopGeneration={vi.fn()}
+              onResetChat={vi.fn()}
+              sessionId="session-1"
+            />
+          </MemoryRouter>
         </QueryClientProvider>
       );
 

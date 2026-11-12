@@ -1,5 +1,6 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DashboardWorkspace } from "../components/DashboardWorkspace";
 import { useWorkspaceStore } from "../stores/useWorkspaceStore";
@@ -96,17 +97,19 @@ describe("DashboardAlphaXivLayout", () => {
 
     render(
       <QueryClientProvider client={queryClient}>
-        <DashboardWorkspace
-          messages={[]}
-          inputText=""
-          onChangeText={vi.fn()}
-          onSend={vi.fn()}
-          isGenerating={false}
-          onStopGeneration={vi.fn()}
-          onResetChat={handleResetChat}
-          sessionId="session-1"
-          initialAssistantOpen={false}
-        />
+        <MemoryRouter>
+          <DashboardWorkspace
+            messages={[]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={vi.fn()}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={handleResetChat}
+            sessionId="session-1"
+            initialAssistantOpen={false}
+          />
+        </MemoryRouter>
       </QueryClientProvider>
     );
 
@@ -149,17 +152,19 @@ describe("DashboardAlphaXivLayout", () => {
   it("does not render top VerticalEdgeDock and preserves single corner FAB", () => {
     render(
       <QueryClientProvider client={queryClient}>
-        <DashboardWorkspace
-          messages={[]}
-          inputText=""
-          onChangeText={vi.fn()}
-          onSend={vi.fn()}
-          isGenerating={false}
-          onStopGeneration={vi.fn()}
-          onResetChat={vi.fn()}
-          sessionId="session-1"
-          initialAssistantOpen={false}
-        />
+        <MemoryRouter>
+          <DashboardWorkspace
+            messages={[]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={vi.fn()}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-1"
+            initialAssistantOpen={false}
+          />
+        </MemoryRouter>
       </QueryClientProvider>
     );
 

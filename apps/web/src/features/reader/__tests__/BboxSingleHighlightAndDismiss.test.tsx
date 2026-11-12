@@ -1,5 +1,6 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BboxHighlightLayer } from "../components/BboxHighlightLayer";
 import { useReaderStore } from "../stores/useReaderStore";
@@ -225,16 +226,18 @@ describe("BboxSingleHighlightAndDismiss", () => {
 
       render(
         <QueryClientProvider client={queryClient}>
-          <DashboardWorkspace
-            messages={messages}
-            inputText=""
-            onChangeText={vi.fn()}
-            onSend={vi.fn()}
-            isGenerating={false}
-            onStopGeneration={vi.fn()}
-            onResetChat={vi.fn()}
-            sessionId="session-1"
-          />
+          <MemoryRouter>
+            <DashboardWorkspace
+              messages={messages}
+              inputText=""
+              onChangeText={vi.fn()}
+              onSend={vi.fn()}
+              isGenerating={false}
+              onStopGeneration={vi.fn()}
+              onResetChat={vi.fn()}
+              sessionId="session-1"
+            />
+          </MemoryRouter>
         </QueryClientProvider>
       );
 
