@@ -41,7 +41,19 @@ class LocalStorageAdapter(IBlobStoragePort):
         pdf_path = self.base_dir / prefix1 / prefix2 / f"{clean_hash}.pdf"
         if pdf_path.is_file():
             return pdf_path
-        return self.base_dir / prefix1 / prefix2 / clean_hash
+        raw_path = self.base_dir / prefix1 / prefix2 / clean_hash
+        if raw_path.is_file():
+            return raw_path
+        # Defensive fallback: check alternate apps/storage/blobs directory if present
+        alt_base = self.base_dir.parent / "apps" / "storage" / "blobs"
+        alt_path = alt_base / prefix1 / prefix2 / clean_hash
+        if alt_path.is_file():
+            return alt_path
+        alt_root_base = self.base_dir.parent.parent / "apps" / "storage" / "blobs"
+        alt_root_path = alt_root_base / prefix1 / prefix2 / clean_hash
+        if alt_root_path.is_file():
+            return alt_root_path
+        return raw_path
 
     def get_blob_path(self, content_hash: str) -> str:
         """Return canonical 2-tier partitioned storage relative path for given content hash."""
