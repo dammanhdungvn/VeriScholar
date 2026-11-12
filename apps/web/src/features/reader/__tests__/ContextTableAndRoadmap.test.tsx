@@ -96,7 +96,7 @@ describe("BridgeHintCard Component", () => {
   });
 });
 
-describe("SmartReferenceDrawer 3-Column Context Table", () => {
+describe("SmartReferenceDrawer 5-Column Paginated Table", () => {
   const mockReferences = [
     {
       ref_index: 1,
@@ -146,7 +146,7 @@ describe("SmartReferenceDrawer 3-Column Context Table", () => {
     vi.clearAllMocks();
   });
 
-  it("renders 3 columns properly with paper details, open access URL, and action buttons", () => {
+  it("renders 5 columns properly with standardized English keywords, badges, and actions", () => {
     render(
       <SmartReferenceDrawer
         isOpen={true}
@@ -157,37 +157,97 @@ describe("SmartReferenceDrawer 3-Column Context Table", () => {
       />
     );
 
-    // Verify 3 column headers exist
-    expect(screen.getByRole("columnheader", { name: /Thông tin bài báo/i })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: /Nguồn gốc|Liên kết/i })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: /Hành động/i })).toBeInTheDocument();
+    // Verify 5 column headers exist
+    expect(screen.getByRole("columnheader", { name: /^Document$/i })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /^Authors$/i })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /^Year$/i })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /^Status$/i })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /^Actions$/i })).toBeInTheDocument();
 
-    // Column 1 checks:
-    // - Index, title, authors, year, DOI / arXiv
+    // Column 1: Document details
     expect(screen.getByText(/Attention Is All You Need/i)).toBeInTheDocument();
     expect(screen.getByText(/\[1\]/i)).toBeInTheDocument();
-    expect(screen.getByText(/Vaswani et al\./i)).toBeInTheDocument();
     expect(screen.getByText(/arXiv: 1706\.03762/i)).toBeInTheDocument();
-    // Status badges:
-    // ref 1 and 3 have open access -> 🟢 Có sẵn PDF
-    expect(screen.getAllByText(/🟢 Có sẵn PDF/i).length).toBeGreaterThan(0);
-    // ref 2 has paywalled/abstract only -> 🔒 Abstract Only or 🟡 Chỉ có Abstract
-    expect(screen.getByText(/🔒 Abstract Only|🟡 Chỉ có Abstract/i)).toBeInTheDocument();
 
-    // Column 2 checks:
-    // Link to origin URL with external link
+    // Column 2: Authors
+    expect(screen.getByText("Vaswani et al.")).toBeInTheDocument();
+    expect(screen.getByText("He et al.")).toBeInTheDocument();
+
+    // Column 3: Year
+    expect(screen.getByText("2017")).toBeInTheDocument();
+    expect(screen.getByText("2016")).toBeInTheDocument();
+
+    // Column 4: Standardized English status badges
+    // Ref 1 (open access, not in session) -> OPEN ACCESS
+    expect(screen.getAllByText("OPEN ACCESS").length).toBeGreaterThan(0);
+    // Ref 2 (in session) -> IN SESSION takes precedence
+    expect(screen.getByText("IN SESSION")).toBeInTheDocument();
+
+    // Column 5: Action buttons
+    const ingestButtons = screen.getAllByRole("button", { name: /Ingest/i });
+    expect(ingestButtons.length).toBeGreaterThan(0);
+
+    const removeButtons = screen.getAllByRole("button", { name: /Remove/i });
+    expect(removeButtons.length).toBeGreaterThan(0);
+
+    // External link
     const links = screen.getAllByRole("link");
     const arxivLink = links.find((l) => l.getAttribute("href")?.includes("arxiv.org"));
     expect(arxivLink).toBeInTheDocument();
+  });
 
-    // Column 3 checks:
-    // ref 1 is not in session -> [➕ Thêm vào chat]
-    // ref 2 is in session -> [🗑️ Xóa khỏi chat]
-    const addButtons = screen.getAllByRole("button", { name: /Thêm vào chat/i });
-    expect(addButtons.length).toBeGreaterThan(0);
+  it("renders pagination controls and supports page size changes", () => {
+    const manyReferences = Array.from({ length: 25 }, (_, i) => ({
+      ref_index: i + 1,
+      raw_text: `Author ${i + 1} (2020). Paper Title ${i + 1}.`,
+      parsed_title: `Paper Title ${i + 1}`,
+      parsed_authors: [`Author ${i + 1}`],
+      parsed_year: 2020,
+      doi: `10.1000/ref${i + 1}`,
+      arxiv_id: null,
+      access_status: "open_access_pdf",
+      pdf_url: null,
+      landing_url: `https://doi.org/10.1000/ref${i + 1}`,
+      is_in_session: false,
+      resolved_document_id: null,
+    }));
 
-    const removeButtons = screen.getAllByRole("button", { name: /Xóa khỏi chat|Gỡ khỏi phiên/i });
-    expect(removeButtons.length).toBeGreaterThan(0);
+    render(
+      <SmartReferenceDrawer
+        isOpen={true}
+        onClose={vi.fn()}
+        documentId="source-doc-id"
+        sessionId="active-session-id"
+        references={manyReferences as any}
+      />
+    );
+
+    // Default pageSize is 10: page 1 shows Paper Title 1 to 10
+    expect(screen.getByText("Paper Title 1")).toBeInTheDocument();
+    expect(screen.getByText("Paper Title 10")).toBeInTheDocument();
+    expect(screen.queryByText("Paper Title 11")).not.toBeInTheDocument();
+
+    // Pagination info
+    expect(screen.getByTestId("ref-pagination-info")).toHaveTextContent(
+      /Showing 1 to 10 of 25 references/i
+    );
+
+    // Click Next
+    const nextBtn = screen.getByTestId("ref-pagination-next");
+    fireEvent.click(nextBtn);
+
+    // Page 2 shows Paper Title 11 to 20
+    expect(screen.getByText("Paper Title 11")).toBeInTheDocument();
+    expect(screen.queryByText("Paper Title 1")).not.toBeInTheDocument();
+
+    // Change page size to 20
+    const pageSizeSelect = screen.getByRole("combobox", { name: /Rows per page/i });
+    fireEvent.change(pageSizeSelect, { target: { value: "20" } });
+
+    // Page resets to 1, showing 20 items
+    expect(screen.getByText("Paper Title 1")).toBeInTheDocument();
+    expect(screen.getByText("Paper Title 20")).toBeInTheDocument();
+    expect(screen.queryByText("Paper Title 21")).not.toBeInTheDocument();
   });
 
   it("filters reference list quickly via search input (title, author, DOI/arXiv)", () => {
