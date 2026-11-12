@@ -2,7 +2,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
-import { WikiGraphWorkspaceView } from "../components/WikiGraphWorkspaceView";
+import { KnowledgeGraphWorkspaceView } from "../components/KnowledgeGraphWorkspaceView";
 import { GraphAssistantPane } from "../components/GraphAssistantPane";
 import { libraryApi } from "@/features/library/api/libraryApi";
 import { documentsApi } from "@/features/documents/api/documentsApi";
@@ -114,7 +114,7 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
   });
 
   it("renders GraphAssistantPane in WikiGraphWorkspaceView with toggle button to expand/collapse", async () => {
-    renderWithProviders(<WikiGraphWorkspaceView />);
+    renderWithProviders(<KnowledgeGraphWorkspaceView />);
 
     // Toggle button in header
     const assistantToggleBtn = screen.getByTestId("assistant-toggle-btn");
@@ -224,7 +224,7 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
       return new Response("Not found", { status: 404 });
     });
 
-    renderWithProviders(<WikiGraphWorkspaceView />);
+    renderWithProviders(<KnowledgeGraphWorkspaceView />);
 
     // Open assistant first
     fireEvent.click(screen.getByTestId("assistant-toggle-btn"));
@@ -335,7 +335,7 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
   });
 
   it("renders floating FAB button when assistant is collapsed and clicking reopens it", async () => {
-    renderWithProviders(<WikiGraphWorkspaceView />);
+    renderWithProviders(<KnowledgeGraphWorkspaceView />);
 
     // Default: assistant is collapsed on load, floating FAB is visible with bottom-20 offset
     const fabBtn = screen.getByTestId("graph-assistant-fab");
@@ -368,7 +368,7 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
 
   it("allows resizing the assistant drawer via pointer drag handle", async () => {
     Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 1200 });
-    renderWithProviders(<WikiGraphWorkspaceView />);
+    renderWithProviders(<KnowledgeGraphWorkspaceView />);
 
     // Open assistant first
     fireEvent.click(screen.getByTestId("assistant-toggle-btn"));

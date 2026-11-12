@@ -2,11 +2,11 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
-import { WikiGraphWorkspaceView } from "../components/WikiGraphWorkspaceView";
+import { KnowledgeGraphWorkspaceView } from "../components/KnowledgeGraphWorkspaceView";
 import { FolderCard } from "@/features/library/components/FolderCard";
 import { libraryApi } from "@/features/library/api/libraryApi";
 import { foldersApi } from "@/features/library/api/foldersApi";
-import { useWikiGraphStore } from "../stores/useWikiGraphStore";
+import { useKnowledgeGraphStore } from "../stores/useKnowledgeGraphStore";
 import type { FolderItem } from "@/features/library/types";
 
 beforeAll(() => {
@@ -95,7 +95,7 @@ function renderWithProviders(ui: React.ReactElement, initialRoute: string = "/gr
 describe("Folder-Scoped Knowledge Graph Workspace", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    useWikiGraphStore.getState().reset();
+    useKnowledgeGraphStore.getState().reset();
 
     vi.spyOn(foldersApi, "listFolders").mockResolvedValue(mockFolders);
 
@@ -117,7 +117,7 @@ describe("Folder-Scoped Knowledge Graph Workspace", () => {
   });
 
   it("Mounting inside /graph?folder=folder-arch initializes selectedFolderId === 'folder-arch' and calls graph scoped to folder-arch", async () => {
-    renderWithProviders(<WikiGraphWorkspaceView />, "/graph?folder=folder-arch");
+    renderWithProviders(<KnowledgeGraphWorkspaceView />, "/graph?folder=folder-arch");
 
     // Scope Pill should exist
     const scopePill = await screen.findByTestId("folder-scope-pill");
@@ -127,7 +127,7 @@ describe("Folder-Scoped Knowledge Graph Workspace", () => {
     });
 
     // Store holds selectedFolderId
-    expect(useWikiGraphStore.getState().selectedFolderId).toBe("folder-arch");
+    expect(useKnowledgeGraphStore.getState().selectedFolderId).toBe("folder-arch");
 
     // API called with folderId === 'folder-arch' and includeSubfolders === true
     await waitFor(() => {
@@ -140,7 +140,7 @@ describe("Folder-Scoped Knowledge Graph Workspace", () => {
   });
 
   it("Clicking folder-scope-pill dropdown and picking another folder updates ?folder=folder-ai and refetches for folder-ai", async () => {
-    renderWithProviders(<WikiGraphWorkspaceView />, "/graph?folder=folder-arch");
+    renderWithProviders(<KnowledgeGraphWorkspaceView />, "/graph?folder=folder-arch");
 
     const scopePill = await screen.findByTestId("folder-scope-pill");
     fireEvent.click(scopePill);
@@ -156,7 +156,7 @@ describe("Folder-Scoped Knowledge Graph Workspace", () => {
     });
 
     // Store sets selectedFolderId
-    expect(useWikiGraphStore.getState().selectedFolderId).toBe("folder-ai");
+    expect(useKnowledgeGraphStore.getState().selectedFolderId).toBe("folder-ai");
 
     // Refetched for folder-ai
     await waitFor(() => {
@@ -169,7 +169,7 @@ describe("Folder-Scoped Knowledge Graph Workspace", () => {
   });
 
   it("Clicking 'Toàn bộ thư viện' in scope dropdown removes ?folder param and resets folder scope", async () => {
-    renderWithProviders(<WikiGraphWorkspaceView />, "/graph?folder=folder-arch");
+    renderWithProviders(<KnowledgeGraphWorkspaceView />, "/graph?folder=folder-arch");
 
     const scopePill = await screen.findByTestId("folder-scope-pill");
     fireEvent.click(scopePill);
@@ -181,14 +181,14 @@ describe("Folder-Scoped Knowledge Graph Workspace", () => {
       expect(screen.getByTestId("current-location").textContent).toBe("/graph");
     });
 
-    expect(useWikiGraphStore.getState().selectedFolderId).toBeNull();
+    expect(useKnowledgeGraphStore.getState().selectedFolderId).toBeNull();
     await waitFor(() => {
       expect(libraryApi.getLibraryGraph).toHaveBeenCalledWith(null, true, expect.anything());
     });
   });
 
   it("Toggling 'Bao gồm thư mục con' checkbox updates includeSubfolders and refetches scoped queries with false", async () => {
-    renderWithProviders(<WikiGraphWorkspaceView />, "/graph?folder=folder-arch");
+    renderWithProviders(<KnowledgeGraphWorkspaceView />, "/graph?folder=folder-arch");
 
     const scopePill = await screen.findByTestId("folder-scope-pill");
     fireEvent.click(scopePill);
@@ -199,7 +199,7 @@ describe("Folder-Scoped Knowledge Graph Workspace", () => {
     fireEvent.click(subfoldersCheckbox);
     expect(subfoldersCheckbox).not.toBeChecked();
 
-    expect(useWikiGraphStore.getState().includeSubfolders).toBe(false);
+    expect(useKnowledgeGraphStore.getState().includeSubfolders).toBe(false);
 
     await waitFor(() => {
       expect(libraryApi.getLibraryGraph).toHaveBeenCalledWith(

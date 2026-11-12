@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export interface WikiGraphState {
+export interface KnowledgeGraphState {
   activeThreadId: string | null;
   pendingAssistantPrompt: string | null;
   selectedFolderId: string | null;
@@ -14,7 +14,9 @@ export interface WikiGraphState {
   reset: () => void;
 }
 
-export const useWikiGraphStore = create<WikiGraphState>((set) => ({
+export type WikiGraphState = KnowledgeGraphState;
+
+export const useKnowledgeGraphStore = create<KnowledgeGraphState>((set) => ({
   activeThreadId: null,
   pendingAssistantPrompt: null,
   selectedFolderId: null,
@@ -39,3 +41,5 @@ export const useWikiGraphStore = create<WikiGraphState>((set) => ({
       selectedNodeId: null,
     }),
 }));
+
+export const useWikiGraphStore = useKnowledgeGraphStore;

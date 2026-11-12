@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
 import { GraphAssistantPane } from "../components/GraphAssistantPane";
 import { libraryApi } from "@/features/library/api/libraryApi";
-import { useWikiGraphStore } from "../stores/useWikiGraphStore";
+import { useKnowledgeGraphStore } from "../stores/useKnowledgeGraphStore";
 
 function renderWithProviders(ui: React.ReactElement) {
   const queryClient = new QueryClient({
@@ -27,7 +27,7 @@ describe("GraphAssistantMultiThread", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    useWikiGraphStore.getState().reset();
+    useKnowledgeGraphStore.getState().reset();
     vi.spyOn(libraryApi, "createGraphThread").mockResolvedValue({
       id: "thread-default-id",
       title: "New Thread",

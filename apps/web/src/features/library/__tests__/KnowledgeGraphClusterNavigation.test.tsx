@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { KnowledgeGraphCanvas } from "../components/KnowledgeGraphCanvas";
-import { WikiGraphWorkspaceView } from "@/features/wiki/components/WikiGraphWorkspaceView";
+import { KnowledgeGraphWorkspaceView } from "@/features/graph/components/KnowledgeGraphWorkspaceView";
 import { libraryApi } from "../api/libraryApi";
 
 beforeAll(() => {
@@ -124,7 +124,7 @@ describe("KnowledgeGraphClusterNavigation", () => {
     it("does not render cluster synthesis or cluster dossier buttons in toolbar when a community is active", async () => {
       vi.mocked(libraryApi.getLibraryGraph).mockResolvedValue(mockGraphData as any);
 
-      renderWithProviders(<WikiGraphWorkspaceView />);
+      renderWithProviders(<KnowledgeGraphWorkspaceView />);
 
       await waitFor(() => {
         expect(screen.getByLabelText(/Filter by community/i)).toBeInTheDocument();

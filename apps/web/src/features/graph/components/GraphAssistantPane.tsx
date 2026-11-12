@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { documentsApi } from "@/features/documents/api/documentsApi";
 import { libraryApi } from "@/features/library/api/libraryApi";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
-import { useWikiGraphStore } from "../stores/useWikiGraphStore";
+import { useKnowledgeGraphStore } from "../stores/useKnowledgeGraphStore";
 import {
   UnifiedAssistantMessageList,
   UnifiedAssistantComposer,
@@ -76,8 +76,6 @@ function getToolDisplayInfo(name: string): string {
       return "Knowledge Graph Search";
     case "spotlight_canvas_subgraph":
       return "Spotlight Canvas Subgraph";
-    case "open_wiki_section":
-      return "Open Wiki Article";
     case "search_academic_web_arxiv":
       return "ArXiv Academic Search";
     default:
@@ -119,10 +117,10 @@ export function GraphAssistantPane({
   const storeSelectedModel = useDashboardStore((s) => s.selectedModel);
   const reasoningEffort = useDashboardStore((s) => s.reasoningEffort);
 
-  const storeThreadId = useWikiGraphStore((s) => s.activeThreadId);
-  const setStoreThreadId = useWikiGraphStore((s) => s.setActiveThreadId);
-  const pendingAssistantPrompt = useWikiGraphStore((s) => s.pendingAssistantPrompt);
-  const setPendingAssistantPrompt = useWikiGraphStore((s) => s.setPendingAssistantPrompt);
+  const storeThreadId = useKnowledgeGraphStore((s) => s.activeThreadId);
+  const setStoreThreadId = useKnowledgeGraphStore((s) => s.setActiveThreadId);
+  const pendingAssistantPrompt = useKnowledgeGraphStore((s) => s.pendingAssistantPrompt);
+  const setPendingAssistantPrompt = useKnowledgeGraphStore((s) => s.setPendingAssistantPrompt);
 
   const activeThreadIdState =
     controlledThreadId !== undefined ? controlledThreadId : storeThreadId;

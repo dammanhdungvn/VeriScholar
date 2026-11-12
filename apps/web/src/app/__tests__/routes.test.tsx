@@ -13,7 +13,7 @@ import { DashboardContainer } from "@/features/dashboard/components/DashboardCon
 import { DashboardTaskbar } from "@/features/dashboard/components/DashboardTaskbar";
 import { DiscoveryPage } from "@/features/discovery/components/DiscoveryPage";
 import { LibraryPage } from "@/features/library/components/LibraryPage";
-import { WikiGraphPage } from "@/features/wiki/components/WikiGraphPage";
+import { KnowledgeGraphPage } from "@/features/graph/components/KnowledgeGraphPage";
 import { WritingWorkspace } from "@/features/writing/components/WritingWorkspace";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 import { useWorkspaceStore } from "@/features/dashboard/stores/useWorkspaceStore";
@@ -34,7 +34,28 @@ vi.mock("@/features/reader/components/AbstractOnlyViewer", () => ({
   AbstractOnlyViewer: () => <div data-testid="mock-abstract-only-viewer">Abstract Viewer</div>,
 }));
 
-vi.mock("@/features/wiki/components/WikiGraphWorkspaceView", () => ({
+vi.mock("@/features/graph/components/KnowledgeGraphWorkspaceView", () => ({
+  KnowledgeGraphWorkspaceView: ({
+    onSelectDocument,
+  }: {
+    onSelectDocument: (doc: { id: string; title?: string; filename: string }) => void;
+  }) => (
+    <div data-testid="mock-wiki-graph-view">
+      <button
+        type="button"
+        data-testid="wiki-open-doc-btn"
+        onClick={() =>
+          onSelectDocument({
+            id: "doc-wiki-1",
+            title: "GraphRAG Paper",
+            filename: "graphrag.pdf",
+          })
+        }
+      >
+        Open Wiki Doc
+      </button>
+    </div>
+  ),
   WikiGraphWorkspaceView: ({
     onSelectDocument,
   }: {
@@ -423,12 +444,12 @@ describe("Semantic Frontend Routes (/reading/:sessionId & /search)", () => {
     });
     unmountLib();
 
-    // 2. WikiGraphPage
+    // 2. KnowledgeGraphPage
     mockCreateSession.mockResolvedValueOnce({ id: "sess-wiki-444", title: "Research: GraphRAG" });
     const { unmount: unmountWiki } = render(
       <QueryClientProvider client={createTestQueryClient()}>
         <MemoryRouter initialEntries={["/graph"]}>
-          <WikiGraphPage />
+          <KnowledgeGraphPage />
           <Locationprobe />
         </MemoryRouter>
       </QueryClientProvider>

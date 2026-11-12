@@ -1,7 +1,7 @@
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { MobileDashboardHeader } from "@/features/dashboard/components/MobileDashboardHeader";
-import { WikiGraphWorkspaceView } from "./WikiGraphWorkspaceView";
+import { KnowledgeGraphWorkspaceView } from "./KnowledgeGraphWorkspaceView";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 import { useWorkspaceStore } from "@/features/dashboard/stores/useWorkspaceStore";
 import { useReaderStore } from "@/features/reader/stores/useReaderStore";
@@ -9,7 +9,7 @@ import { useDashboardSessions } from "@/features/dashboard/hooks/useDashboardSes
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
 import { SESSION_QUERY_KEYS } from "@/features/sessions/hooks/useSessionsQuery";
 
-export function WikiGraphPage() {
+export function KnowledgeGraphPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toggleSidebar = useDashboardStore((s) => s.toggleSidebar);
@@ -54,8 +54,10 @@ export function WikiGraphPage() {
         onNewSession={handleNewSession}
       />
       <div className="flex-1 flex flex-col h-full overflow-hidden">
-        <WikiGraphWorkspaceView onSelectDocument={handleSelectDocument} />
+        <KnowledgeGraphWorkspaceView onSelectDocument={handleSelectDocument} />
       </div>
     </div>
   );
 }
+
+export const WikiGraphPage = KnowledgeGraphPage;

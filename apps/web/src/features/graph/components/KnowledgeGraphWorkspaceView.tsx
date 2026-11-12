@@ -13,16 +13,18 @@ import { PaperDeltaDrawer } from "@/features/library/components/PaperDeltaDrawer
 import { GraphAssistantPane } from "./GraphAssistantPane";
 import { libraryApi } from "@/features/library/api/libraryApi";
 import { useFoldersListQuery } from "@/features/library/hooks/useFolderQueries";
-import { useWikiGraphStore } from "../stores/useWikiGraphStore";
+import { useKnowledgeGraphStore } from "../stores/useKnowledgeGraphStore";
 import type {
   LibraryGraphNode,
   FolderItem,
 } from "@/features/library/types";
 import { cn } from "@/lib/utils";
 
-export interface WikiGraphWorkspaceViewProps {
+export interface KnowledgeGraphWorkspaceViewProps {
   onSelectDocument?: (doc: { id: string; title?: string; filename: string }) => void;
 }
+
+export type WikiGraphWorkspaceViewProps = KnowledgeGraphWorkspaceViewProps;
 
 interface FlatFolderNode {
   id: string;
@@ -71,24 +73,24 @@ function buildFolderHierarchy(folders: FolderItem[]): FlatFolderNode[] {
   return result;
 }
 
-export function WikiGraphWorkspaceView({
+export function KnowledgeGraphWorkspaceView({
   onSelectDocument,
-}: WikiGraphWorkspaceViewProps) {
+}: KnowledgeGraphWorkspaceViewProps) {
   const [searchParams, setSearchParams] = useSearchParams();
   const focusParam = searchParams.get("focus");
   const urlThreadId = searchParams.get("thread");
 
-  const activeThreadId = useWikiGraphStore((s) => s.activeThreadId);
-  const setActiveThreadId = useWikiGraphStore((s) => s.setActiveThreadId);
-  const setSelectedFolderId = useWikiGraphStore((s) => s.setSelectedFolderId);
-  const includeSubfolders = useWikiGraphStore((s) => s.includeSubfolders);
-  const setIncludeSubfolders = useWikiGraphStore((s) => s.setIncludeSubfolders);
+  const activeThreadId = useKnowledgeGraphStore((s) => s.activeThreadId);
+  const setActiveThreadId = useKnowledgeGraphStore((s) => s.setActiveThreadId);
+  const setSelectedFolderId = useKnowledgeGraphStore((s) => s.setSelectedFolderId);
+  const includeSubfolders = useKnowledgeGraphStore((s) => s.includeSubfolders);
+  const setIncludeSubfolders = useKnowledgeGraphStore((s) => s.setIncludeSubfolders);
 
   const folderParam = searchParams.get("folder")?.trim() || null;
   const selectedFolderId = folderParam;
 
   useEffect(() => {
-    if (useWikiGraphStore.getState().selectedFolderId !== folderParam) {
+    if (useKnowledgeGraphStore.getState().selectedFolderId !== folderParam) {
       setSelectedFolderId(folderParam);
     }
   }, [folderParam, setSelectedFolderId]);
@@ -141,7 +143,7 @@ export function WikiGraphWorkspaceView({
     }
   };
 
-  const pendingAssistantPrompt = useWikiGraphStore((s) => s.pendingAssistantPrompt);
+  const pendingAssistantPrompt = useKnowledgeGraphStore((s) => s.pendingAssistantPrompt);
   useEffect(() => {
     if (pendingAssistantPrompt && !isAssistantOpen) {
       setIsAssistantOpen(true);
@@ -562,3 +564,6 @@ export function WikiGraphWorkspaceView({
     </div>
   );
 }
+
+export const WikiGraphWorkspaceView = KnowledgeGraphWorkspaceView;
+

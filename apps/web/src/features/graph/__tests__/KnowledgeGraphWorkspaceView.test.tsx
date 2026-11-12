@@ -2,7 +2,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
-import { WikiGraphWorkspaceView } from "../components/WikiGraphWorkspaceView";
+import { KnowledgeGraphWorkspaceView } from "../components/KnowledgeGraphWorkspaceView";
 import { libraryApi } from "@/features/library/api/libraryApi";
 
 beforeAll(() => {
@@ -43,7 +43,7 @@ function renderWithProviders(ui: React.ReactElement) {
   );
 }
 
-describe("WikiGraphWorkspaceView Component", () => {
+describe("KnowledgeGraphWorkspaceView Component", () => {
   it("renders pure Knowledge Graph workspace directly without a mode switcher tab bar", async () => {
     vi.spyOn(libraryApi, "getLibraryGraph").mockResolvedValue({
       nodes: [
@@ -62,7 +62,7 @@ describe("WikiGraphWorkspaceView Component", () => {
       total_edges: 0,
     });
 
-    renderWithProviders(<WikiGraphWorkspaceView />);
+    renderWithProviders(<KnowledgeGraphWorkspaceView />);
 
     expect(screen.getByTestId("wiki-graph-workspace")).toBeInTheDocument();
     // Mode switcher tab bar and Wiki Graph tab must be completely purged
@@ -138,7 +138,7 @@ describe("WikiGraphWorkspaceView Component", () => {
       descendants: [],
     });
 
-    renderWithProviders(<WikiGraphWorkspaceView />);
+    renderWithProviders(<KnowledgeGraphWorkspaceView />);
 
     // Verify 3-Second Technical Delta Drawer renders with Vietnamese labels
     expect(await screen.findByText(/Nền tảng kế thừa/i)).toBeInTheDocument();
@@ -169,7 +169,7 @@ describe("WikiGraphWorkspaceView Component", () => {
       total_edges: 0,
     });
 
-    renderWithProviders(<WikiGraphWorkspaceView />);
+    renderWithProviders(<KnowledgeGraphWorkspaceView />);
 
     expect(screen.queryByTestId("cluster-dossier-toggle-btn")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Cluster Dossier ↗/i })).not.toBeInTheDocument();
@@ -210,7 +210,7 @@ describe("WikiGraphWorkspaceView Component", () => {
       },
     });
 
-    renderWithProviders(<WikiGraphWorkspaceView onSelectDocument={onSelectDocMock} />);
+    renderWithProviders(<KnowledgeGraphWorkspaceView onSelectDocument={onSelectDocMock} />);
 
     expect(await screen.findByText(/Nền tảng kế thừa/i)).toBeInTheDocument();
 
@@ -262,7 +262,7 @@ describe("WikiGraphWorkspaceView Component", () => {
       },
     });
 
-    renderWithProviders(<WikiGraphWorkspaceView />);
+    renderWithProviders(<KnowledgeGraphWorkspaceView />);
 
     await waitFor(() => {
       // Paper delta drawer is open, assistant container should be collapsed automatically on <1600px
@@ -303,7 +303,7 @@ describe("WikiGraphWorkspaceView Component", () => {
       },
     });
 
-    renderWithProviders(<WikiGraphWorkspaceView />);
+    renderWithProviders(<KnowledgeGraphWorkspaceView />);
 
     // Open assistant on ultrawide
     fireEvent.click(screen.getByTestId("assistant-toggle-btn"));
@@ -317,7 +317,7 @@ describe("WikiGraphWorkspaceView Component", () => {
 
   it("renders toolbar header with height h-14 to match /search and global constraints", () => {
     window.history.pushState({}, "", "/graph");
-    renderWithProviders(<WikiGraphWorkspaceView />);
+    renderWithProviders(<KnowledgeGraphWorkspaceView />);
     const header = document.querySelector("header");
     expect(header).toBeInTheDocument();
     expect(header?.className).toContain("h-14");
