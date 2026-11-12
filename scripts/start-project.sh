@@ -383,9 +383,9 @@ start_daemon() {
     echo ""
     print_banner
     log_success "VeriScholar started successfully in background."
-    echo -e "  To check status:   ${BOLD}./start-project.sh --status${NC}"
-    echo -e "  To stream logs:    ${BOLD}./start-project.sh --logs${NC}"
-    echo -e "  To stop services:  ${BOLD}./start-project.sh --stop${NC}\n"
+    echo -e "  To check status:   ${BOLD}npm run status${NC} (or bash scripts/start-project.sh --status)"
+    echo -e "  To stream logs:    ${BOLD}bash scripts/start-project.sh --logs${NC}"
+    echo -e "  To stop services:  ${BOLD}npm run stop${NC} (or bash scripts/start-project.sh --stop)\n"
 }
 
 # ------------------------------------------------------------------------------
@@ -464,7 +464,8 @@ show_help() {
 VeriScholar Application Launcher (start-project)
 
 Usage:
-  ./start-project.sh [command|option]
+  bash scripts/start-project.sh [command|option]
+  npm run [start|dev|status|stop]
 
 Commands & Options:
   (no args)             Auto-detect mode (foreground if interactive terminal, daemon if scripted)
