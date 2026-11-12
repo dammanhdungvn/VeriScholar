@@ -1,9 +1,10 @@
 """Reference domain entity and parsing logic for scientific documents."""
 
 import re
+from typing import Self
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class ParsedReferenceInfo(BaseModel):
@@ -55,6 +56,16 @@ class ResolvedAcademicReference(BaseModel):
             "for public academic graph promotion"
         ),
     )
+    access_status: str = Field(
+        default="abstract_only",
+        description="Access status ('open_access_pdf' or 'abstract_only')",
+    )
+
+    @model_validator(mode="after")
+    def _sync_access_status(self) -> Self:
+        if self.open_access_pdf_url and self.access_status == "abstract_only":
+            self.access_status = "open_access_pdf"
+        return self
 
 
 def has_public_academic_identifier(reference: ResolvedAcademicReference) -> bool:

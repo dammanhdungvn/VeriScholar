@@ -16,6 +16,7 @@ import structlog
 from api.services.ai_tracing_service import AITracingService, pseudonymize_user_id
 from api.services.query_decomposer import QueryDecomposer
 from core.ports.scholarly_search import IScholarlySearchPort, ScholarlyPaperSearchResult
+from core.services.exa_resolver import detect_acl, detect_openreview
 
 ScholarlyPaperMetadata = ScholarlyPaperSearchResult
 SEARCH_CACHE_TTL_SECONDS = 300.0
@@ -436,6 +437,24 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
             pdf_url = f"https://arxiv.org/pdf/{arxiv_id}.pdf"
         elif url and url.lower().endswith(".pdf"):
             pdf_url = url
+
+        # Multi-source open-access detection (Free-First: OpenReview, ACL, Semantic Scholar)
+        if not pdf_url and url:
+            or_id = detect_openreview(url)
+            if or_id:
+                pdf_url = f"https://openreview.net/pdf?id={or_id}"
+        if not pdf_url and url:
+            acl_id = detect_acl(url)
+            if acl_id:
+                pdf_url = f"https://aclanthology.org/{acl_id}.pdf"
+        if not pdf_url:
+            oa_pdf = item.get("openAccessPdf")
+            if isinstance(oa_pdf, dict) and oa_pdf.get("url"):
+                pdf_url = str(oa_pdf["url"])
+            elif item.get("open_access_pdf_url"):
+                pdf_url = str(item["open_access_pdf_url"])
+            elif item.get("pdf_url"):
+                pdf_url = str(item["pdf_url"])
 
         access_status = "open_access_pdf" if pdf_url else "abstract_only"
 

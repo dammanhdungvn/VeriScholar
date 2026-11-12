@@ -1,5 +1,6 @@
 """API Endpoints for Research Sessions (Module 1: Dual-Pane Research Workspace)."""
 
+import contextlib
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -40,7 +41,9 @@ from api.schemas.session import (
 from api.services.document_service import DocumentService
 from api.services.session_chat_service import SessionChatService
 from api.services.session_service import SessionService
+from core.ports.academic_resolver import IAcademicSearchResolverPort
 from core.ports.idempotency import IIdempotencyPort
+from core.services.exa_resolver import detect_acl, detect_openreview
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -979,11 +982,24 @@ async def ingest_reference_tier2_background(
     user_id: UUID,
     pdf_url: str | None,
     doc_service: DocumentService,
+    raw_text: str | None = None,
+    doi: str | None = None,
+    arxiv_id: str | None = None,
+    title: str | None = None,
+    resolver: IAcademicSearchResolverPort | None = None,
+    db: AsyncSession | None = None,
 ) -> None:
     """Download PDF and parse chunks/embeddings asynchronously using independent session."""
-    from api.db.session import AsyncSessionLocal
+    from core.domain.entities.reference import ExtractedReference, ParsedReferenceInfo
 
-    async with AsyncSessionLocal() as session:
+    if db is not None:
+        session_ctx = contextlib.nullcontext(db)
+    else:
+        from api.db.session import AsyncSessionLocal
+
+        session_ctx = AsyncSessionLocal()
+
+    async with session_ctx as session:
         stmt = select(DocumentModel).where(
             DocumentModel.id == document_id,
             DocumentModel.user_id == user_id,
@@ -992,6 +1008,44 @@ async def ingest_reference_tier2_background(
         if not doc or doc.status == "ready":
             return
 
+        # Multi-Source Resolver lookup if pdf_url is missing
+        if not pdf_url:
+            try:
+                active_resolver = resolver
+                if active_resolver is None:
+                    from api.deps import get_academic_resolver
+
+                    active_resolver = get_academic_resolver()
+
+                ref_raw = raw_text or doc.title or ""
+                if not raw_text and isinstance(doc.parsed_metadata, dict):
+                    ref_raw = doc.parsed_metadata.get("abstract") or ref_raw
+
+                extracted_ref = ExtractedReference(
+                    ref_index=1,
+                    raw_text=ref_raw,
+                    parsed=ParsedReferenceInfo(
+                        title=title or doc.title,
+                        doi=doi or doc.doi,
+                        arxiv_id=arxiv_id,
+                    ),
+                )
+                resolved = await active_resolver.resolve_reference(extracted_ref)
+                if resolved:
+                    if resolved.open_access_pdf_url:
+                        pdf_url = resolved.open_access_pdf_url
+                    if resolved.abstract:
+                        metadata = dict(doc.parsed_metadata or {})
+                        metadata["abstract"] = resolved.abstract
+                        doc.parsed_metadata = metadata
+                        await session.commit()
+            except Exception as exc:
+                logger.warning(
+                    "ingest_reference_tier2_background_resolve_failed",
+                    document_id=str(document_id),
+                    error=str(exc),
+                )
+
         if pdf_url:
             res = await doc_service.ingest_pdf_from_url(pdf_url, db=session)
             if res:
@@ -999,6 +1053,7 @@ async def ingest_reference_tier2_background(
                 doc.content_hash = content_hash
                 doc.file_size_bytes = file_size_bytes
                 doc.status = "processing"
+                doc.access_status = "open_access_pdf"
                 await session.commit()
                 await doc_service.parse_document_background(document_id, user_id)
                 return
@@ -1151,6 +1206,14 @@ async def ingest_session_references(
     pdf_url: str | None = None
     if ref_item.arxiv_id:
         pdf_url = f"https://arxiv.org/pdf/{ref_item.arxiv_id}.pdf"
+    elif ref_item.raw_text:
+        or_id = detect_openreview(ref_item.raw_text)
+        if or_id:
+            pdf_url = f"https://openreview.net/pdf?id={or_id}"
+        else:
+            acl_id = detect_acl(ref_item.raw_text)
+            if acl_id:
+                pdf_url = f"https://aclanthology.org/{acl_id}.pdf"
 
     is_open = bool(pdf_url)
     doc_status = "parsing" if is_open else "abstract_only"
@@ -1197,14 +1260,17 @@ async def ingest_session_references(
     await db.commit()
 
     # 9. Tier 2 Async Ingestion via BackgroundTasks (Independent AsyncSessionLocal)
-    if is_open and pdf_url:
-        background_tasks.add_task(
-            ingest_reference_tier2_background,
-            target_doc.id,
-            current_user.id,
-            pdf_url,
-            doc_service,
-        )
+    background_tasks.add_task(
+        ingest_reference_tier2_background,
+        target_doc.id,
+        current_user.id,
+        pdf_url,
+        doc_service,
+        raw_text=ref_item.raw_text,
+        doi=ref_item.doi,
+        arxiv_id=ref_item.arxiv_id,
+        title=ref_item.parsed_title,
+    )
 
     session_doc_id = f"{id}_{target_doc.id}"
     response_data = SessionReferenceIngestResponseData(

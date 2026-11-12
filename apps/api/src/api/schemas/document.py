@@ -418,6 +418,10 @@ class ResolvedAcademicReferenceResponse(BaseModel):
     resolved_document_id: UUID | None = Field(
         default=None, description="ID of ingested document if available"
     )
+    access_status: str = Field(
+        default="abstract_only",
+        description="Access status: open_access_pdf | paywalled | abstract_only",
+    )
 
 
 class DocumentResolveReferencesResponseData(BaseModel):

@@ -2095,6 +2095,15 @@ class DocumentService:
                     landing_url=resolved.landing_url,
                     is_ingested=is_ingested,
                     resolved_document_id=resolved_doc_id,
+                    access_status=(
+                        resolved.access_status
+                        if isinstance(getattr(resolved, "access_status", None), str)
+                        else (
+                            "open_access_pdf"
+                            if getattr(resolved, "open_access_pdf_url", None)
+                            else "abstract_only"
+                        )
+                    ),
                 )
             )
 
