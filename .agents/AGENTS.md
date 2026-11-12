@@ -67,7 +67,7 @@ Trước khi hoàn thành bất kỳ task nào hoặc tạo commit, bắt buộc
 ```bash
 uv run ruff check . && uv run ruff format --check .  # Cổng 1: Linter & Formatter Python
 uv run pytest                                        # Cổng 2: Toàn bộ Backend & Boundary Tests
-npm --prefix apps/web run test                       # Cổng 3: Frontend Unit Tests
+npm --prefix apps/web run test -- --run              # Cổng 3: Frontend Unit Tests
 npm --prefix apps/web run build                      # Cổng 4: Production Build Giao Diện
 ```
 

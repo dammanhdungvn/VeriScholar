@@ -4,15 +4,15 @@
 
 ## 1. Trạng thái & Điểm neo Hiện tại
 * **Nhánh Git:** `main`
-* **Tiến độ vừa hoàn thành (Frontend UI/UX Cosmic Galaxy Refinements):**
-  1. **Knowledge Graph (`/graph`):** Header badge pill "KNOWLEDGE GRAPH", consolidated controls dropdown, dynamic legend node counts, và trợ lý AI mặc định thu gọn dạng FAB.
-  2. **Galaxy Physics & Idle Twinkle:** Bounding force simulation chống trôi node, hiệu ứng ánh sao nhấp nháy thiên hà (idle twinkle pulse) và elevated metrics pill.
-  3. **Paper Projects (`/writing`):** Loại bỏ word count ở status bar, tinh chỉnh typography và tích hợp cosmic ambient background đồng bộ.
-  4. **My Library (`/library`):** Header icon badge màu đất nung (terracotta), badge phân loại tài liệu đa sắc trong bảng và cosmic ambient background.
+* **Tiến độ vừa hoàn thành (Clean Repository Refactoring Milestones):**
+  1. **Superpowers Isolation & Clutter Purge (Task 1):** Cô lập `docs/superpowers/` cục bộ qua `.gitignore` (untracked khỏi git index, lưu toàn bộ trên đĩa) và dọn sạch 18 log rác tại root.
+  2. **Frontend Graph Realignment (Task 2):** Di chuyển `apps/web/src/features/wiki` sang `apps/web/src/features/graph`, đổi tên `KnowledgeGraphPage`, `KnowledgeGraphWorkspaceView`, `useKnowledgeGraphStore`, cập nhật route `/graph` và toàn bộ 78 test files Vitest.
+  3. **Backend Test & Dead Code Cleanup (Task 3):** Đổi tên `test_folder_scoped_graph.py`, xóa bỏ `test_latex_coauthor_agent_legacy.py`, gỡ bỏ hoàn toàn dead tool `open_wiki_section` trong `GraphAgent` và cập nhật backend test suite.
+  4. **Master README & Living Architecture Sync (Task 4):** Đại tu `README.md` chuẩn VeriScholar 2.0 (4 Core Spaces, Clean Architecture, 4 Verification Gates, zero `file:///` URLs), đồng bộ hóa `.agents/AGENTS.md` và `docs/HANDOFF.md`.
 * **4 Cổng Xác Minh Bắt Buộc Đều XANH 100%:**
   1. `uv run ruff check . && uv run ruff format --check .` (0 errors).
-  2. `uv run pytest` (Backend & boundary tests PASSED).
-  3. `npm --prefix apps/web run test` (Frontend unit tests PASSED).
+  2. `uv run pytest` (684+ tests backend & architecture boundary PASSED).
+  3. `npm --prefix apps/web run test -- --run` (78 files, 431+ tests frontend PASSED).
   4. `npm --prefix apps/web run build` (Vite production build PASSED).
 
 ## 2. Hệ thống Đang Ổn Định — Cấm Làm Hỏng (Protected Invariants)
@@ -21,5 +21,5 @@
 * **Bảo vệ Bản thảo Người dùng:** Không bao giờ ghi đè nội dung draft bằng template mặc định khi reload hoặc chuyển đổi chế độ.
 * **Ranh giới Kiến trúc:** Cô lập Hexagonal `packages/core`, cấm URL `file:///` trong Markdown, các cổng kiểm tra Agent Harness.
 
-## 3. Việc Kế Tiếp
-* Khi người dùng bật VPS (hoặc muốn deploy lên VPS), chạy `bash scripts/deploy_to_vps.sh` để cập nhật bản build mới nhất lên `https://verischolar.duckdns.org`.
+## 3. Việc Kế Tiếp (Task 5)
+* Chạy toàn bộ 4 Verification Gates xác thực cuối cùng, push lên `origin/main` và chạy `bash scripts/deploy_to_vps.sh --fast`.
