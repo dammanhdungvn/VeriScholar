@@ -3,7 +3,7 @@
 > **Quy tắc:** Tối đa ~60 dòng. Luôn đọc cùng [`.agents/AGENTS.md`](../.agents/AGENTS.md) và [`PRODUCT_NORTH_STAR.md`](./PRODUCT_NORTH_STAR.md) trước khi sửa code. Cập nhật đè mỗi khi hoàn thành task hoặc trước khi đổi model/session.
 
 ## 1. Trạng thái & Điểm neo Hiện tại
-* **Nhánh Git:** `feat/reading-references-and-pdf-retrieval`
+* **Nhánh Git:** `main` (đã merge `feat/reading-references-and-pdf-retrieval` vào `main`)
 * **Tiến độ vừa hoàn thành (Smart References Table & Open-Access PDF Retrieval Milestones):**
   1. **Standardized English Status Badges (Task 1):** Tạo component `AccessStatusBadge` với từ khóa tiếng Anh (`OPEN ACCESS`, `UNVERIFIED`, `IN SESSION`, `PAYWALLED`, `ABSTRACT ONLY`, `PEER REVIEWED`), đồng bộ hóa nhãn trên thẻ tìm kiếm và bảng tham khảo.
   2. **Multi-Source Free-First OA PDF Resolver (Task 2):** Khám phá toàn văn PDF miễn phí qua OpenReview regex, ACL Anthology regex, Semantic Scholar OA API (bảo toàn tóm tắt gốc) và HTML meta tag trước khi dùng Exa AI; fallback an toàn cho file seeded trong `LocalStorageAdapter`.
@@ -23,4 +23,4 @@
 * **Ranh giới Kiến trúc:** Cô lập Hexagonal `packages/core`, cấm URL `file:///` trong Markdown, các cổng kiểm tra Agent Harness.
 
 ## 3. Việc Kế Tiếp
-* Hoàn tất SDD review toàn nhánh (Whole-Branch Review), merge nhánh `feat/reading-references-and-pdf-retrieval` vào `main`, và deploy lên VPS.
+* Tiếp tục lắng nghe phản hồi của người dùng hoặc phát triển các tính năng tiếp theo theo lộ trình PRODUCT_NORTH_STAR.md.
