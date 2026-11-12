@@ -65,18 +65,14 @@ DEFAULT_GRAPH_AGENT_SYSTEM = (
     "hybrid vector & graph traversal.\n"
     "- `spotlight_canvas_subgraph(node_ids, edge_ids, path_order)`: Spotlight nodes and paths "
     "on the D3 force canvas, dimming unrelated papers to 15% opacity and auto-fitting camera.\n"
-    "- `open_wiki_section(slug, heading_anchor)`: Navigate the user to a detailed GraphWiki "
-    "encyclopedia article and anchor.\n"
     "- `search_academic_web_arxiv(query)`: Search external academic literature on arXiv when "
     "seminal papers are missing from the graph.\n\n"
     "WORKFLOW & COGNITIVE GUIDELINES:\n"
     "1. When asked broad or historical questions, trace the conceptual evolution and call "
     "`spotlight_canvas_subgraph` with the chronological `path_order`.\n"
-    "2. If deep mathematical formulations or proofs are relevant, use `open_wiki_section` to "
-    "guide the scholar to the exact derivation.\n"
-    "3. If foundational or missing papers are needed, use `search_academic_web_arxiv` to discover "
+    "2. If foundational or missing papers are needed, use `search_academic_web_arxiv` to discover "
     "candidate papers for library import.\n"
-    "4. Synthesize unified scholarly narratives rather than disjointed bullet lists.\n"
+    "3. Synthesize unified scholarly narratives rather than disjointed bullet lists.\n"
 )
 
 
@@ -196,35 +192,6 @@ CHAT_COMPLETIONS_GRAPH_TOOLS: list[dict[str, Any]] = [
                     },
                 },
                 "required": ["node_ids"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "open_wiki_section",
-            "description": (
-                "Open a synthesized GraphWiki article and navigate/smooth-scroll "
-                "to a specific heading or equation anchor."
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "slug": {
-                        "type": "string",
-                        "description": (
-                            "URL slug of the wiki article (e.g. 'attention-is-all-you-need')."
-                        ),
-                    },
-                    "heading_anchor": {
-                        "type": "string",
-                        "description": (
-                            "Optional heading ID or formula anchor to scroll to "
-                            "(e.g. 'scaled-dot-product')."
-                        ),
-                    },
-                },
-                "required": ["slug"],
             },
         },
     },
@@ -382,20 +349,6 @@ class GraphAgent:
             ),
         }
 
-    async def open_wiki_section(
-        self,
-        slug: str,
-        heading_anchor: str | None = None,
-    ) -> dict[str, Any]:
-        """Open a GraphWiki article section."""
-        return {
-            "status": "success",
-            "slug": slug,
-            "heading_anchor": heading_anchor,
-            "message": f"Opened wiki article '{slug}'"
-            + (f" at heading '{heading_anchor}'." if heading_anchor else "."),
-        }
-
     async def search_academic_web_arxiv(self, query: str) -> dict[str, Any]:
         """Search arXiv and scholarly sources for paper candidates to import."""
         try:
@@ -446,7 +399,7 @@ class GraphAgent:
         reasoning_effort: str | None = None,
         db: Any = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
-        """Execute ReAct synthesis turns yielding SSE events for canvas and wiki navigation."""
+        """Execute ReAct synthesis turns yielding SSE events for canvas navigation."""
         client = self.openai_client
         if client is None:
             try:
@@ -794,18 +747,7 @@ class GraphAgent:
                         },
                     }
 
-                # 4. Open wiki navigation event check
-                elif t_name == "open_wiki_section":
-                    yield {
-                        "type": "open_wiki",
-                        "event": "open_wiki",
-                        "data": {
-                            "slug": t_args.get("slug", ""),
-                            "heading_anchor": t_args.get("heading_anchor"),
-                        },
-                    }
-
-                # 5. Yield observation event
+                # 4. Yield observation event
                 yield {
                     "type": "observation",
                     "event": "observation",
@@ -1015,18 +957,7 @@ class GraphAgent:
                         },
                     }
 
-                # 4. Open wiki check
-                elif t_name == "open_wiki_section":
-                    yield {
-                        "type": "open_wiki",
-                        "event": "open_wiki",
-                        "data": {
-                            "slug": t_args.get("slug", ""),
-                            "heading_anchor": t_args.get("heading_anchor"),
-                        },
-                    }
-
-                # 5. Yield observation event
+                # 4. Yield observation event
                 yield {
                     "type": "observation",
                     "event": "observation",
@@ -1083,12 +1014,6 @@ class GraphAgent:
                 node_ids=args.get("node_ids", []),
                 edge_ids=args.get("edge_ids", []),
                 path_order=args.get("path_order"),
-            )
-        elif name == "open_wiki_section":
-            handler = getattr(self, "open_wiki_section")
-            return await handler(
-                slug=args.get("slug", ""),
-                heading_anchor=args.get("heading_anchor"),
             )
         elif name in ("search_academic_web_arxiv", "search_arxiv"):
             handler = getattr(self, "search_academic_web_arxiv")

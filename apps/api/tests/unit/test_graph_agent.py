@@ -206,45 +206,6 @@ async def test_graph_agent_spotlight_canvas_subgraph_tool():
 
 
 @pytest.mark.asyncio
-async def test_graph_agent_open_wiki_section_tool():
-    """Verify calling open_wiki_section tool yields open_wiki SSE event with slug and anchor."""
-    mock_openai = MagicMock()
-    mock_openai.responses = MagicMock()
-
-    call_chunks = _make_responses_function_call_chunks(
-        call_id="call_wiki_1",
-        name="open_wiki_section",
-        arguments='{"slug": "attention-is-all-you-need", "heading_anchor": "scaled-dot-product"}',
-    )
-    done_chunks = _make_responses_text_chunks(
-        text="Navigated to the Scaled Dot-Product section of the wiki article."
-    )
-
-    mock_openai.responses.create = AsyncMock(
-        side_effect=[
-            _build_streaming_generator(call_chunks),
-            _build_streaming_generator(done_chunks),
-        ]
-    )
-
-    agent = GraphAgent(openai_client=mock_openai)
-    events: list[dict[str, Any]] = []
-
-    async for ev in agent.stream_chat(
-        user_id=uuid4(),
-        message="Show me the mathematical derivation of scaled dot product",
-    ):
-        events.append(ev)
-
-    event_names = [e.get("event") for e in events]
-    assert "open_wiki" in event_names
-
-    wiki_ev = next(e for e in events if e.get("event") == "open_wiki")
-    assert wiki_ev["data"]["slug"] == "attention-is-all-you-need"
-    assert wiki_ev["data"]["heading_anchor"] == "scaled-dot-product"
-
-
-@pytest.mark.asyncio
 async def test_graph_agent_search_academic_web_arxiv_tool():
     """Verify calling search_academic_web_arxiv tool returns paper candidates for library import."""
     mock_openai = MagicMock()
@@ -358,7 +319,7 @@ async def test_graph_chat_stream_endpoint():
 
 
 def test_graph_agent_tool_definitions():
-    """Verify tool definitions contain all 4 required tools with proper Responses API and Chat Completions schema."""
+    """Verify tool definitions contain all 3 required tools with proper Responses API and Chat Completions schema."""
     agent = GraphAgent()
 
     # Flat schema for OpenAI Responses API
@@ -366,8 +327,8 @@ def test_graph_agent_tool_definitions():
     tool_names = [t["name"] for t in responses_tools]
     assert "search_knowledge_graph" in tool_names
     assert "spotlight_canvas_subgraph" in tool_names
-    assert "open_wiki_section" in tool_names
     assert "search_academic_web_arxiv" in tool_names
+    assert "open_wiki_section" not in tool_names
 
     spotlight_def = next(t for t in responses_tools if t["name"] == "spotlight_canvas_subgraph")
     props = spotlight_def["parameters"]["properties"]
@@ -395,12 +356,6 @@ async def test_graph_agent_direct_methods():
     assert spot_res["node_ids"] == ["n1", "n2"]
     assert spot_res["edge_ids"] == ["e1"]
     assert spot_res["path_order"] == ["n1", "n2"]
-
-    # open_wiki_section
-    wiki_res = await agent.open_wiki_section(slug="attention-mechanism", heading_anchor="formula")
-    assert wiki_res["status"] == "success"
-    assert wiki_res["slug"] == "attention-mechanism"
-    assert wiki_res["heading_anchor"] == "formula"
 
     # search_knowledge_graph without db
     kg_res = await agent.search_knowledge_graph(query="Transformer")
