@@ -296,7 +296,7 @@ export function WikiGraphWorkspaceView({
                 data-testid="folder-scope-dropdown"
                 className="absolute left-0 top-full mt-1.5 w-64 max-h-80 overflow-y-auto scrollbar-thin z-50 p-1.5 rounded-2xl bg-white dark:bg-[#212120] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl animate-in fade-in zoom-in-95 duration-150"
               >
-                <div className="px-2.5 py-1 text-3xs font-semibold uppercase tracking-wider text-muted dark:text-zinc-500 font-sans">
+                <div className="px-2.5 py-1 text-xs font-medium text-muted dark:text-zinc-400 font-sans">
                   Phạm vi Làm việc
                 </div>
 

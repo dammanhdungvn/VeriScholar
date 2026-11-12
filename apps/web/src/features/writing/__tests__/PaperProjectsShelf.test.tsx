@@ -23,6 +23,10 @@ vi.mock("../api/draftsApi", () => ({
   },
 }));
 
+vi.mock("@/features/dashboard/components/DashboardAmbientBackground", () => ({
+  DashboardAmbientBackground: () => <div data-testid="dashboard-ambient-bg" />,
+}));
+
 function renderWithProviders(ui: React.ReactElement) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -67,7 +71,7 @@ describe("PaperProjectsShelf Component", () => {
     } as any);
   });
 
-  it("1. renders list of paper projects with titles, word count estimate, and last modified", async () => {
+  it("1. renders list of paper projects with titles and last modified without word count, with cosmic ambient background", async () => {
     renderWithProviders(<PaperProjectsShelf />);
 
     expect(await screen.findByText("Attention Is All You Need Revisited")).toBeInTheDocument();
@@ -78,6 +82,12 @@ describe("PaperProjectsShelf Component", () => {
     expect(screen.getByText("2")).toBeInTheDocument(); // Inline badge count
     expect(screen.queryByText(/manuscripts$/i)).not.toBeInTheDocument(); // No subtitle underneath
     expect(screen.getByTestId("new-paper-btn")).toBeInTheDocument();
+
+    // Word count must NOT be displayed
+    expect(screen.queryAllByText(/words/i)).toHaveLength(0);
+
+    // Ambient cosmic background must be rendered
+    expect(screen.getByTestId("dashboard-ambient-bg")).toBeInTheDocument();
   });
 
   it("2. filters papers by search query", async () => {

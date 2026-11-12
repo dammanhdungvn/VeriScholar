@@ -16,18 +16,7 @@ import {
 import { draftsApi } from "../api/draftsApi";
 import type { Draft } from "../types";
 import { STANDARD_ACADEMIC_LATEX_TEMPLATE } from "../constants/academicTemplate";
-
-function estimateWordCount(content?: string): number {
-  if (!content) return 0;
-  // Strip LaTeX comments & commands roughly for word estimate
-  const stripped = content
-    .replace(/%.*$/gm, "")
-    .replace(/\\[a-zA-Z]+(\[[^\]]*\])?({[^}]*})?/g, " ")
-    .replace(/[{}$]/g, " ")
-    .trim();
-  if (!stripped) return 0;
-  return stripped.split(/\s+/).filter(Boolean).length;
-}
+import { DashboardAmbientBackground } from "@/features/dashboard/components/DashboardAmbientBackground";
 
 function formatRelativeTime(dateString?: string): string {
   if (!dateString) return "Recently";
@@ -127,10 +116,13 @@ export function PaperProjectsShelf() {
   return (
     <div
       data-testid="paper-projects-shelf"
-      className="flex-1 flex flex-col h-full bg-[#fbf9f5] dark:bg-[#151412] text-ink dark:text-zinc-100 overflow-y-auto font-sans"
+      className="relative flex-1 flex flex-col min-h-screen overflow-hidden bg-[#fbf9f5] dark:bg-[#181715] text-ink dark:text-zinc-100 font-sans"
     >
+      {/* Cosmic Knowledge Galaxy Ambient Background */}
+      <DashboardAmbientBackground isHero={true} />
+
       {/* Top Header Bar matching /search and /library */}
-      <header className="h-14 px-6 border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fdfcf9] dark:bg-[#1c1b18] flex items-center justify-between shrink-0 gap-4">
+      <header className="relative z-10 h-14 px-6 border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fdfcf9]/80 dark:bg-[#1c1b18]/80 backdrop-blur-md flex items-center justify-between shrink-0 gap-4">
         <div className="flex items-center gap-3 shrink-0">
           <div className="w-8 h-8 rounded-lg bg-[#c15f3e]/10 flex items-center justify-center text-[#c15f3e]">
             <FileText className="w-4 h-4 stroke-[2]" />
@@ -181,7 +173,7 @@ export function PaperProjectsShelf() {
       </header>
 
       {/* Main Content Area */}
-      <div className="flex-1 max-w-6xl w-full mx-auto p-6">
+      <div className="relative z-10 flex-1 max-w-6xl w-full mx-auto p-6 overflow-y-auto">
         {isLoading ? (
           <div className="py-20 flex flex-col items-center justify-center text-muted gap-2">
             <Loader2 className="w-6 h-6 animate-spin text-coral-500" />
@@ -223,17 +215,16 @@ export function PaperProjectsShelf() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredDrafts.map((draft) => {
-              const wordCount = estimateWordCount(draft.content);
               return (
                 <div
                   key={draft.id}
                   data-testid={`paper-card-${draft.id}`}
                   onClick={() => navigate(`/writing/${draft.id}`)}
-                  className="group relative p-5 rounded-2xl bg-white dark:bg-[#1c1b18] border border-[#e8e4dc] dark:border-[#2e2b26] hover:border-coral-500/50 hover:shadow-md transition-all duration-200 cursor-pointer flex flex-col justify-between"
+                  className="group relative p-5 rounded-2xl backdrop-blur-md bg-white/95 dark:bg-[#1c1b18]/90 border border-[#e8e4dc] dark:border-[#2e2b26] hover:border-coral-500/50 hover:shadow-md transition-all duration-200 cursor-pointer flex flex-col justify-between"
                 >
                   <div className="space-y-2.5">
                     {/* Top Row: Format & Relative Modified Time */}
-                    <div className="flex items-center justify-between text-3xs text-muted dark:text-zinc-500 font-sans">
+                    <div className="flex items-center justify-between text-xs text-muted dark:text-zinc-400 font-sans font-normal">
                       <span className="px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/5 font-mono uppercase tracking-wider text-[10px] text-coral-600 dark:text-coral-400 font-medium">
                         LaTeX
                       </span>
@@ -250,11 +241,7 @@ export function PaperProjectsShelf() {
                   </div>
 
                   {/* Bottom Stats & Actions */}
-                  <div className="pt-4 mt-3 border-t border-[#f0ece3] dark:border-[#282622] flex items-center justify-between text-xs">
-                    <span className="text-[11px] text-muted dark:text-zinc-400 font-sans">
-                      ~{wordCount.toLocaleString()} words
-                    </span>
-
+                  <div className="pt-4 mt-3 border-t border-[#f0ece3] dark:border-[#282622] flex items-center justify-end text-xs">
                     <div className="flex items-center gap-1">
                       {/* Export .tex */}
                       <button
