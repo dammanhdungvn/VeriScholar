@@ -36,6 +36,7 @@ import {
 } from "../hooks/useFolderQueries";
 import type { FolderItem } from "../types";
 import { useDocumentIngestion } from "@/features/dashboard/hooks/useDocumentIngestion";
+import { DashboardAmbientBackground } from "@/features/dashboard/components/DashboardAmbientBackground";
 import { cn } from "@/lib/utils";
 
 interface LibraryWorkspaceViewProps {
@@ -300,14 +301,23 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
   };
 
   return (
-    <div className="flex-1 flex h-full bg-[#fbf9f5] dark:bg-[#181715] overflow-hidden select-none">
+    <div
+      data-testid="library-workspace-container"
+      className="relative flex-1 flex h-full bg-[#fbf9f5] dark:bg-[#181715] overflow-hidden select-none"
+    >
+      {/* Cosmic Knowledge Galaxy Ambient Background */}
+      <DashboardAmbientBackground isHero={true} />
+
       {/* Main Workspace Area */}
-      <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden">
+      <div className="relative z-10 flex-1 flex flex-col h-full min-w-0 overflow-hidden">
         {/* 1. Header Bar */}
-        <header className="h-14 px-6 border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fdfcf9] dark:bg-[#1c1b18] flex items-center justify-between shrink-0 gap-4">
+        <header className="relative z-10 h-14 px-6 border-b border-[#e8e4dc]/80 dark:border-[#2e2b26]/80 bg-[#fdfcf9]/95 dark:bg-[#1c1b18]/90 backdrop-blur-md flex items-center justify-between shrink-0 gap-4">
         {/* Title & Stats */}
         <div className="flex items-center gap-3 shrink-0">
-          <div className="w-8 h-8 rounded-lg bg-stone-500/10 dark:bg-stone-500/20 flex items-center justify-center text-stone-700 dark:text-stone-300">
+          <div
+            data-testid="library-header-badge"
+            className="w-8 h-8 rounded-lg bg-[#c15f3e]/15 dark:bg-[#c15f3e]/25 text-[#c15f3e] dark:text-[#dc8d73] border border-[#c15f3e]/30 shadow-2xs flex items-center justify-center"
+          >
             <Library className="w-4 h-4 stroke-[2]" />
           </div>
           <div className="flex items-center gap-2">
@@ -405,7 +415,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
       </header>
 
       {/* 2. Filter Tabs Ribbon */}
-      <div className="px-6 py-2 border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#f8f6f0] dark:bg-[#1a1916] flex items-center justify-between shrink-0 overflow-x-auto">
+      <div className="relative z-10 px-6 py-2 border-b border-[#e8e4dc]/80 dark:border-[#2e2b26]/80 bg-[#f8f6f0]/95 dark:bg-[#1a1916]/90 backdrop-blur-md flex items-center justify-between shrink-0 overflow-x-auto">
         <div className="flex items-center gap-2 text-xs font-medium">
           {[
             { id: "all" as const, label: "All Papers", icon: Library, count: meta?.total ?? rawDocuments.length },
@@ -461,7 +471,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
       </div>
 
       {/* 3. Main Body */}
-      <div className="flex-1 overflow-y-auto p-6 space-y-6">
+      <div className="relative z-10 flex-1 overflow-y-auto p-6 space-y-6">
         <div className="max-w-7xl mx-auto space-y-6">
           {/* Folders View or All Papers View */}
           {activeTab === "folders" ? (
@@ -709,7 +719,7 @@ function DocumentGrid({
 
   if (viewLayout === "list") {
     return (
-      <div className="bg-white dark:bg-[#1f1d1a] rounded-2xl border border-[#e8e4dc] dark:border-[#2a2824] overflow-hidden">
+      <div className="bg-white/95 dark:bg-[#1f1d1a]/90 backdrop-blur-md rounded-2xl border border-[#e8e4dc]/80 dark:border-[#2a2824]/80 overflow-hidden shadow-2xs">
         <table className="w-full text-left text-xs">
           <thead>
             <tr className="border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f8f6f0] dark:bg-[#181715] text-muted dark:text-zinc-400 font-medium">
@@ -748,8 +758,13 @@ function DocumentGrid({
                   </button>
                 </td>
                 <td className="py-3 px-4 font-medium text-ink dark:text-zinc-200">
-                  <div className="flex items-start gap-2">
-                    <FileText className="w-4 h-4 text-muted shrink-0 mt-0.5" />
+                  <div className="flex items-start gap-2.5">
+                    <div
+                      data-testid={`doc-icon-badge-${doc.id}`}
+                      className="w-6 h-6 rounded-md bg-[#c15f3e]/10 dark:bg-[#c15f3e]/20 text-[#c15f3e] dark:text-[#dc8d73] flex items-center justify-center shrink-0"
+                    >
+                      <FileText className="w-3.5 h-3.5 stroke-[2]" />
+                    </div>
                     <span className="break-words leading-relaxed">{doc.title || doc.filename}</span>
                   </div>
                 </td>
@@ -856,7 +871,7 @@ function DocumentGrid({
           key={doc.id}
           onClick={() => onSelectDocument && onSelectDocument(doc)}
           className={cn(
-            "group relative bg-white dark:bg-[#1f1d1a] p-4 rounded-2xl border border-[#e8e4dc] dark:border-[#2a2824] hover:border-[#c15f3e]/40 transition-all cursor-pointer shadow-2xs hover:shadow-xs flex flex-col justify-between",
+            "group relative bg-white/95 dark:bg-[#1f1d1a]/90 backdrop-blur-md p-4 rounded-2xl border border-[#e8e4dc] dark:border-[#2a2824] hover:border-[#c15f3e]/40 transition-all cursor-pointer shadow-2xs hover:shadow-xs flex flex-col justify-between",
             focusedDocId === doc.id && "ring-2 ring-[#c15f3e] border-[#c15f3e]"
           )}
         >

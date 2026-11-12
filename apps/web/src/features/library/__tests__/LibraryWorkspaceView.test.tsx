@@ -425,4 +425,48 @@ describe("LibraryWorkspaceView Persistence & Minimalist Icons (Task 5)", () => {
       );
     });
   });
+
+  it("renders terracotta header badge, colorful table document badges, and cosmic ambient background", async () => {
+    vi.spyOn(documentsApi, "listDocuments").mockResolvedValue({
+      data: [
+        {
+          id: "doc-1",
+          filename: "paper1.pdf",
+          title: "Paper 1",
+          status: "completed",
+          is_persistent: true,
+          created_at: "2026-10-25T10:00:00Z",
+        },
+      ],
+      meta: {
+        total: 1,
+        page: 1,
+        per_page: 15,
+        total_pages: 1,
+        request_id: "req-cosmic",
+        timestamp: "2026-10-25T10:00:00Z",
+      },
+      links: mockLinks,
+    });
+
+    renderWithProviders(<LibraryWorkspaceView />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Paper 1")).toBeInTheDocument();
+    });
+
+    // Cosmic ambient background mounted
+    expect(screen.getByTestId("dashboard-celestial-beam")).toBeInTheDocument();
+    expect(screen.getByTestId("dashboard-scholar-motifs")).toBeInTheDocument();
+
+    // Terracotta header icon badge
+    const headerBadge = screen.getByTestId("library-header-badge");
+    expect(headerBadge).toBeInTheDocument();
+    expect(headerBadge.className).toContain("bg-[#c15f3e]/15");
+
+    // Colored document badge in table list view
+    const docBadge = screen.getByTestId("doc-icon-badge-doc-1");
+    expect(docBadge).toBeInTheDocument();
+    expect(docBadge.className).toContain("bg-[#c15f3e]/10");
+  });
 });
