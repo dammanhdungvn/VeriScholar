@@ -22,6 +22,7 @@ import { ScholarlyResultCard } from "./ScholarlyResultCard";
 import { ScholarlySkeletonList } from "./ScholarlySkeletonList";
 import { DocumentUploadModal } from "@/features/documents/components/DocumentUploadModal";
 import { compareScholarlyPriority } from "../lib/scholarlyRanking";
+import { DashboardAmbientBackground } from "@/features/dashboard/components/DashboardAmbientBackground";
 
 const SUGGESTED_TOPICS = [
   "Direct Preference Optimization",
@@ -225,14 +226,17 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
       )}
 
       {/* 2. Main Content Area */}
-      <main className="flex-1 flex flex-col h-screen overflow-hidden relative">
+      <main className="flex-1 flex flex-col h-screen overflow-hidden relative bg-[#fbf9f5] dark:bg-[#181715]">
+        {/* Cosmic Ambient Galaxy Background */}
+        <DashboardAmbientBackground isHero={true} />
+
         <MobileDashboardHeader
           onToggleSidebar={toggleSidebar}
           onNewSession={() => navigate("/dashboard")}
         />
 
         {/* Top Header */}
-        <header className="h-14 px-6 border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fdfcf9] dark:bg-[#1c1b18] flex items-center justify-between shrink-0">
+        <header className="relative z-10 h-14 px-6 border-b border-[#e8e4dc]/80 dark:border-[#2e2b26]/80 bg-[#fdfcf9]/95 dark:bg-[#1c1b18]/90 backdrop-blur-md flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-coral-500/10 text-coral-600 dark:text-coral-400 flex items-center justify-center">
               <Compass className="w-4 h-4 stroke-[2]" />
@@ -275,7 +279,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
 
         {/* Active Search & Filter Header Band (Shown when results exist or while searching) */}
         {(hasResults || isSearching) && (
-          <div className="px-6 py-3 border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#f8f6f0] dark:bg-[#1a1916] shrink-0 space-y-3">
+          <div className="relative z-10 px-6 py-3 border-b border-[#e8e4dc]/80 dark:border-[#2e2b26]/80 bg-[#f8f6f0]/90 dark:bg-[#1a1916]/90 backdrop-blur-md shrink-0 space-y-3">
             <form onSubmit={handleSubmit} className="max-w-4xl mx-auto flex items-center gap-2">
               <div className="flex-1 relative">
                 <Search className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -359,7 +363,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
         )}
 
         {/* Main Content Body */}
-        <div className="flex-1 overflow-y-auto p-6 scrollbar-thin">
+        <div className="relative z-10 flex-1 overflow-y-auto p-6 scrollbar-thin">
           <div className="max-w-4xl mx-auto">
             {searchError && (
               <div

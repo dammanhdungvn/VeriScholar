@@ -4,6 +4,7 @@ import {
   ScholarlyResultCard,
   formatScholarlyAuthors,
   sanitizeAcademicTitle,
+  cleanScholarlyAbstract,
 } from "../components/ScholarlyResultCard";
 import type { ScholarlyPaper } from "../api/discoveryApi";
 
@@ -43,6 +44,31 @@ describe("ScholarlyResultCard Utilities", () => {
       expect(cleaned).not.toContain("\\mu");
       expect(cleaned).toContain("->");
       expect(cleaned).toContain("mu");
+    });
+  });
+
+  describe("cleanScholarlyAbstract", () => {
+    it("handles empty or undefined abstract", () => {
+      expect(cleanScholarlyAbstract("")).toEqual({ preview: "", markdown: "" });
+      expect(cleanScholarlyAbstract(undefined)).toEqual({ preview: "", markdown: "" });
+    });
+
+    it("strips redundant leading title header and recovers markdown structure", () => {
+      const raw =
+        "# Attention is All You Need arXiv (Cornell University). Published: 2017-06-12. ## Authors: Ashish Vaswani et al. ## Topics - NLP - Transformers";
+      const { preview, markdown } = cleanScholarlyAbstract(raw, "Attention Is All You Need");
+
+      // Markdown should have duplicate title stripped and newlines added before headings and bullets
+      expect(markdown).not.toContain("# Attention is All You Need");
+      expect(markdown).toContain("## Authors:");
+      expect(markdown).toContain("\n- NLP");
+      expect(markdown).toContain("\n- Transformers");
+
+      // Preview should be clean text without markdown heading hashtags or bullet dashes
+      expect(preview).not.toContain("#");
+      expect(preview).not.toContain("##");
+      expect(preview).toContain("Authors: Ashish Vaswani");
+      expect(preview).toContain("NLP");
     });
   });
 });
@@ -89,7 +115,7 @@ describe("ScholarlyResultCard Component", () => {
     expect(screen.getByText("Nature Physics")).toBeInTheDocument();
   });
 
-  it("limits abstract to line-clamp-2 and supports expansion", () => {
+  it("limits abstract to line-clamp-2 and supports expansion with AcademicMarkdownRenderer", () => {
     render(<ScholarlyResultCard paper={basePaper} onOpenReading={vi.fn()} />);
 
     const abstractElem = screen.getByText(basePaper.abstract!);
@@ -98,8 +124,12 @@ describe("ScholarlyResultCard Component", () => {
     const expandBtn = screen.getByText("Read full abstract");
     fireEvent.click(expandBtn);
 
-    expect(abstractElem).not.toHaveClass("line-clamp-2");
+    expect(screen.getByTestId("scholarly-abstract-markdown")).toBeInTheDocument();
     expect(screen.getByText("Collapse")).toBeInTheDocument();
+
+    // Collapse again returns to line-clamp-2 preview
+    fireEvent.click(screen.getByText("Collapse"));
+    expect(screen.getByText(basePaper.abstract!)).toHaveClass("line-clamp-2");
   });
 
   it("renders external DOI and arXiv links with target='_blank' and rel='noreferrer'", () => {

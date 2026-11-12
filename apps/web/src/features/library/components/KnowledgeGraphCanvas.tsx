@@ -44,6 +44,7 @@ export interface KnowledgeGraphCanvasProps {
   selectedCommunityId?: number | null;
   onSelectCommunityId?: (communityId: number | null) => void;
   onSpotlightChange?: (state: EgoGraphSpotlightState) => void;
+  folderScopeSlot?: React.ReactNode;
   className?: string;
 }
 
@@ -170,6 +171,7 @@ export function KnowledgeGraphCanvas({
   selectedCommunityId: propSelectedCommunityId,
   onSelectCommunityId,
   onSpotlightChange,
+  folderScopeSlot,
   defaultEntityType = "Paper",
   className,
 }: KnowledgeGraphCanvasProps) {
@@ -1258,6 +1260,9 @@ export function KnowledgeGraphCanvas({
               );
             })}
           </div>
+
+          {/* Folder Scope Filter Slot (Positioned directly between Papers and Communities) */}
+          {folderScopeSlot}
 
           {/* Compact Community Selector Dropdown */}
           {communities.length > 0 && (

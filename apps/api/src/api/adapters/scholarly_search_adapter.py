@@ -24,6 +24,18 @@ _SEARCH_CACHE: dict[tuple, tuple[float, list[ScholarlyPaperMetadata]]] = {}
 
 logger = structlog.get_logger(__name__)
 
+
+def _normalize_academic_abstract(text: str) -> str:
+    """Normalizes an academic abstract or excerpt while preserving markdown structure."""
+    if not text:
+        return ""
+    cleaned = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    cleaned = re.sub(r"(?<=\S)[ \t]+(##+\s+)", r"\n\n\1", cleaned)
+    cleaned = re.sub(r"(?<=\S)[ \t]+(-\s+)", r"\n\1", cleaned)
+    return cleaned.strip()
+
+
 PEER_REVIEWED_VENUES = {
     "neurips",
     "icml",
@@ -421,15 +433,15 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
         # Abstract
         abstract: str | None = None
         if text_content:
-            abstract = " ".join(text_content.split())
+            abstract = _normalize_academic_abstract(text_content)
         elif item.get("highlights"):
             raw_hl = item["highlights"]
             if isinstance(raw_hl, list):
-                abstract = " ".join(str(h).strip() for h in raw_hl if h)
+                abstract = _normalize_academic_abstract(
+                    "\n\n".join(str(h).strip() for h in raw_hl if h)
+                )
             elif isinstance(raw_hl, str):
-                abstract = raw_hl.strip()
-        if abstract:
-            abstract = " ".join(abstract.split())
+                abstract = _normalize_academic_abstract(raw_hl)
 
         # PDF URL
         pdf_url: str | None = None

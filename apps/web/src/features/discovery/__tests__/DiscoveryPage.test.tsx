@@ -7,6 +7,10 @@ import { DiscoveryPage } from "@/features/discovery/components/DiscoveryPage";
 import { discoveryApi, type ScholarlyPaper } from "@/features/discovery/api/discoveryApi";
 import { DocumentUploadModal } from "@/features/documents/components/DocumentUploadModal";
 
+vi.mock("@/features/dashboard/components/DashboardAmbientBackground", () => ({
+  DashboardAmbientBackground: () => <div data-testid="dashboard-ambient-bg" />,
+}));
+
 const mockNavigate = vi.fn();
 
 vi.mock("react-router-dom", async () => {

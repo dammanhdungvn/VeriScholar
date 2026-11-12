@@ -8,6 +8,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { AccessStatusBadge } from "@/components/ui/AccessStatusBadge";
+import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import type { ScholarlyPaper } from "../api/discoveryApi";
 
 export function formatScholarlyAuthors(authors?: string[]): string {
@@ -66,6 +67,46 @@ export function sanitizeAcademicTitle(title: string): string {
   return clean;
 }
 
+export function cleanScholarlyAbstract(
+  rawAbstract?: string,
+  paperTitle?: string
+): { preview: string; markdown: string } {
+  if (!rawAbstract) return { preview: "", markdown: "" };
+  let md = rawAbstract.trim();
+
+  // 1. Strip standard YAML frontmatter if present
+  md = md.replace(/^---\s*[\s\S]*?---\s*/, "");
+
+  // 2. Normalize flattened markdown headings and list items (e.g. "text. ## Authors:" -> "text.\n\n## Authors:")
+  md = md.replace(/([^\n])[ \t]+(##+\s+)/g, "$1\n\n$2");
+  md = md.replace(/([^\n])[ \t]+(-\s+)/g, "$1\n$2");
+
+  // 3. Strip duplicate title header line at start if it matches paperTitle or starts with # <Title>
+  if (paperTitle) {
+    const cleanTitle = paperTitle.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&");
+    const titleRegex = new RegExp(`^#+\\s*${cleanTitle}[^\\n]*(?:\\n+|$)`, "i");
+    md = md.replace(titleRegex, "").trim();
+  }
+
+  // 4. Generate clean plaintext preview:
+  // If there is an explicit Abstract section, extract it for the preview
+  const abstractSectionMatch = md.match(/##+\s*Abstract[:\s]*([\s\S]*?)(?=\n##+|$)/i);
+  const targetForPreview = abstractSectionMatch ? abstractSectionMatch[1] : md;
+
+  let preview = targetForPreview
+    .replace(/^#+\s+/gm, "")
+    .replace(/(\*\*|__)(.*?)\1/g, "$2")
+    .replace(/(\*|_)(.*?)\1/g, "$2")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/^-\s+/gm, "")
+    .replace(/\$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return { preview, markdown: md };
+}
+
 interface ScholarlyResultCardProps {
   paper: ScholarlyPaper;
   onOpenReading: (paper: ScholarlyPaper) => void;
@@ -79,6 +120,10 @@ export function ScholarlyResultCard({
 }: ScholarlyResultCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const isOpenAccess = paper.access_status === "open_access_pdf";
+  const { preview: abstractPreview, markdown: abstractMarkdown } = cleanScholarlyAbstract(
+    paper.abstract,
+    paper.title
+  );
 
   return (
     <div className="h-full p-5 rounded-xl border border-hairline bg-white dark:bg-[#1c1b18] hover:border-zinc-300 dark:hover:border-zinc-700 transition-all duration-200 shadow-xs flex flex-col justify-between gap-4">
@@ -120,16 +165,21 @@ export function ScholarlyResultCard({
           )}
         </div>
 
-        {/* Abstract (Clamped to line-clamp-2) */}
+        {/* Abstract (Clamped to line-clamp-2 when collapsed, rendered as Academic Markdown when expanded) */}
         {paper.abstract && (
           <div className="pt-1">
-            <p
-              className={`text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed font-sans ${
-                !isExpanded ? "line-clamp-2" : ""
-              }`}
-            >
-              {paper.abstract}
-            </p>
+            {!isExpanded ? (
+              <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed font-sans line-clamp-2">
+                {abstractPreview}
+              </p>
+            ) : (
+              <div
+                data-testid="scholarly-abstract-markdown"
+                className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed font-sans prose prose-sm dark:prose-invert max-w-none [&_h1]:text-xs [&_h1]:font-semibold [&_h1]:text-ink [&_h1]:dark:text-zinc-100 [&_h1]:mb-1 [&_h2]:text-xs [&_h2]:font-semibold [&_h2]:text-ink [&_h2]:dark:text-zinc-100 [&_h2]:mb-1 [&_h3]:text-xs [&_h3]:font-semibold [&_h3]:text-ink [&_h3]:dark:text-zinc-100 [&_h3]:mb-1 [&_p]:text-xs [&_p]:leading-relaxed [&_p]:mb-1.5 [&_li]:text-xs [&_ul]:list-disc [&_ul]:pl-4 [&_ul]:space-y-0.5"
+              >
+                <AcademicMarkdownRenderer content={abstractMarkdown} />
+              </div>
+            )}
             {paper.abstract.length > 120 && (
               <button
                 type="button"

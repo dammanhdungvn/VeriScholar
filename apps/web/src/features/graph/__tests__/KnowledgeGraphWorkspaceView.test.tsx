@@ -76,7 +76,7 @@ describe("KnowledgeGraphWorkspaceView Component", () => {
     const kgBadge = screen.getByText("Knowledge Graph");
     expect(kgBadge).toBeInTheDocument();
     await waitFor(() => {
-      expect(kgBadge.closest("div")).toHaveTextContent("(1)");
+      expect(kgBadge.closest("div")).toHaveTextContent("1");
     });
 
     // AI Graph Assistant is closed by default on page load

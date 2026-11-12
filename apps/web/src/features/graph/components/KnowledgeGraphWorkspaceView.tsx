@@ -261,119 +261,128 @@ export function KnowledgeGraphWorkspaceView({
     }
   }, [selectedNode, isPaperNode]);
 
+  const folderScopeSlot = (
+    <div className="relative" ref={folderDropdownRef}>
+      <button
+        type="button"
+        data-testid="folder-scope-pill"
+        onClick={() => setIsFolderDropdownOpen((prev) => !prev)}
+        className="h-7 px-2.5 rounded-lg border border-[#e2dcd2]/80 dark:border-[#322f2a] bg-[#ede8df]/60 dark:bg-[#252320] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#e4ded4] dark:hover:bg-[#2c2925] flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs font-sans"
+        aria-haspopup="listbox"
+        aria-expanded={isFolderDropdownOpen}
+        title="Phạm vi Thư viện"
+      >
+        <span
+          className="w-2 h-2 rounded-full shrink-0"
+          style={{ backgroundColor: dotColor }}
+        />
+        <span className="truncate max-w-[130px] text-[11px] font-medium font-sans">{displayFolderName}</span>
+        <ChevronDown
+          className={cn(
+            "w-3 h-3 text-muted transition-transform",
+            isFolderDropdownOpen && "rotate-180"
+          )}
+        />
+      </button>
+
+      {isFolderDropdownOpen && (
+        <div
+          data-testid="folder-scope-dropdown"
+          className="absolute left-0 top-full mt-1.5 w-64 max-h-80 overflow-y-auto scrollbar-thin z-50 p-1.5 rounded-2xl bg-white dark:bg-[#212120] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl animate-in fade-in zoom-in-95 duration-150"
+        >
+          <div className="px-2.5 py-1 text-xs font-medium text-muted dark:text-zinc-400 font-sans">
+            Phạm vi Làm việc
+          </div>
+
+          {/* Option: All Library Papers */}
+          <button
+            type="button"
+            data-testid="folder-scope-option-all"
+            onClick={() => handleSelectFolder(null)}
+            className={cn(
+              "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors text-left font-sans",
+              selectedFolderId === null
+                ? "bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
+                : "hover:bg-black/5 dark:hover:bg-white/5 text-ink dark:text-zinc-200"
+            )}
+          >
+            <span className="w-2.5 h-2.5 rounded-full bg-[#c15f3e]/40 shrink-0" />
+            <span className="flex-1 truncate">Toàn bộ Thư viện</span>
+            {selectedFolderId === null && <Check className="w-3.5 h-3.5 text-[#c15f3e]" />}
+          </button>
+
+          {/* Hierarchical Folders */}
+          {flatFolderHierarchy.map((folderNode) => {
+            const isSelected = selectedFolderId === folderNode.id;
+            return (
+              <button
+                key={folderNode.id}
+                type="button"
+                data-testid={`folder-scope-option-${folderNode.id}`}
+                onClick={() => handleSelectFolder(folderNode.id)}
+                style={{ paddingLeft: `${folderNode.depth * 14 + 10}px` }}
+                className={cn(
+                  "w-full flex items-center gap-2 pr-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors text-left font-sans",
+                  isSelected
+                    ? "bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
+                    : "hover:bg-black/5 dark:hover:bg-white/5 text-ink dark:text-zinc-200"
+                )}
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: folderNode.color }}
+                />
+                <span className="flex-1 truncate">{folderNode.name}</span>
+                {isSelected && <Check className="w-3.5 h-3.5 text-[#c15f3e]" />}
+              </button>
+            );
+          })}
+
+          {/* Divider */}
+          <div className="my-1.5 border-t border-[#e8e4dc] dark:border-[#2e2b26]" />
+
+          {/* Include subfolders toggle */}
+          <label
+            className="flex items-center justify-between px-2.5 py-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer text-xs font-sans"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="text-muted dark:text-zinc-400 select-none">
+              Bao gồm thư mục con
+            </span>
+            <input
+              type="checkbox"
+              data-testid="folder-scope-include-subfolders"
+              checked={includeSubfolders}
+              onChange={(e) => setIncludeSubfolders(e.target.checked)}
+              className="rounded border-[#e2dcd2] text-[#c15f3e] focus:ring-[#c15f3e] cursor-pointer"
+            />
+          </label>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div
       data-testid="wiki-graph-workspace"
       className="flex-1 flex flex-col h-screen w-full bg-[#fbf9f5] dark:bg-[#181715] text-ink dark:text-[#f3f2ef] overflow-hidden"
     >
       {/* 1. Header Toolbar */}
-      <header className="h-14 px-4 border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fdfcf9] dark:bg-[#1c1b18] flex items-center justify-between gap-3 shrink-0 z-20">
+      <header className="h-14 px-6 border-b border-[#e8e4dc]/80 dark:border-[#2e2b26]/80 bg-[#fdfcf9]/95 dark:bg-[#1c1b18]/90 backdrop-blur-md flex items-center justify-between shrink-0 gap-4 z-20">
         <div className="flex items-center gap-3">
-          {/* Top-Left Workspace Scope Pill */}
-          <div className="relative" ref={folderDropdownRef}>
-            <button
-              type="button"
-              data-testid="folder-scope-pill"
-              onClick={() => setIsFolderDropdownOpen((prev) => !prev)}
-              className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] flex items-center gap-2 transition-colors cursor-pointer shadow-2xs font-sans"
-              aria-haspopup="listbox"
-              aria-expanded={isFolderDropdownOpen}
-              title="Phạm vi Thư viện"
-            >
-              <span
-                className="w-2.5 h-2.5 rounded-full shrink-0"
-                style={{ backgroundColor: dotColor }}
-              />
-              <span className="truncate max-w-[140px] font-medium font-sans">{displayFolderName}</span>
-              <ChevronDown
-                className={cn(
-                  "w-3.5 h-3.5 text-muted transition-transform",
-                  isFolderDropdownOpen && "rotate-180"
-                )}
-              />
-            </button>
-
-            {isFolderDropdownOpen && (
-              <div
-                data-testid="folder-scope-dropdown"
-                className="absolute left-0 top-full mt-1.5 w-64 max-h-80 overflow-y-auto scrollbar-thin z-50 p-1.5 rounded-2xl bg-white dark:bg-[#212120] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl animate-in fade-in zoom-in-95 duration-150"
-              >
-                <div className="px-2.5 py-1 text-xs font-medium text-muted dark:text-zinc-400 font-sans">
-                  Phạm vi Làm việc
-                </div>
-
-                {/* Option: All Library Papers */}
-                <button
-                  type="button"
-                  data-testid="folder-scope-option-all"
-                  onClick={() => handleSelectFolder(null)}
-                  className={cn(
-                    "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors text-left font-sans",
-                    selectedFolderId === null
-                      ? "bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
-                      : "hover:bg-black/5 dark:hover:bg-white/5 text-ink dark:text-zinc-200"
-                  )}
-                >
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#c15f3e]/40 shrink-0" />
-                  <span className="flex-1 truncate">Toàn bộ Thư viện</span>
-                  {selectedFolderId === null && <Check className="w-3.5 h-3.5 text-[#c15f3e]" />}
-                </button>
-
-                {/* Hierarchical Folders */}
-                {flatFolderHierarchy.map((folderNode) => {
-                  const isSelected = selectedFolderId === folderNode.id;
-                  return (
-                    <button
-                      key={folderNode.id}
-                      type="button"
-                      data-testid={`folder-scope-option-${folderNode.id}`}
-                      onClick={() => handleSelectFolder(folderNode.id)}
-                      style={{ paddingLeft: `${folderNode.depth * 14 + 10}px` }}
-                      className={cn(
-                        "w-full flex items-center gap-2 pr-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors text-left font-sans",
-                        isSelected
-                          ? "bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
-                          : "hover:bg-black/5 dark:hover:bg-white/5 text-ink dark:text-zinc-200"
-                      )}
-                    >
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: folderNode.color }}
-                      />
-                      <span className="flex-1 truncate">{folderNode.name}</span>
-                      {isSelected && <Check className="w-3.5 h-3.5 text-[#c15f3e]" />}
-                    </button>
-                  );
-                })}
-
-                {/* Divider */}
-                <div className="my-1.5 border-t border-[#e8e4dc] dark:border-[#2e2b26]" />
-
-                {/* Include subfolders toggle */}
-                <label
-                  className="flex items-center justify-between px-2.5 py-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer text-xs font-sans"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <span className="text-muted dark:text-zinc-400 select-none">
-                    Bao gồm thư mục con
-                  </span>
-                  <input
-                    type="checkbox"
-                    data-testid="folder-scope-include-subfolders"
-                    checked={includeSubfolders}
-                    onChange={(e) => setIncludeSubfolders(e.target.checked)}
-                    className="rounded border-[#e2dcd2] text-[#c15f3e] focus:ring-[#c15f3e] cursor-pointer"
-                  />
-                </label>
-              </div>
-            )}
+          <div
+            data-testid="graph-header-badge"
+            className="w-8 h-8 rounded-lg bg-[#c15f3e]/15 dark:bg-[#c15f3e]/25 text-[#c15f3e] dark:text-[#dc8d73] border border-[#c15f3e]/30 shadow-2xs flex items-center justify-center"
+          >
+            <Network className="w-4 h-4 stroke-[2]" />
           </div>
-
-          {/* Top-Left Knowledge Graph Scope Pill with Node Count */}
-          <div className="flex items-center gap-2 px-3 py-1 rounded-xl bg-[#c15f3e]/10 text-[#c15f3e] dark:text-[#dc8d73] font-semibold text-xs border border-[#c15f3e]/20">
-            <Network className="w-3.5 h-3.5" />
-            <span>Knowledge Graph</span>
-            <span className="font-mono text-3xs opacity-80">({rawNodes.length})</span>
+          <div className="flex items-center gap-2">
+            <h1 className="text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100">
+              Knowledge Graph
+            </h1>
+            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#f2ece1] dark:bg-[#282622] text-muted dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]">
+              {rawNodes.length}
+            </span>
           </div>
         </div>
 
@@ -413,6 +422,7 @@ export function KnowledgeGraphWorkspaceView({
               onSelectCommunityId={setSelectedCommunityId}
               onSelectNode={(node) => handleSelectNode(node)}
               onSelectDocument={onSelectDocument}
+              folderScopeSlot={folderScopeSlot}
             />
 
             {/* Paper 3-Second Technical Delta Drawer */}
