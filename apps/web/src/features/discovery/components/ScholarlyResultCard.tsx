@@ -68,7 +68,7 @@ export function sanitizeAcademicTitle(title: string): string {
 }
 
 export function cleanScholarlyAbstract(
-  rawAbstract?: string,
+  rawAbstract?: string | null,
   paperTitle?: string
 ): { preview: string; markdown: string } {
   if (!rawAbstract) return { preview: "", markdown: "" };

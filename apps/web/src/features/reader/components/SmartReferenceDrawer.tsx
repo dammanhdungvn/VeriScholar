@@ -10,7 +10,6 @@ import {
   Trash2,
   ChevronLeft,
   ChevronRight,
-  FileText,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AccessStatusBadge } from "@/components/ui/AccessStatusBadge";
