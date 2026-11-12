@@ -159,13 +159,42 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
     expect(screen.queryByRole("button", { name: /Show Benchmarks|Hiện Benchmark/i })).toBeNull();
 
     // Floating legend displays Paper and Epistemic Lineage relations
-    expect(screen.getByText("📄 Paper")).toBeInTheDocument();
-    expect(screen.getByText("Ancestor")).toBeInTheDocument();
-    expect(screen.getByText("Descendant")).toBeInTheDocument();
+    expect(screen.getByText("Paper (Community Clustered)")).toBeInTheDocument();
+    expect(screen.getByText("Citation Connection")).toBeInTheDocument();
     expect(screen.queryByText(/⚡ Method/i)).toBeNull();
     expect(screen.queryByText(/∑ Formula/i)).toBeNull();
     expect(screen.queryByText(/📊 Dataset/i)).toBeNull();
     expect(screen.queryByText(/🎯 Metric/i)).toBeNull();
+  });
+
+  it("renders accurate context-aware bottom-left legend reflecting default and spotlight states", () => {
+    const { rerender } = render(
+      <KnowledgeGraphCanvas
+        graphData={mockGraphData}
+        isLoading={false}
+      />
+    );
+
+    // Default state: no node selected
+    expect(screen.getByText("Paper (Community Clustered)")).toBeInTheDocument();
+    expect(screen.getByText("Citation Connection")).toBeInTheDocument();
+    expect(screen.queryByText("Focus Paper")).toBeNull();
+    expect(screen.queryByText("Prior Works (Cites)")).toBeNull();
+    expect(screen.queryByText("Successors (Cited by)")).toBeNull();
+
+    // Active spotlight state (node focused)
+    rerender(
+      <KnowledgeGraphCanvas
+        graphData={mockGraphData}
+        isLoading={false}
+        focusNodeId="doc-1"
+      />
+    );
+
+    expect(screen.getByText("Focus Paper")).toBeInTheDocument();
+    expect(screen.getByText("Prior Works (Cites)")).toBeInTheDocument();
+    expect(screen.getByText("Successors (Cited by)")).toBeInTheDocument();
+    expect(screen.queryByText("Paper (Community Clustered)")).toBeNull();
   });
 
   it("renders spotlight banner with 'Spotlight:' and 'Reset focus' when a node is focused", () => {

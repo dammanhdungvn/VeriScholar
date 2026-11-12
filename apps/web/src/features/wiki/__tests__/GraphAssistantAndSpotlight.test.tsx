@@ -117,10 +117,15 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     renderWithProviders(<WikiGraphWorkspaceView />);
 
     // Toggle button in header
-    const assistantToggleBtn = screen.getByRole("button", { name: /AI Graph Assistant|Trợ lý AI Graph/i });
+    const assistantToggleBtn = screen.getByTestId("assistant-toggle-btn");
     expect(assistantToggleBtn).toBeInTheDocument();
 
-    // Default: assistant pane is open
+    // Default: assistant pane is closed, fab is present
+    expect(screen.queryByTestId("graph-assistant-pane")).not.toBeInTheDocument();
+    expect(screen.getByTestId("graph-assistant-fab")).toBeInTheDocument();
+
+    // Click to expand
+    fireEvent.click(assistantToggleBtn);
     expect(screen.getByTestId("graph-assistant-pane")).toBeInTheDocument();
 
     // Resize handle is present in container
@@ -220,6 +225,9 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     });
 
     renderWithProviders(<WikiGraphWorkspaceView />);
+
+    // Open assistant first
+    fireEvent.click(screen.getByTestId("assistant-toggle-btn"));
 
     const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
     fireEvent.change(input, { target: { value: "Spotlight doc 1 and doc 2" } });
@@ -329,12 +337,7 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
   it("renders floating FAB button when assistant is collapsed and clicking reopens it", async () => {
     renderWithProviders(<WikiGraphWorkspaceView />);
 
-    // Collapse assistant via header button
-    const assistantToggleBtn = screen.getByRole("button", { name: /AI Graph Assistant|Trợ lý AI Graph/i });
-    fireEvent.click(assistantToggleBtn);
-    expect(screen.queryByTestId("graph-assistant-pane")).not.toBeInTheDocument();
-
-    // Floating FAB is visible with bottom-20 offset (preventing canvas zoom collision)
+    // Default: assistant is collapsed on load, floating FAB is visible with bottom-20 offset
     const fabBtn = screen.getByTestId("graph-assistant-fab");
     expect(fabBtn).toBeInTheDocument();
     expect(fabBtn.className).toContain("bottom-20");
@@ -343,6 +346,12 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     fireEvent.click(fabBtn);
     expect(screen.getByTestId("graph-assistant-pane")).toBeInTheDocument();
     expect(screen.queryByTestId("graph-assistant-fab")).not.toBeInTheDocument();
+
+    // Collapse assistant via header button
+    const assistantToggleBtn = screen.getByTestId("assistant-toggle-btn");
+    fireEvent.click(assistantToggleBtn);
+    expect(screen.queryByTestId("graph-assistant-pane")).not.toBeInTheDocument();
+    expect(screen.getByTestId("graph-assistant-fab")).toBeInTheDocument();
   });
 
   it("starts in clean Standby Mode without pre-creating sessions or loading stale cache", async () => {
@@ -360,6 +369,9 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
   it("allows resizing the assistant drawer via pointer drag handle", async () => {
     Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 1200 });
     renderWithProviders(<WikiGraphWorkspaceView />);
+
+    // Open assistant first
+    fireEvent.click(screen.getByTestId("assistant-toggle-btn"));
 
     const container = screen.getByTestId("graph-assistant-container");
     expect(container).toHaveStyle({ width: "380px" });

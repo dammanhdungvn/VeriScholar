@@ -3,7 +3,7 @@ import { useSearchParams, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   Sparkles,
-  RefreshCw,
+  Network,
   ChevronDown,
   Check,
 } from "lucide-react";
@@ -115,7 +115,7 @@ export function WikiGraphWorkspaceView({
   const navigate = useNavigate();
   const [selectedNode, setSelectedNode] = useState<LibraryGraphNode | null>(null);
   const [selectedCommunityId, setSelectedCommunityId] = useState<number | null>(null);
-  const [isAssistantOpen, setIsAssistantOpen] = useState(true);
+  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
   const [assistantWidth, setAssistantWidth] = useState<number>(380);
   const [isDraggingAssistant, setIsDraggingAssistant] = useState<boolean>(false);
   const [isFolderDropdownOpen, setIsFolderDropdownOpen] = useState(false);
@@ -224,7 +224,6 @@ export function WikiGraphWorkspaceView({
   const {
     data: graphData,
     isLoading: isLoadingGraph,
-    refetch: refetchGraph,
   } = useQuery({
     queryKey: ["library", "graph", selectedFolderId, includeSubfolders],
     queryFn: () => libraryApi.getLibraryGraph(selectedFolderId, includeSubfolders, false),
@@ -367,20 +366,17 @@ export function WikiGraphWorkspaceView({
               </div>
             )}
           </div>
+
+          {/* Top-Left Knowledge Graph Scope Pill with Node Count */}
+          <div className="flex items-center gap-2 px-3 py-1 rounded-xl bg-[#c15f3e]/10 text-[#c15f3e] dark:text-[#dc8d73] font-semibold text-xs border border-[#c15f3e]/20">
+            <Network className="w-3.5 h-3.5" />
+            <span>Knowledge Graph</span>
+            <span className="font-mono text-3xs opacity-80">({rawNodes.length})</span>
+          </div>
         </div>
 
-        {/* Right Section: Refresh & AI Assistant */}
+        {/* Right Section: AI Assistant */}
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => refetchGraph()}
-            className="p-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] hover:bg-[#f5f2eb] dark:hover:bg-[#282622] text-muted hover:text-ink transition-colors cursor-pointer"
-            title="Refresh"
-            aria-label="Refresh"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-          </button>
-
           <button
             type="button"
             data-testid="assistant-toggle-btn"

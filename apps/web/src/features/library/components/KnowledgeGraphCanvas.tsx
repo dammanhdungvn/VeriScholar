@@ -1371,19 +1371,37 @@ export function KnowledgeGraphCanvas({
         )}
 
         {/* Floating Entity Color Legend (Bottom-Left) */}
-        <div className="absolute bottom-3 left-3 flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-xs border border-border/70 text-[11px] shadow-xs pointer-events-none z-10 flex-wrap max-w-md font-sans">
-          <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#4f46e5] inline-block shrink-0" />
-            <span className="text-muted">📄 Paper</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#38bdf8] inline-block shrink-0" />
-            <span className="text-muted">Ancestor</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#2dd4bf] inline-block shrink-0" />
-            <span className="text-muted">Descendant</span>
-          </div>
+        <div
+          data-testid="graph-legend"
+          className="absolute bottom-3 left-3 flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-xs border border-border/70 text-[11px] shadow-xs pointer-events-none z-10 flex-wrap max-w-md font-sans"
+        >
+          {!egoSpotlight.selectedNodeId ? (
+            <>
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#c15f3e] inline-block shrink-0" />
+                <span className="text-muted">Paper (Community Clustered)</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-2.5 h-0.5 bg-muted/60 inline-block shrink-0" />
+                <span className="text-muted">Citation Connection</span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#ea580c] inline-block shrink-0" />
+                <span className="text-muted">Focus Paper</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#38bdf8] inline-block shrink-0" />
+                <span className="text-muted">Prior Works (Cites)</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#2dd4bf] inline-block shrink-0" />
+                <span className="text-muted">Successors (Cited by)</span>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Floating Viewport Navigation Dock (Bottom-Right) */}

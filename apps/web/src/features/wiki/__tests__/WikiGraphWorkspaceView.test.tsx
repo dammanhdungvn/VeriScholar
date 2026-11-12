@@ -69,8 +69,22 @@ describe("WikiGraphWorkspaceView Component", () => {
     expect(screen.queryByRole("navigation", { name: /Graph View Modes/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Wiki Graph/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Knowledge Graph/i })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /AI Graph Assistant/i })).toBeInTheDocument();
+    expect(screen.getByTestId("assistant-toggle-btn")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Cluster Dossier ↗/i })).not.toBeInTheDocument();
+
+    // Header displays Knowledge Graph badge pill with node count
+    const kgBadge = screen.getByText("Knowledge Graph");
+    expect(kgBadge).toBeInTheDocument();
+    await waitFor(() => {
+      expect(kgBadge.closest("div")).toHaveTextContent("(1)");
+    });
+
+    // AI Graph Assistant is closed by default on page load
+    expect(screen.queryByTestId("graph-assistant-pane")).not.toBeInTheDocument();
+    expect(screen.getByTestId("graph-assistant-fab")).toBeInTheDocument();
+
+    // No duplicate reload button in header toolbar
+    expect(screen.queryByRole("button", { name: /Refresh/i })).not.toBeInTheDocument();
 
     // Default: Graph Canvas is rendered
     expect(screen.getByTestId("knowledge-graph-canvas")).toBeInTheDocument();
@@ -290,6 +304,10 @@ describe("WikiGraphWorkspaceView Component", () => {
     });
 
     renderWithProviders(<WikiGraphWorkspaceView />);
+
+    // Open assistant on ultrawide
+    fireEvent.click(screen.getByTestId("assistant-toggle-btn"));
+    expect(screen.getByTestId("graph-assistant-container")).toBeInTheDocument();
 
     await waitFor(() => {
       // Paper delta drawer is open, but on ultrawide (1920px), assistant container remains open
