@@ -81,8 +81,8 @@ describe("ScholarlyResultCard Component", () => {
     expect(screen.queryByText(/\$B\^0_s/)).not.toBeInTheDocument();
 
     // Badges
-    expect(screen.getByText("Open Access PDF")).toBeInTheDocument();
-    expect(screen.getByText("Peer-Reviewed")).toBeInTheDocument();
+    expect(screen.getByText("OPEN ACCESS")).toBeInTheDocument();
+    expect(screen.getByText("PEER REVIEWED")).toBeInTheDocument();
 
     // Year and venue
     expect(screen.getByText("2024")).toBeInTheDocument();
@@ -116,7 +116,7 @@ describe("ScholarlyResultCard Component", () => {
     expect(arxivLink).toHaveAttribute("href", `https://arxiv.org/abs/${basePaper.arxiv_id}`);
   });
 
-  it("renders 'Abstract' badge for abstract_only paper without peer-reviewed tag when false", () => {
+  it("renders 'ABSTRACT ONLY' badge for abstract_only paper without peer-reviewed tag when false", () => {
     const paywalledPaper: ScholarlyPaper = {
       ...basePaper,
       access_status: "abstract_only",
@@ -125,7 +125,7 @@ describe("ScholarlyResultCard Component", () => {
 
     render(<ScholarlyResultCard paper={paywalledPaper} onOpenReading={vi.fn()} />);
 
-    expect(screen.getByText("Abstract")).toBeInTheDocument();
-    expect(screen.queryByText("Peer-Reviewed")).not.toBeInTheDocument();
+    expect(screen.getByText("ABSTRACT ONLY")).toBeInTheDocument();
+    expect(screen.queryByText("PEER REVIEWED")).not.toBeInTheDocument();
   });
 });

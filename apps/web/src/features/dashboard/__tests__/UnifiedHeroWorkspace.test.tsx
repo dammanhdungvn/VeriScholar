@@ -95,7 +95,7 @@ describe("UnifiedHeroWorkspace Component", () => {
 
     await waitFor(() => {
       expect(screen.getByText(/Attention Is All You Need/i)).toBeInTheDocument();
-      expect(screen.getByText(/Open Access PDF/i)).toBeInTheDocument();
+      expect(screen.getByText("OPEN ACCESS")).toBeInTheDocument();
     });
 
     const openReadingBtn = screen.getByText(/Deep Read|Đọc sâu/i);
@@ -457,6 +457,7 @@ describe("UnifiedHeroWorkspace Component", () => {
         expect(screen.getByTestId("scholarly-list-item")).toBeInTheDocument();
         expect(screen.getByText("Graph Neural Networks in Action")).toBeInTheDocument();
         expect(screen.getByText(/320 citations/i)).toBeInTheDocument();
+        expect(screen.getByText("OPEN ACCESS")).toBeInTheDocument();
       });
 
       // Click Deep Read button in list view

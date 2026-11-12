@@ -6,8 +6,8 @@ import {
   ChevronDown,
   ChevronUp,
   Loader2,
-  CheckCircle2,
 } from "lucide-react";
+import { AccessStatusBadge } from "@/components/ui/AccessStatusBadge";
 import type { ScholarlyPaper } from "../api/discoveryApi";
 
 export function formatScholarlyAuthors(authors?: string[]): string {
@@ -87,26 +87,13 @@ export function ScholarlyResultCard({
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 flex-wrap">
             {isOpenAccess ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                <span>Open Access PDF</span>
-              </span>
+              <AccessStatusBadge status="open_access_pdf" />
             ) : (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-zinc-500/10 text-zinc-700 dark:text-zinc-400 border border-zinc-500/20">
-                <span className="w-1.5 h-1.5 rounded-full bg-zinc-400" />
-                <span>Abstract</span>
-              </span>
+              <AccessStatusBadge status="abstract_only" />
             )}
 
             {paper.is_peer_reviewed && (
-              <span
-                data-testid="peer-reviewed-badge"
-                title="Peer-reviewed research publication"
-                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-purple-500/10 text-purple-700 dark:text-purple-400 border border-purple-500/20"
-              >
-                <CheckCircle2 className="w-3 h-3 text-purple-600 dark:text-purple-400" />
-                <span>Peer-Reviewed</span>
-              </span>
+              <AccessStatusBadge status="peer_reviewed" />
             )}
           </div>
 

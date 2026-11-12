@@ -11,6 +11,7 @@ import {
   BookOpen,
 } from "lucide-react";
 import { AcademicLogo } from "@/components/shared/AcademicLogo";
+import { AccessStatusBadge } from "@/components/ui/AccessStatusBadge";
 import { useTheme } from "@/hooks/useTheme";
 import { DashboardChatInputBox } from "./DashboardChatInputBox";
 import { ScholarlyResultCard } from "@/features/discovery/components/ScholarlyResultCard";
@@ -458,18 +459,12 @@ export function UnifiedHeroWorkspace({
                     <div className="flex-1 min-w-0 space-y-1.5">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {paper.is_peer_reviewed && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-purple-500/10 text-purple-700 dark:text-purple-400 border border-purple-500/20">
-                            Đã bình duyệt
-                          </span>
+                          <AccessStatusBadge status="peer_reviewed" size="sm" />
                         )}
                         {paper.access_status === "open_access_pdf" ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
-                            Open Access PDF
-                          </span>
+                          <AccessStatusBadge status="open_access_pdf" size="sm" />
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-zinc-500/10 text-zinc-700 dark:text-zinc-400 border border-zinc-500/20">
-                            Tóm tắt
-                          </span>
+                          <AccessStatusBadge status="abstract_only" size="sm" />
                         )}
                       </div>
 
