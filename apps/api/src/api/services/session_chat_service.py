@@ -27,7 +27,6 @@ from api.db.models.session import (
     SessionDocumentModel,
     SessionTurnModel,
 )
-from api.repositories.user_api_key_repository import UserApiKeyRepository
 from api.schemas.session import (
     CitationItemSchema,
     SessionChatMessageRequest,
@@ -2922,21 +2921,16 @@ class SessionChatService:
         Checks BYOK -> system fallback, normalized model, and base URL.
         """
         api_key: str | None = None
-        if user_id and self.db is not None:
-            try:
-                repo = UserApiKeyRepository(self.db)
-                api_key = await repo.get_decrypted_key(user_id, provider="openai")
-            except Exception as exc:
-                logger.warning(
-                    "resolve_user_byok_failed",
-                    user_id=str(user_id),
-                    error=str(exc),
-                )
+        try:
+            from api.adapters.mock_llm import resolve_openai_key_for_user
 
-        if not api_key and settings.OPENAI_API_KEY:
-            raw_key = settings.OPENAI_API_KEY.get_secret_value()
-            if raw_key and raw_key.strip():
-                api_key = raw_key.strip()
+            api_key = await resolve_openai_key_for_user(user_id=user_id, db=self.db)
+        except Exception as exc:
+            logger.warning(
+                "resolve_user_byok_failed",
+                user_id=str(user_id),
+                error=str(exc),
+            )
 
         resolved_model = resolve_openai_model(requested_model or settings.OPENAI_MODEL)
         base_url = settings.OPENAI_BASE_URL or "https://api.openai.com/v1"
@@ -2959,13 +2953,20 @@ class SessionChatService:
                 user_id=user_id,
                 requested_model=requested_model,
             )
-            api_key = resolved_key
-            base_url = resolved_url
+            if api_key is None:
+                api_key = resolved_key
+            if base_url is None:
+                base_url = resolved_url
         else:
             resolved_model = resolve_openai_model(requested_model or settings.OPENAI_MODEL)
 
         if self.openai_client is not None:
             return resolved_model, self.openai_client
+
+        from api.adapters.mock_llm import LocalMockOpenAIClient, should_use_mock_llm
+
+        if should_use_mock_llm(api_key):
+            return resolved_model, LocalMockOpenAIClient()
 
         is_httpx_mocked = (
             httpx.AsyncClient.__name__ != "AsyncClient"

@@ -276,17 +276,24 @@ class LatexCoauthorAgent:
 
             client = self.openai_client
             if client is None:
-                try:
-                    from openai import AsyncOpenAI
+                from api.adapters.mock_llm import (
+                    LocalMockOpenAIClient,
+                    resolve_openai_key_for_user,
+                    should_use_mock_llm,
+                )
 
-                    api_key = getattr(settings, "OPENAI_API_KEY", "")
-                    if hasattr(api_key, "get_secret_value"):
-                        api_key = api_key.get_secret_value()
-                    base_url = getattr(settings, "OPENAI_BASE_URL", None)
-                    client = AsyncOpenAI(api_key=str(api_key), base_url=base_url)
-                except Exception as init_exc:
-                    logger.warning("failed_to_initialize_openai_client", error=str(init_exc))
-                    client = None
+                effective_key = await resolve_openai_key_for_user(user_id=user_id, db=db)
+                if should_use_mock_llm(effective_key):
+                    client = LocalMockOpenAIClient()
+                else:
+                    try:
+                        from openai import AsyncOpenAI
+
+                        base_url = getattr(settings, "OPENAI_BASE_URL", None)
+                        client = AsyncOpenAI(api_key=str(effective_key or ""), base_url=base_url)
+                    except Exception as init_exc:
+                        logger.warning("failed_to_initialize_openai_client", error=str(init_exc))
+                        client = None
 
             canonical_model = resolve_openai_model(model or self.model)
             effective_reasoning = reasoning_effort or self.reasoning_effort
@@ -523,6 +530,11 @@ class LatexCoauthorAgent:
                     )
                     if isinstance(delta, str) and delta:
                         turn_tokens.append(delta)
+                        yield {
+                            "type": "delta",
+                            "event": "delta",
+                            "data": {"content": delta, "text": delta, "message": delta},
+                        }
 
                 # Choices support (in case mock or completion format chunk is passed)
                 choices = getattr(chunk, "choices", None)
@@ -745,6 +757,11 @@ class LatexCoauthorAgent:
                     c_text = getattr(delta, "content", None)
                     if isinstance(c_text, str) and c_text:
                         turn_tokens.append(c_text)
+                        yield {
+                            "type": "delta",
+                            "event": "delta",
+                            "data": {"content": c_text, "text": c_text, "message": c_text},
+                        }
                     tc_list = getattr(delta, "tool_calls", None)
                     if (
                         tc_list

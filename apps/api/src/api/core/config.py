@@ -336,9 +336,16 @@ class Settings(BaseSettings):
         return v
 
     # LLM Inference Providers
-    LLM_PROVIDER: Literal["docker-model-runner", "openai", "gemini", "ollama"] = (
+    LLM_PROVIDER: Literal["mock", "docker-model-runner", "openai", "gemini", "ollama"] = (
         "docker-model-runner"
     )
+
+    @model_validator(mode="after")
+    def validate_non_prod_mock_provider(self) -> "Settings":
+        """Strict production guard: LLM_PROVIDER='mock' is forbidden in production environments."""
+        if self.ENVIRONMENT == "production" and self.LLM_PROVIDER == "mock":
+            raise ValueError("LLM_PROVIDER='mock' is forbidden when ENVIRONMENT='production'.")
+        return self
 
     # Docker Model Runner settings
     DMR_BASE_URL: str = "http://localhost:12434/engines/llama.cpp/v1"
