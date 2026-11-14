@@ -1,4 +1,4 @@
-.PHONY: setup dev start start-project stop status verify lint test build
+.PHONY: setup dev start start-project stop status verify lint test build seed
 
 setup:
 	bash scripts/dev/setup.sh
@@ -29,4 +29,7 @@ test:
 
 build:
 	npm --prefix apps/web run build
+
+seed:
+	uv run python scripts/dev/seed.py
 

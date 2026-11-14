@@ -235,6 +235,11 @@ bootstrap_database() {
         log_warn "Database bootstrap check encountered an issue (retrying with verbose log)..."
         uv run python -m api.db.init_db || true
     fi
+
+    if [ "$DO_SEED" -eq 1 ]; then
+        log_info "Seeding database with default user and landmark papers (--if-empty)..."
+        uv run python scripts/dev/seed.py --if-empty
+    fi
 }
 
 # ------------------------------------------------------------------------------
@@ -471,6 +476,7 @@ Commands & Options:
   (no args)             Auto-detect mode (foreground if interactive terminal, daemon if scripted)
   -d, --daemon, start   Start all services in background (daemon mode)
   -f, --foreground      Start in foreground with live log streaming (Ctrl+C stops)
+  --seed                Seed database with default user and landmark papers (--if-empty)
   --stop, stop          Stop running backend, frontend, and cleanup processes
   --restart, restart    Restart all services cleanly
   --status, status      Display health and port status of all services
@@ -489,30 +495,73 @@ EOF
 # ------------------------------------------------------------------------------
 # CLI Router
 # ------------------------------------------------------------------------------
-ACTION="${1:-}"
+ACTION=""
+DO_SEED=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --seed)
+            DO_SEED=1
+            shift
+            ;;
+        -d|--daemon|daemon|start)
+            ACTION="start"
+            shift
+            ;;
+        -f|--foreground|foreground)
+            ACTION="foreground"
+            shift
+            ;;
+        --stop|stop)
+            ACTION="stop"
+            shift
+            ;;
+        --restart|restart)
+            ACTION="restart"
+            shift
+            ;;
+        --status|status)
+            ACTION="status"
+            shift
+            ;;
+        --logs|logs)
+            ACTION="logs"
+            shift
+            ;;
+        -h|--help|help)
+            ACTION="help"
+            shift
+            ;;
+        *)
+            log_error "Unknown option '$1'."
+            show_help
+            exit 1
+            ;;
+    esac
+done
 
 case "$ACTION" in
-    -d|--daemon|daemon|start)
+    start)
         start_daemon
         ;;
-    -f|--foreground|foreground)
+    foreground)
         start_foreground
         ;;
-    --stop|stop)
+    stop)
         stop_services
         ;;
-    --restart|restart)
+    restart)
         stop_services
         sleep 1
         start_daemon
         ;;
-    --status|status)
+    status)
         status_services
         ;;
-    --logs|logs)
+    logs)
         show_logs
         ;;
-    -h|--help|help)
+    help)
         show_help
         ;;
     "")
@@ -524,10 +573,5 @@ case "$ACTION" in
         else
             start_daemon
         fi
-        ;;
-    *)
-        log_error "Unknown option '$ACTION'."
-        show_help
-        exit 1
         ;;
 esac

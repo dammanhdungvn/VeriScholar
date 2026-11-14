@@ -1,4 +1,5 @@
 import json
+import subprocess
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent.parent
@@ -67,3 +68,28 @@ def test_oss_hygiene_no_personal_defaults_in_configs_or_templates():
     cd_yml = (ROOT_DIR / ".github" / "workflows" / "cd.yml").read_text(encoding="utf-8")
     assert "github.repository ==" in cd_yml
     assert "verischolar.duckdns.org" not in cd_yml
+
+
+def test_settings_honors_cas_storage_root_env(monkeypatch, tmp_path):
+    from api.core.config import Settings
+
+    monkeypatch.setenv("CAS_STORAGE_ROOT", str(tmp_path / "cas"))
+    s = Settings(_env_file=None, ENVIRONMENT="test")
+    assert s.STORAGE_DIR == tmp_path / "cas"
+
+
+def test_seed_script_uses_settings_storage_dir_and_start_script_supports_seed():
+    seed_code = (ROOT_DIR / "scripts" / "dev" / "seed.py").read_text(encoding="utf-8")
+    assert "settings.STORAGE_DIR" in seed_code
+    assert "--if-empty" in seed_code
+
+    makefile = (ROOT_DIR / "Makefile").read_text(encoding="utf-8")
+    assert "\nseed:" in makefile
+
+    res = subprocess.run(
+        ["bash", str(ROOT_DIR / "scripts" / "start-project.sh"), "--help"],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0
+    assert "--seed" in res.stdout

@@ -10,6 +10,7 @@ Seeds:
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import hashlib
 import sys
@@ -21,6 +22,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT_DIR / "apps" / "api" / "src"))
 sys.path.insert(0, str(ROOT_DIR / "packages" / "core" / "src"))
 
+from api.core.config import settings
 from api.db.models.blob import DocumentStorageBlobModel
 from api.db.models.chunk import DocumentChunkModel
 from api.db.models.document import DocumentModel
@@ -29,7 +31,7 @@ from api.db.models.session import ResearchSessionModel, SessionDocumentModel
 from api.db.models.user import UserModel
 from api.db.session import AsyncSessionLocal
 from api.services.auth_service import AuthService
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 # Minimal valid 1-page PDF template for testing
 MINIMAL_PDF_1 = (
@@ -62,12 +64,27 @@ def ensure_cas_blob(content_bytes: bytes, blobs_dir: Path) -> tuple[str, str, in
     return content_hash, str(storage_subpath), len(content_bytes)
 
 
-async def seed_database() -> None:
-    blobs_dir = ROOT_DIR / "storage" / "blobs"
+async def seed_database(if_empty: bool = False, with_landmark: bool = True) -> None:
+    blobs_dir = Path(settings.STORAGE_DIR)
     blobs_dir.mkdir(parents=True, exist_ok=True)
 
+    if if_empty:
+        try:
+            async with AsyncSessionLocal() as check_session:
+                count_stmt = select(func.count()).select_from(UserModel)
+                user_count = (await check_session.execute(count_stmt)).scalar() or 0
+                if user_count >= 1:
+                    print(
+                        f"Database already contains {user_count} user(s) and --if-empty was specified. Skipping seed."
+                    )
+                    return
+        except Exception as exc:
+            print(
+                f"Could not verify existing users for --if-empty check ({exc}). Proceeding with seed."
+            )
+
     # 1. Prepare Physical PDF Blobs
-    print("Preparing physical CAS PDF blobs in storage/blobs/...")
+    print(f"Preparing physical CAS PDF blobs in {blobs_dir}...")
     attention_src = ROOT_DIR / "data" / "papers" / "Attention Is All You Need.pdf"
     if attention_src.exists():
         attention_bytes = attention_src.read_bytes()
@@ -290,9 +307,10 @@ async def seed_database() -> None:
                 await session.flush()
 
             # Seed 12 Landmark LLM Papers & Citation Graph for dev user
-            from api.services.landmark_papers_seeder import seed_landmark_papers_for_user
+            if with_landmark:
+                from api.services.landmark_papers_seeder import seed_landmark_papers_for_user
 
-            await seed_landmark_papers_for_user(session, dev_user.id, blobs_dir)
+                await seed_landmark_papers_for_user(session, dev_user.id, blobs_dir)
 
             await session.commit()
             print("Deterministic seeding completed successfully in database.")
@@ -303,8 +321,29 @@ async def seed_database() -> None:
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Deterministic Seed Script for VeriScholar")
+    parser.add_argument(
+        "--if-empty",
+        action="store_true",
+        default=False,
+        help="Skip seeding if database already contains users",
+    )
+    parser.add_argument(
+        "--with-landmark",
+        action="store_true",
+        default=True,
+        help="Seed 12 landmark LLM papers and citation graph (default: True)",
+    )
+    parser.add_argument(
+        "--skip-landmark",
+        action="store_false",
+        dest="with_landmark",
+        help="Skip seeding landmark papers and citation graph",
+    )
+    args = parser.parse_args()
+
     print("=== VeriScholar Offline Seeder ===")
-    asyncio.run(seed_database())
+    asyncio.run(seed_database(if_empty=args.if_empty, with_landmark=args.with_landmark))
 
 
 if __name__ == "__main__":

@@ -212,6 +212,14 @@ class Settings(BaseSettings):
     STORAGE_DIR: Path = ROOT_DIR / "storage" / "blobs"
     LOGS_DIR: Path = ROOT_DIR / "storage" / "logs"
 
+    @model_validator(mode="after")
+    def resolve_storage_dir_alias(self) -> "Settings":
+        """Honors CAS_STORAGE_ROOT env var when STORAGE_DIR is not explicitly passed."""
+        cas_root = os.getenv("CAS_STORAGE_ROOT")
+        if "STORAGE_DIR" not in self.model_fields_set and cas_root:
+            self.STORAGE_DIR = Path(cas_root)
+        return self
+
     # Logging settings
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     LOG_FORMAT: Literal["console", "json"] = "console"
