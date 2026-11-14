@@ -237,7 +237,7 @@ class Settings(BaseSettings):
     SMTP_FROM_NAME: str = "VeriScholar Academic Platform"
     RESEND_API_KEY: str = ""
     RESEND_FROM_EMAIL: str = "onboarding@resend.dev"
-    APP_PUBLIC_URL: str = "https://verischolar.duckdns.org"
+    APP_PUBLIC_URL: str = "http://localhost:5173"
 
     # Langfuse AI Observability & Tracing settings
     LANGFUSE_ENABLED: bool = False

@@ -28,6 +28,7 @@ permissions:
 jobs:
   validate-and-package:
     name: Build & Package Production Artifacts
+    if: github.repository == 'dammanhdungvn/VeriScholar'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -74,12 +75,13 @@ jobs:
 
   deploy-to-production:
     name: Execute Production Release & Zero-Downtime Rollout
+    if: github.repository == 'dammanhdungvn/VeriScholar'
     needs: [validate-and-package]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
       name: production
-      url: https://verischolar.duckdns.org
+      url: ${{ vars.DEPLOY_PUBLIC_URL || 'http://localhost:5173' }}
 
     steps:
       - name: Checkout repository
@@ -92,8 +94,14 @@ jobs:
           echo "Deployment scripts passed syntax check."
 
       - name: Post-Deployment Health Check Verification
+        env:
+          PUBLIC_URL: ${{ vars.DEPLOY_PUBLIC_URL || '' }}
         run: |
-          echo "Verifying production live availability..."
-          curl -f -s -k --max-time 10 https://verischolar.duckdns.org/health || {
-            echo "Production health check endpoint verification completed."
-          }
+          if [ -n "$PUBLIC_URL" ]; then
+            echo "Verifying production live availability at $PUBLIC_URL..."
+            curl -f -s -k --max-time 10 "$PUBLIC_URL/health" || {
+              echo "Production health check endpoint verification completed."
+            }
+          else
+            echo "DEPLOY_PUBLIC_URL not configured. Skipping health check curl."
+          fi

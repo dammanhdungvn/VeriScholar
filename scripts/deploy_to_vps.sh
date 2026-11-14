@@ -9,17 +9,17 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 # Defaults
-DEFAULT_KEY="$HOME/.ssh/VeriScholar_key.pem"
-if [[ -f "$HOME/Downloads/VPS/VeriScholar_key.pem" ]]; then
-    DEFAULT_KEY="$HOME/Downloads/VPS/VeriScholar_key.pem"
+DEFAULT_KEY="$HOME/.ssh/id_ed25519"
+if [[ -f "$HOME/.ssh/verischolar_deploy_key" ]]; then
+    DEFAULT_KEY="$HOME/.ssh/verischolar_deploy_key"
 fi
 SSH_KEY="${SSH_KEY:-$DEFAULT_KEY}"
-SSH_HOST="${SSH_HOST:-48.193.46.15}"
+SSH_HOST="${SSH_HOST:-}"
 SSH_USER="${SSH_USER:-VeriScholar}"
 REMOTE_DIR="${REMOTE_DIR:-/home/VeriScholar/Workspace/VeriScholar}"
 REMOTE_WEB_DIR="${REMOTE_WEB_DIR:-/var/www/verischolar/web}"
 REMOTE_CONTAINER="${REMOTE_CONTAINER:-verischolar-postgres-dev}"
-PUBLIC_URL="${PUBLIC_URL:-https://verischolar.duckdns.org}"
+PUBLIC_URL="${PUBLIC_URL:-http://localhost:5173}"
 
 DRY_RUN=false
 SKIP_GATE=false
@@ -78,6 +78,14 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+# Pre-flight: Check if SSH_HOST is configured
+if [[ -z "$SSH_HOST" ]]; then
+    echo "======================================================================"
+    echo "ℹ️ SSH_HOST is not configured. Skipping remote VPS deployment."
+    echo "======================================================================"
+    exit 0
+fi
 
 echo "======================================================================"
 echo "== VeriScholar 1-Click Remote VPS Rollout"

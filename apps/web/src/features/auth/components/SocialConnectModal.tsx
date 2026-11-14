@@ -163,7 +163,7 @@ export function SocialConnectModal({
               </div>
               <p className="text-2xs leading-relaxed text-amber-900/80 dark:text-amber-200/80">
                 1. Truy cập <strong>Google Cloud Console</strong> &rarr; APIs &amp; Services &rarr; Credentials.<br />
-                2. Tạo OAuth 2.0 Client ID (Web Application) với Authorized JavaScript origin: <code className="px-1 py-0.5 rounded bg-black/10 dark:bg-white/10 font-mono">https://verischolar.duckdns.org</code>.<br />
+                2. Tạo OAuth 2.0 Client ID (Web Application) với Authorized JavaScript origin: <code className="px-1 py-0.5 rounded bg-black/10 dark:bg-white/10 font-mono">{typeof window !== "undefined" ? window.location.origin : "http://localhost:5173"}</code>.<br />
                 3. Thiết lập biến môi trường tại <code className="px-1 py-0.5 rounded bg-black/10 dark:bg-white/10 font-mono">apps/web/.env</code>:
                 <br />
                 <code className="block mt-1 p-1.5 rounded bg-black/15 dark:bg-black/30 font-mono text-2xs break-all">
