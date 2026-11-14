@@ -23,7 +23,7 @@ import type {
   DocumentStarResponseData,
   DocumentToggleStarResponseData,
   DocumentResolvePdfResponseData,
-  ResolvedReferenceCard,
+  DocumentResolveReferencesResponse,
   DocumentReferencesResponseData,
 } from "@/types/document";
 
@@ -49,6 +49,7 @@ export interface ListDocumentsParams {
   page?: number;
   per_page?: number;
   status?: string;
+  search?: string;
   star?: boolean;
   is_starred?: boolean;
   folder_id?: string | null;
@@ -131,6 +132,7 @@ export const documentsApi = {
     if (params.page !== undefined) query.set("page", String(params.page));
     if (params.per_page !== undefined) query.set("per_page", String(params.per_page));
     if (params.status) query.set("status", params.status);
+    if (params.search) query.set("search", params.search);
     if (params.star !== undefined) query.set("star", String(params.star));
     if (params.is_starred !== undefined) query.set("is_starred", String(params.is_starred));
     if (params.folder_id) query.set("folder_id", params.folder_id);
@@ -251,11 +253,26 @@ export const documentsApi = {
    * 9b. POST /api/v1/documents/{id}/references:resolve
    * Phân giải danh mục tài liệu tham khảo với Exa và các nguồn học thuật (Module 3)
    */
-  async resolveReferences(documentId: string): Promise<ResolvedReferenceCard[]> {
-    return apiClient<ResolvedReferenceCard[]>(
+  async resolveReferences(
+    documentId: string,
+    options?: {
+      refIndices?: number[];
+      forceRefresh?: boolean;
+      signal?: AbortSignal;
+    }
+  ): Promise<DocumentResolveReferencesResponse> {
+    return apiClient<DocumentResolveReferencesResponse>(
       `/documents/${documentId}/references:resolve`,
       {
         method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          ref_indices: options?.refIndices ?? null,
+          force_refresh: options?.forceRefresh ?? false,
+        }),
+        signal: options?.signal,
       }
     );
   },

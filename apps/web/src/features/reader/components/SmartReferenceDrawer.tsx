@@ -12,45 +12,163 @@ import {
   ChevronRight,
   FileText,
   Star,
-  CheckCircle2,
   ArrowUpRight,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AccessStatusBadge } from "@/components/ui/AccessStatusBadge";
-import type { ResolvedReferenceCard, SessionIngestResponse } from "../types/reference";
+import type {
+  ResolvedReferenceCard,
+  ResolvedAcademicReferenceResponse,
+  SessionIngestResponse,
+} from "../types/reference";
 import type { DocumentReferenceItem } from "@/types/document";
 import { documentsApi } from "@/features/documents/api/documentsApi";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
 import { useReaderStore } from "../stores/useReaderStore";
+import { defaultQueryClient } from "@/lib/queryClient";
+import { DOCUMENT_QUERY_KEYS } from "@/features/documents/hooks/useDocumentQueries";
 
 function mapApiReferenceItems(refs: DocumentReferenceItem[]): ResolvedReferenceCard[] {
-  return refs.map((r) => ({
-    ref_index: r.ref_index,
-    raw_text: r.raw_text,
-    title: r.parsed_title || r.raw_text,
-    parsed_title: r.parsed_title,
-    authors: r.parsed_authors || [],
-    parsed_authors: r.parsed_authors,
-    year: r.parsed_year,
-    parsed_year: r.parsed_year,
-    doi: r.doi,
-    arxiv_id: r.arxiv_id,
-    access_status: r.access_status,
-    open_access_pdf_url: r.pdf_url,
-    pdf_url: r.pdf_url,
-    landing_url:
-      r.landing_url ||
-      (r.arxiv_id
-        ? `https://arxiv.org/abs/${r.arxiv_id}`
-        : r.doi
-        ? `https://doi.org/${r.doi}`
-        : null),
-    is_in_session: r.is_in_session,
-    is_ingested: r.is_in_session,
-    is_starred: Boolean(r.is_starred),
-    resolved_document_id: r.resolved_document_id,
-    sources: r.arxiv_id ? ["arXiv"] : r.doi ? ["Crossref"] : ["Scholar"],
-  }));
+  return refs.map((r) => {
+    const pdfUrl = r.pdf_url ?? r.open_access_pdf_url ?? null;
+    return {
+      ref_index: r.ref_index,
+      raw_text: r.raw_text,
+      title: r.parsed_title || r.raw_text,
+      parsed_title: r.parsed_title,
+      authors: r.parsed_authors || [],
+      parsed_authors: r.parsed_authors,
+      year: r.parsed_year,
+      parsed_year: r.parsed_year,
+      doi: r.doi,
+      arxiv_id: r.arxiv_id,
+      access_status: r.access_status,
+      open_access_pdf_url: r.open_access_pdf_url ?? pdfUrl,
+      pdf_url: pdfUrl,
+      landing_url:
+        r.landing_url ||
+        (r.arxiv_id
+          ? `https://arxiv.org/abs/${r.arxiv_id}`
+          : r.doi
+          ? `https://doi.org/${r.doi}`
+          : null),
+      is_in_session: r.is_in_session,
+      is_ingested: r.is_in_session,
+      is_starred: Boolean(r.is_starred),
+      resolved_document_id: r.resolved_document_id,
+      sources: r.sources ?? (r.arxiv_id ? ["arXiv"] : []),
+      resolved_at: r.resolved_at,
+    };
+  });
+}
+
+function mergeResolvedReferences(
+  prevList: ResolvedReferenceCard[],
+  batchList: Array<ResolvedAcademicReferenceResponse | DocumentReferenceItem | ResolvedReferenceCard>
+): ResolvedReferenceCard[] {
+  const batchMap = new Map<
+    number,
+    ResolvedAcademicReferenceResponse | DocumentReferenceItem | ResolvedReferenceCard
+  >();
+  for (const item of batchList) {
+    batchMap.set(item.ref_index, item);
+  }
+
+  return prevList.map((existing) => {
+    const incoming = batchMap.get(existing.ref_index);
+    if (!incoming) return existing;
+
+    const incAny = incoming as any;
+    const incomingTitle = incAny.title || incAny.parsed_title || existing.title;
+    const incomingParsedTitle = incAny.parsed_title ?? existing.parsed_title;
+    const incomingAuthors = incAny.authors || incAny.parsed_authors || existing.authors;
+    const incomingParsedAuthors = incAny.parsed_authors ?? existing.parsed_authors;
+    const incomingYear = incAny.year ?? incAny.parsed_year ?? existing.year;
+    const incomingParsedYear = incAny.parsed_year ?? existing.parsed_year;
+    const incomingDoi = incAny.doi ?? existing.doi;
+    const incomingArxiv = incAny.arxiv_id ?? existing.arxiv_id;
+    const incomingPdfUrl =
+      incAny.pdf_url ?? incAny.open_access_pdf_url ?? existing.pdf_url;
+    const incomingOaPdfUrl =
+      incAny.open_access_pdf_url ?? incAny.pdf_url ?? existing.open_access_pdf_url;
+    const incomingLandingUrl =
+      incAny.landing_url ||
+      existing.landing_url ||
+      (incomingArxiv
+        ? `https://arxiv.org/abs/${incomingArxiv}`
+        : incomingDoi
+        ? `https://doi.org/${incomingDoi}`
+        : null);
+    const incomingAccessStatus = incAny.access_status ?? existing.access_status;
+    const incomingSources = incAny.sources ?? existing.sources;
+    const incomingResolvedAt = incAny.resolved_at ?? existing.resolved_at;
+    const incomingDocId = incAny.resolved_document_id ?? existing.resolved_document_id;
+
+    // CRITICAL: Preserve existing is_in_session / is_starred flags across batch updates
+    const preservedIsInSession =
+      incAny.is_in_session !== undefined
+        ? Boolean(incAny.is_in_session)
+        : existing.is_in_session;
+    const preservedIsStarred =
+      incAny.is_starred !== undefined
+        ? Boolean(incAny.is_starred)
+        : existing.is_starred;
+
+    return {
+      ...existing,
+      raw_text: incoming.raw_text || existing.raw_text,
+      title: incomingTitle,
+      parsed_title: incomingParsedTitle,
+      authors: incomingAuthors,
+      parsed_authors: incomingParsedAuthors,
+      year: incomingYear,
+      parsed_year: incomingParsedYear,
+      doi: incomingDoi,
+      arxiv_id: incomingArxiv,
+      pdf_url: incomingPdfUrl,
+      open_access_pdf_url: incomingOaPdfUrl,
+      landing_url: incomingLandingUrl,
+      access_status: incomingAccessStatus,
+      sources: incomingSources,
+      resolved_at: incomingResolvedAt,
+      resolved_document_id: incomingDocId,
+      is_in_session: preservedIsInSession,
+      is_ingested: preservedIsInSession,
+      is_starred: preservedIsStarred,
+    };
+  });
+}
+
+function computeVisibleIndices(
+  refs: ResolvedReferenceCard[],
+  page: number,
+  size: number,
+  query: string
+): number[] {
+  let list = refs;
+  if (query.trim()) {
+    const q = query.toLowerCase();
+    list = refs.filter((r) => {
+      const title = (r.parsed_title || r.title || r.raw_text || "").toLowerCase();
+      const raw = (r.raw_text || "").toLowerCase();
+      const authors = (r.parsed_authors || r.authors || []).join(" ").toLowerCase();
+      const arxiv = (r.arxiv_id || "").toLowerCase();
+      const doi = (r.doi || "").toLowerCase();
+      return (
+        title.includes(q) ||
+        raw.includes(q) ||
+        authors.includes(q) ||
+        arxiv.includes(q) ||
+        doi.includes(q)
+      );
+    });
+  }
+  const total = list.length;
+  const totalP = Math.max(1, Math.ceil(total / size));
+  const safeP = Math.min(page, totalP);
+  const start = (safeP - 1) * size;
+  const end = Math.min(start + size, total);
+  return list.slice(start, end).map((r) => r.ref_index);
 }
 
 export interface SmartReferenceDrawerProps {
@@ -62,6 +180,7 @@ export interface SmartReferenceDrawerProps {
   openDocumentIds?: string[];
   references?: ResolvedReferenceCard[];
   isLoading?: boolean;
+  pageSize?: number;
   onReextract?: () => Promise<void>;
   onIngestSuccess?: (response: SessionIngestResponse) => void;
 }
@@ -75,6 +194,7 @@ export function SmartReferenceDrawer({
   openDocumentIds: propOpenDocumentIds,
   references: propReferences,
   isLoading: propIsLoading = false,
+  pageSize: propPageSize,
   onReextract,
   onIngestSuccess,
 }: SmartReferenceDrawerProps) {
@@ -102,18 +222,30 @@ export function SmartReferenceDrawer({
   const [isFetching, setIsFetching] = useState(false);
   const [isReextracting, setIsReextracting] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [pageSize, setPageSize] = useState<number>(10);
+  const [pageSize, setPageSize] = useState<number>(propPageSize ?? 10);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [ingestError, setIngestError] = useState<string | null>(null);
-  const [ingestFeedback, setIngestFeedback] = useState<{
-    type: "success" | "warning";
-    text: string;
+
+  // Progressive batch resolution state
+  const [resolutionProgress, setResolutionProgress] = useState<{
+    resolved: number;
+    total: number;
   } | null>(null);
+  const [activeResolvingIndices, setActiveResolvingIndices] = useState<Set<number>>(new Set());
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const generationRef = useRef<number>(0);
 
   // Reset pagination on search query or page size change
   useEffect(() => {
     setCurrentPage(1);
   }, [searchQuery, pageSize]);
+
+  // Keep pageSize in sync if prop changes
+  useEffect(() => {
+    if (propPageSize !== undefined) {
+      setPageSize(propPageSize);
+    }
+  }, [propPageSize]);
 
   // Prefer enriched live backend records when available, falling back to propReferences
   const baseReferences =
@@ -127,10 +259,125 @@ export function SmartReferenceDrawer({
   hasPropRefsRef.current = Boolean(propReferences && propReferences.length > 0);
   const lastDocumentIdRef = useRef<string>(documentId);
 
+  const runBatchResolution = async (
+    targetDocId: string,
+    refsToConsider: ResolvedReferenceCard[],
+    forceRefresh = false,
+    visibleIndicesHint?: number[]
+  ) => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const currentGen = ++generationRef.current;
+
+    const itemsNeedingResolution = refsToConsider.filter((r) => {
+      if (forceRefresh) {
+        return !r.is_in_session;
+      }
+      return (
+        !r.is_in_session &&
+        !r.pdf_url &&
+        (r.access_status === "unverified" || !r.access_status)
+      );
+    });
+
+    if (itemsNeedingResolution.length === 0) {
+      setResolutionProgress(null);
+      setActiveResolvingIndices(new Set());
+      return;
+    }
+
+    const needingIndicesSet = new Set(itemsNeedingResolution.map((r) => r.ref_index));
+    const visibleSet = new Set(visibleIndicesHint ?? []);
+    const visibleQueue: number[] = [];
+    const offscreenQueue: number[] = [];
+
+    if (visibleIndicesHint && visibleIndicesHint.length > 0) {
+      for (const idx of visibleIndicesHint) {
+        if (needingIndicesSet.has(idx)) {
+          visibleQueue.push(idx);
+        }
+      }
+      for (const item of itemsNeedingResolution) {
+        if (!visibleSet.has(item.ref_index)) {
+          offscreenQueue.push(item.ref_index);
+        }
+      }
+    } else {
+      for (const item of itemsNeedingResolution) {
+        offscreenQueue.push(item.ref_index);
+      }
+    }
+
+    const chunks: number[][] = [];
+    const chunkSize = 10;
+    for (let i = 0; i < visibleQueue.length; i += chunkSize) {
+      chunks.push(visibleQueue.slice(i, i + chunkSize));
+    }
+    for (let i = 0; i < offscreenQueue.length; i += chunkSize) {
+      chunks.push(offscreenQueue.slice(i, i + chunkSize));
+    }
+
+    const totalToResolve = visibleQueue.length + offscreenQueue.length;
+    let resolvedCount = 0;
+    setResolutionProgress({ resolved: 0, total: totalToResolve });
+
+    for (const chunk of chunks) {
+      if (controller.signal.aborted || currentGen !== generationRef.current) {
+        break;
+      }
+
+      setActiveResolvingIndices(new Set(chunk));
+
+      try {
+        const response = await documentsApi.resolveReferences(targetDocId, {
+          refIndices: chunk,
+          forceRefresh,
+          signal: controller.signal,
+        });
+
+        if (controller.signal.aborted || currentGen !== generationRef.current) {
+          break;
+        }
+
+        if (response && response.references) {
+          setFetchedReferences((prev) =>
+            mergeResolvedReferences(
+              prev.length > 0 ? prev : refsToConsider,
+              response.references
+            )
+          );
+        }
+
+        resolvedCount = Math.min(totalToResolve, resolvedCount + chunk.length);
+        setResolutionProgress({ resolved: resolvedCount, total: totalToResolve });
+      } catch (err: any) {
+        if (controller.signal.aborted || currentGen !== generationRef.current) {
+          break;
+        }
+        console.warn("Reference batch resolution error:", err);
+      }
+    }
+
+    if (!controller.signal.aborted && currentGen === generationRef.current) {
+      setResolutionProgress(null);
+      setActiveResolvingIndices(new Set());
+      try {
+        defaultQueryClient.invalidateQueries({
+          queryKey: DOCUMENT_QUERY_KEYS.references(targetDocId),
+        });
+      } catch {}
+    }
+  };
+
   // Hydrate live reference statuses (is_in_session, is_starred) when drawer opens
   useEffect(() => {
     if (lastDocumentIdRef.current !== documentId) {
       lastDocumentIdRef.current = documentId;
+      abortControllerRef.current?.abort();
+      generationRef.current += 1;
+      setResolutionProgress(null);
+      setActiveResolvingIndices(new Set());
       setFetchedReferences([]);
       setSessionReferenceState(new Map());
       setStarredOverrides(new Map());
@@ -138,6 +385,10 @@ export function SmartReferenceDrawer({
 
     if (!isOpen || !documentId) {
       setIsFetching(false);
+      abortControllerRef.current?.abort();
+      generationRef.current += 1;
+      setResolutionProgress(null);
+      setActiveResolvingIndices(new Set());
       return;
     }
 
@@ -150,8 +401,19 @@ export function SmartReferenceDrawer({
     const refsPromise = documentsApi.getReferences?.(documentId, sessionId);
     if (!refsPromise || typeof refsPromise.then !== "function") {
       setIsFetching(false);
+      if (hasPropRefsRef.current && propReferences && propReferences.length > 0) {
+        const visibleIndices = computeVisibleIndices(
+          propReferences,
+          currentPage,
+          pageSize,
+          searchQuery
+        );
+        runBatchResolution(documentId, propReferences, false, visibleIndices);
+      }
       return () => {
         isMounted = false;
+        abortControllerRef.current?.abort();
+        generationRef.current += 1;
       };
     }
 
@@ -159,22 +421,18 @@ export function SmartReferenceDrawer({
       .then((res) => {
         if (!isMounted) return;
         if (res && res.references) {
-          setFetchedReferences(mapApiReferenceItems(res.references));
+          const mapped = mapApiReferenceItems(res.references);
+          setFetchedReferences(mapped);
+          const visibleIndices = computeVisibleIndices(
+            mapped,
+            1,
+            pageSize,
+            searchQuery
+          );
+          runBatchResolution(documentId, mapped, false, visibleIndices);
         } else if (!hasPropRefsRef.current) {
           setFetchedReferences([]);
         }
-      })
-      .catch(() => {
-        if (hasPropRefsRef.current) return;
-        const fallbackPromise = documentsApi.resolveReferences?.(documentId);
-        if (!fallbackPromise || typeof fallbackPromise.then !== "function") {
-          return;
-        }
-        return fallbackPromise.then((data) => {
-          if (isMounted) {
-            setFetchedReferences(data);
-          }
-        });
       })
       .catch((err) => {
         if (isMounted && !hasPropRefsRef.current) {
@@ -192,6 +450,10 @@ export function SmartReferenceDrawer({
 
     return () => {
       isMounted = false;
+      abortControllerRef.current?.abort();
+      generationRef.current += 1;
+      setResolutionProgress(null);
+      setActiveResolvingIndices(new Set());
     };
   }, [isOpen, documentId, sessionId]);
 
@@ -241,20 +503,31 @@ export function SmartReferenceDrawer({
     if (isReextracting || isFetching) return;
     setIsReextracting(true);
     setIngestError(null);
-    setIngestFeedback(null);
+    abortControllerRef.current?.abort();
+    generationRef.current += 1;
+    setResolutionProgress(null);
+    setActiveResolvingIndices(new Set());
+
     try {
       if (onReextract) {
         await onReextract();
-      } else {
-        const fresh = await documentsApi.getReferences(documentId, sessionId);
-        if (fresh && fresh.references) {
-          setFetchedReferences(mapApiReferenceItems(fresh.references));
-        }
       }
-      setIngestFeedback({
-        type: "success",
-        text: "Đã cập nhật danh sách tài liệu tham khảo.",
-      });
+      setSessionReferenceState(new Map());
+      setStarredOverrides(new Map());
+      const fresh = await documentsApi.getReferences?.(documentId, sessionId);
+      if (fresh && fresh.references) {
+        const mapped = mapApiReferenceItems(fresh.references);
+        setFetchedReferences(mapped);
+        const visibleIndices = computeVisibleIndices(
+          mapped,
+          1,
+          pageSize,
+          searchQuery
+        );
+        await runBatchResolution(documentId, mapped, true, visibleIndices);
+      } else {
+        setFetchedReferences([]);
+      }
     } catch (err) {
       setIngestError(err instanceof Error ? err.message : "Bóc tách lại thất bại");
     } finally {
@@ -267,13 +540,10 @@ export function SmartReferenceDrawer({
 
     setIngestingIndices((prev) => new Set(prev).add(refIndex));
     setIngestError(null);
-    setIngestFeedback(null);
 
     try {
       let targetDocId: string;
       let targetTitle = `Tham khảo [${refIndex}]`;
-      let accessStatusResult: string | undefined;
-      let statusResult: string | undefined;
 
       if (sessionId) {
         const response = await sessionsApi.ingestReference(
@@ -282,9 +552,6 @@ export function SmartReferenceDrawer({
           refIndex
         );
         targetDocId = response.document_id;
-        targetTitle = response.title || targetTitle;
-        accessStatusResult = response.access_status;
-        statusResult = response.status;
         onIngestSuccess?.(response);
       } else {
         targetDocId = `doc-ingested-${refIndex}`;
@@ -292,7 +559,6 @@ export function SmartReferenceDrawer({
         if (found?.title || found?.parsed_title) {
           targetTitle = found.parsed_title || found.title || targetTitle;
         }
-        accessStatusResult = found?.access_status;
         onIngestSuccess?.({
           session_id: "default-session",
           ingested_documents: [
@@ -304,8 +570,7 @@ export function SmartReferenceDrawer({
           ],
           total_documents_in_session: currentDocCount + 1,
           document_id: targetDocId,
-          status: statusResult,
-          access_status: accessStatusResult,
+          access_status: found?.access_status,
           ref_index: refIndex,
         });
       }
@@ -317,26 +582,12 @@ export function SmartReferenceDrawer({
       });
 
       addOpenDocument(targetDocId, false);
-
-      const isAbstractOnlyOutcome =
-        accessStatusResult === "paywalled" ||
-        accessStatusResult === "abstract_only" ||
-        statusResult === "abstract_only";
-      setIngestFeedback(
-        isAbstractOnlyOutcome
-          ? {
-              type: "warning",
-              text: `Đã thêm "${targetTitle}" vào phiên đọc (chỉ có tóm tắt - chưa có PDF miễn phí). Bạn có thể tiếp tục chọn bài khác hoặc nhấn "Mở tab".`,
-            }
-          : {
-              type: "success",
-              text: `Đã thêm "${targetTitle}" vào phiên đọc và đang chuẩn bị bản PDF. Bạn có thể tiếp tục chọn bài khác hoặc nhấn "Mở tab".`,
-            }
-      );
-    } catch (err) {
-      setIngestError(
-        err instanceof Error ? err.message : "Nạp tài liệu thất bại do lỗi hệ thống"
-      );
+    } catch (err: any) {
+      const msg =
+        err?.detail?.message ||
+        err?.message ||
+        (typeof err === "string" ? err : "Nạp tài liệu thất bại do lỗi hệ thống");
+      setIngestError(msg);
     } finally {
       setIngestingIndices((prev) => {
         const next = new Set(prev);
@@ -408,15 +659,17 @@ export function SmartReferenceDrawer({
           return next;
         });
       }
-    } catch (err) {
+    } catch (err: any) {
       setStarredOverrides((prev) => {
         const next = new Map(prev);
         next.set(refIndex, currentStarred);
         return next;
       });
-      setIngestError(
-        err instanceof Error ? err.message : "Không thể lưu bài báo vào My Library"
-      );
+      const msg =
+        err?.detail?.message ||
+        err?.message ||
+        (typeof err === "string" ? err : "Không thể lưu bài báo vào My Library");
+      setIngestError(msg);
     } finally {
       setStarringIndices((prev) => {
         const next = new Set(prev);
@@ -455,6 +708,17 @@ export function SmartReferenceDrawer({
             <span className="ml-1.5 px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold tabular-nums bg-zinc-200/70 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
               {baseReferences.length} bài
             </span>
+            {resolutionProgress && (
+              <span
+                data-testid="resolution-progress-indicator"
+                className="ml-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-blue-500/10 text-blue-700 dark:text-blue-400 border border-blue-500/20"
+              >
+                <RefreshCw className="w-3 h-3 animate-spin text-blue-600 dark:text-blue-400" />
+                <span>
+                  Đang kiểm tra PDF công khai: {resolutionProgress.resolved}/{resolutionProgress.total}...
+                </span>
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -597,19 +861,10 @@ export function SmartReferenceDrawer({
                     const targetUrl =
                       ref.landing_url || pdfUrl || arxivUrl || doiUrl || "#";
 
-                    const isOpenAccess =
-                      ref.access_status === "open_access_pdf" || Boolean(pdfUrl) || Boolean(ref.arxiv_id);
-
-                    // Standardized access status keyword
-                    const badgeStatus = isInSession
-                      ? "in_session"
-                      : isOpenAccess
-                      ? "open_access_pdf"
-                      : ref.access_status === "paywalled"
-                      ? "paywalled"
-                      : ref.access_status === "abstract_only"
-                      ? "abstract_only"
-                      : "unverified";
+                    const canIngestOrStar =
+                      ref.access_status === "open_access_pdf" &&
+                      Boolean(pdfUrl || ref.arxiv_id || isInSession);
+                    const canToggleStar = canIngestOrStar || isStarred;
 
                     return (
                       <tr
@@ -627,11 +882,31 @@ export function SmartReferenceDrawer({
                           <button
                             type="button"
                             data-testid={`ref-star-btn-${ref.ref_index}`}
-                            disabled={isStarringThis}
-                            onClick={() => handleToggleStar(ref)}
-                            title={isStarred ? "Bỏ đánh dấu sao" : "Lưu vào My Library"}
-                            aria-label={isStarred ? "Bỏ đánh dấu sao" : "Lưu vào My Library"}
-                            className="p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer transition-colors disabled:opacity-50"
+                            disabled={!canToggleStar || isStarringThis}
+                            onClick={() => {
+                              if (!canToggleStar) return;
+                              handleToggleStar(ref);
+                            }}
+                            title={
+                              !canToggleStar
+                                ? "Chỉ lưu vào My Library được khi tài liệu có PDF công khai"
+                                : isStarred
+                                ? "Bỏ đánh dấu sao"
+                                : "Lưu vào My Library"
+                            }
+                            aria-label={
+                              !canToggleStar
+                                ? "Chỉ lưu vào My Library được khi tài liệu có PDF công khai"
+                                : isStarred
+                                ? "Bỏ đánh dấu sao"
+                                : "Lưu vào My Library"
+                            }
+                            className={cn(
+                              "p-1 rounded-md transition-colors",
+                              !canToggleStar
+                                ? "cursor-not-allowed opacity-40 text-muted"
+                                : "hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer disabled:opacity-50"
+                            )}
                           >
                             <Star
                               className={cn(
@@ -713,10 +988,50 @@ export function SmartReferenceDrawer({
                         {/* Column 4: Standardized Status Badge */}
                         <td className="py-3 px-3 text-center align-middle">
                           <div className="inline-flex justify-center">
-                            <AccessStatusBadge
-                              status={badgeStatus}
-                              className="min-w-[116px] justify-center whitespace-nowrap"
-                            />
+                            {isInSession ? (
+                              <AccessStatusBadge
+                                status="in_session"
+                                className="min-w-[116px] justify-center whitespace-nowrap"
+                              />
+                            ) : ref.access_status === "open_access_pdf" ||
+                              (pdfUrl &&
+                                ref.access_status !== "paywalled" &&
+                                ref.access_status !== "no_public_pdf" &&
+                                ref.access_status !== "abstract_only") ? (
+                              <AccessStatusBadge
+                                status="open_access_pdf"
+                                className="min-w-[116px] justify-center whitespace-nowrap"
+                              />
+                            ) : ref.access_status === "paywalled" ? (
+                              <AccessStatusBadge
+                                status="paywalled"
+                                className="min-w-[116px] justify-center whitespace-nowrap"
+                              />
+                            ) : ref.access_status === "no_public_pdf" ||
+                              ref.access_status === "abstract_only" ? (
+                              <span
+                                data-testid="no-public-pdf-badge"
+                                title="Tài liệu không có bản PDF công khai"
+                                className="inline-flex items-center rounded-full font-medium border select-none transition-colors text-[11px] px-2.5 py-0.5 gap-1.5 bg-slate-500/10 text-slate-700 dark:text-slate-400 border-slate-500/20 min-w-[116px] justify-center whitespace-nowrap"
+                              >
+                                <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-slate-400" />
+                                <span>NO PUBLIC PDF</span>
+                              </span>
+                            ) : activeResolvingIndices.has(ref.ref_index) ? (
+                              <span
+                                data-testid="unverified-badge"
+                                title="Đang kiểm tra PDF công khai..."
+                                className="inline-flex items-center rounded-full font-medium border select-none transition-colors text-[11px] px-2.5 py-0.5 gap-1.5 bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20 min-w-[116px] justify-center whitespace-nowrap"
+                              >
+                                <RefreshCw className="w-2.5 h-2.5 animate-spin text-blue-600 dark:text-blue-400 shrink-0" />
+                                <span>Đang kiểm tra...</span>
+                              </span>
+                            ) : (
+                              <AccessStatusBadge
+                                status="unverified"
+                                className="min-w-[116px] justify-center whitespace-nowrap"
+                              />
+                            )}
                           </div>
                         </td>
 
@@ -769,19 +1084,28 @@ export function SmartReferenceDrawer({
                                 type="button"
                                 data-action="ingest"
                                 data-testid={`ingest-ref-btn-${ref.ref_index}`}
-                                disabled={isCapacityExceeded || isIngestingThis}
-                                aria-label="Ingest reference into session"
+                                disabled={!canIngestOrStar || isCapacityExceeded || isIngestingThis}
+                                aria-label={
+                                  !canIngestOrStar
+                                    ? "Không có bản PDF công khai — không thể ingest"
+                                    : "Ingest reference into session"
+                                }
                                 title={
-                                  isCapacityExceeded
+                                  !canIngestOrStar
+                                    ? "Không có bản PDF công khai — không thể ingest"
+                                    : isCapacityExceeded
                                     ? "Phiên đọc đã đạt giới hạn tối đa 5 bài báo"
                                     : "Nạp bài báo vào phiên đọc hiện tại"
                                 }
-                                onClick={() => handleIngest(ref.ref_index)}
+                                onClick={() => {
+                                  if (!canIngestOrStar) return;
+                                  handleIngest(ref.ref_index);
+                                }}
                                 className={cn(
                                   "inline-flex items-center justify-center gap-1.5 min-w-[86px] h-7 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed",
-                                  isOpenAccess
-                                    ? "bg-[#c15f3e] hover:bg-[#a94f32] text-white shadow-2xs"
-                                    : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 border border-[#e2dcd2] dark:border-[#33302b]"
+                                  !canIngestOrStar
+                                    ? "bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]"
+                                    : "bg-[#c15f3e] hover:bg-[#a94f32] text-white shadow-2xs"
                                 )}
                               >
                                 {isIngestingThis ? (
@@ -846,30 +1170,11 @@ export function SmartReferenceDrawer({
           {ingestError && (
             <div
               role="alert"
+              data-testid="ingest-error-banner"
               className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800 text-red-800 dark:text-red-300 text-xs flex items-center gap-2"
             >
               <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
               <span>{ingestError}</span>
-            </div>
-          )}
-
-          {/* Ingestion / resolution feedback banner */}
-          {ingestFeedback && (
-            <div
-              role="status"
-              className={cn(
-                "p-2.5 rounded-lg border text-xs flex items-center gap-2",
-                ingestFeedback.type === "success"
-                  ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200"
-                  : "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-200"
-              )}
-            >
-              {ingestFeedback.type === "success" ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              ) : (
-                <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-              )}
-              <span>{ingestFeedback.text}</span>
             </div>
           )}
 
