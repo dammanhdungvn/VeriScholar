@@ -15,6 +15,7 @@ import pytest
 from api.db.models.document import DocumentModel
 from api.db.models.reference import ReferenceItemModel
 from api.db.models.session import ResearchSessionModel, SessionDocumentModel
+from api.db.session import get_db
 from api.deps import get_academic_resolver
 from api.main import app
 from api.services.reference_materializer import ingest_reference_tier2_background
@@ -208,17 +209,27 @@ async def test_ingest_triggers_oneshot_resolve_for_unverified_then_blocks_or_all
         access_status="unverified",
         open_access_pdf_url=None,
     )
-    ref_succ = ReferenceItemModel(
+    ref_no_pdf = ReferenceItemModel(
         id=uuid4(),
         user_id=user_id,
         document_id=src_doc.id,
         ref_index=2,
+        raw_text="Unverified No PDF Target",
+        parsed_title="Unverified No PDF Target",
+        access_status="unverified",
+        open_access_pdf_url=None,
+    )
+    ref_succ = ReferenceItemModel(
+        id=uuid4(),
+        user_id=user_id,
+        document_id=src_doc.id,
+        ref_index=3,
         raw_text="Unverified OA Target",
         parsed_title="Unverified OA Target",
         access_status="unverified",
         open_access_pdf_url=None,
     )
-    db_session.add_all([ref_fail, ref_succ])
+    db_session.add_all([ref_fail, ref_no_pdf, ref_succ])
     await db_session.commit()
 
     resolver = MockAcademicResolver()
@@ -236,9 +247,22 @@ async def test_ingest_triggers_oneshot_resolve_for_unverified_then_blocks_or_all
         ),
     )
     resolver.register(
-        "Unverified OA Target",
+        "Unverified No PDF Target",
         ResolvedAcademicReference(
             ref_index=2,
+            raw_text="Unverified No PDF Target",
+            title="Unverified No PDF Target",
+            doi=None,
+            landing_url=None,
+            access_status="no_public_pdf",
+            open_access_pdf_url=None,
+            sources=["Crossref"],
+        ),
+    )
+    resolver.register(
+        "Unverified OA Target",
+        ResolvedAcademicReference(
+            ref_index=3,
             raw_text="Unverified OA Target",
             title="Unverified OA Target",
             access_status="open_access_pdf",
@@ -248,8 +272,19 @@ async def test_ingest_triggers_oneshot_resolve_for_unverified_then_blocks_or_all
     )
     app.dependency_overrides[get_academic_resolver] = lambda: resolver
 
+    # Crucial: Override get_db to mimic production behavior where exceptions trigger session.rollback()
+    async def _production_like_get_db():
+        try:
+            yield db_session
+            await db_session.commit()
+        except Exception:
+            await db_session.rollback()
+            raise
+
+    app.dependency_overrides[get_db] = _production_like_get_db
+
     try:
-        # Case A: Fails resolution to find PDF -> 422 and updates reference to paywalled
+        # Case A: Fails resolution to find PDF -> 422 and persists reference to paywalled despite rollback
         res_fail = await async_client.post(
             f"/api/v1/sessions/{session_id}/references:ingest",
             headers=auth_headers,
@@ -262,14 +297,30 @@ async def test_ingest_triggers_oneshot_resolve_for_unverified_then_blocks_or_all
         await db_session.refresh(ref_fail)
         assert ref_fail.access_status == "paywalled"
         assert ref_fail.doi == "10.1000/paywalled.1"
+        assert ref_fail.landing_url == "https://doi.org/10.1000/paywalled.1"
         assert ref_fail.open_access_pdf_url is None
         assert ref_fail.resolved_at is not None
 
-        # Case B: Successfully discovers OA PDF -> 201 Created and persists open_access_pdf_url
-        res_succ = await async_client.post(
+        # Case B: Resolves to no_public_pdf -> 422 and persists no_public_pdf despite rollback
+        res_no_pdf = await async_client.post(
             f"/api/v1/sessions/{session_id}/references:ingest",
             headers=auth_headers,
             json={"document_id": str(src_doc.id), "ref_index": 2},
+        )
+        assert res_no_pdf.status_code == 422
+        err_no_pdf = res_no_pdf.json().get("error") or res_no_pdf.json().get("detail")
+        assert err_no_pdf["code"] == "REFERENCE_NO_PUBLIC_PDF"
+
+        await db_session.refresh(ref_no_pdf)
+        assert ref_no_pdf.access_status == "no_public_pdf"
+        assert ref_no_pdf.open_access_pdf_url is None
+        assert ref_no_pdf.resolved_at is not None
+
+        # Case C: Successfully discovers OA PDF -> 201 Created and persists open_access_pdf_url
+        res_succ = await async_client.post(
+            f"/api/v1/sessions/{session_id}/references:ingest",
+            headers=auth_headers,
+            json={"document_id": str(src_doc.id), "ref_index": 3},
         )
         assert res_succ.status_code == 201
         data = res_succ.json().get("data", res_succ.json())
@@ -281,6 +332,7 @@ async def test_ingest_triggers_oneshot_resolve_for_unverified_then_blocks_or_all
         assert ref_succ.resolved_at is not None
     finally:
         app.dependency_overrides.pop(get_academic_resolver, None)
+        app.dependency_overrides.pop(get_db, None)
 
 
 @pytest.mark.asyncio

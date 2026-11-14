@@ -61,11 +61,12 @@ async def ensure_reference_has_public_pdf(
     if ref_item.open_access_pdf_url:
         return ref_item.open_access_pdf_url
 
+    mutated = False
     candidate_url = resolve_reference_pdf_url(ref_item)
     if candidate_url:
         ref_item.open_access_pdf_url = candidate_url
         ref_item.access_status = "open_access_pdf"
-        await db.flush()
+        await db.commit()
         return candidate_url
 
     if ref_item.access_status in ("unverified", None) and resolver is not None:
@@ -106,6 +107,7 @@ async def ensure_reference_has_public_pdf(
             )
 
         if resolved:
+            mutated = True
             ref_item.open_access_pdf_url = getattr(resolved, "open_access_pdf_url", None) or None
             ref_item.landing_url = getattr(resolved, "landing_url", None) or None
             ref_item.resolution_sources = getattr(resolved, "sources", None) or []
@@ -149,14 +151,18 @@ async def ensure_reference_has_public_pdf(
             await db.flush()
 
             if ref_item.open_access_pdf_url:
+                await db.commit()
                 return ref_item.open_access_pdf_url
 
             candidate_url = resolve_reference_pdf_url(ref_item)
             if candidate_url:
                 ref_item.open_access_pdf_url = candidate_url
                 ref_item.access_status = "open_access_pdf"
-                await db.flush()
+                await db.commit()
                 return candidate_url
+
+    if mutated:
+        await db.commit()
 
     raise HTTPException(
         status_code=422,
