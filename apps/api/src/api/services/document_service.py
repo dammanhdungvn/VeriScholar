@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import inspect
 import json
 import logging
 import math
@@ -87,13 +88,10 @@ MAX_SESSION_DOCUMENTS = 5
 
 @asynccontextmanager
 async def _safe_nested_transaction(db: Any) -> AsyncIterator[None]:
-    """Execute within a savepoint if supported, suppressing duplicate key errors safely."""
+    """Execute within a savepoint when supported so IntegrityError rolls back only the savepoint."""
     if hasattr(db, "begin_nested"):
-        try:
-            async with db.begin_nested():
-                yield
-        except IntegrityError:
-            pass
+        async with db.begin_nested():
+            yield
     else:
         yield
 
@@ -185,6 +183,53 @@ class DocumentService:
             )
             for i, ec in enumerate(extracted_chunks)
         ]
+
+    async def _persist_chunks_idempotently(
+        self,
+        *,
+        db: AsyncSession,
+        doc: DocumentModel,
+        chunk_models: list[DocumentChunkModel],
+        mark_completed: bool = False,
+        update_progress: bool = False,
+    ) -> tuple[DocumentModel, list[DocumentChunkModel]]:
+        """Persist extracted chunks in a savepoint without expiring ``doc`` on conflict.
+
+        Keeping ``doc`` unmodified inside the nested savepoint prevents SQLAlchemy from
+        expiring ``doc`` (which would otherwise trigger ``MissingGreenlet`` on the next
+        attribute access) if a concurrent worker inserts chunks first.
+        """
+        document_id = doc.id
+        persisted_chunks = chunk_models
+        if chunk_models:
+            try:
+                async with _safe_nested_transaction(db):
+                    db.add_all(chunk_models)
+                    await db.flush()
+            except IntegrityError:
+                stmt_chunks = (
+                    select(DocumentChunkModel)
+                    .where(DocumentChunkModel.document_id == document_id)
+                    .order_by(DocumentChunkModel.chunk_index.asc())
+                )
+                persisted_chunks = list((await db.execute(stmt_chunks)).scalars().all())
+                if hasattr(db, "refresh"):
+                    try:
+                        refresh_res = db.refresh(doc)
+                        if inspect.isawaitable(refresh_res):
+                            await refresh_res
+                    except Exception:
+                        pass
+
+        doc.chunk_count = len(persisted_chunks)
+        if mark_completed:
+            doc.status = DocumentStatus.COMPLETED.value
+            doc.stage = DocumentStage.COMPLETED.value
+        if update_progress:
+            doc.progress = 100
+        doc.updated_at = datetime.now(UTC)
+        await db.flush()
+        return doc, persisted_chunks
 
     @staticmethod
     def _extract_summary_metadata(
@@ -344,10 +389,11 @@ class DocumentService:
                         chunk_models = await self._build_chunk_models(
                             extracted_chunks, doc.user_id, doc.id, now
                         )
-                        async with _safe_nested_transaction(session):
-                            session.add_all(chunk_models)
-                            doc.chunk_count = len(chunk_models)
-                            await session.flush()
+                        doc, chunk_models = await self._persist_chunks_idempotently(
+                            db=session,
+                            doc=doc,
+                            chunk_models=chunk_models,
+                        )
                 else:
                     stmt_chunks = (
                         select(DocumentChunkModel)
@@ -1428,14 +1474,13 @@ class DocumentService:
                             extracted_chunks, doc.user_id, doc.id, now
                         )
                         try:
-                            async with _safe_nested_transaction(db):
-                                db.add_all(chunk_models)
-                                doc.chunk_count = len(chunk_models)
-                                doc.status = DocumentStatus.COMPLETED.value
-                                doc.stage = DocumentStage.COMPLETED.value
-                                doc.progress = 100
-                                doc.updated_at = now
-                                await db.flush()
+                            doc, _ = await self._persist_chunks_idempotently(
+                                db=db,
+                                doc=doc,
+                                chunk_models=chunk_models,
+                                mark_completed=True,
+                                update_progress=True,
+                            )
                         except Exception:
                             logger.exception(
                                 "Failed to persist document chunks for %s", document_id
@@ -1921,46 +1966,262 @@ class DocumentService:
 
     @staticmethod
     def _extract_references_from_pdf_stream(pdf_bytes: bytes) -> list[ExtractedReference]:
-        """Synchronously scan PDF pages and extract reference entries (runs in thread pool)."""
+        """Scan PDF pages with layout metadata and extract clean reference entries."""
         import re
+        from collections import Counter
 
         import pymupdf
+        from core.domain.entities.reference import _ENTRY_START_RE, _looks_like_complete_entry
 
         doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
         total_pages = len(doc)
         if total_pages == 0:
             return []
 
-        ref_pattern = re.compile(
-            r"(?im)(?:^|\n)\s*(?:\[?\d+\]?|\d+\.)?\s*"
-            r"(?:references|bibliography|works\s+cited)\s*(?:\n|$)"
+        ref_heading_re = re.compile(
+            r"^(?:\[?\d+(?:\.\d+)?\]?\.?\s*)?(?:references|bibliography|works\s+cited)\s*:?\s*$",
+            re.IGNORECASE,
         )
-        stop_pattern = re.compile(
-            r"(?im)(?:^|\n)\s*(?:appendix|attention visualizations|"
-            r"acknowledgements|author contributions)\b"
+        stop_heading_re = re.compile(
+            r"^(?:\[?\d+(?:\.\d+)?\]?\.?\s*)?"
+            r"(?:appendix(?:\s+[a-z0-9]+)?|appendices|attention\s+visualizations|"
+            r"acknowledg?ements|author\s+contributions|supplementary(?:\s+materials?)?|"
+            r"ethics\s+statement|broader\s+impact|reproducibility\s+statement)\b",
+            re.IGNORECASE,
+        )
+        lettered_appendix_re = re.compile(r"^[A-Z](?:\.\d+)*\s+[A-Z0-9][A-Z0-9\s:,\-–—/]{3,}$")
+        margin_noise_re = re.compile(
+            r"^(?:published\s+as\s+a\s+conference\s+paper\s+at|under\s+review\s+as|preprint\b)",
+            re.IGNORECASE,
         )
 
-        full_ref_text = ""
-        found_ref_heading = False
+        # First pass: count repeated header/footer strings near top/bottom page margins
+        edge_counts: Counter[str] = Counter()
+        PageLine = tuple[float, float, float, float, str, float]
+        raw_pages_lines: list[tuple[float, float, list[PageLine]]] = []
+
+        def _norm_edge(s: str) -> str:
+            return re.sub(r"\d+", "#", re.sub(r"\s+", " ", s).strip().lower())
 
         for page_idx in range(total_pages):
-            page_text = doc[page_idx].get_text()
-            if not found_ref_heading:
-                match = ref_pattern.search(page_text)
-                if match:
-                    found_ref_heading = True
-                    full_ref_text += page_text[match.end() :]
-            else:
-                stop_match = stop_pattern.search(page_text)
-                if stop_match:
-                    full_ref_text += page_text[: stop_match.start()]
-                    break
-                full_ref_text += "\n" + page_text
+            page = doc[page_idx]
+            page_w = float(page.rect.width or 612.0)
+            page_h = float(page.rect.height or 792.0)
+            page_dict = page.get_text("dict")
+            page_items: list[tuple[float, float, float, float, str, float]] = []
 
-        if not found_ref_heading or not full_ref_text.strip():
+            for block in page_dict.get("blocks", []):
+                if block.get("type") != 0:
+                    continue
+                for ln in block.get("lines", []):
+                    direction = ln.get("dir", (1.0, 0.0))
+                    # Skip vertical/rotated margin stamps (e.g. arXiv sidebar watermark)
+                    if abs(direction[0]) < 0.5:
+                        continue
+                    text = "".join(sp.get("text", "") for sp in ln.get("spans", [])).strip()
+                    if not text:
+                        continue
+                    max_sz = max(
+                        (float(sp.get("size", 10.0)) for sp in ln.get("spans", [])),
+                        default=10.0,
+                    )
+                    x0, y0, x1, y1 = (float(v) for v in ln.get("bbox", (0.0, 0.0, 0.0, 0.0)))
+                    page_items.append((x0, y0, x1, y1, text, max_sz))
+                    if y0 < page_h * 0.08 or y1 > page_h * 0.92:
+                        norm = _norm_edge(text)
+                        if norm and not norm.isdigit():
+                            edge_counts[norm] += 1
+
+            raw_pages_lines.append((page_w, page_h, page_items))
+
+        all_sizes = [
+            item[5] for _, _, items in raw_pages_lines for item in items if len(item[4]) > 15
+        ]
+        all_sizes.sort()
+        median_body_sz = all_sizes[len(all_sizes) // 2] if all_sizes else 10.0
+
+        # Second pass: filter headers/footers, order columns, merge same-baseline lines
+        def _extract_ordered_lines(
+            page_w: float,
+            page_h: float,
+            items: list[tuple[float, float, float, float, str, float]],
+        ) -> list[tuple[float, float, str, float, int]]:
+            filtered: list[tuple[float, float, float, float, str, float]] = []
+            for x0, y0, x1, y1, text, sz in items:
+                is_top_or_bot = y0 < page_h * 0.08 or y1 > page_h * 0.92
+                if is_top_or_bot:
+                    if re.fullmatch(r"\d{1,4}", text):
+                        continue
+                    if margin_noise_re.match(text):
+                        continue
+                    norm = _norm_edge(text)
+                    if edge_counts.get(norm, 0) >= 2:
+                        continue
+                filtered.append((x0, y0, x1, y1, text, sz))
+
+            if not filtered:
+                return []
+
+            mid_x = page_w * 0.5
+            left_count = sum(
+                1 for _, _, x1, _, txt, _ in filtered if x1 <= page_w * 0.52 and len(txt) > 8
+            )
+            right_count = sum(
+                1 for x0, _, _, _, txt, _ in filtered if x0 >= page_w * 0.48 and len(txt) > 8
+            )
+            cross_count = sum(
+                1
+                for x0, _, x1, _, txt, _ in filtered
+                if x0 < page_w * 0.42 and x1 > page_w * 0.58 and len(txt) > 12
+            )
+            is_two_col = (
+                left_count >= 5 and right_count >= 5 and cross_count < max(2, len(filtered) * 0.25)
+            )
+
+            tagged: list[tuple[int, float, float, str, float]] = []
+            for x0, y0, x1, _, text, sz in filtered:
+                col = 0 if (not is_two_col or x0 < mid_x) else 1
+                tagged.append((col, y0, x0, text, sz))
+
+            tagged.sort(key=lambda t: (t[0], round(t[1], 1), t[2]))
+
+            buckets: list[list[tuple[int, float, float, str, float]]] = []
+            for item_t in tagged:
+                if (
+                    buckets
+                    and buckets[-1][0][0] == item_t[0]
+                    and abs(item_t[1] - buckets[-1][0][1]) <= 3.5
+                ):
+                    buckets[-1].append(item_t)
+                else:
+                    buckets.append([item_t])
+
+            merged: list[tuple[float, float, str, float, int]] = []
+            for bucket in buckets:
+                bucket.sort(key=lambda t: t[2])  # Always read visual line left-to-right by x0
+                min_x0 = bucket[0][2]
+                first_y0 = bucket[0][1]
+                col = bucket[0][0]
+                max_sz = max(t[4] for t in bucket)
+                joined = " ".join(t[3] for t in bucket).strip()
+                merged.append((min_x0, first_y0, joined, max_sz, col))
+            return merged
+
+        found_ref_heading = False
+        # (page_idx, col, x0, y0, text, sz)
+        collected_lines: list[tuple[int, int, float, float, str, float]] = []
+
+        stop_scanning = False
+        for page_idx, (page_w, page_h, items) in enumerate(raw_pages_lines):
+            if stop_scanning:
+                break
+            ordered = _extract_ordered_lines(page_w, page_h, items)
+            for idx, (x0, y0, text, sz, col) in enumerate(ordered):
+                clean_line = re.sub(r"\s+", " ", text).strip()
+                if not clean_line:
+                    continue
+
+                if not found_ref_heading:
+                    if ref_heading_re.match(clean_line):
+                        found_ref_heading = True
+                    continue
+
+                # Ignore nested duplicate "References" header on subsequent pages
+                if ref_heading_re.match(clean_line):
+                    continue
+
+                # Check stop headings (Appendix, Lettered Appendix "A MODEL ARCHITECTURE", etc.)
+                if stop_heading_re.match(clean_line):
+                    stop_scanning = True
+                    break
+                if (
+                    lettered_appendix_re.match(clean_line)
+                    and not re.search(r"(?:19|20)\d{2}", clean_line)
+                    and not re.search(r",\s*[A-Z]\.", clean_line)
+                ):
+                    stop_scanning = True
+                    break
+                if (
+                    re.fullmatch(r"[A-Z]", clean_line)
+                    and idx + 1 < len(ordered)
+                    and re.match(r"^[A-Z0-9][A-Z0-9\s:,\-–—]{3,}$", ordered[idx + 1][2].strip())
+                ):
+                    stop_scanning = True
+                    break
+                if (
+                    sz >= median_body_sz + 1.2
+                    and re.match(r"^[A-Z](?:\.\d+)?\s+[A-Za-z]", clean_line)
+                    and not re.search(r"(?:19|20)\d{2}", clean_line)
+                    and not re.search(r",\s*[A-Z]\.", clean_line)
+                ):
+                    stop_scanning = True
+                    break
+
+                collected_lines.append((page_idx, col, x0, y0, clean_line, sz))
+
+        if not found_ref_heading or not collected_lines:
             return []
 
-        return extract_references_from_text(full_ref_text)
+        raw_joined = "\n".join(line[4] for line in collected_lines)
+        uses_numbering = bool(re.search(r"(?m)^\s*(?:\[\d{1,4}\]|\d{1,3}\.)\s+", raw_joined))
+        if uses_numbering:
+            return extract_references_from_text(raw_joined)
+
+        # Group unnumbered references using hanging indent, vertical gap & citation heuristic
+        groups: dict[int, list[tuple[int, int, float, float, str, float]]] = {}
+        for item in collected_lines:
+            groups.setdefault(item[1], []).append(item)
+
+        paragraphs: list[str] = []
+        for col in sorted(groups.keys()):
+            col_items = groups[col]
+            sorted_x0 = sorted(it[2] for it in col_items)
+            base_x0 = sorted_x0[max(0, len(sorted_x0) // 10)]
+            dys = [
+                col_items[i][3] - col_items[i - 1][3]
+                for i in range(1, len(col_items))
+                if col_items[i][0] == col_items[i - 1][0]
+                and 4.0 < (col_items[i][3] - col_items[i - 1][3]) < 45.0
+            ]
+            dys.sort()
+            normal_dy = dys[len(dys) // 2] if dys else 12.0
+
+            current_buf: list[str] = []
+            prev_item: tuple[int, int, float, float, str, float] | None = None
+            for item in col_items:
+                p_idx, _, x0, y0, text, _ = item
+                if not current_buf or prev_item is None:
+                    current_buf = [text]
+                    prev_item = item
+                    continue
+
+                prev_p_idx, _, prev_x0, prev_y0, _, _ = prev_item
+                is_flush_left = x0 <= base_x0 + 3.5
+                prev_indented = prev_x0 >= base_x0 + 5.5
+                large_gap = p_idx == prev_p_idx and (y0 - prev_y0) > normal_dy * 1.35
+                buf_is_complete = _looks_like_complete_entry(" ".join(current_buf))
+                is_cross_page_new = p_idx != prev_p_idx and is_flush_left and buf_is_complete
+                is_author_start = bool(_ENTRY_START_RE.match(text)) and buf_is_complete
+
+                should_split = (
+                    (prev_indented and is_flush_left)
+                    or (is_flush_left and large_gap and buf_is_complete)
+                    or is_cross_page_new
+                    or is_author_start
+                )
+
+                if should_split:
+                    paragraphs.append("\n".join(current_buf))
+                    current_buf = [text]
+                else:
+                    current_buf.append(text)
+                prev_item = item
+
+            if current_buf:
+                paragraphs.append("\n".join(current_buf))
+
+        structured_text = "\n\n".join(paragraphs)
+        return extract_references_from_text(structured_text)
 
     async def resolve_document_references(
         self,
@@ -2446,16 +2707,12 @@ class DocumentService:
                     chunk_models = await self._build_chunk_models(
                         extracted_chunks, doc.user_id, doc.id, now
                     )
-                    try:
-                        async with _safe_nested_transaction(db):
-                            db.add_all(chunk_models)
-                            doc.chunk_count = len(chunk_models)
-                            doc.status = DocumentStatus.COMPLETED.value
-                            doc.stage = DocumentStage.COMPLETED.value
-                            doc.updated_at = datetime.now(UTC)
-                            await db.flush()
-                    except IntegrityError:
-                        pass
+                    doc, chunk_models = await self._persist_chunks_idempotently(
+                        db=db,
+                        doc=doc,
+                        chunk_models=chunk_models,
+                        mark_completed=True,
+                    )
                     # Ingestion Pre-computation: Pre-generate summary if missing
                     try:
                         await self._precompute_summary_if_missing(doc, chunk_models, pdf_bytes, db)
@@ -2590,16 +2847,12 @@ class DocumentService:
                     chunk_models = await self._build_chunk_models(
                         extracted_chunks, doc.user_id, doc.id, now
                     )
-                    try:
-                        async with _safe_nested_transaction(db):
-                            db.add_all(chunk_models)
-                            doc.chunk_count = len(chunk_models)
-                            doc.status = DocumentStatus.COMPLETED.value
-                            doc.stage = DocumentStage.COMPLETED.value
-                            doc.updated_at = datetime.now(UTC)
-                            await db.flush()
-                    except IntegrityError:
-                        pass
+                    doc, _ = await self._persist_chunks_idempotently(
+                        db=db,
+                        doc=doc,
+                        chunk_models=chunk_models,
+                        mark_completed=True,
+                    )
 
         # 3. Query the requested chunk
         chunk_stmt = select(DocumentChunkModel).where(
@@ -2775,22 +3028,25 @@ class DocumentService:
         try:
             async with _safe_nested_transaction(db):
                 db.add(summary_record)
-                summary_meta = self._extract_summary_metadata(
-                    problem_statement=summary_record.problem_statement,
-                    contributions=summary_record.contributions,
-                    limitations=summary_record.limitations,
-                    chunks=chunk_models,
-                    abstract=abstract_text,
-                )
-                current_meta = dict(doc.parsed_metadata or {})
-                current_meta["summary_metadata"] = summary_meta
-                doc.parsed_metadata = current_meta
-                db.add(doc)
                 await db.flush()
-            return summary_record
         except IntegrityError:
             sum_res = await db.execute(sum_stmt)
-            return sum_res.scalar_one()
+            summary_record = sum_res.scalar_one()
+
+        if not doc.parsed_metadata or "summary_metadata" not in doc.parsed_metadata:
+            summary_meta = self._extract_summary_metadata(
+                problem_statement=summary_record.problem_statement,
+                contributions=summary_record.contributions,
+                limitations=summary_record.limitations,
+                chunks=chunk_models,
+                abstract=abstract_text,
+            )
+            current_meta = dict(doc.parsed_metadata or {})
+            current_meta["summary_metadata"] = summary_meta
+            doc.parsed_metadata = current_meta
+            db.add(doc)
+            await db.flush()
+        return summary_record
 
     async def get_document_summary(
         self,
@@ -2903,11 +3159,11 @@ class DocumentService:
                     new_chunks = await self._build_chunk_models(
                         extracted_chunks, doc.user_id, doc.id, now
                     )
-                    db.add_all(new_chunks)
-                    doc.chunk_count = len(new_chunks)
-                    doc.updated_at = datetime.now(UTC)
-                    await db.flush()
-                    chunk_models = new_chunks
+                    doc, chunk_models = await self._persist_chunks_idempotently(
+                        db=db,
+                        doc=doc,
+                        chunk_models=new_chunks,
+                    )
 
             summary_record = await self._precompute_summary_if_missing(
                 doc=doc,
@@ -3067,11 +3323,11 @@ class DocumentService:
                     new_chunks = await self._build_chunk_models(
                         extracted_chunks, doc.user_id, doc.id, now
                     )
-                    db.add_all(new_chunks)
-                    doc.chunk_count = len(new_chunks)
-                    doc.updated_at = datetime.now(UTC)
-                    await db.flush()
-                    chunk_models = new_chunks
+                    doc, chunk_models = await self._persist_chunks_idempotently(
+                        db=db,
+                        doc=doc,
+                        chunk_models=new_chunks,
+                    )
 
             domain_chunks = [
                 DocumentChunk(
