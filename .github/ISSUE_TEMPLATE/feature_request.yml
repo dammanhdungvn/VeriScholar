@@ -1,0 +1,48 @@
+name: Feature Request
+description: Propose a new feature, enhancement, or capability for VeriScholar
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for suggesting an idea to make VeriScholar better! Please describe the scholarly problem or developer workflow you would like to improve.
+  - type: dropdown
+    id: workspace
+    attributes:
+      label: Affected Workspace / Component
+      description: Which workspace or subsystem does this proposal enhance?
+      options:
+        - Reading
+        - Knowledge Graph
+        - Writing Studio
+        - Paper Search
+        - API / Core
+        - DevOps / Docs
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: Is your feature request related to a specific pain point or limitation in your academic workflow?
+      placeholder: "I'm always frustrated when..."
+    validations:
+      required: true
+  - type: textarea
+    id: proposed_solution
+    attributes:
+      label: Proposed Solution / Enhancement
+      description: Describe your proposed solution and how it should work.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Have you considered any alternative solutions, workflows, or existing tools?
+  - type: textarea
+    id: additional_context
+    attributes:
+      label: Additional Context or Mockups
+      description: Add any mockups, paper citations, screenshots, or other references.
