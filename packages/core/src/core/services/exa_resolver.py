@@ -513,13 +513,36 @@ def _extract_openalex_pdf_and_arxiv(work: dict[str, Any]) -> tuple[str | None, s
     return None, arxiv_id
 
 
+def _extract_openalex_authors(cand: dict[str, Any]) -> list[str]:
+    """Extract author display names from OpenAlex candidate work."""
+    cand_authors: list[str] = []
+    for auth_ship in cand.get("authorships") or []:
+        if isinstance(auth_ship, dict):
+            author_obj = auth_ship.get("author") or {}
+            if isinstance(author_obj, dict) and author_obj.get("display_name"):
+                cand_authors.append(str(author_obj["display_name"]))
+            elif auth_ship.get("raw_author_name"):
+                cand_authors.append(str(auth_ship["raw_author_name"]))
+        elif isinstance(auth_ship, str):
+            cand_authors.append(auth_ship)
+    if not cand_authors:
+        for a in cand.get("authors") or []:
+            if isinstance(a, dict):
+                cand_authors.append(a.get("name") or a.get("display_name") or a.get("text") or "")
+            elif isinstance(a, str):
+                cand_authors.append(a)
+    return [a for a in cand_authors if a]
+
+
 async def query_openalex_work(
     doi: str | None = None,
     title: str | None = None,
+    authors: list[str] | None = None,
+    year: int | None = None,
     client: httpx.AsyncClient | None = None,
     timeout: float = 10.0,
 ) -> dict[str, Any] | None:
-    """Query free OpenAlex Works API by DOI or exact-title match for OA PDF & abstract."""
+    """Query free OpenAlex Works API by DOI or title/author/year match for OA PDF & abstract."""
     should_close = client is None
     active_client = client or httpx.AsyncClient(timeout=timeout)
     headers = {"User-Agent": "VeriScholar/1.0 (Academic Research Platform)"}
@@ -540,25 +563,83 @@ async def query_openalex_work(
                     ):
                         work = payload
 
-        if work is None and title and len(title.split()) >= 3:
+        if work is None and title and len(title.split()) >= 2:
             search_url = f"https://api.openalex.org/works?search={quote(title.strip())}&per-page=5"
             resp = await active_client.get(search_url, headers=headers)
+            candidates: list[dict[str, Any]] = []
             if resp.status_code == 200 and "json" in resp.headers.get("content-type", "json"):
                 payload = resp.json()
-                for cand in payload.get("results") or []:
-                    if not isinstance(cand, dict):
-                        continue
-                    cand_title = str(cand.get("title") or "")
-                    if _titles_match_strictly(title, cand_title):
-                        work = cand
-                        break
+                if isinstance(payload, dict) and isinstance(payload.get("results"), list):
+                    candidates = payload["results"]
+
+            for cand in candidates:
+                if not isinstance(cand, dict):
+                    continue
+                cand_title = str(cand.get("title") or "")
+                cand_authors = _extract_openalex_authors(cand)
+                cand_year = cand.get("publication_year") or cand.get("year")
+                if _reference_matches_candidate(
+                    title,
+                    cand_title,
+                    authors,
+                    cand_authors,
+                    year,
+                    cand_year,
+                ) or (not authors and not year and _titles_match_strictly(title, cand_title)):
+                    work = cand
+                    break
+
+            # Fallback query: search={title} {first_author} {year} when exact title search misses
+            if work is None and (authors or year):
+                first_author = ""
+                if authors:
+                    surnames = _extract_surnames(authors)
+                    first_author = surnames[0] if surnames else authors[0].strip().split()[-1]
+
+                fb_parts = [title.strip()]
+                if first_author:
+                    fb_parts.append(first_author)
+                if year:
+                    fb_parts.append(str(year))
+                fb_query = " ".join(fb_parts)
+
+                if fb_query != title.strip():
+                    fb_url = f"https://api.openalex.org/works?search={quote(fb_query)}&per-page=5"
+                    resp_fb = await active_client.get(fb_url, headers=headers)
+                    if resp_fb.status_code == 200 and "json" in resp_fb.headers.get(
+                        "content-type", "json"
+                    ):
+                        payload_fb = resp_fb.json()
+                        fb_candidates = (
+                            payload_fb.get("results")
+                            if isinstance(payload_fb, dict)
+                            and isinstance(payload_fb.get("results"), list)
+                            else []
+                        )
+                        for cand in fb_candidates:
+                            if not isinstance(cand, dict):
+                                continue
+                            cand_title = str(cand.get("title") or "")
+                            cand_authors = _extract_openalex_authors(cand)
+                            cand_year = cand.get("publication_year") or cand.get("year")
+                            if _reference_matches_candidate(
+                                title,
+                                cand_title,
+                                authors,
+                                cand_authors,
+                                year,
+                                cand_year,
+                            ):
+                                work = cand
+                                break
 
         if work is None:
             return None
 
         pdf_url, arxiv_id = _extract_openalex_pdf_and_arxiv(work)
         abstract = reconstruct_abstract_from_inverted_index(work.get("abstract_inverted_index"))
-        raw_doi = work.get("doi")
+        ids_obj = work.get("ids") if isinstance(work.get("ids"), dict) else {}
+        raw_doi = work.get("doi") or ids_obj.get("doi")
         resolved_doi = (
             normalize_doi(str(raw_doi)) if isinstance(raw_doi, str) and raw_doi.strip() else doi
         )
@@ -1153,7 +1234,11 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
                 await client.aclose()
 
     async def _query_openalex(
-        self, doi: str | None = None, title: str | None = None
+        self,
+        doi: str | None = None,
+        title: str | None = None,
+        authors: list[str] | None = None,
+        year: int | None = None,
     ) -> dict[str, Any] | None:
         """Query OpenAlex Works API for OA PDF and abstract."""
         client = await self._get_client()
@@ -1162,6 +1247,8 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
             return await query_openalex_work(
                 doi=doi,
                 title=title,
+                authors=authors,
+                year=year,
                 client=client,
                 timeout=self.timeout,
             )

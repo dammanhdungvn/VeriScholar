@@ -757,3 +757,94 @@ async def test_query_helpers_smoke():
     assert await query_semantic_scholar_by_title("") is None
     assert await query_crossref_bibliographic("") is None
     assert await query_dblp_by_title("") is None
+
+
+@pytest.mark.asyncio
+async def test_cascade_resolves_via_openalex_fallback_when_s2_misses(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """When Semantic Scholar misses and OpenAlex exact title search is empty, OpenAlex title+author+year fallback resolves the OA PDF."""
+    called_fallback = False
+
+    async def mock_get(self, url, *args, **kwargs):
+        nonlocal called_fallback
+        url_str = str(url)
+        # S2 misses
+        if "api.semanticscholar.org" in url_str:
+            return httpx.Response(404, json={"message": "Not found"})
+        # OpenAlex exact title search returns empty
+        if (
+            "api.openalex.org/works?search=Deep%20Residual%20Learning%20for%20Image%20Recognition&"
+            in url_str
+        ):
+            return httpx.Response(200, json={"results": []})
+        # OpenAlex fallback query with title + first author surname + year
+        if (
+            "api.openalex.org/works?search=" in url_str
+            and "he" in url_str.lower()
+            and "2016" in url_str
+        ):
+            called_fallback = True
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "title": "Deep Residual Learning for Image Recognition",
+                            "publication_year": 2016,
+                            "authorships": [
+                                {"author": {"display_name": "Kaiming He"}},
+                                {"author": {"display_name": "Xiangyu Zhang"}},
+                            ],
+                            "open_access": {
+                                "is_oa": True,
+                                "oa_url": "https://openalex.example.org/resnet.pdf",
+                            },
+                            "best_oa_location": {
+                                "pdf_url": "https://openalex.example.org/resnet.pdf",
+                                "is_oa": True,
+                            },
+                            "ids": {
+                                "doi": "https://doi.org/10.1109/cvpr.2016.90",
+                            },
+                            "abstract_inverted_index": {
+                                "Deeper": [0],
+                                "neural": [1],
+                                "networks": [2],
+                            },
+                            "cited_by_count": 150000,
+                            "primary_location": {
+                                "landing_page_url": "https://doi.org/10.1109/cvpr.2016.90",
+                            },
+                        }
+                    ]
+                },
+            )
+        if "export.arxiv.org" in url_str:
+            return httpx.Response(200, text="<feed></feed>")
+        if "dblp.org" in url_str:
+            return httpx.Response(200, json={"result": {"hits": {}}})
+        if "api.crossref.org" in url_str:
+            return httpx.Response(200, json={"message": {"items": []}})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", mock_get)
+
+    adapter = ExaAcademicResolverAdapter()
+    ref = ExtractedReference(
+        ref_index=19,
+        raw_text="He et al. (2016). Deep Residual Learning for Image Recognition.",
+        parsed=ParsedReferenceInfo(
+            title="Deep Residual Learning for Image Recognition",
+            authors=["Kaiming He", "Xiangyu Zhang"],
+            year=2016,
+        ),
+    )
+    resolved = await adapter.resolve_reference(ref)
+    assert called_fallback is True
+    assert resolved.open_access_pdf_url == "https://openalex.example.org/resnet.pdf"
+    assert resolved.access_status == "open_access_pdf"
+    assert "OpenAlex" in resolved.sources
+    assert resolved.doi == "10.1109/cvpr.2016.90"
+    assert resolved.citation_count == 150000
+    assert resolved.abstract == "Deeper neural networks"
