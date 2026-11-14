@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import inspect
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
@@ -13,6 +14,7 @@ from api.db.models.reference import ReferenceItemModel
 from api.services.document_service import DocumentService
 from core.ports.academic_resolver import IAcademicSearchResolverPort
 from core.services.exa_resolver import resolve_open_access_pdf_url
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,13 +22,152 @@ logger = structlog.get_logger(__name__)
 
 
 def resolve_reference_pdf_url(ref_item: ReferenceItemModel) -> str | None:
-    """Resolve an open-access PDF URL from a reference's arXiv ID or raw citation text."""
+    """Resolve an open-access PDF URL from a reference's persisted URL, arXiv ID or raw citation."""
+    if ref_item.open_access_pdf_url:
+        return ref_item.open_access_pdf_url
     if ref_item.arxiv_id:
         return f"https://arxiv.org/pdf/{ref_item.arxiv_id}.pdf"
     if ref_item.raw_text:
         pdf_url, _ = resolve_open_access_pdf_url(ref_item.raw_text)
         return pdf_url
     return None
+
+
+async def ensure_reference_has_public_pdf(
+    db: AsyncSession,
+    ref_item: ReferenceItemModel,
+    resolver: IAcademicSearchResolverPort | None = None,
+    user_id: UUID | None = None,
+) -> str:
+    """Ensure a reference item has a verifiable downloadable PDF or local PDF blob.
+
+    Returns:
+        Verified open access PDF URL or "__local__" sentinel when linked DocumentModel
+        has file_size_bytes > 0.
+
+    Raises:
+        HTTPException(422, detail={"code": "REFERENCE_NO_PUBLIC_PDF", "message": "..."})
+        when no public PDF is found or resolvable.
+    """
+    if ref_item.resolved_document_id:
+        linked_doc = await db.get(DocumentModel, ref_item.resolved_document_id)
+        if (
+            linked_doc is not None
+            and (user_id is None or linked_doc.user_id == user_id)
+            and (linked_doc.file_size_bytes or 0) > 0
+        ):
+            return "__local__"
+
+    if ref_item.open_access_pdf_url:
+        return ref_item.open_access_pdf_url
+
+    candidate_url = resolve_reference_pdf_url(ref_item)
+    if candidate_url:
+        ref_item.open_access_pdf_url = candidate_url
+        ref_item.access_status = "open_access_pdf"
+        await db.flush()
+        return candidate_url
+
+    if ref_item.access_status in ("unverified", None) and resolver is not None:
+        from core.domain.entities.reference import ExtractedReference, ParsedReferenceInfo
+
+        extracted_ref = ExtractedReference(
+            ref_index=ref_item.ref_index,
+            raw_text=ref_item.raw_text or "",
+            parsed=ParsedReferenceInfo(
+                title=ref_item.parsed_title,
+                authors=list(ref_item.parsed_authors or []),
+                year=ref_item.parsed_year,
+                arxiv_id=ref_item.arxiv_id,
+                doi=ref_item.doi,
+            ),
+        )
+
+        supports_force_refresh = False
+        try:
+            sig = inspect.signature(resolver.resolve_reference)
+            supports_force_refresh = "force_refresh" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+        except (ValueError, TypeError):
+            supports_force_refresh = False
+
+        resolved = None
+        try:
+            if supports_force_refresh:
+                resolved = await resolver.resolve_reference(extracted_ref, force_refresh=True)
+            else:
+                resolved = await resolver.resolve_reference(extracted_ref)
+        except Exception as exc:
+            logger.warning(
+                "ensure_reference_resolve_failed",
+                ref_index=ref_item.ref_index,
+                error=str(exc),
+            )
+
+        if resolved:
+            ref_item.open_access_pdf_url = getattr(resolved, "open_access_pdf_url", None) or None
+            ref_item.landing_url = getattr(resolved, "landing_url", None) or None
+            ref_item.resolution_sources = getattr(resolved, "sources", None) or []
+            ref_item.resolved_at = datetime.now(timezone.utc)
+
+            resolved_status = getattr(resolved, "access_status", None)
+            if isinstance(resolved_status, str) and resolved_status in (
+                "open_access_pdf",
+                "paywalled",
+                "no_public_pdf",
+                "unverified",
+                "abstract_only",
+            ):
+                if resolved_status == "abstract_only":
+                    ref_item.access_status = (
+                        "paywalled" if (ref_item.doi or ref_item.landing_url) else "no_public_pdf"
+                    )
+                else:
+                    ref_item.access_status = resolved_status
+            elif ref_item.open_access_pdf_url:
+                ref_item.access_status = "open_access_pdf"
+            elif ref_item.doi or ref_item.landing_url:
+                ref_item.access_status = "paywalled"
+            else:
+                ref_item.access_status = "no_public_pdf"
+
+            if getattr(resolved, "doi", None) and not ref_item.doi:
+                ref_item.doi = resolved.doi
+            if getattr(resolved, "arxiv_id", None) and not ref_item.arxiv_id:
+                ref_item.arxiv_id = resolved.arxiv_id
+            if getattr(resolved, "year", None) and not ref_item.parsed_year:
+                ref_item.parsed_year = resolved.year
+            if getattr(resolved, "authors", None) and (
+                not ref_item.parsed_authors or len(ref_item.parsed_authors) == 0
+            ):
+                ref_item.parsed_authors = resolved.authors
+            res_title = getattr(resolved, "title", None)
+            if res_title and res_title.strip() and not ref_item.parsed_title:
+                ref_item.parsed_title = res_title.strip()
+
+            await db.flush()
+
+            if ref_item.open_access_pdf_url:
+                return ref_item.open_access_pdf_url
+
+            candidate_url = resolve_reference_pdf_url(ref_item)
+            if candidate_url:
+                ref_item.open_access_pdf_url = candidate_url
+                ref_item.access_status = "open_access_pdf"
+                await db.flush()
+                return candidate_url
+
+    raise HTTPException(
+        status_code=422,
+        detail={
+            "code": "REFERENCE_NO_PUBLIC_PDF",
+            "message": (
+                "Tài liệu tham khảo này không có bản PDF công khai "
+                "nên không thể ingest vào phiên đọc hoặc lưu thư viện."
+            ),
+        },
+    )
 
 
 async def get_or_create_reference_document(
@@ -121,8 +262,10 @@ async def resolve_and_attach_pdf_for_document(
     if not doc:
         return None
 
-    has_real_blob = bool(doc.content_hash) and not str(doc.content_hash).startswith(
-        ("cas_ref_", "abstract_only")
+    has_real_blob = (
+        bool(doc.file_size_bytes and doc.file_size_bytes > 0)
+        and bool(doc.content_hash)
+        and not str(doc.content_hash).startswith(("cas_ref_", "abstract_only"))
     )
     if doc.status in ("ready", "completed") or (
         has_real_blob and doc.status in ("processing", "parsing")
@@ -147,7 +290,15 @@ async def resolve_and_attach_pdf_for_document(
 
                 active_resolver = get_academic_resolver()
 
-            ref_raw = raw_text or existing_meta.get("abstract") or doc.title or ""
+            landing_hint = existing_meta.get("landing_url")
+            ref_raw = " ".join(
+                part
+                for part in [
+                    raw_text or existing_meta.get("abstract") or doc.title or "",
+                    landing_hint or "",
+                ]
+                if part
+            ).strip()
             extracted_ref = ExtractedReference(
                 ref_index=1,
                 raw_text=ref_raw,
@@ -186,8 +337,17 @@ async def resolve_and_attach_pdf_for_document(
                 error=str(exc),
             )
 
+    candidate_pdf_urls: list[str] = []
     if pdf_url:
-        res = await doc_service.ingest_pdf_from_url(pdf_url, db=session)
+        candidate_pdf_urls.append(pdf_url)
+    fallback_arxiv = existing_meta.get("arxiv_id") or effective_arxiv_id
+    if fallback_arxiv:
+        arxiv_pdf_url = f"https://arxiv.org/pdf/{fallback_arxiv}.pdf"
+        if arxiv_pdf_url not in candidate_pdf_urls:
+            candidate_pdf_urls.append(arxiv_pdf_url)
+
+    for candidate_pdf in candidate_pdf_urls:
+        res = await doc_service.ingest_pdf_from_url(candidate_pdf, db=session)
         if res:
             content_hash, file_size_bytes = res
             doc.content_hash = content_hash
@@ -202,9 +362,20 @@ async def resolve_and_attach_pdf_for_document(
                 should_parse=True,
                 status="processing",
                 access_status="open_access_pdf",
-                pdf_url=pdf_url,
+                pdf_url=candidate_pdf,
                 message="Đã tìm thấy và tải xuống bản PDF miễn phí. Hệ thống đang xử lý tài liệu.",
             )
+
+    ref_stmt = select(ReferenceItemModel).where(
+        ReferenceItemModel.resolved_document_id == document_id
+    )
+    ref_items = list((await session.execute(ref_stmt)).scalars().all())
+    for r_item in ref_items:
+        r_item.open_access_pdf_url = None
+        has_publisher_link = bool(r_item.doi and r_item.doi.strip()) or bool(
+            r_item.landing_url and r_item.landing_url.strip()
+        )
+        r_item.access_status = "paywalled" if has_publisher_link else "no_public_pdf"
 
     doc.status = "abstract_only"
     doc.access_status = "paywalled"
@@ -213,7 +384,7 @@ async def resolve_and_attach_pdf_for_document(
         resolved=False,
         should_parse=False,
         status="abstract_only",
-        access_status="paywalled",
+        access_status=doc.access_status,
         pdf_url=None,
         message=(
             "Không tìm thấy bản PDF Open Access miễn phí. Tài liệu hiện chỉ hiển thị thông tin "
@@ -257,3 +428,22 @@ async def ingest_reference_tier2_background(
         )
         if outcome and outcome.resolved and outcome.should_parse:
             await doc_service.parse_document_background(document_id, user_id)
+        elif outcome and not outcome.resolved:
+            ref_stmt = select(ReferenceItemModel).where(
+                ReferenceItemModel.resolved_document_id == document_id
+            )
+            ref_items = list((await session.execute(ref_stmt)).scalars().all())
+            downgraded = False
+            for r_item in ref_items:
+                if (
+                    r_item.open_access_pdf_url is not None
+                    or r_item.access_status == "open_access_pdf"
+                ):
+                    r_item.open_access_pdf_url = None
+                    has_publisher_link = bool(r_item.doi and r_item.doi.strip()) or bool(
+                        r_item.landing_url and r_item.landing_url.strip()
+                    )
+                    r_item.access_status = "paywalled" if has_publisher_link else "no_public_pdf"
+                    downgraded = True
+            if downgraded:
+                await session.commit()

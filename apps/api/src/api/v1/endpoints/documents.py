@@ -50,6 +50,7 @@ from api.schemas.error import ErrorResponse
 from api.services.document_service import DocumentService
 from api.services.graph_extraction_service import GraphExtractionService
 from api.services.reference_materializer import (
+    ensure_reference_has_public_pdf,
     get_or_create_reference_document,
     ingest_reference_tier2_background,
     resolve_and_attach_pdf_for_document,
@@ -1365,51 +1366,66 @@ async def toggle_star_reference(
             },
         )
 
-    # 3. Materialize or toggle star status on linked DocumentModel
-    target_doc, pdf_url, created_new = await get_or_create_reference_document(
-        db,
-        ref_item=ref_item,
-        user_id=current_user.id,
-        is_persistent=True,
-        is_starred=True,
-    )
+    # 3. Check whether target document already exists and is starred
+    existing_target_doc: DocumentModel | None = None
+    if ref_item.resolved_document_id:
+        existing = await db.get(DocumentModel, ref_item.resolved_document_id)
+        if existing is not None and existing.user_id == current_user.id:
+            existing_target_doc = existing
+
     now = datetime.now(timezone.utc)
-    if created_new:
-        graph_extraction_status = "queued"
-    elif bool(target_doc.is_starred):
-        target_doc.is_starred = False
-        target_doc.starred_at = None
+    if existing_target_doc is not None and bool(existing_target_doc.is_starred):
+        # UNSTAR: MUST succeed unconditionally, even for legacy stubs without PDF
+        existing_target_doc.is_starred = False
+        existing_target_doc.starred_at = None
         graph_extraction_status = "pruned"
+        await db.commit()
+        await db.refresh(existing_target_doc)
+        target_doc = existing_target_doc
     else:
+        # STAR ON: MUST have a verifiable public PDF before creating or starring
+        verified_pdf_url = await ensure_reference_has_public_pdf(
+            db,
+            ref_item=ref_item,
+            resolver=resolver,
+            user_id=current_user.id,
+        )
+
+        target_doc, pdf_url, created_new = await get_or_create_reference_document(
+            db,
+            ref_item=ref_item,
+            user_id=current_user.id,
+            is_persistent=True,
+            is_starred=True,
+        )
         target_doc.is_starred = True
         target_doc.starred_at = now
         target_doc.is_persistent = True
         graph_extraction_status = "queued"
+        await db.commit()
+        await db.refresh(target_doc)
 
-    await db.commit()
-    await db.refresh(target_doc)
-
-    # 4. Trigger background ingestion / graph extraction when newly starred
-    if created_new:
-        background_tasks.add_task(
-            ingest_reference_tier2_background,
-            target_doc.id,
-            current_user.id,
-            pdf_url,
-            doc_service,
-            raw_text=ref_item.raw_text,
-            doi=ref_item.doi,
-            arxiv_id=ref_item.arxiv_id,
-            title=ref_item.parsed_title,
-            resolver=resolver,
-        )
-    elif target_doc.is_starred:
-        background_tasks.add_task(
-            run_graph_extraction_background,
-            document_id=target_doc.id,
-            user_id=current_user.id,
-            graph_extraction_service=graph_extraction_service,
-        )
+        effective_pdf_url = verified_pdf_url if verified_pdf_url != "__local__" else pdf_url
+        if created_new:
+            background_tasks.add_task(
+                ingest_reference_tier2_background,
+                target_doc.id,
+                current_user.id,
+                effective_pdf_url,
+                doc_service,
+                raw_text=ref_item.raw_text,
+                doi=ref_item.doi,
+                arxiv_id=ref_item.arxiv_id,
+                title=ref_item.parsed_title,
+                resolver=resolver,
+            )
+        else:
+            background_tasks.add_task(
+                run_graph_extraction_background,
+                document_id=target_doc.id,
+                user_id=current_user.id,
+                graph_extraction_service=graph_extraction_service,
+            )
 
     data_payload = DocumentToggleStarResponseData(
         document_id=target_doc.id,

@@ -354,7 +354,7 @@ async def test_session_references_ingest_paywall_fallback_abstract_only(
     auth_headers: dict[str, str],
     db_session: AsyncSession,
 ) -> None:
-    """POST /sessions/{id}/references:ingest creates status='abstract_only' when reference is paywalled."""
+    """POST /sessions/{id}/references:ingest blocks paywalled reference with 422 REFERENCE_NO_PUBLIC_PDF."""
     # 1. Create session
     sess_res = await async_client.post(
         "/api/v1/sessions",
@@ -396,22 +396,19 @@ async def test_session_references_ingest_paywall_fallback_abstract_only(
     db_session.add(ref)
     await db_session.commit()
 
-    # 3. Ingest paywalled reference -> returns 201 with status="abstract_only"
+    # 3. Ingest paywalled reference -> returns 422 REFERENCE_NO_PUBLIC_PDF
     res = await async_client.post(
         f"/api/v1/sessions/{session_id}/references:ingest",
         headers=auth_headers,
         json={"document_id": str(src_doc.id), "ref_index": 9},
     )
-    assert res.status_code == 201
-    body = res.json()
-    data = body.get("data", body)
-    assert data["status"] == "abstract_only"
-    assert data["access_status"] in ("paywalled", "abstract_only")
+    assert res.status_code == 422
+    err = res.json().get("error") or res.json().get("detail")
+    assert err["code"] == "REFERENCE_NO_PUBLIC_PDF"
 
-    # 4. Verify created document in DB
-    created_doc = await db_session.get(DocumentModel, data["document_id"])
-    assert created_doc is not None
-    assert created_doc.status == "abstract_only"
+    # 4. Verify no new document was created in DB
+    await db_session.refresh(ref)
+    assert ref.resolved_document_id is None
 
 
 @pytest.mark.asyncio
@@ -819,3 +816,139 @@ async def test_resolve_document_pdf_endpoint_success_and_paywall_fallback(
     assert closed_payload["status"] == "abstract_only"
     assert closed_payload["access_status"] == "paywalled"
     assert closed_payload["message"]
+
+
+@pytest.mark.asyncio
+async def test_get_document_references_marks_missing_identifiers_as_unverified(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+) -> None:
+    """GET /documents/{id}/references returns 'unverified' when no arXiv, DOI, or PDF exists."""
+    sess_res = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={"title": "Unverified Status Session"},
+    )
+    assert sess_res.status_code == 201
+    sess_obj = await db_session.get(ResearchSessionModel, sess_res.json()["data"]["id"])
+    assert sess_obj is not None
+
+    pdf_bytes = b"%PDF-1.4 unverified status test " + (b"word " * 100)
+    upload_res = await async_client.post(
+        "/api/v1/documents/upload",
+        headers=auth_headers,
+        files={"file": ("unverified_test.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert upload_res.status_code in (200, 201, 202)
+    doc_id = upload_res.json()["data"]["id"]
+
+    ref_unverified = ReferenceItemModel(
+        id=uuid4(),
+        user_id=sess_obj.user_id,
+        document_id=UUID(doc_id),
+        ref_index=1,
+        raw_text="Hochreiter, S. (1991). Untersuchungen zu dynamischen neuronalen Netzen.",
+        parsed_title="Untersuchungen zu dynamischen neuronalen Netzen",
+        parsed_authors=["Hochreiter, S."],
+        parsed_year=1991,
+        arxiv_id=None,
+        doi=None,
+        resolved_document_id=None,
+    )
+    db_session.add(ref_unverified)
+    await db_session.commit()
+
+    res = await async_client.get(
+        f"/api/v1/documents/{doc_id}/references",
+        headers=auth_headers,
+    )
+    assert res.status_code == 200
+    refs = res.json()["data"]["references"]
+    assert len(refs) == 1
+    assert refs[0]["access_status"] == "unverified"
+    assert refs[0]["pdf_url"] is None
+
+
+def test_extract_references_from_pdf_stream_author_year_stops_at_lettered_appendix() -> None:
+    """Author-year PDFs with running headers and lettered Appendix ('A MODEL ARCHITECTURE') extract cleanly."""
+    import pymupdf
+    from api.services.document_service import DocumentService
+
+    doc = pymupdf.open()
+
+    # Page 1: Acknowledgments + References (hanging indent, running header & page footer)
+    p1 = doc.new_page(width=595, height=842)
+    p1.insert_text((72, 42), "Published as a conference paper at ICLR 2015", fontsize=9)
+    p1.insert_text((72, 85), "ACKNOWLEDGMENTS", fontsize=12)
+    p1.insert_text((72, 105), "We acknowledge support from NSERC and CIFAR.", fontsize=10)
+    p1.insert_text((72, 145), "REFERENCES", fontsize=12)
+
+    refs_p1 = [
+        (
+            "Axelrod, A., He, X., and Gao, J. (2011). Domain adaptation via pseudo",
+            "in-domain data selection. In Proceedings of EMNLP, pages 355-362.",
+        ),
+        (
+            "Bastien, F., Lamblin, P., Pascanu, R., and Bengio, Y. (2012). Theano: new",
+            "features and speed improvements. NIPS Workshop.",
+        ),
+        (
+            "Graves, A. (2013). Generating sequences with recurrent neural networks.",
+            "arXiv:1308.0850 [cs.NE].",
+        ),
+    ]
+    y = 175
+    for line1, line2 in refs_p1:
+        p1.insert_text((72, y), line1, fontsize=10)
+        p1.insert_text((88, y + 13), line2, fontsize=10)
+        y += 34
+    p1.insert_text((295, 800), "10", fontsize=10)
+
+    # Page 2: More references
+    p2 = doc.new_page(width=595, height=842)
+    p2.insert_text((72, 42), "Published as a conference paper at ICLR 2015", fontsize=9)
+    refs_p2 = [
+        (
+            "Hochreiter, S. and Schmidhuber, J. (1997). Long short-term memory.",
+            "Neural Computation, 9(8), 1735-1780.",
+        ),
+        (
+            "Zeiler, M. D. (2012). ADADELTA: An adaptive learning rate method.",
+            "arXiv:1212.5701 [cs.LG].",
+        ),
+    ]
+    y = 85
+    for line1, line2 in refs_p2:
+        p2.insert_text((72, y), line1, fontsize=10)
+        p2.insert_text((88, y + 13), line2, fontsize=10)
+        y += 34
+    p2.insert_text((295, 800), "11", fontsize=10)
+
+    # Page 3: Lettered Appendix WITHOUT the word 'Appendix'
+    p3 = doc.new_page(width=595, height=842)
+    p3.insert_text((72, 42), "Published as a conference paper at ICLR 2015", fontsize=9)
+    p3.insert_text((72, 85), "A", fontsize=12)
+    p3.insert_text((95, 85), "MODEL ARCHITECTURE", fontsize=12)
+    p3.insert_text(
+        (72, 120), "The new state si of the RNN employing n hidden units is:", fontsize=10
+    )
+    p3.insert_text(
+        (72, 140), "si = f(si-1, yi-1, ci) = (1 - zi) * si-1 + zi * si_tilde", fontsize=10
+    )
+    p3.insert_text((72, 180), "Table 2: Translation examples from English to French.", fontsize=10)
+    p3.insert_text((295, 800), "12", fontsize=10)
+
+    pdf_bytes = doc.tobytes()
+    extracted = DocumentService._extract_references_from_pdf_stream(pdf_bytes)
+
+    assert len(extracted) == 5
+    titles = [item.parsed.title for item in extracted]
+    assert any("Domain adaptation" in (t or "") for t in titles)
+    assert any("ADADELTA" in (t or "") for t in titles)
+    # Must NOT leak running header or appendix formulas/table text
+    for item in extracted:
+        assert "ICLR 2015" not in item.raw_text
+        assert "si = f(si-1" not in item.raw_text
+        assert "Table 2" not in item.raw_text
+        assert not any("Published as a conference paper" in a for a in item.parsed.authors)

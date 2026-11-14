@@ -40,6 +40,7 @@ from api.schemas.session import (
 )
 from api.services.document_service import DocumentService
 from api.services.reference_materializer import (
+    ensure_reference_has_public_pdf,
     get_or_create_reference_document,
     ingest_reference_tier2_background,
 )
@@ -772,8 +773,11 @@ async def delete_session(
 async def add_document_to_session(
     id: UUID,
     payload: SessionAddDocumentRequest,
+    background_tasks: BackgroundTasks,
     current_user: UserModel = Depends(get_current_user),
     session_service: SessionService = Depends(get_session_service),
+    doc_service: DocumentService = Depends(get_document_service),
+    resolver: IAcademicSearchResolverPort = Depends(get_academic_resolver),
 ) -> JSONResponse:
     """Add a document into an active session with capacity cap of 5 papers."""
     result = await session_service.add_document_to_session(
@@ -783,7 +787,32 @@ async def add_document_to_session(
         document_id=payload.document_id,
         url=payload.url,
         title=payload.title,
+        paper_metadata=payload.paper_metadata,
     )
+    if payload.source_type == "paper":
+        meta = payload.paper_metadata or {}
+        pdf_url = str(meta.get("pdf_url") or payload.url or "").strip() or None
+        raw_hint = " ".join(
+            part
+            for part in [
+                str(meta.get("title") or payload.title or ""),
+                str(meta.get("doi") or ""),
+                str(meta.get("arxiv_id") or ""),
+            ]
+            if part
+        ).strip()
+        background_tasks.add_task(
+            ingest_reference_tier2_background,
+            document_id=UUID(result["document_id"]),
+            user_id=current_user.id,
+            pdf_url=pdf_url,
+            doc_service=doc_service,
+            raw_text=raw_hint or None,
+            doi=meta.get("doi"),
+            arxiv_id=meta.get("arxiv_id"),
+            title=meta.get("title") or payload.title,
+            resolver=resolver,
+        )
     return JSONResponse(
         status_code=status.HTTP_202_ACCEPTED,
         content={
@@ -984,6 +1013,12 @@ async def restore_archived_session(
 # 57. POST /api/v1/sessions/{id}/references:ingest (Nạp 2 tầng tức thì - PRD §3.3)
 # ==============================================================================
 @router.post(
+    "/{id}/references/ingest",
+    include_in_schema=False,
+    status_code=status.HTTP_201_CREATED,
+    response_model=SessionReferenceIngestEnvelope,
+)
+@router.post(
     "/{id}/references:ingest",
     status_code=status.HTTP_201_CREATED,
     response_model=SessionReferenceIngestEnvelope,
@@ -1120,6 +1155,14 @@ async def ingest_session_references(
             },
         )
 
+    # 7.5 Strict Public PDF Guard: Ensure verified PDF exists before materializing document
+    verified_pdf_url = await ensure_reference_has_public_pdf(
+        db,
+        ref_item=ref_item,
+        resolver=resolver,
+        user_id=current_user.id,
+    )
+
     # 8. Tier 1 Fast Sync Attachment (< 500ms)
     target_doc, pdf_url, _ = await get_or_create_reference_document(
         db,
@@ -1128,10 +1171,10 @@ async def ingest_session_references(
         is_persistent=False,
         is_starred=False,
     )
-    is_open = bool(pdf_url)
+    effective_pdf_url = verified_pdf_url if verified_pdf_url != "__local__" else pdf_url
     doc_status = target_doc.status
     access_status = target_doc.access_status
-    fallback_reason = None if is_open else "TIER2_PAYWALL_ABSTRACT_ONLY"
+    fallback_reason = None
 
     display_order = len(current_doc_ids)
     session_doc = SessionDocumentModel(
@@ -1147,7 +1190,7 @@ async def ingest_session_references(
         ingest_reference_tier2_background,
         target_doc.id,
         current_user.id,
-        pdf_url,
+        effective_pdf_url,
         doc_service,
         raw_text=ref_item.raw_text,
         doi=ref_item.doi,

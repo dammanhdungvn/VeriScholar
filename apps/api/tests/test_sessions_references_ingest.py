@@ -321,7 +321,7 @@ async def test_session_references_ingest_paywall_fallback_abstract_only(
     auth_headers: dict[str, str],
     db_session: AsyncSession,
 ) -> None:
-    """POST /sessions/{id}/references:ingest creates status='abstract_only' when reference is paywalled."""
+    """POST /sessions/{id}/references:ingest blocks paywalled reference with 422 REFERENCE_NO_PUBLIC_PDF."""
     sess_res = await async_client.post(
         "/api/v1/sessions",
         headers=auth_headers,
@@ -366,15 +366,12 @@ async def test_session_references_ingest_paywall_fallback_abstract_only(
         headers=auth_headers,
         json={"document_id": str(src_doc.id), "ref_index": 9},
     )
-    assert res.status_code == 201
-    body = res.json()
-    data = body.get("data", body)
-    assert data["status"] == "abstract_only"
-    assert data["access_status"] in ("paywalled", "abstract_only")
+    assert res.status_code == 422
+    err = res.json().get("error") or res.json().get("detail")
+    assert err["code"] == "REFERENCE_NO_PUBLIC_PDF"
 
-    created_doc = await db_session.get(DocumentModel, data["document_id"])
-    assert created_doc is not None
-    assert created_doc.status == "abstract_only"
+    await db_session.refresh(ref)
+    assert ref.resolved_document_id is None
 
 
 @pytest.mark.asyncio
