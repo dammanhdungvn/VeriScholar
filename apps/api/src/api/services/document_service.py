@@ -73,6 +73,7 @@ from core.ports.chunk import IChunkExtractorPort
 from core.ports.storage import IBlobStoragePort
 from core.ports.structure import IStructureExtractorPort
 from core.ports.summary import IDocumentSummarizerPort
+from core.services.academic_cache import normalize_arxiv
 from core.services.document_validator import AcademicPaperValidator
 from core.services.exa_resolver import InMemoryAcademicResolverAdapter
 from fastapi import HTTPException, UploadFile, status
@@ -81,6 +82,23 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
+
+
+def _is_noisy_title(title: str | None) -> bool:
+    """Check if title contains hyphen breaks, residual soft hyphens, or trailing venue noise."""
+    if not title or len(title.strip()) < 5:
+        return True
+    if re.search(r"[A-Za-z]{2,}-\s+[a-z]{2,}", title) or "\u00ad" in title:
+        return True
+    if re.search(r",\s*(?:19|20)\d{2}\s*$", title):
+        return True
+    if re.search(
+        r"(?i)\b(?:in\s+advances|proceedings\s+of|arxiv\s+preprint|technical\s+report)\b",
+        title,
+    ):
+        return True
+    return False
+
 
 PDF_MAGIC_BYTES = b"%PDF-"
 MAX_SESSION_DOCUMENTS = 5
@@ -1907,8 +1925,43 @@ class DocumentService:
             self._extract_references_from_pdf_stream, pdf_bytes
         )
 
-        # 5. Clear previous references in database if re-extracting
+        # 5. Clear previous references in database if re-extracting, preserving materialized links
+        preserved_links: dict[str, UUID] = {}
         if force_reextract:
+            existing_stmt = select(ReferenceItemModel).where(
+                ReferenceItemModel.document_id == document_id
+            )
+            existing_res = await db.execute(existing_stmt)
+            existing_items = list(existing_res.scalars().all())
+
+            candidate_doc_ids = [
+                item.resolved_document_id
+                for item in existing_items
+                if item.resolved_document_id is not None
+            ]
+            materialized_doc_ids: set[UUID] = set()
+            if candidate_doc_ids:
+                mat_stmt = select(DocumentModel.id).where(
+                    DocumentModel.id.in_(candidate_doc_ids),
+                    DocumentModel.file_size_bytes > 0,
+                )
+                mat_res = await db.execute(mat_stmt)
+                materialized_doc_ids = set(mat_res.scalars().all())
+
+            for item in existing_items:
+                if item.resolved_document_id and item.resolved_document_id in materialized_doc_ids:
+                    if item.doi:
+                        doi_key = f"doi:{item.doi.strip().lower()}"
+                        preserved_links[doi_key] = item.resolved_document_id
+                    if item.arxiv_id:
+                        norm_ar = normalize_arxiv(item.arxiv_id)
+                        if norm_ar:
+                            preserved_links[f"arxiv:{norm_ar}"] = item.resolved_document_id
+                    if item.parsed_title:
+                        title_key = f"title:{item.parsed_title.strip().lower()}"
+                        preserved_links[title_key] = item.resolved_document_id
+                    preserved_links[f"ref_index:{item.ref_index}"] = item.resolved_document_id
+
             del_stmt = delete(ReferenceItemModel).where(
                 ReferenceItemModel.document_id == document_id
             )
@@ -1929,6 +1982,34 @@ class DocumentService:
             ]
             clean_doi = _clean_text(ref.parsed.doi)
             clean_arxiv = _clean_text(ref.parsed.arxiv_id)
+            norm_arxiv = normalize_arxiv(clean_arxiv) if clean_arxiv else None
+
+            # Determine preserved resolved link
+            preserved_resolved_id = None
+            if clean_doi and f"doi:{clean_doi.strip().lower()}" in preserved_links:
+                preserved_resolved_id = preserved_links[f"doi:{clean_doi.strip().lower()}"]
+            elif norm_arxiv and f"arxiv:{norm_arxiv}" in preserved_links:
+                preserved_resolved_id = preserved_links[f"arxiv:{norm_arxiv}"]
+            elif clean_title and f"title:{clean_title.strip().lower()}" in preserved_links:
+                preserved_resolved_id = preserved_links[f"title:{clean_title.strip().lower()}"]
+            elif f"ref_index:{ref.ref_index}" in preserved_links:
+                preserved_resolved_id = preserved_links[f"ref_index:{ref.ref_index}"]
+
+            if norm_arxiv:
+                open_access_pdf_url = f"https://arxiv.org/pdf/{norm_arxiv}.pdf"
+                landing_url = f"https://arxiv.org/abs/{norm_arxiv}"
+                access_status = "open_access_pdf"
+                resolution_sources = ["arXiv"]
+            elif preserved_resolved_id:
+                open_access_pdf_url = None
+                landing_url = f"https://doi.org/{clean_doi}" if clean_doi else None
+                access_status = "open_access_pdf"
+                resolution_sources = None
+            else:
+                open_access_pdf_url = None
+                landing_url = f"https://doi.org/{clean_doi}" if clean_doi else None
+                access_status = "unverified"
+                resolution_sources = None
 
             ref_model = ReferenceItemModel(
                 user_id=doc.user_id,
@@ -1939,7 +2020,13 @@ class DocumentService:
                 parsed_authors=clean_authors,
                 parsed_year=ref.parsed.year,
                 doi=clean_doi,
-                arxiv_id=clean_arxiv,
+                arxiv_id=norm_arxiv or clean_arxiv,
+                resolved_document_id=preserved_resolved_id,
+                open_access_pdf_url=open_access_pdf_url,
+                landing_url=landing_url,
+                access_status=access_status,
+                resolution_sources=resolution_sources,
+                resolved_at=None,
             )
             db.add(ref_model)
             sanitized_items.append(
@@ -1950,7 +2037,7 @@ class DocumentService:
                         title=clean_title,
                         authors=clean_authors,
                         year=ref.parsed.year,
-                        arxiv_id=clean_arxiv,
+                        arxiv_id=norm_arxiv or clean_arxiv,
                         doi=clean_doi,
                     ),
                 )
@@ -2292,14 +2379,29 @@ class DocumentService:
             target_indices = set(ref_indices)
             items_to_resolve = [item for item in ref_items if item.ref_index in target_indices]
         else:
-            items_to_resolve = ref_items
+            items_to_resolve = list(ref_items)
+
+        items_to_resolve.sort(key=lambda x: x.ref_index)
 
         active_resolver = resolver or InMemoryAcademicResolverAdapter()
 
-        # 4. Resolve references
-        resolved_responses: list[ResolvedAcademicReferenceResponse] = []
+        supports_force_refresh = False
+        try:
+            sig = inspect.signature(active_resolver.resolve_reference)
+            supports_force_refresh = "force_refresh" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+        except (ValueError, TypeError):
+            supports_force_refresh = False
+
+        # Partition eligible vs skipped
+        eligible: list[ReferenceItemModel] = []
         for item in items_to_resolve:
-            extracted_ref = ExtractedReference(
+            if force_refresh or (item.access_status in ("unverified", None)):
+                eligible.append(item)
+
+        snapshots = [
+            ExtractedReference(
                 ref_index=item.ref_index,
                 raw_text=item.raw_text,
                 parsed=ParsedReferenceInfo(
@@ -2310,19 +2412,93 @@ class DocumentService:
                     doi=item.doi,
                 ),
             )
-            resolved = await active_resolver.resolve_reference(extracted_ref)
+            for item in eligible
+        ]
 
-            # Update DB item if newly discovered metadata exists
-            if not item.doi and resolved.doi:
+        sem = asyncio.Semaphore(5)
+
+        async def _resolve_single(
+            extracted_ref: ExtractedReference,
+        ) -> tuple[int, Any, Exception | None]:
+            async with sem:
+                try:
+                    if supports_force_refresh:
+                        res = await active_resolver.resolve_reference(
+                            extracted_ref, force_refresh=force_refresh
+                        )
+                    else:
+                        res = await active_resolver.resolve_reference(extracted_ref)
+                    return (extracted_ref.ref_index, res, None)
+                except Exception as exc:
+                    return (extracted_ref.ref_index, None, exc)
+
+        results = (
+            await asyncio.gather(*[_resolve_single(snap) for snap in snapshots])
+            if snapshots
+            else []
+        )
+        resolved_by_index: dict[int, tuple[Any, Exception | None]] = {
+            idx: (res, exc) for idx, res, exc in results
+        }
+
+        # Apply results sequentially back onto ORM rows inside the session
+        item_map = {item.ref_index: item for item in eligible}
+        for idx, (resolved, exc) in resolved_by_index.items():
+            item = item_map.get(idx)
+            if item is None:
+                continue
+            if exc is not None:
+                logger.warning("failed_to_resolve_reference: ref_index=%s: %s", idx, exc)
+                continue
+            if resolved is None:
+                continue
+
+            # Update persisted resolution columns
+            item.open_access_pdf_url = getattr(resolved, "open_access_pdf_url", None) or None
+            item.landing_url = getattr(resolved, "landing_url", None) or None
+            item.resolution_sources = getattr(resolved, "sources", None) or []
+            item.resolved_at = datetime.now(timezone.utc)
+
+            resolved_status = getattr(resolved, "access_status", None)
+            if isinstance(resolved_status, str) and resolved_status in (
+                "open_access_pdf",
+                "paywalled",
+                "no_public_pdf",
+                "unverified",
+                "abstract_only",
+            ):
+                if resolved_status == "abstract_only":
+                    item.access_status = (
+                        "paywalled" if (item.doi or item.landing_url) else "no_public_pdf"
+                    )
+                else:
+                    item.access_status = resolved_status
+            elif item.open_access_pdf_url:
+                item.access_status = "open_access_pdf"
+            elif item.doi or item.landing_url:
+                item.access_status = "paywalled"
+            else:
+                item.access_status = "no_public_pdf"
+
+            # Metadata upgrades
+            if getattr(resolved, "doi", None) and not item.doi:
                 item.doi = resolved.doi
-            if not item.arxiv_id and resolved.arxiv_id:
+            if getattr(resolved, "arxiv_id", None) and not item.arxiv_id:
                 item.arxiv_id = resolved.arxiv_id
-            if not item.parsed_title and resolved.title:
-                item.parsed_title = resolved.title
-            if not item.parsed_authors and resolved.authors:
-                item.parsed_authors = resolved.authors
-            if not item.parsed_year and resolved.year:
+            if getattr(resolved, "year", None) and not item.parsed_year:
                 item.parsed_year = resolved.year
+            if getattr(resolved, "authors", None) and (
+                not item.parsed_authors or len(item.parsed_authors) == 0
+            ):
+                item.parsed_authors = resolved.authors
+
+            res_title = getattr(resolved, "title", None)
+            if res_title and res_title.strip():
+                clean_res_title = res_title.strip()
+                if not item.parsed_title or _is_noisy_title(item.parsed_title):
+                    item.parsed_title = clean_res_title
+                elif item.open_access_pdf_url and len(clean_res_title) > len(item.parsed_title):
+                    item.parsed_title = clean_res_title
 
             # Attempt cross-document resolution within library if not yet resolved
             if item.resolved_document_id is None:
@@ -2344,9 +2520,6 @@ class DocumentService:
                 if matched_doc:
                     item.resolved_document_id = matched_doc.id
 
-            is_ingested = item.resolved_document_id is not None
-            resolved_doc_id = item.resolved_document_id
-
             if item.resolved_document_id:
                 try:
                     await self.create_or_update_epistemic_edge(
@@ -2359,35 +2532,72 @@ class DocumentService:
                 except Exception as edge_err:
                     logger.warning("failed_to_create_epistemic_edge: %s", edge_err)
 
+        await db.commit()
+
+        # Build final response for ALL requested items (both newly resolved and skipped)
+        resolved_responses: list[ResolvedAcademicReferenceResponse] = []
+        for item in items_to_resolve:
+            is_ingested = item.resolved_document_id is not None
+            resolved_info, _ = resolved_by_index.get(item.ref_index, (None, None))
+
+            title = (
+                (getattr(resolved_info, "title", None) if resolved_info else None)
+                or item.parsed_title
+                or item.raw_text
+            )
+            authors = (
+                (getattr(resolved_info, "authors", None) if resolved_info else None)
+                or item.parsed_authors
+                or []
+            )
+            year = (
+                getattr(resolved_info, "year", None) if resolved_info else None
+            ) or item.parsed_year
+            doi = (getattr(resolved_info, "doi", None) if resolved_info else None) or item.doi
+            arxiv_id = (
+                getattr(resolved_info, "arxiv_id", None) if resolved_info else None
+            ) or item.arxiv_id
+            oa_pdf = item.open_access_pdf_url
+            norm_arxiv = normalize_arxiv(arxiv_id) if arxiv_id else None
+            pdf_url = oa_pdf or (f"https://arxiv.org/pdf/{norm_arxiv}.pdf" if norm_arxiv else None)
+            landing_url = item.landing_url or (
+                f"https://arxiv.org/abs/{norm_arxiv}"
+                if norm_arxiv
+                else (f"https://doi.org/{doi}" if doi else None)
+            )
+            abstract = getattr(resolved_info, "abstract", None) if resolved_info else None
+            citation_count = (
+                getattr(resolved_info, "citation_count", None) if resolved_info else None
+            )
+            sources = item.resolution_sources or (["arXiv"] if norm_arxiv else [])
+            status_val = item.access_status or "unverified"
+            if status_val == "abstract_only":
+                status_val = "no_public_pdf"
+
             resolved_responses.append(
                 ResolvedAcademicReferenceResponse(
-                    ref_index=resolved.ref_index,
-                    raw_text=resolved.raw_text,
-                    title=resolved.title,
-                    authors=resolved.authors,
-                    year=resolved.year,
-                    doi=resolved.doi,
-                    arxiv_id=resolved.arxiv_id,
-                    open_access_pdf_url=resolved.open_access_pdf_url,
-                    abstract=resolved.abstract,
-                    citation_count=resolved.citation_count,
-                    sources=resolved.sources,
-                    landing_url=resolved.landing_url,
+                    ref_index=item.ref_index,
+                    raw_text=item.raw_text,
+                    title=title,
+                    authors=authors,
+                    year=year,
+                    doi=doi,
+                    arxiv_id=arxiv_id,
+                    open_access_pdf_url=oa_pdf,
+                    pdf_url=pdf_url,
+                    abstract=abstract,
+                    citation_count=citation_count,
+                    sources=sources,
+                    landing_url=landing_url,
                     is_ingested=is_ingested,
-                    resolved_document_id=resolved_doc_id,
-                    access_status=(
-                        resolved.access_status
-                        if isinstance(getattr(resolved, "access_status", None), str)
-                        else (
-                            "open_access_pdf"
-                            if getattr(resolved, "open_access_pdf_url", None)
-                            else "abstract_only"
-                        )
-                    ),
+                    resolved_document_id=item.resolved_document_id,
+                    access_status=status_val,
+                    resolved_at=item.resolved_at,
+                    parsed_title=item.parsed_title,
+                    parsed_authors=item.parsed_authors or [],
+                    parsed_year=item.parsed_year,
                 )
             )
-
-        await db.commit()
 
         return DocumentResolveReferencesResponseData(
             document_id=document_id,

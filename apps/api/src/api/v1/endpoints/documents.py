@@ -57,6 +57,7 @@ from api.services.reference_materializer import (
 from core.domain.entities.document import DocumentStage, DocumentStatus
 from core.ports.academic_resolver import IAcademicSearchResolverPort
 from core.ports.idempotency import IIdempotencyPort
+from core.services.academic_cache import normalize_arxiv
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -1149,17 +1150,26 @@ async def get_document_references(
     ref_res = await db.execute(ref_stmt)
     ref_items = list(ref_res.scalars().all())
 
-    # Batch-fetch starred status for already materialized reference documents
+    # Batch-fetch starred status and PDF availability for already materialized reference documents
     resolved_ids = [item.resolved_document_id for item in ref_items if item.resolved_document_id]
     starred_doc_ids: set[UUID] = set()
+    materialized_has_pdf_ids: set[UUID] = set()
     if resolved_ids:
-        starred_stmt = select(DocumentModel.id).where(
+        doc_meta_stmt = select(
+            DocumentModel.id,
+            DocumentModel.is_starred,
+            DocumentModel.file_size_bytes,
+            DocumentModel.access_status,
+        ).where(
             DocumentModel.id.in_(resolved_ids),
             DocumentModel.user_id == current_user.id,
-            DocumentModel.is_starred.is_(True),
         )
-        starred_res = await db.execute(starred_stmt)
-        starred_doc_ids = set(starred_res.scalars().all())
+        doc_meta_res = await db.execute(doc_meta_stmt)
+        for doc_id_row, is_starred_row, file_size_row, _doc_access_row in doc_meta_res.all():
+            if is_starred_row:
+                starred_doc_ids.add(doc_id_row)
+            if file_size_row and file_size_row > 0:
+                materialized_has_pdf_ids.add(doc_id_row)
 
     # 4. Resolve presence and pdf_urls
     items_out: list[DocumentReferenceItemResponse] = []
@@ -1170,17 +1180,30 @@ async def get_document_references(
         is_item_starred = bool(
             item.resolved_document_id and item.resolved_document_id in starred_doc_ids
         )
-        pdf_url = None
-        access_status = "open_access_pdf"
-        if item.arxiv_id:
-            pdf_url = f"https://arxiv.org/pdf/{item.arxiv_id}.pdf"
+        has_local_pdf = bool(
+            item.resolved_document_id and item.resolved_document_id in materialized_has_pdf_ids
+        )
+        norm_arxiv = normalize_arxiv(item.arxiv_id) if item.arxiv_id else None
+
+        if has_local_pdf or item.open_access_pdf_url or norm_arxiv:
+            pdf_url = item.open_access_pdf_url or (
+                f"https://arxiv.org/pdf/{norm_arxiv}.pdf" if norm_arxiv else None
+            )
             access_status = "open_access_pdf"
-        elif item.doi and not item.arxiv_id:
-            # Paywalled fallback if closed DOI and no open link
-            access_status = "paywalled"
-            pdf_url = None
         else:
-            access_status = "open_access_pdf"
+            pdf_url = None
+            persisted_status = item.access_status or "unverified"
+            if persisted_status == "abstract_only":
+                access_status = "no_public_pdf"
+            else:
+                access_status = persisted_status
+
+        landing_url = item.landing_url or (
+            f"https://arxiv.org/abs/{norm_arxiv}"
+            if norm_arxiv
+            else (f"https://doi.org/{item.doi}" if item.doi else None)
+        )
+        sources = item.resolution_sources or (["arXiv"] if norm_arxiv else [])
 
         items_out.append(
             DocumentReferenceItemResponse(
@@ -1190,9 +1213,13 @@ async def get_document_references(
                 parsed_authors=item.parsed_authors or [],
                 parsed_year=item.parsed_year,
                 doi=item.doi,
-                arxiv_id=item.arxiv_id,
+                arxiv_id=norm_arxiv or item.arxiv_id,
                 access_status=access_status,
                 pdf_url=pdf_url,
+                open_access_pdf_url=item.open_access_pdf_url,
+                landing_url=landing_url,
+                sources=sources,
+                resolved_at=item.resolved_at,
                 is_in_session=is_in_sess,
                 is_starred=is_item_starred,
                 resolved_document_id=item.resolved_document_id,
