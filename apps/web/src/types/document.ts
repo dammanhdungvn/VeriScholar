@@ -243,6 +243,15 @@ export interface DocumentToggleStarResponseData {
   graph_extraction_status?: string;
 }
 
+export interface DocumentResolvePdfResponseData {
+  document_id: string;
+  resolved: boolean;
+  status: string;
+  access_status: string;
+  pdf_url?: string | null;
+  message: string;
+}
+
 /**
  * Backward compatibility aliases for existing components
  */

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { ReferenceItemResponse } from "@/types/document";
 import { SmartReferenceDrawer } from "./SmartReferenceDrawer";
-import type { ResolvedReferenceCard } from "../types/reference";
+import type { ResolvedReferenceCard, SessionIngestResponse } from "../types/reference";
 
 export interface ReferenceListModalProps {
   isOpen: boolean;
@@ -9,6 +9,7 @@ export interface ReferenceListModalProps {
   references: ReferenceItemResponse[];
   isLoading?: boolean;
   onReextract?: () => Promise<void>;
+  onIngestSuccess?: (response: SessionIngestResponse) => void;
   documentId?: string;
   sessionId?: string | null;
 }
@@ -23,6 +24,7 @@ export function ReferenceListModal({
   references,
   isLoading = false,
   onReextract,
+  onIngestSuccess,
   documentId = "",
   sessionId,
 }: ReferenceListModalProps) {
@@ -57,6 +59,7 @@ export function ReferenceListModal({
       references={mappedReferences}
       isLoading={isLoading}
       onReextract={onReextract}
+      onIngestSuccess={onIngestSuccess}
     />
   );
 }

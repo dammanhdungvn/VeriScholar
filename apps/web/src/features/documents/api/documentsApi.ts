@@ -22,6 +22,7 @@ import type {
   DocumentSummaryData,
   DocumentStarResponseData,
   DocumentToggleStarResponseData,
+  DocumentResolvePdfResponseData,
   ResolvedReferenceCard,
   DocumentReferencesResponseData,
 } from "@/types/document";
@@ -108,6 +109,16 @@ export const documentsApi = {
     return apiClient<DocumentUploadResponseData>(`/documents/${documentId}/attach-pdf`, {
       method: "POST",
       body: formData,
+    });
+  },
+
+  /**
+   * 1c. POST /api/v1/documents/{id}:resolve-pdf
+   * Tự động tìm và tải bản PDF miễn phí (OA / Exa) cho bài báo chỉ có tóm tắt
+   */
+  async resolveDocumentPdf(documentId: string): Promise<DocumentResolvePdfResponseData> {
+    return apiClient<DocumentResolvePdfResponseData>(`/documents/${documentId}:resolve-pdf`, {
+      method: "POST",
     });
   },
 

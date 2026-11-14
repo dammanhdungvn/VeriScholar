@@ -12,6 +12,8 @@ import {
   ChevronRight,
   FileText,
   Star,
+  CheckCircle2,
+  ArrowUpRight,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AccessStatusBadge } from "@/components/ui/AccessStatusBadge";
@@ -103,6 +105,10 @@ export function SmartReferenceDrawer({
   const [pageSize, setPageSize] = useState<number>(10);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [ingestError, setIngestError] = useState<string | null>(null);
+  const [ingestFeedback, setIngestFeedback] = useState<{
+    type: "success" | "warning";
+    text: string;
+  } | null>(null);
 
   // Reset pagination on search query or page size change
   useEffect(() => {
@@ -235,6 +241,7 @@ export function SmartReferenceDrawer({
     if (isReextracting || isFetching) return;
     setIsReextracting(true);
     setIngestError(null);
+    setIngestFeedback(null);
     try {
       if (onReextract) {
         await onReextract();
@@ -244,6 +251,10 @@ export function SmartReferenceDrawer({
           setFetchedReferences(mapApiReferenceItems(fresh.references));
         }
       }
+      setIngestFeedback({
+        type: "success",
+        text: "Đã cập nhật danh sách tài liệu tham khảo.",
+      });
     } catch (err) {
       setIngestError(err instanceof Error ? err.message : "Bóc tách lại thất bại");
     } finally {
@@ -256,10 +267,13 @@ export function SmartReferenceDrawer({
 
     setIngestingIndices((prev) => new Set(prev).add(refIndex));
     setIngestError(null);
+    setIngestFeedback(null);
 
     try {
       let targetDocId: string;
       let targetTitle = `Tham khảo [${refIndex}]`;
+      let accessStatusResult: string | undefined;
+      let statusResult: string | undefined;
 
       if (sessionId) {
         const response = await sessionsApi.ingestReference(
@@ -269,6 +283,8 @@ export function SmartReferenceDrawer({
         );
         targetDocId = response.document_id;
         targetTitle = response.title || targetTitle;
+        accessStatusResult = response.access_status;
+        statusResult = response.status;
         onIngestSuccess?.(response);
       } else {
         targetDocId = `doc-ingested-${refIndex}`;
@@ -276,6 +292,7 @@ export function SmartReferenceDrawer({
         if (found?.title || found?.parsed_title) {
           targetTitle = found.parsed_title || found.title || targetTitle;
         }
+        accessStatusResult = found?.access_status;
         onIngestSuccess?.({
           session_id: "default-session",
           ingested_documents: [
@@ -286,6 +303,10 @@ export function SmartReferenceDrawer({
             },
           ],
           total_documents_in_session: currentDocCount + 1,
+          document_id: targetDocId,
+          status: statusResult,
+          access_status: accessStatusResult,
+          ref_index: refIndex,
         });
       }
 
@@ -295,8 +316,23 @@ export function SmartReferenceDrawer({
         return next;
       });
 
-      addOpenDocument(targetDocId);
-      setActiveDocumentId(targetDocId);
+      addOpenDocument(targetDocId, false);
+
+      const isAbstractOnlyOutcome =
+        accessStatusResult === "paywalled" ||
+        accessStatusResult === "abstract_only" ||
+        statusResult === "abstract_only";
+      setIngestFeedback(
+        isAbstractOnlyOutcome
+          ? {
+              type: "warning",
+              text: `Đã thêm "${targetTitle}" vào phiên đọc (chỉ có tóm tắt - chưa có PDF miễn phí). Bạn có thể tiếp tục chọn bài khác hoặc nhấn "Mở tab".`,
+            }
+          : {
+              type: "success",
+              text: `Đã thêm "${targetTitle}" vào phiên đọc và đang chuẩn bị bản PDF. Bạn có thể tiếp tục chọn bài khác hoặc nhấn "Mở tab".`,
+            }
+      );
     } catch (err) {
       setIngestError(
         err instanceof Error ? err.message : "Nạp tài liệu thất bại do lỗi hệ thống"
@@ -688,23 +724,46 @@ export function SmartReferenceDrawer({
                         <td className="py-3 px-4 text-right align-middle">
                           <div className="inline-flex items-center justify-end gap-1.5">
                             {isInSession ? (
-                              <button
-                                type="button"
-                                data-action="remove"
-                                data-testid={`remove-ref-btn-${ref.ref_index}`}
-                                disabled={isRemovingThis}
-                                onClick={() => handleRemove(ref)}
-                                aria-label="Remove reference from session"
-                                className="inline-flex items-center justify-center gap-1.5 min-w-[86px] h-7 px-2.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/50 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-900/40 text-red-700 dark:text-red-300 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50"
-                                title="Gỡ bài báo khỏi phiên đọc"
-                              >
-                                {isRemovingThis ? (
-                                  <RefreshCw className="w-3 h-3 animate-spin" />
-                                ) : (
-                                  <Trash2 className="w-3 h-3 text-red-500" />
+                              <>
+                                {(dynamicState?.resolved_document_id ?? ref.resolved_document_id) && (
+                                  <button
+                                    type="button"
+                                    data-testid={`open-ref-tab-btn-${ref.ref_index}`}
+                                    onClick={() => {
+                                      const tabDocId =
+                                        dynamicState?.resolved_document_id ??
+                                        ref.resolved_document_id;
+                                      if (tabDocId) {
+                                        addOpenDocument(tabDocId);
+                                        setActiveDocumentId(tabDocId);
+                                        onClose();
+                                      }
+                                    }}
+                                    aria-label="Mở tab bài báo này"
+                                    title="Mở tab bài báo này để đọc"
+                                    className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-[#e2dcd2] dark:border-[#33302b] bg-white dark:bg-[#23201c] hover:bg-black/5 dark:hover:bg-white/5 text-ink dark:text-zinc-200 transition-colors cursor-pointer shrink-0"
+                                  >
+                                    <ArrowUpRight className="w-3.5 h-3.5" />
+                                  </button>
                                 )}
-                                <span>Remove</span>
-                              </button>
+                                <button
+                                  type="button"
+                                  data-action="remove"
+                                  data-testid={`remove-ref-btn-${ref.ref_index}`}
+                                  disabled={isRemovingThis}
+                                  onClick={() => handleRemove(ref)}
+                                  aria-label="Remove reference from session"
+                                  className="inline-flex items-center justify-center gap-1.5 min-w-[86px] h-7 px-2.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/50 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-900/40 text-red-700 dark:text-red-300 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50"
+                                  title="Gỡ bài báo khỏi phiên đọc"
+                                >
+                                  {isRemovingThis ? (
+                                    <RefreshCw className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Trash2 className="w-3 h-3 text-red-500" />
+                                  )}
+                                  <span>Remove</span>
+                                </button>
+                              </>
                             ) : (
                               <button
                                 type="button"
@@ -791,6 +850,26 @@ export function SmartReferenceDrawer({
             >
               <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
               <span>{ingestError}</span>
+            </div>
+          )}
+
+          {/* Ingestion / resolution feedback banner */}
+          {ingestFeedback && (
+            <div
+              role="status"
+              className={cn(
+                "p-2.5 rounded-lg border text-xs flex items-center gap-2",
+                ingestFeedback.type === "success"
+                  ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200"
+                  : "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-200"
+              )}
+            >
+              {ingestFeedback.type === "success" ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              )}
+              <span>{ingestFeedback.text}</span>
             </div>
           )}
 

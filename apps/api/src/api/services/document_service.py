@@ -1122,6 +1122,8 @@ class DocumentService:
                         )
                     )
 
+        parsed_meta = doc.parsed_metadata if isinstance(doc.parsed_metadata, dict) else None
+        abstract_text = parsed_meta.get("abstract") if parsed_meta else None
         return DocumentDetailResponseData(
             id=doc.id,
             filename=doc.filename,
@@ -1136,6 +1138,9 @@ class DocumentService:
             is_persistent=doc.is_persistent,
             folder_id=doc.folder_id,
             pages_metadata=normalized_pages,
+            access_status=doc.access_status,
+            abstract=abstract_text,
+            parsed_metadata=parsed_meta,
             created_at=doc.created_at,
         )
 
@@ -1864,40 +1869,54 @@ class DocumentService:
             )
             await db.execute(del_stmt)
 
-        # 6. Persist extracted references
+        # 6. Sanitize NUL bytes (0x00 causes PostgreSQL UTF8 encoding error) and persist references
+        def _clean_text(val: str | None) -> str | None:
+            return val.replace("\x00", "") if isinstance(val, str) else val
+
+        sanitized_items: list[ReferenceItemResponse] = []
         for ref in extracted_refs:
+            clean_raw = _clean_text(ref.raw_text) or ""
+            clean_title = _clean_text(ref.parsed.title)
+            clean_authors = [
+                a_clean
+                for a in (ref.parsed.authors or [])
+                if (a_clean := _clean_text(a)) is not None
+            ]
+            clean_doi = _clean_text(ref.parsed.doi)
+            clean_arxiv = _clean_text(ref.parsed.arxiv_id)
+
             ref_model = ReferenceItemModel(
                 user_id=doc.user_id,
                 document_id=document_id,
                 ref_index=ref.ref_index,
-                raw_text=ref.raw_text,
-                parsed_title=ref.parsed.title,
-                parsed_authors=ref.parsed.authors,
+                raw_text=clean_raw,
+                parsed_title=clean_title,
+                parsed_authors=clean_authors,
                 parsed_year=ref.parsed.year,
-                doi=ref.parsed.doi,
-                arxiv_id=ref.parsed.arxiv_id,
+                doi=clean_doi,
+                arxiv_id=clean_arxiv,
             )
             db.add(ref_model)
+            sanitized_items.append(
+                ReferenceItemResponse(
+                    ref_index=ref.ref_index,
+                    raw_text=clean_raw,
+                    parsed=ParsedReferenceItemSchema(
+                        title=clean_title,
+                        authors=clean_authors,
+                        year=ref.parsed.year,
+                        arxiv_id=clean_arxiv,
+                        doi=clean_doi,
+                    ),
+                )
+            )
 
         await db.flush()
 
         return DocumentExtractReferencesResponseData(
             document_id=document_id,
-            total_extracted=len(extracted_refs),
-            references=[
-                ReferenceItemResponse(
-                    ref_index=r.ref_index,
-                    raw_text=r.raw_text,
-                    parsed=ParsedReferenceItemSchema(
-                        title=r.parsed.title,
-                        authors=r.parsed.authors,
-                        year=r.parsed.year,
-                        arxiv_id=r.parsed.arxiv_id,
-                        doi=r.parsed.doi,
-                    ),
-                )
-                for r in extracted_refs
-            ],
+            total_extracted=len(sanitized_items),
+            references=sanitized_items,
         )
 
     @staticmethod

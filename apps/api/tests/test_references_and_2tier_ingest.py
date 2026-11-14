@@ -6,7 +6,7 @@ Complies with Hexagonal Architecture and TDD methodology.
 from __future__ import annotations
 
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from api.db.models.document import DocumentModel
@@ -595,3 +595,227 @@ async def test_toggle_star_reference_saves_paper_to_my_library_and_persists_stat
     await db_session.refresh(saved_doc)
     assert saved_doc.is_starred is False
     assert saved_doc.is_persistent is True
+
+
+@pytest.mark.asyncio
+async def test_extract_document_references_strips_null_bytes(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """POST /documents/{id}:extract-references sanitizes NUL (0x00) bytes before PostgreSQL insert."""
+    from api.services.document_service import DocumentService
+    from core.domain.entities.reference import ExtractedReference, ParsedReferenceInfo
+
+    pdf_bytes = b"%PDF-1.4 nul-byte test " + (b"x" * 150)
+    upload_res = await async_client.post(
+        "/api/v1/documents/upload",
+        headers=auth_headers,
+        files={"file": ("nul_refs.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert upload_res.status_code in (200, 201, 202)
+    doc_id = upload_res.json()["data"]["id"]
+
+    def _fake_extract(_self, _pdf_bytes: bytes) -> list[ExtractedReference]:
+        return [
+            ExtractedReference(
+                ref_index=1,
+                raw_text="1. Bad\x00 PDF\x00 raw text [2024].",
+                parsed=ParsedReferenceInfo(
+                    title="Paper\x00 Title With NUL",
+                    authors=["Alice\x00 Smith", "Bob\x00 Lee"],
+                    year=2024,
+                    doi="10.1000/nul\x00test",
+                    arxiv_id="2401.00001\x00",
+                ),
+            )
+        ]
+
+    monkeypatch.setattr(DocumentService, "_extract_references_from_pdf_stream", _fake_extract)
+
+    res = await async_client.post(
+        f"/api/v1/documents/{doc_id}:extract-references?force_reextract=true",
+        headers=auth_headers,
+    )
+    assert res.status_code == 200
+    refs = res.json()["data"]["references"]
+    assert len(refs) == 1
+    assert "\x00" not in refs[0]["raw_text"]
+    assert "\x00" not in refs[0]["parsed"]["title"]
+    assert all("\x00" not in a for a in refs[0]["parsed"]["authors"])
+
+    saved_rows = (
+        (
+            await db_session.execute(
+                select(ReferenceItemModel).where(
+                    ReferenceItemModel.document_id == UUID(doc_id),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(saved_rows) == 1
+    assert "\x00" not in saved_rows[0].raw_text
+    assert saved_rows[0].parsed_title == "Paper Title With NUL"
+    assert saved_rows[0].parsed_authors == ["Alice Smith", "Bob Lee"]
+
+
+@pytest.mark.asyncio
+async def test_get_document_detail_exposes_access_status_and_abstract(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+) -> None:
+    """GET /documents/{id} returns access_status, abstract, and parsed_metadata for abstract-only docs."""
+    sess_res = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={"title": "Detail Abstract Exposure Session"},
+    )
+    assert sess_res.status_code == 201
+    sess_obj = await db_session.get(ResearchSessionModel, sess_res.json()["data"]["id"])
+    assert sess_obj is not None
+
+    abstract_doc = DocumentModel(
+        id=uuid4(),
+        user_id=sess_obj.user_id,
+        filename="paywalled_ref.pdf",
+        title="Le",
+        authors=["Denny Britz", "Anna Goldie"],
+        publication_year=2017,
+        doi="10.1234/paywalled",
+        content_hash=f"cas_ref_detail_{uuid4().hex[:12]}",
+        file_size_bytes=0,
+        status="abstract_only",
+        access_status="paywalled",
+        parsed_metadata={
+            "abstract": "Massive Exploration of Neural Machine Translation Architectures.",
+            "arxiv_id": "1703.03906",
+        },
+        is_persistent=False,
+    )
+    db_session.add(abstract_doc)
+    await db_session.commit()
+
+    detail_res = await async_client.get(
+        f"/api/v1/documents/{abstract_doc.id}",
+        headers=auth_headers,
+    )
+    assert detail_res.status_code == 200
+    data = detail_res.json()["data"]
+    assert data["access_status"] == "paywalled"
+    assert data["abstract"] == "Massive Exploration of Neural Machine Translation Architectures."
+    assert (
+        data["parsed_metadata"]["abstract"]
+        == "Massive Exploration of Neural Machine Translation Architectures."
+    )
+
+
+@pytest.mark.asyncio
+async def test_resolve_document_pdf_endpoint_success_and_paywall_fallback(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """POST /documents/{id}:resolve-pdf attempts OA PDF resolution and updates status transparently."""
+    from api.services.document_service import DocumentService
+    from core.domain.entities.reference import ResolvedAcademicReference
+    from core.services.exa_resolver import ExaAcademicResolverAdapter
+
+    sess_res = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={"title": "Resolve PDF Endpoint Session"},
+    )
+    assert sess_res.status_code == 201
+    sess_obj = await db_session.get(ResearchSessionModel, sess_res.json()["data"]["id"])
+    assert sess_obj is not None
+
+    # 1. Case A: Found OA PDF -> transitions to processing and returns resolved=True
+    oa_doc = DocumentModel(
+        id=uuid4(),
+        user_id=sess_obj.user_id,
+        filename="le_paper.pdf",
+        title="Massive Exploration of Neural Machine Translation Architectures",
+        authors=["Denny Britz"],
+        publication_year=2017,
+        content_hash=f"cas_ref_oa_{uuid4().hex[:12]}",
+        file_size_bytes=0,
+        status="abstract_only",
+        access_status="paywalled",
+        parsed_metadata={"arxiv_id": "1703.03906"},
+        is_persistent=False,
+    )
+    # 2. Case B: Paywalled / Not found -> remains abstract_only and returns resolved=False with message
+    closed_doc = DocumentModel(
+        id=uuid4(),
+        user_id=sess_obj.user_id,
+        filename="closed_paper.pdf",
+        title="Proprietary Workshop Paper",
+        content_hash=f"cas_ref_closed_{uuid4().hex[:12]}",
+        file_size_bytes=0,
+        status="abstract_only",
+        access_status="paywalled",
+        parsed_metadata={},
+        is_persistent=False,
+    )
+    db_session.add_all([oa_doc, closed_doc])
+    await db_session.commit()
+
+    async def _fake_resolve(self, extracted_ref):
+        if "Massive Exploration" in (extracted_ref.parsed.title or ""):
+            return ResolvedAcademicReference(
+                ref_index=extracted_ref.ref_index,
+                raw_text=extracted_ref.raw_text,
+                title="Massive Exploration of Neural Machine Translation Architectures",
+                open_access_pdf_url="https://arxiv.org/pdf/1703.03906.pdf",
+                access_status="open_access_pdf",
+                abstract="Resolved abstract from OpenAlex.",
+                arxiv_id="1703.03906",
+            )
+        return ResolvedAcademicReference(
+            ref_index=extracted_ref.ref_index,
+            raw_text=extracted_ref.raw_text,
+            title=extracted_ref.parsed.title or "Unknown",
+            access_status="abstract_only",
+        )
+
+    async def _fake_ingest_pdf_from_url(self, pdf_url: str, db=None):
+        return ("f" * 64, 2048)
+
+    async def _fake_parse_bg(self, document_id, user_id):
+        return None
+
+    monkeypatch.setattr(ExaAcademicResolverAdapter, "resolve_reference", _fake_resolve)
+    monkeypatch.setattr(DocumentService, "ingest_pdf_from_url", _fake_ingest_pdf_from_url)
+    monkeypatch.setattr(DocumentService, "parse_document_background", _fake_parse_bg)
+
+    res_oa = await async_client.post(
+        f"/api/v1/documents/{oa_doc.id}:resolve-pdf",
+        headers=auth_headers,
+    )
+    assert res_oa.status_code == 200
+    oa_payload = res_oa.json()["data"]
+    assert oa_payload["resolved"] is True
+    assert oa_payload["status"] == "processing"
+    assert oa_payload["access_status"] == "open_access_pdf"
+    assert oa_payload["pdf_url"] == "https://arxiv.org/pdf/1703.03906.pdf"
+
+    await db_session.refresh(oa_doc)
+    assert oa_doc.status == "processing"
+    assert oa_doc.access_status == "open_access_pdf"
+    assert oa_doc.file_size_bytes == 2048
+
+    res_closed = await async_client.post(
+        f"/api/v1/documents/{closed_doc.id}:resolve-pdf",
+        headers=auth_headers,
+    )
+    assert res_closed.status_code == 200
+    closed_payload = res_closed.json()["data"]
+    assert closed_payload["resolved"] is False
+    assert closed_payload["status"] == "abstract_only"
+    assert closed_payload["access_status"] == "paywalled"
+    assert closed_payload["message"]

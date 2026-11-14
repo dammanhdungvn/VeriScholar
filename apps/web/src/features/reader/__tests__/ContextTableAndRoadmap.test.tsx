@@ -5,6 +5,7 @@ import { ReferenceListModal } from "../components/ReferenceListModal";
 import { BridgeHintCard } from "../components/BridgeHintCard";
 import { documentsApi } from "@/features/documents/api/documentsApi";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
+import { useReaderStore } from "../stores/useReaderStore";
 
 vi.mock("@/features/documents/api/documentsApi", () => ({
   documentsApi: {
@@ -580,5 +581,76 @@ describe("SmartReferenceDrawer 5-Column Paginated Table", () => {
 
     // Re-extract button must NOT remain stuck disabled
     expect(screen.getByRole("button", { name: "Bóc tách lại danh mục tham khảo" })).not.toBeDisabled();
+  });
+
+  it("preserves source paper context when ingesting multiple references sequentially and lets user explicitly switch tab via Mở tab", async () => {
+    useReaderStore.setState({
+      activeDocumentId: "source-doc-id",
+      openDocumentIds: ["source-doc-id"],
+    });
+
+    vi.mocked(sessionsApi.ingestReference).mockResolvedValueOnce({
+      session_id: "active-session-id",
+      document_id: "doc-ref-paywalled",
+      title: "Le",
+      status: "abstract_only",
+      access_status: "paywalled",
+      ref_index: 1,
+      total_documents_in_session: 2,
+      ingested_documents: [
+        { id: "doc-ref-paywalled", title: "Le", filename: "reference_1.pdf" },
+      ],
+    } as any);
+
+    const onClose = vi.fn();
+    const onIngestSuccess = vi.fn();
+
+    render(
+      <SmartReferenceDrawer
+        isOpen={true}
+        onClose={onClose}
+        documentId="source-doc-id"
+        sessionId="active-session-id"
+        currentDocCount={1}
+        onIngestSuccess={onIngestSuccess}
+        references={
+          [
+            {
+              ref_index: 1,
+              raw_text: "Denny Britz et al. Massive Exploration...",
+              parsed_title: "Le",
+              parsed_authors: ["Denny Britz"],
+              parsed_year: 2017,
+              access_status: "abstract_only",
+              is_in_session: false,
+            },
+          ] as any
+        }
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("ingest-ref-btn-1"));
+
+    await waitFor(() => {
+      expect(onIngestSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    // Must keep drawer open and activeDocumentId untouched on source paper so user can continue browsing/ingesting
+    expect(onClose).not.toHaveBeenCalled();
+    expect(useReaderStore.getState().activeDocumentId).toBe("source-doc-id");
+    expect(useReaderStore.getState().openDocumentIds).toContain("doc-ref-paywalled");
+
+    // In-drawer feedback banner shows exact abstract-only vs OA status
+    expect(
+      screen.getByText(/Đã thêm "Le" vào phiên đọc \(chỉ có tóm tắt - chưa có PDF miễn phí\)/i)
+    ).toBeInTheDocument();
+
+    // User can explicitly click "Mở tab" to jump to the newly ingested document and close the drawer
+    const openTabBtn = screen.getByTestId("open-ref-tab-btn-1");
+    expect(openTabBtn).toHaveAttribute("title", "Mở tab bài báo này để đọc");
+    fireEvent.click(openTabBtn);
+
+    expect(useReaderStore.getState().activeDocumentId).toBe("doc-ref-paywalled");
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

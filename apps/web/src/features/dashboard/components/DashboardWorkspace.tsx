@@ -21,6 +21,9 @@ import {
   FileText,
   Minimize2,
   X,
+  AlertCircle,
+  CheckCircle2,
+  Info,
 } from "lucide-react";
 import type { ChatMessage } from "@/types/dashboard";
 import type { BoundingBox } from "@/types/api";
@@ -58,6 +61,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   useDocumentsList,
   useDocumentDetail,
+  useDocumentStatusQuery,
   useDocumentStructure,
   useDocumentReferences,
   useDocumentSummary,
@@ -368,6 +372,32 @@ export function DashboardWorkspace({
   // Real-Time Grounded Summary Stream State
   const [isStreamingSummary, setIsStreamingSummary] = useState(false);
   const [streamedSummary, setStreamedSummary] = useState<DocumentSummaryResponse | null>(null);
+  const [workspaceToast, setWorkspaceToast] = useState<{
+    type: "success" | "warning" | "error" | "info";
+    message: string;
+  } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = useCallback(
+    (type: "success" | "warning" | "error" | "info", message: string) => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+      setWorkspaceToast({ type, message });
+      toastTimerRef.current = setTimeout(() => {
+        setWorkspaceToast(null);
+      }, 5000);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const bboxRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
@@ -401,9 +431,47 @@ export function DashboardWorkspace({
 
   const effectiveDocuments: DocumentListItem[] = useMemo(() => {
     if (effectiveOpenIds.length === 0) return [];
-    if (documentsData?.data && documentsData.data.length > 0) {
-      return documentsData.data;
+    const docMap = new Map<string, DocumentListItem>();
+
+    for (const doc of documentsData?.data || []) {
+      docMap.set(doc.id, doc);
     }
+
+    for (const sDoc of sessionDetail?.data?.documents || []) {
+      const existing = docMap.get(sDoc.id);
+      docMap.set(sDoc.id, {
+        ...(existing || {}),
+        id: sDoc.id,
+        filename: sDoc.filename || existing?.filename || "paper.pdf",
+        title: sDoc.title ?? existing?.title ?? null,
+        status: sDoc.status || existing?.status || "completed",
+        file_size_bytes: sDoc.file_size_bytes ?? existing?.file_size_bytes,
+        is_persistent: existing?.is_persistent ?? false,
+        created_at: sDoc.added_at || existing?.created_at || new Date().toISOString(),
+      });
+    }
+
+    if (documentDetail?.id) {
+      const existing = docMap.get(documentDetail.id);
+      docMap.set(documentDetail.id, {
+        ...(existing || {}),
+        id: documentDetail.id,
+        filename: documentDetail.filename || existing?.filename || "paper.pdf",
+        title: documentDetail.title ?? existing?.title ?? null,
+        authors: documentDetail.authors ?? existing?.authors ?? null,
+        publication_year: documentDetail.publication_year ?? existing?.publication_year ?? null,
+        status: documentDetail.status || existing?.status || "completed",
+        file_size_bytes: documentDetail.file_size_bytes ?? existing?.file_size_bytes,
+        page_count: documentDetail.page_count ?? existing?.page_count,
+        is_persistent: documentDetail.is_persistent ?? existing?.is_persistent ?? false,
+        created_at: documentDetail.created_at || existing?.created_at || new Date().toISOString(),
+      });
+    }
+
+    if (docMap.size > 0) {
+      return Array.from(docMap.values());
+    }
+
     if (workspaceDocId && workspaceDocId !== "doc-default") {
       return [
         {
@@ -417,7 +485,7 @@ export function DashboardWorkspace({
       ];
     }
     return [];
-  }, [effectiveOpenIds.length, documentsData, workspaceDocId, currentDocTitle]);
+  }, [effectiveOpenIds.length, documentsData, sessionDetail?.data?.documents, documentDetail, workspaceDocId, currentDocTitle]);
 
   // Page Sync when activeBbox changes
   useEffect(() => {
@@ -447,12 +515,29 @@ export function DashboardWorkspace({
     }
   }, [messages, isGenerating]);
 
-  // Sync page count from document detail
+  // Sync page count from document detail (and reset stale page counts for abstract_only docs)
   useEffect(() => {
-    if (documentDetail?.page_count) {
+    if (documentDetail?.page_count && documentDetail.page_count > 0) {
       setTotalPages(documentDetail.page_count);
+    } else if (
+      documentDetail &&
+      (documentDetail.status === "abstract_only" ||
+        documentDetail.access_status === "abstract_only" ||
+        documentDetail.access_status === "paywalled" ||
+        documentDetail.file_size_bytes === 0)
+    ) {
+      setCurrentPage(1);
+      setTotalPages(0);
     }
-  }, [documentDetail?.page_count, setTotalPages]);
+  }, [
+    documentDetail?.id,
+    documentDetail?.page_count,
+    documentDetail?.status,
+    documentDetail?.access_status,
+    documentDetail?.file_size_bytes,
+    setCurrentPage,
+    setTotalPages,
+  ]);
 
   const handleCopy = (msgId: string, text: string) => {
     navigator.clipboard.writeText(text);
@@ -461,6 +546,8 @@ export function DashboardWorkspace({
   };
 
   const handleSelectDoc = (docId: string) => {
+    setCurrentPage(1);
+    setTotalPages(0);
     setActiveDocumentId(docId);
   };
 
@@ -529,8 +616,14 @@ export function DashboardWorkspace({
     try {
       await documentsApi.extractReferences(activeDocumentId, true);
       queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.references(activeDocumentId) });
+      showToast("success", "Đã phân giải lại danh sách tài liệu tham khảo.");
     } catch (err) {
-      console.warn("Failed to re-extract references:", err);
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Không thể phân giải lại tài liệu tham khảo.";
+      showToast("error", msg);
+      throw err;
     }
   };
 
@@ -640,6 +733,64 @@ export function DashboardWorkspace({
     isLoadingDocDetail ||
     sessionDetailQuery.isLoading
   );
+
+  const isDocumentBusy = Boolean(
+    isRealDocument &&
+      documentDetail?.status &&
+      ["downloading", "parsing", "processing", "uploaded", "pending"].includes(
+        documentDetail.status
+      )
+  );
+  const { data: polledDocStatus } = useDocumentStatusQuery(
+    isRealDocument ? activeDocumentId : null,
+    isDocumentBusy
+  );
+  const lastNotifiedStatusRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    lastNotifiedStatusRef.current = null;
+  }, [activeDocumentId]);
+
+  useEffect(() => {
+    const status = polledDocStatus?.status;
+    if (!activeDocumentId || !status) return;
+    if (
+      status === "completed" ||
+      status === "ready" ||
+      status === "abstract_only" ||
+      status === "failed"
+    ) {
+      const transitionKey = `${activeDocumentId}:${status}`;
+      if (lastNotifiedStatusRef.current !== transitionKey) {
+        lastNotifiedStatusRef.current = transitionKey;
+        queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.detail(activeDocumentId) });
+        queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.list() });
+        if (activeSessionId) {
+          queryClient.invalidateQueries({ queryKey: ["sessions", activeSessionId] });
+        }
+        if (status === "completed" || status === "ready") {
+          showToast("success", "Đã xử lý xong bản PDF và sẵn sàng để đọc.");
+        } else if (status === "abstract_only") {
+          showToast(
+            "warning",
+            "Không tìm thấy bản PDF miễn phí. Tài liệu được chuyển sang chế độ Tóm tắt."
+          );
+        } else if (status === "failed") {
+          showToast(
+            "error",
+            polledDocStatus?.error_message || "Xử lý PDF thất bại. Vui lòng thử tải tệp PDF thủ công."
+          );
+        }
+      }
+    }
+  }, [
+    polledDocStatus?.status,
+    polledDocStatus?.error_message,
+    activeDocumentId,
+    activeSessionId,
+    queryClient,
+    showToast,
+  ]);
 
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
 
@@ -769,6 +920,47 @@ export function DashboardWorkspace({
         isDraggingSplit && "select-none cursor-col-resize"
       )}
     >
+      {/* Floating workspace notification banner */}
+      {workspaceToast && (
+        <div
+          data-testid="workspace-toast-banner"
+          role="status"
+          className={cn(
+            "fixed top-4 right-4 z-[80] max-w-md px-3.5 py-2.5 rounded-xl border shadow-lg text-xs flex items-center gap-2.5 backdrop-blur-md transition-all",
+            workspaceToast.type === "success" &&
+              "bg-emerald-50/95 dark:bg-emerald-950/90 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100",
+            workspaceToast.type === "warning" &&
+              "bg-amber-50/95 dark:bg-amber-950/90 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-100",
+            workspaceToast.type === "error" &&
+              "bg-red-50/95 dark:bg-red-950/90 border-red-300 dark:border-red-800 text-red-900 dark:text-red-100",
+            workspaceToast.type === "info" &&
+              "bg-white/95 dark:bg-[#23201c]/95 border-[#e2dcd2] dark:border-[#38332c] text-ink dark:text-zinc-100"
+          )}
+        >
+          {workspaceToast.type === "success" ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          ) : workspaceToast.type === "info" ? (
+            <Info className="w-4 h-4 shrink-0 text-primary" />
+          ) : (
+            <AlertCircle
+              className={cn(
+                "w-4 h-4 shrink-0",
+                workspaceToast.type === "error" ? "text-red-600" : "text-amber-600"
+              )}
+            />
+          )}
+          <span className="flex-1 leading-snug">{workspaceToast.message}</span>
+          <button
+            type="button"
+            onClick={() => setWorkspaceToast(null)}
+            aria-label="Đóng thông báo"
+            title="Đóng thông báo"
+            className="p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10 text-muted hover:text-ink cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
       {/* Mobile Top Navigation & Segmented View Switcher (Visible only on < md screens) */}
       <div className="md:hidden h-12 px-3 border-b border-[#e6dfd8] dark:border-[#2a2824] bg-white/80 dark:bg-[#181715]/80 backdrop-blur-md flex items-center justify-between shrink-0 select-none z-10">
         {/* Left: Mobile Sidebar Menu Toggle & Title */}
@@ -880,12 +1072,28 @@ export function DashboardWorkspace({
         />
 
         {/* Dynamic PDF Canvas Viewport Area */}
-        {isRealDocument && activeDocumentId && (documentDetail?.access_status === "abstract_only" || documentDetail?.status === "abstract_only") ? (
+        {isRealDocument && activeDocumentId && !documentDetail && isLoadingDocDetail ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-muted text-xs space-y-2 bg-[#faf8f4] dark:bg-[#141311]">
+            <div className="w-6 h-6 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
+            <span>Đang tải thông tin bài báo...</span>
+          </div>
+        ) : isRealDocument &&
+          activeDocumentId &&
+          documentDetail &&
+          (documentDetail.access_status === "abstract_only" ||
+            documentDetail.access_status === "paywalled" ||
+            documentDetail.status === "abstract_only" ||
+            documentDetail.status === "downloading" ||
+            documentDetail.file_size_bytes === 0) ? (
           <AbstractOnlyViewer
             document={documentDetail}
+            onNotify={(type, msg) => showToast(type, msg)}
             onPdfAttached={() => {
               queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.detail(activeDocumentId) });
               queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.list() });
+              if (activeSessionId) {
+                queryClient.invalidateQueries({ queryKey: ["sessions", activeSessionId] });
+              }
             }}
           />
         ) : isRealDocument && activeDocumentId ? (
@@ -1642,6 +1850,26 @@ export function DashboardWorkspace({
         onClose={handleCloseReferences}
         references={documentReferences?.references || []}
         onReextract={handleReextractReferences}
+        onIngestSuccess={(res) => {
+          queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.lists() });
+          if (activeDocumentId && activeDocumentId !== "doc-default") {
+            queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.references(activeDocumentId) });
+          }
+          if (activeSessionId) {
+            queryClient.invalidateQueries({ queryKey: ["sessions", activeSessionId] });
+          }
+          const addedTitle = res.ingested_documents?.[0]?.title || "tài liệu tham khảo";
+          const isAbstract =
+            res.access_status === "paywalled" ||
+            res.access_status === "abstract_only" ||
+            res.status === "abstract_only";
+          showToast(
+            isAbstract ? "warning" : "success",
+            isAbstract
+              ? `Đã thêm "${addedTitle}" vào phiên đọc (chỉ có tóm tắt).`
+              : `Đã thêm "${addedTitle}" vào phiên đọc.`
+          );
+        }}
         documentId={activeDocumentId && activeDocumentId !== "doc-default" ? activeDocumentId : ""}
         sessionId={activeSessionId}
       />

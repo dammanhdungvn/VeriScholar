@@ -24,6 +24,7 @@ vi.mock("@/features/reader/components/AbstractOnlyViewer", () => ({
 vi.mock("@/features/documents/api/documentsApi", () => ({
   documentsApi: {
     getDocumentFileUrl: vi.fn((id: string) => `/api/v1/documents/${id}/file`),
+    extractReferences: vi.fn(),
   },
 }));
 
@@ -351,6 +352,143 @@ describe("DashboardWorkspace URL Synchronization (?view=references)", () => {
     await waitFor(() => {
       expect(screen.getByTestId("test-location")).toHaveTextContent("page=2");
       expect(screen.getByTestId("test-location")).not.toHaveTextContent("view=references");
+    });
+  });
+
+  it("displays real paper titles from sessionDetail.documents in DocumentTabBar instead of 'Bài báo <id>' fallback", () => {
+    useReaderStore.setState({
+      activeDocumentId: "76e35387-6498-452e-af9c-5ff72e676c97",
+      openDocumentIds: ["doc-1", "76e35387-6498-452e-af9c-5ff72e676c97"],
+      currentPage: 3,
+      totalPages: 15,
+    });
+
+    vi.spyOn(sessionHooks, "useSessionDetail").mockReturnValue({
+      data: {
+        data: {
+          id: "session-1",
+          title: "Session 1",
+          viewport_state: { page: 1 },
+          documents: [
+            {
+              id: "76e35387-6498-452e-af9c-5ff72e676c97",
+              title: "Le",
+              filename: "reference_3.pdf",
+              status: "abstract_only",
+              file_size_bytes: 0,
+              added_at: new Date().toISOString(),
+              display_order: 1,
+            },
+          ],
+        },
+      },
+    } as any);
+
+    vi.spyOn(documentHooks, "useDocumentDetail").mockReturnValue({
+      data: {
+        id: "76e35387-6498-452e-af9c-5ff72e676c97",
+        filename: "reference_3.pdf",
+        title: "Le",
+        file_size_bytes: 0,
+        status: "abstract_only",
+        access_status: "paywalled",
+        is_persistent: false,
+        pages_metadata: [],
+        created_at: new Date().toISOString(),
+      },
+      isLoading: false,
+    } as any);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <DashboardWorkspace
+            messages={[]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={vi.fn()}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-1"
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(screen.queryByText(/Bài báo 76e353/i)).not.toBeInTheDocument();
+    expect(screen.getAllByText("Le").length).toBeGreaterThan(0);
+    // Page count should reset for abstract_only docs instead of showing stale 3 / 15
+    expect(screen.queryByText("15")).not.toBeInTheDocument();
+  });
+
+  it("renders AbstractOnlyViewer instead of 404 PdfCanvasViewer when document is downloading with 0 bytes", () => {
+    vi.spyOn(documentHooks, "useDocumentDetail").mockReturnValue({
+      data: {
+        id: "doc-1",
+        filename: "ref.pdf",
+        title: "Pending Ref Paper",
+        file_size_bytes: 0,
+        status: "downloading",
+        access_status: "open_access_pdf",
+        is_persistent: false,
+        pages_metadata: [],
+        created_at: new Date().toISOString(),
+      },
+      isLoading: false,
+    } as any);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <DashboardWorkspace
+            messages={[]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={vi.fn()}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-1"
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByTestId("mock-abstract-only-viewer")).toBeInTheDocument();
+    expect(screen.queryByTestId("mock-pdf-canvas-viewer")).not.toBeInTheDocument();
+  });
+
+  it("displays an error notification banner when re-extracting references fails", async () => {
+    const { documentsApi } = await import("@/features/documents/api/documentsApi");
+    vi.mocked(documentsApi.extractReferences).mockRejectedValueOnce(
+      new Error("Underlying physical file for document not found.")
+    );
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/reading/session-1?view=references"]}>
+          <DashboardWorkspace
+            messages={[]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={vi.fn()}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-1"
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const reextractBtn = screen.getByRole("button", { name: "Bóc tách lại danh mục tham khảo" });
+    fireEvent.click(reextractBtn);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("workspace-toast-banner")).toHaveTextContent(
+        /Underlying physical file for document not found|Không thể phân giải lại/i
+      );
     });
   });
 });

@@ -50,7 +50,12 @@ export function useDocumentStatusQuery(documentId: string | null | undefined, en
     refetchInterval: (query) => {
       const data = query.state.data;
       if (!data) return 1500;
-      if (data.status === "completed" || data.status === "failed") {
+      if (
+        data.status === "completed" ||
+        data.status === "ready" ||
+        data.status === "failed" ||
+        data.status === "abstract_only"
+      ) {
         return false;
       }
       return 1500;

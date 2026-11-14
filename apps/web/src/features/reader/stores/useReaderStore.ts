@@ -23,7 +23,7 @@ export interface ReaderState {
   // Actions
   setActiveDocumentId: (id: string | null) => void;
   setOpenDocumentIds: (ids: string[]) => void;
-  addOpenDocument: (id: string) => void;
+  addOpenDocument: (id: string, activate?: boolean) => void;
   removeOpenDocument: (id: string) => void;
   setZoomRatio: (zoom: number) => void;
   zoomIn: () => void;
@@ -86,10 +86,10 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       activeDocumentId: ids[0] ?? null,
     }),
 
-  addOpenDocument: (id) =>
+  addOpenDocument: (id, activate = true) =>
     set((state) => {
       if (state.openDocumentIds.includes(id)) {
-        return { activeDocumentId: id };
+        return activate ? { activeDocumentId: id } : {};
       }
       if (state.openDocumentIds.length >= 5) {
         // Enforce strict 5-document cap without silent eviction
@@ -97,7 +97,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       }
       return {
         openDocumentIds: [...state.openDocumentIds, id],
-        activeDocumentId: id,
+        ...(activate ? { activeDocumentId: id } : {}),
       };
     }),
 

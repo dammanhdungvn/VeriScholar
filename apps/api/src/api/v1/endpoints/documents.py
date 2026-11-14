@@ -30,6 +30,8 @@ from api.schemas.document import (
     DocumentReferenceItemResponse,
     DocumentReferencesEnvelope,
     DocumentReferencesResponseData,
+    DocumentResolvePdfEnvelope,
+    DocumentResolvePdfResponseData,
     DocumentResolveReferencesEnvelope,
     DocumentResolveReferencesRequest,
     DocumentStarEnvelope,
@@ -50,6 +52,7 @@ from api.services.graph_extraction_service import GraphExtractionService
 from api.services.reference_materializer import (
     get_or_create_reference_document,
     ingest_reference_tier2_background,
+    resolve_and_attach_pdf_for_document,
 )
 from core.domain.entities.document import DocumentStage, DocumentStatus
 from core.ports.academic_resolver import IAcademicSearchResolverPort
@@ -1202,6 +1205,73 @@ async def get_document_references(
             document_id=document_id,
             total_references=len(items_out),
             references=items_out,
+        ),
+        meta=ResponseMeta(),
+    )
+
+
+@router.post(
+    "/{document_id}:resolve-pdf",
+    status_code=status.HTTP_200_OK,
+    response_model=DocumentResolvePdfEnvelope,
+    summary="Tự động tìm và tải bản PDF miễn phí (OA / Exa) cho tài liệu",
+    description=(
+        "Tìm kiếm URL PDF Open Access qua Multi-Source Resolver & Exa cho tài liệu chỉ có tóm tắt, "
+        "tải xuống vào kho lưu trữ CAS và kích hoạt bóc tách nền nếu thành công."
+    ),
+    responses={
+        200: {
+            "description": (
+                "Hoàn tất tra cứu bản PDF (trả về resolved=true/false và thông báo chi tiết)."
+            )
+        },
+        404: {"model": ErrorResponse, "description": "Không tìm thấy tài liệu."},
+    },
+)
+async def resolve_document_pdf(
+    document_id: UUID = Path(..., description="UUID tài liệu cần tìm PDF"),
+    background_tasks: BackgroundTasks = None,  # type: ignore[assignment]
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    doc_service: DocumentService = Depends(get_document_service),
+    resolver: IAcademicSearchResolverPort = Depends(get_academic_resolver),
+) -> DocumentResolvePdfEnvelope:
+    """Resolve and attach an Open Access PDF for an abstract-only or downloading document."""
+    if background_tasks is None:
+        background_tasks = BackgroundTasks()
+
+    outcome = await resolve_and_attach_pdf_for_document(
+        session=db,
+        document_id=document_id,
+        user_id=current_user.id,
+        doc_service=doc_service,
+        resolver=resolver,
+    )
+    if outcome is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "DOCUMENT_NOT_FOUND",
+                "message": f"Tài liệu '{document_id}' không tồn tại hoặc không thuộc quyền sở hữu.",
+            },
+        )
+
+    if outcome.resolved and outcome.should_parse:
+        background_tasks.add_task(
+            doc_service.parse_document_background,
+            document_id=document_id,
+            user_id=current_user.id,
+        )
+
+    return DocumentResolvePdfEnvelope(
+        success=True,
+        data=DocumentResolvePdfResponseData(
+            document_id=document_id,
+            resolved=outcome.resolved,
+            status=outcome.status,
+            access_status=outcome.access_status,
+            pdf_url=outcome.pdf_url,
+            message=outcome.message,
         ),
         meta=ResponseMeta(),
     )
