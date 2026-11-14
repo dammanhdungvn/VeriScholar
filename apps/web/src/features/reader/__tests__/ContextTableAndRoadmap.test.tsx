@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { SmartReferenceDrawer } from "../components/SmartReferenceDrawer";
+import { ReferenceListModal } from "../components/ReferenceListModal";
 import { BridgeHintCard } from "../components/BridgeHintCard";
 import { documentsApi } from "@/features/documents/api/documentsApi";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
@@ -489,5 +490,95 @@ describe("SmartReferenceDrawer 5-Column Paginated Table", () => {
     const row1 = screen.getByTestId("ref-row-1");
     const extLink = row1.querySelector("a[target='_blank']");
     expect(extLink).toHaveAttribute("title", "Mở liên kết ngoài trong tab mới");
+  });
+
+  it("never gets stuck loading or refetches in a loop when prop references arrive or parent rerenders", async () => {
+    let resolveRefs!: (value: unknown) => void;
+    vi.mocked(documentsApi.getReferences).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRefs = resolve;
+        }) as any
+    );
+
+    const apiRefItems = [
+      {
+        ref_index: 1,
+        raw_text: "Layer normalization",
+        parsed: {
+          title: "Layer normalization",
+          authors: ["Jimmy Lei Ba"],
+          year: 2016,
+          arxiv_id: "1607.06450",
+          doi: null,
+        },
+      },
+    ];
+
+    const { rerender } = render(
+      <ReferenceListModal
+        isOpen={true}
+        onClose={vi.fn()}
+        documentId="doc-e4b1"
+        sessionId="sess-2c9c"
+        references={[]}
+      />
+    );
+
+    expect(screen.getByText(/Resolving academic references/i)).toBeInTheDocument();
+
+    // Parent React Query delivers 1 reference while getReferences hydration is still in flight
+    rerender(
+      <ReferenceListModal
+        isOpen={true}
+        onClose={vi.fn()}
+        documentId="doc-e4b1"
+        sessionId="sess-2c9c"
+        references={apiRefItems as any}
+      />
+    );
+
+    // Table MUST render immediately instead of staying stuck on spinner
+    expect(screen.queryByText(/Resolving academic references/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId("ref-row-1")).toBeInTheDocument();
+
+    // Another parent rerender must NOT re-trigger getReferences
+    rerender(
+      <ReferenceListModal
+        isOpen={true}
+        onClose={vi.fn()}
+        documentId="doc-e4b1"
+        sessionId="sess-2c9c"
+        references={[...apiRefItems] as any}
+      />
+    );
+
+    expect(documentsApi.getReferences).toHaveBeenCalledTimes(1);
+
+    resolveRefs({
+      document_id: "doc-e4b1",
+      total_references: 1,
+      references: [
+        {
+          ref_index: 1,
+          raw_text: "Layer normalization",
+          parsed_title: "Layer normalization",
+          parsed_authors: ["Jimmy Lei Ba"],
+          parsed_year: 2016,
+          arxiv_id: "1607.06450",
+          access_status: "open_access_pdf",
+          is_in_session: false,
+          is_starred: true,
+        },
+      ],
+    });
+
+    await waitFor(() => {
+      const starBtn = screen.getByTestId("ref-star-btn-1");
+      expect(starBtn).toHaveAttribute("title", "Bỏ đánh dấu sao");
+    });
+
+    // Re-extract button must NOT remain stuck disabled
+    expect(screen.getByRole("button", { name: "Bóc tách lại danh mục tham khảo" })).not.toBeDisabled();
   });
 });

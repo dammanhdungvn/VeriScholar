@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import {
   X,
   ExternalLink,
@@ -117,24 +117,33 @@ export function SmartReferenceDrawer({
       ? propReferences
       : [];
 
+  const hasPropRefsRef = useRef(Boolean(propReferences && propReferences.length > 0));
+  hasPropRefsRef.current = Boolean(propReferences && propReferences.length > 0);
+  const lastDocumentIdRef = useRef<string>(documentId);
+
   // Hydrate live reference statuses (is_in_session, is_starred) when drawer opens
   useEffect(() => {
+    if (lastDocumentIdRef.current !== documentId) {
+      lastDocumentIdRef.current = documentId;
+      setFetchedReferences([]);
+      setSessionReferenceState(new Map());
+      setStarredOverrides(new Map());
+    }
+
     if (!isOpen || !documentId) {
+      setIsFetching(false);
       return;
     }
 
-    const hasPropRefs = Boolean(propReferences && propReferences.length > 0);
     let isMounted = true;
-    if (!hasPropRefs) {
+    if (!hasPropRefsRef.current) {
       setIsFetching(true);
     }
     setIngestError(null);
 
     const refsPromise = documentsApi.getReferences?.(documentId, sessionId);
     if (!refsPromise || typeof refsPromise.then !== "function") {
-      if (!hasPropRefs) {
-        setIsFetching(false);
-      }
+      setIsFetching(false);
       return () => {
         isMounted = false;
       };
@@ -145,12 +154,12 @@ export function SmartReferenceDrawer({
         if (!isMounted) return;
         if (res && res.references) {
           setFetchedReferences(mapApiReferenceItems(res.references));
-        } else if (!hasPropRefs) {
+        } else if (!hasPropRefsRef.current) {
           setFetchedReferences([]);
         }
       })
       .catch(() => {
-        if (hasPropRefs) return;
+        if (hasPropRefsRef.current) return;
         const fallbackPromise = documentsApi.resolveReferences?.(documentId);
         if (!fallbackPromise || typeof fallbackPromise.then !== "function") {
           return;
@@ -162,7 +171,7 @@ export function SmartReferenceDrawer({
         });
       })
       .catch((err) => {
-        if (isMounted && !hasPropRefs) {
+        if (isMounted && !hasPropRefsRef.current) {
           setFetchedReferences([]);
           setIngestError(
             err instanceof Error ? err.message : "Không thể tải danh mục tham khảo"
@@ -170,7 +179,7 @@ export function SmartReferenceDrawer({
         }
       })
       .finally(() => {
-        if (isMounted && !hasPropRefs) {
+        if (isMounted) {
           setIsFetching(false);
         }
       });
@@ -178,7 +187,7 @@ export function SmartReferenceDrawer({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, documentId, propReferences, sessionId]);
+  }, [isOpen, documentId, sessionId]);
 
   // Handle escape key
   useEffect(() => {
@@ -381,7 +390,7 @@ export function SmartReferenceDrawer({
     }
   };
 
-  const isLoading = propIsLoading || isFetching;
+  const isLoading = (propIsLoading || isFetching) && baseReferences.length === 0;
 
   return (
     <div

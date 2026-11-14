@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { ReferenceItemResponse } from "@/types/document";
 import { SmartReferenceDrawer } from "./SmartReferenceDrawer";
 import type { ResolvedReferenceCard } from "../types/reference";
@@ -25,23 +26,27 @@ export function ReferenceListModal({
   documentId = "",
   sessionId,
 }: ReferenceListModalProps) {
-  const mappedReferences: ResolvedReferenceCard[] = references.map((r) => ({
-    ref_index: r.ref_index,
-    raw_text: r.raw_text,
-    title: r.parsed.title || r.raw_text,
-    authors: r.parsed.authors || [],
-    year: r.parsed.year,
-    arxiv_id: r.parsed.arxiv_id,
-    doi: r.parsed.doi,
-    open_access_pdf_url: r.parsed.arxiv_id
-      ? `https://arxiv.org/pdf/${r.parsed.arxiv_id}.pdf`
-      : null,
-    sources: r.parsed.arxiv_id
-      ? ["arXiv"]
-      : r.parsed.doi
-      ? ["Crossref"]
-      : ["Scholar"],
-  }));
+  const mappedReferences: ResolvedReferenceCard[] = useMemo(
+    () =>
+      references.map((r) => ({
+        ref_index: r.ref_index,
+        raw_text: r.raw_text,
+        title: r.parsed.title || r.raw_text,
+        authors: r.parsed.authors || [],
+        year: r.parsed.year,
+        arxiv_id: r.parsed.arxiv_id,
+        doi: r.parsed.doi,
+        open_access_pdf_url: r.parsed.arxiv_id
+          ? `https://arxiv.org/pdf/${r.parsed.arxiv_id}.pdf`
+          : null,
+        sources: r.parsed.arxiv_id
+          ? ["arXiv"]
+          : r.parsed.doi
+          ? ["Crossref"]
+          : ["Scholar"],
+      })),
+    [references]
+  );
 
   return (
     <SmartReferenceDrawer
