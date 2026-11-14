@@ -21,6 +21,7 @@ import type {
   DocumentChunkDetailData,
   DocumentSummaryData,
   DocumentStarResponseData,
+  DocumentToggleStarResponseData,
   ResolvedReferenceCard,
   DocumentReferencesResponseData,
 } from "@/types/document";
@@ -259,6 +260,22 @@ export const documentsApi = {
     const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
     return apiClient<DocumentReferencesResponseData>(
       `/documents/${documentId}/references${query}`
+    );
+  },
+
+  /**
+   * 9d. POST /api/v1/documents/{id}/references/{refIndex}:toggle-star
+   * Lưu hoặc bỏ đánh dấu sao bài báo tham khảo vào My Library
+   */
+  async toggleReferenceStar(
+    documentId: string,
+    refIndex: number
+  ): Promise<DocumentToggleStarResponseData> {
+    return apiClient<DocumentToggleStarResponseData>(
+      `/documents/${documentId}/references/${refIndex}:toggle-star`,
+      {
+        method: "POST",
+      }
     );
   },
 

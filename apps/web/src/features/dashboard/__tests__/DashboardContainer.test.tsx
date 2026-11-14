@@ -107,7 +107,7 @@ describe("DashboardContainer handleNewSession", () => {
     );
 
     // Verify taskbar new session button is present
-    const newChatButton = screen.getByTitle("New Session");
+    const newChatButton = screen.getByRole("button", { name: "New Session" });
     expect(newChatButton).toBeInTheDocument();
 
     // Click "New Session"

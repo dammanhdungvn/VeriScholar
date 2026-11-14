@@ -397,7 +397,7 @@ export function DashboardTaskbar({
               type="button"
               onClick={toggleSidebar}
               aria-label="Expand sidebar"
-              title="Expand sidebar"
+              title="Mở rộng thanh điều hướng"
               className="group min-h-[44px] min-w-[44px] w-10 h-10 flex items-center justify-center rounded-xl transition-colors cursor-pointer relative text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-[#f2ece1] dark:hover:bg-[#262420] focus:outline-none"
             >
               <span className="flex items-center justify-center transition-transform group-hover:hidden">
@@ -424,7 +424,7 @@ export function DashboardTaskbar({
               type="button"
               onClick={toggleSidebar}
               aria-label="Collapse sidebar"
-              title="Collapse sidebar"
+              title="Thu gọn thanh điều hướng"
               className="min-h-[44px] min-w-[44px] w-9 h-9 flex items-center justify-center text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-surface-cream-strong dark:hover:bg-[#282623] rounded-xl transition-colors cursor-pointer focus:outline-none"
             >
               <PanelLeftClose className="w-4 h-4" />
@@ -438,7 +438,8 @@ export function DashboardTaskbar({
           <button
             type="button"
             onClick={() => handleItemClick(onNewSession)}
-            title="New Session"
+            aria-label="New Session"
+            title={!isExpanded ? "New Session" : undefined}
             className={cn(
               "flex items-center text-xs font-anthropic-serif font-semibold text-white bg-coral-500 hover:bg-coral-600 transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] shadow-xs cursor-pointer overflow-hidden focus:outline-none mb-1",
               isExpanded
@@ -470,7 +471,8 @@ export function DashboardTaskbar({
                 key={item.id}
                 type="button"
                 onClick={() => handleItemClick(item.onClick)}
-                title={item.title}
+                aria-label={item.label}
+                title={!isExpanded ? item.title : undefined}
                 className={cn(
                   "w-full min-h-[44px] md:min-h-0 md:h-9 flex items-center rounded-xl text-xs font-anthropic-serif transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] cursor-pointer overflow-hidden focus:outline-none",
                   item.isActive
@@ -551,7 +553,7 @@ export function DashboardTaskbar({
                       ? "bg-coral-500/10 text-coral-600 dark:text-coral-400 font-semibold"
                       : "text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-[#eae4d8] dark:hover:bg-[#282622]"
                   )}
-                  title="Filter recents by workspace"
+                  title="Lọc phiên theo không gian làm việc"
                 >
                   <Filter className="w-3 h-3" />
                   <span className="capitalize">{recentsFilter === "all" ? "Filter" : recentsFilter}</span>
@@ -655,7 +657,7 @@ export function DashboardTaskbar({
                             disabled={isSubmittingRename}
                             onClick={() => handleSaveRename(session.id)}
                             className="p-1 text-emerald-600 hover:bg-emerald-500/10 rounded cursor-pointer"
-                            title="Save (Enter)"
+                            title="Lưu (Enter)"
                           >
                             <Check className="w-3.5 h-3.5" />
                           </button>
@@ -663,7 +665,7 @@ export function DashboardTaskbar({
                             type="button"
                             onClick={() => setEditingSessionId(null)}
                             className="p-1 text-muted hover:text-ink rounded cursor-pointer"
-                            title="Cancel (Esc)"
+                            title="Hủy (Esc)"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -694,19 +696,19 @@ export function DashboardTaskbar({
                               {session.title}
                             </span>
                             {isPinned && (
-                              <span title="Pinned">
+                              <span title="Đã ghim">
                                 <Pin className="w-3 h-3 text-coral-500 fill-coral-500/20 shrink-0 rotate-45" />
                               </span>
                             )}
                             {isUnread && (
                               <span
                                 data-testid={`session-unread-dot-${session.id}`}
-                                title="Unread"
+                                title="Chưa đọc"
                                 className="w-2 h-2 rounded-full bg-coral-500 shrink-0 shadow-2xs"
                               />
                             )}
                             {session.is_archived && (
-                              <span title="Archived session">
+                              <span title="Phiên đã lưu trữ">
                                 <Archive className="w-3 h-3 text-amber-500 shrink-0" />
                               </span>
                             )}
@@ -717,6 +719,7 @@ export function DashboardTaskbar({
                             type="button"
                             data-testid={`session-more-btn-${session.id}`}
                             aria-label={`Options for ${session.title}`}
+                            title="Tùy chọn phiên"
                             onClick={(e) => {
                               e.stopPropagation();
                               setActiveMenuSessionId(isMenuOpen ? null : session.id);
@@ -826,7 +829,7 @@ export function DashboardTaskbar({
           type="button"
           onClick={() => setIsAvatarDropdownOpen((prev) => !prev)}
           data-testid="taskbar-avatar-btn"
-          title={user?.full_name ? `${user.full_name} — Account Settings` : "Account Settings"}
+          title={!isExpanded ? (user?.full_name ? `${user.full_name} — Cài đặt tài khoản` : "Cài đặt tài khoản") : "Cài đặt tài khoản"}
           aria-label="Account Settings"
           className={cn(
             "w-full min-h-[44px] flex items-center rounded-xl transition-all duration-200 cursor-pointer text-left group",

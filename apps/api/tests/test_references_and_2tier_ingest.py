@@ -504,3 +504,94 @@ async def test_session_chat_stream_strips_bridge_hint_and_emits_event(
     assert turn is not None
     assert "<bridge_hint" not in turn.answer
     assert "</bridge_hint>" not in turn.answer
+
+
+@pytest.mark.asyncio
+async def test_toggle_star_reference_saves_paper_to_my_library_and_persists_state(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+) -> None:
+    """POST /documents/{id}/references/{ref_index}:toggle-star saves paper directly to My Library without needing a session."""
+    # 1. Create source document owned by test user
+    upload_res = await async_client.post(
+        "/api/v1/documents/upload",
+        headers=auth_headers,
+        files={"file": ("source_star.pdf", b"%PDF-1.4 " + (b"x" * 200), "application/pdf")},
+    )
+    assert upload_res.status_code in (200, 201, 202)
+    src_doc_id = upload_res.json()["data"]["id"]
+    src_doc = await db_session.get(DocumentModel, src_doc_id)
+    assert src_doc is not None
+
+    ref = ReferenceItemModel(
+        id=uuid4(),
+        user_id=src_doc.user_id,
+        document_id=src_doc.id,
+        ref_index=1,
+        raw_text="Vaswani et al. (2017). Attention Is All You Need.",
+        parsed_title="Attention Is All You Need",
+        parsed_authors=["Ashish Vaswani", "Noam Shazeer"],
+        parsed_year=2017,
+        arxiv_id="1706.03762",
+        doi="10.48550/arXiv.1706.03762",
+    )
+    db_session.add(ref)
+    await db_session.commit()
+
+    # 2. Initially GET references reports is_starred=False
+    list_res_1 = await async_client.get(
+        f"/api/v1/documents/{src_doc_id}/references",
+        headers=auth_headers,
+    )
+    assert list_res_1.status_code == 200
+    refs_1 = list_res_1.json()["data"]["references"]
+    assert len(refs_1) == 1
+    assert refs_1[0]["is_starred"] is False
+
+    # 3. Toggle star ON -> creates persistent starred DocumentModel in My Library
+    star_res = await async_client.post(
+        f"/api/v1/documents/{src_doc_id}/references/1:toggle-star",
+        headers=auth_headers,
+    )
+    assert star_res.status_code == 200
+    star_data = star_res.json()["data"]
+    assert star_data["is_starred"] is True
+    created_doc_id = star_data["document_id"]
+    assert created_doc_id
+
+    saved_doc = await db_session.get(DocumentModel, created_doc_id)
+    assert saved_doc is not None
+    assert saved_doc.is_persistent is True
+    assert saved_doc.is_starred is True
+    assert saved_doc.title == "Attention Is All You Need"
+
+    # 4. Appears in My Library documents endpoint
+    lib_res = await async_client.get(
+        "/api/v1/documents?is_starred=true",
+        headers=auth_headers,
+    )
+    assert lib_res.status_code == 200
+    lib_ids = {item["id"] for item in lib_res.json()["data"]}
+    assert created_doc_id in lib_ids
+
+    # 5. GET references now reflects is_starred=True and resolved_document_id
+    list_res_2 = await async_client.get(
+        f"/api/v1/documents/{src_doc_id}/references",
+        headers=auth_headers,
+    )
+    assert list_res_2.status_code == 200
+    refs_2 = list_res_2.json()["data"]["references"]
+    assert refs_2[0]["is_starred"] is True
+    assert refs_2[0]["resolved_document_id"] == created_doc_id
+
+    # 6. Toggle star OFF -> unstars while preserving library document
+    unstar_res = await async_client.post(
+        f"/api/v1/documents/{src_doc_id}/references/1:toggle-star",
+        headers=auth_headers,
+    )
+    assert unstar_res.status_code == 200
+    assert unstar_res.json()["data"]["is_starred"] is False
+    await db_session.refresh(saved_doc)
+    assert saved_doc.is_starred is False
+    assert saved_doc.is_persistent is True

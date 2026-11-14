@@ -409,8 +409,8 @@ export function WritingAssistantPane({
             )}
             title={
               isRedoAvailable
-                ? "Redo AI changes"
-                : "Undo AI changes to previous snapshot"
+                ? "Làm lại thay đổi từ AI"
+                : "Hoàn tác thay đổi từ AI về bản trước"
             }
           >
             {isRedoAvailable ? (
@@ -432,7 +432,7 @@ export function WritingAssistantPane({
               data-testid="close-assistant-pane-btn"
               onClick={onClose}
               className="p-1.5 rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer"
-              title="Close AI Assistant (X)"
+              title="Đóng AI Assistant (X)"
             >
               <X className="w-4 h-4" />
             </button>
@@ -481,7 +481,7 @@ export function WritingAssistantPane({
           showModelSelector={true}
           showReasoning={true}
           popoverAlign="right"
-          sendTitle="Send prompt"
+          sendTitle="Gửi prompt"
           sendAriaLabel="Send prompt"
           selectedModel={selectedModel}
           onSelectModel={(model) => useDashboardStore.getState().setSelectedModel(model)}

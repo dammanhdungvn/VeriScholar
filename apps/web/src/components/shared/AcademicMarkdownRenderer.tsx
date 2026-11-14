@@ -328,7 +328,7 @@ function parseInlineCitationsAndMath(
             onWikilinkClick?.(slug);
           }}
           className="inline font-medium text-[#c15f3e] hover:text-[#a04828] dark:text-[#e07b5a] dark:hover:text-[#f09a7d] hover:underline underline-offset-2 transition-colors cursor-pointer select-text mx-0.5"
-          title={`Academic concept: ${slug}`}
+          title={`Khái niệm học thuật: ${slug}`}
         >
           {displayText}
         </button>

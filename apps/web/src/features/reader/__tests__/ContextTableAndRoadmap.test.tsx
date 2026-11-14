@@ -9,6 +9,7 @@ vi.mock("@/features/documents/api/documentsApi", () => ({
   documentsApi: {
     getReferences: vi.fn(),
     resolveReferences: vi.fn(),
+    toggleReferenceStar: vi.fn(),
   },
 }));
 
@@ -439,5 +440,54 @@ describe("SmartReferenceDrawer 5-Column Paginated Table", () => {
 
     // Index badge uses fixed-width tabular-nums so [10] doesn't shift titles
     expect(row4.querySelector("[data-testid='ref-index-4']")).toHaveClass("tabular-nums");
+
+    // Library-style document icon badge exists on each row
+    expect(row4.querySelector("[data-testid='ref-doc-icon-4']")).toBeInTheDocument();
+  });
+
+  it("renders My Library-style Star column, saves paper to My Library when starred, and shows Vietnamese hover tooltips", async () => {
+    vi.mocked(documentsApi.toggleReferenceStar).mockResolvedValueOnce({
+      document_id: "saved-lib-doc-1",
+      is_starred: true,
+      starred_at: "2026-11-14T13:00:00Z",
+      folder_id: null,
+      graph_extraction_status: "queued",
+    });
+
+    render(
+      <SmartReferenceDrawer
+        isOpen={true}
+        onClose={vi.fn()}
+        documentId="source-doc-id"
+        sessionId="active-session-id"
+        currentDocCount={5}
+        references={mockReferences as any}
+      />
+    );
+
+    // 6th column header for Star matching My Library
+    expect(screen.getByRole("columnheader", { name: "★" })).toBeInTheDocument();
+
+    // Star button exists even when session is at 5/5 capacity and uses Vietnamese tooltip
+    const starBtn = screen.getByTestId("ref-star-btn-1");
+    expect(starBtn).toHaveAttribute("title", "Lưu vào My Library");
+    expect(starBtn).not.toBeDisabled();
+
+    fireEvent.click(starBtn);
+
+    await waitFor(() => {
+      expect(documentsApi.toggleReferenceStar).toHaveBeenCalledWith("source-doc-id", 1);
+    });
+
+    await waitFor(() => {
+      expect(starBtn).toHaveAttribute("title", "Bỏ đánh dấu sao");
+      const starSvg = starBtn.querySelector("svg");
+      expect(starSvg?.getAttribute("class") || "").toContain("fill-amber-400");
+    });
+
+    // External link & action buttons show Vietnamese hover tooltips
+    const row1 = screen.getByTestId("ref-row-1");
+    const extLink = row1.querySelector("a[target='_blank']");
+    expect(extLink).toHaveAttribute("title", "Mở liên kết ngoài trong tab mới");
   });
 });

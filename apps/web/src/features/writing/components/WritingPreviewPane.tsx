@@ -611,7 +611,7 @@ export function WritingPreviewPane({
           >
             <iframe
               src={`${effectivePdfUrl}#toolbar=0&navpanes=0`}
-              title="Draft PDF Preview"
+              title="Xem trước bản thảo PDF"
               className="w-full h-full rounded shadow-md border border-[#e2dcd2] dark:border-[#2e2b26]"
             />
           </div>

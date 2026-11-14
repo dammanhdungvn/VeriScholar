@@ -303,7 +303,6 @@ export function SessionsManagerPage() {
               <button
                 type="button"
                 aria-label="New Session"
-                title="New Session"
                 onClick={() => navigate("/reading")}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-white bg-coral-500 hover:bg-coral-600 transition-colors shadow-xs cursor-pointer"
               >
@@ -334,7 +333,7 @@ export function SessionsManagerPage() {
                 type="button"
                 onClick={handleBulkArchive}
                 disabled={selectedIds.size === 0}
-                title={activeFilter === "archived" ? "Restore selected" : "Archive selected"}
+                title={activeFilter === "archived" ? "Khôi phục các phiên đã chọn" : "Lưu trữ các phiên đã chọn"}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-[#e5dfd4] dark:border-[#38332c] bg-[#faf9f5] dark:bg-[#181715] hover:bg-[#f4efe6] dark:hover:bg-[#282521] text-ink dark:text-zinc-200 disabled:opacity-40 transition-colors cursor-pointer"
               >
                 {activeFilter === "archived" ? (
@@ -355,7 +354,7 @@ export function SessionsManagerPage() {
                 data-testid="batch-delete-btn"
                 onClick={handleOpenBatchDelete}
                 disabled={selectedIds.size === 0}
-                title="Delete selected sessions"
+                title="Xóa các phiên đã chọn"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-rose-500 hover:bg-rose-500/10 border border-rose-200 dark:border-rose-900/40 bg-[#faf9f5] dark:bg-[#181715] disabled:opacity-40 transition-colors cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -365,7 +364,7 @@ export function SessionsManagerPage() {
               <button
                 type="button"
                 onClick={handleExitSelectionMode}
-                title="Exit selection"
+                title="Thoát chế độ chọn"
                 className="p-1.5 rounded-xl text-muted hover:text-ink dark:hover:text-zinc-100 hover:bg-[#f4efe6] dark:hover:bg-[#282521] transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -533,7 +532,7 @@ export function SessionsManagerPage() {
                         disabled={isSubmittingRename}
                         onClick={() => handleSaveRename(session)}
                         className="p-1 text-emerald-600 hover:bg-emerald-500/10 rounded cursor-pointer"
-                        title="Save (Enter)"
+                        title="Lưu (Enter)"
                       >
                         <Check className="w-3.5 h-3.5" />
                       </button>
@@ -541,7 +540,7 @@ export function SessionsManagerPage() {
                         type="button"
                         onClick={() => setEditingSessionId(null)}
                         className="p-1 text-muted hover:text-ink rounded cursor-pointer"
-                        title="Cancel (Esc)"
+                        title="Hủy (Esc)"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -559,7 +558,7 @@ export function SessionsManagerPage() {
                     {/* Message Count Badge */}
                     {session.message_count !== undefined && session.message_count > 0 && (
                       <span
-                        title={`${session.message_count} ${session.message_count === 1 ? "message" : "messages"}`}
+                        title={`${session.message_count} tin nhắn`}
                         className="hidden sm:inline-flex items-center gap-1 text-[10px] text-muted dark:text-zinc-400 bg-[#f4efe6] dark:bg-[#282622] px-1.5 py-0.5 rounded-full"
                       >
                         <MessageSquare className="w-2.5 h-2.5" />

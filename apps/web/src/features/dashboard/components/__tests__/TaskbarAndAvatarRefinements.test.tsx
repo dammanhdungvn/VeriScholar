@@ -53,7 +53,7 @@ describe("Taskbar and Avatar Refinements", () => {
       </MemoryRouter>
     );
 
-    const writingBtn = screen.getByTitle("Writing");
+    const writingBtn = screen.getByRole("button", { name: "Writing" });
     expect(writingBtn).toBeDefined();
     // Glowing border and background must be removed
     expect(writingBtn.className).not.toContain("bg-coral-500/15");
@@ -133,5 +133,36 @@ describe("Taskbar and Avatar Refinements", () => {
 
     fireEvent.click(themeBtn);
     expect(mockToggleTheme).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows tooltips only when taskbar is collapsed and hides redundant nav tooltips when expanded", () => {
+    useDashboardStore.setState({ sidebarState: "collapsed" });
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <DashboardTaskbar />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTitle("Mở rộng thanh điều hướng")).toBeDefined();
+    expect(screen.getByTitle("New Session")).toBeDefined();
+    expect(screen.getByTitle("Paper Search")).toBeDefined();
+    expect(screen.getByTitle("My Library")).toBeDefined();
+    expect(screen.getByTitle("Writing")).toBeDefined();
+    expect(screen.getByTitle("Graph")).toBeDefined();
+
+    useDashboardStore.setState({ sidebarState: "expanded" });
+    rerender(
+      <MemoryRouter>
+        <DashboardTaskbar />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTitle("Thu gọn thanh điều hướng")).toBeDefined();
+    expect(screen.getByRole("button", { name: "New Session" })).not.toHaveAttribute("title");
+    expect(screen.getByRole("button", { name: "Paper Search" })).not.toHaveAttribute("title");
+    expect(screen.getByRole("button", { name: "My Library" })).not.toHaveAttribute("title");
+    expect(screen.getByRole("button", { name: "Writing" })).not.toHaveAttribute("title");
+    expect(screen.getByRole("button", { name: "Graph" })).not.toHaveAttribute("title");
   });
 });

@@ -10,13 +10,46 @@ import {
   Trash2,
   ChevronLeft,
   ChevronRight,
+  FileText,
+  Star,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AccessStatusBadge } from "@/components/ui/AccessStatusBadge";
 import type { ResolvedReferenceCard, SessionIngestResponse } from "../types/reference";
+import type { DocumentReferenceItem } from "@/types/document";
 import { documentsApi } from "@/features/documents/api/documentsApi";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
 import { useReaderStore } from "../stores/useReaderStore";
+
+function mapApiReferenceItems(refs: DocumentReferenceItem[]): ResolvedReferenceCard[] {
+  return refs.map((r) => ({
+    ref_index: r.ref_index,
+    raw_text: r.raw_text,
+    title: r.parsed_title || r.raw_text,
+    parsed_title: r.parsed_title,
+    authors: r.parsed_authors || [],
+    parsed_authors: r.parsed_authors,
+    year: r.parsed_year,
+    parsed_year: r.parsed_year,
+    doi: r.doi,
+    arxiv_id: r.arxiv_id,
+    access_status: r.access_status,
+    open_access_pdf_url: r.pdf_url,
+    pdf_url: r.pdf_url,
+    landing_url:
+      r.landing_url ||
+      (r.arxiv_id
+        ? `https://arxiv.org/abs/${r.arxiv_id}`
+        : r.doi
+        ? `https://doi.org/${r.doi}`
+        : null),
+    is_in_session: r.is_in_session,
+    is_ingested: r.is_in_session,
+    is_starred: Boolean(r.is_starred),
+    resolved_document_id: r.resolved_document_id,
+    sources: r.arxiv_id ? ["arXiv"] : r.doi ? ["Crossref"] : ["Scholar"],
+  }));
+}
 
 export interface SmartReferenceDrawerProps {
   isOpen: boolean;
@@ -59,8 +92,10 @@ export function SmartReferenceDrawer({
   const [sessionReferenceState, setSessionReferenceState] = useState<
     Map<number, { is_in_session: boolean; resolved_document_id?: string | null }>
   >(new Map());
+  const [starredOverrides, setStarredOverrides] = useState<Map<number, boolean>>(new Map());
   const [ingestingIndices, setIngestingIndices] = useState<Set<number>>(new Set());
   const [removingIndices, setRemovingIndices] = useState<Set<number>>(new Set());
+  const [starringIndices, setStarringIndices] = useState<Set<number>>(new Set());
 
   const [isFetching, setIsFetching] = useState(false);
   const [isReextracting, setIsReextracting] = useState(false);
@@ -74,71 +109,60 @@ export function SmartReferenceDrawer({
     setCurrentPage(1);
   }, [searchQuery, pageSize]);
 
-  // Determine base reference list
+  // Prefer enriched live backend records when available, falling back to propReferences
   const baseReferences =
-    propReferences && propReferences.length > 0
+    fetchedReferences.length > 0
+      ? fetchedReferences
+      : propReferences && propReferences.length > 0
       ? propReferences
-      : fetchedReferences;
+      : [];
 
-  // Fetch references when drawer opens
+  // Hydrate live reference statuses (is_in_session, is_starred) when drawer opens
   useEffect(() => {
-    if (!isOpen || !documentId || (propReferences && propReferences.length > 0)) {
+    if (!isOpen || !documentId) {
       return;
     }
 
+    const hasPropRefs = Boolean(propReferences && propReferences.length > 0);
     let isMounted = true;
-    setIsFetching(true);
+    if (!hasPropRefs) {
+      setIsFetching(true);
+    }
     setIngestError(null);
 
-    documentsApi
-      .getReferences(documentId, sessionId)
+    const refsPromise = documentsApi.getReferences?.(documentId, sessionId);
+    if (!refsPromise || typeof refsPromise.then !== "function") {
+      if (!hasPropRefs) {
+        setIsFetching(false);
+      }
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    refsPromise
       .then((res) => {
         if (!isMounted) return;
         if (res && res.references) {
-          const mapped: ResolvedReferenceCard[] = res.references.map((r) => ({
-            ref_index: r.ref_index,
-            raw_text: r.raw_text,
-            title: r.parsed_title || r.raw_text,
-            parsed_title: r.parsed_title,
-            authors: r.parsed_authors || [],
-            parsed_authors: r.parsed_authors,
-            year: r.parsed_year,
-            parsed_year: r.parsed_year,
-            doi: r.doi,
-            arxiv_id: r.arxiv_id,
-            access_status: r.access_status,
-            open_access_pdf_url: r.pdf_url,
-            pdf_url: r.pdf_url,
-            landing_url:
-              r.landing_url ||
-              (r.arxiv_id
-                ? `https://arxiv.org/abs/${r.arxiv_id}`
-                : r.doi
-                ? `https://doi.org/${r.doi}`
-                : null),
-            is_in_session: r.is_in_session,
-            is_ingested: r.is_in_session,
-            resolved_document_id: r.resolved_document_id,
-            sources: r.arxiv_id
-              ? ["arXiv"]
-              : r.doi
-              ? ["Crossref"]
-              : ["Scholar"],
-          }));
-          setFetchedReferences(mapped);
-        } else {
+          setFetchedReferences(mapApiReferenceItems(res.references));
+        } else if (!hasPropRefs) {
           setFetchedReferences([]);
         }
       })
       .catch(() => {
-        return documentsApi.resolveReferences(documentId).then((data) => {
+        if (hasPropRefs) return;
+        const fallbackPromise = documentsApi.resolveReferences?.(documentId);
+        if (!fallbackPromise || typeof fallbackPromise.then !== "function") {
+          return;
+        }
+        return fallbackPromise.then((data) => {
           if (isMounted) {
             setFetchedReferences(data);
           }
         });
       })
       .catch((err) => {
-        if (isMounted) {
+        if (isMounted && !hasPropRefs) {
           setFetchedReferences([]);
           setIngestError(
             err instanceof Error ? err.message : "Không thể tải danh mục tham khảo"
@@ -146,7 +170,7 @@ export function SmartReferenceDrawer({
         }
       })
       .finally(() => {
-        if (isMounted) {
+        if (isMounted && !hasPropRefs) {
           setIsFetching(false);
         }
       });
@@ -208,33 +232,7 @@ export function SmartReferenceDrawer({
       } else {
         const fresh = await documentsApi.getReferences(documentId, sessionId);
         if (fresh && fresh.references) {
-          const mapped: ResolvedReferenceCard[] = fresh.references.map((r) => ({
-            ref_index: r.ref_index,
-            raw_text: r.raw_text,
-            title: r.parsed_title || r.raw_text,
-            parsed_title: r.parsed_title,
-            authors: r.parsed_authors || [],
-            parsed_authors: r.parsed_authors,
-            year: r.parsed_year,
-            parsed_year: r.parsed_year,
-            doi: r.doi,
-            arxiv_id: r.arxiv_id,
-            access_status: r.access_status,
-            open_access_pdf_url: r.pdf_url,
-            pdf_url: r.pdf_url,
-            landing_url:
-              r.landing_url ||
-              (r.arxiv_id
-                ? `https://arxiv.org/abs/${r.arxiv_id}`
-                : r.doi
-                ? `https://doi.org/${r.doi}`
-                : null),
-            is_in_session: r.is_in_session,
-            is_ingested: r.is_in_session,
-            resolved_document_id: r.resolved_document_id,
-            sources: r.arxiv_id ? ["arXiv"] : r.doi ? ["Crossref"] : ["Scholar"],
-          }));
-          setFetchedReferences(mapped);
+          setFetchedReferences(mapApiReferenceItems(fresh.references));
         }
       }
     } catch (err) {
@@ -340,6 +338,49 @@ export function SmartReferenceDrawer({
     }
   };
 
+  const handleToggleStar = async (ref: ResolvedReferenceCard) => {
+    const refIndex = ref.ref_index;
+    if (!documentId || starringIndices.has(refIndex)) return;
+
+    const currentStarred =
+      starredOverrides.get(refIndex) ?? Boolean(ref.is_starred);
+    const nextStarred = !currentStarred;
+
+    setStarringIndices((prev) => new Set(prev).add(refIndex));
+    setStarredOverrides((prev) => {
+      const next = new Map(prev);
+      next.set(refIndex, nextStarred);
+      return next;
+    });
+    setIngestError(null);
+
+    try {
+      const result = await documentsApi.toggleReferenceStar(documentId, refIndex);
+      if (result) {
+        setStarredOverrides((prev) => {
+          const next = new Map(prev);
+          next.set(refIndex, Boolean(result.is_starred));
+          return next;
+        });
+      }
+    } catch (err) {
+      setStarredOverrides((prev) => {
+        const next = new Map(prev);
+        next.set(refIndex, currentStarred);
+        return next;
+      });
+      setIngestError(
+        err instanceof Error ? err.message : "Không thể lưu bài báo vào My Library"
+      );
+    } finally {
+      setStarringIndices((prev) => {
+        const next = new Set(prev);
+        next.delete(refIndex);
+        return next;
+      });
+    }
+  };
+
   const isLoading = propIsLoading || isFetching;
 
   return (
@@ -395,6 +436,7 @@ export function SmartReferenceDrawer({
               onClick={onClose}
               data-testid="close-drawer-btn"
               aria-label="Đóng danh mục tham khảo"
+              title="Đóng danh mục tham khảo"
               className="p-1.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink cursor-pointer transition-colors"
             >
               <X className="w-4 h-4" />
@@ -419,6 +461,7 @@ export function SmartReferenceDrawer({
                 type="button"
                 onClick={() => setSearchQuery("")}
                 aria-label="Xóa từ khóa lọc"
+                title="Xóa từ khóa tìm kiếm"
                 className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-muted hover:text-ink cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
@@ -436,8 +479,8 @@ export function SmartReferenceDrawer({
           </div>
         </div>
 
-        {/* Table Content */}
-        <div className="flex-1 overflow-y-auto">
+        {/* Table Content (My Library Aesthetic) */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 bg-[#f7f4ee]/40 dark:bg-[#141311]/40">
           {isLoading ? (
             <div className="text-center py-16 text-muted font-mono animate-pulse text-xs space-y-2">
               <RefreshCw className="w-5 h-5 mx-auto animate-spin text-primary" />
@@ -450,239 +493,268 @@ export function SmartReferenceDrawer({
                 : "No references extracted for this document."}
             </div>
           ) : (
-            <table
-              className="table-fixed w-full text-left text-xs border-collapse"
-              aria-label="Academic references data table"
-            >
-              <thead>
-                <tr className="border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f8f6f0] dark:bg-[#181715] text-muted dark:text-zinc-400 text-[11px] font-medium sticky top-0 z-10 backdrop-blur-xs">
-                  <th scope="col" className="py-3 pl-6 pr-4 text-left">
-                    Document
-                  </th>
-                  <th scope="col" className="py-3 px-4 text-left w-[220px] lg:w-[248px]">
-                    Authors
-                  </th>
-                  <th scope="col" className="py-3 px-3 text-center w-[76px]">
-                    Year
-                  </th>
-                  <th scope="col" className="py-3 px-3 text-center w-[144px]">
-                    Status
-                  </th>
-                  <th scope="col" className="py-3 pl-3 pr-6 text-right w-[156px]">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#f0eae1] dark:divide-[#282622]">
-                {paginatedReferences.map((ref) => {
-                  const dynamicState = sessionReferenceState.get(ref.ref_index);
-                  const isInSession =
-                    dynamicState !== undefined
-                      ? dynamicState.is_in_session
-                      : Boolean(
-                          ref.is_in_session ||
-                          ref.is_ingested ||
-                          (ref.resolved_document_id &&
-                            effectiveOpenIds.includes(ref.resolved_document_id))
-                        );
+            <div className="bg-white/95 dark:bg-[#1f1d1a]/90 backdrop-blur-md rounded-2xl border border-[#e8e4dc]/80 dark:border-[#2a2824]/80 overflow-hidden shadow-2xs">
+              <table
+                className="table-fixed w-full text-left text-xs border-collapse"
+                aria-label="Academic references data table"
+              >
+                <thead>
+                  <tr className="border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f8f6f0] dark:bg-[#181715] text-muted dark:text-zinc-400 font-medium">
+                    <th scope="col" className="py-3 px-3 w-11 text-center">
+                      ★
+                    </th>
+                    <th scope="col" className="py-3 px-4 text-left">
+                      Document
+                    </th>
+                    <th scope="col" className="py-3 px-4 text-left w-[200px] lg:w-[224px]">
+                      Authors
+                    </th>
+                    <th scope="col" className="py-3 px-3 text-center w-[76px]">
+                      Year
+                    </th>
+                    <th scope="col" className="py-3 px-3 text-center w-[144px]">
+                      Status
+                    </th>
+                    <th scope="col" className="py-3 px-4 text-right w-[152px]">
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#f0eae1] dark:divide-[#282622]">
+                  {paginatedReferences.map((ref) => {
+                    const dynamicState = sessionReferenceState.get(ref.ref_index);
+                    const isInSession =
+                      dynamicState !== undefined
+                        ? dynamicState.is_in_session
+                        : Boolean(
+                            ref.is_in_session ||
+                            ref.is_ingested ||
+                            (ref.resolved_document_id &&
+                              effectiveOpenIds.includes(ref.resolved_document_id))
+                          );
 
-                  const isIngestingThis = ingestingIndices.has(ref.ref_index);
-                  const isRemovingThis = removingIndices.has(ref.ref_index);
+                    const isStarred =
+                      starredOverrides.get(ref.ref_index) ?? Boolean(ref.is_starred);
+                    const isStarringThis = starringIndices.has(ref.ref_index);
+                    const isIngestingThis = ingestingIndices.has(ref.ref_index);
+                    const isRemovingThis = removingIndices.has(ref.ref_index);
 
-                  const title =
-                    ref.parsed_title || ref.title || ref.raw_text || `Reference [${ref.ref_index}]`;
-                  const authors = ref.parsed_authors || ref.authors || [];
-                  const year = ref.parsed_year || ref.year;
+                    const title =
+                      ref.parsed_title || ref.title || ref.raw_text || `Reference [${ref.ref_index}]`;
+                    const authors = ref.parsed_authors || ref.authors || [];
+                    const year = ref.parsed_year || ref.year;
 
-                  const arxivUrl = ref.arxiv_id
-                    ? `https://arxiv.org/abs/${ref.arxiv_id}`
-                    : null;
-                  const doiUrl = ref.doi ? `https://doi.org/${ref.doi}` : null;
-                  const pdfUrl = ref.pdf_url || ref.open_access_pdf_url || null;
-                  const targetUrl =
-                    ref.landing_url || pdfUrl || arxivUrl || doiUrl || "#";
+                    const arxivUrl = ref.arxiv_id
+                      ? `https://arxiv.org/abs/${ref.arxiv_id}`
+                      : null;
+                    const doiUrl = ref.doi ? `https://doi.org/${ref.doi}` : null;
+                    const pdfUrl = ref.pdf_url || ref.open_access_pdf_url || null;
+                    const targetUrl =
+                      ref.landing_url || pdfUrl || arxivUrl || doiUrl || "#";
 
-                  const isOpenAccess =
-                    ref.access_status === "open_access_pdf" || Boolean(pdfUrl) || Boolean(ref.arxiv_id);
+                    const isOpenAccess =
+                      ref.access_status === "open_access_pdf" || Boolean(pdfUrl) || Boolean(ref.arxiv_id);
 
-                  // Standardized access status keyword
-                  const badgeStatus = isInSession
-                    ? "in_session"
-                    : isOpenAccess
-                    ? "open_access_pdf"
-                    : ref.access_status === "paywalled"
-                    ? "paywalled"
-                    : ref.access_status === "abstract_only"
-                    ? "abstract_only"
-                    : "unverified";
+                    // Standardized access status keyword
+                    const badgeStatus = isInSession
+                      ? "in_session"
+                      : isOpenAccess
+                      ? "open_access_pdf"
+                      : ref.access_status === "paywalled"
+                      ? "paywalled"
+                      : ref.access_status === "abstract_only"
+                      ? "abstract_only"
+                      : "unverified";
 
-                  return (
-                    <tr
-                      key={ref.ref_index}
-                      data-testid={`ref-row-${ref.ref_index}`}
-                      className={cn(
-                        "transition-colors",
-                        isInSession
-                          ? "bg-indigo-500/[0.04] dark:bg-indigo-500/[0.06]"
-                          : "hover:bg-black/[0.015] dark:hover:bg-white/[0.02]"
-                      )}
-                    >
-                      {/* Column 1: Document */}
-                      <td className="py-3.5 pl-6 pr-4 font-medium text-ink dark:text-zinc-200 align-middle">
-                        <div className="flex items-start gap-3 min-w-0">
-                          <span
-                            data-testid={`ref-index-${ref.ref_index}`}
-                            className="w-8 shrink-0 text-right font-mono text-[11px] font-semibold tabular-nums text-muted pt-0.5"
+                    return (
+                      <tr
+                        key={ref.ref_index}
+                        data-testid={`ref-row-${ref.ref_index}`}
+                        className={cn(
+                          "transition-colors group",
+                          isInSession
+                            ? "bg-indigo-500/[0.04] dark:bg-indigo-500/[0.06] hover:bg-indigo-500/[0.07]"
+                            : "hover:bg-[#fbf9f5] dark:hover:bg-[#252320]"
+                        )}
+                      >
+                        {/* Column 0: Star -> Save directly to My Library */}
+                        <td className="py-3 px-3 text-center align-middle">
+                          <button
+                            type="button"
+                            data-testid={`ref-star-btn-${ref.ref_index}`}
+                            disabled={isStarringThis}
+                            onClick={() => handleToggleStar(ref)}
+                            title={isStarred ? "Bỏ đánh dấu sao" : "Lưu vào My Library"}
+                            aria-label={isStarred ? "Bỏ đánh dấu sao" : "Lưu vào My Library"}
+                            className="p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer transition-colors disabled:opacity-50"
                           >
-                            [{ref.ref_index}]
-                          </span>
-                          <div className="space-y-1 flex-1 min-w-0">
-                            <h4
-                              className="font-serif font-semibold text-[13px] text-ink dark:text-zinc-100 line-clamp-2 leading-snug break-words"
-                              title={title}
-                            >
-                              {title}
-                            </h4>
+                            <Star
+                              className={cn(
+                                "w-4 h-4 transition-colors",
+                                isStarred
+                                  ? "fill-amber-400 text-amber-500"
+                                  : "text-muted hover:text-amber-500"
+                              )}
+                            />
+                          </button>
+                        </td>
 
-                            {/* Direct identifiers: DOI & arXiv */}
-                            {(ref.arxiv_id ||
-                              ref.doi ||
-                              (ref.citation_count !== undefined && ref.citation_count !== null)) && (
-                              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono text-muted dark:text-zinc-400">
-                                {ref.arxiv_id && <span>arXiv: {ref.arxiv_id}</span>}
-                                {ref.doi && <span className="truncate max-w-[260px]">DOI: {ref.doi}</span>}
-                                {ref.citation_count !== undefined && ref.citation_count !== null && (
-                                  <span>• {ref.citation_count.toLocaleString()} citations</span>
+                        {/* Column 1: Document (Icon + Index + Single-line Title + Identifier Pill) */}
+                        <td className="py-3 px-4 font-medium text-ink dark:text-zinc-200 align-middle">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div
+                              data-testid={`ref-doc-icon-${ref.ref_index}`}
+                              className="w-6 h-6 rounded-md bg-[#c15f3e]/10 dark:bg-[#c15f3e]/20 text-[#c15f3e] dark:text-[#dc8d73] flex items-center justify-center shrink-0"
+                            >
+                              <FileText className="w-3.5 h-3.5 stroke-[2]" />
+                            </div>
+                            <span
+                              data-testid={`ref-index-${ref.ref_index}`}
+                              className="w-8 shrink-0 text-right font-mono text-[11px] font-medium tabular-nums text-muted"
+                            >
+                              [{ref.ref_index}]
+                            </span>
+                            <div className="min-w-0 flex-1 flex items-center gap-2">
+                              <span
+                                className="truncate font-medium text-xs text-ink dark:text-zinc-200 leading-normal"
+                                title={title}
+                              >
+                                {title}
+                              </span>
+                              {ref.arxiv_id && (
+                                <span className="shrink-0 text-[10px] font-mono text-muted dark:text-zinc-400 px-1.5 py-0.5 rounded bg-black/[0.04] dark:bg-white/[0.05]">
+                                  arXiv: {ref.arxiv_id}
+                                </span>
+                              )}
+                              {!ref.arxiv_id && ref.doi && (
+                                <span
+                                  className="shrink-0 hidden xl:inline-block max-w-[130px] truncate text-[10px] font-mono text-muted dark:text-zinc-400 px-1.5 py-0.5 rounded bg-black/[0.04] dark:bg-white/[0.05]"
+                                  title={`DOI: ${ref.doi}`}
+                                >
+                                  DOI: {ref.doi}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* Column 2: Authors */}
+                        <td className="py-3 px-4 text-muted dark:text-zinc-400 align-middle">
+                          {authors.length > 0 ? (
+                            <p
+                              title={authors.join(", ")}
+                              className="truncate text-xs font-sans text-muted dark:text-zinc-400"
+                            >
+                              {authors.length <= 2
+                                ? authors.join(", ")
+                                : `${authors[0]} et al.`}
+                            </p>
+                          ) : (
+                            <span className="text-muted dark:text-zinc-500">—</span>
+                          )}
+                        </td>
+
+                        {/* Column 3: Year */}
+                        <td className="py-3 px-3 text-center align-middle font-mono">
+                          {year ? (
+                            <span className="inline-flex items-center justify-center min-w-[50px] px-2 py-0.5 rounded text-xs font-mono tabular-nums bg-black/5 dark:bg-[#181614] text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-[#282522]">
+                              {year}
+                            </span>
+                          ) : (
+                            <span className="text-muted dark:text-zinc-500">—</span>
+                          )}
+                        </td>
+
+                        {/* Column 4: Standardized Status Badge */}
+                        <td className="py-3 px-3 text-center align-middle">
+                          <div className="inline-flex justify-center">
+                            <AccessStatusBadge
+                              status={badgeStatus}
+                              className="min-w-[116px] justify-center whitespace-nowrap"
+                            />
+                          </div>
+                        </td>
+
+                        {/* Column 5: Actions */}
+                        <td className="py-3 px-4 text-right align-middle">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {isInSession ? (
+                              <button
+                                type="button"
+                                data-action="remove"
+                                data-testid={`remove-ref-btn-${ref.ref_index}`}
+                                disabled={isRemovingThis}
+                                onClick={() => handleRemove(ref)}
+                                aria-label="Remove reference from session"
+                                className="inline-flex items-center justify-center gap-1.5 min-w-[86px] h-7 px-2.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/50 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-900/40 text-red-700 dark:text-red-300 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50"
+                                title="Gỡ bài báo khỏi phiên đọc"
+                              >
+                                {isRemovingThis ? (
+                                  <RefreshCw className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-3 h-3 text-red-500" />
                                 )}
-                              </div>
+                                <span>Remove</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                data-action="ingest"
+                                data-testid={`ingest-ref-btn-${ref.ref_index}`}
+                                disabled={isCapacityExceeded || isIngestingThis}
+                                aria-label="Ingest reference into session"
+                                title={
+                                  isCapacityExceeded
+                                    ? "Phiên đọc đã đạt giới hạn tối đa 5 bài báo"
+                                    : "Nạp bài báo vào phiên đọc hiện tại"
+                                }
+                                onClick={() => handleIngest(ref.ref_index)}
+                                className={cn(
+                                  "inline-flex items-center justify-center gap-1.5 min-w-[86px] h-7 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed",
+                                  isOpenAccess
+                                    ? "bg-[#c15f3e] hover:bg-[#a94f32] text-white shadow-2xs"
+                                    : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 border border-[#e2dcd2] dark:border-[#33302b]"
+                                )}
+                              >
+                                {isIngestingThis ? (
+                                  <>
+                                    <RefreshCw className="w-3 h-3 animate-spin" />
+                                    <span>Ingesting...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Plus className="w-3 h-3" />
+                                    <span>Ingest</span>
+                                  </>
+                                )}
+                              </button>
                             )}
 
-                            {/* Abstract preview if available */}
-                            {ref.abstract && (
-                              <p className="text-[11px] text-muted dark:text-zinc-400 line-clamp-2 italic leading-relaxed pt-0.5">
-                                "{ref.abstract}"
-                              </p>
+                            {targetUrl !== "#" ? (
+                              <a
+                                href={targetUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="h-7 w-7 rounded-lg border border-[#e2dcd2] dark:border-[#33302b] text-muted hover:text-ink hover:bg-black/5 dark:hover:bg-white/5 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                                title="Mở liên kết ngoài trong tab mới"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            ) : (
+                              <span
+                                data-testid="external-link-spacer"
+                                aria-hidden="true"
+                                className="h-7 w-7 shrink-0 inline-block"
+                              />
                             )}
                           </div>
-                        </div>
-                      </td>
-
-                      {/* Column 2: Authors */}
-                      <td className="py-3.5 px-4 text-muted dark:text-zinc-400 align-middle">
-                        {authors.length > 0 ? (
-                          <p
-                            title={authors.join(", ")}
-                            className="block line-clamp-2 text-xs leading-snug font-sans text-zinc-600 dark:text-zinc-400"
-                          >
-                            {authors.length <= 2
-                              ? authors.join(", ")
-                              : `${authors[0]}, ${authors[1]} et\u00A0al.`}
-                          </p>
-                        ) : (
-                          <span className="text-muted dark:text-zinc-500">—</span>
-                        )}
-                      </td>
-
-                      {/* Column 3: Year */}
-                      <td className="py-3.5 px-3 text-center align-middle">
-                        {year ? (
-                          <span className="inline-flex items-center justify-center min-w-[52px] px-2 py-0.5 rounded text-[11px] font-mono tabular-nums bg-black/5 dark:bg-[#181614] text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-[#282522]">
-                            {year}
-                          </span>
-                        ) : (
-                          <span className="text-muted dark:text-zinc-500">—</span>
-                        )}
-                      </td>
-
-                      {/* Column 4: Standardized Status Badge */}
-                      <td className="py-3.5 px-3 text-center align-middle">
-                        <div className="inline-flex justify-center">
-                          <AccessStatusBadge
-                            status={badgeStatus}
-                            className="min-w-[118px] justify-center whitespace-nowrap"
-                          />
-                        </div>
-                      </td>
-
-                      {/* Column 5: Actions */}
-                      <td className="py-3.5 pl-3 pr-6 text-right align-middle">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          {isInSession ? (
-                            <button
-                              type="button"
-                              data-action="remove"
-                              data-testid={`remove-ref-btn-${ref.ref_index}`}
-                              disabled={isRemovingThis}
-                              onClick={() => handleRemove(ref)}
-                              aria-label="Remove reference from session"
-                              className="inline-flex items-center justify-center gap-1.5 min-w-[88px] h-7 px-2.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/50 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-900/40 text-red-700 dark:text-red-300 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50"
-                              title="Remove document from reading session"
-                            >
-                              {isRemovingThis ? (
-                                <RefreshCw className="w-3 h-3 animate-spin" />
-                              ) : (
-                                <Trash2 className="w-3 h-3 text-red-500" />
-                              )}
-                              <span>Remove</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              data-action="ingest"
-                              data-testid={`ingest-ref-btn-${ref.ref_index}`}
-                              disabled={isCapacityExceeded || isIngestingThis}
-                              aria-label="Ingest reference into session"
-                              title={
-                                isCapacityExceeded
-                                  ? "Session reached maximum capacity of 5 documents"
-                                  : "Ingest reference into active reading session"
-                              }
-                              onClick={() => handleIngest(ref.ref_index)}
-                              className={cn(
-                                "inline-flex items-center justify-center gap-1.5 min-w-[88px] h-7 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed",
-                                isOpenAccess
-                                  ? "bg-[#c15f3e] hover:bg-[#a94f32] text-white shadow-2xs"
-                                  : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 border border-[#e2dcd2] dark:border-[#33302b]"
-                              )}
-                            >
-                              {isIngestingThis ? (
-                                <>
-                                  <RefreshCw className="w-3 h-3 animate-spin" />
-                                  <span>Ingesting...</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Plus className="w-3 h-3" />
-                                  <span>Ingest</span>
-                                </>
-                              )}
-                            </button>
-                          )}
-
-                          {targetUrl !== "#" ? (
-                            <a
-                              href={targetUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="h-7 w-7 rounded-lg border border-[#e2dcd2] dark:border-[#33302b] text-muted hover:text-ink hover:bg-black/5 dark:hover:bg-white/5 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                              title="Open external link in new tab"
-                            >
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          ) : (
-                            <span
-                              data-testid="external-link-spacer"
-                              aria-hidden="true"
-                              className="h-7 w-7 shrink-0 inline-block"
-                            />
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
 
@@ -757,6 +829,7 @@ export function SmartReferenceDrawer({
                   <button
                     type="button"
                     data-testid="ref-pagination-prev"
+                    title="Trang trước"
                     disabled={safeCurrentPage <= 1}
                     onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                     className="h-7 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer flex items-center gap-1"
@@ -772,6 +845,7 @@ export function SmartReferenceDrawer({
                   <button
                     type="button"
                     data-testid="ref-pagination-next"
+                    title="Trang sau"
                     disabled={safeCurrentPage >= totalPages}
                     onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                     className="h-7 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer flex items-center gap-1"

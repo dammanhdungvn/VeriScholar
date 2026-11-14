@@ -459,6 +459,10 @@ class DocumentReferenceItemResponse(BaseModel):
         default=False,
         description="Whether reference is active in the current session",
     )
+    is_starred: bool = Field(
+        default=False,
+        description="Whether linked reference document is starred in user's My Library",
+    )
     resolved_document_id: UUID | None = Field(
         default=None,
         description="ID of resolved document if available",

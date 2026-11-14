@@ -23,6 +23,7 @@ export interface ResolvedReferenceCard {
   landing_url?: string | null;
   is_ingested?: boolean;
   is_in_session?: boolean;
+  is_starred?: boolean;
   resolved_document_id?: string | null;
 }
 

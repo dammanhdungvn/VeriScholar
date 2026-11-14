@@ -360,7 +360,8 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                   ? "bg-white dark:bg-[#1a1916] text-[#c15f3e] shadow-xs"
                   : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
               )}
-              title="Grid"
+              aria-label="Grid"
+              title="Chế độ xem lưới"
             >
               <LayoutGrid className="w-3.5 h-3.5" />
             </button>
@@ -378,7 +379,8 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                   ? "bg-white dark:bg-[#1a1916] text-[#c15f3e] shadow-xs"
                   : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
               )}
-              title="List"
+              aria-label="List"
+              title="Chế độ xem danh sách"
             >
               <ListIcon className="w-3.5 h-3.5" />
             </button>
@@ -389,7 +391,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
             type="button"
             onClick={() => navigate("/graph")}
             className="h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-1.5 border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] transition-colors cursor-pointer"
-            title="Open Knowledge Graph & Wiki"
+            title="Mở Không gian Graph & Wiki"
           >
             <Network className="w-3.5 h-3.5 text-[#c15f3e]" />
             <span className="hidden sm:inline">Graph Hub →</span>
@@ -569,7 +571,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                           data-testid={`folder-open-graph-${selectedFolder.id}`}
                           onClick={() => navigate(`/graph?folder=${selectedFolder.id}`)}
                           className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#201e1a] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] flex items-center gap-1.5 transition-colors cursor-pointer"
-                          title="View Graph ↗"
+                          title="Xem trên Graph ↗"
                         >
                           <Network className="w-3.5 h-3.5 text-[#c15f3e]" />
                           <span>View Graph ↗</span>
@@ -578,7 +580,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                           type="button"
                           onClick={() => setRenameFolderTarget(selectedFolder)}
                           className="p-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#322f2a] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 hover:bg-black/5 transition-colors cursor-pointer"
-                          title="Rename Folder"
+                          title="Đổi tên thư mục"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
@@ -742,7 +744,7 @@ function DocumentGrid({
                   <button
                     type="button"
                     data-testid={`doc-star-btn-${doc.id}`}
-                    title={Boolean(doc.starred_at || doc.is_starred) ? "Unstar paper" : "Star paper"}
+                    title={Boolean(doc.starred_at || doc.is_starred) ? "Bỏ đánh dấu sao" : "Đánh dấu sao"}
                     aria-label={Boolean(doc.starred_at || doc.is_starred) ? "Unstar paper" : "Star paper"}
                     onClick={(e) => onToggleStar(doc, e)}
                     className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
@@ -828,7 +830,7 @@ function DocumentGrid({
                         "p-1.5 rounded-lg text-muted hover:text-[#c15f3e] hover:bg-[#c15f3e]/10 cursor-pointer transition-colors",
                         focusedDocId === doc.id && "text-[#c15f3e] bg-[#c15f3e]/10"
                       )}
-                      title="View in Graph"
+                      title="Xem trên Graph"
                     >
                       <Share2 className="w-3.5 h-3.5" />
                     </button>
@@ -840,7 +842,7 @@ function DocumentGrid({
                         onMoveFolder(doc);
                       }}
                       className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink cursor-pointer transition-colors"
-                      title="Move to Folder"
+                      title="Chuyển vào thư mục"
                     >
                       <FolderInput className="w-3.5 h-3.5" />
                     </button>
@@ -849,7 +851,7 @@ function DocumentGrid({
                       data-testid={`doc-delete-btn-${doc.id}`}
                       onClick={(e) => onDelete(doc.id, e)}
                       className="p-1.5 rounded-lg hover:bg-rose-500/10 text-muted hover:text-rose-600 cursor-pointer transition-colors"
-                      title="Delete document"
+                      title="Xóa tài liệu"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -907,7 +909,7 @@ function DocumentGrid({
               <button
                 type="button"
                 data-testid={`doc-star-btn-${doc.id}`}
-                title={Boolean(doc.starred_at || doc.is_starred) ? "Unstar paper" : "Star paper"}
+                title={Boolean(doc.starred_at || doc.is_starred) ? "Bỏ đánh dấu sao" : "Đánh dấu sao"}
                 aria-label={Boolean(doc.starred_at || doc.is_starred) ? "Unstar paper" : "Star paper"}
                 onClick={(e) => onToggleStar(doc, e)}
                 className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
@@ -959,7 +961,7 @@ function DocumentGrid({
                   "p-1 rounded-lg text-muted hover:text-[#c15f3e] hover:bg-[#c15f3e]/10 cursor-pointer transition-colors",
                   focusedDocId === doc.id && "text-[#c15f3e] bg-[#c15f3e]/10"
                 )}
-                title="View in Graph"
+                title="Xem trên Graph"
               >
                 <Share2 className="w-3.5 h-3.5" />
               </button>
@@ -971,7 +973,7 @@ function DocumentGrid({
                   onMoveFolder(doc);
                 }}
                 className="p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink cursor-pointer transition-colors"
-                title="Move to Folder"
+                title="Chuyển vào thư mục"
               >
                 <FolderInput className="w-3.5 h-3.5" />
               </button>
@@ -980,7 +982,7 @@ function DocumentGrid({
                 data-testid={`doc-delete-btn-${doc.id}`}
                 onClick={(e) => onDelete(doc.id, e)}
                 className="p-1 rounded-lg hover:bg-rose-500/10 text-muted hover:text-rose-600 cursor-pointer transition-colors"
-                title="Delete document"
+                title="Xóa tài liệu"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>

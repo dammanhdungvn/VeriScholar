@@ -1332,7 +1332,7 @@ export function KnowledgeGraphCanvas({
                 onSelectNode?.(null);
               }}
               className="text-[11px] text-[#d97706] hover:underline cursor-pointer font-medium ml-1 shrink-0 font-sans"
-              title="Clear spotlight (click canvas background)"
+              title="Xóa tiêu điểm (nhấp nền đồ thị)"
             >
               Reset focus
             </button>
@@ -1442,7 +1442,7 @@ export function KnowledgeGraphCanvas({
             type="button"
             onClick={handleZoomIn}
             className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink dark:hover:text-zinc-100 cursor-pointer"
-            title="Zoom In"
+            title="Phóng to"
             aria-label="Zoom In"
           >
             <ZoomIn className="w-3.5 h-3.5" />
@@ -1451,7 +1451,7 @@ export function KnowledgeGraphCanvas({
             type="button"
             onClick={handleZoomOut}
             className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink dark:hover:text-zinc-100 cursor-pointer"
-            title="Zoom Out"
+            title="Thu nhỏ"
             aria-label="Zoom Out"
           >
             <ZoomOut className="w-3.5 h-3.5" />
@@ -1461,7 +1461,7 @@ export function KnowledgeGraphCanvas({
             type="button"
             onClick={handleReset}
             className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink dark:hover:text-zinc-100 cursor-pointer"
-            title="Reset View (Center)"
+            title="Đặt lại góc nhìn (Căn giữa)"
             aria-label="Reset View"
           >
             <RotateCcw className="w-3.5 h-3.5" />

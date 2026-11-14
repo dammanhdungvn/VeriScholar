@@ -478,7 +478,7 @@ export function PaperInspectionDrawer({
             type="button"
             onClick={() => onViewWiki(node)}
             className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#33302b] bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 hover:bg-[#f5f2eb] dark:hover:bg-[#282622] font-medium text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-            title="View in Wiki"
+            title="Mở trong Wiki"
           >
             <BookOpen className="w-3.5 h-3.5 text-[#c15f3e]" />
             <span className="hidden sm:inline">Wiki ↗</span>
@@ -504,7 +504,7 @@ export function PaperInspectionDrawer({
               !node.metadata?.document_id &&
               "flex-1"
           )}
-          title="Ask AI About Paper"
+          title="Hỏi AI về bài báo này"
         >
           <Sparkles className="w-3.5 h-3.5 text-[#c15f3e]" />
           <span>Ask AI About Paper</span>

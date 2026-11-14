@@ -295,7 +295,7 @@ describe("LibraryWorkspaceView Persistence & Minimalist Icons (Task 5)", () => {
     renderWithProviders(<LibraryWorkspaceView />);
 
     // Switch to List view
-    const listBtn = screen.getByTitle("List");
+    const listBtn = screen.getByRole("button", { name: "List" });
     fireEvent.click(listBtn);
 
     await waitFor(() => {

@@ -155,6 +155,7 @@ export interface DocumentReferenceItem {
   pdf_url?: string | null;
   landing_url?: string | null;
   is_in_session: boolean;
+  is_starred?: boolean;
   resolved_document_id?: string | null;
 }
 
@@ -232,6 +233,14 @@ export interface DocumentStarResponseData {
   is_persistent: boolean;
   folder_id?: string | null;
   updated_at: string;
+}
+
+export interface DocumentToggleStarResponseData {
+  document_id: string;
+  is_starred: boolean;
+  starred_at?: string | null;
+  folder_id?: string | null;
+  graph_extraction_status?: string;
 }
 
 /**

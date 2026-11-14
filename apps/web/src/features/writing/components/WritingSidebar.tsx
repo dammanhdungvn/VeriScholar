@@ -155,7 +155,7 @@ export function WritingSidebar({
           data-testid="sidebar-collapse-btn"
           onClick={toggleFileTree}
           className="p-1.5 rounded-md hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer shrink-0"
-          title="Hide Sidebar"
+          title="Ẩn thanh tệp"
         >
           <PanelLeftClose className="w-4 h-4" />
         </button>
@@ -171,7 +171,7 @@ export function WritingSidebar({
               data-testid="sidebar-new-file-btn"
               onClick={handleAddNewFile}
               className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-ink dark:text-zinc-200 flex items-center gap-1 cursor-pointer transition-colors"
-              title="Add File"
+              title="Thêm tệp mới"
             >
               <FilePlus className="w-3.5 h-3.5 text-[#c15f3e]" />
               <span>+ File</span>
@@ -185,7 +185,7 @@ export function WritingSidebar({
                 else openAssetModal();
               }}
               className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-ink dark:text-zinc-200 flex items-center gap-1 cursor-pointer transition-colors ml-auto"
-              title="Upload Assets (.bib, .png, .sty)"
+              title="Tải tài nguyên lên (.bib, .png, .sty)"
             >
               <Upload className="w-3.5 h-3.5 text-[#c15f3e]" />
               <span>Upload</span>
@@ -297,7 +297,7 @@ export function WritingSidebar({
                   item.type === "subsection" && "pl-5 text-muted dark:text-zinc-300 text-[11px]",
                   item.type === "subsubsection" && "pl-8 text-muted/80 dark:text-zinc-400 text-[10px]"
                 )}
-                title={`Line ${item.line}`}
+                title={`Dòng ${item.line}`}
               >
                 <span className="text-[10px] font-mono text-[#c15f3e] opacity-60 group-hover:opacity-100 pt-0.5">
                   L{item.line}

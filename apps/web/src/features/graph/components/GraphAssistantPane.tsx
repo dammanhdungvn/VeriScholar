@@ -546,7 +546,7 @@ export function GraphAssistantPane({
               data-testid="close-assistant-pane-btn"
               onClick={onToggleOpen}
               className="p-1.5 rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer"
-              title="Close AI Assistant (X)"
+              title="Đóng AI Assistant (X)"
               aria-label="Close AI Assistant"
             >
               <X className="w-4 h-4" />

@@ -256,7 +256,7 @@ describe("LibraryWorkspaceViewFix (Task 6)", () => {
       });
 
       // Active button check
-      const listBtn = screen.getByTitle("List");
+      const listBtn = screen.getByRole("button", { name: "List" });
       expect(listBtn).toHaveClass("text-[#c15f3e]");
 
       // Table should be rendered in list view
@@ -334,8 +334,8 @@ describe("LibraryWorkspaceViewFix (Task 6)", () => {
         expect(screen.getByText("Attention Is All You Need")).toBeInTheDocument();
       });
 
-      const gridBtn = screen.getByTitle("Grid");
-      const listBtn = screen.getByTitle("List");
+      const gridBtn = screen.getByRole("button", { name: "Grid" });
+      const listBtn = screen.getByRole("button", { name: "List" });
 
       // Toggle to grid
       fireEvent.click(gridBtn);
@@ -361,7 +361,7 @@ describe("LibraryWorkspaceViewFix (Task 6)", () => {
         expect(screen.getByText("Attention Is All You Need")).toBeInTheDocument();
       });
 
-      const gridBtn = screen.getByTitle("Grid");
+      const gridBtn = screen.getByRole("button", { name: "Grid" });
       expect(gridBtn).toHaveClass("text-[#c15f3e]");
       expect(screen.queryByRole("table")).not.toBeInTheDocument();
     });
@@ -476,7 +476,7 @@ describe("LibraryWorkspaceViewFix (Task 6)", () => {
       });
 
       const starBtn = screen.getByTestId("doc-star-btn-doc-starred-1");
-      expect(starBtn.getAttribute("title")).toMatch(/Unstar paper|Bỏ yêu thích/i);
+      expect(starBtn.getAttribute("title")).toMatch(/Unstar paper|Bỏ yêu thích|Bỏ đánh dấu sao/i);
 
       fireEvent.click(starBtn);
 

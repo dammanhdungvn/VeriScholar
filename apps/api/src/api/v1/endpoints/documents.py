@@ -47,6 +47,10 @@ from api.schemas.envelope import ResponseMeta, SingleResponseEnvelope
 from api.schemas.error import ErrorResponse
 from api.services.document_service import DocumentService
 from api.services.graph_extraction_service import GraphExtractionService
+from api.services.reference_materializer import (
+    get_or_create_reference_document,
+    ingest_reference_tier2_background,
+)
 from core.domain.entities.document import DocumentStage, DocumentStatus
 from core.ports.academic_resolver import IAcademicSearchResolverPort
 from core.ports.idempotency import IIdempotencyPort
@@ -1142,11 +1146,26 @@ async def get_document_references(
     ref_res = await db.execute(ref_stmt)
     ref_items = list(ref_res.scalars().all())
 
+    # Batch-fetch starred status for already materialized reference documents
+    resolved_ids = [item.resolved_document_id for item in ref_items if item.resolved_document_id]
+    starred_doc_ids: set[UUID] = set()
+    if resolved_ids:
+        starred_stmt = select(DocumentModel.id).where(
+            DocumentModel.id.in_(resolved_ids),
+            DocumentModel.user_id == current_user.id,
+            DocumentModel.is_starred.is_(True),
+        )
+        starred_res = await db.execute(starred_stmt)
+        starred_doc_ids = set(starred_res.scalars().all())
+
     # 4. Resolve presence and pdf_urls
     items_out: list[DocumentReferenceItemResponse] = []
     for item in ref_items:
         is_in_sess = bool(
             item.resolved_document_id and item.resolved_document_id in session_doc_ids
+        )
+        is_item_starred = bool(
+            item.resolved_document_id and item.resolved_document_id in starred_doc_ids
         )
         pdf_url = None
         access_status = "open_access_pdf"
@@ -1172,6 +1191,7 @@ async def get_document_references(
                 access_status=access_status,
                 pdf_url=pdf_url,
                 is_in_session=is_in_sess,
+                is_starred=is_item_starred,
                 resolved_document_id=item.resolved_document_id,
             )
         )
@@ -1183,6 +1203,133 @@ async def get_document_references(
             total_references=len(items_out),
             references=items_out,
         ),
+        meta=ResponseMeta(),
+    )
+
+
+@router.post(
+    "/{document_id}/references/{ref_index}:toggle-star",
+    status_code=status.HTTP_200_OK,
+    response_model=DocumentToggleStarEnvelope,
+    summary="Lưu hoặc bỏ đánh dấu sao bài báo tham khảo vào My Library",
+    description=(
+        "Lưu trực tiếp một bài báo tham khảo vào My Library (is_persistent=True, is_starred=True) "
+        "hoặc đảo ngược trạng thái đánh dấu sao mà không phụ thuộc giới hạn 5 bài của phiên đọc."
+    ),
+    responses={
+        200: {"description": "Cập nhật trạng thái star thành công."},
+        404: {
+            "model": ErrorResponse,
+            "description": "Không tìm thấy bài báo nguồn hoặc mục tham khảo.",
+        },
+    },
+)
+async def toggle_star_reference(
+    document_id: UUID = Path(..., description="UUID bài báo nguồn chứa danh mục tham khảo"),
+    ref_index: int = Path(..., ge=1, description="Chỉ số 1-indexed của tài liệu tham khảo"),
+    background_tasks: BackgroundTasks = None,  # type: ignore[assignment]
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    doc_service: DocumentService = Depends(get_document_service),
+    resolver: IAcademicSearchResolverPort = Depends(get_academic_resolver),
+    graph_extraction_service: GraphExtractionService = Depends(get_graph_extraction_service),
+) -> DocumentToggleStarEnvelope:
+    """Save or toggle star status of a reference item directly into user's My Library."""
+    if background_tasks is None:
+        background_tasks = BackgroundTasks()
+
+    # 1. Enforce source document ownership
+    src_stmt = select(DocumentModel).where(
+        DocumentModel.id == document_id,
+        DocumentModel.user_id == current_user.id,
+    )
+    src_doc = (await db.execute(src_stmt)).scalar_one_or_none()
+    if not src_doc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "DOCUMENT_NOT_FOUND",
+                "message": f"Tài liệu '{document_id}' không tồn tại hoặc không thuộc quyền sở hữu.",
+            },
+        )
+
+    # 2. Fetch reference item
+    ref_stmt = select(ReferenceItemModel).where(
+        ReferenceItemModel.document_id == document_id,
+        ReferenceItemModel.ref_index == ref_index,
+    )
+    ref_item = (await db.execute(ref_stmt)).scalar_one_or_none()
+    if not ref_item:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "REFERENCE_ITEM_NOT_FOUND",
+                "message": f"Không tìm thấy mục tài liệu tham khảo #{ref_index}.",
+            },
+        )
+
+    # 3. Materialize or toggle star status on linked DocumentModel
+    target_doc, pdf_url, created_new = await get_or_create_reference_document(
+        db,
+        ref_item=ref_item,
+        user_id=current_user.id,
+        is_persistent=True,
+        is_starred=True,
+    )
+    now = datetime.now(timezone.utc)
+    if created_new:
+        graph_extraction_status = "queued"
+    elif bool(target_doc.is_starred):
+        target_doc.is_starred = False
+        target_doc.starred_at = None
+        graph_extraction_status = "pruned"
+    else:
+        target_doc.is_starred = True
+        target_doc.starred_at = now
+        target_doc.is_persistent = True
+        graph_extraction_status = "queued"
+
+    await db.commit()
+    await db.refresh(target_doc)
+
+    # 4. Trigger background ingestion / graph extraction when newly starred
+    if created_new:
+        background_tasks.add_task(
+            ingest_reference_tier2_background,
+            target_doc.id,
+            current_user.id,
+            pdf_url,
+            doc_service,
+            raw_text=ref_item.raw_text,
+            doi=ref_item.doi,
+            arxiv_id=ref_item.arxiv_id,
+            title=ref_item.parsed_title,
+            resolver=resolver,
+        )
+    elif target_doc.is_starred:
+        background_tasks.add_task(
+            run_graph_extraction_background,
+            document_id=target_doc.id,
+            user_id=current_user.id,
+            graph_extraction_service=graph_extraction_service,
+        )
+
+    data_payload = DocumentToggleStarResponseData(
+        document_id=target_doc.id,
+        is_starred=bool(target_doc.is_starred),
+        starred_at=target_doc.starred_at,
+        folder_id=target_doc.folder_id,
+        graph_extraction_status=graph_extraction_status,
+    )
+
+    return DocumentToggleStarEnvelope(
+        success=True,
+        data=data_payload,
+        document_id=target_doc.id,
+        is_starred=bool(target_doc.is_starred),
+        starred_at=target_doc.starred_at,
+        folder_id=target_doc.folder_id,
+        graph_extraction_status=graph_extraction_status,
         meta=ResponseMeta(),
     )
 

@@ -155,7 +155,7 @@ describe("DashboardContainer Session Document Lifecycle", () => {
       </QueryClientProvider>
     );
 
-    const newChatButton = screen.getByTitle("New Session");
+    const newChatButton = screen.getByRole("button", { name: "New Session" });
     fireEvent.click(newChatButton);
 
     expect(useReaderStore.getState().openDocumentIds).toEqual([]);

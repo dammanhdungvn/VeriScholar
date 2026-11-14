@@ -41,7 +41,7 @@ export function WritingSelectionPopover({
         data-testid="selection-add-to-chat-btn"
         onClick={() => onAddToChat?.(selectedText)}
         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-zinc-200 hover:text-white hover:bg-white/10 transition-colors cursor-pointer text-[11px] font-medium"
-        title="Add quoted excerpt to chat input"
+        title="Đưa đoạn trích vào khung chat"
       >
         <MessageSquarePlus className="w-3.5 h-3.5 text-coral-400" />
         <span>Add to Chat</span>
@@ -54,7 +54,7 @@ export function WritingSelectionPopover({
         data-testid="selection-ask-ai-btn"
         onClick={() => onAskAi?.(selectedText)}
         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-zinc-200 hover:text-white hover:bg-white/10 transition-colors cursor-pointer text-[11px] font-medium"
-        title="Ask AI Copilot about this section"
+        title="Hỏi AI Copilot về đoạn này"
       >
         <Sparkles className="w-3.5 h-3.5 text-sky-400" />
         <span>Ask AI</span>

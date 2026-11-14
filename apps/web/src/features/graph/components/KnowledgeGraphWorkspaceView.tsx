@@ -398,7 +398,7 @@ export function KnowledgeGraphWorkspaceView({
                 ? "bg-[#c15f3e]/10 border-[#c15f3e]/30 text-[#c15f3e]"
                 : "bg-white dark:bg-[#201e1a] border-[#e2dcd2] dark:border-[#322f2a] text-muted hover:text-ink"
             )}
-            title="AI Graph Assistant"
+            title="Mở / đóng AI Graph Assistant"
             aria-label="AI Graph Assistant"
           >
             <Sparkles className="w-3.5 h-3.5 text-[#c15f3e]" />
@@ -532,7 +532,7 @@ export function KnowledgeGraphWorkspaceView({
                 setIsDraggingAssistant(true);
               }}
               className="absolute inset-y-0 -left-1.5 w-3 cursor-col-resize hover:bg-coral-500/25 active:bg-coral-500/40 transition-colors z-30 flex items-center justify-center group touch-none select-none"
-              title="Drag to resize assistant (320px - 850px)"
+              title="Kéo để thay đổi kích thước khung trợ lý (320px - 850px)"
             >
               <div className="w-0.5 h-8 rounded-full bg-stone-300 dark:bg-stone-600 group-hover:bg-coral-500 transition-colors" />
             </div>
@@ -564,7 +564,7 @@ export function KnowledgeGraphWorkspaceView({
             onClick={() => setIsAssistantOpen(true)}
             className="fixed bottom-20 right-6 z-30 px-3.5 py-2.5 rounded-full bg-[#1c1b18] text-[#fdfcf9] dark:bg-[#fdfcf9] dark:text-[#1c1b18] shadow-lg border border-[#e2dcd2]/20 dark:border-[#322f2a] text-xs font-medium flex items-center gap-2 hover:scale-105 active:scale-95 transition-all cursor-pointer"
             aria-label="AI Graph Assistant"
-            title="AI Graph Assistant"
+            title="Mở / đóng AI Graph Assistant"
           >
             <Sparkles className="w-4 h-4 text-[#c15f3e]" />
             <span>AI Graph Assistant</span>

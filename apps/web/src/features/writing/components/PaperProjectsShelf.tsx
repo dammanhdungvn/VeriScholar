@@ -248,7 +248,7 @@ export function PaperProjectsShelf() {
                         type="button"
                         data-testid={`export-paper-${draft.id}`}
                         onClick={(e) => handleExportTex(draft, e)}
-                        title="Download .tex source"
+                        title="Tải mã nguồn .tex"
                         className="p-1.5 rounded-lg text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
@@ -262,7 +262,7 @@ export function PaperProjectsShelf() {
                           e.stopPropagation();
                           setDeletingDraftId(draft.id);
                         }}
-                        title="Delete paper"
+                        title="Xóa bản thảo"
                         className="p-1.5 rounded-lg text-muted hover:text-rose-600 hover:bg-rose-500/10 transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
