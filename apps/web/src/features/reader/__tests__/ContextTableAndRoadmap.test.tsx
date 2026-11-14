@@ -397,4 +397,47 @@ describe("SmartReferenceDrawer 5-Column Paginated Table", () => {
       expect(screen.getByText(/Attention Is All You Need/i)).toBeInTheDocument();
     });
   });
+
+  it("maintains fixed table alignment and uniform action slot spacing for rows without external links", () => {
+    const mixedReferences = [
+      ...mockReferences,
+      {
+        ref_index: 4,
+        raw_text: "Le (2017).",
+        parsed_title: "Le",
+        parsed_authors: ["Denny Britz", "Anna Goldie", "Minh-Thang Luong"],
+        parsed_year: 2017,
+        doi: null,
+        arxiv_id: null,
+        access_status: "unverified",
+        pdf_url: null,
+        landing_url: null,
+        is_in_session: false,
+        resolved_document_id: null,
+      },
+    ];
+
+    render(
+      <SmartReferenceDrawer
+        isOpen={true}
+        onClose={vi.fn()}
+        documentId="source-doc-id"
+        sessionId="active-session-id"
+        references={mixedReferences as any}
+      />
+    );
+
+    const table = screen.getByRole("table", { name: /Academic references data table/i });
+    expect(table).toHaveClass("table-fixed");
+
+    // Row 4 has no external URL, so its Actions cell must still reserve a w-7 spacer slot
+    // keeping Ingest buttons aligned with rows that have an external link icon.
+    const row4 = screen.getByTestId("ref-row-4");
+    const spacer = row4.querySelector("[data-testid='external-link-spacer']");
+    expect(spacer).toBeInTheDocument();
+    expect(spacer).toHaveClass("w-7");
+
+    // Index badge uses fixed-width tabular-nums so [10] doesn't shift titles
+    expect(row4.querySelector("[data-testid='ref-index-4']")).toHaveClass("tabular-nums");
+  });
 });

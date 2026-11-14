@@ -351,11 +351,11 @@ export function SmartReferenceDrawer({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
     >
-      <div className="w-full max-w-5xl max-h-[90vh] bg-canvas dark:bg-[#181715] rounded-xl shadow-2xl border border-hairline dark:border-[#2f2b26] flex flex-col overflow-hidden text-ink dark:text-zinc-100">
+      <div className="w-full max-w-6xl max-h-[88vh] bg-canvas dark:bg-[#181715] rounded-xl shadow-2xl border border-hairline dark:border-[#2f2b26] flex flex-col overflow-hidden text-ink dark:text-zinc-100">
         {/* Drawer Header */}
-        <div className="h-14 px-5 border-b border-hairline dark:border-[#2f2b26] flex items-center justify-between shrink-0 bg-surface-cream/50 dark:bg-[#1d1b18]">
+        <div className="h-14 px-6 border-b border-hairline dark:border-[#2f2b26] flex items-center justify-between shrink-0 bg-surface-cream/50 dark:bg-[#1d1b18]">
           <div className="flex items-center gap-2.5">
             <div className="p-1.5 rounded-lg bg-primary/10 text-primary">
               <BookMarked className="w-4 h-4" />
@@ -366,7 +366,7 @@ export function SmartReferenceDrawer({
                 <span className="sr-only">Tài liệu Tham khảo & Đọc Sâu (PRD §3.3)</span>
               </h3>
             </div>
-            <span className="ml-2 px-2 py-0.5 rounded-full text-xs font-mono font-semibold bg-zinc-200/70 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
+            <span className="ml-1.5 px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold tabular-nums bg-zinc-200/70 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
               {baseReferences.length} bài
             </span>
           </div>
@@ -403,23 +403,33 @@ export function SmartReferenceDrawer({
         </div>
 
         {/* Filter bar */}
-        <div className="px-5 py-2.5 border-b border-hairline/80 dark:border-[#282522] bg-[#fbf9f5] dark:bg-[#1a1917] flex items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
+        <div className="px-6 py-3 border-b border-hairline/80 dark:border-[#282522] bg-[#fbf9f5] dark:bg-[#1a1917] flex items-center justify-between gap-4 shrink-0">
+          <div className="relative flex-1 max-w-xl">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Lọc theo tiêu đề, tác giả, arXiv, DOI..."
               aria-label="Tìm kiếm trong danh mục tham khảo"
-              className="w-full pl-8 pr-3 py-1 text-xs rounded-md border border-[#e5dfd4] dark:border-[#38332c] bg-white dark:bg-[#201e1b] outline-none focus:border-primary text-ink dark:text-zinc-100 placeholder:text-muted"
+              className="w-full h-8 pl-8.5 pr-8 text-xs rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white dark:bg-[#201e1b] outline-none focus:border-primary text-ink dark:text-zinc-100 placeholder:text-muted transition-colors"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="Xóa từ khóa lọc"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-muted hover:text-ink cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-muted">
+          <div className="flex items-center gap-2 text-xs text-muted shrink-0">
             <span>
               Đang mở:{" "}
-              <strong className="text-ink dark:text-zinc-100 font-semibold font-mono">
+              <strong className="text-ink dark:text-zinc-100 font-semibold font-mono tabular-nums">
                 {currentDocCount}/5
               </strong>
             </span>
@@ -441,24 +451,24 @@ export function SmartReferenceDrawer({
             </div>
           ) : (
             <table
-              className="w-full text-left text-xs border-collapse"
+              className="table-fixed w-full text-left text-xs border-collapse"
               aria-label="Academic references data table"
             >
               <thead>
                 <tr className="border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f8f6f0] dark:bg-[#181715] text-muted dark:text-zinc-400 text-[11px] font-medium sticky top-0 z-10 backdrop-blur-xs">
-                  <th scope="col" className="py-3 px-4 text-left">
+                  <th scope="col" className="py-3 pl-6 pr-4 text-left">
                     Document
                   </th>
-                  <th scope="col" className="py-3 px-4 text-left w-48 sm:w-56">
+                  <th scope="col" className="py-3 px-4 text-left w-[220px] lg:w-[248px]">
                     Authors
                   </th>
-                  <th scope="col" className="py-3 px-4 text-center w-24">
+                  <th scope="col" className="py-3 px-3 text-center w-[76px]">
                     Year
                   </th>
-                  <th scope="col" className="py-3 px-4 text-center w-36">
+                  <th scope="col" className="py-3 px-3 text-center w-[144px]">
                     Status
                   </th>
-                  <th scope="col" className="py-3 px-4 text-right w-36">
+                  <th scope="col" className="py-3 pl-3 pr-6 text-right w-[156px]">
                     Actions
                   </th>
                 </tr>
@@ -518,27 +528,34 @@ export function SmartReferenceDrawer({
                       )}
                     >
                       {/* Column 1: Document */}
-                      <td className="py-3 px-4 font-medium text-ink dark:text-zinc-200 align-top">
-                        <div className="flex items-start gap-2.5">
-                          <span className="font-mono text-[11px] font-semibold text-muted shrink-0 mt-0.5">
+                      <td className="py-3.5 pl-6 pr-4 font-medium text-ink dark:text-zinc-200 align-middle">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <span
+                            data-testid={`ref-index-${ref.ref_index}`}
+                            className="w-8 shrink-0 text-right font-mono text-[11px] font-semibold tabular-nums text-muted pt-0.5"
+                          >
                             [{ref.ref_index}]
                           </span>
                           <div className="space-y-1 flex-1 min-w-0">
                             <h4
-                              className="font-serif font-bold text-ink dark:text-zinc-100 line-clamp-2 leading-snug"
+                              className="font-serif font-semibold text-[13px] text-ink dark:text-zinc-100 line-clamp-2 leading-snug break-words"
                               title={title}
                             >
                               {title}
                             </h4>
 
                             {/* Direct identifiers: DOI & arXiv */}
-                            <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono text-muted dark:text-zinc-400">
-                              {ref.arxiv_id && <span>arXiv: {ref.arxiv_id}</span>}
-                              {ref.doi && <span>DOI: {ref.doi}</span>}
-                              {ref.citation_count !== undefined && ref.citation_count !== null && (
-                                <span>• {ref.citation_count.toLocaleString()} citations</span>
-                              )}
-                            </div>
+                            {(ref.arxiv_id ||
+                              ref.doi ||
+                              (ref.citation_count !== undefined && ref.citation_count !== null)) && (
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono text-muted dark:text-zinc-400">
+                                {ref.arxiv_id && <span>arXiv: {ref.arxiv_id}</span>}
+                                {ref.doi && <span className="truncate max-w-[260px]">DOI: {ref.doi}</span>}
+                                {ref.citation_count !== undefined && ref.citation_count !== null && (
+                                  <span>• {ref.citation_count.toLocaleString()} citations</span>
+                                )}
+                              </div>
+                            )}
 
                             {/* Abstract preview if available */}
                             {ref.abstract && (
@@ -551,25 +568,25 @@ export function SmartReferenceDrawer({
                       </td>
 
                       {/* Column 2: Authors */}
-                      <td className="py-3 px-4 text-muted dark:text-zinc-400 align-top">
+                      <td className="py-3.5 px-4 text-muted dark:text-zinc-400 align-middle">
                         {authors.length > 0 ? (
-                          <span
+                          <p
                             title={authors.join(", ")}
-                            className="line-clamp-2 max-w-[220px] text-xs font-sans"
+                            className="block line-clamp-2 text-xs leading-snug font-sans text-zinc-600 dark:text-zinc-400"
                           >
                             {authors.length <= 2
                               ? authors.join(", ")
-                              : `${authors[0]}, ${authors[1]} et al.`}
-                          </span>
+                              : `${authors[0]}, ${authors[1]} et\u00A0al.`}
+                          </p>
                         ) : (
-                          "—"
+                          <span className="text-muted dark:text-zinc-500">—</span>
                         )}
                       </td>
 
                       {/* Column 3: Year */}
-                      <td className="py-3 px-4 text-center align-top">
+                      <td className="py-3.5 px-3 text-center align-middle">
                         {year ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-black/5 dark:bg-[#181614] text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-[#282522]">
+                          <span className="inline-flex items-center justify-center min-w-[52px] px-2 py-0.5 rounded text-[11px] font-mono tabular-nums bg-black/5 dark:bg-[#181614] text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-[#282522]">
                             {year}
                           </span>
                         ) : (
@@ -578,15 +595,18 @@ export function SmartReferenceDrawer({
                       </td>
 
                       {/* Column 4: Standardized Status Badge */}
-                      <td className="py-3 px-4 text-center align-top">
+                      <td className="py-3.5 px-3 text-center align-middle">
                         <div className="inline-flex justify-center">
-                          <AccessStatusBadge status={badgeStatus} />
+                          <AccessStatusBadge
+                            status={badgeStatus}
+                            className="min-w-[118px] justify-center whitespace-nowrap"
+                          />
                         </div>
                       </td>
 
                       {/* Column 5: Actions */}
-                      <td className="py-3 px-4 text-right align-top">
-                        <div className="flex items-center justify-end gap-1.5">
+                      <td className="py-3.5 pl-3 pr-6 text-right align-middle">
+                        <div className="inline-flex items-center justify-end gap-1.5">
                           {isInSession ? (
                             <button
                               type="button"
@@ -595,7 +615,7 @@ export function SmartReferenceDrawer({
                               disabled={isRemovingThis}
                               onClick={() => handleRemove(ref)}
                               aria-label="Remove reference from session"
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/50 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-900/40 text-red-700 dark:text-red-300 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+                              className="inline-flex items-center justify-center gap-1.5 min-w-[88px] h-7 px-2.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/50 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-900/40 text-red-700 dark:text-red-300 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50"
                               title="Remove document from reading session"
                             >
                               {isRemovingThis ? (
@@ -619,7 +639,7 @@ export function SmartReferenceDrawer({
                               }
                               onClick={() => handleIngest(ref.ref_index)}
                               className={cn(
-                                "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed",
+                                "inline-flex items-center justify-center gap-1.5 min-w-[88px] h-7 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed",
                                 isOpenAccess
                                   ? "bg-[#c15f3e] hover:bg-[#a94f32] text-white shadow-2xs"
                                   : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 border border-[#e2dcd2] dark:border-[#33302b]"
@@ -639,7 +659,7 @@ export function SmartReferenceDrawer({
                             </button>
                           )}
 
-                          {targetUrl !== "#" && (
+                          {targetUrl !== "#" ? (
                             <a
                               href={targetUrl}
                               target="_blank"
@@ -649,6 +669,12 @@ export function SmartReferenceDrawer({
                             >
                               <ExternalLink className="w-3 h-3" />
                             </a>
+                          ) : (
+                            <span
+                              data-testid="external-link-spacer"
+                              aria-hidden="true"
+                              className="h-7 w-7 shrink-0 inline-block"
+                            />
                           )}
                         </div>
                       </td>
@@ -660,69 +686,14 @@ export function SmartReferenceDrawer({
           )}
         </div>
 
-        {/* Pagination Footer */}
-        {filteredReferences.length > 0 && (
-          <div className="px-5 py-2.5 border-t border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fbf9f5] dark:bg-[#181715] flex flex-wrap items-center justify-between gap-3 shrink-0">
-            <div className="flex items-center gap-3 text-xs text-muted dark:text-zinc-400">
-              <span data-testid="ref-pagination-info">
-                Showing <strong className="text-ink dark:text-zinc-200 font-mono">{startIndex + 1}</strong> to{" "}
-                <strong className="text-ink dark:text-zinc-200 font-mono">{endIndex}</strong> of{" "}
-                <strong className="text-ink dark:text-zinc-200 font-mono">{totalItems}</strong> references
-              </span>
-
-              <div className="flex items-center gap-1.5 ml-2">
-                <span className="text-[11px]">Show:</span>
-                <select
-                  aria-label="Rows per page"
-                  value={pageSize}
-                  onChange={(e) => setPageSize(Number(e.target.value))}
-                  className="h-7 px-2 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 outline-none cursor-pointer font-mono"
-                >
-                  <option value={10}>10</option>
-                  <option value={15}>15</option>
-                  <option value={20}>20</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                data-testid="ref-pagination-prev"
-                disabled={safeCurrentPage <= 1}
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                className="h-7 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer flex items-center gap-1"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-                <span>Prev</span>
-              </button>
-
-              <span className="px-2 text-xs font-mono text-muted dark:text-zinc-400">
-                Page {safeCurrentPage} of {totalPages}
-              </span>
-
-              <button
-                type="button"
-                data-testid="ref-pagination-next"
-                disabled={safeCurrentPage >= totalPages}
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                className="h-7 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer flex items-center gap-1"
-              >
-                <span>Next</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Footer Actions & Capacity Constraint */}
-        <div className="p-4 border-t border-hairline dark:border-[#2f2b26] bg-[#fbf9f5] dark:bg-[#1a1917] space-y-3 shrink-0">
+        {/* Unified Footer: Alerts, Pagination, Capacity & Close */}
+        <div className="px-6 py-3 border-t border-hairline dark:border-[#2f2b26] bg-[#fbf9f5] dark:bg-[#1a1917] space-y-2.5 shrink-0">
           {/* Warning Banner if capacity exceeded */}
           {isCapacityExceeded && (
             <div
               role="alert"
               data-testid="capacity-warning-banner"
-              className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/60 text-amber-900 dark:text-amber-200 text-xs flex items-center gap-2.5 animate-in fade-in"
+              className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/60 text-amber-900 dark:text-amber-200 text-xs flex items-center gap-2.5 animate-in fade-in"
             >
               <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
               <span className="leading-snug">
@@ -742,30 +713,80 @@ export function SmartReferenceDrawer({
             </div>
           )}
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            {/* Session Capacity Counter */}
-            <div
-              data-testid="session-capacity-info"
-              className="text-xs text-muted dark:text-zinc-400"
-            >
-              Đang mở:{" "}
-              <strong className="text-ink dark:text-zinc-100 font-mono font-semibold">
-                {currentDocCount}/5
-              </strong>{" "}
-              bài. Còn trống:{" "}
-              <strong className="text-ink dark:text-zinc-100 font-mono font-semibold">
-                {remainingCapacity}
-              </strong>{" "}
-              bài.
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* Left: Pagination summary + Page size + Session capacity */}
+            <div className="flex flex-wrap items-center gap-3 text-xs text-muted dark:text-zinc-400">
+              {filteredReferences.length > 0 && (
+                <>
+                  <span data-testid="ref-pagination-info" className="tabular-nums">
+                    Showing <strong className="text-ink dark:text-zinc-200 font-mono">{startIndex + 1}</strong> to{" "}
+                    <strong className="text-ink dark:text-zinc-200 font-mono">{endIndex}</strong> of{" "}
+                    <strong className="text-ink dark:text-zinc-200 font-mono">{totalItems}</strong> references
+                  </span>
+
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px]">Show:</span>
+                    <select
+                      aria-label="Rows per page"
+                      value={pageSize}
+                      onChange={(e) => setPageSize(Number(e.target.value))}
+                      className="h-7 px-2 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 outline-none cursor-pointer font-mono"
+                    >
+                      <option value={10}>10</option>
+                      <option value={15}>15</option>
+                      <option value={20}>20</option>
+                    </select>
+                  </div>
+
+                  <span aria-hidden="true" className="text-hairline dark:text-[#33302b]">|</span>
+                </>
+              )}
+
+              <span data-testid="session-capacity-info" className="tabular-nums">
+                Còn trống:{" "}
+                <strong className="text-ink dark:text-zinc-100 font-mono font-semibold">
+                  {remainingCapacity}/5
+                </strong>
+              </span>
             </div>
 
-            {/* Action Buttons */}
-            <div className="flex items-center justify-end gap-2.5">
+            {/* Right: Pagination controls + Close button */}
+            <div className="flex items-center gap-2 ml-auto">
+              {filteredReferences.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="ref-pagination-prev"
+                    disabled={safeCurrentPage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="h-7 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer flex items-center gap-1"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Prev</span>
+                  </button>
+
+                  <span className="px-2 text-xs font-mono tabular-nums text-muted dark:text-zinc-400">
+                    Page {safeCurrentPage} of {totalPages}
+                  </span>
+
+                  <button
+                    type="button"
+                    data-testid="ref-pagination-next"
+                    disabled={safeCurrentPage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="h-7 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer flex items-center gap-1"
+                  >
+                    <span>Next</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               <button
                 type="button"
                 data-testid="close-drawer-footer-btn"
                 onClick={onClose}
-                className="px-4 py-2 rounded-lg border border-hairline dark:border-[#38332c] hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink text-xs font-medium transition-colors cursor-pointer"
+                className="h-7 px-3 rounded-lg border border-hairline dark:border-[#38332c] hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink text-xs font-medium transition-colors cursor-pointer"
               >
                 Đóng
               </button>
