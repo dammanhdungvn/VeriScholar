@@ -1958,9 +1958,8 @@ class DocumentService:
                         if norm_ar:
                             preserved_links[f"arxiv:{norm_ar}"] = item.resolved_document_id
                     if item.parsed_title:
-                        title_key = f"title:{item.parsed_title.strip().lower()}"
-                        preserved_links[title_key] = item.resolved_document_id
-                    preserved_links[f"ref_index:{item.ref_index}"] = item.resolved_document_id
+                        title_norm = re.sub(r"\W+", " ", item.parsed_title.strip().lower()).strip()
+                        preserved_links[f"title:{title_norm}"] = item.resolved_document_id
 
             del_stmt = delete(ReferenceItemModel).where(
                 ReferenceItemModel.document_id == document_id
@@ -1984,16 +1983,16 @@ class DocumentService:
             clean_arxiv = _clean_text(ref.parsed.arxiv_id)
             norm_arxiv = normalize_arxiv(clean_arxiv) if clean_arxiv else None
 
-            # Determine preserved resolved link
+            # Determine preserved link (strictly by DOI, arXiv, or title; never by index)
             preserved_resolved_id = None
             if clean_doi and f"doi:{clean_doi.strip().lower()}" in preserved_links:
                 preserved_resolved_id = preserved_links[f"doi:{clean_doi.strip().lower()}"]
             elif norm_arxiv and f"arxiv:{norm_arxiv}" in preserved_links:
                 preserved_resolved_id = preserved_links[f"arxiv:{norm_arxiv}"]
-            elif clean_title and f"title:{clean_title.strip().lower()}" in preserved_links:
-                preserved_resolved_id = preserved_links[f"title:{clean_title.strip().lower()}"]
-            elif f"ref_index:{ref.ref_index}" in preserved_links:
-                preserved_resolved_id = preserved_links[f"ref_index:{ref.ref_index}"]
+            elif clean_title:
+                title_norm = re.sub(r"\W+", " ", clean_title.strip().lower()).strip()
+                if f"title:{title_norm}" in preserved_links:
+                    preserved_resolved_id = preserved_links[f"title:{title_norm}"]
 
             if norm_arxiv:
                 open_access_pdf_url = f"https://arxiv.org/pdf/{norm_arxiv}.pdf"

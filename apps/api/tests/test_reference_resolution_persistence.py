@@ -9,6 +9,7 @@ Verifies:
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
@@ -420,3 +421,130 @@ async def test_force_reextract_resets_non_arxiv_items_to_unverified(
     # Ref 3: Linked only to unmaterialized stub doc (file_size_bytes == 0) -> reset to unverified
     assert res_items[2].access_status == "unverified"
     assert res_items[2].open_access_pdf_url is None
+
+
+@pytest.mark.asyncio
+async def test_force_reextract_index_shift_does_not_inherit_old_document_id(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+) -> None:
+    """When reference indices shift upon re-extraction, shifted indices never inherit old document links."""
+    import pymupdf
+
+    # Initial PDF with 1 reference: Attention Is All You Need
+    doc_pdf1 = pymupdf.open()
+    p1 = doc_pdf1.new_page(width=595, height=842)
+    p1.insert_text((72, 90), "REFERENCES", fontsize=12)
+    p1.insert_text(
+        (72, 120),
+        "[1] Vaswani, A., et al. (2017). Attention is all you need. Neural Information Processing Systems.",
+        fontsize=10,
+    )
+    pdf_bytes1 = doc_pdf1.tobytes()
+
+    upload_res = await async_client.post(
+        "/api/v1/documents/upload",
+        headers=auth_headers,
+        files={"file": ("shift_test.pdf", pdf_bytes1, "application/pdf")},
+    )
+    assert upload_res.status_code in (200, 201, 202)
+    doc_id = UUID(upload_res.json()["data"]["id"])
+    doc_obj = await db_session.get(DocumentModel, doc_id)
+    assert doc_obj is not None
+    user_id = doc_obj.user_id
+
+    # Materialized local document for Attention
+    vaswani_doc = DocumentModel(
+        id=uuid4(),
+        user_id=user_id,
+        filename="vaswani2017.pdf",
+        title="Attention is all you need",
+        content_hash="hash_vaswani_mat_01",
+        file_size_bytes=1048576,
+        status="ready",
+        access_status="open_access_pdf",
+    )
+    db_session.add(vaswani_doc)
+    await db_session.commit()
+
+    service = app.dependency_overrides.get(get_document_service, lambda: None)()
+    if service is None:
+        service = get_document_service()
+
+    # Initial extraction: index 1 is Vaswani
+    await service.extract_document_references(
+        document_id=doc_id,
+        user_id=user_id,
+        db=db_session,
+        force_reextract=False,
+    )
+    ref1 = (
+        await db_session.execute(
+            select(ReferenceItemModel).where(
+                ReferenceItemModel.document_id == doc_id,
+                ReferenceItemModel.ref_index == 1,
+            )
+        )
+    ).scalar_one()
+    ref1.resolved_document_id = vaswani_doc.id
+    ref1.access_status = "open_access_pdf"
+    await db_session.commit()
+
+    # Now update the underlying PDF blob in storage so references shift:
+    # Index 1 is now a completely different paper: BERT (which has no match to vaswani_doc)
+    # Index 2 is now Vaswani
+    doc_pdf2 = pymupdf.open()
+    p2 = doc_pdf2.new_page(width=595, height=842)
+    p2.insert_text((72, 90), "REFERENCES", fontsize=12)
+    p2.insert_text(
+        (72, 120),
+        "[1] Devlin, J., et al. (2018). BERT: Pre-training of Deep Bidirectional Transformers.",
+        fontsize=10,
+    )
+    p2.insert_text(
+        (72, 150),
+        "[2] Vaswani, A., et al. (2017). Attention is all you need. Neural Information Processing Systems.",
+        fontsize=10,
+    )
+    pdf_bytes2 = doc_pdf2.tobytes()
+
+    async def _stream_bytes(data: bytes):
+        yield data
+
+    new_hash = hashlib.sha256(pdf_bytes2).hexdigest()
+    await service.storage.save_blob(_stream_bytes(pdf_bytes2), new_hash)
+    doc_obj.content_hash = new_hash
+    await db_session.commit()
+
+    # Trigger force_reextract=True
+    reextracted = await service.extract_document_references(
+        document_id=doc_id,
+        user_id=user_id,
+        db=db_session,
+        force_reextract=True,
+    )
+    assert reextracted.total_extracted == 2
+
+    res_items = (
+        (
+            await db_session.execute(
+                select(ReferenceItemModel)
+                .where(ReferenceItemModel.document_id == doc_id)
+                .order_by(ReferenceItemModel.ref_index.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(res_items) == 2
+
+    # Ref 1 is BERT at index 1: MUST NOT inherit vaswani_doc
+    assert "BERT" in (res_items[0].parsed_title or "")
+    assert res_items[0].resolved_document_id is None
+    assert res_items[0].access_status == "unverified"
+
+    # Ref 2 is Attention at index 2: Matches vaswani_doc by title!
+    assert "Attention" in (res_items[1].parsed_title or "")
+    assert res_items[1].resolved_document_id == vaswani_doc.id
+    assert res_items[1].access_status == "open_access_pdf"
