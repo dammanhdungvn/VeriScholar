@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -93,3 +94,24 @@ def test_seed_script_uses_settings_storage_dir_and_start_script_supports_seed():
     )
     assert res.returncode == 0
     assert "--seed" in res.stdout
+
+
+def test_docker_full_profile_and_dockerfile_api_configuration():
+    df_api = (ROOT_DIR / "deploy" / "Dockerfile.api").read_text(encoding="utf-8")
+    assert "ARG INSTALL_TEXLIVE=false" in df_api
+    assert "/app/data/cas" in df_api
+    assert "COPY scripts ./scripts" in df_api
+    assert "COPY data/papers ./data/papers" in df_api
+
+    compose_txt = (ROOT_DIR / "docker-compose.yml").read_text(encoding="utf-8")
+    assert 'profiles: ["full"]' in compose_txt or "- full" in compose_txt
+    assert "INSTALL_TEXLIVE" in compose_txt
+    assert "verischolar-cas-data:/app/data/cas" in compose_txt
+
+    if shutil.which("docker"):
+        res = subprocess.run(
+            ["docker", "compose", "--profile", "full", "config", "-q"],
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 0, f"docker compose --profile full config failed: {res.stderr}"

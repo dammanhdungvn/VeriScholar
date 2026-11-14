@@ -45,9 +45,59 @@ services:
     networks:
       - verischolar-net
 
+  api:
+    profiles: ["full"]
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.api
+      args:
+        INSTALL_TEXLIVE: "true"
+    container_name: ${API_CONTAINER_NAME:-verischolar-api-dev}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PORT:-8000}:8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-verischolar}:${POSTGRES_PASSWORD:-verischolar}@postgres:5432/${POSTGRES_DB:-verischolar}
+      REDIS_URL: redis://redis:6379/0
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      AUTO_SEED_DEV_DATA: "true"
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:5173}
+      CORS_ORIGINS: '["http://localhost:5173","http://127.0.0.1:5173"]'
+      ENVIRONMENT: development
+      CAS_STORAGE_ROOT: /app/data/cas
+      STORAGE_DIR: /app/data/cas
+    volumes:
+      - verischolar-cas-data:/app/data/cas
+    command: >-
+      sh -c "uv run python -m api.db.init_db && ([ \"$$AUTO_SEED_DEV_DATA\" = \"true\" ] && uv run --no-dev python scripts/dev/seed.py --if-empty || true) && uv run --no-dev uvicorn api:app --host 0.0.0.0 --port 8000 --workers 2"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - verischolar-net
+
+  web:
+    profiles: ["full"]
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+    container_name: ${WEB_CONTAINER_NAME:-verischolar-web-dev}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      - api
+    networks:
+      - verischolar-net
+
 volumes:
   verischolar-postgres-data:
     name: verischolar-postgres-data
+  verischolar-cas-data:
+    name: verischolar-cas-data
 
 networks:
   verischolar-net:
