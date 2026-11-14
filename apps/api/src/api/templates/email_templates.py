@@ -61,7 +61,7 @@ def render_verification_email(
     email: str,
     code: str,
     verify_url: str,
-    app_url: str = "https://verischolar.duckdns.org",
+    app_url: str = "http://localhost:5173",
 ) -> str:
     """Render Academic Luxury HTML email for Scholar Registration & OTP Verification."""
     otp_grid = _generate_otp_boxes_html(code)
@@ -233,7 +233,7 @@ def render_password_reset_email(
     email: str,
     code: str,
     reset_url: str,
-    app_url: str = "https://verischolar.duckdns.org",
+    app_url: str = "http://localhost:5173",
 ) -> str:
     """Render Academic Luxury HTML email for Password Reset & Credential Recovery."""
     otp_grid = _generate_otp_boxes_html(code)
@@ -404,7 +404,7 @@ def render_verification_text(
     email: str,
     code: str,
     verify_url: str,
-    app_url: str = "https://verischolar.duckdns.org",
+    app_url: str = "http://localhost:5173",
 ) -> str:
     """Generate clean plain-text fallback for email verification."""
     return (
@@ -424,7 +424,7 @@ def render_password_reset_text(
     email: str,
     code: str,
     reset_url: str,
-    app_url: str = "https://verischolar.duckdns.org",
+    app_url: str = "http://localhost:5173",
 ) -> str:
     """Generate clean plain-text fallback for password reset."""
     return (

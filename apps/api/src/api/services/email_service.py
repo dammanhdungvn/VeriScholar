@@ -51,7 +51,7 @@ class EmailService:
             "SMTP_FROM_NAME", "VeriScholar Academic Platform"
         )
         self.app_url = settings.APP_PUBLIC_URL or os.getenv(
-            "APP_PUBLIC_URL", "https://verischolar.duckdns.org"
+            "APP_PUBLIC_URL", "http://localhost:5173"
         )
 
         EMAIL_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)

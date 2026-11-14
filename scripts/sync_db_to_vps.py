@@ -22,11 +22,11 @@ LOCAL_DB_URL = os.getenv(
         "postgresql+asyncpg://verischolar:verischolar@localhost:5432/verischolar",
     ),
 )
-default_key = os.path.expanduser("~/Downloads/VPS/VeriScholar_key.pem")
+default_key = os.path.expanduser("~/.ssh/id_ed25519")
 if not os.path.isfile(default_key):
-    default_key = os.path.expanduser("~/.ssh/VeriScholar_key.pem")
+    default_key = os.path.expanduser("~/.ssh/verischolar_deploy_key")
 SSH_KEY = os.getenv("SSH_KEY", default_key)
-SSH_HOST = os.getenv("SSH_HOST", "48.193.46.15")
+SSH_HOST = os.getenv("SSH_HOST", "")
 SSH_USER = os.getenv("SSH_USER", "VeriScholar")
 REMOTE_CONTAINER = os.getenv("REMOTE_CONTAINER", "verischolar-postgres-dev")
 REMOTE_DB = os.getenv("REMOTE_DB", "verischolar")
@@ -181,6 +181,10 @@ def sync_to_remote(sql_payload: str) -> None:
 
 
 def main():
+    if not SSH_HOST:
+        print("SSH_HOST is not configured. Skipping remote database sync.")
+        return
+
     print("=== [VeriScholar Dev DB Sync] Connecting to local PostgreSQL ===")
     sql_payload, summary = asyncio.run(generate_sync_sql())
 

@@ -57,8 +57,8 @@ packages/core/tests/**
 # Data, storage, and models
 storage
 storage/**
-data
-data/**
+data/*
+!data/papers
 models
 models/**
 temp

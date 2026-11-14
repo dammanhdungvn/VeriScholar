@@ -402,17 +402,24 @@ class GraphAgent:
         """Execute ReAct synthesis turns yielding SSE events for canvas navigation."""
         client = self.openai_client
         if client is None:
-            try:
-                from openai import AsyncOpenAI
+            from api.adapters.mock_llm import (
+                LocalMockOpenAIClient,
+                resolve_openai_key_for_user,
+                should_use_mock_llm,
+            )
 
-                api_key = getattr(settings, "OPENAI_API_KEY", "")
-                if hasattr(api_key, "get_secret_value"):
-                    api_key = api_key.get_secret_value()
-                base_url = getattr(settings, "OPENAI_BASE_URL", None)
-                client = AsyncOpenAI(api_key=str(api_key), base_url=base_url)
-            except Exception as init_exc:
-                logger.warning("failed_to_initialize_openai_client", error=str(init_exc))
-                client = None
+            effective_key = await resolve_openai_key_for_user(user_id=user_id, db=db)
+            if should_use_mock_llm(effective_key):
+                client = LocalMockOpenAIClient()
+            else:
+                try:
+                    from openai import AsyncOpenAI
+
+                    base_url = getattr(settings, "OPENAI_BASE_URL", None)
+                    client = AsyncOpenAI(api_key=str(effective_key or ""), base_url=base_url)
+                except Exception as init_exc:
+                    logger.warning("failed_to_initialize_openai_client", error=str(init_exc))
+                    client = None
 
         canonical_model = resolve_openai_model(model or self.model)
         effective_reasoning = reasoning_effort or self.reasoning_effort

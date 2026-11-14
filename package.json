@@ -1,7 +1,7 @@
 {
   "name": "VeriScholar",
   "version": "1.0.0",
-  "description": "",
+  "description": "Open-Source Academic Research & Writing Assistant",
   "main": "index.js",
   "scripts": {
     "start": "bash scripts/start-project.sh",
@@ -9,9 +9,17 @@
     "dev": "bash scripts/start-project.sh",
     "stop": "bash scripts/start-project.sh --stop",
     "status": "bash scripts/start-project.sh --status",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "bash scripts/dev/verify.sh",
+    "seed": "uv run python scripts/dev/seed.py"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC"
+  "keywords": [
+    "academic",
+    "research",
+    "rag",
+    "knowledge-graph",
+    "latex",
+    "grounding"
+  ],
+  "author": "Dam Manh Dung",
+  "license": "MIT"
 }

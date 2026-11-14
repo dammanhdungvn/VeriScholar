@@ -212,6 +212,14 @@ class Settings(BaseSettings):
     STORAGE_DIR: Path = ROOT_DIR / "storage" / "blobs"
     LOGS_DIR: Path = ROOT_DIR / "storage" / "logs"
 
+    @model_validator(mode="after")
+    def resolve_storage_dir_alias(self) -> "Settings":
+        """Honors CAS_STORAGE_ROOT env var when STORAGE_DIR is not explicitly passed."""
+        cas_root = os.getenv("CAS_STORAGE_ROOT")
+        if "STORAGE_DIR" not in self.model_fields_set and cas_root:
+            self.STORAGE_DIR = Path(cas_root)
+        return self
+
     # Logging settings
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     LOG_FORMAT: Literal["console", "json"] = "console"
@@ -237,7 +245,7 @@ class Settings(BaseSettings):
     SMTP_FROM_NAME: str = "VeriScholar Academic Platform"
     RESEND_API_KEY: str = ""
     RESEND_FROM_EMAIL: str = "onboarding@resend.dev"
-    APP_PUBLIC_URL: str = "https://verischolar.duckdns.org"
+    APP_PUBLIC_URL: str = "http://localhost:5173"
 
     # Langfuse AI Observability & Tracing settings
     LANGFUSE_ENABLED: bool = False
@@ -336,9 +344,16 @@ class Settings(BaseSettings):
         return v
 
     # LLM Inference Providers
-    LLM_PROVIDER: Literal["docker-model-runner", "openai", "gemini", "ollama"] = (
+    LLM_PROVIDER: Literal["mock", "docker-model-runner", "openai", "gemini", "ollama"] = (
         "docker-model-runner"
     )
+
+    @model_validator(mode="after")
+    def validate_non_prod_mock_provider(self) -> "Settings":
+        """Strict production guard: LLM_PROVIDER='mock' is forbidden in production environments."""
+        if self.ENVIRONMENT == "production" and self.LLM_PROVIDER == "mock":
+            raise ValueError("LLM_PROVIDER='mock' is forbidden when ENVIRONMENT='production'.")
+        return self
 
     # Docker Model Runner settings
     DMR_BASE_URL: str = "http://localhost:12434/engines/llama.cpp/v1"

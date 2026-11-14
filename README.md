@@ -18,12 +18,13 @@
 
 [Overview](#-overview) •
 [The 4 Core Spaces](#-the-4-core-spaces) •
-[Architecture](#-architecture) •
+[Architecture](docs/ARCHITECTURE.md) •
 [Monorepo Packages](#-monorepo-packages) •
 [Quickstart](#-quickstart) •
 [Verification Gates](#-the-4-verification-gates) •
 [Documentation](#-documentation--specifications) •
-[Contributing](#-contributing) •
+[Contributing](CONTRIBUTING.md) •
+[Security](SECURITY.md) •
 [License](#-license)
 
 </div>
@@ -131,6 +132,7 @@ flowchart TD
 - **Pure ASGI Observability:** `PureASGITracingMiddleware` intercepts raw ASGI events (`http.response.start`) to measure exact Time-To-First-Byte (TTFB) and total latency without buffering streaming responses in memory.
 - **Defensive PII Sanitization:** In-memory redaction filters mask OpenAI project keys (`sk-proj-...`), JWT authorization headers, and confidential tokens across all structured logs.
 - **Canonical Model Alignment:** Built natively for OpenAI Responses API with flat schema definitions and canonical flagship models (`gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`).
+- **In-Depth Guide:** For complete architectural diagrams, layer boundaries, and mechanical boundary testing invariants, see the [Contributor Architecture Guide (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md).
 
 ---
 
@@ -177,29 +179,36 @@ docker compose ps
 ```
 
 ### 3. Configure Environment Variables
-Copy and customize the environment template for the API server:
+Copy and customize the root environment template:
 ```bash
-cp apps/api/.env.example apps/api/.env
+cp .env.example .env
 ```
-Ensure your `OPENAI_API_KEY` and database credentials are configured in `apps/api/.env` (see [API Configuration Guide](apps/api/README.md#%EF%B8%8F-configuration-reference)).
+Ensure your database credentials and optional `OPENAI_API_KEY` are configured in `.env` (or leave `LLM_PROVIDER=mock` for zero-cost local development without paid API keys). See [API Configuration Guide](apps/api/README.md#%EF%B8%8F-configuration-reference).
 
-### 4. Launch Backend API & Health Check
+### 4. Seed Landmark Papers & Developer Account
+Populate your local database with sample papers, vector embeddings, and knowledge graph entities:
 ```bash
-# Run FastAPI server with auto-reload
-uv run --package api api
-
-# In another terminal, verify the service is healthy
-curl http://localhost:8000/health
-# Expected: {"status":"ok","service":"verischolar-api"}
+make seed
 ```
-Interactive OpenAPI documentation is accessible at `http://localhost:8000/docs`.
+Default seeded credentials:
+- **Email**: `dev@verischolar.edu.vn`
+- **Password**: `ScholarDev@123456`
 
-### 5. Launch Frontend UI
+### 5. Launch Development Servers
+Launch both the FastAPI backend and the Vite frontend:
 ```bash
-# Start Vite development server
-npm --prefix apps/web run dev
+make dev
 ```
-Open your browser at `http://localhost:5173`.
+Open your browser at `http://localhost:5173`. Interactive OpenAPI documentation is accessible at `http://localhost:8000/docs`.
+
+---
+
+### Alternative: All-In-One Docker Compose (`--profile full`)
+Run the full VeriScholar stack (PostgreSQL 18 + `pgvector`, Redis 7, FastAPI backend with TeXLive, and React 19 frontend via Nginx) inside Docker without local Python or Node dependencies:
+```bash
+docker compose --profile full up --build
+```
+Access the application at `http://localhost:5173` and log in with `dev@verischolar.edu.vn` / `ScholarDev@123456`.
 
 ---
 
@@ -232,6 +241,7 @@ npm --prefix apps/web run build
 ## 📚 Documentation & Specifications
 
 The authoritative specifications and living engineering guides are maintained across:
+- **[Contributor Architecture Guide (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md):** Clean Hexagonal design, monorepo directory layout, data flows, and mechanical boundary invariants.
 - **[Product North Star (`docs/PRODUCT_NORTH_STAR.md`)](docs/PRODUCT_NORTH_STAR.md):** Core product mission, 4 canonical models, 3 AI assistants, and non-negotiable UX laws.
 - **[Session State Handoff (`docs/HANDOFF.md`)](docs/HANDOFF.md):** Living session state, recent refactoring milestones, and protected system invariants.
 - **[Universal Agent Constitution (`.agents/AGENTS.md`)](.agents/AGENTS.md):** Behavioral protocol, Hexagonal isolation rules, and mandatory verification gates.
@@ -252,9 +262,11 @@ The authoritative specifications and living engineering guides are maintained ac
 ## 🤝 Contributing
 
 We welcome contributions to VeriScholar! Before opening a pull request, please:
-1. Review [`.agents/AGENTS.md`](.agents/AGENTS.md) for architectural invariants and coding standards.
-2. Ensure commit messages follow Conventional Commits: `<type>(<scope>): <description>`.
-3. Verify that all [4 Verification Gates](#-the-4-verification-gates) pass cleanly with zero errors.
+1. Review our [Contributing Guide (`CONTRIBUTING.md`)](CONTRIBUTING.md) for local setup, branching, and PR workflows.
+2. Review our [Code of Conduct (`CODE_OF_CONDUCT.md`)](CODE_OF_CONDUCT.md) and [Security Policy (`SECURITY.md`)](SECURITY.md).
+3. Review our [Contributor Architecture Guide (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) and [`.agents/AGENTS.md`](.agents/AGENTS.md) for architectural invariants.
+4. Ensure commit messages follow Conventional Commits: `<type>(<scope>): <description>`.
+5. Verify that all [4 Verification Gates](#-the-4-verification-gates) pass cleanly with zero errors (`bash scripts/dev/verify.sh`).
 
 ---
 

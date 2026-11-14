@@ -28,13 +28,11 @@ async def main() -> None:
         "--email",
         type=str,
         default=None,
-        help="Target user email (defaults to dungdam.gg15@gmail.com and dev@verischolar.edu.vn)",
+        help="Target user email (defaults to dev@verischolar.edu.vn)",
     )
     args = parser.parse_args()
 
-    target_emails = (
-        [args.email] if args.email else ["dungdam.gg15@gmail.com", "dev@verischolar.edu.vn"]
-    )
+    target_emails = [args.email] if args.email else ["dev@verischolar.edu.vn"]
 
     blobs_dir = ROOT_DIR / "storage" / "blobs"
     blobs_dir.mkdir(parents=True, exist_ok=True)

@@ -11,7 +11,7 @@ Seeds 100 authentic, highly-cited landmark papers into user's library with:
 
 Usage:
     uv run python -m api.scripts.seed_large_library
-    uv run python -m api.scripts.seed_large_library --email dungdam.gg15@gmail.com
+    uv run python -m api.scripts.seed_large_library --email dev@verischolar.edu.vn
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ logger = structlog.get_logger("api.scripts.seed_large_library")
 KnowledgeGraphNodeModel = GraphNodeModel
 KnowledgeGraphEdgeModel = GraphEdgeModel
 
-TARGET_USER_EMAIL = "dungdam.gg15@gmail.com"
+TARGET_USER_EMAIL = "dev@verischolar.edu.vn"
 TARGET_USER_ID = UUID("86e50ea5-fb9b-4aff-a1ae-319857e6c8a4")
 
 RESEARCH_FOLDERS: list[dict[str, Any]] = [
@@ -2420,7 +2420,7 @@ async def main() -> None:
         "--email",
         type=str,
         default=TARGET_USER_EMAIL,
-        help="Target user email (default: dungdam.gg15@gmail.com)",
+        help="Target user email (default: dev@verischolar.edu.vn)",
     )
     args = parser.parse_args()
 
