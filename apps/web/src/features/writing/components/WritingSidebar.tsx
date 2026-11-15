@@ -2,6 +2,9 @@ import { useState, useMemo, useEffect } from "react";
 import {
   FileCode,
   Folder,
+  FolderOpen,
+  ChevronRight,
+  ChevronDown,
   Upload,
   ListTree,
   FilePlus,
@@ -13,6 +16,7 @@ import {
 import { useWritingStore } from "../stores/useWritingStore";
 import { draftsApi } from "../api/draftsApi";
 import type { DraftAsset } from "../types";
+import { buildRepoTree, type RepoTreeNode } from "../lib/assetUtils";
 import { cn } from "@/lib/utils";
 
 interface OutlineItem {
@@ -41,12 +45,14 @@ export function WritingSidebar({
     toggleFileTree,
     activeFile,
     setActiveFile,
+    assetsVersion,
   } = useWritingStore();
 
   const [customFiles, setCustomFiles] = useState<string[]>([]);
   const [assets, setAssets] = useState<DraftAsset[]>([]);
+  const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
 
-  // Fetch draft assets when activeDraftId changes
+  // Fetch draft assets when activeDraftId or assetsVersion changes
   useEffect(() => {
     let isMounted = true;
     if (!activeDraftId) return;
@@ -66,7 +72,78 @@ export function WritingSidebar({
     return () => {
       isMounted = false;
     };
-  }, [activeDraftId]);
+  }, [activeDraftId, assetsVersion]);
+
+  const repoTree = useMemo(() => buildRepoTree(assets), [assets]);
+
+  const toggleDir = (dirPath: string) => {
+    setCollapsedDirs((prev) => {
+      const next = new Set(prev);
+      if (next.has(dirPath)) next.delete(dirPath);
+      else next.add(dirPath);
+      return next;
+    });
+  };
+
+  const renderRepoNodes = (nodes: RepoTreeNode[], depth = 0): React.ReactNode => {
+    return nodes.map((node) => {
+      if (node.isDir) {
+        const isExpanded = !collapsedDirs.has(node.path);
+        const testIdSlug = node.path.replace(/[^a-zA-Z0-9_-]/g, "-");
+        return (
+          <div key={node.path}>
+            <button
+              type="button"
+              data-testid={`repo-folder-${testIdSlug}`}
+              onClick={() => toggleDir(node.path)}
+              style={{ paddingLeft: `${8 + depth * 12}px` }}
+              className="w-full pr-2 py-1 rounded-md flex items-center gap-1.5 text-left text-ink/90 dark:text-zinc-300 hover:bg-[#f0ebe0] dark:hover:bg-[#262420] transition-colors cursor-pointer"
+              title={`Thư mục ${node.path}`}
+            >
+              {isExpanded ? (
+                <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
+              ) : (
+                <ChevronRight className="w-3 h-3 text-zinc-400 shrink-0" />
+              )}
+              {isExpanded ? (
+                <FolderOpen className="w-3.5 h-3.5 text-[#c15f3e] shrink-0" />
+              ) : (
+                <Folder className="w-3.5 h-3.5 text-[#c15f3e] shrink-0" />
+              )}
+              <span className="truncate text-[11px] font-medium">{node.name}</span>
+            </button>
+            {isExpanded && node.children.length > 0 && (
+              <div className="space-y-0.5">{renderRepoNodes(node.children, depth + 1)}</div>
+            )}
+          </div>
+        );
+      }
+
+      const asset = node.asset;
+      const ext = node.name.split(".").pop()?.toLowerCase() || "";
+      const isImg = ["png", "jpg", "jpeg", "webp", "eps"].includes(ext) || asset?.asset_type === "image";
+      const isBib = ext === "bib" || asset?.asset_type === "bibtex";
+
+      return (
+        <div
+          key={asset?.id || node.path}
+          data-testid={asset ? `asset-${asset.id}` : `asset-path-${node.path}`}
+          style={{ paddingLeft: `${8 + depth * 12}px` }}
+          className="w-full pr-2 py-1 rounded-md flex items-center gap-2 text-left text-muted dark:text-zinc-400 hover:bg-[#f0ebe0] dark:hover:bg-[#262420] transition-colors"
+          title={node.path}
+        >
+          {isImg ? (
+            <ImageIcon className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+          ) : isBib ? (
+            <BookMarked className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+          ) : (
+            <FileCode className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+          )}
+          <span className="truncate flex-1 text-[11px]">{node.name}</span>
+        </div>
+      );
+    });
+  };
 
   // Parse sections, subsections, subsubsections from editorContent
   const outlineItems = useMemo<OutlineItem[]>(() => {
@@ -232,22 +309,13 @@ export function WritingSidebar({
               </span>
             </button>
 
-            {/* Assets from figures/ */}
-            {assets.length > 0 && (
-              <div className="pt-2">
+            {/* Hierarchical Repo Tree for uploaded files & folders */}
+            {repoTree.length > 0 && (
+              <div className="pt-2 space-y-0.5">
                 <div className="px-2 pb-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-zinc-400">
-                  Tệp đính kèm ({assets.length})
+                  Project Resources ({assets.length})
                 </div>
-                {assets.map((asset) => (
-                  <div
-                    key={asset.id}
-                    data-testid={`asset-${asset.id}`}
-                    className="w-full px-2 py-1 rounded-md flex items-center gap-2 text-left text-muted dark:text-zinc-400 hover:bg-[#f0ebe0] dark:hover:bg-[#262420] transition-colors"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-                    <span className="truncate flex-1 text-[11px]">{asset.filename}</span>
-                  </div>
-                ))}
+                {renderRepoNodes(repoTree)}
               </div>
             )}
 

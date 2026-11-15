@@ -1027,6 +1027,7 @@ async def chat_stream(
                 serialized_data = json.dumps(ev_data, ensure_ascii=False, default=str)
                 yield f"event: {ev_name}\ndata: {serialized_data}\n\n"
         except Exception as exc:
+            logger.error("draft_chat_stream_error", draft_id=str(id), error=str(exc))
             err_data = {"error": str(exc)}
             yield f"event: error\ndata: {json.dumps(err_data, ensure_ascii=False, default=str)}\n\n"
 

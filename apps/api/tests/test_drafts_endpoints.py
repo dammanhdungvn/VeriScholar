@@ -588,3 +588,156 @@ async def test_update_draft_with_bib_content(
 
     # Verify PDF cache was invalidated
     assert DraftService._draft_pdf_cache.get(draft.id) is None
+
+
+@pytest.mark.asyncio
+async def test_upload_zip_and_nested_assets_persist_in_db(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    current_user: UserModel,
+    db_session: AsyncSession,
+) -> None:
+    """Uploading .zip and nested relative asset paths persists in PostgreSQL across cache clears."""
+    import base64
+
+    draft = DraftModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        title="Repo Asset Persistence Draft",
+        content="\\documentclass{article}\n\\begin{document}\n\\input{sections/intro}\n\\end{document}",
+        version=1,
+    )
+    db_session.add(draft)
+    await db_session.commit()
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("__MACOSX/._junk", b"junk")
+        zf.writestr(".DS_Store", b"ds")
+        zf.writestr("sections/intro.tex", b"\\section{Introduction}\nHello DB persistence.")
+        zf.writestr("styles/custom.sty", b"\\NeedsTeXFormat{LaTeX2e}\n\\ProvidesPackage{custom}")
+        zf.writestr("figures/plot.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+
+    zip_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    res = await async_client.post(
+        f"/api/v1/drafts/{draft.id}/assets",
+        headers=auth_headers,
+        json={
+            "asset_type": "archive",
+            "filename": "project.zip",
+            "content_base64": zip_b64,
+        },
+    )
+    assert res.status_code == 201, res.text
+    payload = res.json()["data"]
+    created_items = payload.get("created_items", [])
+    created_names = [item["filename"] for item in created_items]
+    assert set(created_names) == {"sections/intro.tex", "styles/custom.sty", "figures/plot.png"}
+
+    # Clear in-memory cache completely to simulate restart / fresh worker
+    DraftService._draft_assets_cache.pop(draft.id, None)
+
+    list_res = await async_client.get(
+        f"/api/v1/drafts/{draft.id}/assets",
+        headers=auth_headers,
+    )
+    assert list_res.status_code == 200, list_res.text
+    items = list_res.json()["data"]["items"]
+    assert {item["filename"] for item in items} == {
+        "sections/intro.tex",
+        "styles/custom.sty",
+        "figures/plot.png",
+    }
+
+    # Unsupported extension inside upload must be rejected
+    bad_res = await async_client.post(
+        f"/api/v1/drafts/{draft.id}/assets",
+        headers=auth_headers,
+        json={
+            "asset_type": "supplementary",
+            "filename": "malware.sh",
+            "content_base64": base64.b64encode(b"#!/bin/sh\nid").decode("ascii"),
+        },
+    )
+    assert bad_res.status_code in (400, 422), bad_res.text
+
+
+@pytest.mark.asyncio
+async def test_clsi_compiler_serializes_same_draft_and_concurrent_preview_requests(
+    tmp_path,
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    current_user: UserModel,
+    db_session: AsyncSession,
+) -> None:
+    """CLSILatexCompiler per-draft lock serializes same-draft compiles while GET /preview.pdf deduplicates work."""
+    import asyncio
+
+    from api.services.clsi_latex_compiler import CLSILatexCompiler
+
+    compiler = CLSILatexCompiler(work_dir=str(tmp_path))
+    assert hasattr(compiler, "_get_draft_lock")
+
+    in_flight = 0
+    max_in_flight_same = 0
+    compile_calls = 0
+
+    async def fake_subprocess(*args, **kwargs):
+        nonlocal in_flight, max_in_flight_same, compile_calls
+        in_flight += 1
+        compile_calls += 1
+        max_in_flight_same = max(max_in_flight_same, in_flight)
+        await asyncio.sleep(0.05)
+        draft_dir = kwargs["cwd"]
+        out_dir = os.path.join(draft_dir, "output")
+        os.makedirs(out_dir, exist_ok=True)
+        with open(os.path.join(out_dir, "output.pdf"), "wb") as f:
+            f.write(b"%PDF-1.4\n%fake\n")
+        in_flight -= 1
+
+        class FakeProc:
+            returncode = 0
+
+            async def communicate(self):
+                return b"ok", b""
+
+        return FakeProc()
+
+    import os
+
+    draft_id = uuid4()
+    with patch("asyncio.create_subprocess_exec", side_effect=fake_subprocess):
+        await asyncio.gather(
+            compiler.compile(
+                draft_id=draft_id,
+                main_tex="\\documentclass{article}\\begin{document}1\\end{document}",
+            ),
+            compiler.compile(
+                draft_id=draft_id,
+                main_tex="\\documentclass{article}\\begin{document}1\\end{document}",
+            ),
+        )
+
+    assert max_in_flight_same == 1
+
+    # Also verify concurrent GET /preview.pdf on uncached draft runs compile once and returns 200 to both
+    draft = DraftModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        title="Concurrent Preview Draft",
+        content="\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}",
+        version=1,
+    )
+    db_session.add(draft)
+    await db_session.commit()
+    DraftService._draft_pdf_cache.pop(draft.id, None)
+
+    compile_calls = 0
+    with patch("asyncio.create_subprocess_exec", side_effect=fake_subprocess):
+        r1, r2 = await asyncio.gather(
+            async_client.get(f"/api/v1/drafts/{draft.id}/preview.pdf", headers=auth_headers),
+            async_client.get(f"/api/v1/drafts/{draft.id}/preview.pdf", headers=auth_headers),
+        )
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert compile_calls == 1

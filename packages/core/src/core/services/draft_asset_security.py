@@ -32,9 +32,9 @@ class DraftAssetSecurityValidator:
     """Security validator for research draft asset uploads and archives."""
 
     ALLOWED_EXTENSIONS: frozenset[str] = frozenset(
-        {".png", ".jpg", ".jpeg", ".webp", ".pdf", ".cls", ".sty", ".bib"}
+        {".png", ".jpg", ".jpeg", ".webp", ".pdf", ".eps", ".cls", ".sty", ".bib", ".tex", ".bst"}
     )
-    TEXT_EXTENSIONS: frozenset[str] = frozenset({".cls", ".sty", ".bib"})
+    TEXT_EXTENSIONS: frozenset[str] = frozenset({".cls", ".sty", ".bib", ".tex", ".bst"})
 
     MAX_SINGLE_FILE_BYTES: int = 15 * 1024 * 1024  # 15 MB
     MAX_TOTAL_UNCOMPRESSED_BYTES: int = 50 * 1024 * 1024  # 50 MB
@@ -114,6 +114,8 @@ class DraftAssetSecurityValidator:
             self._validate_webp_asset(clean_name, content)
         elif ext == ".pdf":
             self._validate_pdf_asset(clean_name, content)
+        elif ext == ".eps":
+            self._validate_eps_asset(clean_name, content)
 
         return ext
 
@@ -148,8 +150,8 @@ class DraftAssetSecurityValidator:
                     f"Asset '{filename}' cannot be decoded as valid text"
                 ) from exc
 
-        # For LaTeX class, style, and bib files, scan for malicious shell escape / path inclusion
-        if ext in (".cls", ".sty", ".bib"):
+        # For LaTeX source, class, style, bib, and bst files, scan for malicious shell escape
+        if ext in (".cls", ".sty", ".bib", ".tex", ".bst"):
             for pattern in self.DANGEROUS_LATEX_PATTERNS:
                 if pattern.search(text):
                     logger.warning(
@@ -172,6 +174,22 @@ class DraftAssetSecurityValidator:
         """Validate PDF magic header."""
         if len(content) < 5 or self.PDF_MAGIC not in content[:1024]:
             raise MaliciousAssetContentError(f"Asset '{filename}' does not have a valid PDF header")
+
+    def _validate_eps_asset(self, filename: str, content: bytes) -> None:
+        """Verify EPS magic header and block unsafe PostScript file/pipe operators."""
+        is_ascii_eps = content.lstrip().startswith(b"%!PS-Adobe")
+        is_binary_eps = content.startswith(b"\xc5\xd0\xd3\xc6")
+        if not (is_ascii_eps or is_binary_eps):
+            raise MaliciousAssetContentError(
+                f"File '{filename}' has .eps extension but lacks valid EPS header"
+            )
+        lowered = content.lower()
+        for dangerous in (b"%pipe%", b"deletefile", b"renamefile", b"/outputfile", b".forceput"):
+            if dangerous in lowered:
+                op = dangerous.decode("ascii")
+                raise MaliciousAssetContentError(
+                    f"EPS file '{filename}' contains unsafe PostScript operator '{op}'"
+                )
 
     def safe_extract_zip_assets(
         self,
@@ -203,6 +221,15 @@ class DraftAssetSecurityValidator:
 
         for info in infolist:
             raw_filename = info.filename
+
+            # Skip OS/VCS metadata entries safely
+            raw_parts = [p for p in raw_filename.replace("\\", "/").split("/") if p]
+            is_metadata_member = any(
+                p in ("__MACOSX", ".git", ".DS_Store", "Thumbs.db") or p.startswith("._")
+                for p in raw_parts
+            )
+            if info.is_dir() or is_metadata_member:
+                continue
 
             # 1. Null byte check
             if "\x00" in raw_filename:
@@ -281,8 +308,13 @@ class DraftAssetSecurityValidator:
             content = archive.read(info)
             self.validate_single_asset(norm_name, content)
 
-            # 7. Safe Leaf name (isolation guarantee: never write over root source)
-            safe_leaf_name = Path(norm_name).name
-            extracted_assets.append((safe_leaf_name, content))
+            # 7. Preserve validated normalized relative path (sanitized without collapsing folders)
+            from core.services.draft_skeleton import sanitize_and_validate_asset_relpath
+
+            try:
+                safe_relpath = sanitize_and_validate_asset_relpath(norm_name, len(content))
+            except ValueError as exc:
+                raise ZipSlipSecurityError(str(exc)) from exc
+            extracted_assets.append((safe_relpath, content))
 
         return extracted_assets

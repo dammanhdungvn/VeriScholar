@@ -214,12 +214,23 @@ class SessionUpdateViewportRequest(BaseModel):
 class SessionAddDocumentRequest(BaseModel):
     """Payload for adding a document into an existing session."""
 
-    source_type: Literal["document_id", "url"] = Field(
-        ..., description="Phương thức nạp tài liệu: document_id (đã có) hoặc url (tải về)"
+    source_type: Literal["document_id", "url", "paper"] = Field(
+        ...,
+        description=(
+            "Phương thức nạp tài liệu: document_id (thư viện), url (tải về), "
+            "hoặc paper (kết quả tìm kiếm)"
+        ),
     )
     document_id: UUID | None = Field(None, description="UUID bài báo trong thư viện cá nhân")
     url: str | None = Field(None, description="Đường dẫn URL bài báo trực tuyến (arXiv, PubMed)")
     title: str | None = Field(None, max_length=255, description="Tiêu đề tùy chọn khi nạp qua URL")
+    paper_metadata: dict | None = Field(
+        None,
+        description=(
+            "Siêu dữ liệu bài báo từ Paper Search "
+            "(title, authors, publication_year, doi, arxiv_id, abstract, pdf_url, venue)"
+        ),
+    )
 
     @field_validator("url")
     @classmethod

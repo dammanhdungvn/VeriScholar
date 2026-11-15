@@ -206,6 +206,7 @@ export function WritingPreviewPane({
     isCompiling,
     setCompiling,
     setCompileResult,
+    lastCompileResult,
     setWorkspaceMode,
     setAssistantPrompt,
     activeHighlightBox,
@@ -214,8 +215,9 @@ export function WritingPreviewPane({
 
   const [zoomLevel, setZoomLevel] = useState(100);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(3);
+  const [totalPages, setTotalPages] = useState(0);
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [pdfJsError, setPdfJsError] = useState(false);
   const [isRecompileMenuOpen, setIsRecompileMenuOpen] = useState(false);
@@ -321,22 +323,37 @@ export function WritingPreviewPane({
     };
   }, []);
 
-  // Load preview PDF when activeDraftId changes or after compile
+  // Load preview PDF when activeDraftId changes
   useEffect(() => {
     let active = true;
     if (!activeDraftId) return;
 
+    setLoadError(null);
+    setPdfDoc(null);
+    setTotalPages(0);
+    setCurrentPage(1);
+    setPreviewPdfBlobUrl(null);
+    setIsLoadingPreview(true);
+
     async function loadPdf() {
       try {
-        setLoadError(null);
         const blob = await draftsApi.getPreviewPdfBlob(activeDraftId!);
         if (active) {
           const url = URL.createObjectURL(blob);
+          setLoadError(null);
           setPreviewPdfBlobUrl(url);
         }
       } catch (err) {
         if (active) {
-          setLoadError(err instanceof Error ? err.message : "Chưa có bản xem trước. Hãy bấm 'Biên dịch' để tạo PDF.");
+          setLoadError(
+            err instanceof Error
+              ? err.message
+              : "Chưa có bản xem trước. Hãy bấm 'Recompile' để tạo PDF."
+          );
+        }
+      } finally {
+        if (active) {
+          setIsLoadingPreview(false);
         }
       }
     }
@@ -348,11 +365,9 @@ export function WritingPreviewPane({
     };
   }, [activeDraftId, setPreviewPdfBlobUrl]);
 
-  const effectivePdfUrl =
-    previewPdfBlobUrl ||
-    (activeDraftId ? draftsApi.getPreviewPdfUrl(activeDraftId) : null);
+  const effectivePdfUrl = previewPdfBlobUrl;
 
-  // Load PDF with PDF.js when effectivePdfUrl is available
+  // Load PDF with PDF.js only once authenticated blob URL is ready
   useEffect(() => {
     let isCancelled = false;
     if (!effectivePdfUrl) {
@@ -360,9 +375,11 @@ export function WritingPreviewPane({
       return;
     }
 
+    setLoadError(null);
+    setPdfJsError(false);
+
     async function loadPdfDoc() {
       try {
-        setPdfJsError(false);
         const doc = await getCachedPdfDocument(effectivePdfUrl!);
         if (!isCancelled) {
           setPdfDoc(doc);
@@ -372,7 +389,9 @@ export function WritingPreviewPane({
       } catch (err) {
         if (!isCancelled) {
           setPdfJsError(true);
-          setLoadError(err instanceof Error ? err.message : "Không thể hiển thị bản xem trước PDF.");
+          setLoadError(
+            err instanceof Error ? err.message : "Không thể hiển thị bản xem trước PDF."
+          );
         }
       }
     }
@@ -565,17 +584,23 @@ export function WritingPreviewPane({
         ref={scrollContainerRef}
         className="flex-1 overflow-auto flex items-center justify-center relative bg-[#ebe7df] dark:bg-[#121110]"
       >
-        {isCompiling ? (
+        {isCompiling || isLoadingPreview ? (
           <div className="flex flex-col items-center gap-2 text-muted dark:text-zinc-400">
             <RefreshCw className="w-6 h-6 animate-spin text-coral-500" />
-            <span className="text-xs font-anthropic-serif">Đang biên dịch bản thảo trong sandbox...</span>
+            <span className="text-xs font-anthropic-serif">
+              {isCompiling ? "Đang biên dịch bản thảo trong sandbox..." : "Đang tải bản xem trước PDF..."}
+            </span>
           </div>
-        ) : loadError ? (
-          <div className="flex flex-col items-center gap-2 text-center max-w-sm p-6 rounded-xl bg-white/60 dark:bg-[#1a1917]/60 border border-[#e2dcd2] dark:border-[#2e2b26]">
+        ) : (lastCompileResult && !lastCompileResult.success) || loadError ? (
+          <div className="flex flex-col items-center gap-2 text-center max-w-md p-6 rounded-xl bg-white/60 dark:bg-[#1a1917]/60 border border-[#e2dcd2] dark:border-[#2e2b26]">
             <AlertCircle className="w-8 h-8 text-amber-500 mb-1" />
-            <span className="text-xs font-medium text-ink dark:text-zinc-200">{loadError}</span>
+            <span className="text-xs font-medium text-ink dark:text-zinc-200">
+              {lastCompileResult && !lastCompileResult.success && lastCompileResult.errors?.[0]?.message
+                ? `Lỗi biên dịch (dòng ${lastCompileResult.errors[0].line || "?"}): ${lastCompileResult.errors[0].message}`
+                : loadError || "Biên dịch LaTeX thất bại."}
+            </span>
             <span className="text-[11px] text-muted dark:text-zinc-400">
-              Biên dịch mã nguồn LaTeX để xem trước PDF.
+              Bấm Recompile hoặc nhờ AI Writing Assistant kiểm tra và sửa lỗi LaTeX.
             </span>
           </div>
         ) : pdfDoc && !pdfJsError ? (

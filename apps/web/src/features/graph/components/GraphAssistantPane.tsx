@@ -192,7 +192,7 @@ export function GraphAssistantPane({
       };
 
       loadThreadMessages();
-    } else {
+    } else if (!abortControllerRef.current) {
       setMessages([]);
     }
 

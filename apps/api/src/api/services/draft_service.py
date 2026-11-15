@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import os
@@ -20,6 +21,7 @@ from api.agents.latex_coauthor_agent import LatexCoauthorAgent
 from api.core.config import settings
 from api.db.models.document import DocumentModel
 from api.db.models.draft import DraftModel
+from api.db.models.draft_asset import DraftAssetModel
 from api.db.models.draft_message import DraftMessageModel
 from api.db.models.session import ResearchSessionModel, SessionDocumentModel
 from api.schemas.draft import (
@@ -44,7 +46,10 @@ from core.domain.exceptions import (
     MaliciousAssetContentError,
 )
 from core.services.draft_asset_security import DraftAssetSecurityValidator
-from core.services.draft_skeleton import generate_academic_skeleton
+from core.services.draft_skeleton import (
+    generate_academic_skeleton,
+    sanitize_and_validate_asset_relpath,
+)
 from core.services.latex_compiler import E2BLatexCompiler, SandboxedLatexCompiler
 from core.services.latex_healer import AgenticLatexHealer
 from sqlalchemy import func, select
@@ -53,8 +58,68 @@ from sqlalchemy.ext.asyncio import AsyncSession
 logger = structlog.get_logger("api.services.draft")
 
 _draft_pdf_cache: dict[UUID, bytes] = {}
+_draft_preview_locks: dict[UUID, asyncio.Lock] = {}
 _draft_assets_cache: dict[UUID, list[dict]] = {}
 _draft_share_cache: dict[UUID, dict] = {}
+
+_EXT_TO_MIME_MAP: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".pdf": "application/pdf",
+    ".eps": "application/postscript",
+    ".tex": "text/x-tex",
+    ".sty": "text/x-tex",
+    ".cls": "text/x-tex",
+    ".bib": "application/x-bibtex",
+    ".bst": "text/plain",
+}
+
+
+def _infer_asset_type(relpath: str, requested_type: str | None = None) -> str:
+    ext = Path(relpath).suffix.lower()
+    if ext in (".png", ".jpg", ".jpeg", ".webp"):
+        return "image"
+    if ext == ".bib":
+        return "bibtex"
+    if ext in (".cls", ".sty", ".bst"):
+        return "style"
+    if requested_type and requested_type != "archive":
+        return requested_type
+    return "supplementary"
+
+
+def _persist_asset_file_to_disk(
+    draft_id: UUID,
+    relpath: str,
+    content_bytes: bytes | None,
+) -> str | None:
+    if content_bytes is None:
+        return None
+    base_dir = (Path(settings.STORAGE_DIR).parent / "draft_assets" / str(draft_id)).resolve()
+    target_path = (base_dir / relpath).resolve()
+    if not target_path.is_relative_to(base_dir):
+        raise MaliciousAssetContentError(f"Asset path '{relpath}' escapes storage root")
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    target_path.write_bytes(content_bytes)
+    return str(target_path)
+
+
+def _read_asset_bytes(asset: dict[str, Any]) -> bytes | None:
+    content = asset.get("content")
+    if isinstance(content, (bytes, bytearray)):
+        return bytes(content)
+    if isinstance(content, str):
+        return content.encode("utf-8")
+    storage_path = asset.get("storage_path")
+    if isinstance(storage_path, str) and storage_path and os.path.exists(storage_path):
+        try:
+            with open(storage_path, "rb") as f:
+                return f.read()
+        except OSError:
+            return None
+    return None
 
 
 def _load_e2b_config() -> tuple[str | None, str | None]:
@@ -570,7 +635,7 @@ class DraftService:
             )
 
         # 1. Tier 1: Fast cached compilation via CLSILatexCompiler with XeLaTeX support
-        assets = _draft_assets_cache.get(draft_id, [])
+        assets = await self._load_draft_assets(draft_id)
         clsi_res = await self.clsi_compiler.compile(
             draft_id=draft_id,
             main_tex=draft.content,
@@ -647,12 +712,16 @@ class DraftService:
         if not can_compile_draft(role):
             return None
 
-        result, _ = await self.compile_draft(
-            user_id=user_id,
-            draft_id=draft_id,
-            user_email=user_email,
-        )
-        return result.pdf_bytes
+        preview_lock = _draft_preview_locks.setdefault(draft_id, asyncio.Lock())
+        async with preview_lock:
+            if draft_id in _draft_pdf_cache:
+                return _draft_pdf_cache[draft_id]
+            result, _ = await self.compile_draft(
+                user_id=user_id,
+                draft_id=draft_id,
+                user_email=user_email,
+            )
+            return result.pdf_bytes
 
     async def export_submission_bundle(
         self,
@@ -785,11 +854,13 @@ class DraftService:
             zf.writestr("figures/.gitkeep", "")
 
             # Include any registered assets
-            assets = _draft_assets_cache.get(draft_id, [])
+            assets = await self._load_draft_assets(draft_id)
             for asset in assets:
                 fname = asset.get("filename")
                 if fname:
-                    zf.writestr(f"figures/{fname}", b"")
+                    arcname = fname if "/" in fname else f"figures/{fname}"
+                    asset_bytes = _read_asset_bytes(asset) or b""
+                    zf.writestr(arcname, asset_bytes)
 
         zip_bytes = buf.getvalue()
         logger.info(
@@ -935,7 +1006,8 @@ class DraftService:
         pre_turn_bib = draft.bib_content
         pre_turn_version = draft.version
 
-        # Resolve or auto-create writing thread
+        # Resolve, reuse active writing thread for draft, or auto-create writing thread
+        created_new_thread = False
         if thread is None:
             if thread_id is not None:
                 if isinstance(self.db, (Mock, MagicMock)):
@@ -957,18 +1029,34 @@ class DraftService:
                     if not thread:
                         raise KeyError(f"Writing thread {thread_id} not found")
             else:
-                thread_title = f"{draft.title} — {message[:48]}"
-                thread = ResearchSessionModel(
-                    id=uuid4(),
-                    user_id=user_id,
-                    draft_id=draft_id,
-                    workspace_type="writing",
-                    title=thread_title,
-                )
-                async with self._transaction():
-                    self.db.add(thread)
-                if not isinstance(self.db, (Mock, MagicMock)) and hasattr(self.db, "refresh"):
-                    await self.db.refresh(thread)
+                if not isinstance(self.db, (Mock, MagicMock)):
+                    existing_thread_stmt = (
+                        select(ResearchSessionModel)
+                        .where(
+                            ResearchSessionModel.user_id == user_id,
+                            ResearchSessionModel.draft_id == draft_id,
+                            ResearchSessionModel.workspace_type == "writing",
+                            ResearchSessionModel.is_archived.is_(False),
+                        )
+                        .order_by(ResearchSessionModel.updated_at.desc())
+                        .limit(1)
+                    )
+                    thread = (await self.db.execute(existing_thread_stmt)).scalar_one_or_none()
+
+                if thread is None:
+                    created_new_thread = True
+                    thread_title = draft.title or "Untitled Research Paper"
+                    thread = ResearchSessionModel(
+                        id=uuid4(),
+                        user_id=user_id,
+                        draft_id=draft_id,
+                        workspace_type="writing",
+                        title=thread_title,
+                    )
+                    async with self._transaction():
+                        self.db.add(thread)
+                    if not isinstance(self.db, (Mock, MagicMock)) and hasattr(self.db, "refresh"):
+                        await self.db.refresh(thread)
 
         # Emit event: thread first before agent execution
         yield {
@@ -982,7 +1070,7 @@ class DraftService:
             },
         }
 
-        assets = _draft_assets_cache.get(draft_id, [])
+        assets = await self._load_draft_assets(draft_id)
         agent = LatexCoauthorAgent(
             compiler=self.clsi_compiler,
             graph_rag_service=self.graph_rag_service,
@@ -999,39 +1087,48 @@ class DraftService:
         done_event: dict[str, Any] | None = None
 
         run_method = getattr(agent, "run_stream", agent.run)
-        async for event in run_method(
-            draft_id=draft_id,
-            user_id=user_id,
-            message=message,
-            main_tex=draft.content,
-            bib_content=draft.bib_content,
-            assets=assets,
-            db=self.db,
-            model=model,
-            reasoning_effort=reasoning_effort,
-        ):
-            ev_type = event.get("type") or event.get("event")
-            ev_data = event.get("data", {})
+        try:
+            async for event in run_method(
+                draft_id=draft_id,
+                user_id=user_id,
+                message=message,
+                main_tex=draft.content,
+                bib_content=draft.bib_content,
+                assets=assets,
+                db=self.db,
+                model=model,
+                reasoning_effort=reasoning_effort,
+            ):
+                ev_type = event.get("type") or event.get("event")
+                ev_data = event.get("data", {})
 
-            if ev_type == "content_update":
-                target_file = ev_data.get("target_file", "main.tex")
-                content = ev_data.get("content", "")
-                if target_file == "main.tex":
-                    final_main_tex = content
-                elif target_file == "references.bib":
-                    final_bib_content = content
-            elif ev_type == "compile_attempt":
-                compile_attempts = ev_data.get("attempt", compile_attempts + 1)
-            elif ev_type == "done":
-                if "main_tex" in ev_data and ev_data["main_tex"]:
-                    final_main_tex = ev_data["main_tex"]
-                if "bib_content" in ev_data and ev_data["bib_content"]:
-                    final_bib_content = ev_data["bib_content"]
-                final_answer = ev_data.get("final_answer")
-                done_event = event
-                continue
+                if ev_type == "content_update":
+                    target_file = ev_data.get("target_file", "main.tex")
+                    content = ev_data.get("content", "")
+                    if target_file == "main.tex":
+                        final_main_tex = content
+                    elif target_file == "references.bib":
+                        final_bib_content = content
+                elif ev_type == "compile_attempt":
+                    compile_attempts = ev_data.get("attempt", compile_attempts + 1)
+                elif ev_type == "done":
+                    if "main_tex" in ev_data and ev_data["main_tex"]:
+                        final_main_tex = ev_data["main_tex"]
+                    if "bib_content" in ev_data and ev_data["bib_content"]:
+                        final_bib_content = ev_data["bib_content"]
+                    final_answer = ev_data.get("final_answer")
+                    done_event = event
+                    continue
 
-            yield event
+                yield event
+        except Exception:
+            if created_new_thread and not isinstance(self.db, (Mock, MagicMock)):
+                try:
+                    async with self._transaction():
+                        await self.db.delete(thread)
+                except Exception as cleanup_exc:
+                    logger.warning("writing_orphan_thread_cleanup_failed", error=str(cleanup_exc))
+            raise
 
         # Post-execution persistence
         async with self._transaction():
@@ -1118,7 +1215,7 @@ class DraftService:
                 f"Role '{role.value}' is strictly forbidden from compiling LaTeX"
             )
 
-        assets = _draft_assets_cache.get(draft_id, [])
+        assets = await self._load_draft_assets(draft_id)
         result = await self.clsi_compiler.compile(
             draft_id=draft_id,
             main_tex=draft.content,
@@ -1383,6 +1480,98 @@ class DraftService:
         )
         return original_text, suggested_text, explanation, confidence_score, citations
 
+    def _upsert_cache_asset(self, draft_id: UUID, asset_data: dict[str, Any]) -> None:
+        bucket = _draft_assets_cache.setdefault(draft_id, [])
+        fname = asset_data.get("filename")
+        for idx, existing in enumerate(bucket):
+            if existing.get("filename") == fname:
+                bucket[idx] = asset_data
+                return
+        bucket.append(asset_data)
+
+    async def _upsert_draft_asset_db(
+        self,
+        *,
+        asset_id: UUID,
+        draft_id: UUID,
+        user_id: UUID,
+        file_name: str,
+        mime_type: str,
+        byte_size: int,
+        storage_path: str | None,
+    ) -> UUID:
+        if self.db is None or isinstance(self.db, (Mock, MagicMock)):
+            return asset_id
+        stmt = select(DraftAssetModel).where(
+            DraftAssetModel.draft_id == draft_id,
+            DraftAssetModel.file_name == file_name,
+        )
+        existing = (await self.db.execute(stmt)).scalar_one_or_none()
+        if existing is not None:
+            existing.user_id = user_id
+            existing.mime_type = mime_type
+            existing.byte_size = byte_size
+            if storage_path is not None:
+                existing.storage_path = storage_path
+            await self.db.flush()
+            return existing.id
+
+        row = DraftAssetModel(
+            id=asset_id,
+            user_id=user_id,
+            draft_id=draft_id,
+            file_name=file_name,
+            mime_type=mime_type,
+            byte_size=byte_size,
+            storage_path=storage_path,
+        )
+        self.db.add(row)
+        await self.db.flush()
+        return row.id
+
+    async def _load_draft_assets(self, draft_id: UUID) -> list[dict[str, Any]]:
+        cached = list(_draft_assets_cache.get(draft_id, []))
+        if self.db is None or isinstance(self.db, (Mock, MagicMock)):
+            return cached
+
+        stmt = (
+            select(DraftAssetModel)
+            .where(DraftAssetModel.draft_id == draft_id)
+            .order_by(DraftAssetModel.created_at.asc())
+        )
+        rows = (await self.db.execute(stmt)).scalars().all()
+        if not rows:
+            return cached
+
+        cached_by_name = {item.get("filename"): item for item in cached if item.get("filename")}
+        merged: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for row in rows:
+            prev = cached_by_name.get(row.file_name, {})
+            item_dict: dict[str, Any] = {
+                "id": row.id,
+                "draft_id": row.draft_id,
+                "asset_type": prev.get("asset_type") or _infer_asset_type(row.file_name),
+                "filename": row.file_name,
+                "file_size_bytes": row.byte_size,
+                "storage_url": f"/api/v1/drafts/{draft_id}/assets/{row.id}/{row.file_name}",
+                "storage_path": row.storage_path or prev.get("storage_path"),
+                "content": prev.get("content"),
+                "caption": prev.get("caption"),
+                "latex_label": prev.get("latex_label"),
+                "created_at": row.created_at,
+            }
+            merged.append(item_dict)
+            seen.add(row.file_name)
+
+        for item in cached:
+            fname = item.get("filename")
+            if fname and fname not in seen:
+                merged.append(item)
+
+        _draft_assets_cache[draft_id] = merged
+        return merged
+
     async def create_asset(
         self,
         user_id: UUID,
@@ -1390,7 +1579,7 @@ class DraftService:
         request: CreateDraftAssetRequest,
         user_email: str | None = None,
     ) -> DraftAssetResponse:
-        """Register an asset for a draft with security verification and Zip-Slip defense."""
+        """Register an asset (or zip archive) with security verification & DB persistence."""
         draft, role = await self.get_user_draft_role(
             draft_id=draft_id,
             user_id=user_id,
@@ -1410,6 +1599,7 @@ class DraftService:
         now = datetime.now(UTC)
 
         # Base64 decode and validate if provided
+        content_bytes: bytes | None = None
         if request.content_base64:
             try:
                 content_bytes = base64.b64decode(request.content_base64)
@@ -1421,45 +1611,56 @@ class DraftService:
             # Check if this is an archive (.zip)
             if request.filename.lower().endswith(".zip") or request.asset_type == "archive":
                 extracted = validator.safe_extract_zip_assets(content_bytes)
-                if draft_id not in _draft_assets_cache:
-                    _draft_assets_cache[draft_id] = []
+                if not extracted:
+                    raise MaliciousAssetContentError(
+                        "Archive does not contain any supported LaTeX assets"
+                    )
 
                 registered_responses: list[DraftAssetResponse] = []
-                for leaf_name, leaf_bytes in extracted:
+                for relpath, member_bytes in extracted:
                     sub_id = uuid4()
-                    ext = Path(leaf_name).suffix.lower()
-                    sub_type = (
-                        "image"
-                        if ext in (".png", ".jpg", ".jpeg", ".webp")
-                        else "bibtex"
-                        if ext == ".bib"
-                        else "style"
-                        if ext in (".cls", ".sty")
-                        else "supplementary"
+                    ext = Path(relpath).suffix.lower()
+                    sub_type = _infer_asset_type(relpath)
+                    mime_type = _EXT_TO_MIME_MAP.get(ext, "text/plain")
+                    storage_path = _persist_asset_file_to_disk(draft_id, relpath, member_bytes)
+                    persisted_id = await self._upsert_draft_asset_db(
+                        asset_id=sub_id,
+                        draft_id=draft_id,
+                        user_id=user_id,
+                        file_name=relpath,
+                        mime_type=mime_type,
+                        byte_size=len(member_bytes),
+                        storage_path=storage_path,
                     )
-                    sub_url = f"/api/v1/drafts/{draft_id}/assets/{sub_id}/{leaf_name}"
+                    sub_url = f"/api/v1/drafts/{draft_id}/assets/{persisted_id}/{relpath}"
                     sub_data = {
-                        "id": sub_id,
+                        "id": persisted_id,
                         "draft_id": draft_id,
                         "asset_type": sub_type,
-                        "filename": leaf_name,
-                        "file_size_bytes": len(leaf_bytes),
+                        "filename": relpath,
+                        "file_size_bytes": len(member_bytes),
                         "storage_url": sub_url,
-                        "caption": f"Extracted from {request.filename}",
+                        "storage_path": storage_path,
+                        "content": member_bytes,
+                        "caption": None,
                         "latex_label": None,
                         "created_at": now,
                     }
-                    _draft_assets_cache[draft_id].append(sub_data)
+                    self._upsert_cache_asset(draft_id, sub_data)
                     registered_responses.append(DraftAssetResponse(**sub_data))
 
-                if registered_responses:
-                    return registered_responses[0]
+                if self.db is not None and not isinstance(self.db, (Mock, MagicMock)):
+                    await self.db.commit()
 
-            # Single file validation
+                primary = registered_responses[0].model_copy(
+                    update={"created_items": registered_responses}
+                )
+                return primary
+
+            # Single file (or relative repo file) validation
             validator.validate_single_asset(request.filename, content_bytes)
             file_size = len(content_bytes)
         else:
-            # Validate filename extension
             ext = Path(request.filename).suffix.lower()
             if ext not in validator.ALLOWED_EXTENSIONS:
                 raise MaliciousAssetContentError(
@@ -1468,30 +1669,51 @@ class DraftService:
                 )
             file_size = 2048
 
-        storage_url = f"/api/v1/drafts/{draft_id}/assets/{asset_id}/{request.filename}"
+        try:
+            safe_relpath = sanitize_and_validate_asset_relpath(request.filename, file_size)
+        except ValueError as exc:
+            raise MaliciousAssetContentError(str(exc)) from exc
+
+        ext = Path(safe_relpath).suffix.lower()
+        mime_type = _EXT_TO_MIME_MAP.get(ext, "text/plain")
+        resolved_type = _infer_asset_type(safe_relpath, request.asset_type)
+        storage_path = _persist_asset_file_to_disk(draft_id, safe_relpath, content_bytes)
+        persisted_id = await self._upsert_draft_asset_db(
+            asset_id=asset_id,
+            draft_id=draft_id,
+            user_id=user_id,
+            file_name=safe_relpath,
+            mime_type=mime_type,
+            byte_size=file_size,
+            storage_path=storage_path,
+        )
+        if self.db is not None and not isinstance(self.db, (Mock, MagicMock)):
+            await self.db.commit()
+
+        storage_url = f"/api/v1/drafts/{draft_id}/assets/{persisted_id}/{safe_relpath}"
         asset_data = {
-            "id": asset_id,
+            "id": persisted_id,
             "draft_id": draft_id,
-            "asset_type": request.asset_type,
-            "filename": request.filename,
+            "asset_type": resolved_type,
+            "filename": safe_relpath,
             "file_size_bytes": file_size,
             "storage_url": storage_url,
+            "storage_path": storage_path,
+            "content": content_bytes,
             "caption": request.caption,
             "latex_label": request.latex_label,
             "created_at": now,
         }
-
-        if draft_id not in _draft_assets_cache:
-            _draft_assets_cache[draft_id] = []
-        _draft_assets_cache[draft_id].append(asset_data)
+        self._upsert_cache_asset(draft_id, asset_data)
 
         logger.info(
             "draft_asset_registered",
             draft_id=str(draft_id),
-            asset_id=str(asset_id),
-            filename=request.filename,
+            asset_id=str(persisted_id),
+            filename=safe_relpath,
         )
-        return DraftAssetResponse(**asset_data)
+        resp = DraftAssetResponse(**asset_data)
+        return resp.model_copy(update={"created_items": [resp]})
 
     async def list_assets(
         self,
@@ -1508,11 +1730,11 @@ class DraftService:
         if not draft or not role:
             raise KeyError(f"Draft {draft_id} not found")
 
-        cached = _draft_assets_cache.get(draft_id, [])
+        assets = await self._load_draft_assets(draft_id)
         items: list[DraftAssetResponse] = []
         is_restricted_role = role in (DraftRole.VIEWER, DraftRole.COMMENTER)
 
-        for item in cached:
+        for item in assets:
             item_copy = dict(item)
             if is_restricted_role:
                 # Privacy Isolation: Mask raw storage / download URLs for viewers & commenters

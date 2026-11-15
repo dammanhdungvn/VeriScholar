@@ -233,4 +233,49 @@ describe("WritingAssistantPaneMultiThread", () => {
       expect(screen.getByText("Messages for Thread 20")).toBeInTheDocument();
     });
   });
+
+  it("7. preserves user prompt and streamed assistant tokens during Standby -> onThreadCreated transition and shows error if stream rejects", async () => {
+    vi.mocked(draftsApi.listThreadMessages).mockResolvedValue([]);
+
+    function ControlledWritingChat() {
+      const [currentTh, setCurrentTh] = useState<string | null>(null);
+      return (
+        <WritingAssistantPane
+          threadId={currentTh}
+          onSelectThread={(t) => setCurrentTh(t)}
+        />
+      );
+    }
+
+    vi.mocked(draftsApi.streamCoauthorChat).mockImplementationOnce(
+      async (_id, _prompt, callbacks) => {
+        callbacks.onThreadCreated?.({
+          thread_id: "thread-stream-created-1",
+          title: "Fix LaTeX Compile",
+        });
+        callbacks.onToken?.("Đã kiểm tra và sửa lỗi biên dịch thành công.");
+        callbacks.onComplete?.({ main_tex: "\\documentclass{article}\\begin{document}Fixed\\end{document}" });
+      }
+    );
+
+    render(<ControlledWritingChat />);
+
+    const textarea = screen.getByRole("textbox");
+    fireEvent.change(textarea, { target: { value: "Fix lỗi paper và compile lại" } });
+    fireEvent.click(screen.getByRole("button", { name: /Gửi yêu cầu|Send prompt/i }));
+
+    expect(await screen.findByText("Fix lỗi paper và compile lại")).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Đã kiểm tra và sửa lỗi biên dịch thành công/i)
+    ).toBeInTheDocument();
+    expect(draftsApi.listThreadMessages).not.toHaveBeenCalled();
+
+    // Also verify rejecting stream clears generating state and renders error cleanly
+    vi.mocked(draftsApi.streamCoauthorChat).mockRejectedValueOnce(new Error("Mất kết nối máy chủ"));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Thử lại" } });
+    fireEvent.click(screen.getByRole("button", { name: /Gửi yêu cầu|Send prompt/i }));
+
+    expect(await screen.findByText(/Mất kết nối máy chủ/i)).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("AI is generating...")).toBeNull();
+  });
 });

@@ -94,10 +94,11 @@ export interface SessionUpdateViewportRequest {
 }
 
 export interface SessionAddDocumentRequest {
-  source_type: "document_id" | "url";
+  source_type: "document_id" | "url" | "paper";
   document_id?: string | null;
   url?: string | null;
   title?: string | null;
+  paper_metadata?: Record<string, unknown> | null;
 }
 
 export interface CitationItemSchema {

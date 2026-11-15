@@ -22,6 +22,7 @@ interface PdfPageCanvasProps {
   readingMode?: ReadingMode;
   positionInSpread?: "left" | "right" | "single";
   currentPageNumber?: number;
+  scrollRoot?: HTMLElement | null;
 }
 
 export const PdfPageCanvas = memo(function PdfPageCanvas({
@@ -39,6 +40,7 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
   readingMode = "continuous",
   positionInSpread = "single",
   currentPageNumber,
+  scrollRoot = null,
 }: PdfPageCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -46,7 +48,12 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
 
   const [isRendered, setIsRendered] = useState(false);
   const [isVisible, setIsVisible] = useState(false);
-  const [pageSize, setPageSize] = useState<{ width: number; height: number } | null>(null);
+  const [baseSize, setBaseSize] = useState<{ width: number; height: number } | null>(null);
+  const [renderZoom, setRenderZoom] = useState<number>(zoomRatio);
+
+  const isRenderedRef = useRef(isRendered);
+  isRenderedRef.current = isRendered;
+  const hasRenderedOnceRef = useRef(false);
 
   // Refs for tracking priority dynamically without re-triggering render hook on scroll
   const isCurrentPageRef = useRef(isCurrentPage);
@@ -54,7 +61,26 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
   const currentPageNumberRef = useRef(currentPageNumber);
   currentPageNumberRef.current = currentPageNumber;
 
-  // 1. Render Lookahead Observer: pre-render canvases within 800px lookahead buffer
+  // Reset rendered flags when PDF document instance changes
+  useEffect(() => {
+    hasRenderedOnceRef.current = false;
+    setIsRendered(false);
+    setBaseSize(null);
+  }, [pdfDoc, pageNumber]);
+
+  // Debounce heavy PDF.js rasterization on rapid zoom changes while keeping instant CSS scaling
+  useEffect(() => {
+    if (!hasRenderedOnceRef.current) {
+      setRenderZoom(zoomRatio);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setRenderZoom(zoomRatio);
+    }, 130);
+    return () => clearTimeout(timer);
+  }, [zoomRatio]);
+
+  // 1. Render Lookahead Observer: high-velocity 2200px lookahead buffer (stable: never tears down on isRendered)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -64,24 +90,22 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
         const [entry] = entries;
         if (entry.isIntersecting) {
           setIsVisible(true);
-        } else {
-          // If page scrolled out before finishing render, allow cancellation
-          if (!isRendered) {
-            setIsVisible(false);
-          }
+        } else if (!isRenderedRef.current) {
+          setIsVisible(false);
         }
       },
       {
-        rootMargin: "800px 0px 800px 0px", // High-velocity lookahead buffer for seamless fast scrolling
+        root: scrollRoot ?? null,
+        rootMargin: "2200px 0px 2200px 0px",
         threshold: 0,
       }
     );
 
     renderObserver.observe(el);
     return () => renderObserver.disconnect();
-  }, [isRendered]);
+  }, [scrollRoot]);
 
-  // 2. Active Page Visibility Observer: track the truly active reading page
+  // 2. Active Page Visibility Observer (used only when non-continuous caller supplies onPageVisible)
   useEffect(() => {
     const el = containerRef.current;
     if (!el || !onPageVisible) return;
@@ -89,23 +113,24 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
     const pageObserver = new IntersectionObserver(
       (entries) => {
         const [entry] = entries;
-        if (entry.isIntersecting && entry.intersectionRatio >= 0.2) {
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.55) {
           onPageVisible(pageNumber);
         }
       },
       {
-        threshold: [0.1, 0.2, 0.3, 0.5],
+        root: scrollRoot ?? null,
+        threshold: [0.55],
       }
     );
 
     pageObserver.observe(el);
     return () => pageObserver.disconnect();
-  }, [pageNumber, onPageVisible]);
+  }, [pageNumber, onPageVisible, scrollRoot]);
 
   // Unique task id for queue coordination
-  const taskId = `page-${pageNumber}-z${zoomRatio}-r${rotationDeg}`;
+  const taskId = `page-${pageNumber}-z${renderZoom}-r${rotationDeg}`;
 
-  // 2. Render PDF Page on HTML5 Canvas via Concurrency-Controlled Render Queue
+  // 3. Render PDF Page on HTML5 Canvas via Concurrency-Controlled Render Queue & Offscreen Double Buffer
   useEffect(() => {
     if (!pdfDoc || !isVisible) {
       pdfRenderQueue.cancel(taskId);
@@ -123,43 +148,72 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
         const page: PDFPageProxy = await pdfDoc.getPage(pageNumber);
         if (isCancelled) return;
 
+        const baseViewport = page.getViewport({ scale: 1, rotation: rotationDeg });
+        if (baseViewport?.width > 0 && baseViewport?.height > 0) {
+          setBaseSize((prev) =>
+            prev &&
+            Math.abs(prev.width - baseViewport.width) < 0.5 &&
+            Math.abs(prev.height - baseViewport.height) < 0.5
+              ? prev
+              : { width: baseViewport.width, height: baseViewport.height }
+          );
+        }
+
         const viewport = page.getViewport({
-          scale: zoomRatio,
+          scale: renderZoom,
           rotation: rotationDeg,
         });
 
         const scaledWidth = Math.floor(viewport.width);
         const scaledHeight = Math.floor(viewport.height);
-        setPageSize({ width: scaledWidth, height: scaledHeight });
 
         const canvas = canvasRef.current;
         if (!canvas || isCancelled) return;
 
-        const ctx = canvas.getContext("2d", { alpha: false });
-        if (!ctx) return;
+        const visibleCtx = canvas.getContext("2d", { alpha: false });
+        if (!visibleCtx) return;
 
         // Retina / High-DPI screen sharp scaling (clamped to max 2 for memory efficiency)
         const dpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2) : 1;
         const targetCanvasWidth = Math.floor(scaledWidth * dpr);
         const targetCanvasHeight = Math.floor(scaledHeight * dpr);
 
-        // Guard against unnecessary canvas clearing: setting width/height wipes HTML5 canvas
-        if (canvas.width !== targetCanvasWidth || canvas.height !== targetCanvasHeight) {
-          canvas.width = targetCanvasWidth;
-          canvas.height = targetCanvasHeight;
+        const canDoubleBuffer =
+          hasRenderedOnceRef.current &&
+          typeof document !== "undefined" &&
+          typeof visibleCtx.drawImage === "function";
+
+        let targetCanvas: HTMLCanvasElement = canvas;
+        let targetCtx: CanvasRenderingContext2D = visibleCtx;
+        let offscreenCanvas: HTMLCanvasElement | null = null;
+
+        if (canDoubleBuffer) {
+          offscreenCanvas = document.createElement("canvas");
+          offscreenCanvas.width = targetCanvasWidth;
+          offscreenCanvas.height = targetCanvasHeight;
+          const offCtx = offscreenCanvas.getContext("2d", { alpha: false });
+          if (offCtx) {
+            targetCanvas = offscreenCanvas;
+            targetCtx = offCtx;
+          } else {
+            offscreenCanvas = null;
+          }
         }
-        canvas.style.width = `${scaledWidth}px`;
-        canvas.style.height = `${scaledHeight}px`;
 
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (!offscreenCanvas) {
+          if (canvas.width !== targetCanvasWidth || canvas.height !== targetCanvasHeight) {
+            canvas.width = targetCanvasWidth;
+            canvas.height = targetCanvasHeight;
+          }
+        }
 
-        const renderContext = {
-          canvasContext: ctx,
+        targetCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const renderTask = page.render({
+          canvasContext: targetCtx,
           viewport: viewport,
-          canvas: canvas,
-        };
-
-        const renderTask = page.render(renderContext);
+          canvas: targetCanvas,
+        });
         setCancelHandler(() => {
           try {
             renderTask.cancel();
@@ -171,6 +225,17 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
         await renderTask.promise;
         if (isCancelled) return;
 
+        // Atomic swap from completed offscreen buffer -> zero white wipe flash
+        if (offscreenCanvas && canvasRef.current === canvas) {
+          if (canvas.width !== targetCanvasWidth || canvas.height !== targetCanvasHeight) {
+            canvas.width = targetCanvasWidth;
+            canvas.height = targetCanvasHeight;
+          }
+          visibleCtx.setTransform(1, 0, 0, 1, 0, 0);
+          visibleCtx.drawImage(offscreenCanvas, 0, 0);
+        }
+
+        hasRenderedOnceRef.current = true;
         setIsRendered(true);
 
         // Defer PDF Text Layer rendering to idle time to guarantee 60fps scrolling
@@ -215,16 +280,13 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
       if (cancelIdle) cancelIdle();
       pdfRenderQueue.cancel(taskId);
     };
-  }, [pdfDoc, pageNumber, zoomRatio, rotationDeg, isVisible, taskId]);
+  }, [pdfDoc, pageNumber, renderZoom, rotationDeg, isVisible, taskId]);
 
-  // Estimate aspect ratio from fallback metadata if canvas not yet sized
-  const aspectWidth = fallbackDimensions?.[0] || 595;
-  const aspectHeight = fallbackDimensions?.[1] || 842;
-  const estimatedWidth = Math.floor(aspectWidth * zoomRatio);
-  const estimatedHeight = Math.floor(aspectHeight * zoomRatio);
-
-  const containerWidth = pageSize?.width || estimatedWidth;
-  const containerHeight = pageSize?.height || estimatedHeight;
+  // Compute CSS display box synchronously from zoomRatio so 0ms GPU scaling stays fluid
+  const aspectWidth = baseSize?.width ?? fallbackDimensions?.[0] ?? 595;
+  const aspectHeight = baseSize?.height ?? fallbackDimensions?.[1] ?? 842;
+  const containerWidth = Math.floor(aspectWidth * zoomRatio);
+  const containerHeight = Math.floor(aspectHeight * zoomRatio);
 
   // Filter styles based on colorTheme
   const themeFilterClass = {
@@ -240,7 +302,7 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
       id={`pdf-page-${pageNumber}`}
       data-page-number={pageNumber}
       className={cn(
-        "relative flex flex-col items-center select-none [contain:layout_paint] [will-change:transform] [transform:translateZ(0)] transition-all duration-150 shrink-0",
+        "relative flex flex-col items-center select-none [contain:layout_paint] [will-change:transform] [transform:translateZ(0)] shrink-0",
         readingMode === "two-page" ? "mx-0 my-0" : "mx-auto my-0",
         positionInSpread === "left" && "shadow-[2px_0_10px_rgba(0,0,0,0.08)]",
         positionInSpread === "right" && "shadow-[-2px_0_10px_rgba(0,0,0,0.08)]"
@@ -291,18 +353,6 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
           currentPage={pageNumber}
           onClear={onClearHighlight}
         />
-
-        {/* Loading placeholder skeleton: only visible on initial page render, never flickers during scroll */}
-        {!isRendered && (
-          <div
-            className="absolute inset-0 flex flex-col items-center justify-center bg-[#faf8f5]/90 dark:bg-[#1a1917]/90 backdrop-blur-2xs transition-opacity duration-200"
-          >
-            <div className="w-7 h-7 rounded-full border-2 border-primary/20 border-t-primary animate-spin mb-2" />
-            <span className="text-[11px] font-mono text-muted animate-pulse">
-              Đang kết xuất Trang {pageNumber}...
-            </span>
-          </div>
-        )}
       </div>
     </div>
   );

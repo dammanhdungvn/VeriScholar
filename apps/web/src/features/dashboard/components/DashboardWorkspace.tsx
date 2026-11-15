@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams, useNavigate } from "react-router-dom";
 import {
   RotateCcw,
   Sparkles,
@@ -77,6 +77,7 @@ import {
 } from "@/features/sessions/hooks/useSessionsQuery";
 import { useCreateNoteMutation } from "@/features/notes/hooks/useNotesQuery";
 import { documentsApi, type DocumentSummaryResponse } from "@/features/documents/api/documentsApi";
+import { discoveryApi, type ScholarlyPaper } from "@/features/discovery/api/discoveryApi";
 import { computeBoundingBoxStyle } from "@/lib/bounding-box-scaler";
 import type { DocumentListItem } from "@/types/document";
 import { cn } from "@/lib/utils";
@@ -120,6 +121,7 @@ export function DashboardWorkspace({
   onDeletedSession,
   initialAssistantOpen = true,
 }: Partial<DashboardWorkspaceProps> = {}) {
+  const navigate = useNavigate();
   const [isAssistantOpen, setIsAssistantOpen] = useState(initialAssistantOpen);
   // Store States
   const activeBboxStore = useDashboardStore((s) => s.activeBbox);
@@ -141,16 +143,43 @@ export function DashboardWorkspace({
   const setActiveContextChip = useWorkspaceStore((s) => s.setActiveContextChip);
 
   const workspaceContainerRef = useRef<HTMLDivElement>(null);
+  const paperReaderSectionRef = useRef<HTMLElement>(null);
+  const assistantPaneSectionRef = useRef<HTMLElement>(null);
+  const liveSplitRatioRef = useRef<number>(splitRatio);
+  const rafSplitIdRef = useRef<number | null>(null);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
 
-  // Drag handlers for Resizable Split-Pane
+  useEffect(() => {
+    if (!isDraggingSplit) {
+      liveSplitRatioRef.current = splitRatio;
+    }
+  }, [splitRatio, isDraggingSplit]);
+
+  // Drag handlers for Resizable Split-Pane (60fps direct CSS var mutation via rAF)
   const handleDividerPointerDown = (e: React.PointerEvent) => {
     e.preventDefault();
+    liveSplitRatioRef.current = splitRatio;
     setIsDraggingSplit(true);
   };
 
   useEffect(() => {
     if (!isDraggingSplit) return;
+
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    if (paperReaderSectionRef.current) {
+      paperReaderSectionRef.current.style.pointerEvents = "none";
+    }
+    if (assistantPaneSectionRef.current) {
+      assistantPaneSectionRef.current.style.pointerEvents = "none";
+    }
+
+    const applyRatioToDom = (ratio: number) => {
+      paperReaderSectionRef.current?.style.setProperty("--split-ratio", `${ratio}%`);
+      assistantPaneSectionRef.current?.style.setProperty("--split-ratio-right", `${100 - ratio}%`);
+    };
 
     const handlePointerMove = (e: PointerEvent) => {
       if (!workspaceContainerRef.current) return;
@@ -172,18 +201,50 @@ export function DashboardWorkspace({
       const effectiveMax = Math.max(DEFAULT_SPLIT_RATIO, maxPdfRatio);
 
       const clampedRatio = Math.max(effectiveMin, Math.min(effectiveMax, rawRatio));
-      setSplitRatio(Math.round(clampedRatio * 10) / 10);
+      const nextRatio = Math.round(clampedRatio * 10) / 10;
+      liveSplitRatioRef.current = nextRatio;
+
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        if (rafSplitIdRef.current !== null) {
+          window.cancelAnimationFrame(rafSplitIdRef.current);
+        }
+        rafSplitIdRef.current = window.requestAnimationFrame(() => {
+          applyRatioToDom(liveSplitRatioRef.current);
+          rafSplitIdRef.current = null;
+        });
+      } else {
+        applyRatioToDom(nextRatio);
+      }
     };
 
     const handlePointerUp = () => {
+      if (rafSplitIdRef.current !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(rafSplitIdRef.current);
+        rafSplitIdRef.current = null;
+      }
+      setSplitRatio(liveSplitRatioRef.current);
       setIsDraggingSplit(false);
     };
 
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
     return () => {
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+      if (rafSplitIdRef.current !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(rafSplitIdRef.current);
+        rafSplitIdRef.current = null;
+      }
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      if (paperReaderSectionRef.current) {
+        paperReaderSectionRef.current.style.pointerEvents = "";
+      }
+      if (assistantPaneSectionRef.current) {
+        assistantPaneSectionRef.current.style.pointerEvents = "";
+      }
     };
   }, [isDraggingSplit, setSplitRatio]);
 
@@ -242,8 +303,10 @@ export function DashboardWorkspace({
   const zoomOut = useReaderStore((s) => s.zoomOut);
   const resetZoom = useReaderStore((s) => s.resetZoom);
   const currentPage = useReaderStore((s) => s.currentPage);
+  const pageNavigationNonce = useReaderStore((s) => s.pageNavigationNonce);
   const totalPages = useReaderStore((s) => s.totalPages);
   const setCurrentPage = useReaderStore((s) => s.setCurrentPage);
+  const navigateToPage = useReaderStore((s) => s.navigateToPage);
   const setTotalPages = useReaderStore((s) => s.setTotalPages);
   const rotationDeg = useReaderStore((s) => s.rotationDeg);
   const rotateClockwise = useReaderStore((s) => s.rotateClockwise);
@@ -640,10 +703,51 @@ export function DashboardWorkspace({
 
   const handleAddByUrl = async (url: string, title?: string) => {
     if (activeSessionId) {
-      await addSessionDocMutation.mutateAsync({
+      const res = await addSessionDocMutation.mutateAsync({
         sessionId: activeSessionId,
         data: { source_type: "url", url, title },
       });
+      const docs = res?.documents || [];
+      const addedDoc = docs[docs.length - 1];
+      if (addedDoc?.id) {
+        addOpenDocument(addedDoc.id);
+        setActiveDocumentId(addedDoc.id);
+      }
+      queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.lists() });
+    }
+  };
+
+  const handleAddByPaper = async (paper: ScholarlyPaper) => {
+    const resolvedUrl =
+      paper.pdf_url ||
+      (paper.arxiv_id ? `https://arxiv.org/pdf/${paper.arxiv_id}.pdf` : undefined) ||
+      (paper.doi ? `https://doi.org/${paper.doi}` : undefined);
+
+    if (activeSessionId) {
+      const res = await addSessionDocMutation.mutateAsync({
+        sessionId: activeSessionId,
+        data: {
+          source_type: "paper",
+          url: resolvedUrl,
+          title: paper.title,
+          paper_metadata: paper as unknown as Record<string, unknown>,
+        },
+      });
+      const docs = res?.documents || [];
+      const targetTitle = paper.title.trim().toLowerCase();
+      const addedDoc =
+        docs.find((d) => (d.title || "").trim().toLowerCase() === targetTitle) ||
+        docs[docs.length - 1];
+      if (addedDoc?.id) {
+        addOpenDocument(addedDoc.id);
+        setActiveDocumentId(addedDoc.id);
+      }
+      queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.lists() });
+    } else {
+      const res = await discoveryApi.openReading(paper);
+      if (res?.session_id) {
+        navigate(`/reading/${res.session_id}`);
+      }
     }
   };
 
@@ -1016,6 +1120,7 @@ export function DashboardWorkspace({
       {/* 1. LEFT PANE: MULTI-PAPER DEEP READER CANVAS (1 - 5 PAPERS)              */}
       {/* ========================================================================= */}
       <section
+        ref={paperReaderSectionRef}
         data-testid="paper-reader-container"
         style={
           !isAssistantOpen || zenMode === "pdf"
@@ -1027,7 +1132,8 @@ export function DashboardWorkspace({
               } as React.CSSProperties)
         }
         className={cn(
-          "flex flex-col h-full overflow-hidden transition-[width] duration-75",
+          "flex flex-col h-full overflow-hidden",
+          !isDraggingSplit && "transition-[width] duration-75",
           isAssistantOpen && zenMode === "none" && "w-full md:w-[var(--split-ratio)] md:min-w-[320px] border-b-0 md:border-r border-[#e6dfd8] dark:border-[#2a2824] bg-[#faf8f4] dark:bg-[#1c1b18]",
           (!isAssistantOpen || zenMode === "pdf") && "w-full md:w-full border-r-0 bg-[#faf8f4] dark:bg-[#1c1b18]",
           zenMode === "workspace" && "hidden md:hidden",
@@ -1054,7 +1160,7 @@ export function DashboardWorkspace({
           currentPage={currentPage}
           totalPages={totalPages}
           zoomRatio={zoomRatio}
-          onPageChange={setCurrentPage}
+          onPageChange={navigateToPage}
           onZoomIn={zoomIn}
           onZoomOut={zoomOut}
           onResetZoom={resetZoom}
@@ -1102,6 +1208,7 @@ export function DashboardWorkspace({
             documentDetail={documentDetail}
             fileUrl={documentsApi.getDocumentFileUrl(activeDocumentId)}
             currentPage={currentPage}
+            navigationNonce={pageNavigationNonce}
             zoomRatio={zoomRatio}
             rotationDeg={rotationDeg}
             activeBbox={activeBbox}
@@ -1257,6 +1364,7 @@ export function DashboardWorkspace({
       {/* 2. RIGHT PANE: SOCRATIC COPILOT, SMART NOTES, SUMMARY & KNOWLEDGE DIGEST */}
       {/* ========================================================================= */}
       <section
+        ref={assistantPaneSectionRef}
         data-testid="assistant-pane-container"
         onContextMenu={handleContextMenu}
         style={
@@ -1269,7 +1377,8 @@ export function DashboardWorkspace({
               } as React.CSSProperties)
         }
         className={cn(
-          "flex flex-col h-full bg-[#faf9f5] dark:bg-[#181715] overflow-hidden relative transition-[width] duration-75",
+          "flex flex-col h-full bg-[#faf9f5] dark:bg-[#181715] overflow-hidden relative",
+          !isDraggingSplit && "transition-[width] duration-75",
           (!isAssistantOpen || zenMode === "pdf") && "hidden md:hidden",
           isAssistantOpen && zenMode === "none" && "w-full md:w-[var(--split-ratio-right)] md:min-w-[320px]",
           zenMode === "workspace" && "w-full",
@@ -1618,9 +1727,9 @@ export function DashboardWorkspace({
                 onContextChipClick={(chip) => {
                   if (chip.bbox) {
                     setActiveBboxStore(chip.bbox);
-                    setCurrentPage(chip.bbox[4]);
+                    navigateToPage(chip.bbox[4]);
                   } else if (chip.pageNumber) {
-                    setCurrentPage(chip.pageNumber);
+                    navigateToPage(chip.pageNumber);
                   }
                   setMobileActiveView("reader");
                 }}
@@ -1728,7 +1837,7 @@ export function DashboardWorkspace({
                     <button
                       key={idx}
                       type="button"
-                      onClick={() => setCurrentPage(sec.page_number)}
+                      onClick={() => navigateToPage(sec.page_number)}
                       className="w-full text-left p-2.5 rounded-md hover:bg-surface-cream-strong dark:hover:bg-[#24221f] border border-hairline dark:border-[#2b2722] flex items-center justify-between group transition-colors"
                     >
                       <span className="font-sans text-xs text-ink dark:text-zinc-200 group-hover:text-primary transition-colors font-medium truncate pr-2">
@@ -1830,6 +1939,7 @@ export function DashboardWorkspace({
         onAddByDocumentId={handleAddByDocumentId}
         onAddByUrl={handleAddByUrl}
         onAddByFile={handleAddByFile}
+        onAddByPaper={handleAddByPaper}
       />
 
       <CreateNoteDialog
@@ -1850,7 +1960,7 @@ export function DashboardWorkspace({
         onClose={handleCloseReferences}
         references={documentReferences?.references || []}
         onReextract={handleReextractReferences}
-        onIngestSuccess={(res) => {
+        onIngestSuccess={() => {
           queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.lists() });
           if (activeDocumentId && activeDocumentId !== "doc-default") {
             queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.references(activeDocumentId) });
@@ -1858,17 +1968,6 @@ export function DashboardWorkspace({
           if (activeSessionId) {
             queryClient.invalidateQueries({ queryKey: ["sessions", activeSessionId] });
           }
-          const addedTitle = res.ingested_documents?.[0]?.title || "tài liệu tham khảo";
-          const isAbstract =
-            res.access_status === "paywalled" ||
-            res.access_status === "abstract_only" ||
-            res.status === "abstract_only";
-          showToast(
-            isAbstract ? "warning" : "success",
-            isAbstract
-              ? `Đã thêm "${addedTitle}" vào phiên đọc (chỉ có tóm tắt).`
-              : `Đã thêm "${addedTitle}" vào phiên đọc.`
-          );
         }}
         documentId={activeDocumentId && activeDocumentId !== "doc-default" ? activeDocumentId : ""}
         sessionId={activeSessionId}

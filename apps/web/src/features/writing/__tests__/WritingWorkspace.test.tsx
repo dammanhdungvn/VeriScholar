@@ -406,4 +406,104 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
     expect(screen.getByTestId("recompile-dropdown-trigger")).toBeInTheDocument();
     expect(screen.queryByTestId("writing-assistant-drawer")).toBeNull();
   });
+
+  it("11. Renders Overleaf-style repo folder hierarchy in sidebar and refreshes when assetsVersion bumps", async () => {
+    vi.mocked(draftsApi.listAssets)
+      .mockResolvedValueOnce({
+        draft_id: "draft-456",
+        items: [
+          {
+            id: "a1",
+            draft_id: "draft-456",
+            asset_type: "image",
+            filename: "figures/pipeline_arch.png",
+            file_size_bytes: 1024,
+            created_at: "2026-10-25T10:00:00Z",
+          },
+        ],
+        total: 1,
+      })
+      .mockResolvedValue({
+        draft_id: "draft-456",
+        items: [
+          {
+            id: "a1",
+            draft_id: "draft-456",
+            asset_type: "image",
+            filename: "figures/pipeline_arch.png",
+            file_size_bytes: 1024,
+            created_at: "2026-10-25T10:00:00Z",
+          },
+          {
+            id: "a2",
+            draft_id: "draft-456",
+            asset_type: "supplementary",
+            filename: "sections/intro.tex",
+            file_size_bytes: 512,
+            created_at: "2026-10-25T10:01:00Z",
+          },
+        ],
+        total: 2,
+      });
+
+    renderWithRouter(<WritingWorkspace />);
+
+    expect(await screen.findByTestId("repo-folder-figures")).toBeInTheDocument();
+    expect(await screen.findByText("pipeline_arch.png")).toBeInTheDocument();
+
+    act(() => {
+      (useWritingStore.getState() as any).bumpAssetsVersion();
+    });
+
+    expect(await screen.findByTestId("repo-folder-sections")).toBeInTheDocument();
+    expect(await screen.findByText("intro.tex")).toBeInTheDocument();
+  });
+
+  it("12. Does not prefetch raw preview.pdf URL while blob loads and clears compile/load errors on Recompile", async () => {
+    const { pdfjsLib } = await import("@/features/reader/lib/pdfjs-init");
+
+    // 1. Simulate initial preview fetch failing and initial auto-compile failing, then succeeding on manual Recompile
+    vi.mocked(draftsApi.getPreviewPdfBlob)
+      .mockRejectedValueOnce(new Error("Chưa có bản xem trước PDF"))
+      .mockResolvedValueOnce(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
+    vi.mocked(draftsApi.compileDraft)
+      .mockResolvedValueOnce({
+        draft_id: "draft-456",
+        success: false,
+        errors: [{ line: 5, column: 0, rule: "latex", message: "Undefined control sequence" }],
+        logs: "Compile error",
+        retries_attempted: 0,
+      })
+      .mockResolvedValueOnce({
+        draft_id: "draft-456",
+        success: true,
+        errors: [],
+        logs: "ok",
+        retries_attempted: 0,
+      });
+
+    const urlCreateSpy = vi.fn(() => "blob:http://localhost/compiled-preview");
+    const origCreate = URL.createObjectURL;
+    URL.createObjectURL = urlCreateSpy as any;
+
+    try {
+      renderWithRouter(<WritingWorkspace />);
+
+      // Must show real compile/load error and MUST NOT have fired pdfjs getDocument against raw /preview.pdf URL
+      expect(
+        await screen.findByText(/Lỗi biên dịch \(dòng 5\): Undefined control sequence/i)
+      ).toBeInTheDocument();
+      const calledRawPreview = vi
+        .mocked(pdfjsLib.getDocument)
+        .mock.calls.some((args) => String(args[0]).includes("/drafts/draft-456/preview.pdf"));
+      expect(calledRawPreview).toBe(false);
+
+      // Click Recompile -> error clears and PDF page renders with numPages = 2
+      fireEvent.click(screen.getByTestId("recompile-btn"));
+      expect(await screen.findByTestId("preview-page-1")).toBeInTheDocument();
+      expect(screen.queryByText(/Lỗi biên dịch \(dòng 5\): Undefined control sequence/i)).toBeNull();
+    } finally {
+      URL.createObjectURL = origCreate;
+    }
+  });
 });

@@ -178,4 +178,47 @@ describe("DashboardContainer Session Document Lifecycle", () => {
 
     expect(mockLoadExistingSession).toHaveBeenCalledWith("session-switch-target");
   });
+
+  it("preserves user-selected activeDocumentId when open document list syncs or refetches", () => {
+    useReaderStore.setState({
+      openDocumentIds: ["doc-1", "doc-2"],
+      activeDocumentId: "doc-2",
+    });
+
+    // Simulate background refetch re-applying session's openDocumentIds
+    useReaderStore.getState().setOpenDocumentIds(["doc-1", "doc-2"]);
+    expect(useReaderStore.getState().activeDocumentId).toBe("doc-2");
+  });
+
+  it("does not overwrite currentPage back to 1 when late sessionDetail arrives after user already scrolled", async () => {
+    useReaderStore.setState({
+      openDocumentIds: ["doc-1"],
+      activeDocumentId: "doc-1",
+      currentPage: 4,
+      totalPages: 15,
+    });
+
+    mockSessionDetailData = {
+      data: {
+        id: "session-scrolled-1",
+        title: "Scrolled Session",
+        document_ids: ["doc-1"],
+        active_document_id: "doc-1",
+        documents: [{ id: "doc-1", title: "Attention Is All You Need" }],
+        viewport_state: { page: 1, zoom: 1.0 },
+      },
+    };
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/reading/session-scrolled-1"]}>
+          <Routes>
+            <Route path="/reading/:sessionId" element={<DashboardContainer />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(useReaderStore.getState().currentPage).toBe(4);
+  });
 });

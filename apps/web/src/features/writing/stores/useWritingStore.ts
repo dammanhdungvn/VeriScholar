@@ -34,6 +34,7 @@ interface WritingState {
   isAssisting: boolean;
   selectionRange: { start: number; end: number } | null;
   isAssetModalOpen: boolean;
+  assetsVersion: number;
   isFileTreeOpen: boolean;
   activeSidebarTab: "files" | "outline";
   mobileActiveTab: "editor" | "preview" | "assistant";
@@ -43,6 +44,7 @@ interface WritingState {
   setFileTreeOpen: (open: boolean) => void;
   setActiveSidebarTab: (tab: "files" | "outline") => void;
   setMobileActiveTab: (tab: "editor" | "preview" | "assistant") => void;
+  bumpAssetsVersion: () => void;
   setActiveThreadId: (threadId: string | null) => void;
   setDraft: (draft: Draft) => void;
   setEditorContent: (content: string) => void;
@@ -144,9 +146,13 @@ export const useWritingStore = create<WritingState>((set) => ({
   isAssisting: false,
   selectionRange: null,
   isAssetModalOpen: false,
+  assetsVersion: 0,
   isFileTreeOpen: true,
   activeSidebarTab: "files",
   mobileActiveTab: "editor",
+
+  bumpAssetsVersion: () =>
+    set((state) => ({ assetsVersion: state.assetsVersion + 1 })),
 
   toggleFileTree: () =>
     set((state) => ({ isFileTreeOpen: !state.isFileTreeOpen })),
@@ -293,6 +299,7 @@ export const useWritingStore = create<WritingState>((set) => ({
       isAssisting: false,
       selectionRange: null,
       isAssetModalOpen: false,
+      assetsVersion: 0,
       isFileTreeOpen: true,
       activeSidebarTab: "files",
       mobileActiveTab: "editor",

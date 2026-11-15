@@ -409,3 +409,184 @@ async def test_backfill_chunk_embeddings_script(
         # 2. Second run: idempotent, nothing to backfill
         exit_code_2 = await backfill_chunk_embeddings(batch_size=10)
         assert exit_code_2 == 0
+
+
+@pytest.mark.asyncio
+async def test_parse_document_background_recovers_from_chunk_conflict_without_missing_greenlet(
+    db_session, test_user, monkeypatch: pytest.MonkeyPatch
+):
+    """Concurrent chunk insertion must not expire doc and trigger MissingGreenlet in background parse."""
+    from contextlib import asynccontextmanager
+
+    import pymupdf
+    from sqlalchemy import insert
+
+    @asynccontextmanager
+    async def mock_session_ctx():
+        yield db_session
+
+    monkeypatch.setattr("api.db.session.AsyncSessionLocal", lambda: mock_session_ctx())
+
+    storage = get_storage()
+    service = get_document_service(storage=storage)
+
+    pdf_doc = pymupdf.open()
+    page = pdf_doc.new_page()
+    page.insert_text(
+        (72, 72),
+        "Abstract: Concurrent parsing race condition reproduction.\n"
+        "Results: 98.5% reliability when savepoint rollbacks keep ORM state clean.",
+    )
+    valid_pdf_bytes = pdf_doc.tobytes()
+    pdf_doc.close()
+
+    content_hash = hashlib.sha256(valid_pdf_bytes).hexdigest()
+
+    async def _stream():
+        yield valid_pdf_bytes
+
+    await storage.save_blob(_stream(), content_hash)
+
+    doc_id = uuid4()
+    doc = DocumentModel(
+        id=doc_id,
+        user_id=test_user.id,
+        filename="race_test.pdf",
+        title="Concurrent Parse Race Test",
+        authors=["Alice Researcher"],
+        publication_year=2024,
+        content_hash=content_hash,
+        file_size_bytes=len(valid_pdf_bytes),
+        status="pending",
+        stage="metadata_ingested",
+        progress=10,
+        access_status="open_access_pdf",
+        parsed_metadata={"parse_options": {"chunk_size": 256, "chunk_overlap": 20}},
+    )
+    db_session.add(doc)
+    await db_session.flush()
+
+    original_extract = service.chunk_extractor.extract_chunks
+    injected_race = False
+
+    def racing_extract(pdf_bytes_arg, document_id_arg, chunk_size=512, chunk_overlap=50):
+        nonlocal injected_race
+        result = original_extract(pdf_bytes_arg, document_id_arg, chunk_size, chunk_overlap)
+        injected_race = True
+        return result
+
+    monkeypatch.setattr(service.chunk_extractor, "extract_chunks", racing_extract)
+
+    # Intercept _build_chunk_models (async) to simulate another worker committing chunk_index=0
+    # while extract_chunks was running in thread.
+    original_build = service._build_chunk_models
+
+    async def racing_build(extracted_chunks, uid, did, now):
+        await db_session.execute(
+            insert(DocumentChunkModel).values(
+                id=uuid4(),
+                user_id=uid,
+                document_id=did,
+                chunk_index=0,
+                page_number=1,
+                content="Committed earlier by concurrent GET /chunks",
+                bounding_boxes=[],
+                token_count=6,
+                embedding=[0.01] * 1536,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        return await original_build(extracted_chunks, uid, did, now)
+
+    monkeypatch.setattr(service, "_build_chunk_models", racing_build)
+
+    with patch(
+        "api.services.embedding_service.EmbeddingService.get_embeddings_batch",
+        new_callable=AsyncMock,
+    ) as mock_embed:
+        mock_embed.side_effect = lambda texts, *args, **kwargs: [[0.042] * 1536 for _ in texts]
+        await service.parse_document_background(doc_id, test_user.id)
+
+    assert injected_race is True
+    res = await db_session.execute(select(DocumentModel).where(DocumentModel.id == doc_id))
+    updated_doc = res.scalar_one()
+    assert updated_doc.error_message is None
+    assert updated_doc.status == "completed"
+    assert updated_doc.stage == "completed"
+    assert updated_doc.progress == 100
+    assert updated_doc.chunk_count >= 1
+    assert "summary_metadata" in (updated_doc.parsed_metadata or {})
+
+
+@pytest.mark.asyncio
+async def test_precompute_summary_recovers_from_integrity_error_without_missing_greenlet(
+    db_session, test_user
+):
+    """Concurrent summary insertion must return existing DB row without expiring doc."""
+    from api.db.models.summary import DocumentSummaryModel
+    from core.domain.entities.summary import DocumentSummary, SummaryPoint
+
+    storage = get_storage()
+    service = get_document_service(storage=storage)
+
+    doc_id = uuid4()
+    doc = DocumentModel(
+        id=doc_id,
+        user_id=test_user.id,
+        filename="summary_race.pdf",
+        title="Summary Race Paper",
+        authors=["Bob Author"],
+        publication_year=2025,
+        content_hash="hash_summary_race_1",
+        file_size_bytes=512,
+        status="completed",
+        stage="completed",
+        progress=100,
+        access_status="open_access_pdf",
+    )
+    db_session.add(doc)
+    await db_session.flush()
+
+    existing_summary_id = uuid4()
+
+    async def racing_summarize(**kwargs):
+        # Simulate another concurrent request inserting DocumentSummaryModel before ours flushes
+        db_session.add(
+            DocumentSummaryModel(
+                id=existing_summary_id,
+                user_id=test_user.id,
+                document_id=doc_id,
+                problem_statement="Existing problem from concurrent request",
+                problem_citations=[],
+                contributions="Existing contributions from concurrent request",
+                contribution_citations=[],
+                limitations="Existing limitations",
+                limitation_citations=[],
+                total_tokens=42,
+                latency_ms=10,
+            )
+        )
+        await db_session.flush()
+        return DocumentSummary(
+            document_id=doc_id,
+            problem_statement=SummaryPoint(text="Duplicate summary", bounding_boxes=[]),
+            contributions=SummaryPoint(text="Duplicate contrib", bounding_boxes=[]),
+            limitations=SummaryPoint(text="Duplicate limits", bounding_boxes=[]),
+            total_tokens=10,
+            latency_ms=5,
+        )
+
+    with patch.object(service.summarizer, "summarize", side_effect=racing_summarize):
+        result = await service._precompute_summary_if_missing(
+            doc=doc,
+            chunk_models=[],
+            pdf_bytes=None,
+            db=db_session,
+        )
+
+    assert result.id == existing_summary_id
+    assert result.problem_statement == "Existing problem from concurrent request"
+    # Synchronous attribute access on doc must NOT raise MissingGreenlet
+    assert doc.authors == ["Bob Author"]
+    assert "summary_metadata" in (doc.parsed_metadata or {})

@@ -364,12 +364,14 @@ export const draftsApi = {
     }
 
     let hasStreamedTokens = false;
+    let streamTerminatedCleanly = false;
 
     await fetchEventSource(url, {
       method: "POST",
       headers,
       body: JSON.stringify(bodyPayload),
       signal: callbacks.signal,
+      openWhenHidden: true,
       async onopen(response) {
         if (!response.ok) {
           throw new Error(`SSE Connection failed with HTTP ${response.status}`);
@@ -446,6 +448,7 @@ export const draftsApi = {
 
           // Completion
           if (evName === "done") {
+            streamTerminatedCleanly = true;
             const answer =
               parsed.final_answer ||
               parsed.data?.final_answer ||
@@ -459,6 +462,7 @@ export const draftsApi = {
 
           // Error
           if (evName === "error") {
+            streamTerminatedCleanly = true;
             callbacks.onError?.(parsed);
           }
         } catch {
@@ -466,6 +470,11 @@ export const draftsApi = {
             hasStreamedTokens = true;
             callbacks.onToken?.(event.data);
           }
+        }
+      },
+      onclose() {
+        if (!streamTerminatedCleanly) {
+          throw new Error("SSE stream closed unexpectedly before completion.");
         }
       },
       onerror(err) {

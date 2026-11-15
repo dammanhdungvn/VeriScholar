@@ -19,6 +19,7 @@ export interface ReaderState {
   colorTheme: ReaderColorTheme;
   fitMode: FitMode;
   isThumbnailsOpen: boolean;
+  pageNavigationNonce: number;
 
   // Actions
   setActiveDocumentId: (id: string | null) => void;
@@ -29,7 +30,8 @@ export interface ReaderState {
   zoomIn: () => void;
   zoomOut: () => void;
   resetZoom: () => void;
-  setCurrentPage: (page: number) => void;
+  setCurrentPage: (page: number, explicit?: boolean) => void;
+  navigateToPage: (page: number) => void;
   setTotalPages: (total: number) => void;
   nextPage: () => void;
   prevPage: () => void;
@@ -64,6 +66,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   colorTheme: "default",
   fitMode: "width",
   isThumbnailsOpen: false,
+  pageNavigationNonce: 0,
 
   setActiveDocumentId: (id) =>
     set((state) => {
@@ -81,9 +84,15 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     }),
 
   setOpenDocumentIds: (ids) =>
-    set({
-      openDocumentIds: ids.slice(0, 5),
-      activeDocumentId: ids[0] ?? null,
+    set((state) => {
+      const capped = ids.slice(0, 5);
+      const keepActive = Boolean(
+        state.activeDocumentId && capped.includes(state.activeDocumentId)
+      );
+      return {
+        openDocumentIds: capped,
+        activeDocumentId: keepActive ? state.activeDocumentId : (capped[0] ?? null),
+      };
     }),
 
   addOpenDocument: (id, activate = true) =>
@@ -128,12 +137,22 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
 
   resetZoom: () => set({ zoomRatio: 1.0, fitMode: "width" }),
 
-  setCurrentPage: (page) =>
+  setCurrentPage: (page, explicit = false) =>
     set((state) => ({
       currentPage:
         state.totalPages > 1
           ? Math.max(1, Math.min(state.totalPages, page))
           : Math.max(1, page),
+      ...(explicit ? { pageNavigationNonce: state.pageNavigationNonce + 1 } : {}),
+    })),
+
+  navigateToPage: (page) =>
+    set((state) => ({
+      currentPage:
+        state.totalPages > 1
+          ? Math.max(1, Math.min(state.totalPages, page))
+          : Math.max(1, page),
+      pageNavigationNonce: state.pageNavigationNonce + 1,
     })),
 
   setTotalPages: (total) =>
@@ -142,16 +161,16 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     }),
 
   nextPage: () => {
-    const { currentPage, totalPages } = get();
+    const { currentPage, totalPages, pageNavigationNonce } = get();
     if (currentPage < totalPages) {
-      set({ currentPage: currentPage + 1 });
+      set({ currentPage: currentPage + 1, pageNavigationNonce: pageNavigationNonce + 1 });
     }
   },
 
   prevPage: () => {
-    const { currentPage } = get();
+    const { currentPage, pageNavigationNonce } = get();
     if (currentPage > 1) {
-      set({ currentPage: currentPage - 1 });
+      set({ currentPage: currentPage - 1, pageNavigationNonce: pageNavigationNonce + 1 });
     }
   },
 
@@ -166,11 +185,17 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   setActiveCitation: (citationId, bbox, page, bboxes) =>
     set((state) => {
       const primaryBox = bbox ?? (bboxes && bboxes.length > 0 ? bboxes[0] : null);
+      const nextPage =
+        page !== undefined ? page : primaryBox ? primaryBox[4] : state.currentPage;
+      const shouldBumpNonce = Boolean(primaryBox || nextPage !== state.currentPage);
       return {
         activeCitationId: citationId,
         activeBbox: primaryBox,
         activeBboxes: primaryBox ? [primaryBox] : null,
-        currentPage: page !== undefined ? page : primaryBox ? primaryBox[4] : state.currentPage,
+        currentPage: nextPage,
+        pageNavigationNonce: shouldBumpNonce
+          ? state.pageNavigationNonce + 1
+          : state.pageNavigationNonce,
       };
     }),
 
@@ -200,5 +225,6 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       colorTheme: "default",
       fitMode: "width",
       isThumbnailsOpen: false,
+      pageNavigationNonce: 0,
     }),
 }));

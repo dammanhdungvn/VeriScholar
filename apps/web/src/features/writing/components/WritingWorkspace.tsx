@@ -52,16 +52,19 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
   const [searchParams, setSearchParams] = useSearchParams();
   const urlThreadId = searchParams.get("thread");
 
-  // Sync URL ?thread= to activeThreadId in store
+  // Sync URL ?thread= to activeThreadId in store without reverting optimistic thread creation
+  const prevUrlThreadIdRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    if (urlThreadId !== activeThreadId) {
+    if (urlThreadId !== prevUrlThreadIdRef.current) {
+      prevUrlThreadIdRef.current = urlThreadId;
       setActiveThreadId(urlThreadId ?? null);
     }
-  }, [urlThreadId, activeThreadId, setActiveThreadId]);
+  }, [urlThreadId, setActiveThreadId]);
 
   // Handler for thread change from assistant pane
   const handleSelectThread = useCallback(
     (newThreadId: string | null) => {
+      prevUrlThreadIdRef.current = newThreadId;
       setActiveThreadId(newThreadId);
       const nextParams = new URLSearchParams(searchParams);
       if (newThreadId) {
@@ -89,6 +92,14 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
   const [isDraggingAssistant, setIsDraggingAssistant] = useState(false);
   const mainWorkspaceRef = useRef<HTMLDivElement>(null);
   const workspaceContainerRef = useRef<HTMLDivElement>(null);
+  const sidebarContainerRef = useRef<HTMLDivElement>(null);
+  const editorColumnRef = useRef<HTMLDivElement>(null);
+  const previewColumnRef = useRef<HTMLDivElement>(null);
+  const assistantDrawerRef = useRef<HTMLDivElement>(null);
+  const liveSidebarWidthRef = useRef<number>(sidebarWidth);
+  const liveEditorRatioRef = useRef<number>(editorRatio);
+  const liveAssistantWidthRef = useRef<number>(assistantWidth);
+  const dragRafIdRef = useRef<number | null>(null);
 
   // Sync assistant drawer state with mode & mobile tab
   useEffect(() => {
@@ -99,71 +110,157 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     }
   }, [workspaceMode, mobileActiveTab]);
 
-  // Drag handler for Sidebar Width relative to workspace container
+  // Drag handler for Sidebar Width relative to workspace container (60fps DOM update via rAF)
   useEffect(() => {
     if (!isDraggingSidebar) return;
-    const handlePointerMove = (e: PointerEvent) => {
-      if (!workspaceContainerRef.current) return;
-      const rect = workspaceContainerRef.current.getBoundingClientRect();
-      const currentX = e.clientX - rect.left;
-      const newWidth = Math.max(160, Math.min(420, currentX));
-      setSidebarWidth(newWidth);
-    };
-    const handlePointerUp = () => setIsDraggingSidebar(false);
-
-    window.addEventListener("pointermove", handlePointerMove);
-    window.addEventListener("pointerup", handlePointerUp);
-    return () => {
-      window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerup", handlePointerUp);
-    };
-  }, [isDraggingSidebar]);
-
-  // Drag handler for Editor / Preview split ratio
-  useEffect(() => {
-    if (!isDraggingEditor) return;
-    const handlePointerMove = (e: PointerEvent) => {
-      if (!mainWorkspaceRef.current) return;
-      const rect = mainWorkspaceRef.current.getBoundingClientRect();
-      const currentX = e.clientX - rect.left;
-      const totalWidth = rect.width;
-      if (totalWidth <= 0) return;
-      const ratio = Math.max(25, Math.min(75, (currentX / totalWidth) * 100));
-      setEditorRatio(Math.round(ratio));
-    };
-    const handlePointerUp = () => setIsDraggingEditor(false);
-
-    window.addEventListener("pointermove", handlePointerMove);
-    window.addEventListener("pointerup", handlePointerUp);
-    return () => {
-      window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerup", handlePointerUp);
-    };
-  }, [isDraggingEditor]);
-
-  // Drag handler for Assistant Drawer Width (from right edge)
-  useEffect(() => {
-    if (!isDraggingAssistant) return;
+    liveSidebarWidthRef.current = sidebarWidth;
     const prevCursor = document.body.style.cursor;
     const prevUserSelect = document.body.style.userSelect;
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
 
     const handlePointerMove = (e: PointerEvent) => {
-      const currentX = window.innerWidth - e.clientX;
-      const maxWidth = Math.min(850, Math.floor(window.innerWidth * 0.85));
-      const newWidth = Math.max(320, Math.min(maxWidth, currentX));
-      setAssistantWidth(newWidth);
+      if (!workspaceContainerRef.current) return;
+      const rect = workspaceContainerRef.current.getBoundingClientRect();
+      const currentX = e.clientX - rect.left;
+      const newWidth = Math.max(160, Math.min(420, currentX));
+      liveSidebarWidthRef.current = newWidth;
+      if (dragRafIdRef.current !== null) cancelAnimationFrame(dragRafIdRef.current);
+      dragRafIdRef.current = requestAnimationFrame(() => {
+        if (sidebarContainerRef.current) {
+          sidebarContainerRef.current.style.width = `${liveSidebarWidthRef.current}px`;
+        }
+        dragRafIdRef.current = null;
+      });
     };
-    const handlePointerUp = () => setIsDraggingAssistant(false);
+    const handlePointerUp = () => {
+      if (dragRafIdRef.current !== null) {
+        cancelAnimationFrame(dragRafIdRef.current);
+        dragRafIdRef.current = null;
+      }
+      setSidebarWidth(liveSidebarWidthRef.current);
+      setIsDraggingSidebar(false);
+    };
 
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
     return () => {
       document.body.style.cursor = prevCursor;
       document.body.style.userSelect = prevUserSelect;
+      if (dragRafIdRef.current !== null) {
+        cancelAnimationFrame(dragRafIdRef.current);
+        dragRafIdRef.current = null;
+      }
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+    };
+  }, [isDraggingSidebar]);
+
+  // Drag handler for Editor / Preview split ratio (60fps DOM update via rAF)
+  useEffect(() => {
+    if (!isDraggingEditor) return;
+    liveEditorRatioRef.current = editorRatio;
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!mainWorkspaceRef.current) return;
+      const rect = mainWorkspaceRef.current.getBoundingClientRect();
+      const currentX = e.clientX - rect.left;
+      const totalWidth = rect.width;
+      if (totalWidth <= 0) return;
+      const ratio = Math.round(Math.max(25, Math.min(75, (currentX / totalWidth) * 100)));
+      liveEditorRatioRef.current = ratio;
+      if (dragRafIdRef.current !== null) cancelAnimationFrame(dragRafIdRef.current);
+      dragRafIdRef.current = requestAnimationFrame(() => {
+        if (editorColumnRef.current) {
+          editorColumnRef.current.style.flex = `${liveEditorRatioRef.current} 1 0%`;
+        }
+        if (previewColumnRef.current) {
+          previewColumnRef.current.style.flex = `${100 - liveEditorRatioRef.current} 1 0%`;
+        }
+        dragRafIdRef.current = null;
+      });
+    };
+    const handlePointerUp = () => {
+      if (dragRafIdRef.current !== null) {
+        cancelAnimationFrame(dragRafIdRef.current);
+        dragRafIdRef.current = null;
+      }
+      setEditorRatio(liveEditorRatioRef.current);
+      setIsDraggingEditor(false);
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    return () => {
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      if (dragRafIdRef.current !== null) {
+        cancelAnimationFrame(dragRafIdRef.current);
+        dragRafIdRef.current = null;
+      }
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+    };
+  }, [isDraggingEditor]);
+
+  // Drag handler for Assistant Drawer Width (60fps DOM update via rAF)
+  useEffect(() => {
+    if (!isDraggingAssistant) return;
+    liveAssistantWidthRef.current = assistantWidth;
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    if (assistantDrawerRef.current) {
+      assistantDrawerRef.current.style.pointerEvents = "none";
+    }
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const currentX = window.innerWidth - e.clientX;
+      const maxWidth = Math.min(850, Math.floor(window.innerWidth * 0.85));
+      const newWidth = Math.max(320, Math.min(maxWidth, currentX));
+      liveAssistantWidthRef.current = newWidth;
+      if (dragRafIdRef.current !== null) cancelAnimationFrame(dragRafIdRef.current);
+      dragRafIdRef.current = requestAnimationFrame(() => {
+        if (assistantDrawerRef.current) {
+          assistantDrawerRef.current.style.width = `${liveAssistantWidthRef.current}px`;
+        }
+        dragRafIdRef.current = null;
+      });
+    };
+    const handlePointerUp = () => {
+      if (dragRafIdRef.current !== null) {
+        cancelAnimationFrame(dragRafIdRef.current);
+        dragRafIdRef.current = null;
+      }
+      setAssistantWidth(liveAssistantWidthRef.current);
+      setIsDraggingAssistant(false);
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    return () => {
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      if (assistantDrawerRef.current) {
+        assistantDrawerRef.current.style.pointerEvents = "";
+      }
+      if (dragRafIdRef.current !== null) {
+        cancelAnimationFrame(dragRafIdRef.current);
+        dragRafIdRef.current = null;
+      }
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
     };
   }, [isDraggingAssistant]);
 
@@ -394,6 +491,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
 
               {/* Unified Sidebar Container: Drawer on mobile, inline resizable panel on desktop */}
               <div
+                ref={sidebarContainerRef}
                 data-testid="sidebar-container"
                 style={{ width: `${sidebarWidth}px` }}
                 className="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] h-full shadow-2xl md:relative md:inset-auto md:z-auto md:shadow-none md:w-auto md:h-full shrink-0 overflow-hidden bg-[#fbf9f5] dark:bg-[#181715] border-r border-[#e5dfd4] dark:border-[#2a2824] flex flex-col animate-in slide-in-from-left duration-200 md:animate-none"
@@ -458,6 +556,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
             {/* Column 1: Code & Text Editor */}
             {showCode && (
               <div
+                ref={editorColumnRef}
                 style={showPdf ? { flex: `${editorRatio} 1 0%` } : undefined}
                 className={cn(
                   "flex-col relative min-w-0 h-full",
@@ -498,6 +597,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
             {/* Column 2: Live Compiled PDF Preview */}
             {showPdf && (
               <div
+                ref={previewColumnRef}
                 style={showCode ? { flex: `${100 - editorRatio} 1 0%` } : undefined}
                 className={cn(
                   "flex-col relative min-w-0 h-full",
@@ -527,6 +627,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
             className="fixed inset-0 bg-black/20 z-40 md:hidden backdrop-blur-2xs transition-opacity animate-in fade-in"
           />
           <div
+            ref={assistantDrawerRef}
             data-testid="writing-assistant-drawer"
             style={{ width: `${assistantWidth}px` }}
             className="fixed inset-y-0 right-0 max-w-[95vw] shadow-2xl z-40 bg-[#fbf9f5] dark:bg-[#181715] border-l border-[#ece8df] dark:border-[#2a2824] flex flex-col animate-in slide-in-from-right duration-200"

@@ -5,6 +5,7 @@ import { BrowserRouter } from "react-router-dom";
 import { KnowledgeGraphWorkspaceView } from "../components/KnowledgeGraphWorkspaceView";
 import { GraphAssistantPane } from "../components/GraphAssistantPane";
 import { libraryApi } from "@/features/library/api/libraryApi";
+import { foldersApi } from "@/features/library/api/foldersApi";
 import { documentsApi } from "@/features/documents/api/documentsApi";
 
 beforeAll(() => {
@@ -387,5 +388,37 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     });
 
     fireEvent.pointerUp(window);
+  });
+
+  it("preserves streamed messages when SSE emits event: thread before delta in KnowledgeGraphWorkspaceView", async () => {
+    vi.spyOn(libraryApi, "listGraphThreadMessages").mockResolvedValue([]);
+    vi.spyOn(foldersApi, "listFolders").mockResolvedValue([]);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/library/graph/chat:stream")) {
+        return createSSEStreamResponse([
+          { event: "thread", data: { thread_id: "new-graph-thread-777", title: "New Graph Chat" } },
+          { event: "delta", data: { content: "Đây là phân tích mạng trích dẫn từ Graph Agent." } },
+          { event: "done", data: { finish_reason: "stop" } },
+        ]);
+      }
+      return new Response(JSON.stringify({ success: true, data: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    renderWithProviders(<KnowledgeGraphWorkspaceView />);
+    fireEvent.click(screen.getByTestId("assistant-toggle-btn"));
+
+    const input = await screen.findByPlaceholderText(/How can I help you|Ask a follow-up|Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
+    fireEvent.change(input, { target: { value: "Phân tích graph Transformer" } });
+    fireEvent.click(screen.getByTestId("send-msg-btn"));
+
+    expect(await screen.findByText("Phân tích graph Transformer")).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Đây là phân tích mạng trích dẫn từ Graph Agent/i)
+    ).toBeInTheDocument();
+    expect(libraryApi.listGraphThreadMessages).not.toHaveBeenCalled();
   });
 });

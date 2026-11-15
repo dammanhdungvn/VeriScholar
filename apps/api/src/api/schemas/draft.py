@@ -259,6 +259,7 @@ class DraftAssetResponse(BaseModel):
     caption: str | None = None
     latex_label: str | None = None
     created_at: datetime
+    created_items: list[DraftAssetResponse] = Field(default_factory=list)
 
 
 class DraftAssetListResponse(BaseModel):

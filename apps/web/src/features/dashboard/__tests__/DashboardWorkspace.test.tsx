@@ -491,4 +491,37 @@ describe("DashboardWorkspace URL Synchronization (?view=references)", () => {
       );
     });
   });
+
+  it("disables CSS width transition while actively dragging the split-pane divider", () => {
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/reading/session-1"]}>
+          <DashboardWorkspace
+            messages={[]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={vi.fn()}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-1"
+            initialAssistantOpen={true}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const divider = screen.getByRole("separator");
+    const readerPane = screen.getByTestId("paper-reader-container");
+    const assistantPane = screen.getByTestId("assistant-pane-container");
+
+    expect(readerPane.className).toContain("transition-[width]");
+    fireEvent.pointerDown(divider);
+
+    expect(readerPane.className).not.toContain("transition-[width]");
+    expect(assistantPane.className).not.toContain("transition-[width]");
+
+    fireEvent.pointerUp(window);
+    expect(readerPane.className).toContain("transition-[width]");
+  });
 });

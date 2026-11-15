@@ -95,13 +95,17 @@ export function KnowledgeGraphWorkspaceView({
     }
   }, [folderParam, setSelectedFolderId]);
 
+  const prevUrlThreadIdRef = useRef<string | null | undefined>(undefined);
+
   useEffect(() => {
-    if (urlThreadId !== activeThreadId) {
+    if (urlThreadId !== prevUrlThreadIdRef.current) {
+      prevUrlThreadIdRef.current = urlThreadId;
       setActiveThreadId(urlThreadId ?? null);
     }
-  }, [urlThreadId, activeThreadId, setActiveThreadId]);
+  }, [urlThreadId, setActiveThreadId]);
 
   const handleSelectThread = (threadId: string | null) => {
+    prevUrlThreadIdRef.current = threadId;
     setActiveThreadId(threadId);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
@@ -120,6 +124,9 @@ export function KnowledgeGraphWorkspaceView({
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
   const [assistantWidth, setAssistantWidth] = useState<number>(380);
   const [isDraggingAssistant, setIsDraggingAssistant] = useState<boolean>(false);
+  const assistantContainerRef = useRef<HTMLDivElement | null>(null);
+  const liveAssistantWidthRef = useRef<number>(assistantWidth);
+  const rafAssistantIdRef = useRef<number | null>(null);
   const [isFolderDropdownOpen, setIsFolderDropdownOpen] = useState(false);
   const folderDropdownRef = useRef<HTMLDivElement | null>(null);
   const [spotlightState, setSpotlightState] = useState<{
@@ -150,29 +157,56 @@ export function KnowledgeGraphWorkspaceView({
     }
   }, [pendingAssistantPrompt, isAssistantOpen]);
 
-  // Drag handler for Assistant Drawer Width (from right edge)
+  // Drag handler for Assistant Drawer Width (60fps DOM update via rAF)
   useEffect(() => {
     if (!isDraggingAssistant) return;
+    liveAssistantWidthRef.current = assistantWidth;
     const prevCursor = document.body.style.cursor;
     const prevUserSelect = document.body.style.userSelect;
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
+    if (assistantContainerRef.current) {
+      assistantContainerRef.current.style.pointerEvents = "none";
+    }
 
     const handlePointerMove = (e: PointerEvent) => {
       const currentX = window.innerWidth - e.clientX;
       const maxWidth = Math.min(850, Math.floor(window.innerWidth * 0.7));
       const newWidth = Math.max(320, Math.min(maxWidth, currentX));
-      setAssistantWidth(newWidth);
+      liveAssistantWidthRef.current = newWidth;
+      if (rafAssistantIdRef.current !== null) cancelAnimationFrame(rafAssistantIdRef.current);
+      rafAssistantIdRef.current = requestAnimationFrame(() => {
+        if (assistantContainerRef.current) {
+          assistantContainerRef.current.style.width = `${liveAssistantWidthRef.current}px`;
+        }
+        rafAssistantIdRef.current = null;
+      });
     };
-    const handlePointerUp = () => setIsDraggingAssistant(false);
+    const handlePointerUp = () => {
+      if (rafAssistantIdRef.current !== null) {
+        cancelAnimationFrame(rafAssistantIdRef.current);
+        rafAssistantIdRef.current = null;
+      }
+      setAssistantWidth(liveAssistantWidthRef.current);
+      setIsDraggingAssistant(false);
+    };
 
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
     return () => {
       document.body.style.cursor = prevCursor;
       document.body.style.userSelect = prevUserSelect;
+      if (assistantContainerRef.current) {
+        assistantContainerRef.current.style.pointerEvents = "";
+      }
+      if (rafAssistantIdRef.current !== null) {
+        cancelAnimationFrame(rafAssistantIdRef.current);
+        rafAssistantIdRef.current = null;
+      }
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
     };
   }, [isDraggingAssistant]);
 
@@ -520,6 +554,7 @@ export function KnowledgeGraphWorkspaceView({
         {/* Right AI Assistant Sidebar with Draggable Resize Handle */}
         {isAssistantOpen && (
           <div
+            ref={assistantContainerRef}
             data-testid="graph-assistant-container"
             style={{ width: `${assistantWidth}px` }}
             className="relative h-full shrink-0 flex flex-col"

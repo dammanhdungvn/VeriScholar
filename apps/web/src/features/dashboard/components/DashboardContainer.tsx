@@ -121,21 +121,37 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
     if (sessionDetailRes?.data) {
       const detail = sessionDetailRes.data;
       const docIds = detail.document_ids || [];
+      const readerState = useReaderStore.getState();
+
       if (docIds.length > 0) {
-        useReaderStore.getState().setOpenDocumentIds(docIds);
-        const activeDocId = detail.active_document_id || docIds[0];
+        readerState.setOpenDocumentIds(docIds);
+        const isFirstSessionSync = syncedSessionIdRef.current !== detail.id;
+        const currentReaderActive = useReaderStore.getState().activeDocumentId;
+        const activeDocId =
+          !isFirstSessionSync && currentReaderActive && docIds.includes(currentReaderActive)
+            ? currentReaderActive
+            : detail.active_document_id && docIds.includes(detail.active_document_id)
+            ? detail.active_document_id
+            : docIds[0];
+
         const matchedDoc = detail.documents?.find((d) => d.id === activeDocId);
         const title = matchedDoc?.title || detail.title;
-        setDocument(activeDocId, title);
+        if (useWorkspaceStore.getState().activeDocumentId !== activeDocId) {
+          setDocument(activeDocId, title);
+        }
         if (useReaderStore.getState().activeDocumentId !== activeDocId) {
           useReaderStore.getState().setActiveDocumentId(activeDocId);
         }
 
-        if (syncedSessionIdRef.current !== detail.id && detail.viewport_state?.page) {
+        if (isFirstSessionSync) {
           syncedSessionIdRef.current = detail.id;
-          useReaderStore.getState().setCurrentPage(detail.viewport_state.page);
+          const savedPage = detail.viewport_state?.page;
+          if (savedPage && savedPage > 1 && useReaderStore.getState().currentPage <= 1) {
+            useReaderStore.getState().navigateToPage(savedPage);
+          }
         }
       } else {
+        syncedSessionIdRef.current = detail.id;
         useReaderStore.getState().setOpenDocumentIds([]);
         useReaderStore.getState().setActiveDocumentId(null);
         useWorkspaceStore.getState().setDocument(null, "");
@@ -146,11 +162,16 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
   // Synchronize document details if activeSession from cached list has documents
   useEffect(() => {
     if (activeSession && (!effectiveSessionId || activeSession.id === effectiveSessionId)) {
-      if (activeSession.document_ids && activeSession.document_ids.length > 0) {
-        useReaderStore.getState().setOpenDocumentIds(activeSession.document_ids);
-        const activeDocId = activeSession.document_ids[0];
-        setDocument(activeDocId, activeSession.title);
-      } else if (activeSession.document_ids?.length === 0) {
+      const docIds = activeSession.document_ids;
+      if (docIds && docIds.length > 0) {
+        useReaderStore.getState().setOpenDocumentIds(docIds);
+        const currentActive = useReaderStore.getState().activeDocumentId;
+        const targetDocId =
+          currentActive && docIds.includes(currentActive) ? currentActive : docIds[0];
+        if (useWorkspaceStore.getState().activeDocumentId !== targetDocId) {
+          setDocument(targetDocId, activeSession.title);
+        }
+      } else if (docIds?.length === 0) {
         useReaderStore.getState().setOpenDocumentIds([]);
         useReaderStore.getState().setActiveDocumentId(null);
         useWorkspaceStore.getState().setDocument(null, "");

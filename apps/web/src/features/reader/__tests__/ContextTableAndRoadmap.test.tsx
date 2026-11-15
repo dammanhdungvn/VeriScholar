@@ -621,7 +621,8 @@ describe("SmartReferenceDrawer 5-Column Paginated Table", () => {
               parsed_title: "Le",
               parsed_authors: ["Denny Britz"],
               parsed_year: 2017,
-              access_status: "abstract_only",
+              access_status: "open_access_pdf",
+              pdf_url: "https://arxiv.org/pdf/1703.03906.pdf",
               is_in_session: false,
             },
           ] as any
@@ -640,10 +641,10 @@ describe("SmartReferenceDrawer 5-Column Paginated Table", () => {
     expect(useReaderStore.getState().activeDocumentId).toBe("source-doc-id");
     expect(useReaderStore.getState().openDocumentIds).toContain("doc-ref-paywalled");
 
-    // In-drawer feedback banner shows exact abstract-only vs OA status
+    // Ingest success must stay silent (no noisy "Đã thêm ... vào phiên đọc" feedback banner)
     expect(
-      screen.getByText(/Đã thêm "Le" vào phiên đọc \(chỉ có tóm tắt - chưa có PDF miễn phí\)/i)
-    ).toBeInTheDocument();
+      screen.queryByText(/Đã thêm "Le" vào phiên đọc/i)
+    ).not.toBeInTheDocument();
 
     // User can explicitly click "Mở tab" to jump to the newly ingested document and close the drawer
     const openTabBtn = screen.getByTestId("open-ref-tab-btn-1");

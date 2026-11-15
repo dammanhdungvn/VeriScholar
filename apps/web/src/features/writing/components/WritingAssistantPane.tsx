@@ -1,4 +1,4 @@
-import { useState, useEffect, useContext } from "react";
+import { useState, useEffect, useContext, useRef } from "react";
 import {
   Sparkles,
   X,
@@ -61,10 +61,25 @@ export function WritingAssistantPane({
   const [undoWarning, setUndoWarning] = useState<string | null>(null);
   const [isUndoing, setIsUndoing] = useState(false);
 
+  const createdThreadDuringStreamRef = useRef<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
   // 1. Hydrate messages from thread if activeThreadIdState is present, otherwise reset to Standby
   useEffect(() => {
-    if (!activeDraftId || !activeThreadIdState) {
+    if (!activeDraftId) {
       setMessages([]);
+      return;
+    }
+
+    if (!activeThreadIdState) {
+      if (!abortControllerRef.current) {
+        setMessages([]);
+      }
+      return;
+    }
+
+    if (createdThreadDuringStreamRef.current === activeThreadIdState) {
+      createdThreadDuringStreamRef.current = null;
       return;
     }
 
@@ -161,6 +176,8 @@ export function WritingAssistantPane({
     ]);
 
     setAssisting(true);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     try {
       const streamAssistantChat =
@@ -170,11 +187,13 @@ export function WritingAssistantPane({
         activeDraftId,
         p,
         {
+          signal: controller.signal,
           model: selectedModel,
           reasoningEffort,
           thread_id: activeThreadIdState,
           onThreadCreated: (payload) => {
             if (payload?.thread_id) {
+              createdThreadDuringStreamRef.current = payload.thread_id;
               setStoreThreadId(payload.thread_id);
               onSelectThread?.(payload.thread_id);
               queryClient?.invalidateQueries({ queryKey: ["sessions"] });
@@ -304,9 +323,35 @@ export function WritingAssistantPane({
         }
       );
     } catch (err: any) {
-      console.error("Failed to stream chat:", err);
+      if (err?.name !== "AbortError") {
+        console.error("Failed to stream chat:", err);
+        const errMsg =
+          typeof err === "string"
+            ? err
+            : err?.message || "Không thể kết nối tới AI Writing Assistant. Vui lòng thử lại.";
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === assistantMsgId
+              ? {
+                  ...msg,
+                  is_streaming: false,
+                  isStreaming: false,
+                  content: msg.content ? `${msg.content}\n\n❌ ${errMsg}` : `❌ ${errMsg}`,
+                }
+              : msg
+          )
+        );
+      }
     } finally {
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === assistantMsgId && (msg.is_streaming || msg.isStreaming)
+            ? { ...msg, is_streaming: false, isStreaming: false }
+            : msg
+        )
+      );
       setAssisting(false);
+      abortControllerRef.current = null;
     }
 
     if (onSendAssistantPrompt) {
@@ -471,6 +516,11 @@ export function WritingAssistantPane({
           onChange={setPromptInput}
           onSend={handleSendPrompt}
           isGenerating={isAssisting}
+          onStopGeneration={() => {
+            abortControllerRef.current?.abort();
+            abortControllerRef.current = null;
+            setAssisting(false);
+          }}
           disabled={!activeDraftId}
           placeholder={
             isAssisting

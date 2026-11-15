@@ -117,7 +117,9 @@ export type DraftAssetType =
   | "bibtex"
   | "table"
   | "dataset"
-  | "supplementary";
+  | "supplementary"
+  | "style"
+  | "archive";
 
 export interface CreateDraftAssetRequest {
   asset_type?: DraftAssetType;
@@ -133,10 +135,11 @@ export interface DraftAsset {
   asset_type: string;
   filename: string;
   file_size_bytes: number;
-  storage_url: string;
+  storage_url?: string | null;
   caption?: string | null;
   latex_label?: string | null;
   created_at: string;
+  created_items?: DraftAsset[];
 }
 
 export interface DraftAssetListResponse {

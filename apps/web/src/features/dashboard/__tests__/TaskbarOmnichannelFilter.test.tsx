@@ -280,4 +280,68 @@ describe("Taskbar Omnichannel Filter & 3-Zone Cabinet Layout", () => {
     expect(viewAllLink).toHaveAttribute("href", "/sessions");
     expect(viewAllLink).toHaveTextContent(/View all/i);
   });
+
+  it("collapses multiple writing sessions for the same draft_id into one taskbar entry, preferring active non-empty thread", () => {
+    const writingDupSessions: SessionItem[] = [
+      {
+        id: "w-empty-2",
+        title: "Untitled Research Paper — prompt repeat",
+        document_ids: [],
+        workspace_type: "writing",
+        draft_id: "draft-same-1",
+        message_count: 0,
+        version: 1,
+        is_archived: false,
+        created_at: "2026-11-14T09:19:08Z",
+        updated_at: "2026-11-14T09:19:08Z",
+      },
+      {
+        id: "w-empty-1",
+        title: "Untitled Research Paper — prompt fail",
+        document_ids: [],
+        workspace_type: "writing",
+        draft_id: "draft-same-1",
+        message_count: 0,
+        version: 1,
+        is_archived: false,
+        created_at: "2026-11-14T09:19:04Z",
+        updated_at: "2026-11-14T09:19:04Z",
+      },
+      {
+        id: "w-active-1",
+        title: "Untitled Research Paper — Active Discussion",
+        document_ids: [],
+        workspace_type: "writing",
+        draft_id: "draft-same-1",
+        message_count: 4,
+        version: 1,
+        is_archived: false,
+        created_at: "2026-11-14T09:19:39Z",
+        updated_at: "2026-11-14T09:19:39Z",
+      },
+      {
+        id: "w-other-draft",
+        title: "Another Manuscript",
+        document_ids: [],
+        workspace_type: "writing",
+        draft_id: "draft-other-2",
+        message_count: 2,
+        version: 1,
+        is_archived: false,
+        created_at: "2026-11-14T09:00:00Z",
+        updated_at: "2026-11-14T09:00:00Z",
+      },
+    ];
+
+    render(
+      <MemoryRouter>
+        <DashboardTaskbar sessions={writingDupSessions} />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText("Untitled Research Paper — Active Discussion")).toBeInTheDocument();
+    expect(screen.queryByText("Untitled Research Paper — prompt repeat")).not.toBeInTheDocument();
+    expect(screen.queryByText("Untitled Research Paper — prompt fail")).not.toBeInTheDocument();
+    expect(screen.getByText("Another Manuscript")).toBeInTheDocument();
+  });
 });

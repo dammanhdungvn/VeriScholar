@@ -279,7 +279,34 @@ export function DashboardTaskbar({
   };
 
   const displayedSessions = useMemo(() => {
-    const filtered = sessions.filter((session) => {
+    // Collapse multiple writing threads belonging to the same draft_id into one representative session,
+    // preferring non-empty active threads and most recently updated entries.
+    const bestByDraft = new Map<string, SessionItem>();
+    for (const s of sessions) {
+      if ((s.workspace_type ?? "reading") !== "writing" || !s.draft_id) continue;
+      const existing = bestByDraft.get(s.draft_id);
+      if (!existing) {
+        bestByDraft.set(s.draft_id, s);
+        continue;
+      }
+      const existingHasMsgs = (existing.message_count ?? 0) > 0 ? 1 : 0;
+      const currHasMsgs = (s.message_count ?? 0) > 0 ? 1 : 0;
+      if (currHasMsgs > existingHasMsgs) {
+        bestByDraft.set(s.draft_id, s);
+      } else if (
+        currHasMsgs === existingHasMsgs &&
+        new Date(s.updated_at).getTime() > new Date(existing.updated_at).getTime()
+      ) {
+        bestByDraft.set(s.draft_id, s);
+      }
+    }
+
+    const deduplicated = sessions.filter((s) => {
+      if ((s.workspace_type ?? "reading") !== "writing" || !s.draft_id) return true;
+      return bestByDraft.get(s.draft_id)?.id === s.id;
+    });
+
+    const filtered = deduplicated.filter((session) => {
       if (recentsFilter === "archived") {
         if (!session.is_archived) return false;
       } else {

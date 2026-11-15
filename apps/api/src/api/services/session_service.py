@@ -763,6 +763,7 @@ class SessionService:
         document_id: UUID | None = None,
         url: str | None = None,
         title: str | None = None,
+        paper_metadata: dict | None = None,
     ) -> dict:
         """Add a document to an existing session via pure JSON AIP pattern."""
         stmt = select(ResearchSessionModel).where(
@@ -848,12 +849,52 @@ class SessionService:
             )
             self.db.add(placeholder_doc)
             await self.db.flush()
+        elif source_type == "paper":
+            meta = paper_metadata if isinstance(paper_metadata, dict) else {}
+            paper_title = str(meta.get("title") or title or "").strip() or "Bài báo khoa học"
+            paper_authors = meta.get("authors") if isinstance(meta.get("authors"), list) else None
+            paper_year = (
+                meta.get("publication_year")
+                if isinstance(meta.get("publication_year"), int)
+                else None
+            )
+            paper_doi = str(meta["doi"]).strip() if meta.get("doi") else None
+            paper_arxiv = str(meta["arxiv_id"]).strip() if meta.get("arxiv_id") else None
+            paper_pdf_url = str(meta.get("pdf_url") or url or "").strip() or None
+            paper_abstract = str(meta["abstract"]).strip() if meta.get("abstract") else None
+            paper_venue = str(meta["venue"]).strip() if meta.get("venue") else None
+
+            target_doc_id = uuid4()
+            paper_doc = DocumentModel(
+                id=target_doc_id,
+                user_id=user_id,
+                filename=f"{paper_title[:80]}.pdf",
+                title=paper_title[:500],
+                authors=paper_authors,
+                publication_year=paper_year,
+                doi=paper_doi[:128] if paper_doi else None,
+                file_size_bytes=0,
+                page_count=1,
+                content_hash=f"search_{uuid4().hex[:16]}",
+                status="downloading" if paper_pdf_url else "abstract_only",
+                stage="queued",
+                progress=0 if paper_pdf_url else 100,
+                access_status="open_access_pdf" if paper_pdf_url else "abstract_only",
+                parsed_metadata={
+                    "abstract": paper_abstract,
+                    "arxiv_id": paper_arxiv,
+                    "venue": paper_venue,
+                    "pdf_url": paper_pdf_url,
+                },
+            )
+            self.db.add(paper_doc)
+            await self.db.flush()
         else:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail={
                     "code": "INVALID_SOURCE_TYPE",
-                    "message": "source_type phải là 'document_id' hoặc 'url'.",
+                    "message": "source_type phải là 'document_id', 'url', hoặc 'paper'.",
                     "action": "Select valid source_type.",
                 },
             )
