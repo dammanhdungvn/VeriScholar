@@ -1,0 +1,301 @@
+import { useEffect, useRef } from "react";
+import {
+  FileCode,
+  FilePlus,
+  FolderPlus,
+  MessageSquare,
+  Scissors,
+  Copy,
+  Clipboard,
+  FolderInput,
+  Link,
+  Edit2,
+  Trash2,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+
+export interface ContextMenuTarget {
+  path: string;
+  name: string;
+  isDir: boolean;
+}
+
+export interface ExplorerContextMenuProps {
+  x: number;
+  y: number;
+  target: ContextMenuTarget | null;
+  hasClipboard: boolean;
+  onClose: () => void;
+  onOpen?: (path: string) => void;
+  onAddToChat?: (path: string, isDir: boolean) => void;
+  onNewFile?: (parentDir: string) => void;
+  onNewFolder?: (parentDir: string) => void;
+  onCut?: (path: string, isDir: boolean) => void;
+  onCopy?: (path: string, isDir: boolean) => void;
+  onPaste?: (targetDir: string) => void;
+  onMoveTo?: (path: string, isDir: boolean) => void;
+  onCopyRelativePath?: (path: string) => void;
+  onRename?: (path: string, isDir: boolean) => void;
+  onDelete?: (path: string, isDir: boolean) => void;
+}
+
+export function ExplorerContextMenu({
+  x,
+  y,
+  target,
+  hasClipboard,
+  onClose,
+  onOpen,
+  onAddToChat,
+  onNewFile,
+  onNewFolder,
+  onCut,
+  onCopy,
+  onPaste,
+  onMoveTo,
+  onCopyRelativePath,
+  onRename,
+  onDelete,
+}: ExplorerContextMenuProps) {
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [onClose]);
+
+  // Viewport clamping
+  const menuWidth = 190;
+  const menuHeight = target ? 290 : 130;
+  const winWidth = typeof window !== "undefined" ? window.innerWidth : 1000;
+  const winHeight = typeof window !== "undefined" ? window.innerHeight : 800;
+
+  const clampedX = Math.min(x, winWidth - menuWidth - 10);
+  const clampedY = Math.min(y, winHeight - menuHeight - 10);
+
+  const isMain = target?.path === "main.tex";
+  const isDir = Boolean(target?.isDir);
+  const parentDir = target ? (isDir ? target.path : target.path.includes("/") ? target.path.substring(0, target.path.lastIndexOf("/")) : "") : "";
+
+  return (
+    <div
+      ref={menuRef}
+      data-testid="explorer-context-menu"
+      style={{ left: `${Math.max(8, clampedX)}px`, top: `${Math.max(8, clampedY)}px` }}
+      className="fixed z-50 w-48 rounded-xl bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl py-1 text-xs select-none animate-in fade-in zoom-in-95 duration-100"
+    >
+      {target && !isDir && (
+        <>
+          <button
+            type="button"
+            data-testid="ctx-menu-open"
+            onClick={() => {
+              onOpen?.(target.path);
+              onClose();
+            }}
+            className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+          >
+            <FileCode className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
+            <span>Open</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="ctx-menu-add-to-chat"
+            onClick={() => {
+              onAddToChat?.(target.path, false);
+              onClose();
+            }}
+            className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+          >
+            <MessageSquare className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400" />
+            <span>Add to Chat</span>
+          </button>
+
+          <div className="my-1 border-t border-[#e5dfd4]/60 dark:border-[#38342e]/60" />
+        </>
+      )}
+
+      {target && isDir && (
+        <>
+          <button
+            type="button"
+            data-testid="ctx-menu-add-to-chat"
+            onClick={() => {
+              onAddToChat?.(target.path, true);
+              onClose();
+            }}
+            className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+          >
+            <MessageSquare className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400" />
+            <span>Add Folder to Chat</span>
+          </button>
+
+          <div className="my-1 border-t border-[#e5dfd4]/60 dark:border-[#38342e]/60" />
+        </>
+      )}
+
+      {/* New File & New Folder */}
+      <button
+        type="button"
+        data-testid="ctx-menu-new-file"
+        onClick={() => {
+          onNewFile?.(parentDir);
+          onClose();
+        }}
+        className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+      >
+        <FilePlus className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
+        <span>New File...</span>
+      </button>
+
+      <button
+        type="button"
+        data-testid="ctx-menu-new-folder"
+        onClick={() => {
+          onNewFolder?.(parentDir);
+          onClose();
+        }}
+        className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+      >
+        <FolderPlus className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
+        <span>New Folder...</span>
+      </button>
+
+      {/* Paste option (for folders or root) */}
+      {(!target || isDir) && (
+        <button
+          type="button"
+          disabled={!hasClipboard}
+          data-testid="ctx-menu-paste"
+          onClick={() => {
+            if (hasClipboard) {
+              onPaste?.(target ? target.path : "");
+              onClose();
+            }
+          }}
+          className={cn(
+            "w-full px-2.5 py-1.5 flex items-center gap-2 text-left",
+            hasClipboard
+              ? "hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer text-ink dark:text-zinc-200"
+              : "opacity-40 cursor-not-allowed text-muted"
+          )}
+        >
+          <Clipboard className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
+          <span>Paste</span>
+        </button>
+      )}
+
+      {target && (
+        <>
+          <div className="my-1 border-t border-[#e5dfd4]/60 dark:border-[#38342e]/60" />
+
+          {/* Cut & Copy */}
+          <button
+            type="button"
+            data-testid="ctx-menu-cut"
+            onClick={() => {
+              onCut?.(target.path, isDir);
+              onClose();
+            }}
+            className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+          >
+            <Scissors className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
+            <span>Cut</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="ctx-menu-copy"
+            onClick={() => {
+              onCopy?.(target.path, isDir);
+              onClose();
+            }}
+            className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
+            <span>Copy</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="ctx-menu-move-to"
+            onClick={() => {
+              onMoveTo?.(target.path, isDir);
+              onClose();
+            }}
+            className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+          >
+            <FolderInput className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
+            <span>Move to...</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="ctx-menu-copy-path"
+            onClick={() => {
+              onCopyRelativePath?.(target.path);
+              onClose();
+            }}
+            className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+          >
+            <Link className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
+            <span>Copy Relative Path</span>
+          </button>
+
+          <div className="my-1 border-t border-[#e5dfd4]/60 dark:border-[#38342e]/60" />
+
+          {/* Rename & Delete */}
+          <button
+            type="button"
+            data-testid="ctx-menu-rename"
+            onClick={() => {
+              onRename?.(target.path, isDir);
+              onClose();
+            }}
+            className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+          >
+            <Edit2 className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
+            <span>Rename</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isMain}
+            data-testid="ctx-menu-delete"
+            onClick={() => {
+              if (!isMain) {
+                onDelete?.(target.path, isDir);
+                onClose();
+              }
+            }}
+            className={cn(
+              "w-full px-2.5 py-1.5 flex items-center gap-2 text-left",
+              isMain
+                ? "opacity-40 cursor-not-allowed text-muted"
+                : "hover:bg-rose-500/10 text-rose-600 dark:text-rose-400 cursor-pointer"
+            )}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Delete</span>
+          </button>
+        </>
+      )}
+    </div>
+  );
+}

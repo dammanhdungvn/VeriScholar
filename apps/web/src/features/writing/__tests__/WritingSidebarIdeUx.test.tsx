@@ -1,0 +1,453 @@
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { WritingSidebar } from "../components/WritingSidebar";
+import { useWritingStore } from "../stores/useWritingStore";
+import { draftsApi } from "../api/draftsApi";
+import type { WorkspaceFileNode } from "../types";
+
+vi.mock("../api/draftsApi", () => ({
+  draftsApi: {
+    listAssets: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+    listWorkspaceFiles: vi.fn(),
+    getWorkspaceFileContent: vi.fn(),
+    saveWorkspaceFileContent: vi.fn(),
+    createWorkspaceFolder: vi.fn(),
+    renameWorkspaceEntry: vi.fn(),
+    deleteWorkspaceEntry: vi.fn(),
+    copyWorkspaceEntry: vi.fn(),
+    uploadWorkspaceFile: vi.fn(),
+  },
+}));
+
+describe("WritingSidebarIdeUx", () => {
+  const sampleWorkspaceFiles: WorkspaceFileNode[] = [
+    {
+      path: "main.tex",
+      name: "main.tex",
+      type: "file",
+      size: 100,
+      is_text: true,
+    },
+    {
+      path: "references.bib",
+      name: "references.bib",
+      type: "file",
+      size: 50,
+      is_text: true,
+    },
+    {
+      path: "chapters",
+      name: "chapters",
+      type: "directory",
+      children: [
+        {
+          path: "chapters/intro.tex",
+          name: "intro.tex",
+          type: "file",
+          size: 200,
+          is_text: true,
+        },
+        {
+          path: "chapters/sub",
+          name: "sub",
+          type: "directory",
+          children: [],
+        },
+      ],
+    },
+    {
+      path: "docs",
+      name: "docs",
+      type: "directory",
+      children: [],
+    },
+    {
+      path: "figures",
+      name: "figures",
+      type: "directory",
+      children: [],
+    },
+    {
+      path: "backup",
+      name: "backup",
+      type: "directory",
+      children: [],
+    },
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useWritingStore.getState().reset();
+    useWritingStore.setState({
+      activeDraftId: "draft-ide-123",
+      workspaceFiles: sampleWorkspaceFiles,
+      activeSidebarTab: "files",
+      isFileTreeOpen: true,
+    });
+  });
+
+  it("1. right-clicking chapters/intro.tex opens English context menu with all actions", async () => {
+    render(<WritingSidebar />);
+
+    const introFile = screen.getByTestId("file-chapters-intro-tex");
+    expect(introFile).toBeInTheDocument();
+
+    fireEvent.contextMenu(introFile, { clientX: 200, clientY: 300 });
+
+    const menu = await screen.findByTestId("explorer-context-menu");
+    expect(menu).toBeInTheDocument();
+
+    expect(screen.getByTestId("ctx-menu-open")).toHaveTextContent("Open");
+    expect(screen.getByTestId("ctx-menu-add-to-chat")).toHaveTextContent("Add to Chat");
+    expect(screen.getByTestId("ctx-menu-new-file")).toHaveTextContent("New File...");
+    expect(screen.getByTestId("ctx-menu-new-folder")).toHaveTextContent("New Folder...");
+    expect(screen.getByTestId("ctx-menu-cut")).toHaveTextContent("Cut");
+    expect(screen.getByTestId("ctx-menu-copy")).toHaveTextContent("Copy");
+    expect(screen.getByTestId("ctx-menu-move-to")).toHaveTextContent("Move to...");
+    expect(screen.getByTestId("ctx-menu-copy-path")).toHaveTextContent("Copy Relative Path");
+    expect(screen.getByTestId("ctx-menu-rename")).toHaveTextContent("Rename");
+    expect(screen.getByTestId("ctx-menu-delete")).toHaveTextContent("Delete");
+  });
+
+  it("2. right-clicking main.tex disables or hides Delete to protect root paper", async () => {
+    render(<WritingSidebar />);
+
+    const mainFile = screen.getByTestId("file-main-tex");
+    fireEvent.contextMenu(mainFile, { clientX: 100, clientY: 100 });
+
+    const menu = await screen.findByTestId("explorer-context-menu");
+    expect(menu).toBeInTheDocument();
+
+    const deleteBtn = screen.queryByTestId("ctx-menu-delete");
+    if (deleteBtn) {
+      expect(deleteBtn).toBeDisabled();
+    } else {
+      expect(deleteBtn).toBeNull();
+    }
+  });
+
+  it("3. clicking New File... opens inline input (never window.prompt) and commits on Enter", async () => {
+    const promptSpy = vi.spyOn(window, "prompt");
+    vi.mocked(draftsApi.saveWorkspaceFileContent).mockResolvedValueOnce({
+      path: "chapters/method.tex",
+      content: "",
+      total_lines: 0,
+    });
+
+    render(<WritingSidebar />);
+
+    const introFile = screen.getByTestId("file-chapters-intro-tex");
+    fireEvent.contextMenu(introFile, { clientX: 200, clientY: 200 });
+
+    const newFileMenuItem = await screen.findByTestId("ctx-menu-new-file");
+    fireEvent.click(newFileMenuItem);
+
+    expect(promptSpy).not.toHaveBeenCalled();
+
+    const inlineInput = await screen.findByTestId("explorer-inline-input");
+    expect(inlineInput).toBeInTheDocument();
+
+    fireEvent.change(inlineInput, { target: { value: "method.tex" } });
+    fireEvent.keyDown(inlineInput, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(draftsApi.saveWorkspaceFileContent).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "chapters/method.tex",
+        ""
+      );
+    });
+
+    promptSpy.mockRestore();
+  });
+
+  it("4. pressing Escape in inline input cancels without saving", async () => {
+    render(<WritingSidebar />);
+
+    const introFile = screen.getByTestId("file-chapters-intro-tex");
+    fireEvent.contextMenu(introFile, { clientX: 200, clientY: 200 });
+
+    const newFileMenuItem = await screen.findByTestId("ctx-menu-new-file");
+    fireEvent.click(newFileMenuItem);
+
+    const inlineInput = await screen.findByTestId("explorer-inline-input");
+    fireEvent.change(inlineInput, { target: { value: "abandoned.tex" } });
+    fireEvent.keyDown(inlineInput, { key: "Escape" });
+
+    expect(screen.queryByTestId("explorer-inline-input")).toBeNull();
+    expect(draftsApi.saveWorkspaceFileContent).not.toHaveBeenCalled();
+  });
+
+  it("5. clicking New Folder... renders inline input and calls createWorkspaceFolder", async () => {
+    const promptSpy = vi.spyOn(window, "prompt");
+    vi.mocked(draftsApi.createWorkspaceFolder).mockResolvedValueOnce({
+      path: "appendix",
+      name: "appendix",
+      type: "directory",
+    });
+
+    render(<WritingSidebar />);
+
+    const newFolderToolbarBtn = screen.getByTestId("sidebar-new-folder-btn");
+    fireEvent.click(newFolderToolbarBtn);
+
+    expect(promptSpy).not.toHaveBeenCalled();
+
+    const inlineInput = await screen.findByTestId("explorer-inline-input");
+    fireEvent.change(inlineInput, { target: { value: "appendix" } });
+    fireEvent.keyDown(inlineInput, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(draftsApi.createWorkspaceFolder).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "appendix"
+      );
+    });
+
+    promptSpy.mockRestore();
+  });
+
+  it("6. Rename context menu opens inline input and calls renameWorkspaceEntry", async () => {
+    const promptSpy = vi.spyOn(window, "prompt");
+    vi.mocked(draftsApi.renameWorkspaceEntry).mockResolvedValueOnce({
+      path: "chapters/introduction.tex",
+      name: "introduction.tex",
+      type: "file",
+    });
+
+    render(<WritingSidebar />);
+
+    const introFile = screen.getByTestId("file-chapters-intro-tex");
+    fireEvent.contextMenu(introFile, { clientX: 200, clientY: 200 });
+
+    const renameMenuItem = await screen.findByTestId("ctx-menu-rename");
+    fireEvent.click(renameMenuItem);
+
+    expect(promptSpy).not.toHaveBeenCalled();
+
+    const inlineInput = await screen.findByTestId("explorer-inline-input");
+    expect(inlineInput).toHaveValue("intro.tex");
+
+    fireEvent.change(inlineInput, { target: { value: "introduction.tex" } });
+    fireEvent.keyDown(inlineInput, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(draftsApi.renameWorkspaceEntry).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "chapters/intro.tex",
+        "chapters/introduction.tex"
+      );
+    });
+
+    promptSpy.mockRestore();
+  });
+
+  it("7. Delete action opens confirmation modal (never window.confirm) and calls deleteWorkspaceEntry on confirm", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm");
+    vi.mocked(draftsApi.deleteWorkspaceEntry).mockResolvedValueOnce(undefined);
+
+    render(<WritingSidebar />);
+
+    const introFile = screen.getByTestId("file-chapters-intro-tex");
+    fireEvent.contextMenu(introFile, { clientX: 200, clientY: 200 });
+
+    const deleteMenuItem = await screen.findByTestId("ctx-menu-delete");
+    fireEvent.click(deleteMenuItem);
+
+    expect(confirmSpy).not.toHaveBeenCalled();
+
+    const modal = await screen.findByTestId("delete-confirm-modal");
+    expect(modal).toBeInTheDocument();
+    expect(screen.getByText(/Are you sure you want to delete/i)).toBeInTheDocument();
+    expect(screen.getByText("chapters/intro.tex")).toBeInTheDocument();
+
+    const confirmBtn = screen.getByTestId("delete-modal-confirm-btn");
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(draftsApi.deleteWorkspaceEntry).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "chapters/intro.tex"
+      );
+    });
+
+    confirmSpy.mockRestore();
+  });
+
+  it("8. Move to... opens destination folder modal and calls renameWorkspaceEntry", async () => {
+    vi.mocked(draftsApi.renameWorkspaceEntry).mockResolvedValueOnce({
+      path: "docs/intro.tex",
+      name: "intro.tex",
+      type: "file",
+    });
+
+    render(<WritingSidebar />);
+
+    const introFile = screen.getByTestId("file-chapters-intro-tex");
+    fireEvent.contextMenu(introFile, { clientX: 200, clientY: 200 });
+
+    const moveMenuItem = await screen.findByTestId("ctx-menu-move-to");
+    fireEvent.click(moveMenuItem);
+
+    const moveModal = await screen.findByTestId("move-entry-modal");
+    expect(moveModal).toBeInTheDocument();
+
+    const docsOption = screen.getByTestId("move-target-docs");
+    fireEvent.click(docsOption);
+
+    const moveBtn = screen.getByTestId("move-modal-confirm-btn");
+    fireEvent.click(moveBtn);
+
+    await waitFor(() => {
+      expect(draftsApi.renameWorkspaceEntry).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "chapters/intro.tex",
+        "docs/intro.tex"
+      );
+    });
+  });
+
+  it("9. internal drag and drop moves file to target folder and guards against self/descendant loop", async () => {
+    vi.mocked(draftsApi.renameWorkspaceEntry).mockResolvedValueOnce({
+      path: "docs/intro.tex",
+      name: "intro.tex",
+      type: "file",
+    });
+
+    render(<WritingSidebar />);
+
+    const introFile = screen.getByTestId("file-chapters-intro-tex");
+    expect(introFile).toBeInTheDocument();
+    const docsFolder = screen.getByTestId("repo-folder-docs");
+
+    // 1. Move file to docs folder
+    fireEvent.drop(docsFolder, {
+      dataTransfer: {
+        getData: (type: string) => {
+          if (type === "application/x-verischolar-path") {
+            return JSON.stringify({ path: "chapters/intro.tex", isDir: false });
+          }
+          return "";
+        },
+      },
+    });
+
+    await waitFor(() => {
+      expect(draftsApi.renameWorkspaceEntry).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "chapters/intro.tex",
+        "docs/intro.tex"
+      );
+    });
+
+    // 2. Loop guard: moving chapters into chapters/sub must be blocked!
+    const subFolder = screen.getByTestId("repo-folder-chapters-sub");
+    fireEvent.drop(subFolder, {
+      dataTransfer: {
+        getData: (type: string) => {
+          if (type === "application/x-verischolar-path") {
+            return JSON.stringify({ path: "chapters", isDir: true });
+          }
+          return "";
+        },
+      },
+    });
+
+    // renameWorkspaceEntry should NOT be called for self/descendant drop
+    expect(draftsApi.renameWorkspaceEntry).toHaveBeenCalledTimes(1);
+  });
+
+  it("10. dropping an external OS File onto figures folder calls uploadWorkspaceFile", async () => {
+    const fakeFile = new File(["fake image content"], "figure1.png", { type: "image/png" });
+    vi.mocked(draftsApi.uploadWorkspaceFile).mockResolvedValueOnce([
+      {
+        path: "figures/figure1.png",
+        name: "figure1.png",
+        type: "file",
+        size: 18,
+        is_text: false,
+      },
+    ]);
+
+    render(<WritingSidebar />);
+
+    const figuresFolder = screen.getByTestId("repo-folder-figures");
+
+    fireEvent.drop(figuresFolder, {
+      dataTransfer: {
+        files: [fakeFile],
+        getData: () => "",
+      },
+    });
+
+    await waitFor(() => {
+      expect(draftsApi.uploadWorkspaceFile).toHaveBeenCalledWith(
+        "draft-ide-123",
+        fakeFile,
+        "figures"
+      );
+    });
+  });
+
+  it("11. Add to Chat context menu triggers onAddToChat callback", async () => {
+    const onAddToChatSpy = vi.fn();
+    render(<WritingSidebar onAddToChat={onAddToChatSpy} />);
+
+    const introFile = screen.getByTestId("file-chapters-intro-tex");
+    fireEvent.contextMenu(introFile, { clientX: 200, clientY: 200 });
+
+    const addToChatMenuItem = await screen.findByTestId("ctx-menu-add-to-chat");
+    fireEvent.click(addToChatMenuItem);
+
+    expect(onAddToChatSpy).toHaveBeenCalledWith("chapters/intro.tex", false);
+  });
+
+  it("12. Copy and Paste calls copyWorkspaceEntry with new path", async () => {
+    vi.mocked(draftsApi.copyWorkspaceEntry).mockResolvedValueOnce({
+      path: "backup/intro.tex",
+      name: "intro.tex",
+      type: "file",
+    });
+
+    render(<WritingSidebar />);
+
+    // 1. Copy chapters/intro.tex
+    const introFile = screen.getByTestId("file-chapters-intro-tex");
+    fireEvent.contextMenu(introFile, { clientX: 200, clientY: 200 });
+    const copyMenuItem = await screen.findByTestId("ctx-menu-copy");
+    fireEvent.click(copyMenuItem);
+
+    // 2. Paste into backup folder
+    const backupFolder = screen.getByTestId("repo-folder-backup");
+    fireEvent.contextMenu(backupFolder, { clientX: 250, clientY: 250 });
+    const pasteMenuItem = await screen.findByTestId("ctx-menu-paste");
+    fireEvent.click(pasteMenuItem);
+
+    await waitFor(() => {
+      expect(draftsApi.copyWorkspaceEntry).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "chapters/intro.tex",
+        "backup/intro.tex"
+      );
+    });
+  });
+
+  it("13. Copy Relative Path writes path to clipboard", async () => {
+    const writeTextSpy = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, {
+      clipboard: {
+        writeText: writeTextSpy,
+      },
+    });
+
+    render(<WritingSidebar />);
+
+    const introFile = screen.getByTestId("file-chapters-intro-tex");
+    fireEvent.contextMenu(introFile, { clientX: 200, clientY: 200 });
+
+    const copyPathItem = await screen.findByTestId("ctx-menu-copy-path");
+    fireEvent.click(copyPathItem);
+
+    expect(writeTextSpy).toHaveBeenCalledWith("chapters/intro.tex");
+  });
+});

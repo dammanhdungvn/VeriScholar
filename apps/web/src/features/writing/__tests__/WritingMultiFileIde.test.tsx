@@ -228,14 +228,17 @@ describe("Task 7: VS Code Multi-File Explorer & Multi-Tab Editor IDE", () => {
         version: 1,
       });
 
-      // Mock window.prompt
-      vi.spyOn(window, "prompt").mockReturnValue("chapters/method.tex");
-
       render(<WritingSidebar />);
 
       const newFileBtn = screen.getByTestId("sidebar-new-file-btn");
       await act(async () => {
         fireEvent.click(newFileBtn);
+      });
+
+      const inlineInput = screen.getByTestId("explorer-inline-input");
+      fireEvent.change(inlineInput, { target: { value: "chapters/method.tex" } });
+      await act(async () => {
+        fireEvent.keyDown(inlineInput, { key: "Enter" });
       });
 
       expect(draftsApi.saveWorkspaceFileContent).toHaveBeenCalledWith(
@@ -257,13 +260,17 @@ describe("Task 7: VS Code Multi-File Explorer & Multi-Tab Editor IDE", () => {
         updated_at: new Date().toISOString(),
       });
 
-      vi.spyOn(window, "prompt").mockReturnValue("appendix");
-
       render(<WritingSidebar />);
 
       const newFolderBtn = screen.getByTestId("sidebar-new-folder-btn");
       await act(async () => {
         fireEvent.click(newFolderBtn);
+      });
+
+      const inlineInput = screen.getByTestId("explorer-inline-input");
+      fireEvent.change(inlineInput, { target: { value: "appendix" } });
+      await act(async () => {
+        fireEvent.keyDown(inlineInput, { key: "Enter" });
       });
 
       expect(draftsApi.createWorkspaceFolder).toHaveBeenCalledWith(
@@ -579,6 +586,11 @@ describe("Task 7: VS Code Multi-File Explorer & Multi-Tab Editor IDE", () => {
         fireEvent.click(deleteBtn);
       });
 
+      const confirmBtn = screen.getByTestId("delete-modal-confirm-btn");
+      await act(async () => {
+        fireEvent.click(confirmBtn);
+      });
+
       expect(draftsApi.deleteWorkspaceEntry).toHaveBeenCalledWith("draft-ide-123", "chapters/temp.tex");
 
       const state = useWritingStore.getState();
@@ -628,6 +640,12 @@ describe("Task 7: VS Code Multi-File Explorer & Multi-Tab Editor IDE", () => {
       const renameBtn = screen.getByTestId("rename-file-chapters-old-tex");
       await act(async () => {
         fireEvent.click(renameBtn);
+      });
+
+      const inlineInput = screen.getByTestId("explorer-inline-input");
+      fireEvent.change(inlineInput, { target: { value: "chapters/new.tex" } });
+      await act(async () => {
+        fireEvent.keyDown(inlineInput, { key: "Enter" });
       });
 
       expect(draftsApi.renameWorkspaceEntry).toHaveBeenCalledWith(
@@ -834,13 +852,17 @@ describe("Task 7: VS Code Multi-File Explorer & Multi-Tab Editor IDE", () => {
         return [];
       });
 
-      vi.spyOn(window, "prompt").mockReturnValue("chapters/new_file.tex");
-
       renderWithRouter(<WritingSidebar />);
 
       const newFileBtn = screen.getByTestId("sidebar-new-file-btn");
       await act(async () => {
         fireEvent.click(newFileBtn);
+      });
+
+      const inlineInput = screen.getByTestId("explorer-inline-input");
+      fireEvent.change(inlineInput, { target: { value: "chapters/new_file.tex" } });
+      await act(async () => {
+        fireEvent.keyDown(inlineInput, { key: "Enter" });
       });
 
       expect(draftsApi.saveWorkspaceFileContent).toHaveBeenCalledWith(

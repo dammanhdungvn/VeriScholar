@@ -15,6 +15,10 @@ vi.mock("../api/draftsApi", () => ({
     listDraftThreads: vi.fn(),
     createDraftThread: vi.fn(),
     listThreadMessages: vi.fn(),
+    saveWorkspaceFileContent: vi.fn(),
+    updateDraft: vi.fn(),
+    renameDraftThread: vi.fn(),
+    listWorkspaceSkills: vi.fn(),
   },
 }));
 
@@ -78,14 +82,32 @@ describe("WritingAssistantPaneMultiThread", () => {
     expect(popover).not.toHaveClass("left-0");
   });
 
-  it("3. starts in Standby Mode when no threadId is provided: zero initial DB thread calls and shows prompt hints", async () => {
-    render(<WritingAssistantPane />);
+  it("3. starts in Standby Mode when no threadId is provided: renders thread-switcher-trigger and standby-new-thread-btn, zero DB junk, and shows prompt hints", async () => {
+    vi.mocked(draftsApi.listDraftThreads).mockResolvedValue([
+      {
+        id: "thread-existing-1",
+        title: "Initial Thread",
+        workspace_type: "writing",
+        created_at: "2026-11-08T00:00:00Z",
+        updated_at: "2026-11-08T00:00:00Z",
+        message_count: 2,
+      },
+    ]);
+
+    const onSelectThreadSpy = vi.fn();
+    render(<WritingAssistantPane onSelectThread={onSelectThreadSpy} />);
 
     // Zero API calls to create threads on entry (Zero DB Junk)
     expect(draftsApi.createDraftThread).not.toHaveBeenCalled();
 
-    // Does not render nested thread switcher dropdown in header
-    expect(screen.queryByTestId("thread-switcher-trigger")).toBeNull();
+    // Renders thread switcher dropdown and standby '+' button in header when activeDraftId is set
+    expect(screen.getByTestId("thread-switcher-trigger")).toBeInTheDocument();
+    const standbyNewBtn = screen.getByTestId("standby-new-thread-btn");
+    expect(standbyNewBtn).toBeInTheDocument();
+
+    // Clicking standby '+' button resets to standby mode (onSelectThread(null))
+    fireEvent.click(standbyNewBtn);
+    expect(onSelectThreadSpy).toHaveBeenCalledWith(null);
 
     // Renders English title in header
     expect(screen.getByText("AI Writing Assistant")).toBeInTheDocument();
@@ -159,6 +181,7 @@ describe("WritingAssistantPaneMultiThread", () => {
         "Draft Literature Review",
         expect.objectContaining({
           thread_id: null,
+          create_new_thread: true,
         })
       );
     });
@@ -277,5 +300,160 @@ describe("WritingAssistantPaneMultiThread", () => {
 
     expect(await screen.findByText(/Mất kết nối máy chủ/i)).toBeInTheDocument();
     expect(screen.queryByPlaceholderText("AI is generating...")).toBeNull();
+  });
+
+  it("8. auto-saves dirty files (main.tex, references.bib, and subfiles) before streamCoauthorChat", async () => {
+    vi.mocked(draftsApi.saveWorkspaceFileContent).mockResolvedValue({
+      path: "chapters/ch1.tex",
+      content: "% Chapter 1 content",
+      total_lines: 1,
+    });
+    vi.mocked(draftsApi.updateDraft).mockResolvedValue({
+      id: "draft-multi-123",
+      user_id: "user-1",
+      title: "Paper",
+      content: "\\documentclass{article}\\begin{document}Updated\\end{document}",
+      format: "latex",
+      version: 3,
+      created_at: "2026-11-08T00:00:00Z",
+      updated_at: "2026-11-08T00:00:00Z",
+    });
+
+    useWritingStore.setState({
+      dirtyFiles: { "chapters/ch1.tex": true, "main.tex": true },
+      fileContents: { "chapters/ch1.tex": "% Chapter 1 content" },
+      editorContent: "\\documentclass{article}\\begin{document}Updated\\end{document}",
+      draft: {
+        id: "draft-multi-123",
+        user_id: "user-1",
+        title: "Paper",
+        content: "\\documentclass{article}\\begin{document}Updated\\end{document}",
+        format: "latex",
+        version: 2,
+        created_at: "2026-11-08T00:00:00Z",
+        updated_at: "2026-11-08T00:00:00Z",
+      },
+    });
+
+    render(<WritingAssistantPane />);
+
+    const textarea = screen.getByRole("textbox");
+    fireEvent.change(textarea, { target: { value: "Review dirty changes" } });
+    fireEvent.click(screen.getByRole("button", { name: /Gửi yêu cầu|Send prompt/i }));
+
+    await waitFor(() => {
+      expect(draftsApi.saveWorkspaceFileContent).toHaveBeenCalledWith(
+        "draft-multi-123",
+        "chapters/ch1.tex",
+        "% Chapter 1 content"
+      );
+      expect(draftsApi.updateDraft).toHaveBeenCalled();
+      expect(draftsApi.streamCoauthorChat).toHaveBeenCalled();
+    });
+  });
+
+  it("9. aborts prompt send and displays inline error if dirty file auto-save fails", async () => {
+    vi.mocked(draftsApi.saveWorkspaceFileContent).mockRejectedValueOnce(
+      new Error("Disk write failed: permission denied")
+    );
+
+    useWritingStore.setState({
+      dirtyFiles: { "chapters/ch1.tex": true },
+      fileContents: { "chapters/ch1.tex": "% Bad content" },
+    });
+
+    render(<WritingAssistantPane />);
+
+    const textarea = screen.getByRole("textbox");
+    fireEvent.change(textarea, { target: { value: "Review failed save" } });
+    fireEvent.click(screen.getByRole("button", { name: /Gửi yêu cầu|Send prompt/i }));
+
+    await waitFor(() => {
+      expect(draftsApi.saveWorkspaceFileContent).toHaveBeenCalledWith(
+        "draft-multi-123",
+        "chapters/ch1.tex",
+        "% Bad content"
+      );
+    });
+
+    // streamCoauthorChat MUST NOT be called!
+    expect(draftsApi.streamCoauthorChat).not.toHaveBeenCalled();
+
+    // Inline error banner must be rendered
+    expect(
+      await screen.findByText(/Disk write failed: permission denied|Failed to auto-save/i)
+    ).toBeInTheDocument();
+  });
+
+  it("10. undoDraft triggers fetchWorkspaceFiles and restores editor snapshot", async () => {
+    const fetchWorkspaceFilesSpy = vi.fn().mockResolvedValue(undefined);
+    useWritingStore.setState({
+      fetchWorkspaceFiles: fetchWorkspaceFilesSpy,
+      draft: {
+        id: "draft-multi-123",
+        user_id: "user-1",
+        title: "Paper",
+        content: "\\documentclass{article}\\begin{document}Current\\end{document}",
+        format: "latex",
+        version: 2,
+        created_at: "2026-11-08T00:00:00Z",
+        updated_at: "2026-11-08T00:00:00Z",
+        previous_snapshot: {
+          content: "\\documentclass{article}\\begin{document}Restored\\end{document}",
+          bib_content: "@article{restored}",
+          undo: {
+            content: "\\documentclass{article}\\begin{document}Restored\\end{document}",
+          },
+        },
+      },
+    });
+
+    vi.mocked(draftsApi.undoDraft).mockResolvedValueOnce({
+      id: "draft-multi-123",
+      user_id: "user-1",
+      title: "Paper",
+      content: "\\documentclass{article}\\begin{document}Restored\\end{document}",
+      bib_content: "@article{restored}",
+      format: "latex",
+      version: 1,
+      created_at: "2026-11-08T00:00:00Z",
+      updated_at: "2026-11-08T00:00:00Z",
+      previous_snapshot: {
+        redo: {
+          content: "\\documentclass{article}\\begin{document}Current\\end{document}",
+        },
+      },
+    });
+
+    render(<WritingAssistantPane />);
+
+    const undoBtn = screen.getByTestId("undo-draft-btn");
+    expect(undoBtn).not.toBeDisabled();
+    fireEvent.click(undoBtn);
+
+    await waitFor(() => {
+      expect(draftsApi.undoDraft).toHaveBeenCalledWith("draft-multi-123");
+      expect(fetchWorkspaceFilesSpy).toHaveBeenCalledWith("draft-multi-123");
+    });
+  });
+
+  it("11. dropping application/x-verischolar-path attaches @path mention to composer input", async () => {
+    render(<WritingAssistantPane />);
+
+    const dropZone = screen.getByTestId("writing-assistant-pane-root");
+    fireEvent.drop(dropZone, {
+      dataTransfer: {
+        types: ["application/x-verischolar-path"],
+        getData: (type: string) => {
+          if (type === "application/x-verischolar-path") {
+            return JSON.stringify({ path: "chapters/intro.tex", isDir: false });
+          }
+          return "";
+        },
+      },
+    });
+
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    expect(textarea.value).toContain("@chapters/intro.tex");
   });
 });

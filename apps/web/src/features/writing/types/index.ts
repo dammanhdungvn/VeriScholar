@@ -19,17 +19,20 @@ export interface Draft {
     bib_content?: string;
     version?: number;
     saved_at?: string;
+    files?: Record<string, string | null>;
     undo?: {
       content?: string;
       bib_content?: string;
       version?: number;
       saved_at?: string;
+      files?: Record<string, string | null>;
     } | null;
     redo?: {
       content?: string;
       bib_content?: string;
       version?: number;
       saved_at?: string;
+      files?: Record<string, string | null>;
     } | null;
   } | null;
   version: number;
@@ -242,6 +245,16 @@ export interface WorkspaceSyncEvent {
   updated_files?: string[];
   deleted_files?: string[];
 }
+
+export interface WorkspaceSkillMetadata {
+  name: string;
+  command: string;
+  description: string;
+  category: string;
+  always_on?: boolean;
+  source?: "builtin" | "workspace";
+}
+
 
 
 

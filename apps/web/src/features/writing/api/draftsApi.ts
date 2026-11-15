@@ -24,6 +24,7 @@ import type {
   TimelineEventItem,
   WorkspaceFileNode,
   WorkspaceFileContent,
+  WorkspaceSkillMetadata,
 } from "../types";
 
 export const draftsApi = {
@@ -276,6 +277,24 @@ export const draftsApi = {
   },
 
   /**
+   * PATCH /api/v1/drafts/{id}/threads/{thread_id}
+   * Rename a conversation thread for a writing draft.
+   */
+  async renameDraftThread(
+    draftId: string,
+    threadId: string,
+    title: string
+  ): Promise<DraftThreadResponse> {
+    return apiClient<DraftThreadResponse>(
+      `/drafts/${draftId}/threads/${threadId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ title }),
+      }
+    );
+  },
+
+  /**
    * GET /api/v1/drafts/{id}/threads/{thread_id}/messages
    * List persisted messages for a specific draft conversation thread.
    */
@@ -321,12 +340,18 @@ export const draftsApi = {
       reasoningEffort?: string;
       threadId?: string | null;
       thread_id?: string | null;
+      create_new_thread?: boolean;
+      active_skill?: string | null;
+      mentions?: string[];
     },
     options?: {
       model?: string;
       reasoningEffort?: string;
       threadId?: string | null;
       thread_id?: string | null;
+      create_new_thread?: boolean;
+      active_skill?: string | null;
+      mentions?: string[];
       onThreadCreated?: (payload: {
         thread_id: string;
         title: string;
@@ -358,6 +383,12 @@ export const draftsApi = {
       options?.threadId ??
       callbacks.thread_id ??
       callbacks.threadId;
+    const effectiveCreateNewThread =
+      options?.create_new_thread ?? callbacks.create_new_thread;
+    const effectiveActiveSkill =
+      options?.active_skill ?? callbacks.active_skill;
+    const effectiveMentions =
+      options?.mentions ?? callbacks.mentions;
 
     const bodyPayload: Record<string, any> = {
       prompt,
@@ -371,6 +402,15 @@ export const draftsApi = {
     }
     if (effectiveThreadId) {
       bodyPayload.thread_id = effectiveThreadId;
+    }
+    if (effectiveCreateNewThread !== undefined) {
+      bodyPayload.create_new_thread = effectiveCreateNewThread;
+    }
+    if (effectiveActiveSkill) {
+      bodyPayload.active_skill = effectiveActiveSkill;
+    }
+    if (Array.isArray(effectiveMentions) && effectiveMentions.length > 0) {
+      bodyPayload.mentions = effectiveMentions;
     }
 
     let hasStreamedTokens = false;
@@ -570,12 +610,18 @@ export const draftsApi = {
       reasoningEffort?: string;
       threadId?: string | null;
       thread_id?: string | null;
+      create_new_thread?: boolean;
+      active_skill?: string | null;
+      mentions?: string[];
     },
     options?: {
       model?: string;
       reasoningEffort?: string;
       threadId?: string | null;
       thread_id?: string | null;
+      create_new_thread?: boolean;
+      active_skill?: string | null;
+      mentions?: string[];
       onThreadCreated?: (payload: {
         thread_id: string;
         title: string;
@@ -667,6 +713,49 @@ export const draftsApi = {
     const searchParams = new URLSearchParams({ path });
     return apiClient<void>(`/drafts/${id}/files?${searchParams.toString()}`, {
       method: "DELETE",
+    });
+  },
+
+  /**
+   * POST /api/v1/drafts/{id}/files:copy
+   * Copy a file or directory in workspace.
+   */
+  async copyWorkspaceEntry(
+    id: string,
+    sourcePath: string,
+    targetPath: string
+  ): Promise<WorkspaceFileNode> {
+    return apiClient<WorkspaceFileNode>(`/drafts/${id}/files:copy`, {
+      method: "POST",
+      body: JSON.stringify({ source_path: sourcePath, target_path: targetPath }),
+    });
+  },
+
+  /**
+   * POST /api/v1/drafts/{id}/workspace/upload
+   * Upload external file or zip archive to workspace directory via multipart form.
+   */
+  async uploadWorkspaceFile(
+    id: string,
+    file: File,
+    targetDir: string = ""
+  ): Promise<WorkspaceFileNode[]> {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("target_dir", targetDir);
+    return apiClient<WorkspaceFileNode[]>(`/drafts/${id}/workspace/upload`, {
+      method: "POST",
+      body: formData,
+    });
+  },
+
+  /**
+   * GET /api/v1/drafts/{id}/skills
+   * List available built-in and workspace skills for the draft.
+   */
+  async listWorkspaceSkills(id: string): Promise<WorkspaceSkillMetadata[]> {
+    return apiClient<WorkspaceSkillMetadata[]>(`/drafts/${id}/skills`, {
+      method: "GET",
     });
   },
 };

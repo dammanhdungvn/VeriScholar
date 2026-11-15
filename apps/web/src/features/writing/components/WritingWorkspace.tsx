@@ -103,6 +103,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
   const [assistantWidth, setAssistantWidth] = useState(420);
   const [isDraggingAssistant, setIsDraggingAssistant] = useState(false);
+  const [pendingMention, setPendingMention] = useState<{ path: string; isDir?: boolean; nonce: number } | null>(null);
   const mainWorkspaceRef = useRef<HTMLDivElement>(null);
   const workspaceContainerRef = useRef<HTMLDivElement>(null);
   const sidebarContainerRef = useRef<HTMLDivElement>(null);
@@ -630,6 +631,13 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                       }
                       openAssetModal();
                     }}
+                    onAddToChat={(path, isDir) => {
+                      setPendingMention({ path, isDir, nonce: Date.now() });
+                      setIsAssistantOpen(true);
+                      if (typeof window !== "undefined" && window.innerWidth < 768) {
+                        setMobileActiveTab("assistant");
+                      }
+                    }}
                   />
                 </div>
               </div>
@@ -753,6 +761,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
             <WritingAssistantPane
               key={activeDraftId ?? "draft"}
               threadId={activeThreadId}
+              pendingExternalMention={pendingMention}
               onSelectThread={handleSelectThread}
               onOpenWorkspaceFile={(filePath, line) => {
                 openWorkspaceFile(filePath, line);

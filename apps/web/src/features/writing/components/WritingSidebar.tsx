@@ -21,6 +21,8 @@ import { useWritingStore } from "../stores/useWritingStore";
 import { draftsApi } from "../api/draftsApi";
 import type { DraftAsset, WorkspaceFileNode } from "../types";
 import { buildRepoTree, type RepoTreeNode } from "../lib/assetUtils";
+import { ExplorerContextMenu, type ContextMenuTarget } from "./ExplorerContextMenu";
+import { DeleteConfirmModal, MoveEntryModal } from "./ExplorerActionModals";
 import { cn } from "@/lib/utils";
 
 interface OutlineItem {
@@ -34,6 +36,7 @@ interface OutlineItem {
 interface WritingSidebarProps {
   onSelectOutlineItem?: (line: number, title: string) => void;
   onUploadAsset?: () => void;
+  onAddToChat?: (path: string, isDir: boolean) => void;
 }
 
 function getFileIcon(filename: string) {
@@ -59,9 +62,24 @@ function getFileIcon(filename: string) {
   return <FileCode className="w-3.5 h-3.5 text-zinc-500 shrink-0" />;
 }
 
+function collectAllDirs(nodes: WorkspaceFileNode[]): string[] {
+  const dirs: string[] = [];
+  function traverse(items: WorkspaceFileNode[]) {
+    for (const item of items) {
+      if (item.type === "directory" || Boolean(item.children)) {
+        dirs.push(item.path);
+        if (item.children) traverse(item.children);
+      }
+    }
+  }
+  traverse(nodes);
+  return dirs;
+}
+
 export function WritingSidebar({
   onSelectOutlineItem,
   onUploadAsset,
+  onAddToChat,
 }: WritingSidebarProps) {
   const {
     activeDraftId,
@@ -83,6 +101,39 @@ export function WritingSidebar({
 
   const [assets, setAssets] = useState<DraftAsset[]>([]);
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
+
+  // IDE Action Modals & Context Menu State
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    target: ContextMenuTarget | null;
+  } | null>(null);
+
+  const [deleteModal, setDeleteModal] = useState<{
+    path: string;
+    isDir: boolean;
+  } | null>(null);
+
+  const [moveModal, setMoveModal] = useState<{
+    path: string;
+    isDir: boolean;
+  } | null>(null);
+
+  const [clipboard, setClipboard] = useState<{
+    path: string;
+    isDir: boolean;
+    operation: "cut" | "copy";
+  } | null>(null);
+
+  const [inlineInputState, setInlineInputState] = useState<{
+    type: "new-file" | "new-folder" | "rename";
+    parentDir: string;
+    targetPath?: string;
+    initialValue: string;
+  } | null>(null);
+
+  const [inlineInputValue, setInlineInputValue] = useState("");
+  const [dragOverDir, setDragOverDir] = useState<string | null>(null);
 
   // Fetch draft assets when activeDraftId or assetsVersion changes
   useEffect(() => {
@@ -107,6 +158,10 @@ export function WritingSidebar({
   }, [activeDraftId, assetsVersion]);
 
   const repoTree = useMemo(() => buildRepoTree(assets), [assets]);
+  const availableDirs = useMemo(
+    () => collectAllDirs(workspaceFiles || []),
+    [workspaceFiles]
+  );
 
   const toggleDir = (dirPath: string) => {
     setCollapsedDirs((prev) => {
@@ -117,91 +172,180 @@ export function WritingSidebar({
     });
   };
 
-  const handleAddNewFile = async () => {
-    const fileName = window.prompt(
-      "Nhập tên tệp mới (ví dụ: chapters/method.tex, appendix.tex):",
-      "section1.tex"
-    );
-    if (fileName && fileName.trim()) {
-      const trimmed = fileName.trim();
-      if (activeDraftId && draftsApi.saveWorkspaceFileContent) {
-        try {
-          await draftsApi.saveWorkspaceFileContent(activeDraftId, trimmed, "");
-        } catch (err) {
-          console.error("Failed to save new workspace file:", err);
-        }
-      }
-      useWritingStore.setState((s) => ({
-        fileContents: {
-          ...s.fileContents,
-          [trimmed]: s.fileContents[trimmed] ?? "",
-        },
-      }));
-      await openWorkspaceFile(trimmed);
-      if (activeDraftId) {
-        await fetchWorkspaceFiles(activeDraftId);
-      }
-    }
+  const handleStartNewFile = (parentDir: string = "") => {
+    setInlineInputState({
+      type: "new-file",
+      parentDir,
+      initialValue: "",
+    });
+    setInlineInputValue("");
   };
 
-  const handleAddNewFolder = async () => {
-    const folderName = window.prompt(
-      "Nhập tên thư mục mới (ví dụ: chapters, appendix):",
-      "chapters"
-    );
-    if (folderName && folderName.trim()) {
-      const trimmed = folderName.trim();
-      if (activeDraftId && draftsApi.createWorkspaceFolder) {
-        try {
-          await draftsApi.createWorkspaceFolder(activeDraftId, trimmed);
-        } catch (err) {
-          console.error("Failed to create workspace folder:", err);
-        }
-      }
-      if (activeDraftId) {
-        await fetchWorkspaceFiles(activeDraftId);
-      }
-    }
+  const handleStartNewFolder = (parentDir: string = "") => {
+    setInlineInputState({
+      type: "new-folder",
+      parentDir,
+      initialValue: "",
+    });
+    setInlineInputValue("");
   };
 
-  const handleDeleteFile = async (e: React.MouseEvent, path: string) => {
-    e.stopPropagation();
+  const handleStartRename = (path: string, _isDir?: boolean) => {
     if (path === "main.tex") return;
-    if (
-      typeof window.confirm === "function" &&
-      !window.confirm(`Bạn có chắc muốn xóa ${path}?`)
-    ) {
+    const name = path.split("/").pop() || path;
+    setInlineInputState({
+      type: "rename",
+      parentDir: "",
+      targetPath: path,
+      initialValue: name,
+    });
+    setInlineInputValue(name);
+  };
+
+  const commitInlineInput = async () => {
+    if (!inlineInputState || !inlineInputValue.trim() || !activeDraftId) {
+      setInlineInputState(null);
       return;
     }
-    if (activeDraftId && draftsApi.deleteWorkspaceEntry) {
-      try {
-        await draftsApi.deleteWorkspaceEntry(activeDraftId, path);
-        deleteWorkspaceFile(path);
-        fetchWorkspaceFiles(activeDraftId);
-      } catch (err) {
-        console.error("Failed to delete file:", err);
+    const val = inlineInputValue.trim();
+    const { type, parentDir, targetPath } = inlineInputState;
+    setInlineInputState(null);
+
+    try {
+      if (type === "new-file") {
+        const fullPath = parentDir ? `${parentDir}/${val}` : val;
+        if (typeof draftsApi.saveWorkspaceFileContent === "function") {
+          await draftsApi.saveWorkspaceFileContent(activeDraftId, fullPath, "");
+        }
+        useWritingStore.setState((s) => ({
+          fileContents: {
+            ...s.fileContents,
+            [fullPath]: s.fileContents[fullPath] ?? "",
+          },
+        }));
+        await openWorkspaceFile(fullPath);
+        await fetchWorkspaceFiles(activeDraftId);
+      } else if (type === "new-folder") {
+        const fullPath = parentDir ? `${parentDir}/${val}` : val;
+        if (typeof draftsApi.createWorkspaceFolder === "function") {
+          await draftsApi.createWorkspaceFolder(activeDraftId, fullPath);
+        }
+        await fetchWorkspaceFiles(activeDraftId);
+      } else if (type === "rename" && targetPath) {
+        const parent = targetPath.includes("/")
+          ? targetPath.substring(0, targetPath.lastIndexOf("/"))
+          : "";
+        const newPath = val.includes("/") ? val : (parent ? `${parent}/${val}` : val);
+        if (newPath !== targetPath) {
+          if (typeof draftsApi.renameWorkspaceEntry === "function") {
+            await draftsApi.renameWorkspaceEntry(activeDraftId, targetPath, newPath);
+          }
+          renameWorkspaceFile(targetPath, newPath);
+          await fetchWorkspaceFiles(activeDraftId);
+        }
       }
-    } else {
-      deleteWorkspaceFile(path);
+    } catch (err) {
+      console.error("Failed to commit inline input:", err);
     }
   };
 
-  const handleRenameFile = async (e: React.MouseEvent, oldPath: string) => {
-    e.stopPropagation();
-    if (oldPath === "main.tex") return;
-    const newPath = window.prompt(`Đổi tên tệp (đường dẫn mới):`, oldPath);
-    if (!newPath || !newPath.trim() || newPath.trim() === oldPath) return;
-    const trimmed = newPath.trim();
-    if (activeDraftId && draftsApi.renameWorkspaceEntry) {
-      try {
-        await draftsApi.renameWorkspaceEntry(activeDraftId, oldPath, trimmed);
-        renameWorkspaceFile(oldPath, trimmed);
-        fetchWorkspaceFiles(activeDraftId);
-      } catch (err) {
-        console.error("Failed to rename file:", err);
+  const handlePaste = async (targetDir: string) => {
+    if (!clipboard || !activeDraftId) return;
+    const baseName = clipboard.path.split("/").pop() || clipboard.path;
+    const newPath = targetDir ? `${targetDir}/${baseName}` : baseName;
+
+    try {
+      if (clipboard.operation === "copy") {
+        if (typeof draftsApi.copyWorkspaceEntry === "function") {
+          await draftsApi.copyWorkspaceEntry(activeDraftId, clipboard.path, newPath);
+        }
+        await fetchWorkspaceFiles(activeDraftId);
+      } else {
+        if (newPath !== clipboard.path) {
+          if (typeof draftsApi.renameWorkspaceEntry === "function") {
+            await draftsApi.renameWorkspaceEntry(activeDraftId, clipboard.path, newPath);
+          }
+          renameWorkspaceFile(clipboard.path, newPath);
+          await fetchWorkspaceFiles(activeDraftId);
+        }
+        setClipboard(null);
       }
-    } else {
-      renameWorkspaceFile(oldPath, trimmed);
+    } catch (err) {
+      console.error("Failed to paste workspace entry:", err);
+    }
+  };
+
+  const handleDropOnDir = async (e: React.DragEvent, targetDir: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverDir(null);
+
+    // 1. External OS file drop upload
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      if (!activeDraftId || typeof draftsApi.uploadWorkspaceFile !== "function") return;
+      try {
+        for (const file of Array.from(e.dataTransfer.files)) {
+          await draftsApi.uploadWorkspaceFile(activeDraftId, file, targetDir);
+        }
+        await fetchWorkspaceFiles(activeDraftId);
+      } catch (err) {
+        console.error("Failed to upload external file:", err);
+      }
+      return;
+    }
+
+    // 2. Internal Drag-and-Drop move
+    const data = e.dataTransfer.getData("application/x-verischolar-path");
+    if (!data || !activeDraftId) return;
+
+    try {
+      const { path: sourcePath, isDir } = JSON.parse(data);
+      if (!sourcePath) return;
+
+      const baseName = sourcePath.split("/").pop()!;
+      const newPath = targetDir ? `${targetDir}/${baseName}` : baseName;
+
+      // Loop guard & no-op check:
+      if (newPath === sourcePath) return;
+      if (isDir && (targetDir === sourcePath || targetDir.startsWith(sourcePath + "/"))) {
+        console.warn("Blocked moving directory into descendant:", sourcePath, targetDir);
+        return;
+      }
+
+      if (typeof draftsApi.renameWorkspaceEntry === "function") {
+        await draftsApi.renameWorkspaceEntry(activeDraftId, sourcePath, newPath);
+      }
+      renameWorkspaceFile(sourcePath, newPath);
+      await fetchWorkspaceFiles(activeDraftId);
+    } catch (err) {
+      console.error("Failed to move dropped workspace entry:", err);
+    }
+  };
+
+  const handleRowContextMenu = (
+    e: React.MouseEvent,
+    target: ContextMenuTarget | null
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      target,
+    });
+  };
+
+  const handleRowKeyDown = (
+    e: React.KeyboardEvent,
+    path: string,
+    isDir: boolean
+  ) => {
+    if (e.key === "F2") {
+      e.preventDefault();
+      handleStartRename(path, isDir);
+    } else if (e.key === "Delete" && path !== "main.tex") {
+      e.preventDefault();
+      setDeleteModal({ path, isDir });
     }
   };
 
@@ -215,16 +359,51 @@ export function WritingSidebar({
 
       if (isDir) {
         const isExpanded = !collapsedDirs.has(node.path);
+        const isDragOver = dragOverDir === node.path;
+
         return (
           <div key={node.path}>
-            <div className="flex items-center group/folder rounded-md hover:bg-[#f0ebe0] dark:hover:bg-[#262420] transition-colors">
+            <div
+              data-testid={`repo-folder-${safePath}`}
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData(
+                  "application/x-verischolar-path",
+                  JSON.stringify({ path: node.path, isDir: true })
+                );
+                e.dataTransfer.effectAllowed = "move";
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setDragOverDir(node.path);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (dragOverDir === node.path) setDragOverDir(null);
+              }}
+              onDrop={(e) => handleDropOnDir(e, node.path)}
+              onContextMenu={(e) =>
+                handleRowContextMenu(e, {
+                  path: node.path,
+                  name: node.name,
+                  isDir: true,
+                })
+              }
+              tabIndex={0}
+              onKeyDown={(e) => handleRowKeyDown(e, node.path, true)}
+              className={cn(
+                "flex items-center group/folder rounded-md hover:bg-[#f0ebe0] dark:hover:bg-[#262420] transition-colors outline-none",
+                isDragOver && "bg-coral-500/20 ring-1 ring-coral-500"
+              )}
+            >
               <button
                 type="button"
-                data-testid={`repo-folder-${safePath}`}
                 onClick={() => toggleDir(node.path)}
                 style={{ paddingLeft: `${8 + depth * 12}px` }}
                 className="flex-1 pr-2 py-1 flex items-center gap-1.5 text-left text-ink/90 dark:text-zinc-300 transition-colors cursor-pointer"
-                title={`Thư mục ${node.path}`}
+                title={`Folder ${node.path}`}
               >
                 {isExpanded ? (
                   <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
@@ -238,7 +417,33 @@ export function WritingSidebar({
                 )}
                 <span className="truncate text-[11px] font-medium">{node.name}</span>
               </button>
+
+              <div className="hidden group-hover/folder:flex items-center gap-0.5 pr-1.5 shrink-0">
+                <button
+                  type="button"
+                  title="New File"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleStartNewFile(node.path);
+                  }}
+                  className="p-0.5 hover:text-ink dark:hover:text-zinc-100 text-zinc-400 cursor-pointer"
+                >
+                  <FilePlus className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  title="New Folder"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleStartNewFolder(node.path);
+                  }}
+                  className="p-0.5 hover:text-ink dark:hover:text-zinc-100 text-zinc-400 cursor-pointer"
+                >
+                  <FolderPlus className="w-3 h-3" />
+                </button>
+              </div>
             </div>
+
             {isExpanded && node.children && node.children.length > 0 && (
               <div className="space-y-0.5">
                 {renderWorkspaceNodes(node.children, depth + 1)}
@@ -262,8 +467,25 @@ export function WritingSidebar({
       return (
         <div
           key={node.path}
+          draggable
+          onDragStart={(e) => {
+            e.dataTransfer.setData(
+              "application/x-verischolar-path",
+              JSON.stringify({ path: node.path, isDir: false })
+            );
+            e.dataTransfer.effectAllowed = "move";
+          }}
+          onContextMenu={(e) =>
+            handleRowContextMenu(e, {
+              path: node.path,
+              name: node.name,
+              isDir: false,
+            })
+          }
+          tabIndex={0}
+          onKeyDown={(e) => handleRowKeyDown(e, node.path, false)}
           className={cn(
-            "w-full pr-1.5 py-1 rounded-md flex items-center gap-1.5 text-left transition-colors group/file cursor-pointer",
+            "w-full pr-1.5 py-1 rounded-md flex items-center gap-1.5 text-left transition-colors group/file cursor-pointer outline-none",
             isActive
               ? "bg-stone-500/10 text-ink dark:text-zinc-100 font-semibold"
               : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 hover:bg-[#f0ebe0] dark:hover:bg-[#262420]"
@@ -280,7 +502,7 @@ export function WritingSidebar({
             <span
               data-testid={`dirty-indicator-${safePath}`}
               className="text-amber-500 font-bold px-1 text-xs shrink-0"
-              title="Có thay đổi chưa lưu"
+              title="Unsaved changes"
             >
               •
             </span>
@@ -298,24 +520,30 @@ export function WritingSidebar({
             </span>
           )}
 
-          {/* Rename & Delete actions on non-main.tex entries */}
+          {/* Quick Rename & Delete actions on hover */}
           {!isMain && (
             <div className="hidden group-hover/file:flex items-center gap-0.5 ml-auto shrink-0">
               <button
                 type="button"
                 data-testid={`rename-file-${safePath}`}
-                onClick={(e) => handleRenameFile(e, node.path)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleStartRename(node.path, false);
+                }}
                 className="p-0.5 hover:text-ink dark:hover:text-zinc-100 text-zinc-400 cursor-pointer"
-                title="Đổi tên"
+                title="Rename (F2)"
               >
                 <Edit2 className="w-3 h-3" />
               </button>
               <button
                 type="button"
                 data-testid={`delete-file-${safePath}`}
-                onClick={(e) => handleDeleteFile(e, node.path)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDeleteModal({ path: node.path, isDir: false });
+                }}
                 className="p-0.5 hover:text-rose-500 text-zinc-400 cursor-pointer"
-                title="Xóa tệp"
+                title="Delete"
               >
                 <Trash2 className="w-3 h-3" />
               </button>
@@ -342,7 +570,7 @@ export function WritingSidebar({
               onClick={() => toggleDir(node.path)}
               style={{ paddingLeft: `${8 + depth * 12}px` }}
               className="w-full pr-2 py-1 rounded-md flex items-center gap-1.5 text-left text-ink/90 dark:text-zinc-300 hover:bg-[#f0ebe0] dark:hover:bg-[#262420] transition-colors cursor-pointer"
-              title={`Thư mục ${node.path}`}
+              title={`Folder ${node.path}`}
             >
               {isExpanded ? (
                 <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
@@ -366,37 +594,23 @@ export function WritingSidebar({
       }
 
       const asset = node.asset;
-      const ext = node.name.split(".").pop()?.toLowerCase() || "";
-      const isImg =
-        ["png", "jpg", "jpeg", "webp", "eps"].includes(ext) ||
-        asset?.asset_type === "image";
-      const isBib = ext === "bib" || asset?.asset_type === "bibtex";
-
       return (
         <div
           key={asset?.id || node.path}
           data-testid={asset ? `asset-${asset.id}` : `asset-path-${node.path}`}
           style={{ paddingLeft: `${8 + depth * 12}px` }}
           className="w-full pr-2 py-1 rounded-md flex items-center gap-2 text-left text-muted dark:text-zinc-400 hover:bg-[#f0ebe0] dark:hover:bg-[#262420] transition-colors"
-          title={node.path}
         >
-          {isImg ? (
-            <ImageIcon className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-          ) : isBib ? (
-            <BookMarked className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-          ) : (
-            <FileCode className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-          )}
+          {getFileIcon(node.name)}
           <span className="truncate flex-1 text-[11px]">{node.name}</span>
         </div>
       );
     });
   };
 
-  // Parse sections, subsections, subsubsections from editorContent
-  const outlineItems = useMemo<OutlineItem[]>(() => {
+  // Outline generation
+  const outlineItems = useMemo(() => {
     if (!editorContent) return [];
-
     const lines = editorContent.split("\n");
     const items: OutlineItem[] = [];
 
@@ -414,7 +628,7 @@ export function WritingSidebar({
           index: charCount,
         });
       }
-      charCount += lineText.length + 1; // +1 for newline
+      charCount += lineText.length + 1;
     });
 
     return items;
@@ -470,7 +684,7 @@ export function WritingSidebar({
           data-testid="sidebar-collapse-btn"
           onClick={toggleFileTree}
           className="p-1.5 rounded-md hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer shrink-0"
-          title="Ẩn thanh tệp"
+          title="Collapse Sidebar"
         >
           <PanelLeftClose className="w-4 h-4" />
         </button>
@@ -478,15 +692,22 @@ export function WritingSidebar({
 
       {/* 2. File Tree Tab View */}
       {activeSidebarTab === "files" && (
-        <div className="flex-1 flex flex-col overflow-hidden">
+        <div
+          className="flex-1 flex flex-col overflow-hidden"
+          onContextMenu={(e) => handleRowContextMenu(e, null)}
+          onDragOver={(e) => {
+            e.preventDefault();
+          }}
+          onDrop={(e) => handleDropOnDir(e, "")}
+        >
           {/* Action buttons toolbar: + File, + Folder, Upload */}
           <div className="p-2 border-b border-[#ece8df] dark:border-[#2a2824] flex items-center gap-1 text-[11px] text-muted dark:text-zinc-400">
             <button
               type="button"
               data-testid="sidebar-new-file-btn"
-              onClick={handleAddNewFile}
+              onClick={() => handleStartNewFile("")}
               className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-ink dark:text-zinc-200 flex items-center gap-1 cursor-pointer transition-colors"
-              title="Thêm tệp mới"
+              title="New File"
             >
               <FilePlus className="w-3.5 h-3.5 text-[#c15f3e]" />
               <span>+ File</span>
@@ -495,9 +716,9 @@ export function WritingSidebar({
             <button
               type="button"
               data-testid="sidebar-new-folder-btn"
-              onClick={handleAddNewFolder}
+              onClick={() => handleStartNewFolder("")}
               className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-ink dark:text-zinc-200 flex items-center gap-1 cursor-pointer transition-colors"
-              title="Thêm thư mục mới"
+              title="New Folder"
             >
               <FolderPlus className="w-3.5 h-3.5 text-[#c15f3e]" />
               <span>+ Folder</span>
@@ -511,12 +732,48 @@ export function WritingSidebar({
                 else openAssetModal();
               }}
               className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-ink dark:text-zinc-200 flex items-center gap-1 cursor-pointer transition-colors ml-auto"
-              title="Tải tài nguyên lên (.bib, .png, .sty)"
+              title="Upload Assets (.bib, .png, .sty, .zip)"
             >
               <Upload className="w-3.5 h-3.5 text-[#c15f3e]" />
               <span>Upload</span>
             </button>
           </div>
+
+          {/* Inline Input for New File / New Folder / Rename */}
+          {inlineInputState && (
+            <div
+              data-testid="inline-input-row"
+              className="px-2 py-1.5 bg-coral-500/10 border-b border-coral-500/30 flex items-center gap-1.5 animate-in fade-in"
+            >
+              {inlineInputState.type === "new-folder" ? (
+                <Folder className="w-3.5 h-3.5 text-coral-600 shrink-0" />
+              ) : (
+                <FileCode className="w-3.5 h-3.5 text-coral-600 shrink-0" />
+              )}
+              <input
+                type="text"
+                autoFocus
+                data-testid="explorer-inline-input"
+                value={inlineInputValue}
+                onChange={(e) => setInlineInputValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    commitInlineInput();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setInlineInputState(null);
+                  }
+                }}
+                className="flex-1 px-1.5 py-0.5 text-xs bg-white dark:bg-[#1f1d1a] text-ink dark:text-zinc-100 border border-coral-500 rounded outline-none font-mono"
+                placeholder={
+                  inlineInputState.type === "new-folder"
+                    ? "folder-name"
+                    : "filename.tex"
+                }
+              />
+            </div>
+          )}
 
           {/* File Tree List */}
           <div className="flex-1 overflow-y-auto p-2 space-y-1 font-mono text-xs">
@@ -599,23 +856,92 @@ export function WritingSidebar({
                   item.type === "section" &&
                     "font-semibold text-ink dark:text-zinc-100",
                   item.type === "subsection" &&
-                    "pl-5 text-muted dark:text-zinc-300 text-[11px]",
+                    "pl-4 text-ink/90 dark:text-zinc-300",
                   item.type === "subsubsection" &&
-                    "pl-8 text-muted/80 dark:text-zinc-400 text-[10px]"
+                    "pl-6 text-muted dark:text-zinc-400"
                 )}
-                title={`Dòng ${item.line}`}
               >
-                <span className="text-[10px] font-mono text-[#c15f3e] opacity-60 group-hover:opacity-100 pt-0.5">
+                <Hash className="w-3.5 h-3.5 text-zinc-400 group-hover:text-[#c15f3e] shrink-0 mt-0.5" />
+                <span className="truncate flex-1 font-sans">{item.title}</span>
+                <span className="text-[10px] font-mono text-zinc-400 shrink-0">
                   L{item.line}
-                </span>
-                <span className="truncate flex-1 group-hover:underline">
-                  {item.title}
                 </span>
               </button>
             ))
           )}
         </div>
       )}
+
+      {/* Positioned VS Code Explorer Context Menu */}
+      {contextMenu && (
+        <ExplorerContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          target={contextMenu.target}
+          hasClipboard={Boolean(clipboard)}
+          onClose={() => setContextMenu(null)}
+          onOpen={(path) => openWorkspaceFile(path)}
+          onAddToChat={(path, isDir) => onAddToChat?.(path, isDir)}
+          onNewFile={(parentDir) => handleStartNewFile(parentDir)}
+          onNewFolder={(parentDir) => handleStartNewFolder(parentDir)}
+          onCut={(path, isDir) => setClipboard({ path, isDir, operation: "cut" })}
+          onCopy={(path, isDir) => setClipboard({ path, isDir, operation: "copy" })}
+          onPaste={(targetDir) => handlePaste(targetDir)}
+          onMoveTo={(path, isDir) => setMoveModal({ path, isDir })}
+          onCopyRelativePath={(path) => {
+            if (navigator.clipboard?.writeText) {
+              navigator.clipboard.writeText(path);
+            }
+          }}
+          onRename={(path, isDir) => handleStartRename(path, isDir)}
+          onDelete={(path, isDir) => setDeleteModal({ path, isDir })}
+        />
+      )}
+
+      {/* Delete Confirmation Modal */}
+      <DeleteConfirmModal
+        isOpen={Boolean(deleteModal)}
+        targetPath={deleteModal?.path || null}
+        isDir={deleteModal?.isDir}
+        onClose={() => setDeleteModal(null)}
+        onConfirm={async (path) => {
+          if (!activeDraftId) return;
+          try {
+            if (typeof draftsApi.deleteWorkspaceEntry === "function") {
+              await draftsApi.deleteWorkspaceEntry(activeDraftId, path);
+            }
+            deleteWorkspaceFile(path);
+            await fetchWorkspaceFiles(activeDraftId);
+          } catch (err) {
+            console.error("Failed to delete workspace entry:", err);
+          }
+        }}
+      />
+
+      {/* Move Entry Modal */}
+      <MoveEntryModal
+        isOpen={Boolean(moveModal)}
+        targetPath={moveModal?.path || null}
+        isDir={moveModal?.isDir}
+        availableDirs={availableDirs}
+        onClose={() => setMoveModal(null)}
+        onConfirm={async (sourcePath, destDir) => {
+          if (!activeDraftId) return;
+          const baseName = sourcePath.split("/").pop()!;
+          const newPath = destDir ? `${destDir}/${baseName}` : baseName;
+          if (newPath === sourcePath) return;
+
+          try {
+            if (typeof draftsApi.renameWorkspaceEntry === "function") {
+              await draftsApi.renameWorkspaceEntry(activeDraftId, sourcePath, newPath);
+            }
+            renameWorkspaceFile(sourcePath, newPath);
+            await fetchWorkspaceFiles(activeDraftId);
+          } catch (err) {
+            console.error("Failed to move workspace entry:", err);
+          }
+        }}
+      />
     </div>
   );
 }
