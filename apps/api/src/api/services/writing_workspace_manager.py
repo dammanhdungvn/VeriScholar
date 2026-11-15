@@ -116,6 +116,10 @@ class WritingWorkspaceManager:
         }
     )
 
+    MAX_UPLOAD_BYTES: int = 25 * 1024 * 1024  # 25 MB
+    MAX_TOTAL_UNCOMPRESSED_BYTES: int = 50 * 1024 * 1024  # 50 MB
+    MAX_COMPRESSION_RATIO: float = 50.0
+
     _loop_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[UUID, asyncio.Lock]] = (
         weakref.WeakKeyDictionary()
     )
@@ -558,6 +562,7 @@ class WritingWorkspaceManager:
         filename: str,
         content_bytes: bytes,
         max_bytes: int = 25 * 1024 * 1024,
+        max_total_uncompressed_bytes: int = 50 * 1024 * 1024,
     ) -> list[dict[str, Any]]:
         """Write an uploaded file or safely extract a zip archive into target_dir."""
         if len(content_bytes) > max_bytes:
@@ -609,9 +614,10 @@ class WritingWorkspaceManager:
             except (zipfile.BadZipFile, Exception) as exc:
                 raise ValueError("Corrupted or invalid zip archive") from exc
 
-            extracted_results: list[dict[str, Any]] = []
             allowed_member_exts = self.ALLOWED_UPLOAD_EXTENSIONS - {".zip"}
 
+            # Pre-scan for zip bombs, traversal, sensitive files, and size limits
+            total_uncompressed = 0
             for info in zf.infolist():
                 raw_mname = info.filename
                 if not raw_mname:
@@ -667,11 +673,61 @@ class WritingWorkspaceManager:
                         f"Archive member '{raw_mname}' has disallowed extension '{m_ext}'"
                     )
 
+                # Zip bomb mitigation
+                if info.file_size > max_bytes:
+                    raise ValueError(
+                        f"Archive member '{raw_mname}' exceeds maximum permitted size "
+                        f"({info.file_size} > {max_bytes} bytes)"
+                    )
+
+                if info.compress_size > 0 and info.file_size > 100_000:
+                    ratio = info.file_size / info.compress_size
+                    if ratio > self.MAX_COMPRESSION_RATIO:
+                        raise ValueError(
+                            f"Potential zip bomb detected in '{raw_mname}' "
+                            f"(compression ratio {ratio:.1f}x > {self.MAX_COMPRESSION_RATIO}x)"
+                        )
+
+                total_uncompressed += info.file_size
+                if total_uncompressed > max_total_uncompressed_bytes:
+                    raise ValueError(
+                        f"Total uncompressed archive size exceeds limit of "
+                        f"{max_total_uncompressed_bytes} bytes ({total_uncompressed} bytes)"
+                    )
+
+            extracted_results: list[dict[str, Any]] = []
+            extracted_uncompressed = 0
+            for info in zf.infolist():
+                raw_mname = info.filename
+                if not raw_mname:
+                    continue
+                posix_m = PurePosixPath(raw_mname)
+                parts = [p for p in posix_m.parts if p and p != "."]
+                if any(
+                    p in ("__MACOSX", ".git", ".DS_Store", "Thumbs.db") or p.startswith("._")
+                    for p in parts
+                ):
+                    continue
+                if info.is_dir() or raw_mname.endswith("/"):
+                    continue
+
                 sub_rel = posix_m.as_posix()
                 combined_rel = f"{target_dir_rel}/{sub_rel}" if target_dir_rel else sub_rel
                 target_file = self._resolve_safe_path(draft_id, combined_rel)
 
                 member_data = zf.read(info)
+                if len(member_data) > max_bytes:
+                    raise ValueError(
+                        f"Archive member '{raw_mname}' exceeds maximum permitted size "
+                        f"({len(member_data)} > {max_bytes} bytes)"
+                    )
+                extracted_uncompressed += len(member_data)
+                if extracted_uncompressed > max_total_uncompressed_bytes:
+                    raise ValueError(
+                        f"Total uncompressed archive size exceeds limit of "
+                        f"{max_total_uncompressed_bytes} bytes"
+                    )
+
                 self._atomic_write(target_file, member_data)
 
                 clean_file_rel = target_file.relative_to(workspace_dir).as_posix()

@@ -16,6 +16,7 @@ from api.db.models.draft_message import DraftMessageModel
 from api.db.models.session import ResearchSessionModel
 from api.db.models.user import UserModel
 from api.services.auth_service import AuthService
+from api.services.draft_service import DraftService
 from api.services.writing_workspace_manager import WritingWorkspaceManager
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -250,6 +251,99 @@ async def test_write_uploaded_file_zip_extraction(
         )
 
 
+@pytest.mark.asyncio
+async def test_write_uploaded_file_zip_bomb_ratio_rejected(
+    workspace_manager: WritingWorkspaceManager,
+) -> None:
+    draft_id = uuid4()
+    draft = DraftModel(
+        id=draft_id,
+        user_id=uuid4(),
+        title="Zip Bomb Ratio Draft",
+        content="\\documentclass{article}",
+        bib_content="",
+        version=1,
+    )
+    await workspace_manager.ensure_workspace(draft)
+
+    # 2MB repetitive text compresses to < 2KB (ratio > 1000x > 50x)
+    bomb_buf = io.BytesIO()
+    with zipfile.ZipFile(bomb_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("sections/bomb.tex", b"0" * (2 * 1024 * 1024))
+    bomb_bytes = bomb_buf.getvalue()
+
+    with pytest.raises(ValueError, match="(?i)zip bomb|compression ratio"):
+        workspace_manager.write_uploaded_file(
+            draft_id=draft_id,
+            target_dir="",
+            filename="bomb.zip",
+            content_bytes=bomb_bytes,
+        )
+
+
+@pytest.mark.asyncio
+async def test_write_uploaded_file_zip_member_exceeds_max_bytes(
+    workspace_manager: WritingWorkspaceManager,
+) -> None:
+    draft_id = uuid4()
+    draft = DraftModel(
+        id=draft_id,
+        user_id=uuid4(),
+        title="Zip Member Limit Draft",
+        content="\\documentclass{article}",
+        bib_content="",
+        version=1,
+    )
+    await workspace_manager.ensure_workspace(draft)
+
+    # Member uncompressed size is 26MB > 25MB max_bytes
+    big_buf = io.BytesIO()
+    with zipfile.ZipFile(big_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("large.tex", b"A" * (26 * 1024 * 1024))
+    big_bytes = big_buf.getvalue()
+
+    with pytest.raises(ValueError, match="(?i)exceeds maximum|exceeds.*limit"):
+        workspace_manager.write_uploaded_file(
+            draft_id=draft_id,
+            target_dir="",
+            filename="big_member.zip",
+            content_bytes=big_bytes,
+            max_bytes=25 * 1024 * 1024,
+        )
+
+
+@pytest.mark.asyncio
+async def test_write_uploaded_file_zip_total_uncompressed_exceeds_limit(
+    workspace_manager: WritingWorkspaceManager,
+) -> None:
+    draft_id = uuid4()
+    draft = DraftModel(
+        id=draft_id,
+        user_id=uuid4(),
+        title="Zip Total Limit Draft",
+        content="\\documentclass{article}",
+        bib_content="",
+        version=1,
+    )
+    await workspace_manager.ensure_workspace(draft)
+
+    # Total uncompressed exceeds limit
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("m1.tex", b"A" * 1000)
+        zf.writestr("m2.tex", b"B" * 1000)
+    zip_bytes = buf.getvalue()
+
+    with pytest.raises(ValueError, match="(?i)Total uncompressed.*limit|exceeds limit"):
+        workspace_manager.write_uploaded_file(
+            draft_id=draft_id,
+            target_dir="",
+            filename="total_exceeded.zip",
+            content_bytes=zip_bytes,
+            max_total_uncompressed_bytes=1500,
+        )
+
+
 # ==============================================================================
 # HTTP Endpoint Integration Tests
 # ==============================================================================
@@ -299,6 +393,18 @@ async def test_rest_api_files_copy(
         json={"source_path": "chapters", "target_path": "chapters/nested"},
     )
     assert invalid_copy_resp.status_code == 400
+
+    # 5. Invalidate PDF cache on copying non-root file
+    DraftService._draft_pdf_cache[UUID(draft_id)] = b"%PDF-1.4 mock cached pdf"
+    assert DraftService._draft_pdf_cache.get(UUID(draft_id)) is not None
+
+    copy_cache_resp = await async_client.post(
+        f"/api/v1/drafts/{draft_id}/files:copy",
+        headers=auth_headers,
+        json={"source_path": "chapters/intro.tex", "target_path": "chapters/intro_copy.tex"},
+    )
+    assert copy_cache_resp.status_code == 200
+    assert DraftService._draft_pdf_cache.get(UUID(draft_id)) is None
 
 
 @pytest.mark.asyncio
@@ -362,6 +468,17 @@ async def test_rest_api_workspace_upload(
         files={"file": (".env", b"API_KEY=secret", "text/plain")},
     )
     assert env_resp.status_code == 400
+
+    # 6. Reject oversized upload (> 25MB) via bounded read without unbounded RAM buffering
+    huge_upload = b"X" * (25 * 1024 * 1024 + 50)
+    oversized_resp = await async_client.post(
+        f"/api/v1/drafts/{draft_id}/workspace/upload",
+        headers=auth_headers,
+        data={"target_dir": ""},
+        files={"file": ("too_large.tex", huge_upload, "text/plain")},
+    )
+    assert oversized_resp.status_code == 400
+    assert oversized_resp.json()["error"]["code"] == "INVALID_UPLOAD"
 
 
 @pytest.mark.asyncio

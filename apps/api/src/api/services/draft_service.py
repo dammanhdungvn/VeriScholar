@@ -2292,6 +2292,7 @@ class DraftService:
                 if self.db and not isinstance(self.db, (Mock, MagicMock)):
                     await self.db.refresh(draft)
 
+        self._draft_pdf_cache.pop(draft_id, None)
         res["version"] = draft.version
         return res
 

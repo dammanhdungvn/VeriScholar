@@ -49,6 +49,7 @@ from api.schemas.envelope import (
 )
 from api.schemas.error import ErrorResponse
 from api.services.draft_service import DraftService
+from api.services.writing_workspace_manager import WritingWorkspaceManager
 from core.domain.entities.draft import can_call_costly_ai
 from core.domain.exceptions import (
     AssetQuotaExceededError,
@@ -1731,7 +1732,7 @@ async def upload_workspace_file(
     draft_service: DraftService = Depends(get_draft_service),
 ) -> SingleResponseEnvelope[list[WorkspaceFileNodeSchema]]:
     try:
-        content_bytes = await file.read()
+        content_bytes = await file.read(WritingWorkspaceManager.MAX_UPLOAD_BYTES + 1)
         nodes_data = await draft_service.upload_workspace_file(
             user_id=current_user.id,
             draft_id=id,
