@@ -504,7 +504,6 @@ function DashboardTaskbarContent({
           {/* 1. New Chat Button */}
           <Link
             to="/dashboard"
-            role="button"
             data-testid="new-session-btn"
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;

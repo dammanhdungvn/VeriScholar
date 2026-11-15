@@ -53,7 +53,7 @@ describe("Taskbar and Avatar Refinements", () => {
       </MemoryRouter>
     );
 
-    const writingBtn = screen.getByRole("button", { name: "Writing" });
+    const writingBtn = screen.getByRole("link", { name: "Writing" });
     expect(writingBtn).toBeDefined();
     // Glowing border and background must be removed
     expect(writingBtn.className).not.toContain("bg-coral-500/15");
@@ -159,10 +159,10 @@ describe("Taskbar and Avatar Refinements", () => {
     );
 
     expect(screen.getByTitle("Thu gọn thanh điều hướng")).toBeDefined();
-    expect(screen.getByRole("button", { name: "New Session" })).not.toHaveAttribute("title");
-    expect(screen.getByRole("button", { name: "Paper Search" })).not.toHaveAttribute("title");
-    expect(screen.getByRole("button", { name: "My Library" })).not.toHaveAttribute("title");
-    expect(screen.getByRole("button", { name: "Writing" })).not.toHaveAttribute("title");
-    expect(screen.getByRole("button", { name: "Graph" })).not.toHaveAttribute("title");
+    expect(screen.getByRole("link", { name: "New Session" })).not.toHaveAttribute("title");
+    expect(screen.getByRole("link", { name: "Paper Search" })).not.toHaveAttribute("title");
+    expect(screen.getByRole("link", { name: "My Library" })).not.toHaveAttribute("title");
+    expect(screen.getByRole("link", { name: "Writing" })).not.toHaveAttribute("title");
+    expect(screen.getByRole("link", { name: "Graph" })).not.toHaveAttribute("title");
   });
 });

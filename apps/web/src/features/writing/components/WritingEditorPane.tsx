@@ -573,18 +573,18 @@ export function WritingEditorPane({
                 setIsCopiedCompileLog(true);
                 setTimeout(() => setIsCopiedCompileLog(false), 2000);
               }}
-              title="Sao chép lỗi biên dịch"
+              title="Copy compile log"
               className="p-1 rounded text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 transition-colors cursor-pointer flex items-center gap-1 text-[11px] font-sans shrink-0"
             >
               {isCopiedCompileLog ? (
                 <>
                   <Check className="w-3.5 h-3.5 text-emerald-500" />
-                  <span className="text-emerald-600 dark:text-emerald-400">Đã sao chép</span>
+                  <span className="text-emerald-600 dark:text-emerald-400">Copied</span>
                 </>
               ) : (
                 <>
                   <Copy className="w-3.5 h-3.5" />
-                  <span>Sao chép</span>
+                  <span>Copy</span>
                 </>
               )}
             </button>

@@ -172,5 +172,56 @@ describe("TaskbarNavigationLinks & Router Mouse Semantics", () => {
       expect(link.contains(deleteBtn)).toBe(false);
       expect(link.contains(exportBtn)).toBe(false);
     });
+
+    it("suppresses navigation when text is highlighted on paper card", async () => {
+      vi.mocked(draftsApi.listDrafts).mockResolvedValue({
+        data: [
+          {
+            id: "draft-1",
+            title: "Scaling Laws for Autoregressive Models",
+            content: "\\documentclass{article}",
+            format: "latex",
+            version: 1,
+            created_at: "2026-11-01T10:00:00Z",
+            updated_at: "2026-11-08T15:30:00Z",
+          },
+        ],
+        total: 1,
+        page: 1,
+        per_page: 20,
+        total_pages: 1,
+      } as any);
+
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter>
+            <PaperProjectsShelf />
+          </BrowserRouter>
+        </QueryClientProvider>
+      );
+
+      const card = await screen.findByTestId("paper-card-draft-1");
+      const link = within(card).getByRole("link", {
+        name: /Scaling Laws for Autoregressive Models/i,
+      });
+
+      // Mock active text selection
+      const getSelectionSpy = vi.spyOn(window, "getSelection").mockReturnValue({
+        toString: () => "Scaling Laws",
+      } as any);
+
+      const clickEvent = new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+      });
+      link.dispatchEvent(clickEvent);
+
+      expect(clickEvent.defaultPrevented).toBe(true);
+      getSelectionSpy.mockRestore();
+    });
   });
 });
