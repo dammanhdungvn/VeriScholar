@@ -99,6 +99,88 @@ DEFAULT_LATEX_COAUTHOR_SYSTEM = (
 )
 
 
+LOAD_SKILL_RESPONSES_TOOL: dict[str, Any] = {
+    "type": "function",
+    "name": "load_skill",
+    "description": (
+        "Load full instructions and specialized guidance for an academic skill or workflow "
+        "from the skills catalog on demand."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "skill_name": {
+                "type": "string",
+                "description": (
+                    "Name or slash command of the skill to load (e.g., 'brainstorming', "
+                    "'systematic-debugging', 'writing-plans', 'verification', 'review')."
+                ),
+            },
+        },
+        "required": ["skill_name"],
+    },
+}
+
+LOAD_SKILL_CHAT_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "load_skill",
+        "description": (
+            "Load full instructions and specialized guidance for an academic skill or workflow "
+            "from the skills catalog on demand."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "skill_name": {
+                    "type": "string",
+                    "description": (
+                        "Name or slash command of the skill to load (e.g., 'brainstorming', "
+                        "'systematic-debugging', 'writing-plans', 'verification', 'review')."
+                    ),
+                },
+            },
+            "required": ["skill_name"],
+        },
+    },
+}
+
+
+def _bound_tool_output(
+    tool_name: str, result: dict[str, Any], max_chars: int = 12000
+) -> dict[str, Any]:
+    """Bound large compiler and command outputs, prioritizing key LaTeX error diagnostics."""
+    if not isinstance(result, dict):
+        return result
+
+    if tool_name in ("inspect_compiler_log", "run_latex_compiler"):
+        raw_logs = result.get("logs")
+        if isinstance(raw_logs, str) and len(raw_logs) > max_chars:
+            lines = raw_logs.splitlines()
+            error_lines = [
+                line for line in lines if line.startswith("!") or "Error" in line or "Fatal" in line
+            ]
+            tail_lines = lines[-(max_chars // 80) :]
+            bounded_text = "\n".join(
+                ["--- KEY LATEX COMPILER DIAGNOSTIC LINES ---"]
+                + error_lines[:25]
+                + ["--- COMPILER LOG TAIL ---"]
+                + tail_lines
+            )
+            result["logs"] = bounded_text[:max_chars]
+
+    elif tool_name == "run_sandbox_command":
+        for out_key in ("combined_output", "stdout", "stderr"):
+            val = result.get(out_key)
+            if isinstance(val, str) and len(val) > max_chars:
+                half = max_chars // 2
+                result[out_key] = (
+                    val[:half] + "\n... [command output truncated] ...\n" + val[-half:]
+                )
+
+    return result
+
+
 async def _resolve_stream(stream_obj: Any) -> AsyncIterator[Any]:
     """Helper resolving varied stream types (AsyncStream, coroutines, AsyncMock, iterables)."""
     while inspect.isawaitable(stream_obj):
@@ -174,12 +256,233 @@ class LatexCoauthorAgent:
         self.reasoning_effort = reasoning_effort
         self.max_react_turns = max_react_turns
 
-    def build_system_instructions(self) -> str:
-        """Combine base system prompt with specialized writing skills from SkillManagerService."""
-        skills_text = self.skill_manager.get_skills_for_task("writing")
+    def build_system_instructions(
+        self,
+        workspace_dir: Path | str | None = None,
+        active_skill: str | None = None,
+    ) -> str:
+        """Assemble prompt with base instructions, catalog, AGENTS.md, and active skill."""
+        ws_path: Path | None = None
+        if workspace_dir is not None:
+            try:
+                ws_path = Path(workspace_dir).resolve()
+            except Exception:
+                ws_path = None
+
+        sections: list[str] = [DEFAULT_LATEX_COAUTHOR_SYSTEM]
+
+        # 1. Active specialized skills & constraints (always_on)
+        skills_text = self.skill_manager.get_skills_for_task("writing", workspace_dir=ws_path)
         if skills_text:
-            return f"{DEFAULT_LATEX_COAUTHOR_SYSTEM}\n\n{skills_text}"
-        return DEFAULT_LATEX_COAUTHOR_SYSTEM
+            sections.append(skills_text)
+
+        # 2. Available Skills Catalog (on-demand progressive disclosure)
+        catalog = self.skill_manager.format_skills_catalog(
+            workspace_dir=ws_path, task_type="writing"
+        )
+        if catalog:
+            sections.append(catalog)
+
+        # 3. Project-scoped AGENTS.md (bounded to <= 4,000 characters, rejecting escaping symlinks)
+        if ws_path and ws_path.is_dir():
+            agents_file = ws_path / "AGENTS.md"
+            if agents_file.exists():
+                try:
+                    resolved_agents = agents_file.resolve()
+                    if resolved_agents.is_file() and resolved_agents.is_relative_to(ws_path):
+                        content = resolved_agents.read_text(encoding="utf-8", errors="replace")
+                        if len(content) > 4000:
+                            content = (
+                                content[:4000] + "\n... [AGENTS.md truncated at 4000 characters]"
+                            )
+                        sections.append(f"## WORKSPACE RULES (AGENTS.md)\n\n{content}")
+                    else:
+                        logger.warning("skipping_agents_md_escaping_symlink", path=str(agents_file))
+                except Exception as exc:
+                    logger.warning(
+                        "failed_reading_agents_md", path=str(agents_file), error=str(exc)
+                    )
+
+        # 4. Active Workflow Skill (if specified or slash command fallback)
+        if active_skill:
+            clean_skill_name = str(active_skill).strip()
+            skill_body = self.skill_manager.get_skill(clean_skill_name, workspace_dir=ws_path)
+            if not skill_body and clean_skill_name.startswith("/"):
+                skill_body = self.skill_manager.get_skill(
+                    clean_skill_name.lstrip("/"), workspace_dir=ws_path
+                )
+            if skill_body:
+                sections.append(
+                    f"## ACTIVE WORKFLOW SKILL: {clean_skill_name}\n\n{skill_body.strip()}"
+                )
+
+        return "\n\n".join(sections)
+
+    def _build_grounded_mentions_block(
+        self,
+        work_dir: Path,
+        mentions: list[str] | None,
+        max_file_lines: int = 250,
+        max_file_bytes: int = 12 * 1024,
+        max_total_bytes: int = 32 * 1024,
+        max_dir_entries: int = 100,
+    ) -> str:
+        """Ground deduplicated @mentions safely into bounded excerpts and directory listings."""
+        if not mentions:
+            return ""
+
+        ws = Path(work_dir).resolve()
+        seen: set[str] = set()
+        grounded_sections: list[str] = []
+        total_bytes = 0
+
+        for raw_mention in mentions:
+            if not raw_mention or not isinstance(raw_mention, str):
+                continue
+            mention_str = raw_mention.strip()
+            if not mention_str or mention_str in seen:
+                continue
+            seen.add(mention_str)
+
+            if total_bytes >= max_total_bytes:
+                grounded_sections.append(
+                    f"### Mention: {mention_str}\n"
+                    f"[Total @mentions budget of {max_total_bytes} bytes reached. "
+                    "Use read_file to inspect.]"
+                )
+                continue
+
+            # Safe path resolution
+            if "\x00" in mention_str:
+                grounded_sections.append(
+                    f"### Mention: {mention_str}\n[Rejected mention: invalid path.]"
+                )
+                continue
+
+            clean_rel = mention_str.lstrip("/")
+            if ".." in Path(clean_rel).parts:
+                grounded_sections.append(
+                    f"### Mention: {mention_str}\n"
+                    f"[Rejected mention: '{mention_str}' escapes sandbox workspace.]"
+                )
+                continue
+
+            target_path = ws / Path(clean_rel)
+            try:
+                resolved_target = target_path.resolve()
+            except Exception:
+                grounded_sections.append(
+                    f"### Mention: {mention_str}\n"
+                    "[Rejected mention: unable to resolve path safely.]"
+                )
+                continue
+
+            # Traversal / escaping symlink check
+            try:
+                if not resolved_target.is_relative_to(ws):
+                    grounded_sections.append(
+                        f"### Mention: {mention_str}\n"
+                        f"[Rejected mention: '{mention_str}' escapes sandbox workspace.]"
+                    )
+                    continue
+            except (ValueError, RuntimeError):
+                grounded_sections.append(
+                    f"### Mention: {mention_str}\n"
+                    f"[Rejected mention: '{mention_str}' escapes sandbox workspace.]"
+                )
+                continue
+
+            if not resolved_target.exists():
+                grounded_sections.append(
+                    f"### Mention: {mention_str}\n[Mention '{mention_str}' not found in workspace.]"
+                )
+                continue
+
+            if resolved_target.is_file():
+                try:
+                    raw_text = resolved_target.read_text(encoding="utf-8", errors="replace")
+                except Exception as exc:
+                    grounded_sections.append(
+                        f"### Mention: {mention_str}\n[Error reading file: {str(exc)}]"
+                    )
+                    continue
+
+                lines = raw_text.splitlines()
+                total_lines = len(lines)
+                sliced_lines = lines[:max_file_lines]
+                formatted_lines: list[str] = []
+                cur_file_bytes = 0
+                truncated_by_bytes = False
+
+                for idx, line in enumerate(sliced_lines, start=1):
+                    line_entry = f"{idx:4d} | {line}\n"
+                    encoded_len = len(line_entry.encode("utf-8"))
+                    if (
+                        cur_file_bytes + encoded_len > max_file_bytes
+                        or (total_bytes + cur_file_bytes + encoded_len) > max_total_bytes
+                    ):
+                        truncated_by_bytes = True
+                        break
+                    formatted_lines.append(line_entry)
+                    cur_file_bytes += encoded_len
+
+                total_bytes += cur_file_bytes
+                content_block = "".join(formatted_lines)
+                footer = ""
+                if total_lines > max_file_lines or truncated_by_bytes:
+                    shown_lines = len(formatted_lines)
+                    footer = (
+                        f"\n[Truncated at line {shown_lines} / {total_lines} lines "
+                        f"({cur_file_bytes} bytes). Use read_file('{mention_str}', "
+                        f"start_line={shown_lines + 1}) for remaining sections.]"
+                    )
+
+                grounded_sections.append(
+                    f"### Mention File: {mention_str}\n```\n{content_block}```{footer}"
+                )
+
+            elif resolved_target.is_dir():
+                entries: list[str] = []
+                ignored = {".git", ".texmf-var", "output", "cache"}
+                try:
+                    for item in sorted(resolved_target.rglob("*")):
+                        try:
+                            res_item = item.resolve()
+                            if not res_item.is_relative_to(ws):
+                                continue
+                            rel_item = res_item.relative_to(ws)
+                            if any(p in ignored for p in rel_item.parts[:-1]):
+                                continue
+                            if res_item.is_dir():
+                                entries.append(f"  {rel_item}/")
+                            else:
+                                entries.append(f"  {rel_item}")
+                        except Exception:
+                            continue
+                except Exception as exc:
+                    grounded_sections.append(
+                        f"### Mention Directory: {mention_str}\n"
+                        f"[Error scanning directory: {str(exc)}]"
+                    )
+                    continue
+
+                total_entries = len(entries)
+                sliced_entries = entries[:max_dir_entries]
+                footer = ""
+                if total_entries > max_dir_entries:
+                    footer = (
+                        f"\n  ... [Truncated: showing first {max_dir_entries} of {total_entries} "
+                        f"entries. Use list_directory('{mention_str}') to explore further.]"
+                    )
+
+                body = "\n".join(sliced_entries) + footer
+                grounded_sections.append(f"### Mention Directory: {mention_str}\n```\n{body}\n```")
+
+        if not grounded_sections:
+            return ""
+
+        header = "## GROUNDED WORKSPACE CONTEXT (@mentions)\n\n"
+        return header + "\n\n".join(grounded_sections)
 
     async def run_stream(
         self,
@@ -344,7 +647,16 @@ class LatexCoauthorAgent:
 
             canonical_model = resolve_openai_model(model or self.model)
             effective_reasoning = reasoning_effort or self.reasoning_effort
-            instructions = self.build_system_instructions()
+            effective_active_skill = active_skill
+            if not effective_active_skill and message and message.strip().startswith("/"):
+                first_tok = message.strip().split()[0]
+                cand = self.skill_manager.get_skill(first_tok, workspace_dir=work_dir)
+                if cand:
+                    effective_active_skill = first_tok
+
+            instructions = self.build_system_instructions(
+                workspace_dir=work_dir, active_skill=effective_active_skill
+            )
 
             # Prefer Responses API if supported by client
             use_responses = bool(
@@ -366,7 +678,7 @@ class LatexCoauthorAgent:
                         main_tex=main_tex,
                         bib_content=bib_content,
                         conversation_history=conversation_history,
-                        active_skill=active_skill,
+                        active_skill=effective_active_skill,
                         mentions=mentions,
                     ):
                         yield ev
@@ -397,7 +709,7 @@ class LatexCoauthorAgent:
                 main_tex=main_tex,
                 bib_content=bib_content,
                 conversation_history=conversation_history,
-                active_skill=active_skill,
+                active_skill=effective_active_skill,
                 mentions=mentions,
             ):
                 yield ev
@@ -418,6 +730,9 @@ class LatexCoauthorAgent:
         compile_state: list[int],
         timeline_events: list[dict[str, Any]],
         out_tool_res: list[Any],
+        failing_tool_call_counts: dict[tuple[str, str], int] | None = None,
+        mutation_state: dict[str, Any] | None = None,
+        dirty_latex_files: set[str] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Unified actuator execution, Langfuse tracing, timeline events, and workspace sync."""
         t_name = tc.get("name", "")
@@ -444,6 +759,7 @@ class LatexCoauthorAgent:
                 "inspect_compiler_log",
                 "search_bibtex_keys",
                 "query_library_evidence",
+                "load_skill",
             )
             else "execute"
         )
@@ -460,6 +776,7 @@ class LatexCoauthorAgent:
             "inspect_compiler_log": "inspect_log",
             "search_bibtex_keys": "search_bib",
             "query_library_evidence": "library",
+            "load_skill": "read",
         }
 
         path_arg = str(t_args.get("path", "")).strip() if "path" in t_args else None
@@ -480,6 +797,9 @@ class LatexCoauthorAgent:
                 title = f"Analyzed {p} #L{s}"
             else:
                 title = f"Analyzed {p}"
+        elif t_name == "load_skill":
+            sname = str(t_args.get("skill_name") or t_args.get("name") or "skill").strip()
+            title = f"Load skill {sname}"
         elif t_name == "write_file":
             p = path_arg or "file"
             title = f"Created {p}" if kind == "create" else f"Edited {p}"
@@ -570,7 +890,29 @@ class LatexCoauthorAgent:
         )
 
         tool_res: dict[str, Any]
-        if span_cm is not None:
+        if t_name == "load_skill":
+            sname = str(t_args.get("skill_name") or t_args.get("name") or "").strip()
+            skill_body = self.skill_manager.get_skill(sname, workspace_dir=work_dir)
+            if not skill_body and sname.startswith("/"):
+                skill_body = self.skill_manager.get_skill(sname.lstrip("/"), workspace_dir=work_dir)
+            if skill_body:
+                tool_res = {
+                    "success": True,
+                    "skill_name": sname,
+                    "content": skill_body,
+                }
+            else:
+                available = [
+                    s.name
+                    for s in self.skill_manager.list_skills(
+                        workspace_dir=work_dir, task_type="writing"
+                    )
+                ]
+                tool_res = {
+                    "success": False,
+                    "error": f"Skill '{sname}' not found. Available skills: {available}",
+                }
+        elif span_cm is not None:
             with span_cm as span:
                 try:
                     tool_res = await workspace.execute_tool_async(t_name, t_args)
@@ -586,7 +928,53 @@ class LatexCoauthorAgent:
             except Exception as exc:
                 tool_res = {"success": False, "error": str(exc)}
 
+        tool_res = _bound_tool_output(t_name, tool_res)
         duration_ms = max(0, int((time.perf_counter() - t_start) * 1000))
+        is_success = bool(tool_res.get("success", False)) if isinstance(tool_res, dict) else False
+
+        # Guardrail: Track normalized (t_name, canonical_args) failing calls
+        if failing_tool_call_counts is not None and not is_success:
+            canonical_args = (
+                json.dumps(t_args, sort_keys=True) if isinstance(t_args, dict) else str(t_args)
+            )
+            call_key = (t_name, canonical_args)
+            failing_tool_call_counts[call_key] = failing_tool_call_counts.get(call_key, 0) + 1
+            if failing_tool_call_counts[call_key] >= 2:
+                nudge = (
+                    f"Harness Guardrail: Tool call '{t_name}' with these arguments has failed "
+                    f"{failing_tool_call_counts[call_key]} times in this turn. "
+                    "Do not repeat the identical call. Change strategy: inspect compiler log with "
+                    "'inspect_compiler_log' or inspect file with 'read_file'."
+                )
+                if isinstance(tool_res, dict):
+                    tool_res["harness_nudge"] = nudge
+                    if "error" in tool_res and tool_res["error"]:
+                        tool_res["error"] = f"{tool_res['error']}\n\n{nudge}"
+                    else:
+                        tool_res["error"] = nudge
+
+        # Track mutations on .tex/.bib for deterministic verification gate
+        if mutation_state is not None:
+            if is_success:
+                if t_name in ("write_file", "edit_file_block", "delete_file") and path_arg:
+                    p_lower = path_arg.lower()
+                    if p_lower.endswith((".tex", ".bib", ".cls", ".sty")):
+                        if dirty_latex_files is not None:
+                            dirty_latex_files.add(path_arg)
+                        mutation_state["dirty_after_compile"] = True
+                elif t_name == "run_sandbox_command":
+                    for f in (
+                        tool_res.get("created_files", [])
+                        + tool_res.get("updated_files", [])
+                        + tool_res.get("deleted_files", [])
+                    ):
+                        if str(f).lower().endswith((".tex", ".bib", ".cls", ".sty")):
+                            if dirty_latex_files is not None:
+                                dirty_latex_files.add(str(f))
+                            mutation_state["dirty_after_compile"] = True
+            if t_name == "run_latex_compiler":
+                mutation_state["dirty_after_compile"] = False
+
         out_tool_res[0] = tool_res
 
         # Legacy observation event
@@ -722,9 +1110,10 @@ class LatexCoauthorAgent:
         mentions: list[str] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute ReAct turns with OpenAI Responses API."""
-        tools = workspace.get_responses_tool_definitions()
+        tools = [*workspace.get_responses_tool_definitions(), LOAD_SKILL_RESPONSES_TOOL]
         reasoning_param = build_responses_reasoning_param(canonical_model, effective_reasoning)
 
+        mentions_block = self._build_grounded_mentions_block(work_dir, mentions)
         if conversation_history:
             history_inputs: list[dict[str, str]] = []
             for item in conversation_history[-12:]:
@@ -732,10 +1121,11 @@ class LatexCoauthorAgent:
                 c = item.get("content")
                 if r in ("user", "assistant") and c is not None:
                     history_inputs.append({"role": r, "content": str(c)})
-            history_inputs.append({"role": "user", "content": message})
+            effective_user_msg = f"{message}\n\n{mentions_block}" if mentions_block else message
+            history_inputs.append({"role": "user", "content": effective_user_msg})
             current_input: Any = history_inputs
         else:
-            current_input = message
+            current_input = f"{message}\n\n{mentions_block}" if mentions_block else message
         previous_response_id: str | None = None
         compile_state: list[int] = [0]
         final_answer_tokens: list[str] = []
@@ -744,6 +1134,11 @@ class LatexCoauthorAgent:
         full_reasoning_parts: list[str] = []
         total_thought_seconds: float = 0.0
         loop_start_time = time.perf_counter()
+
+        failing_tool_call_counts: dict[tuple[str, str], int] = {}
+        mutation_state: dict[str, Any] = {"dirty_after_compile": False}
+        dirty_latex_files: set[str] = set()
+        verification_gate_triggered = False
 
         for _iteration in range(self.max_react_turns):
             call_kwargs: dict[str, Any] = {
@@ -997,8 +1392,34 @@ class LatexCoauthorAgent:
                     },
                 }
 
-            # If no tool calls occurred, turn synthesis is complete
+            # If no tool calls occurred, check verification gate before finishing
             if not tool_calls:
+                if (
+                    self.compiler is not None
+                    and mutation_state.get("dirty_after_compile", False)
+                    and not verification_gate_triggered
+                    and _iteration < self.max_react_turns - 1
+                ):
+                    verification_gate_triggered = True
+                    turn_tokens.clear()
+                    dirty_str = (
+                        ", ".join(sorted(dirty_latex_files))
+                        if dirty_latex_files
+                        else "LaTeX/BibTeX files"
+                    )
+                    verification_msg = (
+                        "Deterministic Verification Gate: You modified LaTeX/BibTeX source files "
+                        f"({dirty_str}) during this turn but have not verified compilation. "
+                        "You must call run_latex_compiler now to verify the document builds "
+                        "successfully before concluding."
+                    )
+                    current_input = [
+                        {
+                            "role": "user",
+                            "content": verification_msg,
+                        }
+                    ]
+                    continue
                 break
 
             function_outputs: list[dict[str, Any]] = []
@@ -1013,6 +1434,9 @@ class LatexCoauthorAgent:
                     compile_state=compile_state,
                     timeline_events=timeline_events,
                     out_tool_res=tool_res_holder,
+                    failing_tool_call_counts=failing_tool_call_counts,
+                    mutation_state=mutation_state,
+                    dirty_latex_files=dirty_latex_files,
                 ):
                     yield ev
 
@@ -1088,7 +1512,7 @@ class LatexCoauthorAgent:
             elif callable(client):
                 create_fn = client
 
-        tools = workspace.get_chat_completions_tool_definitions()
+        tools = [*workspace.get_chat_completions_tool_definitions(), LOAD_SKILL_CHAT_TOOL]
         dispatch_params = get_openai_dispatch_params(
             canonical_model, reasoning_effort=effective_reasoning
         )
@@ -1101,7 +1525,9 @@ class LatexCoauthorAgent:
                 c = item.get("content")
                 if r in ("user", "assistant") and c is not None:
                     messages.append({"role": r, "content": str(c)})
-        messages.append({"role": "user", "content": message})
+        mentions_block = self._build_grounded_mentions_block(work_dir, mentions)
+        effective_user_msg = f"{message}\n\n{mentions_block}" if mentions_block else message
+        messages.append({"role": "user", "content": effective_user_msg})
         compile_state: list[int] = [0]
         final_answer_tokens: list[str] = []
         seq_counter: list[int] = [0]
@@ -1109,6 +1535,11 @@ class LatexCoauthorAgent:
         full_reasoning_parts: list[str] = []
         total_thought_seconds: float = 0.0
         loop_start_time = time.perf_counter()
+
+        failing_tool_call_counts: dict[tuple[str, str], int] = {}
+        mutation_state: dict[str, Any] = {"dirty_after_compile": False}
+        dirty_latex_files: set[str] = set()
+        verification_gate_triggered = False
 
         for _iteration in range(self.max_react_turns):
             if create_fn is None:
@@ -1253,6 +1684,27 @@ class LatexCoauthorAgent:
 
             tool_calls = list(tool_calls_by_idx.values())
             if not tool_calls:
+                if (
+                    self.compiler is not None
+                    and mutation_state.get("dirty_after_compile", False)
+                    and not verification_gate_triggered
+                    and _iteration < self.max_react_turns - 1
+                ):
+                    verification_gate_triggered = True
+                    turn_tokens.clear()
+                    dirty_str = (
+                        ", ".join(sorted(dirty_latex_files))
+                        if dirty_latex_files
+                        else "LaTeX/BibTeX files"
+                    )
+                    verification_msg = (
+                        "Deterministic Verification Gate: You modified LaTeX/BibTeX source files "
+                        f"({dirty_str}) during this turn but have not verified compilation. "
+                        "You must call run_latex_compiler now to verify the document builds "
+                        "successfully before concluding."
+                    )
+                    messages.append({"role": "user", "content": verification_msg})
+                    continue
                 break
 
             # Append assistant message with tool calls into conversation history
@@ -1283,6 +1735,9 @@ class LatexCoauthorAgent:
                     compile_state=compile_state,
                     timeline_events=timeline_events,
                     out_tool_res=tool_res_holder,
+                    failing_tool_call_counts=failing_tool_call_counts,
+                    mutation_state=mutation_state,
+                    dirty_latex_files=dirty_latex_files,
                 ):
                     yield ev
 

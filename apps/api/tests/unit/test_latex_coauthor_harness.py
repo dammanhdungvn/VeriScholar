@@ -1,0 +1,487 @@
+"""Unit tests for LatexCoauthorAgent Harness Engineering upgrades.
+
+Covers:
+1. build_system_instructions: Available Skills Catalog, bounded AGENTS.md (<= 4000 chars,
+   rejecting escaping symlinks), and active skill body injection (with slash command fallback).
+2. ReAct load_skill tool call in Responses API & Chat loops resolving via SkillManagerService
+   (including workspace .agents/skills overrides).
+3. _build_grounded_mentions_block: bounded file excerpts (L1..L250, <= 12KB/file, <= 32KB total),
+   directory listings (<= 100 entries), and safe rejection of path traversals/symlinks.
+4. Loop guardrail: (tool_name, canonical_json_args) tracker injecting strategy-change
+   diagnostic nudge after >= 2 identical failing calls in a single turn.
+5. Deterministic Verification Gate: forcing compilation when .tex/.bib is mutated without
+   a subsequent compile, skipped cleanly on 0 mutated files (advisory turns).
+6. DraftService.stream_chat_assist forwards active_skill and mentions.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
+
+import pytest
+from api.agents.latex_coauthor_agent import (
+    LOAD_SKILL_CHAT_TOOL,
+    LOAD_SKILL_RESPONSES_TOOL,
+    LatexCoauthorAgent,
+)
+
+
+def _build_streaming_generator(chunks: list[Any]):
+    """Helper to create an async generator from a list of chunks."""
+
+    async def _gen():
+        for chunk in chunks:
+            yield chunk
+
+    return _gen()
+
+
+def _make_responses_function_call_chunks(call_id: str, name: str, arguments: str):
+    """Create chunks representing an OpenAI Responses API function call."""
+    item = MagicMock(type="function_call")
+    item.call_id = call_id
+    item.name = name
+    item.arguments = arguments
+    chunk_added = MagicMock(type="response.output_item.added", item=item)
+    chunk_args = MagicMock(type="response.function_call_arguments.delta", delta=arguments)
+    chunk_args_done = MagicMock(type="response.function_call_arguments.done", arguments=arguments)
+    chunk_item_done = MagicMock(type="response.output_item.done", item=item)
+    return [chunk_added, chunk_args, chunk_args_done, chunk_item_done]
+
+
+def _make_responses_text_chunks(text: str, reasoning: str = ""):
+    """Create chunks representing reasoning and final text in Responses API."""
+    chunks = []
+    if reasoning:
+        chunks.append(MagicMock(type="response.reasoning_text.delta", delta=reasoning))
+    chunks.append(MagicMock(type="response.output_text.delta", delta=text))
+    chunks.append(
+        MagicMock(
+            type="response.completed",
+            response=MagicMock(usage={"total_tokens": 50}, id="resp_done"),
+        )
+    )
+    return chunks
+
+
+def test_build_system_instructions_catalog_agents_md_and_active_skill(tmp_path: Path):
+    """Verify build_system_instructions includes Skills Catalog, bounded AGENTS.md, and active skill body."""
+    ws = tmp_path / "workspace"
+    ws.mkdir(parents=True, exist_ok=True)
+
+    # 1. Normal AGENTS.md
+    agents_file = ws / "AGENTS.md"
+    agents_file.write_text(
+        "# Project Custom Rules\n- Always use booktabs for tables.\n", encoding="utf-8"
+    )
+
+    agent = LatexCoauthorAgent()
+    instructions = agent.build_system_instructions(workspace_dir=ws, active_skill="brainstorming")
+
+    # Includes Available Skills Catalog
+    assert "## AVAILABLE SKILLS CATALOG (call load_skill on demand)" in instructions
+    assert "/brainstorming" in instructions
+    assert "/systematic-debugging" in instructions
+
+    # Includes AGENTS.md
+    assert "Always use booktabs for tables" in instructions
+
+    # Includes full body of active skill brainstorming
+    assert (
+        "Paper Outline" in instructions
+        or "Contribution" in instructions
+        or "Clarify paper argument" in instructions
+    )
+
+    # 2. Bounded AGENTS.md (<= 4000 characters)
+    huge_rules = "# Long Rules\n" + ("x" * 6000)
+    agents_file.write_text(huge_rules, encoding="utf-8")
+    instructions_bounded = agent.build_system_instructions(workspace_dir=ws, active_skill=None)
+    # File content inside instructions must not exceed 4000 characters
+    assert len(huge_rules) > 4000
+    assert "x" * 4500 not in instructions_bounded
+
+    # 3. Escaping symlink AGENTS.md rejection
+    agents_file.unlink()
+    outside_file = tmp_path / "secret_outside.txt"
+    outside_file.write_text("SENSITIVE HOST DATA", encoding="utf-8")
+    agents_file.symlink_to(outside_file)
+    instructions_symlink = agent.build_system_instructions(workspace_dir=ws, active_skill=None)
+    assert "SENSITIVE HOST DATA" not in instructions_symlink
+
+
+def test_build_system_instructions_slash_command_fallback():
+    """Verify leading /command fallback resolves to the matching skill body."""
+    agent = LatexCoauthorAgent()
+    # When active_skill is "/systematic-debugging" or leading command
+    instructions = agent.build_system_instructions(active_skill="/systematic-debugging")
+    assert "systematic-debugging" in instructions.lower() or "diagnosis" in instructions.lower()
+
+
+@pytest.mark.asyncio
+async def test_react_load_skill_tool_in_responses_loop(tmp_path: Path):
+    """Verify ReAct load_skill tool call resolves via SkillManagerService with workspace overrides."""
+    ws = tmp_path / "workspace"
+    ws.mkdir(parents=True, exist_ok=True)
+
+    # Create a custom workspace skill
+    custom_skill_dir = ws / ".agents" / "skills" / "lab_protocol"
+    custom_skill_dir.mkdir(parents=True, exist_ok=True)
+    custom_skill_file = custom_skill_dir / "SKILL.md"
+    custom_skill_file.write_text(
+        "---\nname: lab_protocol\ncommand: /lab-protocol\ndescription: Custom laboratory protocols\n---\n"
+        "# Custom Lab Protocol\nFollow strict reproducibility standards.\n",
+        encoding="utf-8",
+    )
+
+    mock_openai = MagicMock()
+    mock_openai.responses = MagicMock()
+
+    # Turn 1: agent calls load_skill for custom workspace skill
+    call_chunks = _make_responses_function_call_chunks(
+        call_id="call_skill_1",
+        name="load_skill",
+        arguments='{"skill_name": "lab_protocol"}',
+    )
+    # Turn 2: final answer
+    done_chunks = _make_responses_text_chunks(
+        text="Loaded lab protocol and verified requirements.",
+    )
+
+    mock_openai.responses.create = AsyncMock(
+        side_effect=[
+            _build_streaming_generator(call_chunks),
+            _build_streaming_generator(done_chunks),
+        ]
+    )
+
+    agent = LatexCoauthorAgent(openai_client=mock_openai)
+    events: list[dict[str, Any]] = []
+
+    async for ev in agent.run_stream(
+        draft_id=uuid4(),
+        user_id=uuid4(),
+        message="Review lab protocol",
+        main_tex=r"\documentclass{article}\begin{document}Content\end{document}",
+        workspace_dir=ws,
+    ):
+        events.append(ev)
+
+    obs_events = [e for e in events if e.get("type") == "observation"]
+    assert len(obs_events) >= 1
+    skill_obs = obs_events[0]["data"]
+    assert skill_obs["name"] == "load_skill"
+    assert skill_obs["result"]["success"] is True
+    assert "Follow strict reproducibility standards" in skill_obs["result"]["content"]
+
+    # Verify tool definition constants exist
+    assert LOAD_SKILL_RESPONSES_TOOL["type"] == "function"
+    assert LOAD_SKILL_RESPONSES_TOOL["name"] == "load_skill"
+    assert LOAD_SKILL_CHAT_TOOL["type"] == "function"
+    assert LOAD_SKILL_CHAT_TOOL["function"]["name"] == "load_skill"
+
+
+def test_build_grounded_mentions_block(tmp_path: Path):
+    """Verify _build_grounded_mentions_block bounds files (L1..L250, <=12KB), lists folders (<=100), and rejects traversals."""
+    ws = tmp_path / "workspace"
+    ws.mkdir(parents=True, exist_ok=True)
+
+    # 1. File with > 300 lines
+    ch1_dir = ws / "chapters"
+    ch1_dir.mkdir(parents=True, exist_ok=True)
+    ch1_file = ch1_dir / "ch1.tex"
+    lines = [f"% Line {i}: Content of chapter 1" for i in range(1, 350)]
+    ch1_file.write_text("\n".join(lines), encoding="utf-8")
+
+    # 2. Folder with figures
+    fig_dir = ws / "figures"
+    fig_dir.mkdir(parents=True, exist_ok=True)
+    (fig_dir / "diagram.png").write_text("dummy png", encoding="utf-8")
+    (fig_dir / "plot.pdf").write_text("dummy pdf", encoding="utf-8")
+
+    # 3. Sensitive outside file
+    outside_file = tmp_path / "etc_passwd"
+    outside_file.write_text("root:x:0:0:root:/root:/bin/bash", encoding="utf-8")
+
+    agent = LatexCoauthorAgent()
+    mentions = ["chapters/ch1.tex", "figures/", f"../../{outside_file.name}"]
+
+    block = agent._build_grounded_mentions_block(work_dir=ws, mentions=mentions)
+
+    # chapters/ch1.tex excerpted up to line 250
+    assert "chapters/ch1.tex" in block
+    assert "Line 1:" in block
+    assert "Line 250:" in block
+    assert "Line 340:" not in block  # truncated
+    assert "Truncated" in block or "read_file" in block
+
+    # figures/ directory tree listing
+    assert "figures/" in block
+    assert "diagram.png" in block
+    assert "plot.pdf" in block
+
+    # Path traversal rejected without leaking
+    assert "root:x:0:0" not in block
+    assert (
+        "Rejected" in block
+        or "escapes" in block
+        or "invalid" in block
+        or outside_file.name not in block
+    )
+
+
+@pytest.mark.asyncio
+async def test_loop_guardrail_repeating_failing_calls(tmp_path: Path):
+    """Verify (tool_name, args) tracker injects strategy-change diagnostic nudge after >= 2 identical failing calls."""
+    ws = tmp_path / "workspace"
+    ws.mkdir(parents=True, exist_ok=True)
+
+    mock_openai = MagicMock()
+    mock_openai.responses = MagicMock()
+
+    # Turn 1: failing edit_file_block
+    call_chunks_1 = _make_responses_function_call_chunks(
+        call_id="call_fail_1",
+        name="edit_file_block",
+        arguments='{"path": "nonexistent.tex", "target_block": "foo", "replacement_block": "bar"}',
+    )
+    # Turn 2: identical failing edit_file_block
+    call_chunks_2 = _make_responses_function_call_chunks(
+        call_id="call_fail_2",
+        name="edit_file_block",
+        arguments='{"path": "nonexistent.tex", "target_block": "foo", "replacement_block": "bar"}',
+    )
+    # Turn 3: final answer
+    done_chunks = _make_responses_text_chunks(text="I stopped retrying and changed strategy.")
+
+    mock_openai.responses.create = AsyncMock(
+        side_effect=[
+            _build_streaming_generator(call_chunks_1),
+            _build_streaming_generator(call_chunks_2),
+            _build_streaming_generator(done_chunks),
+        ]
+    )
+
+    agent = LatexCoauthorAgent(openai_client=mock_openai)
+    events: list[dict[str, Any]] = []
+
+    async for ev in agent.run_stream(
+        draft_id=uuid4(),
+        user_id=uuid4(),
+        message="Edit nonexistent file",
+        main_tex=r"\documentclass{article}\begin{document}Test\end{document}",
+        workspace_dir=ws,
+    ):
+        events.append(ev)
+
+    obs_events = [e for e in events if e.get("type") == "observation"]
+    assert len(obs_events) == 2
+
+    # First failure is normal error
+    obs_1 = obs_events[0]["data"]["result"]
+    assert obs_1["success"] is False
+    assert "Harness Guardrail" not in str(obs_1.get("error", ""))
+
+    # Second identical failure contains strategy-change harness nudge
+    obs_2 = obs_events[1]["data"]["result"]
+    assert obs_2["success"] is False
+    err_text = str(obs_2.get("error", "")) + str(obs_2.get("harness_nudge", ""))
+    assert (
+        "Harness Guardrail" in err_text or "Change strategy" in err_text or "failed 2" in err_text
+    )
+
+
+@pytest.mark.asyncio
+async def test_deterministic_verification_gate_forces_compile(tmp_path: Path):
+    """Verify mutating .tex/.bib forces 1 verification pass prompting run_latex_compiler before completion."""
+    ws = tmp_path / "workspace"
+    ws.mkdir(parents=True, exist_ok=True)
+    main_tex_file = ws / "main.tex"
+    main_tex_file.write_text(
+        r"\documentclass{article}\begin{document}Initial\end{document}", encoding="utf-8"
+    )
+
+    mock_compiler = MagicMock()
+    mock_compiler.compile = AsyncMock(
+        return_value={
+            "success": True,
+            "pdf_path": "/tmp/test.pdf",
+            "diagnostics": [],
+        }
+    )
+
+    mock_openai = MagicMock()
+    mock_openai.responses = MagicMock()
+
+    # Turn 1: agent edits main.tex
+    call_chunks_edit = _make_responses_function_call_chunks(
+        call_id="call_edit_tex",
+        name="edit_file_block",
+        arguments='{"path": "main.tex", "target_block": "Initial", "replacement_block": "Modified"}',
+    )
+    # Turn 2: agent attempts to complete WITHOUT running compiler
+    premature_done_chunks = _make_responses_text_chunks(
+        text="I finished editing main.tex without compiling."
+    )
+
+    # Turn 3: harness forced verification pass -> agent calls run_latex_compiler
+    call_chunks_compile = _make_responses_function_call_chunks(
+        call_id="call_compile_gate",
+        name="run_latex_compiler",
+        arguments="{}",
+    )
+    # Turn 4: agent provides final verified answer
+    final_done_chunks = _make_responses_text_chunks(
+        text="Compilation succeeded and document is verified."
+    )
+
+    mock_openai.responses.create = AsyncMock(
+        side_effect=[
+            _build_streaming_generator(call_chunks_edit),
+            _build_streaming_generator(premature_done_chunks),
+            _build_streaming_generator(call_chunks_compile),
+            _build_streaming_generator(final_done_chunks),
+        ]
+    )
+
+    agent = LatexCoauthorAgent(compiler=mock_compiler, openai_client=mock_openai)
+    events: list[dict[str, Any]] = []
+
+    async for ev in agent.run_stream(
+        draft_id=uuid4(),
+        user_id=uuid4(),
+        message="Update document to Modified",
+        main_tex=r"\documentclass{article}\begin{document}Initial\end{document}",
+        workspace_dir=ws,
+    ):
+        events.append(ev)
+
+    event_types = [e.get("type") for e in events]
+    # Verification pass forced run_latex_compiler
+    assert "compile_attempt" in event_types
+    assert mock_compiler.compile.await_count == 1
+
+    done_ev = next(e for e in events if e.get("type") == "done")
+    assert (
+        "verified" in done_ev["data"]["final_answer"].lower()
+        or "succeeded" in done_ev["data"]["final_answer"].lower()
+    )
+
+
+@pytest.mark.asyncio
+async def test_deterministic_verification_gate_skipped_when_zero_mutations(tmp_path: Path):
+    """Verify advisory turns with zero .tex/.bib mutations skip verification pass cleanly."""
+    ws = tmp_path / "workspace"
+    ws.mkdir(parents=True, exist_ok=True)
+
+    mock_compiler = MagicMock()
+    mock_compiler.compile = AsyncMock()
+
+    mock_openai = MagicMock()
+    mock_openai.responses = MagicMock()
+
+    # Advisory turn (e.g. /brainstorming): only returns text advice, no tools called
+    done_chunks = _make_responses_text_chunks(
+        text="Here is your paper chapter outline for Section 3."
+    )
+
+    mock_openai.responses.create = AsyncMock(
+        side_effect=[
+            _build_streaming_generator(done_chunks),
+        ]
+    )
+
+    agent = LatexCoauthorAgent(compiler=mock_compiler, openai_client=mock_openai)
+    events: list[dict[str, Any]] = []
+
+    async for ev in agent.run_stream(
+        draft_id=uuid4(),
+        user_id=uuid4(),
+        message="/brainstorming Help structure chapter 3",
+        main_tex=r"\documentclass{article}\begin{document}Initial\end{document}",
+        workspace_dir=ws,
+        active_skill="brainstorming",
+    ):
+        events.append(ev)
+
+    event_types = [e.get("type") for e in events]
+    # No compile attempts occurred
+    assert "compile_attempt" not in event_types
+    assert mock_compiler.compile.await_count == 0
+
+    done_ev = next(e for e in events if e.get("type") == "done")
+    assert "outline" in done_ev["data"]["final_answer"].lower()
+
+
+@pytest.mark.asyncio
+async def test_draft_service_stream_chat_assist_forwards_skill_and_mentions():
+    """Verify DraftService.stream_chat_assist forwards active_skill and mentions to agent.run_stream."""
+    from api.services.draft_service import DraftService
+
+    mock_db = MagicMock()
+    service = DraftService(db=mock_db)
+
+    # Mock role and draft
+    mock_draft = MagicMock()
+    mock_draft.id = uuid4()
+    mock_draft.user_id = uuid4()
+    mock_draft.version = 1
+    mock_draft.content = "Initial"
+    mock_draft.bib_content = ""
+    mock_draft.previous_snapshot = None
+    mock_draft.title = "Test Paper"
+
+    from core.domain.entities.draft import DraftRole
+
+    service.get_user_draft_role = AsyncMock(return_value=(mock_draft, DraftRole.OWNER))
+    service._load_draft_assets = AsyncMock(return_value=[])
+    service.workspace_manager = MagicMock()
+    service.workspace_manager.ensure_workspace = AsyncMock(return_value=Path("/tmp/ws_test"))
+    service._snapshot_workspace_subfiles = MagicMock(return_value={})
+
+    captured_kwargs: dict[str, Any] = {}
+
+    async def _mock_run_stream(**kwargs):
+        captured_kwargs.update(kwargs)
+        yield {
+            "type": "done",
+            "data": {
+                "main_tex": "Initial",
+                "bib_content": "",
+                "final_answer": "Done",
+                "status": "completed",
+            },
+        }
+
+    # Patch LatexCoauthorAgent inside draft_service
+    mock_agent_instance = MagicMock()
+    mock_agent_instance.run_stream = _mock_run_stream
+    mock_agent_instance.run = _mock_stream = _mock_run_stream
+
+    mock_thread = MagicMock()
+    mock_thread.id = uuid4()
+    mock_thread.title = "Test Thread"
+    mock_db.commit = AsyncMock()
+    mock_db.refresh = AsyncMock()
+    mock_db.in_transaction = MagicMock(return_value=False)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            "api.services.draft_service.LatexCoauthorAgent", lambda **kw: mock_agent_instance
+        )
+        events = []
+        async for ev in service.stream_chat_assist(
+            user_id=mock_draft.user_id,
+            draft_id=mock_draft.id,
+            message="Check equations",
+            thread=mock_thread,
+            active_skill="verification",
+            mentions=["chapters/eq.tex", "figures/"],
+        ):
+            events.append(ev)
+
+    assert captured_kwargs.get("active_skill") == "verification"
+    assert captured_kwargs.get("mentions") == ["chapters/eq.tex", "figures/"]
