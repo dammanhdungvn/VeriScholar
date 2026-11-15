@@ -1107,7 +1107,10 @@ class DraftService:
         }
 
         assets = await self._load_draft_assets(draft_id)
-        work_dir = await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        should_sync_root = current_content is not None or current_bib_content is not None
+        work_dir = await self.workspace_manager.ensure_workspace(
+            draft, assets=assets, sync_root_tex=should_sync_root
+        )
 
         agent = LatexCoauthorAgent(
             compiler=self.clsi_compiler,

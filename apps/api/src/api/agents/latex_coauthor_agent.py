@@ -290,22 +290,6 @@ class LatexCoauthorAgent:
                                 and Path(storage_path).is_file()
                             ):
                                 shutil.copyfile(storage_path, target_asset)
-                    if fname:
-                        target_asset = work_dir / fname
-                        target_asset.parent.mkdir(parents=True, exist_ok=True)
-                        content = asset.get("content") or asset.get("data")
-                        storage_path = asset.get("storage_path")
-                        if content is not None:
-                            if isinstance(content, str):
-                                target_asset.write_text(content, encoding="utf-8")
-                            elif isinstance(content, (bytes, bytearray)):
-                                target_asset.write_bytes(content)
-                        elif (
-                            isinstance(storage_path, str)
-                            and storage_path
-                            and Path(storage_path).is_file()
-                        ):
-                            shutil.copyfile(storage_path, target_asset)
 
             async def _evidence_retriever(query: str) -> Any:
                 if self.graph_rag_service is not None and db is not None:

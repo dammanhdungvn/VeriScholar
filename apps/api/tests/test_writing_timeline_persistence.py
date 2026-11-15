@@ -509,3 +509,139 @@ async def test_draft_service_stream_chat_assist_timeline_db_roundtrip(
     assert len(asst_msg["timeline_events"]) == 2
     assert asst_msg["timeline_events"][0]["title"] == "Analyzed main.tex #L1-5"
     assert asst_msg["timeline_events"][1]["title"] == "Created chapters/intro.tex"
+
+
+@pytest.mark.asyncio
+async def test_latex_coauthor_agent_preserves_modified_assets_in_persistent_workspace(
+    tmp_path: Path,
+):
+    """Verify that existing on-disk asset files in a persistent workspace are NOT overwritten by DB assets."""
+    persistent_dir = tmp_path / "persistent_ws_assets"
+    persistent_dir.mkdir(parents=True, exist_ok=True)
+    (persistent_dir / "main.tex").write_text(
+        "\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n",
+        encoding="utf-8",
+    )
+    (persistent_dir / "references.bib").write_text("", encoding="utf-8")
+
+    asset_dir = persistent_dir / "figures"
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    asset_file = asset_dir / "plot.dat"
+    asset_file.write_text("modified on disk by user", encoding="utf-8")
+
+    db_assets = [
+        {
+            "name": "figures/plot.dat",
+            "content": "old db content that should not overwrite disk",
+        }
+    ]
+
+    mock_client = MockLLMResponsesClient(
+        [
+            [
+                MockStreamChunk(
+                    "response.output_text.delta",
+                    delta="No changes needed.",
+                ),
+                MockStreamChunk(
+                    "response.done",
+                    response={"id": "resp_done"},
+                ),
+            ]
+        ]
+    )
+
+    agent = LatexCoauthorAgent(openai_client=mock_client)
+    events = []
+    async for ev in agent.run_stream(
+        draft_id=uuid4(),
+        user_id=uuid4(),
+        message="Check assets",
+        main_tex=(persistent_dir / "main.tex").read_text(encoding="utf-8"),
+        bib_content="",
+        assets=db_assets,
+        workspace_dir=persistent_dir,
+    ):
+        events.append(ev)
+
+    assert asset_file.read_text(encoding="utf-8") == "modified on disk by user", (
+        "On-disk asset in persistent workspace must not be overwritten by DB asset snapshot"
+    )
+
+
+@pytest.mark.asyncio
+async def test_draft_service_stream_chat_assist_syncs_current_content_to_existing_disk_workspace(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+):
+    """Verify DraftService.stream_chat_assist refreshes on-disk main.tex and references.bib when client sends current_content."""
+    from unittest.mock import patch
+
+    from api.services.writing_workspace_manager import WritingWorkspaceManager
+
+    # 1. Create draft with initial content
+    res_draft = await async_client.post(
+        "/api/v1/drafts",
+        headers=auth_headers,
+        json={"title": "Test Sync Root", "content": "\\section{Old Initial Content}"},
+    )
+    assert res_draft.status_code == 201
+    draft_id = res_draft.json()["data"]["id"]
+
+    # Pre-hydrate workspace so main.tex exists with old content
+    ws_manager = WritingWorkspaceManager()
+    ws_dir = ws_manager.get_workspace_dir(draft_id)
+    ws_dir.mkdir(parents=True, exist_ok=True)
+    (ws_dir / "main.tex").write_text("\\section{Old Initial Content}", encoding="utf-8")
+    (ws_dir / "references.bib").write_text("", encoding="utf-8")
+
+    captured_disk_content: dict[str, str] = {}
+
+    async def _mock_run_stream(*args, **kwargs):
+        ws_path = kwargs.get("workspace_dir")
+        if ws_path:
+            captured_disk_content["main_tex"] = (Path(ws_path) / "main.tex").read_text(
+                encoding="utf-8"
+            )
+            captured_disk_content["bib_content"] = (Path(ws_path) / "references.bib").read_text(
+                encoding="utf-8"
+            )
+        yield {
+            "event": "done",
+            "type": "done",
+            "data": {
+                "final_answer": "Done.",
+                "main_tex": (
+                    (Path(ws_path) / "main.tex").read_text(encoding="utf-8") if ws_path else ""
+                ),
+                "bib_content": (
+                    (Path(ws_path) / "references.bib").read_text(encoding="utf-8")
+                    if ws_path
+                    else ""
+                ),
+            },
+        }
+
+    with patch.object(LatexCoauthorAgent, "run_stream", side_effect=_mock_run_stream):
+        async with async_client.stream(
+            "POST",
+            f"/api/v1/drafts/{draft_id}/chat:stream",
+            headers=auth_headers,
+            json={
+                "prompt": "Improve intro",
+                "current_content": "\\section{Client Edited Editor Text}",
+                "current_bib_content": "@article{ref2026, title={Updated Bib}}",
+            },
+        ) as stream_resp:
+            assert stream_resp.status_code == 200
+            async for _ in stream_resp.aiter_text():
+                pass
+
+    # Verify that before the agent ran, disk main.tex and references.bib were synced from current_content/current_bib_content
+    assert captured_disk_content.get("main_tex") == "\\section{Client Edited Editor Text}", (
+        "Existing on-disk main.tex must be updated from client current_content before agent executes"
+    )
+    assert "@article{ref2026" in captured_disk_content.get("bib_content", ""), (
+        "Existing on-disk references.bib must be updated from client current_bib_content before agent executes"
+    )
