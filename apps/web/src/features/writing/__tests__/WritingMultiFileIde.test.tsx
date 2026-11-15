@@ -540,4 +540,270 @@ describe("Task 7: VS Code Multi-File Explorer & Multi-Tab Editor IDE", () => {
       expect(screen.queryByRole("textbox", { name: /terminal|bash|shell/i })).not.toBeInTheDocument();
     });
   });
+
+  describe("6. Fix Round 1 Regressions", () => {
+    it("deleting a dirty file purges dirtyFiles and fileContents so save does NOT recreate it", async () => {
+      useWritingStore.setState({
+        activeDraftId: "draft-ide-123",
+        openFiles: ["main.tex", "chapters/temp.tex"],
+        activeFile: "chapters/temp.tex",
+        workspaceFiles: [
+          ...sampleTree,
+          {
+            path: "chapters/temp.tex",
+            name: "temp.tex",
+            type: "file",
+            size: 50,
+            is_text: true,
+            updated_at: "2026-11-15T10:00:00Z",
+          },
+        ],
+        fileContents: {
+          "main.tex": "Main doc",
+          "references.bib": "Bib doc",
+          "chapters/temp.tex": "Temp content to be deleted",
+        },
+        dirtyFiles: {
+          "chapters/temp.tex": true,
+        },
+        isDirty: true,
+      });
+
+      vi.mocked(draftsApi.deleteWorkspaceEntry).mockResolvedValue(undefined);
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+
+      render(<WritingSidebar />);
+
+      const deleteBtn = screen.getByTestId("delete-file-chapters-temp-tex");
+      await act(async () => {
+        fireEvent.click(deleteBtn);
+      });
+
+      expect(draftsApi.deleteWorkspaceEntry).toHaveBeenCalledWith("draft-ide-123", "chapters/temp.tex");
+
+      const state = useWritingStore.getState();
+      expect(state.fileContents["chapters/temp.tex"]).toBeUndefined();
+      expect(state.dirtyFiles["chapters/temp.tex"]).toBeFalsy();
+      expect(state.openFiles).not.toContain("chapters/temp.tex");
+      expect(state.isDirty).toBe(false);
+    });
+
+    it("renaming a dirty file migrates dirtyFiles and fileContents to newPath without resurrecting oldPath", async () => {
+      useWritingStore.setState({
+        activeDraftId: "draft-ide-123",
+        openFiles: ["main.tex", "chapters/old.tex"],
+        activeFile: "chapters/old.tex",
+        workspaceFiles: [
+          ...sampleTree,
+          {
+            path: "chapters/old.tex",
+            name: "old.tex",
+            type: "file",
+            size: 50,
+            is_text: true,
+            updated_at: "2026-11-15T10:00:00Z",
+          },
+        ],
+        fileContents: {
+          "main.tex": "Main doc",
+          "references.bib": "Bib doc",
+          "chapters/old.tex": "Unsaved edits in old.tex",
+        },
+        dirtyFiles: {
+          "chapters/old.tex": true,
+        },
+        isDirty: true,
+      });
+
+      vi.mocked(draftsApi.renameWorkspaceEntry).mockResolvedValue({
+        path: "chapters/new.tex",
+        name: "new.tex",
+        type: "file",
+        updated_at: new Date().toISOString(),
+      });
+      vi.spyOn(window, "prompt").mockReturnValue("chapters/new.tex");
+
+      render(<WritingSidebar />);
+
+      const renameBtn = screen.getByTestId("rename-file-chapters-old-tex");
+      await act(async () => {
+        fireEvent.click(renameBtn);
+      });
+
+      expect(draftsApi.renameWorkspaceEntry).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "chapters/old.tex",
+        "chapters/new.tex"
+      );
+
+      const state = useWritingStore.getState();
+      expect(state.fileContents["chapters/old.tex"]).toBeUndefined();
+      expect(state.dirtyFiles["chapters/old.tex"]).toBeFalsy();
+      expect(state.openFiles).not.toContain("chapters/old.tex");
+      expect(state.fileContents["chapters/new.tex"]).toBe("Unsaved edits in old.tex");
+      expect(state.dirtyFiles["chapters/new.tex"]).toBe(true);
+      expect(state.openFiles).toContain("chapters/new.tex");
+    });
+
+    it("setDraft with a new draft.id clears cached fileContents, dirtyFiles, and diskModifiedFiles from previous draft", () => {
+      useWritingStore.setState({
+        activeDraftId: "draft-ide-123",
+        openFiles: ["main.tex", "references.bib", "chapters/intro.tex"],
+        activeFile: "chapters/intro.tex",
+        fileContents: {
+          "main.tex": "Doc 1",
+          "references.bib": "Bib 1",
+          "chapters/intro.tex": "Intro 1 from draft 1",
+        },
+        dirtyFiles: {
+          "chapters/intro.tex": true,
+        },
+        diskModifiedFiles: {
+          "chapters/intro.tex": true,
+        },
+        isDirty: true,
+      });
+
+      const nextDraft: Draft = {
+        id: "draft-new-999",
+        user_id: "user-123",
+        title: "Brand New Draft",
+        content: "\\documentclass{article}\n\\begin{document}\nNew Draft Content\n\\end{document}",
+        bib_content: "@article{new,\n  title={New}\n}",
+        format: "latex",
+        version: 1,
+        created_at: "2026-11-15T12:00:00Z",
+        updated_at: "2026-11-15T12:00:00Z",
+      };
+
+      act(() => {
+        useWritingStore.getState().setDraft(nextDraft);
+      });
+
+      const state = useWritingStore.getState();
+      expect(state.activeDraftId).toBe("draft-new-999");
+      expect(state.fileContents["chapters/intro.tex"]).toBeUndefined();
+      expect(state.dirtyFiles["chapters/intro.tex"]).toBeFalsy();
+      expect(state.diskModifiedFiles["chapters/intro.tex"]).toBeFalsy();
+      expect(state.openFiles).toEqual(["main.tex", "references.bib"]);
+      expect(state.activeFile).toBe("main.tex");
+      expect(state.isDirty).toBe(false);
+    });
+
+    it("applyWorkspaceSync invalidates cached content of closed clean files", async () => {
+      useWritingStore.setState({
+        activeDraftId: "draft-ide-123",
+        openFiles: ["main.tex"],
+        activeFile: "main.tex",
+        fileContents: {
+          "main.tex": "Main doc",
+          "references.bib": "Bib doc",
+          "chapters/closed.tex": "Stale cached content",
+        },
+        dirtyFiles: {
+          "chapters/closed.tex": false,
+        },
+      });
+
+      await act(async () => {
+        await useWritingStore.getState().applyWorkspaceSync("draft-ide-123", {
+          updated_files: ["chapters/closed.tex"],
+        });
+      });
+
+      const state = useWritingStore.getState();
+      expect(state.fileContents["chapters/closed.tex"]).toBeUndefined();
+    });
+
+    it("openWorkspaceFile with line on uncached file waits for async fetch before clearing pendingScrollTarget", async () => {
+      let resolveFetch: (val: any) => void;
+      const fetchPromise = new Promise((resolve) => {
+        resolveFetch = resolve;
+      });
+
+      vi.mocked(draftsApi.getWorkspaceFileContent).mockImplementation(async (_id, path) => {
+        if (path === "chapters/slow.tex") {
+          return fetchPromise as any;
+        }
+        return { path, content: "ok", total_lines: 1, size: 2 };
+      });
+
+      useWritingStore.setState({
+        activeDraftId: "draft-ide-123",
+        openFiles: ["main.tex"],
+        activeFile: "main.tex",
+        fileContents: {
+          "main.tex": "Line 1\nLine 2",
+        },
+        pendingScrollTarget: null,
+      });
+
+      render(<WritingEditorPane />);
+
+      let openPromise: Promise<void>;
+      act(() => {
+        openPromise = useWritingStore.getState().openWorkspaceFile("chapters/slow.tex", 24);
+      });
+
+      expect(useWritingStore.getState().pendingScrollTarget).not.toBeNull();
+      expect(useWritingStore.getState().pendingScrollTarget?.line).toBe(24);
+
+      await act(async () => {
+        resolveFetch!({
+          path: "chapters/slow.tex",
+          content: "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7\nLine 8\nLine 9\nLine 10\nLine 11\nLine 12\nLine 13\nLine 14\nLine 15\nLine 16\nLine 17\nLine 18\nLine 19\nLine 20\nLine 21\nLine 22\nLine 23\nLine 24 target",
+          total_lines: 24,
+          size: 200,
+        });
+        await openPromise!;
+      });
+
+      expect(useWritingStore.getState().fileContents["chapters/slow.tex"]).toBeDefined();
+      expect(useWritingStore.getState().pendingScrollTarget).toBeNull();
+    });
+
+    it("saving when only custom workspace file is dirty does NOT call updateDraft", async () => {
+      useWritingStore.setState({
+        activeDraftId: "draft-ide-123",
+        draft: mockDraft,
+        editorTitle: mockDraft.title,
+        editorContent: mockDraft.content,
+        editorBibContent: mockDraft.bib_content || "",
+        openFiles: ["main.tex", "chapters/intro.tex"],
+        activeFile: "chapters/intro.tex",
+        fileContents: {
+          "main.tex": mockDraft.content,
+          "references.bib": mockDraft.bib_content || "",
+          "chapters/intro.tex": "Edited intro only",
+        },
+        dirtyFiles: {
+          "chapters/intro.tex": true,
+        },
+        isDirty: true,
+      });
+
+      vi.mocked(draftsApi.saveWorkspaceFileContent).mockResolvedValue({
+        path: "chapters/intro.tex",
+        content: "Edited intro only",
+        total_lines: 1,
+        version: 1,
+      });
+
+      renderWithRouter(<WritingWorkspace />);
+
+      const saveBtn = screen.getByTestId("save-draft-btn");
+      await act(async () => {
+        fireEvent.click(saveBtn);
+      });
+
+      expect(draftsApi.saveWorkspaceFileContent).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "chapters/intro.tex",
+        "Edited intro only"
+      );
+
+      expect(draftsApi.updateDraft).not.toHaveBeenCalled();
+      expect(useWritingStore.getState().isDirty).toBe(false);
+    });
+  });
 });

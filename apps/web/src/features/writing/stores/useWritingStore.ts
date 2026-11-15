@@ -66,6 +66,8 @@ interface WritingState {
   setWorkspaceFileContent: (path: string, content: string) => void;
   reloadWorkspaceFileFromDisk: (draftId: string, path: string) => Promise<void>;
   keepLocalWorkspaceFile: (path: string) => void;
+  deleteWorkspaceFile: (path: string) => void;
+  renameWorkspaceFile: (oldPath: string, newPath: string) => void;
   applyWorkspaceSync: (
     draftIdOrSync:
       | string
@@ -206,28 +208,35 @@ export const useWritingStore = create<WritingState>((set, get) => ({
 
   setDraft: (draft) =>
     set((state) => {
+      const isDifferentDraft = state.activeDraftId !== draft.id;
       const mainContent = draft.content;
       const bibContent = draft.bib_content || DEFAULT_BIB_CONTENT;
       return {
         activeDraftId: draft.id,
-        activeThreadId: state.activeDraftId === draft.id ? state.activeThreadId : null,
+        activeThreadId: isDifferentDraft ? null : state.activeThreadId,
         draft,
         editorContent: mainContent,
         editorBibContent: bibContent,
-        fileContents: {
-          ...state.fileContents,
-          "main.tex": mainContent,
-          "references.bib": bibContent,
-        },
-        activeFile: "main.tex",
-        openFiles: ["main.tex", "references.bib"],
-        dirtyFiles: {},
-        diskModifiedFiles: {},
-        pendingScrollTarget: null,
+        fileContents: isDifferentDraft
+          ? {
+              "main.tex": mainContent,
+              "references.bib": bibContent,
+            }
+          : {
+              ...state.fileContents,
+              "main.tex": mainContent,
+              "references.bib": bibContent,
+            },
+        workspaceFiles: isDifferentDraft ? [] : state.workspaceFiles,
+        activeFile: isDifferentDraft ? "main.tex" : state.activeFile,
+        openFiles: isDifferentDraft ? ["main.tex", "references.bib"] : state.openFiles,
+        dirtyFiles: isDifferentDraft ? {} : state.dirtyFiles,
+        diskModifiedFiles: isDifferentDraft ? {} : state.diskModifiedFiles,
+        pendingScrollTarget: isDifferentDraft ? null : state.pendingScrollTarget,
         editorTitle: draft.title,
         activeHighlightBox: null,
         executionBadges: [],
-        isDirty: false,
+        isDirty: isDifferentDraft ? false : state.isDirty,
       };
     }),
 
@@ -431,6 +440,103 @@ export const useWritingStore = create<WritingState>((set, get) => ({
     });
   },
 
+  deleteWorkspaceFile: (path: string) => {
+    set((state) => {
+      const matchPrefix = path.endsWith("/") ? path : path + "/";
+      const matches = (p: string) => p === path || p.startsWith(matchPrefix);
+
+      const nextOpenFiles = state.openFiles.filter((f) => !matches(f));
+      const remainingOpen = nextOpenFiles.length > 0 ? nextOpenFiles : ["main.tex"];
+      const nextActive = matches(state.activeFile)
+        ? remainingOpen[0] || "main.tex"
+        : state.activeFile;
+
+      const nextFileContents = { ...state.fileContents };
+      const nextDirtyFiles = { ...state.dirtyFiles };
+      const nextDiskModified = { ...state.diskModifiedFiles };
+
+      for (const key of Object.keys(state.fileContents)) {
+        if (matches(key)) {
+          delete nextFileContents[key];
+        }
+      }
+      for (const key of Object.keys(state.dirtyFiles)) {
+        if (matches(key)) {
+          delete nextDirtyFiles[key];
+        }
+      }
+      for (const key of Object.keys(state.diskModifiedFiles)) {
+        if (matches(key)) {
+          delete nextDiskModified[key];
+        }
+      }
+
+      return {
+        openFiles: remainingOpen,
+        activeFile: nextActive,
+        fileContents: nextFileContents,
+        dirtyFiles: nextDirtyFiles,
+        diskModifiedFiles: nextDiskModified,
+        isDirty: Object.values(nextDirtyFiles).some(Boolean),
+      };
+    });
+  },
+
+  renameWorkspaceFile: (oldPath: string, newPath: string) => {
+    set((state) => {
+      const oldPrefix = oldPath.endsWith("/") ? oldPath : oldPath + "/";
+      const newPrefix = newPath.endsWith("/") ? newPath : newPath + "/";
+      const matches = (p: string) => p === oldPath || p.startsWith(oldPrefix);
+      const remap = (p: string) =>
+        p === oldPath ? newPath : newPrefix + p.slice(oldPrefix.length);
+
+      const nextOpenFiles = state.openFiles.map((f) => (matches(f) ? remap(f) : f));
+      const nextActive = matches(state.activeFile) ? remap(state.activeFile) : state.activeFile;
+
+      const nextFileContents = { ...state.fileContents };
+      const nextDirtyFiles = { ...state.dirtyFiles };
+      const nextDiskModified = { ...state.diskModifiedFiles };
+
+      for (const key of Object.keys(state.fileContents)) {
+        if (matches(key)) {
+          const remapped = remap(key);
+          nextFileContents[remapped] = nextFileContents[key];
+          delete nextFileContents[key];
+        }
+      }
+      for (const key of Object.keys(state.dirtyFiles)) {
+        if (matches(key)) {
+          const remapped = remap(key);
+          nextDirtyFiles[remapped] = nextDirtyFiles[key];
+          delete nextDirtyFiles[key];
+        }
+      }
+      for (const key of Object.keys(state.diskModifiedFiles)) {
+        if (matches(key)) {
+          const remapped = remap(key);
+          nextDiskModified[remapped] = nextDiskModified[key];
+          delete nextDiskModified[key];
+        }
+      }
+
+      const updates: Partial<WritingState> = {
+        openFiles: nextOpenFiles,
+        activeFile: nextActive,
+        fileContents: nextFileContents,
+        dirtyFiles: nextDirtyFiles,
+        diskModifiedFiles: nextDiskModified,
+        isDirty: Object.values(nextDirtyFiles).some(Boolean),
+      };
+      if (nextFileContents["main.tex"] !== undefined) {
+        updates.editorContent = nextFileContents["main.tex"];
+      }
+      if (nextFileContents["references.bib"] !== undefined) {
+        updates.editorBibContent = nextFileContents["references.bib"];
+      }
+      return updates;
+    });
+  },
+
   applyWorkspaceSync: async (
     draftIdOrSync:
       | string
@@ -537,6 +643,13 @@ export const useWritingStore = create<WritingState>((set, get) => ({
           } catch {
             // ignore
           }
+        } else if (!state.openFiles.includes(updatedPath)) {
+          // Closed clean file: purge cached content so next openWorkspaceFile fetches fresh disk content
+          set((s) => {
+            const nextContents = { ...s.fileContents };
+            delete nextContents[updatedPath];
+            return { fileContents: nextContents };
+          });
         }
       }
     }

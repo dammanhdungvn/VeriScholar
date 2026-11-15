@@ -121,11 +121,19 @@ export function WritingEditorPane({
 
   // Jump to specific line when requested by pendingScrollTarget
   useEffect(() => {
-    if (pendingScrollTarget && pendingScrollTarget.path === activeFile) {
+    const isContentLoaded =
+      fileContents[activeFile] !== undefined ||
+      activeFile === "main.tex" ||
+      activeFile === "references.bib";
+    if (
+      pendingScrollTarget &&
+      pendingScrollTarget.path === activeFile &&
+      isContentLoaded
+    ) {
       jumpToLine(pendingScrollTarget.line);
       clearPendingScrollTarget();
     }
-  }, [pendingScrollTarget, activeFile, clearPendingScrollTarget]);
+  }, [pendingScrollTarget, activeFile, fileContents, currentContent, clearPendingScrollTarget]);
 
   // Jump to specific line when requested by Outline or SyncTeX inverse
   useEffect(() => {

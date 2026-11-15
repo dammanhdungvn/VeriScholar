@@ -288,7 +288,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
         editorTitle !== draft.title;
 
       let updated = draft;
-      if (isRootDirty || isDirty) {
+      if (isRootDirty) {
         updated = await draftsApi.updateDraft(activeDraftId, {
           title: editorTitle,
           content: fileContents["main.tex"] ?? editorContent,

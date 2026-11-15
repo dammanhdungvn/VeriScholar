@@ -73,7 +73,8 @@ export function WritingSidebar({
     activeFile,
     setActiveFile,
     openWorkspaceFile,
-    closeWorkspaceTab,
+    deleteWorkspaceFile,
+    renameWorkspaceFile,
     workspaceFiles,
     fetchWorkspaceFiles,
     dirtyFiles,
@@ -169,13 +170,13 @@ export function WritingSidebar({
     if (activeDraftId && draftsApi.deleteWorkspaceEntry) {
       try {
         await draftsApi.deleteWorkspaceEntry(activeDraftId, path);
-        closeWorkspaceTab(path);
+        deleteWorkspaceFile(path);
         fetchWorkspaceFiles(activeDraftId);
       } catch (err) {
         console.error("Failed to delete file:", err);
       }
     } else {
-      closeWorkspaceTab(path);
+      deleteWorkspaceFile(path);
     }
   };
 
@@ -188,12 +189,13 @@ export function WritingSidebar({
     if (activeDraftId && draftsApi.renameWorkspaceEntry) {
       try {
         await draftsApi.renameWorkspaceEntry(activeDraftId, oldPath, trimmed);
-        closeWorkspaceTab(oldPath);
-        openWorkspaceFile(trimmed);
+        renameWorkspaceFile(oldPath, trimmed);
         fetchWorkspaceFiles(activeDraftId);
       } catch (err) {
         console.error("Failed to rename file:", err);
       }
+    } else {
+      renameWorkspaceFile(oldPath, trimmed);
     }
   };
 

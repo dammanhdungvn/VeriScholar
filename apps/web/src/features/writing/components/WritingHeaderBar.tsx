@@ -272,6 +272,7 @@ export function WritingHeaderBar({
           {/* PROMINENT BUTTON 1: Save */}
           <button
             type="button"
+            data-testid="save-draft-btn"
             onClick={onSave}
             disabled={isSaving || !isDirty}
             className="h-8 px-2.5 sm:px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 bg-[#ece8df] dark:bg-[#262420] text-ink dark:text-zinc-200 hover:bg-[#e4dfd4] dark:hover:bg-[#2d2a26] disabled:opacity-40 transition-colors cursor-pointer border border-[#ded8cc] dark:border-[#322f2b]"
