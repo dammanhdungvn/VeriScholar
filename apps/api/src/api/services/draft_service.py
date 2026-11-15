@@ -11,7 +11,7 @@ import zipfile
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
@@ -32,6 +32,7 @@ from api.schemas.draft import (
 )
 from api.services.ai_tracing_service import AITracingService
 from api.services.clsi_latex_compiler import CLSILatexCompiler
+from api.services.writing_workspace_manager import WritingWorkspaceManager
 from core.domain.entities.draft import (
     DraftRole,
     can_call_costly_ai,
@@ -290,6 +291,7 @@ class DraftService:
         clsi_compiler: CLSILatexCompiler | None = None,
         openai_client: Any | None = None,
         graph_rag_service: Any | None = None,
+        workspace_manager: WritingWorkspaceManager | None = None,
     ) -> None:
         self.db = db
         self.ai_tracing = ai_tracing or AITracingService()
@@ -308,6 +310,7 @@ class DraftService:
             latex_compiler = SandboxedLatexCompiler(remote_compiler=remote_compiler)
         self.latex_compiler = latex_compiler
         self.clsi_compiler = clsi_compiler or CLSILatexCompiler(work_dir="/tmp/drafts")
+        self.workspace_manager = workspace_manager or WritingWorkspaceManager()
 
     @asynccontextmanager
     async def _transaction(self) -> AsyncIterator[None]:
@@ -1216,11 +1219,25 @@ class DraftService:
             )
 
         assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        ws_assets = self.workspace_manager.collect_workspace_assets(draft_id)
+
+        asset_map: dict[str, dict[str, Any]] = {}
+        for a in assets:
+            fname = a.get("filename") or a.get("file_name")
+            if fname:
+                asset_map[fname] = a
+        for wa in ws_assets:
+            fname = wa.get("filename") or wa.get("file_name")
+            if fname:
+                asset_map[fname] = wa
+        merged_assets = list(asset_map.values())
+
         result = await self.clsi_compiler.compile(
             draft_id=draft_id,
             main_tex=draft.content,
             bib_content=draft.bib_content,
-            assets=assets,
+            assets=merged_assets,
             clear_cache=clear_cache,
         )
         if result.get("pdf_path") and os.path.exists(result["pdf_path"]):
@@ -1843,3 +1860,186 @@ class DraftService:
         )
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
+
+    async def list_workspace_files(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        user_email: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """List all entries in the draft workspace directory tree."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        return self.workspace_manager.list_files_tree(draft_id)
+
+    async def read_workspace_file(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        rel_path: str,
+        user_email: str | None = None,
+    ) -> dict[str, Any]:
+        """Read text file contents from the draft workspace."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        data = self.workspace_manager.read_text_file(draft_id, rel_path)
+        data["version"] = draft.version
+        return data
+
+    async def write_workspace_file(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        rel_path: str,
+        content: str,
+        user_email: str | None = None,
+    ) -> dict[str, Any]:
+        """Write content to a file in the draft workspace.
+
+        If main.tex or references.bib is modified, mirrors back to DraftModel with OCC
+        version bump and undo snapshot.
+        """
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        if not can_edit_draft_source(role):
+            raise DraftRoleForbiddenError(
+                f"Role '{role.value}' is strictly forbidden from editing draft source"
+            )
+
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        res = self.workspace_manager.write_text_file(draft_id, rel_path, content)
+
+        clean_path = PurePosixPath(rel_path.strip()).as_posix()
+        if clean_path in ("main.tex", "./main.tex"):
+            async with self._transaction():
+                draft.previous_snapshot = {
+                    "undo": {
+                        "content": draft.content,
+                        "bib_content": draft.bib_content,
+                        "version": draft.version,
+                        "saved_at": datetime.now(UTC).isoformat(),
+                    },
+                    "redo": None,
+                }
+                draft.content = content
+                draft.version += 1
+                draft.updated_at = datetime.now(UTC)
+            self._draft_pdf_cache.pop(draft_id, None)
+            if self.db and not isinstance(self.db, (Mock, MagicMock)):
+                await self.db.refresh(draft)
+        elif clean_path in ("references.bib", "./references.bib"):
+            async with self._transaction():
+                draft.previous_snapshot = {
+                    "undo": {
+                        "content": draft.content,
+                        "bib_content": draft.bib_content,
+                        "version": draft.version,
+                        "saved_at": datetime.now(UTC).isoformat(),
+                    },
+                    "redo": None,
+                }
+                draft.bib_content = content
+                draft.version += 1
+                draft.updated_at = datetime.now(UTC)
+            self._draft_pdf_cache.pop(draft_id, None)
+            if self.db and not isinstance(self.db, (Mock, MagicMock)):
+                await self.db.refresh(draft)
+
+        res["version"] = draft.version
+        return res
+
+    async def create_workspace_folder(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        rel_path: str,
+        user_email: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a folder in the draft workspace."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        if not can_edit_draft_source(role):
+            raise DraftRoleForbiddenError(
+                f"Role '{role.value}' is strictly forbidden from editing draft workspace"
+            )
+
+        await self.workspace_manager.ensure_workspace(draft)
+        return self.workspace_manager.create_folder(draft_id, rel_path)
+
+    async def rename_workspace_entry(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        old_path: str,
+        new_path: str,
+        user_email: str | None = None,
+    ) -> dict[str, Any]:
+        """Rename or move a file or folder in the draft workspace."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        if not can_edit_draft_source(role):
+            raise DraftRoleForbiddenError(
+                f"Role '{role.value}' is strictly forbidden from editing draft workspace"
+            )
+
+        await self.workspace_manager.ensure_workspace(draft)
+        return self.workspace_manager.rename_entry(draft_id, old_path, new_path)
+
+    async def delete_workspace_entry(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        rel_path: str,
+        user_email: str | None = None,
+    ) -> dict[str, Any]:
+        """Delete a file or folder in the draft workspace."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        if not can_edit_draft_source(role):
+            raise DraftRoleForbiddenError(
+                f"Role '{role.value}' is strictly forbidden from editing draft workspace"
+            )
+
+        await self.workspace_manager.ensure_workspace(draft)
+        return self.workspace_manager.delete_entry(draft_id, rel_path)

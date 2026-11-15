@@ -101,7 +101,8 @@ class CLSILatexCompiler:
                     with open(real_target, "wb") as f:
                         f.write(content)
             elif storage_path and os.path.isfile(storage_path):
-                shutil.copyfile(storage_path, real_target)
+                if os.path.realpath(storage_path) != real_target:
+                    shutil.copyfile(storage_path, real_target)
 
             if real_target.lower().endswith(".webp"):
                 try:
@@ -245,9 +246,13 @@ class CLSILatexCompiler:
                         byte_size = 1
 
                 try:
-                    safe_relpath = sanitize_and_validate_asset_relpath(
-                        raw_filename, file_size_bytes=max(byte_size, 1)
-                    )
+                    clean_raw = raw_filename.strip()
+                    if clean_raw == ".latexmkrc":
+                        safe_relpath = ".latexmkrc"
+                    else:
+                        safe_relpath = sanitize_and_validate_asset_relpath(
+                            raw_filename, file_size_bytes=max(byte_size, 1)
+                        )
                 except (ZipSlipSecurityError, ValueError) as exc:
                     logger.warning(
                         "Skipping invalid or unsafe asset filename",
@@ -260,7 +265,7 @@ class CLSILatexCompiler:
                     continue
 
                 targets = [os.path.join(draft_dir, safe_relpath)]
-                if "/" not in safe_relpath:
+                if "/" not in safe_relpath and not safe_relpath.startswith("."):
                     # Also mirror flat root assets into figures/ for includegraphics compatibility
                     targets.append(os.path.join(figures_dir, safe_relpath))
 

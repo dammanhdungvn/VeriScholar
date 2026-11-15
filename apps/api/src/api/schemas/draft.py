@@ -426,3 +426,62 @@ class DraftCompileClearCacheResponse(BaseModel):
     pdf_preview_url: str | None = None
     logs: str = ""
     diagnostics: list[dict] = Field(default_factory=list)
+
+
+class WorkspaceFileNodeSchema(BaseModel):
+    """File or folder node in the draft workspace directory tree."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    path: str = Field(description="Relative path of file or folder within workspace.")
+    name: str = Field(description="Name of the file or folder.")
+    type: Literal["file", "directory"] = Field(description="Node type.")
+    size: int = Field(default=0, ge=0, description="Size in bytes (0 for directories).")
+    is_text: bool = Field(default=True, description="Whether file is editable text.")
+    is_build_artifact: bool = Field(
+        default=False,
+        description="Whether file is a compiler build/cache artifact.",
+    )
+    updated_at: str | datetime = Field(description="ISO 8601 timestamp of last modification.")
+    children: list[WorkspaceFileNodeSchema] | None = Field(
+        default=None,
+        description="Optional nested children.",
+    )
+
+
+class WorkspaceFileContentResponse(BaseModel):
+    """Content and metadata for a workspace file."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    path: str = Field(description="Relative path of the file.")
+    content: str = Field(description="Text content of the file.")
+    total_lines: int = Field(ge=0, description="Total line count in the file.")
+    size: int = Field(ge=0, description="Size in bytes.")
+    version: int | None = Field(default=None, description="Draft OCC version if mirrored.")
+
+
+class WorkspaceFileWriteRequest(BaseModel):
+    """Payload to write or overwrite a text file in the draft workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(description="Relative path of the target file.")
+    content: str = Field(description="Full text content to write.")
+
+
+class WorkspaceMkdirRequest(BaseModel):
+    """Payload to create a directory in the draft workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(description="Relative path of the directory to create.")
+
+
+class WorkspaceRenameRequest(BaseModel):
+    """Payload to rename or move a file or folder in the draft workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    old_path: str = Field(description="Current relative path of the file or directory.")
+    new_path: str = Field(description="New relative path of the file or directory.")

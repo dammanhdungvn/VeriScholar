@@ -211,6 +211,7 @@ class Settings(BaseSettings):
     # Storage settings (CAS Physical Blobs & Rotating Logs)
     STORAGE_DIR: Path = ROOT_DIR / "storage" / "blobs"
     LOGS_DIR: Path = ROOT_DIR / "storage" / "logs"
+    WRITING_WORKSPACES_DIR: str = "./storage/writing_workspaces"
 
     @model_validator(mode="after")
     def resolve_storage_dir_alias(self) -> "Settings":
