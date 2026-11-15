@@ -10,9 +10,14 @@ from uuid import UUID, uuid4
 
 import structlog
 
+from api.agents.openai_reasoning import (
+    build_responses_reasoning_param,
+    extract_chat_completion_delta_parts,
+    iter_responses_reasoning_and_text_deltas,
+    requires_responses_api_for_tools,
+)
 from api.core.config import (
     get_openai_dispatch_params,
-    is_reasoning_first_model,
     resolve_openai_model,
     settings,
 )
@@ -447,6 +452,8 @@ class GraphAgent:
                     yield ev
                 return
             except Exception as exc:
+                if requires_responses_api_for_tools(canonical_model):
+                    raise exc
                 err_str = str(exc).lower()
                 if (
                     "404" in err_str
@@ -485,29 +492,7 @@ class GraphAgent:
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute turns via OpenAI Responses API."""
         tools = self.get_responses_tool_definitions()
-
-        effort_raw = ""
-        if effective_reasoning is not None:
-            if hasattr(effective_reasoning, "value"):
-                effort_raw = str(effective_reasoning.value).strip().lower()
-            else:
-                effort_raw = str(effective_reasoning).strip().lower()
-
-        effort_norm: str | None = None
-        if effort_raw in ("extra_high", "xhigh", "max", "high"):
-            effort_norm = "high"
-        elif effort_raw in ("low", "light"):
-            effort_norm = "low"
-        elif effort_raw == "medium":
-            effort_norm = "medium"
-        elif effort_raw in ("off", "none"):
-            effort_norm = "off"
-
-        reasoning_param: dict[str, Any] | None = None
-        if effort_norm in ("low", "medium", "high"):
-            reasoning_param = {"effort": effort_norm}
-        elif is_reasoning_first_model(canonical_model):
-            reasoning_param = {"effort": "medium"}
+        reasoning_param = build_responses_reasoning_param(canonical_model, effective_reasoning)
 
         if conversation_history:
             history_inputs = []
@@ -546,6 +531,7 @@ class GraphAgent:
             turn_tokens: list[str] = []
             tool_calls: list[dict[str, Any]] = []
             active_tool_call: dict[str, Any] | None = None
+            has_prior_summary = False
 
             async for chunk in _resolve_stream(stream_resp):
                 chunk_type = getattr(chunk, "type", None) or (
@@ -569,18 +555,26 @@ class GraphAgent:
                 if c_id and not previous_response_id:
                     previous_response_id = c_id
 
-                # Reasoning delta
-                if chunk_type in ("response.reasoning_text.delta", "response.reasoning.delta"):
-                    delta = getattr(chunk, "delta", None)
-                    if isinstance(delta, str) and delta:
+                # Reasoning & text deltas
+                deltas = iter_responses_reasoning_and_text_deltas(chunk, has_prior_summary)
+                for d in deltas:
+                    if d["type"] == "reasoning":
+                        has_prior_summary = True
                         yield {
                             "type": "reasoning",
                             "event": "reasoning",
-                            "data": {"content": delta},
+                            "data": {"content": d["text"], "text": d["text"]},
+                        }
+                    elif d["type"] == "delta":
+                        turn_tokens.append(d["text"])
+                        yield {
+                            "type": "delta",
+                            "event": "delta",
+                            "data": {"content": d["text"], "text": d["text"]},
                         }
 
                 # Tool call added
-                elif chunk_type == "response.output_item.added":
+                if chunk_type == "response.output_item.added":
                     item = (
                         getattr(chunk, "item", None)
                         or (chunk.get("item") if isinstance(chunk, dict) else None)
@@ -651,40 +645,26 @@ class GraphAgent:
                                     }
                                 )
 
-                # Text delta
-                elif chunk_type in ("response.output_text.delta", "response.text.delta"):
-                    delta = getattr(chunk, "delta", None) or (
-                        chunk.get("delta") if isinstance(chunk, dict) else None
-                    )
-                    if isinstance(delta, str) and delta:
-                        turn_tokens.append(delta)
-                        yield {
-                            "type": "delta",
-                            "event": "delta",
-                            "data": {"content": delta},
-                        }
-
                 # Fallback support for choices structure
                 choices = getattr(chunk, "choices", None)
                 if choices and isinstance(choices, (list, tuple)):
                     choice = choices[0]
                     delta = getattr(choice, "delta", None)
                     if delta is not None:
-                        r_text = getattr(delta, "reasoning_content", None)
-                        if isinstance(r_text, str) and r_text:
-                            yield {
-                                "type": "reasoning",
-                                "event": "reasoning",
-                                "data": {"content": r_text},
-                            }
-                        c_text = getattr(delta, "content", None)
-                        if isinstance(c_text, str) and c_text:
-                            turn_tokens.append(c_text)
-                            yield {
-                                "type": "delta",
-                                "event": "delta",
-                                "data": {"content": c_text},
-                            }
+                        for part in extract_chat_completion_delta_parts(delta):
+                            if part["type"] == "reasoning":
+                                yield {
+                                    "type": "reasoning",
+                                    "event": "reasoning",
+                                    "data": {"content": part["text"], "text": part["text"]},
+                                }
+                            elif part["type"] == "delta":
+                                turn_tokens.append(part["text"])
+                                yield {
+                                    "type": "delta",
+                                    "event": "delta",
+                                    "data": {"content": part["text"], "text": part["text"]},
+                                }
                         tc_list = getattr(delta, "tool_calls", None)
                         if (
                             tc_list
@@ -858,21 +838,20 @@ class GraphAgent:
                 choice = choices[0]
                 delta = getattr(choice, "delta", None)
                 if delta is not None:
-                    r_text = getattr(delta, "reasoning_content", None)
-                    if isinstance(r_text, str) and r_text:
-                        yield {
-                            "type": "reasoning",
-                            "event": "reasoning",
-                            "data": {"content": r_text},
-                        }
-                    c_text = getattr(delta, "content", None)
-                    if isinstance(c_text, str) and c_text:
-                        turn_tokens.append(c_text)
-                        yield {
-                            "type": "delta",
-                            "event": "delta",
-                            "data": {"content": c_text},
-                        }
+                    for part in extract_chat_completion_delta_parts(delta):
+                        if part["type"] == "reasoning":
+                            yield {
+                                "type": "reasoning",
+                                "event": "reasoning",
+                                "data": {"content": part["text"], "text": part["text"]},
+                            }
+                        elif part["type"] == "delta":
+                            turn_tokens.append(part["text"])
+                            yield {
+                                "type": "delta",
+                                "event": "delta",
+                                "data": {"content": part["text"], "text": part["text"]},
+                            }
                     tc_list = getattr(delta, "tool_calls", None)
                     if (
                         tc_list

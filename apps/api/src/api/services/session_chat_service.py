@@ -34,6 +34,7 @@ from api.schemas.session import (
 )
 from api.services.ai_tracing_service import (
     AITracingService,
+    build_reasoning_trace_metadata,
     format_ragflow_retrieval_io,
 )
 from api.services.embedding_service import EmbeddingService
@@ -3996,16 +3997,54 @@ class SessionChatService:
                     fin_span.set_output(task_plan)
                     decomp_span.set_output(task_plan)
 
-            # Transparent CoT Reasoning Stream (Reasoning tokens - Step 1)
-            step1 = (
-                f"• [Bước 1 — Phân tích ý định & câu hỏi]: Xác định trọng tâm nghiên cứu và "
-                f"phân loại ý định học thuật '{intent.value}' cho truy vấn '{request.question}' "
-                f"(Model: {resolved_model}, Reasoning: {effort_str})."
+            # Evaluate LLM capability prior to emitting static CoT steps
+            is_openai_mocked = False
+            try:
+                from openai.resources.chat.completions import AsyncCompletions
+
+                create_method = getattr(AsyncCompletions, "create", None)
+                if create_method is not None and (
+                    "mock" in type(create_method).__name__.lower()
+                    or hasattr(create_method, "mock_calls")
+                    or getattr(create_method, "_is_mock", False)
+                ):
+                    is_openai_mocked = True
+            except Exception:
+                pass
+
+            is_mocked_client = (
+                client is not None
+                and (
+                    "mock" in type(client).__name__.lower()
+                    or hasattr(client, "_mock_new_parent")
+                    or hasattr(client, "mock_calls")
+                    or getattr(client, "_is_mock", False)
+                )
+                or httpx.AsyncClient.__name__ != "AsyncClient"
+                or "mock" in httpx.AsyncClient.__name__.lower()
+                or getattr(httpx.AsyncClient, "_is_mock", False)
+                or self.openai_client is not None
+                or is_openai_mocked
             )
-            thought_parts.append(step1 + "\n")
-            evt_step1 = emit("thought", {"type": "thought", "thought": step1 + "\n"})
-            if evt_step1:
-                yield evt_step1
+            is_test_env = settings.ENVIRONMENT == "test" or "InMemory" in type(self.db).__name__
+            has_llm_key = bool(effective_api_key and effective_api_key.strip())
+            can_use_llm = (
+                intent != IntentType.AMBIGUOUS_ROADMAP
+                and (has_llm_key or is_mocked_client)
+                and (not is_test_env or is_mocked_client)
+            )
+
+            # Transparent CoT Reasoning Stream (Step 1 gated on non-LLM paths)
+            if not can_use_llm:
+                step1 = (
+                    f"• [Bước 1 — Phân tích ý định & câu hỏi]: Xác định trọng tâm nghiên cứu và "
+                    f"phân loại ý định '{intent.value}' cho '{request.question}' "
+                    f"(Model: {resolved_model}, Reasoning: {effort_str})."
+                )
+                thought_parts.append(step1 + "\n")
+                evt_step1 = emit("thought", {"type": "thought", "thought": step1 + "\n"})
+                if evt_step1:
+                    yield evt_step1
 
             if interactive_options:
                 evt_opts = emit("interactive_options", interactive_options)
@@ -4196,20 +4235,27 @@ class SessionChatService:
                             if evt_crag:
                                 yield evt_crag
 
-                        # Multi-step academic Reasoning Trace (Steps 2, 3, 4)
-                        reasoning_trace = self._build_structured_reasoning_trace(
-                            question=request.question,
-                            intent=intent,
-                            active_documents=active_documents,
-                            selected_chunks=selected_chunks,
-                            model=resolved_model,
-                            reasoning_effort=effort_str,
-                        )
-                        for step in reasoning_trace[1:]:
-                            thought_parts.append(step + "\n")
-                            evt_step = emit("thought", {"type": "thought", "thought": step + "\n"})
-                            if evt_step:
-                                yield evt_step
+                        # Determine if real LLM generation should be executed
+                        should_use_llm = can_use_llm and not crag_abstain
+
+                        # Multi-step academic Reasoning Trace (Steps 2, 3, 4 gated on non-LLM)
+                        if not should_use_llm:
+                            reasoning_trace = self._build_structured_reasoning_trace(
+                                question=request.question,
+                                intent=intent,
+                                active_documents=active_documents,
+                                selected_chunks=selected_chunks,
+                                model=resolved_model,
+                                reasoning_effort=effort_str,
+                            )
+                            for step in reasoning_trace[1:]:
+                                thought_parts.append(step + "\n")
+                                evt_step = emit(
+                                    "thought",
+                                    {"type": "thought", "thought": step + "\n"},
+                                )
+                                if evt_step:
+                                    yield evt_step
 
                         # Synthesize subgraph
                         with self.ai_tracing.span(
@@ -4229,45 +4275,6 @@ class SessionChatService:
                                 as_type="chain",
                             ) as specific_synth_span:
                                 start_time = time.perf_counter()
-                                is_openai_mocked = False
-                                try:
-                                    from openai.resources.chat.completions import AsyncCompletions
-
-                                    create_method = getattr(AsyncCompletions, "create", None)
-                                    if create_method is not None and (
-                                        "mock" in type(create_method).__name__.lower()
-                                        or hasattr(create_method, "mock_calls")
-                                        or getattr(create_method, "_is_mock", False)
-                                    ):
-                                        is_openai_mocked = True
-                                except Exception:
-                                    pass
-
-                                is_mocked_client = (
-                                    client is not None
-                                    and (
-                                        "mock" in type(client).__name__.lower()
-                                        or hasattr(client, "_mock_new_parent")
-                                        or hasattr(client, "mock_calls")
-                                        or getattr(client, "_is_mock", False)
-                                    )
-                                    or httpx.AsyncClient.__name__ != "AsyncClient"
-                                    or "mock" in httpx.AsyncClient.__name__.lower()
-                                    or getattr(httpx.AsyncClient, "_is_mock", False)
-                                    or self.openai_client is not None
-                                    or is_openai_mocked
-                                )
-                                is_test_env = (
-                                    settings.ENVIRONMENT == "test"
-                                    or "InMemory" in type(self.db).__name__
-                                )
-                                has_llm_key = bool(effective_api_key and effective_api_key.strip())
-                                should_use_llm = (
-                                    intent != IntentType.AMBIGUOUS_ROADMAP
-                                    and not crag_abstain
-                                    and (has_llm_key or is_mocked_client)
-                                    and (not is_test_env or is_mocked_client)
-                                )
 
                                 model_name = (
                                     resolved_model if should_use_llm else "socratic_fallback"
@@ -4275,15 +4282,24 @@ class SessionChatService:
                                 provider = "openai" if should_use_llm else "socratic"
                                 chat_span_name = f"chat {provider}/{model_name}"
 
+                                gen_metadata = {
+                                    "should_use_llm": should_use_llm,
+                                    "intent": intent.value,
+                                    "skill": selected_skill,
+                                }
+                                gen_metadata.update(
+                                    build_reasoning_trace_metadata(
+                                        model=model_name,
+                                        reasoning_effort=effort_str if should_use_llm else None,
+                                        thought_duration_seconds=None,
+                                    )
+                                )
+
                                 gen_span = self.ai_tracing.generation(
                                     name=chat_span_name,
                                     model=model_name,
                                     input=request.question,
-                                    metadata={
-                                        "should_use_llm": should_use_llm,
-                                        "intent": intent.value,
-                                        "skill": selected_skill,
-                                    },
+                                    metadata=gen_metadata,
                                 )
                                 gen_span.__enter__()
 
@@ -4448,7 +4464,11 @@ class SessionChatService:
 
                                             evt_type = agent_evt.get("type")
                                             if evt_type == "reasoning":
-                                                thought_txt = agent_evt.get("content", "")
+                                                thought_txt = agent_evt.get("content", "") or (
+                                                    agent_evt.get("data", {}).get("content", "")
+                                                    if isinstance(agent_evt.get("data"), dict)
+                                                    else ""
+                                                )
                                                 if thought_txt:
                                                     thought_parts.append(thought_txt)
                                                     evt_th = emit(
@@ -4585,6 +4605,27 @@ class SessionChatService:
 
                                 # Fallback or Test Environment or crag_abstain: Socratic Response
                                 if not answer_parts and finish_reason != "interrupted":
+                                    has_step1 = any(
+                                        "Bước 1" in t or "Step 1" in t for t in thought_parts
+                                    )
+                                    if not has_step1:
+                                        fb_trace = self._build_structured_reasoning_trace(
+                                            question=request.question,
+                                            intent=intent,
+                                            active_documents=active_documents,
+                                            selected_chunks=selected_chunks,
+                                            model=resolved_model,
+                                            reasoning_effort=effort_str,
+                                        )
+                                        for st in fb_trace:
+                                            thought_parts.append(st + "\n")
+                                            evt_st = emit(
+                                                "thought",
+                                                {"type": "thought", "thought": st + "\n"},
+                                            )
+                                            if evt_st:
+                                                yield evt_st
+
                                     full_text, refined_citations = self._generate_answer_by_intent(
                                         intent=intent,
                                         question=request.question,
