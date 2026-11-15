@@ -748,7 +748,7 @@ export function SessionsManagerPage({
                               disabled={isSubmittingRename}
                               onClick={() => handleSaveRename(session)}
                               className="p-1 text-emerald-600 hover:bg-emerald-500/10 rounded cursor-pointer"
-                              title="Lưu (Enter)"
+                              title="Save (Enter)"
                             >
                               <Check className="w-3.5 h-3.5" />
                             </button>
@@ -756,7 +756,7 @@ export function SessionsManagerPage({
                               type="button"
                               onClick={() => setEditingSessionId(null)}
                               className="p-1 text-muted hover:text-ink rounded cursor-pointer"
-                              title="Hủy (Esc)"
+                              title="Cancel (Esc)"
                             >
                               <X className="w-3.5 h-3.5" />
                             </button>

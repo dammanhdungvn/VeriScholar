@@ -385,6 +385,44 @@ describe("Taskbar Omnichannel Filter & 3-Zone Cabinet Layout", () => {
     expect(screen.queryByText("Older Active Discussion")).not.toBeInTheDocument();
   });
 
+  it("does not allow a newer archived writing session to hide an older active writing session in Recents", () => {
+    const mixedSessions: SessionItem[] = [
+      {
+        id: "w-active-older",
+        title: "Active Manuscript Thread",
+        document_ids: [],
+        workspace_type: "writing",
+        draft_id: "draft-mixed-1",
+        message_count: 2,
+        version: 1,
+        is_archived: false,
+        created_at: "2026-11-14T08:00:00Z",
+        updated_at: "2026-11-14T08:00:00Z",
+      },
+      {
+        id: "w-archived-newer",
+        title: "Archived Manuscript Thread",
+        document_ids: [],
+        workspace_type: "writing",
+        draft_id: "draft-mixed-1",
+        message_count: 5,
+        version: 1,
+        is_archived: true,
+        created_at: "2026-11-14T12:00:00Z",
+        updated_at: "2026-11-14T12:00:00Z",
+      },
+    ];
+
+    render(
+      <MemoryRouter>
+        <DashboardTaskbar sessions={mixedSessions} />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText("Active Manuscript Thread")).toBeInTheDocument();
+    expect(screen.queryByText("Archived Manuscript Thread")).not.toBeInTheDocument();
+  });
+
   it("shows Archive button in context menu and calls batchArchiveSessions([id], true)", async () => {
     const batchArchiveSpy = vi.spyOn(sessionsApi, "batchArchiveSessions").mockResolvedValue({
       affected_count: 1,

@@ -300,6 +300,7 @@ function DashboardTaskbarContent({
       const bestByDraft = new Map<string, SessionItem>();
       for (const s of sessions) {
         if ((s.workspace_type ?? "reading") !== "writing" || !s.draft_id) continue;
+        if (s.is_archived) continue;
         const existing = bestByDraft.get(s.draft_id);
         if (!existing) {
           bestByDraft.set(s.draft_id, s);
@@ -701,7 +702,7 @@ function DashboardTaskbarContent({
                             disabled={isSubmittingRename}
                             onClick={() => handleSaveRename(session.id)}
                             className="p-1 text-emerald-600 hover:bg-emerald-500/10 rounded cursor-pointer"
-                            title="Lưu (Enter)"
+                            title="Save (Enter)"
                           >
                             <Check className="w-3.5 h-3.5" />
                           </button>
@@ -709,7 +710,7 @@ function DashboardTaskbarContent({
                             type="button"
                             onClick={() => setEditingSessionId(null)}
                             className="p-1 text-muted hover:text-ink rounded cursor-pointer"
-                            title="Hủy (Esc)"
+                            title="Cancel (Esc)"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
