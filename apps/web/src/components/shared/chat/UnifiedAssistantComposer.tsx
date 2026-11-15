@@ -319,6 +319,13 @@ export function UnifiedAssistantComposer({
     } else {
       onSend(textToSend);
     }
+
+    if (controlledActiveSkill === undefined) {
+      setInternalActiveSkill(null);
+    }
+    if (controlledMentions === undefined) {
+      setInternalMentions([]);
+    }
   };
 
   const handleSelectModel = (modelId: string) => {
@@ -495,11 +502,11 @@ export function UnifiedAssistantComposer({
               data-testid="send-msg-btn"
               onClick={handleSend}
               disabled={!canSend && !isGenerating}
-              aria-label={isGenerating ? "Đang xử lý..." : (sendAriaLabel || "Send prompt")}
+              aria-label={isGenerating ? "Processing..." : (sendAriaLabel || "Send prompt")}
               title={
                 sendTitle ||
                 (isGenerating
-                  ? "Đang xử lý..."
+                  ? "Processing..."
                   : canSend
                   ? `${sendAriaLabel || "Send prompt"} (Enter)`
                   : "Type a prompt to send")

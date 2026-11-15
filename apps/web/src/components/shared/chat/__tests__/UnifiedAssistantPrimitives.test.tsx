@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
@@ -462,7 +463,7 @@ describe("UnifiedAssistantComposer", () => {
       />
     );
 
-    const sendBtn = screen.getByRole("button", { name: "Đang xử lý..." });
+    const sendBtn = screen.getByRole("button", { name: "Processing..." });
     expect(sendBtn).toBeInTheDocument();
   });
 
@@ -479,6 +480,68 @@ describe("UnifiedAssistantComposer", () => {
 
     expect(screen.getByTestId("quick-chips")).toBeInTheDocument();
     expect(screen.getByTestId("attach-btn")).toBeInTheDocument();
+  });
+
+  it("resets internalActiveSkill and internalMentions on send in uncontrolled mode", () => {
+    const onSend = vi.fn();
+    const TestHost = () => {
+      const [val, setVal] = useState("");
+      return (
+        <UnifiedAssistantComposer
+          value={val}
+          onChange={setVal}
+          onSend={onSend}
+          skills={[
+            {
+              name: "brainstorming",
+              command: "/brainstorming",
+              description: "Explore ideas and angles",
+              category: "workflow",
+            },
+          ]}
+          workspacePaths={[
+            {
+              path: "chapters/ch1.tex",
+              isDir: false,
+            },
+          ]}
+        />
+      );
+    };
+
+    render(<TestHost />);
+
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+
+    // 1. Activate skill via slash menu
+    fireEvent.change(textarea, { target: { value: "/" } });
+    fireEvent.keyDown(textarea, { key: "ArrowDown" });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+
+    expect(screen.getByTestId("active-skill-chip")).toBeInTheDocument();
+
+    // 2. Select mention from @ menu
+    fireEvent.change(textarea, { target: { value: "@" } });
+    fireEvent.click(screen.getByText("chapters/ch1.tex"));
+
+    expect(screen.getByTestId("mention-pill-chapters/ch1.tex")).toBeInTheDocument();
+
+    // 3. Submit prompt
+    fireEvent.change(textarea, { target: { value: "Review chapter" } });
+    const sendBtn = screen.getByTestId("send-msg-btn");
+    fireEvent.click(sendBtn);
+
+    expect(onSend).toHaveBeenCalledWith(
+      "Review chapter",
+      expect.objectContaining({
+        activeSkill: "brainstorming",
+        mentions: expect.arrayContaining(["chapters/ch1.tex"]),
+      })
+    );
+
+    // Verify uncontrolled chips are cleared after send
+    expect(screen.queryByTestId("active-skill-chip")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("mention-pill-chapters/ch1.tex")).not.toBeInTheDocument();
   });
 });
 
