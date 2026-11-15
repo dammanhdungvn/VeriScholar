@@ -130,6 +130,8 @@ class SessionHistoryItem(BaseModel):
     folder_id: UUID | None = None
     target_route: str | None = None
     message_count: int = 0
+    draft_title: str | None = None
+    folder_name: str | None = None
     created_at: datetime
     updated_at: datetime
 

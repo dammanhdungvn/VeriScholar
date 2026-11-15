@@ -305,6 +305,7 @@ class SessionService:
         page: int = 1,
         per_page: int = 20,
         include_archived: bool = False,
+        archived_only: bool = False,
         query: str | None = None,
         workspace_type: str = "all",
         draft_id: UUID | None = None,
@@ -312,7 +313,9 @@ class SessionService:
     ) -> tuple[list[SessionHistoryItem], int]:
         """List sessions belonging to user with pagination, search, and workspace filters."""
         stmt = select(ResearchSessionModel).where(ResearchSessionModel.user_id == user_id)
-        if not include_archived:
+        if archived_only:
+            stmt = stmt.where(ResearchSessionModel.is_archived.is_(True))
+        elif not include_archived:
             stmt = stmt.where(ResearchSessionModel.is_archived.is_(False))
         if query and query.strip():
             stmt = stmt.where(ResearchSessionModel.title.ilike(f"%{query.strip()}%"))
@@ -368,6 +371,22 @@ class SessionService:
         )
         graph_msg_counts_map = dict(graph_msg_counts_res.all())
 
+        draft_ids = list({s.draft_id for s in sessions if s.draft_id is not None})
+        draft_title_map: dict[UUID, str] = {}
+        if draft_ids:
+            draft_rows = await self.db.execute(
+                select(DraftModel.id, DraftModel.title).where(DraftModel.id.in_(draft_ids))
+            )
+            draft_title_map = dict(draft_rows.all())
+
+        folder_ids = list({s.folder_id for s in sessions if s.folder_id is not None})
+        folder_name_map: dict[UUID, str] = {}
+        if folder_ids:
+            folder_rows = await self.db.execute(
+                select(FolderModel.id, FolderModel.name).where(FolderModel.id.in_(folder_ids))
+            )
+            folder_name_map = dict(folder_rows.all())
+
         items = [
             SessionHistoryItem(
                 id=s.id,
@@ -386,6 +405,8 @@ class SessionService:
                     + draft_msg_counts_map.get(s.id, 0)
                     + graph_msg_counts_map.get(s.id, 0)
                 ),
+                draft_title=draft_title_map.get(s.draft_id) if s.draft_id else None,
+                folder_name=folder_name_map.get(s.folder_id) if s.folder_id else None,
             )
             for s in sessions
         ]

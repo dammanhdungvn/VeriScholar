@@ -487,6 +487,7 @@ async def list_sessions(
     include_archived: bool = Query(
         False, description="Bao gồm cả các phiên đã lưu trữ quá hạn TTL"
     ),
+    archived_only: bool = Query(False, description="Chỉ lấy các phiên nghiên cứu đã lưu trữ"),
     q: str | None = Query(None, description="Từ khóa tìm kiếm theo tiêu đề phiên"),
     workspace_type: Literal["all", "reading", "writing", "graph"] = Query(
         "all", description="Bộ lọc loại không gian làm việc (all, reading, writing, graph)"
@@ -502,6 +503,7 @@ async def list_sessions(
         page=page,
         per_page=per_page,
         include_archived=include_archived,
+        archived_only=archived_only,
         query=q,
         workspace_type=workspace_type,
         draft_id=draft_id,

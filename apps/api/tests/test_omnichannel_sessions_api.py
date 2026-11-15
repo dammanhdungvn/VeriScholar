@@ -623,3 +623,139 @@ async def test_session_add_document_supports_searched_paper_source_type(
     assert res_detail.status_code == 200
     docs = res_detail.json()["data"]["documents"]
     assert any(d["id"] == data["document_id"] for d in docs)
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_archived_only_and_context_titles(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+):
+    """Test archived_only filter pagination across workspaces and draft_title/folder_name enrichment."""
+    # 1. Create a Draft ("NeurIPS Paper") -> create writing thread
+    res_draft = await async_client.post(
+        "/api/v1/drafts",
+        headers=auth_headers,
+        json={"title": "NeurIPS Paper"},
+    )
+    assert res_draft.status_code == 201
+    draft_id = res_draft.json()["data"]["id"]
+
+    res_writing = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={
+            "title": "Writing Thread NeurIPS",
+            "workspace_type": "writing",
+            "draft_id": draft_id,
+        },
+    )
+    assert res_writing.status_code == 201
+    writing_id = res_writing.json()["data"]["id"]
+
+    # 2. Create a Folder ("Transformers") -> create graph thread
+    res_folder = await async_client.post(
+        "/api/v1/folders",
+        headers=auth_headers,
+        json={"name": "Transformers"},
+    )
+    assert res_folder.status_code == 201
+    folder_id = res_folder.json()["data"]["id"]
+
+    res_graph = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={
+            "title": "Graph Thread Transformers",
+            "workspace_type": "graph",
+            "folder_id": folder_id,
+        },
+    )
+    assert res_graph.status_code == 201
+    graph_id = res_graph.json()["data"]["id"]
+
+    # 3. Create a reading session
+    res_reading = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={"title": "Active Reading Session", "workspace_type": "reading"},
+    )
+    assert res_reading.status_code == 201
+    reading_id = res_reading.json()["data"]["id"]
+
+    # Verify context enrichment on active sessions before archiving
+    res_active = await async_client.get("/api/v1/sessions", headers=auth_headers)
+    assert res_active.status_code == 200
+    active_items_by_id = {item["id"]: item for item in res_active.json()["data"]}
+    assert active_items_by_id[writing_id]["draft_title"] == "NeurIPS Paper"
+    assert active_items_by_id[graph_id]["folder_name"] == "Transformers"
+    assert active_items_by_id[reading_id].get("draft_title") is None
+    assert active_items_by_id[reading_id].get("folder_name") is None
+
+    # 4. Archive writing and graph threads via /sessions:batch-archive
+    res_archive = await async_client.post(
+        "/api/v1/sessions:batch-archive",
+        headers=auth_headers,
+        json={"ids": [writing_id, graph_id], "is_archived": True},
+    )
+    assert res_archive.status_code == 200
+
+    # 5. GET /api/v1/sessions (default) returns only active reading session, excludes archived items
+    res_default = await async_client.get("/api/v1/sessions", headers=auth_headers)
+    assert res_default.status_code == 200
+    default_data = res_default.json()
+    default_items = default_data["data"]
+    default_ids = [item["id"] for item in default_items]
+    assert reading_id in default_ids
+    assert writing_id not in default_ids
+    assert graph_id not in default_ids
+    assert default_data["meta"]["total"] == 1
+
+    # 6. GET /api/v1/sessions?archived_only=true returns both archived items with draft_title/folder_name
+    res_archived = await async_client.get(
+        "/api/v1/sessions?archived_only=true",
+        headers=auth_headers,
+    )
+    assert res_archived.status_code == 200
+    archived_data = res_archived.json()
+    assert archived_data["meta"]["total"] == 2
+    archived_items = archived_data["data"]
+    assert len(archived_items) == 2
+    archived_by_id = {item["id"]: item for item in archived_items}
+
+    assert writing_id in archived_by_id
+    assert archived_by_id[writing_id]["is_archived"] is True
+    assert archived_by_id[writing_id]["draft_id"] == draft_id
+    assert archived_by_id[writing_id]["draft_title"] == "NeurIPS Paper"
+
+    assert graph_id in archived_by_id
+    assert archived_by_id[graph_id]["is_archived"] is True
+    assert archived_by_id[graph_id]["folder_id"] == folder_id
+    assert archived_by_id[graph_id]["folder_name"] == "Transformers"
+
+    assert reading_id not in archived_by_id
+
+    # 7. GET /api/v1/sessions?archived_only=true&per_page=1 supports server pagination
+    res_page1 = await async_client.get(
+        "/api/v1/sessions?archived_only=true&page=1&per_page=1",
+        headers=auth_headers,
+    )
+    assert res_page1.status_code == 200
+    page1_data = res_page1.json()
+    assert len(page1_data["data"]) == 1
+    assert page1_data["meta"]["total"] == 2
+    assert page1_data["meta"]["total_pages"] == 2
+
+    # 8. GET /api/v1/sessions?include_archived=true returns all 3 items (backward compatible)
+    res_all = await async_client.get(
+        "/api/v1/sessions?include_archived=true",
+        headers=auth_headers,
+    )
+    assert res_all.status_code == 200
+    all_data = res_all.json()
+    assert all_data["meta"]["total"] == 3
+    all_by_id = {item["id"]: item for item in all_data["data"]}
+    assert reading_id in all_by_id
+    assert writing_id in all_by_id
+    assert graph_id in all_by_id
+    assert all_by_id[writing_id]["draft_title"] == "NeurIPS Paper"
+    assert all_by_id[graph_id]["folder_name"] == "Transformers"
