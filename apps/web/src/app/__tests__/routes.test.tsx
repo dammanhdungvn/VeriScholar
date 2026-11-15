@@ -497,7 +497,7 @@ describe("Semantic Frontend Routes (/reading/:sessionId & /search)", () => {
       </MemoryRouter>
     );
 
-    const paperSearchBtn = screen.getByRole("button", { name: "Paper Search" });
+    const paperSearchBtn = screen.getByRole("link", { name: "Paper Search" });
     fireEvent.click(paperSearchBtn);
 
     await waitFor(() => {

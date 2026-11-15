@@ -609,7 +609,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                     data-testid="close-mobile-sidebar-btn"
                     onClick={toggleFileTree}
                     className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink cursor-pointer"
-                    title="Đóng thanh tệp"
+                    title="Collapse file tree"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -649,7 +649,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                   e.preventDefault();
                   setIsDraggingSidebar(true);
                 }}
-                title="Kéo để thay đổi chiều rộng thanh tệp"
+                title="Drag to resize file tree"
                 className={cn(
                   "hidden md:flex w-1.5 shrink-0 bg-[#f0eae1] dark:bg-[#252320] hover:bg-coral-500/60 transition-colors cursor-col-resize relative items-center justify-center select-none group z-10",
                   isDraggingSidebar && "bg-coral-500"
@@ -697,7 +697,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                   e.preventDefault();
                   setIsDraggingEditor(true);
                 }}
-                title="Kéo để chia tỷ lệ Trình soạn thảo và Bản xem trước PDF"
+                title="Drag to resize editor and preview split"
                 className={cn(
                   "hidden md:flex w-1.5 shrink-0 bg-[#f0eae1] dark:bg-[#252320] hover:bg-coral-500/60 transition-colors cursor-col-resize relative items-center justify-center select-none group z-10",
                   isDraggingEditor && "bg-coral-500"
@@ -753,7 +753,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                 setIsDraggingAssistant(true);
               }}
               className="absolute inset-y-0 -left-2 w-4 cursor-col-resize hover:bg-coral-500/25 active:bg-coral-500/40 transition-colors z-50 flex items-center justify-center group touch-none select-none"
-              title="Kéo để thay đổi kích thước AI Assistant (320px - 850px)"
+              title="Drag to resize AI Assistant"
             >
               <div className="w-1 h-10 rounded-full bg-stone-300 dark:bg-stone-600 group-hover:bg-coral-500 transition-colors" />
             </div>
@@ -798,7 +798,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
               }
             }}
             className="h-10 px-4 rounded-full bg-[#c15f3e] hover:bg-[#a84f32] text-white shadow-xl flex items-center gap-2 text-xs font-semibold font-anthropic-serif transition-all hover:scale-105 active:scale-95 cursor-pointer group"
-            title="Mở Socratic Assistant"
+            title="Open Socratic Assistant"
           >
             <Sparkles className="w-4 h-4 text-white group-hover:rotate-12 transition-transform" />
             <span>Socratic Assistant</span>

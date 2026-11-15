@@ -541,7 +541,7 @@ describe("WorkspaceThreadSwitcher", () => {
     expect(screen.queryByTestId("thread-switcher-popover")).toBeNull();
   });
 
-  it("renders + Cuộc hội thoại mới CTA and calls onNewThread when clicked", () => {
+  it("renders + New Thread CTA and calls onNewThread when clicked", () => {
     const onNewThread = vi.fn();
     render(
       <WorkspaceThreadSwitcher
@@ -557,7 +557,7 @@ describe("WorkspaceThreadSwitcher", () => {
 
     const newThreadBtn = screen.getByTestId("new-thread-btn");
     expect(newThreadBtn).toBeInTheDocument();
-    expect(newThreadBtn).toHaveTextContent("Cuộc hội thoại mới");
+    expect(newThreadBtn).toHaveTextContent("+ New Thread");
 
     fireEvent.click(newThreadBtn);
     expect(onNewThread).toHaveBeenCalledTimes(1);
