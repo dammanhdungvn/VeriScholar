@@ -359,11 +359,22 @@ class LatexCoauthorAgent:
                 )
                 continue
 
-            clean_rel = mention_str.lstrip("/")
-            if ".." in Path(clean_rel).parts:
+            clean_mention = mention_str.lstrip("@").strip()
+            clean_rel = clean_mention.lstrip("/")
+            rel_parts = Path(clean_rel).parts
+            if ".." in rel_parts:
                 grounded_sections.append(
                     f"### Mention: {mention_str}\n"
                     f"[Rejected mention: '{mention_str}' escapes sandbox workspace.]"
+                )
+                continue
+
+            if clean_rel.startswith((".env", ".git", ".ssh")) or any(
+                p in {".git", ".env", ".ssh"} for p in rel_parts
+            ):
+                grounded_sections.append(
+                    f"### Mention: {mention_str}\n"
+                    f"[Rejected mention: '{mention_str}' is a restricted path.]"
                 )
                 continue
 
@@ -392,6 +403,17 @@ class LatexCoauthorAgent:
                 )
                 continue
 
+            try:
+                resolved_rel = resolved_target.relative_to(ws)
+                if any(p in {".git", ".env", ".ssh"} for p in resolved_rel.parts):
+                    grounded_sections.append(
+                        f"### Mention: {mention_str}\n"
+                        f"[Rejected mention: '{mention_str}' is a restricted path.]"
+                    )
+                    continue
+            except Exception:
+                pass
+
             if not resolved_target.exists():
                 grounded_sections.append(
                     f"### Mention: {mention_str}\n[Mention '{mention_str}' not found in workspace.]"
@@ -400,41 +422,69 @@ class LatexCoauthorAgent:
 
             if resolved_target.is_file():
                 try:
-                    raw_text = resolved_target.read_text(encoding="utf-8", errors="replace")
+                    file_size = resolved_target.stat().st_size
                 except Exception as exc:
                     grounded_sections.append(
-                        f"### Mention: {mention_str}\n[Error reading file: {str(exc)}]"
+                        f"### Mention File: {mention_str}\n[Error reading file: {str(exc)}]"
                     )
                     continue
 
-                lines = raw_text.splitlines()
-                total_lines = len(lines)
-                sliced_lines = lines[:max_file_lines]
+                # Check binary file (null byte in first 1024 bytes)
+                try:
+                    with open(resolved_target, "rb") as bf:
+                        sample = bf.read(1024)
+                        if b"\x00" in sample:
+                            grounded_sections.append(
+                                f"### Mention File: {mention_str}\n"
+                                f"[Binary file: {file_size} bytes. Content omitted.]"
+                            )
+                            continue
+                except Exception as exc:
+                    grounded_sections.append(
+                        f"### Mention File: {mention_str}\n[Error reading file: {str(exc)}]"
+                    )
+                    continue
+
+                # Read lines/bytes incrementally up to max_file_lines / max_file_bytes
                 formatted_lines: list[str] = []
                 cur_file_bytes = 0
+                truncated_by_lines = False
                 truncated_by_bytes = False
 
-                for idx, line in enumerate(sliced_lines, start=1):
-                    line_entry = f"{idx:4d} | {line}\n"
-                    encoded_len = len(line_entry.encode("utf-8"))
-                    if (
-                        cur_file_bytes + encoded_len > max_file_bytes
-                        or (total_bytes + cur_file_bytes + encoded_len) > max_total_bytes
-                    ):
-                        truncated_by_bytes = True
-                        break
-                    formatted_lines.append(line_entry)
-                    cur_file_bytes += encoded_len
+                try:
+                    with open(resolved_target, "r", encoding="utf-8", errors="replace") as f:
+                        line_idx = 0
+                        for raw_line in f:
+                            line_idx += 1
+                            if line_idx > max_file_lines:
+                                truncated_by_lines = True
+                                break
+                            line = raw_line.rstrip("\r\n")
+                            line_entry = f"{line_idx:4d} | {line}\n"
+                            encoded_len = len(line_entry.encode("utf-8"))
+                            if (
+                                cur_file_bytes + encoded_len > max_file_bytes
+                                or (total_bytes + cur_file_bytes + encoded_len) > max_total_bytes
+                            ):
+                                truncated_by_bytes = True
+                                break
+                            formatted_lines.append(line_entry)
+                            cur_file_bytes += encoded_len
+                except Exception as exc:
+                    grounded_sections.append(
+                        f"### Mention File: {mention_str}\n[Error reading file: {str(exc)}]"
+                    )
+                    continue
 
                 total_bytes += cur_file_bytes
                 content_block = "".join(formatted_lines)
                 footer = ""
-                if total_lines > max_file_lines or truncated_by_bytes:
+                if truncated_by_lines or truncated_by_bytes:
                     shown_lines = len(formatted_lines)
                     footer = (
-                        f"\n[Truncated at line {shown_lines} / {total_lines} lines "
-                        f"({cur_file_bytes} bytes). Use read_file('{mention_str}', "
-                        f"start_line={shown_lines + 1}) for remaining sections.]"
+                        f"\n[Truncated at line {shown_lines} ({cur_file_bytes} bytes). "
+                        f"Use read_file('{mention_str}', start_line={shown_lines + 1}) "
+                        "for remaining sections.]"
                     )
 
                 grounded_sections.append(
@@ -443,7 +493,7 @@ class LatexCoauthorAgent:
 
             elif resolved_target.is_dir():
                 entries: list[str] = []
-                ignored = {".git", ".texmf-var", "output", "cache"}
+                ignored = {".git", ".env", ".ssh", ".texmf-var", "output", "cache"}
                 try:
                     for item in sorted(resolved_target.rglob("*")):
                         try:
@@ -451,7 +501,7 @@ class LatexCoauthorAgent:
                             if not res_item.is_relative_to(ws):
                                 continue
                             rel_item = res_item.relative_to(ws)
-                            if any(p in ignored for p in rel_item.parts[:-1]):
+                            if any(p in ignored for p in rel_item.parts):
                                 continue
                             if res_item.is_dir():
                                 entries.append(f"  {rel_item}/")
@@ -935,7 +985,9 @@ class LatexCoauthorAgent:
         # Guardrail: Track normalized (t_name, canonical_args) failing calls
         if failing_tool_call_counts is not None and not is_success:
             canonical_args = (
-                json.dumps(t_args, sort_keys=True) if isinstance(t_args, dict) else str(t_args)
+                json.dumps(t_args, sort_keys=True, default=str)
+                if isinstance(t_args, dict)
+                else str(t_args)
             )
             call_key = (t_name, canonical_args)
             failing_tool_call_counts[call_key] = failing_tool_call_counts.get(call_key, 0) + 1
@@ -1401,6 +1453,7 @@ class LatexCoauthorAgent:
                     and _iteration < self.max_react_turns - 1
                 ):
                     verification_gate_triggered = True
+                    final_answer_tokens.clear()
                     turn_tokens.clear()
                     dirty_str = (
                         ", ".join(sorted(dirty_latex_files))
@@ -1691,7 +1744,11 @@ class LatexCoauthorAgent:
                     and _iteration < self.max_react_turns - 1
                 ):
                     verification_gate_triggered = True
+                    premature_text = "".join(turn_tokens).strip()
+                    final_answer_tokens.clear()
                     turn_tokens.clear()
+                    if premature_text:
+                        messages.append({"role": "assistant", "content": premature_text})
                     dirty_str = (
                         ", ".join(sorted(dirty_latex_files))
                         if dirty_latex_files

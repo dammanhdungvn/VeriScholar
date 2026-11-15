@@ -369,6 +369,9 @@ async def test_deterministic_verification_gate_forces_compile(tmp_path: Path):
         "verified" in done_ev["data"]["final_answer"].lower()
         or "succeeded" in done_ev["data"]["final_answer"].lower()
     )
+    # Finding 1: premature unverified text must NOT be concatenated into final_answer
+    assert "without compiling" not in done_ev["data"]["final_answer"]
+    assert done_ev["data"]["final_answer"] == "Compilation succeeded and document is verified."
 
 
 @pytest.mark.asyncio
@@ -485,3 +488,205 @@ async def test_draft_service_stream_chat_assist_forwards_skill_and_mentions():
 
     assert captured_kwargs.get("active_skill") == "verification"
     assert captured_kwargs.get("mentions") == ["chapters/eq.tex", "figures/"]
+
+
+@pytest.mark.asyncio
+async def test_chat_completions_verification_gate_turn_alternation_and_cleared_tokens(
+    tmp_path: Path,
+):
+    """Verify chat completions loop:
+    1. Finding 1: Clears final_answer_tokens on verification gate pass.
+    2. Finding 2: Records premature assistant response before user verification prompt,
+       preserving strict user -> assistant -> user alternation.
+    """
+    ws = tmp_path / "workspace"
+    ws.mkdir(parents=True, exist_ok=True)
+    (ws / "main.tex").write_text(
+        r"\documentclass{article}\begin{document}Original\end{document}", encoding="utf-8"
+    )
+    (ws / "references.bib").write_text("", encoding="utf-8")
+
+    mock_compiler = MagicMock()
+    mock_compiler.compile = AsyncMock(
+        return_value={"success": True, "pdf_path": "/tmp/test.pdf", "diagnostics": []}
+    )
+
+    recorded_calls: list[dict[str, Any]] = []
+
+    class FakeFunction:
+        def __init__(self, name: str, arguments: str):
+            self.name = name
+            self.arguments = arguments
+
+    class FakeToolCall:
+        def __init__(self, id: str, name: str, arguments: str):
+            self.id = id
+            self.function = FakeFunction(name, arguments)
+            self.index = 0
+
+    class FakeDelta:
+        def __init__(self, content: str | None = None, tool_calls: list | None = None):
+            self.content = content
+            self.tool_calls = tool_calls
+
+    class FakeChoice:
+        def __init__(self, content: str | None = None, tool_calls: list | None = None):
+            self.delta = FakeDelta(content=content, tool_calls=tool_calls)
+            self.message = None
+
+    class FakeChunk:
+        def __init__(self, content: str | None = None, tool_calls: list | None = None):
+            self.choices = [FakeChoice(content=content, tool_calls=tool_calls)]
+
+    turn_responses = [
+        # Turn 1: Edit file
+        [
+            FakeChunk(
+                tool_calls=[
+                    FakeToolCall(
+                        "call_edit",
+                        "edit_file_block",
+                        '{"path": "main.tex", "target_block": "Original", "replacement_block": "Updated"}',
+                    )
+                ]
+            )
+        ],
+        # Turn 2: Premature text without tool call
+        [FakeChunk(content="Document is updated without running compiler.")],
+        # Turn 3: After verification gate -> model calls run_latex_compiler
+        [FakeChunk(tool_calls=[FakeToolCall("call_compile", "run_latex_compiler", "{}")])],
+        # Turn 4: Verified final answer
+        [FakeChunk(content="LaTeX document compiled and verified successfully.")],
+    ]
+
+    turn_idx = [0]
+
+    class MockChatCompletions:
+        def create(self, **kwargs):
+            recorded_calls.append(kwargs)
+            chunks = turn_responses[turn_idx[0]]
+            turn_idx[0] += 1
+
+            async def _gen():
+                for c in chunks:
+                    yield c
+
+            return _gen()
+
+    class MockChatClient:
+        def __init__(self):
+            self.chat = type("Chat", (), {"completions": MockChatCompletions()})()
+
+    agent = LatexCoauthorAgent(compiler=mock_compiler, openai_client=MockChatClient())
+    events = []
+    async for ev in agent.run_stream(
+        draft_id=uuid4(),
+        user_id=uuid4(),
+        message="Update document to Updated",
+        main_tex=r"\documentclass{article}\begin{document}Original\end{document}",
+        workspace_dir=ws,
+    ):
+        events.append(ev)
+
+    done_ev = next(e for e in events if e.get("type") == "done")
+    # Finding 1 check: premature text discarded from final_answer
+    assert "without running compiler" not in done_ev["data"]["final_answer"]
+    assert done_ev["data"]["final_answer"] == "LaTeX document compiled and verified successfully."
+
+    # Finding 2 check: Check Turn 3 messages history for proper alternation
+    assert len(recorded_calls) >= 3
+    turn_3_messages = recorded_calls[2]["messages"]
+    # The last 2 messages before Turn 3's generation must be:
+    # 1. assistant: "Document is updated without running compiler."
+    # 2. user: Deterministic Verification Gate prompt
+    assert turn_3_messages[-2]["role"] == "assistant"
+    assert turn_3_messages[-2]["content"] == "Document is updated without running compiler."
+    assert turn_3_messages[-1]["role"] == "user"
+    assert "Deterministic Verification Gate" in turn_3_messages[-1]["content"]
+
+    # Verify no two consecutive user messages in the entire conversation history
+    roles = [m["role"] for m in turn_3_messages]
+    for i in range(len(roles) - 1):
+        assert not (roles[i] == "user" and roles[i + 1] == "user"), (
+            f"Found consecutive user messages at index {i} and {i + 1} in {roles}"
+        )
+
+
+def test_build_grounded_mentions_security_dotfiles_and_binary_files(tmp_path: Path):
+    """Verify _build_grounded_mentions_block rejects sensitive dotfiles and handles binary files."""
+    ws = tmp_path / "workspace"
+    ws.mkdir(parents=True, exist_ok=True)
+
+    # 1. Sensitive dotfiles: .env, .git/config
+    env_file = ws / ".env"
+    env_file.write_text(
+        "DATABASE_URL=postgres://user:secret@localhost/db\nAPI_KEY=sk-123456\n", encoding="utf-8"
+    )
+    git_dir = ws / ".git"
+    git_dir.mkdir(parents=True, exist_ok=True)
+    git_config = git_dir / "config"
+    git_config.write_text("[core]\nrepositoryformatversion = 0\n", encoding="utf-8")
+
+    # 2. Binary file with null bytes: diagram.png
+    diag_file = ws / "diagram.png"
+    binary_payload = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00"
+    )
+    diag_file.write_bytes(binary_payload)
+
+    agent = LatexCoauthorAgent()
+    mentions = [".env", ".git/config", "diagram.png"]
+
+    block = agent._build_grounded_mentions_block(work_dir=ws, mentions=mentions)
+
+    # Security: .env and .git/config must be rejected, leaking NO secret contents
+    assert "DATABASE_URL" not in block
+    assert "sk-123456" not in block
+    assert "repositoryformatversion" not in block
+    assert "Rejected" in block
+
+    # Binary file: must emit [Binary file: <size> bytes. Content omitted.]
+    expected_bin_msg = f"[Binary file: {len(binary_payload)} bytes. Content omitted.]"
+    assert expected_bin_msg in block
+    assert "\ufffd" not in block
+
+
+@pytest.mark.asyncio
+async def test_dispatch_tool_json_dumps_safety_with_unserializable_args(tmp_path: Path):
+    """Verify _dispatch_tool failure tracker handles non-JSON-serializable arg values safely."""
+    from api.agents.sandbox_tools import SandboxWorkspace
+
+    ws = tmp_path / "workspace"
+    ws.mkdir(parents=True, exist_ok=True)
+    workspace = SandboxWorkspace(workspace_dir=ws)
+
+    agent = LatexCoauthorAgent()
+    failing_counts: dict[tuple[str, str], int] = {}
+    compile_state = [0]
+    timeline_events = []
+    out_tool_res = [None]
+
+    # Tool call with Path object in arguments (unserializable in standard json.dumps without default=str)
+    tc = {
+        "call_id": "call_fail_unserializable",
+        "name": "read_file",
+        "arguments": {"path": Path("nonexistent.tex")},
+    }
+
+    events = []
+    async for ev in agent._dispatch_tool(
+        tc=tc,
+        workspace=workspace,
+        work_dir=ws,
+        seq=1,
+        compile_state=compile_state,
+        timeline_events=timeline_events,
+        out_tool_res=out_tool_res,
+        failing_tool_call_counts=failing_counts,
+    ):
+        events.append(ev)
+
+    assert len(failing_counts) == 1
+    call_key = list(failing_counts.keys())[0]
+    assert call_key[0] == "read_file"
+    assert "nonexistent.tex" in call_key[1]
