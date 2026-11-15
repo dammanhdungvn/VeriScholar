@@ -734,4 +734,158 @@ describe("WritingSidebarIdeUx", () => {
       );
     });
   });
+
+  it("23. renders VS Code-style folder subtree containment with vertical indent guide and Empty folder hint", () => {
+    render(<WritingSidebar />);
+
+    // 1. Expanded folder subtree wraps header + children container with border-l indent guide
+    const figuresSubtree = screen.getByTestId("folder-subtree-figures");
+    const figuresHeader = within(figuresSubtree).getByTestId("repo-folder-figures");
+    const figuresChildren = within(figuresSubtree).getByTestId("folder-children-figures");
+
+    expect(figuresHeader).toBeInTheDocument();
+    expect(figuresChildren).toHaveClass("border-l");
+    expect(within(figuresChildren).getByTestId("file-figures-diagram-png")).toBeInTheDocument();
+
+    // 2. Empty expanded folder shows subtle Empty folder placeholder inside its children guide container
+    const docsSubtree = screen.getByTestId("folder-subtree-docs");
+    const docsChildren = within(docsSubtree).getByTestId("folder-children-docs");
+    expect(within(docsChildren).getByTestId("folder-empty-docs")).toHaveTextContent("Empty folder");
+  });
+
+  it("24. unified folder subtree drop zone accepts .jpg drop anywhere inside expanded folder and prevents child dragLeave flicker", async () => {
+    const workspaceWithJpg: WorkspaceFileNode[] = [
+      ...sampleWorkspaceFiles,
+      {
+        path: "cover.jpg",
+        name: "cover.jpg",
+        type: "file",
+        size: 512,
+        is_text: false,
+      },
+    ];
+    useWritingStore.setState({ workspaceFiles: workspaceWithJpg });
+
+    vi.mocked(draftsApi.renameWorkspaceEntry).mockResolvedValueOnce({
+      path: "figures/cover.jpg",
+      name: "cover.jpg",
+      type: "file",
+    });
+
+    render(<WritingSidebar />);
+
+    const figuresSubtree = screen.getByTestId("folder-subtree-figures");
+    const figuresChildren = screen.getByTestId("folder-children-figures");
+
+    // Drag over folder header highlights subtree
+    fireEvent.dragOver(screen.getByTestId("repo-folder-figures"));
+    expect(figuresSubtree.className).toMatch(/ring-1/);
+
+    // Moving cursor from header to children container inside same subtree must NOT clear highlight
+    const internalLeave = new MouseEvent("dragleave", {
+      bubbles: true,
+      cancelable: true,
+      relatedTarget: figuresChildren,
+    });
+    fireEvent(figuresSubtree, internalLeave);
+    expect(figuresSubtree.className).toMatch(/ring-1/);
+
+    // Moving cursor outside the subtree DOES clear highlight
+    const externalLeave = new MouseEvent("dragleave", {
+      bubbles: true,
+      cancelable: true,
+      relatedTarget: screen.getByTestId("file-main-tex"),
+    });
+    fireEvent(figuresSubtree, externalLeave);
+    expect(figuresSubtree.className).not.toMatch(/ring-1/);
+
+    // Re-enter subtree highlight before dropping
+    fireEvent.dragOver(figuresChildren);
+    expect(figuresSubtree.className).toMatch(/ring-1/);
+
+    // Dropping .jpg onto expanded children container moves cover.jpg into figures/cover.jpg
+    fireEvent.drop(figuresChildren, {
+      dataTransfer: {
+        getData: (type: string) =>
+          type === "application/x-verischolar-path"
+            ? JSON.stringify({ path: "cover.jpg", isDir: false })
+            : "",
+      },
+    });
+
+    await waitFor(() => {
+      expect(draftsApi.renameWorkspaceEntry).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "cover.jpg",
+        "figures/cover.jpg"
+      );
+    });
+  });
+
+  it("25. dropping a .jpg file onto a collapsed folder automatically expands it so nested items appear", async () => {
+    const workspaceWithJpg: WorkspaceFileNode[] = [
+      ...sampleWorkspaceFiles,
+      {
+        path: "img-0.jpg",
+        name: "img-0.jpg",
+        type: "file",
+        size: 512,
+        is_text: false,
+      },
+    ];
+    useWritingStore.setState({ workspaceFiles: workspaceWithJpg });
+    vi.mocked(draftsApi.renameWorkspaceEntry).mockResolvedValueOnce({
+      path: "figures/img-0.jpg",
+      name: "img-0.jpg",
+      type: "file",
+    });
+
+    render(<WritingSidebar />);
+
+    // Collapse figures/ first
+    const figuresHeaderBtn = within(screen.getByTestId("repo-folder-figures")).getByRole("button", {
+      name: /figures/i,
+    });
+    fireEvent.click(figuresHeaderBtn);
+    expect(screen.queryByTestId("folder-children-figures")).toBeNull();
+
+    // Drop img-0.jpg onto collapsed figures/
+    fireEvent.drop(screen.getByTestId("repo-folder-figures"), {
+      dataTransfer: {
+        getData: (type: string) =>
+          type === "application/x-verischolar-path"
+            ? JSON.stringify({ path: "img-0.jpg", isDir: false })
+            : "",
+      },
+    });
+
+    await waitFor(() => {
+      expect(draftsApi.renameWorkspaceEntry).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "img-0.jpg",
+        "figures/img-0.jpg"
+      );
+      expect(screen.getByTestId("folder-children-figures")).toBeInTheDocument();
+    });
+  });
+
+  it("26. disables dragging on protected main.tex while keeping .jpg images and folders draggable", () => {
+    const workspaceWithJpg: WorkspaceFileNode[] = [
+      ...sampleWorkspaceFiles,
+      {
+        path: "photo.jpg",
+        name: "photo.jpg",
+        type: "file",
+        size: 512,
+        is_text: false,
+      },
+    ];
+    useWritingStore.setState({ workspaceFiles: workspaceWithJpg });
+
+    render(<WritingSidebar />);
+
+    expect(screen.getByTestId("file-main-tex")).toHaveAttribute("draggable", "false");
+    expect(screen.getByTestId("file-photo-jpg")).toHaveAttribute("draggable", "true");
+    expect(screen.getByTestId("repo-folder-figures")).toHaveAttribute("draggable", "true");
+  });
 });

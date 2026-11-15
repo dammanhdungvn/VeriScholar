@@ -186,7 +186,45 @@ export function WritingSidebar({
     });
   };
 
+  const expandDirectoryChain = (dirPath: string) => {
+    if (!dirPath) return;
+    const parts = dirPath.split("/").filter(Boolean);
+    if (parts.length === 0) return;
+    setCollapsedDirs((prev) => {
+      const next = new Set(prev);
+      let current = "";
+      for (const part of parts) {
+        current = current ? `${current}/${part}` : part;
+        next.delete(current);
+      }
+      return next;
+    });
+  };
+
+  const handleScopedDragOver = (e: React.DragEvent, targetDir: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) {
+      try {
+        const hasFiles = Array.from(e.dataTransfer.types || []).includes("Files");
+        e.dataTransfer.dropEffect = hasFiles ? "copy" : "move";
+      } catch {
+        // Ignore restricted/synthetic DataTransfer in test environments
+      }
+    }
+    setDragOverDir(targetDir);
+  };
+
+  const handleScopedDragLeave = (e: React.DragEvent, targetDir: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dragOverDir === targetDir) {
+      setDragOverDir(null);
+    }
+  };
+
   const handleStartNewFile = (parentDir: string = "") => {
+    expandDirectoryChain(parentDir);
     setInlineInputState({
       type: "new-file",
       parentDir,
@@ -196,6 +234,7 @@ export function WritingSidebar({
   };
 
   const handleStartNewFolder = (parentDir: string = "") => {
+    expandDirectoryChain(parentDir);
     setInlineInputState({
       type: "new-folder",
       parentDir,
@@ -275,6 +314,7 @@ export function WritingSidebar({
         if (typeof draftsApi.copyWorkspaceEntry === "function") {
           await draftsApi.copyWorkspaceEntry(activeDraftId, clipboard.path, newPath);
         }
+        expandDirectoryChain(targetDir);
         await fetchWorkspaceFiles(activeDraftId);
         setFeedbackMessage(`Copied to ${newPath}`);
       } else {
@@ -283,6 +323,7 @@ export function WritingSidebar({
             await draftsApi.renameWorkspaceEntry(activeDraftId, clipboard.path, newPath);
           }
           renameWorkspaceFile(clipboard.path, newPath);
+          expandDirectoryChain(targetDir);
           await fetchWorkspaceFiles(activeDraftId);
           setFeedbackMessage(`Moved to ${newPath}`);
         }
@@ -306,6 +347,7 @@ export function WritingSidebar({
         for (const file of Array.from(e.dataTransfer.files)) {
           await draftsApi.uploadWorkspaceFile(activeDraftId, file, targetDir);
         }
+        expandDirectoryChain(targetDir);
         await fetchWorkspaceFiles(activeDraftId);
         setFeedbackMessage(
           targetDir ? `Uploaded to ${targetDir}/` : "Uploaded to workspace root"
@@ -339,6 +381,7 @@ export function WritingSidebar({
         await draftsApi.renameWorkspaceEntry(activeDraftId, sourcePath, newPath);
       }
       renameWorkspaceFile(sourcePath, newPath);
+      expandDirectoryChain(targetDir);
       await fetchWorkspaceFiles(activeDraftId);
       setFeedbackMessage(`Moved to ${newPath}`);
     } catch (err) {
@@ -393,7 +436,18 @@ export function WritingSidebar({
         const isDragOver = dragOverDir === node.path;
 
         return (
-          <div key={node.path}>
+          <div
+            key={node.path}
+            data-testid={`folder-subtree-${safePath}`}
+            onDragOver={(e) => handleScopedDragOver(e, node.path)}
+            onDragLeave={(e) => handleScopedDragLeave(e, node.path)}
+            onDragEnd={() => setDragOverDir(null)}
+            onDrop={(e) => handleDropOnDir(e, node.path)}
+            className={cn(
+              "rounded-md transition-colors",
+              isDragOver && "bg-coral-500/10 ring-1 ring-inset ring-coral-500/40"
+            )}
+          >
             <div
               data-testid={`repo-folder-${safePath}`}
               draggable
@@ -404,17 +458,6 @@ export function WritingSidebar({
                 );
                 e.dataTransfer.effectAllowed = "move";
               }}
-              onDragOver={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setDragOverDir(node.path);
-              }}
-              onDragLeave={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                if (dragOverDir === node.path) setDragOverDir(null);
-              }}
-              onDrop={(e) => handleDropOnDir(e, node.path)}
               onContextMenu={(e) =>
                 handleRowContextMenu(e, {
                   path: node.path,
@@ -433,8 +476,7 @@ export function WritingSidebar({
               <button
                 type="button"
                 onClick={() => toggleDir(node.path)}
-                style={{ paddingLeft: `${8 + depth * 12}px` }}
-                className="flex-1 pr-2 py-1 flex items-center gap-1.5 text-left text-ink/90 dark:text-zinc-300 transition-colors cursor-pointer"
+                className="flex-1 pl-2 pr-2 py-1 flex items-center gap-1.5 text-left text-ink/90 dark:text-zinc-300 transition-colors cursor-pointer min-w-0"
                 title={`Folder ${node.path}`}
               >
                 {isExpanded ? (
@@ -523,12 +565,14 @@ export function WritingSidebar({
             </div>
 
             {isExpanded && (
-              <div className="space-y-0.5">
+              <div
+                data-testid={`folder-children-${safePath}`}
+                className="ml-[14px] pl-1.5 py-0.5 border-l border-stone-300/80 dark:border-zinc-700/80 space-y-0.5"
+              >
                 {isCreatingInThis && (
                   <div
                     data-testid="inline-input-row"
-                    style={{ paddingLeft: `${8 + (depth + 1) * 12}px` }}
-                    className="px-2 py-1 bg-coral-500/10 border-b border-coral-500/30 flex items-center gap-1.5 animate-in fade-in"
+                    className="pl-2 pr-2 py-1 bg-coral-500/10 border-b border-coral-500/30 flex items-center gap-1.5 animate-in fade-in rounded-r"
                   >
                     {inlineInputState.type === "new-folder" ? (
                       <Folder className="w-3.5 h-3.5 text-coral-600 shrink-0" />
@@ -559,9 +603,16 @@ export function WritingSidebar({
                     />
                   </div>
                 )}
-                {node.children && node.children.length > 0 && (
+                {node.children && node.children.length > 0 ? (
                   renderWorkspaceNodes(node.children, depth + 1)
-                )}
+                ) : !isCreatingInThis ? (
+                  <div
+                    data-testid={`folder-empty-${safePath}`}
+                    className="px-2 py-0.5 text-[11px] italic text-zinc-400 dark:text-zinc-500 select-none"
+                  >
+                    Empty folder
+                  </div>
+                ) : null}
               </div>
             )}
           </div>
@@ -585,24 +636,21 @@ export function WritingSidebar({
       return (
         <div
           key={node.path}
-          draggable
+          draggable={!isMain}
           onDragStart={(e) => {
+            if (isMain) {
+              e.preventDefault();
+              return;
+            }
             e.dataTransfer.setData(
               "application/x-verischolar-path",
               JSON.stringify({ path: node.path, isDir: false })
             );
             e.dataTransfer.effectAllowed = "move";
           }}
-          onDragOver={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            setDragOverDir(parentDir);
-          }}
-          onDragLeave={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            if (dragOverDir === parentDir) setDragOverDir(null);
-          }}
+          onDragOver={(e) => handleScopedDragOver(e, parentDir)}
+          onDragLeave={(e) => handleScopedDragLeave(e, parentDir)}
+          onDragEnd={() => setDragOverDir(null)}
           onDrop={(e) => handleDropOnDir(e, parentDir)}
           onContextMenu={(e) =>
             handleRowContextMenu(e, {
@@ -614,13 +662,12 @@ export function WritingSidebar({
           tabIndex={0}
           onKeyDown={(e) => handleRowKeyDown(e, node.path, false)}
           className={cn(
-            "w-full pr-1.5 py-1 rounded-md flex items-center gap-1.5 text-left transition-colors group/file cursor-pointer outline-none",
+            "w-full pl-2 pr-1.5 py-1 rounded-md flex items-center gap-1.5 text-left transition-colors group/file cursor-pointer outline-none",
             isActive
               ? "bg-stone-500/10 text-ink dark:text-zinc-100 font-semibold"
               : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 hover:bg-[#f0ebe0] dark:hover:bg-[#262420]",
             isCut && "opacity-40"
           )}
-          style={{ paddingLeft: `${8 + depth * 12}px` }}
           onClick={() => openWorkspaceFile(node.path)}
           data-testid={testId}
           title={node.path}
@@ -847,9 +894,8 @@ export function WritingSidebar({
         <div
           className="flex-1 flex flex-col overflow-hidden"
           onContextMenu={(e) => handleRowContextMenu(e, null)}
-          onDragOver={(e) => {
-            e.preventDefault();
-          }}
+          onDragOver={(e) => handleScopedDragOver(e, "")}
+          onDragLeave={(e) => handleScopedDragLeave(e, "")}
           onDrop={(e) => handleDropOnDir(e, "")}
         >
           {/* Action buttons toolbar: + File, + Folder, Upload */}
@@ -966,7 +1012,13 @@ export function WritingSidebar({
             )}
 
           {/* File Tree List */}
-          <div className="flex-1 overflow-y-auto p-2 space-y-1 font-mono text-xs">
+          <div
+            data-testid="explorer-file-tree"
+            className={cn(
+              "flex-1 overflow-y-auto p-2 space-y-0.5 font-mono text-xs transition-colors",
+              dragOverDir === "" && "bg-coral-500/5 ring-1 ring-inset ring-coral-500/30 rounded-md"
+            )}
+          >
             {workspaceFiles && workspaceFiles.length > 0 ? (
               renderWorkspaceNodes(workspaceFiles)
             ) : (
