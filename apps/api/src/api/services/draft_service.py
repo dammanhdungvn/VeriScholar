@@ -1107,6 +1107,8 @@ class DraftService:
         }
 
         assets = await self._load_draft_assets(draft_id)
+        work_dir = await self.workspace_manager.ensure_workspace(draft, assets=assets)
+
         agent = LatexCoauthorAgent(
             compiler=self.clsi_compiler,
             graph_rag_service=self.graph_rag_service,
@@ -1121,6 +1123,11 @@ class DraftService:
         compile_attempts = 0
         final_answer = None
         done_event: dict[str, Any] | None = None
+        reasoning_trace_parts: list[str] = []
+        accumulated_reasoning_trace: str | None = None
+        accumulated_timeline_events: list[dict[str, Any]] = []
+        thought_duration_seconds: float = 0.0
+        worked_seconds: float = 0.0
 
         run_method = getattr(agent, "run_stream", agent.run)
         try:
@@ -1134,6 +1141,7 @@ class DraftService:
                 db=self.db,
                 model=model,
                 reasoning_effort=reasoning_effort,
+                workspace_dir=work_dir,
             ):
                 ev_type = event.get("type") or event.get("event")
                 ev_data = event.get("data", {})
@@ -1147,12 +1155,39 @@ class DraftService:
                         final_bib_content = content
                 elif ev_type == "compile_attempt":
                     compile_attempts = ev_data.get("attempt", compile_attempts + 1)
+                elif ev_type == "reasoning":
+                    r_text = ev_data.get("text") or ev_data.get("content") or ""
+                    if r_text:
+                        reasoning_trace_parts.append(r_text)
+                elif ev_type == "timeline_item":
+                    if ev_data.get("status") in ("done", "error"):
+                        it_id = ev_data.get("id")
+                        existing_idx = next(
+                            (
+                                i
+                                for i, x in enumerate(accumulated_timeline_events)
+                                if x.get("id") == it_id
+                            ),
+                            None,
+                        )
+                        if existing_idx is not None:
+                            accumulated_timeline_events[existing_idx] = ev_data
+                        else:
+                            accumulated_timeline_events.append(ev_data)
                 elif ev_type == "done":
                     if "main_tex" in ev_data and ev_data["main_tex"]:
                         final_main_tex = ev_data["main_tex"]
                     if "bib_content" in ev_data and ev_data["bib_content"]:
                         final_bib_content = ev_data["bib_content"]
                     final_answer = ev_data.get("final_answer")
+                    if "reasoning_trace" in ev_data and ev_data["reasoning_trace"]:
+                        accumulated_reasoning_trace = ev_data["reasoning_trace"]
+                    if "timeline_events" in ev_data and ev_data["timeline_events"]:
+                        accumulated_timeline_events = ev_data["timeline_events"]
+                    if "thought_duration_seconds" in ev_data:
+                        thought_duration_seconds = ev_data["thought_duration_seconds"]
+                    if "worked_seconds" in ev_data:
+                        worked_seconds = ev_data["worked_seconds"]
                     done_event = event
                     continue
 
@@ -1165,6 +1200,9 @@ class DraftService:
                 except Exception as cleanup_exc:
                     logger.warning("writing_orphan_thread_cleanup_failed", error=str(cleanup_exc))
             raise
+
+        if not accumulated_reasoning_trace and reasoning_trace_parts:
+            accumulated_reasoning_trace = "".join(reasoning_trace_parts).strip()
 
         # Post-execution persistence
         async with self._transaction():
@@ -1200,11 +1238,16 @@ class DraftService:
                 role="assistant",
                 content=final_answer or "Hoàn thành.",
                 compile_attempts=compile_attempts,
+                reasoning_trace=accumulated_reasoning_trace or None,
+                timeline_events=accumulated_timeline_events or None,
             )
             self.db.add(assistant_msg)
             thread.updated_at = datetime.now(UTC)
 
         await self.db.refresh(draft)
+
+        # Sync root files on disk so disk stays in sync with committed DB content
+        await self.workspace_manager.ensure_workspace(draft, sync_root_tex=True)
 
         if done_event is None:
             done_event = {
@@ -1222,6 +1265,10 @@ class DraftService:
         done_data["previous_snapshot"] = draft.previous_snapshot
         done_data["main_tex"] = final_main_tex
         done_data["bib_content"] = final_bib_content
+        done_data["reasoning_trace"] = accumulated_reasoning_trace
+        done_data["timeline_events"] = accumulated_timeline_events
+        done_data["thought_duration_seconds"] = thought_duration_seconds
+        done_data["worked_seconds"] = worked_seconds
         yield done_event
         logger.info(
             "draft_stream_completed",

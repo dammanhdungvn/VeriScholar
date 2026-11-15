@@ -35,6 +35,8 @@ class DraftMessageModel(IdentifiableTimestampedModel):
     tool_calls: Mapped[dict | list | None] = mapped_column(JSONType, nullable=True)
     compile_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reasoning_trace: Mapped[str | None] = mapped_column(Text, nullable=True)
+    timeline_events: Mapped[dict | list | None] = mapped_column(JSONType, nullable=True)
 
     __table_args__ = (
         CheckConstraint(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from core.domain.value_objects.reasoning_effort import ReasoningEffortLevel
@@ -353,6 +353,8 @@ class DraftMessageItem(BaseModel):
     content: str
     tool_calls: dict | list | None = None
     compile_attempts: int = 0
+    reasoning_trace: str | None = None
+    timeline_events: list[dict[str, Any]] | None = None
     created_at: datetime
 
 

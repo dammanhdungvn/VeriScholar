@@ -227,7 +227,9 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                     ) THEN
                         ALTER TABLE draft_messages
                         ADD COLUMN IF NOT EXISTS thread_id UUID
-                            REFERENCES research_sessions(id) ON DELETE CASCADE;
+                            REFERENCES research_sessions(id) ON DELETE CASCADE,
+                        ADD COLUMN IF NOT EXISTS reasoning_trace TEXT NULL,
+                        ADD COLUMN IF NOT EXISTS timeline_events JSONB NULL;
 
                         CREATE INDEX IF NOT EXISTS idx_draft_messages_thread_time
                         ON draft_messages (thread_id, created_at);
