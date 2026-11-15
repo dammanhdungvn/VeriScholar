@@ -53,12 +53,12 @@ export function ThinkingBlock({
 
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   useEffect(() => {
-    if (!isStreaming) return;
+    if (!isThinking) return;
     const timer = setInterval(() => {
       setElapsedSeconds((prev) => prev + 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [isStreaming]);
+  }, [isThinking]);
 
   // userExpanded is null until user manually clicks toggle
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
@@ -73,8 +73,8 @@ export function ThinkingBlock({
     setUserExpanded(!isExpanded);
   };
 
-  // If there is no thought and not streaming/thinking, don't render anything
-  if (!thought && !isStreaming && !isThinkingActive) {
+  // If there is no thought and not actively thinking, don't render anything
+  if (!thought && !isThinking) {
     return null;
   }
 

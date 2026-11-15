@@ -1,4 +1,4 @@
-import { useRef, useEffect, useCallback } from "react";
+import { useRef, useEffect, useCallback, useMemo } from "react";
 
 export type RafStreamFlushHandler<TKey extends string = string> = (
   key: TKey,
@@ -122,10 +122,13 @@ export function useRafStreamBuffer<TKey extends string = string>(
     };
   }, []);
 
-  return {
-    enqueue,
-    flushKey,
-    flushAll,
-    reset,
-  };
+  return useMemo(
+    () => ({
+      enqueue,
+      flushKey,
+      flushAll,
+      reset,
+    }),
+    [enqueue, flushKey, flushAll, reset]
+  );
 }

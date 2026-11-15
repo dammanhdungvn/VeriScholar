@@ -148,6 +148,52 @@ describe("ThinkingBlock Component", () => {
     expect(screen.getByTestId("custom-toggle")).toBeInTheDocument();
     expect(screen.getByTestId("custom-body")).toBeInTheDocument();
   });
+
+  it("freezes live elapsed timer when hasAnswerStarted transitions to true even while isStreaming remains true", () => {
+    vi.useFakeTimers();
+    try {
+      const { rerender } = render(
+        <ThinkingBlock
+          thought="Thinking through hypotheses..."
+          isStreaming={true}
+          hasAnswerStarted={false}
+        />
+      );
+
+      // Advance by 3 seconds during thinking phase
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+
+      // Answer starts streaming (isStreaming remains true)
+      rerender(
+        <ThinkingBlock
+          thought="Thinking through hypotheses..."
+          isStreaming={true}
+          hasAnswerStarted={true}
+        />
+      );
+
+      // Advance another 5 seconds while answer is streaming
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+
+      // The pill should freeze at 3s and not increment to 8s!
+      const toggle = screen.getByRole("button", { name: /Thought for 3s/i });
+      expect(toggle).toBeInTheDocument();
+      expect(screen.queryByText(/Thought for 8s/i)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns null when thought is empty, isStreaming is true, and hasAnswerStarted is true", () => {
+    const { container } = render(
+      <ThinkingBlock thought="" isStreaming={true} hasAnswerStarted={true} />
+    );
+    expect(container.firstChild).toBeNull();
+  });
 });
 
 describe("useRafStreamBuffer Hook", () => {
@@ -268,5 +314,16 @@ describe("useRafStreamBuffer Hook", () => {
     });
 
     expect(onFlush).not.toHaveBeenCalled();
+  });
+
+  it("returns referentially stable buffer instance across re-renders when handlers do not change", () => {
+    const onFlush = vi.fn();
+    const { result, rerender } = renderHook(() =>
+      useRafStreamBuffer<string>(onFlush)
+    );
+
+    const initialInstance = result.current;
+    rerender();
+    expect(result.current).toBe(initialInstance);
   });
 });
