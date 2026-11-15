@@ -33,6 +33,7 @@ from api.schemas.draft import (
 )
 from api.services.ai_tracing_service import AITracingService
 from api.services.clsi_latex_compiler import CLSILatexCompiler
+from api.services.skill_manager import SkillManagerService, SkillMetadata, get_skill_manager
 from api.services.writing_workspace_manager import WritingWorkspaceManager
 from core.domain.entities.draft import (
     DraftRole,
@@ -293,6 +294,7 @@ class DraftService:
         openai_client: Any | None = None,
         graph_rag_service: Any | None = None,
         workspace_manager: WritingWorkspaceManager | None = None,
+        skill_manager: SkillManagerService | None = None,
     ) -> None:
         self.db = db
         self.ai_tracing = ai_tracing or AITracingService()
@@ -312,6 +314,7 @@ class DraftService:
         self.latex_compiler = latex_compiler
         self.clsi_compiler = clsi_compiler or CLSILatexCompiler(work_dir="/tmp/drafts")
         self.workspace_manager = workspace_manager or WritingWorkspaceManager()
+        self.skill_manager = skill_manager or get_skill_manager()
 
     @asynccontextmanager
     async def _transaction(self) -> AsyncIterator[None]:
@@ -2195,6 +2198,25 @@ class DraftService:
         assets = await self._load_draft_assets(draft_id)
         await self.workspace_manager.ensure_workspace(draft, assets=assets)
         return self.workspace_manager.list_files_tree(draft_id)
+
+    async def list_draft_skills(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        user_email: str | None = None,
+    ) -> list[SkillMetadata]:
+        """List available built-in and workspace-specific skills for a draft."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        assets = await self._load_draft_assets(draft_id)
+        workspace_dir = await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        return self.skill_manager.list_skills(workspace_dir=workspace_dir, task_type="writing")
 
     async def read_workspace_file(
         self,

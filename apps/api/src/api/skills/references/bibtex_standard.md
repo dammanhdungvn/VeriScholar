@@ -1,3 +1,11 @@
+---
+name: bibtex_standard
+command: /bibtex
+description: Deterministic BibTeX entry schema, citation keys, and academic reference management.
+category: references
+always_on: true
+---
+
 # BibTeX Reference Management and Academic Citation Standards
 
 This skill governs citation formatting, BibTeX entry integrity, and automated cross-referencing in academic LaTeX projects.

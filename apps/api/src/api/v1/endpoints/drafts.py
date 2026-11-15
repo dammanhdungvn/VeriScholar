@@ -33,6 +33,7 @@ from api.schemas.draft import (
     DraftThreadResponse,
     DraftThreadUpdateRequest,
     LatexSyntaxErrorResponse,
+    SkillMetadataResponse,
     UpdateDraftRequest,
     WorkspaceCopyRequest,
     WorkspaceFileContentResponse,
@@ -1354,6 +1355,41 @@ async def list_workspace_files(
             },
         )
     return SingleResponseEnvelope(data=[WorkspaceFileNodeSchema.model_validate(n) for n in nodes])
+
+
+@router.get(
+    "/{id}/skills",
+    response_model=SingleResponseEnvelope[list[SkillMetadataResponse]],
+    summary="Danh sách kỹ năng học thuật cho bản thảo (List Available Draft Skills)",
+    responses={
+        200: {"description": "Danh sách kỹ năng khả dụng cho bản thảo."},
+        401: {"model": ErrorResponse, "description": "Chưa xác thực."},
+        404: {
+            "model": ErrorResponse,
+            "description": "Bản thảo không tồn tại hoặc không có quyền truy cập.",
+        },
+    },
+)
+async def list_draft_skills(
+    id: UUID,
+    current_user: UserModel = Depends(get_current_user),
+    draft_service: DraftService = Depends(get_draft_service),
+) -> SingleResponseEnvelope[list[SkillMetadataResponse]]:
+    try:
+        skills = await draft_service.list_draft_skills(
+            user_id=current_user.id,
+            draft_id=id,
+            user_email=current_user.email,
+        )
+    except KeyError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "DRAFT_NOT_FOUND",
+                "message": f"Bản thảo {id} không tồn tại hoặc bạn không có quyền truy cập.",
+            },
+        )
+    return SingleResponseEnvelope(data=[SkillMetadataResponse.model_validate(s) for s in skills])
 
 
 @router.get(

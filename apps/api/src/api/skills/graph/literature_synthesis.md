@@ -1,3 +1,11 @@
+---
+name: literature_synthesis
+command: /synthesis
+description: Academic literature synthesis, evolutionary graph analysis, and cross-paper comparison.
+category: graph
+always_on: true
+---
+
 # Literature Synthesis and Evolutionary Graph Analysis
 
 This skill guides academic literature analysis, research gap identification, methodological evolution tracking, and structured cross-paper matrix synthesis.

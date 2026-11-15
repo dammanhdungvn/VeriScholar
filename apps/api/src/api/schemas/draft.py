@@ -522,3 +522,22 @@ class WorkspaceCopyRequest(BaseModel):
 
     source_path: str = Field(description="Source relative path of the file or directory.")
     target_path: str = Field(description="Target relative path of the file or directory.")
+
+
+class SkillMetadataResponse(BaseModel):
+    """Public representation of an available writing or workflow skill."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str = Field(description="Skill identifier name.")
+    command: str = Field(description="Slash command triggering skill (e.g. /brainstorming).")
+    description: str = Field(description="Summary of skill purpose and guidance.")
+    category: str = Field(description="Skill category (e.g. workflow, typography, workspace).")
+    always_on: bool = Field(
+        default=False,
+        description="Whether skill is permanently active in system prompt.",
+    )
+    source: Literal["builtin", "workspace"] = Field(
+        default="builtin",
+        description="Origin of skill definition.",
+    )
