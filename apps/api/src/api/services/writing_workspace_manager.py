@@ -8,10 +8,12 @@ while supporting Overleaf-style multi-file project layouts.
 from __future__ import annotations
 
 import asyncio
+import io
 import os
 import re
 import shutil
 import weakref
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -86,6 +88,31 @@ class WritingWorkspaceManager:
             ".tar",
             ".zip",
             ".fdb_latexmk",
+        }
+    )
+
+    ALLOWED_UPLOAD_EXTENSIONS: frozenset[str] = frozenset(
+        {
+            ".tex",
+            ".bib",
+            ".md",
+            ".txt",
+            ".cls",
+            ".sty",
+            ".bst",
+            ".png",
+            ".jpg",
+            ".jpeg",
+            ".webp",
+            ".pdf",
+            ".eps",
+            ".svg",
+            ".csv",
+            ".json",
+            ".yaml",
+            ".yml",
+            ".py",
+            ".zip",
         }
     )
 
@@ -437,6 +464,253 @@ class WritingWorkspaceManager:
             "path": clean_rel,
             "deleted": True,
         }
+
+    def copy_entry(self, draft_id: UUID, source_path: str, target_path: str) -> dict[str, Any]:
+        """Copy a file or directory within the workspace.
+
+        - Resolves and validates both paths within the workspace.
+        - Blocks copying a directory into itself or any subdirectory.
+        - Auto-generates non-colliding target name ("<stem> copy<ext>", "<stem> copy 2<ext>")
+          if target already exists.
+        - Preserves metadata and returns the new node structure.
+        """
+        src = self._resolve_safe_path(draft_id, source_path)
+        if not src.exists():
+            raise FileNotFoundError(f"Source entry '{source_path}' not found")
+
+        workspace_dir = self.get_workspace_dir(draft_id)
+        target = self._resolve_safe_path(draft_id, target_path)
+
+        if src.is_dir():
+            if target == src or target.is_relative_to(src):
+                raise ValueError("Cannot copy a directory into itself or a subdirectory")
+
+        if target.exists():
+            parent = target.parent
+            if src.is_dir():
+                base_name = target.name
+                candidate_name = f"{base_name} copy"
+                candidate = parent / candidate_name
+                counter = 2
+                while candidate.exists():
+                    candidate_name = f"{base_name} copy {counter}"
+                    candidate = parent / candidate_name
+                    counter += 1
+                target = candidate
+            else:
+                stem = target.stem
+                ext = target.suffix
+                candidate_name = f"{stem} copy{ext}"
+                candidate = parent / candidate_name
+                counter = 2
+                while candidate.exists():
+                    candidate_name = f"{stem} copy {counter}{ext}"
+                    candidate = parent / candidate_name
+                    counter += 1
+                target = candidate
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        if src.is_dir():
+
+            def _filter_symlinks(dir_path: str, names: list[str]) -> set[str]:
+                ignored = set()
+                d_p = Path(dir_path)
+                for name in names:
+                    item = d_p / name
+                    if item.is_symlink():
+                        try:
+                            res = item.resolve()
+                            res.relative_to(workspace_dir)
+                        except (ValueError, PermissionError):
+                            ignored.add(name)
+                return ignored
+
+            shutil.copytree(
+                src,
+                target,
+                symlinks=False,
+                ignore=_filter_symlinks,
+                ignore_dangling_symlinks=True,
+            )
+        else:
+            shutil.copy2(src, target, follow_symlinks=False)
+
+        clean_target = target.relative_to(workspace_dir).as_posix()
+        is_dir = target.is_dir()
+        size = 0 if is_dir else target.stat().st_size
+        return {
+            "path": clean_target,
+            "name": target.name,
+            "type": "directory" if is_dir else "file",
+            "size": size,
+            "is_text": False if is_dir else self.is_text_file(target),
+            "is_build_artifact": self.is_build_artifact(clean_target),
+            "updated_at": datetime.fromtimestamp(
+                target.stat().st_mtime, tz=timezone.utc
+            ).isoformat(),
+        }
+
+    def write_uploaded_file(
+        self,
+        draft_id: UUID,
+        target_dir: str,
+        filename: str,
+        content_bytes: bytes,
+        max_bytes: int = 25 * 1024 * 1024,
+    ) -> list[dict[str, Any]]:
+        """Write an uploaded file or safely extract a zip archive into target_dir."""
+        if len(content_bytes) > max_bytes:
+            raise ValueError(f"Uploaded file exceeds maximum limit of {max_bytes} bytes")
+
+        if not filename or not isinstance(filename, str):
+            raise ValueError("Filename cannot be empty")
+        clean_filename = filename.strip()
+        if not clean_filename:
+            raise ValueError("Filename cannot be empty")
+        if "\x00" in clean_filename:
+            raise ValueError("Null bytes are forbidden in filename")
+        if "/" in clean_filename or "\\" in clean_filename:
+            raise ValueError(f"Path separators are forbidden in filename: '{clean_filename}'")
+        if clean_filename.startswith("."):
+            raise ValueError(f"Hidden dotfile '{clean_filename}' is not permitted")
+        if clean_filename in (".env", ".git", ".ssh", ".bashrc"):
+            raise ValueError(f"Sensitive file '{clean_filename}' is forbidden")
+
+        posix_name = PurePosixPath(clean_filename)
+        if ".." in posix_name.parts:
+            raise ValueError(f"Path traversal ('..') detected in filename: '{clean_filename}'")
+
+        ext = posix_name.suffix.lower()
+        if ext not in self.ALLOWED_UPLOAD_EXTENSIONS:
+            raise ValueError(
+                f"File extension '{ext}' is not permitted. "
+                f"Allowed: {', '.join(sorted(self.ALLOWED_UPLOAD_EXTENSIONS))}"
+            )
+
+        workspace_dir = self.get_workspace_dir(draft_id)
+        workspace_dir.mkdir(parents=True, exist_ok=True)
+
+        clean_target_dir = (target_dir or "").strip()
+        if clean_target_dir in ("", ".", "/"):
+            target_base = workspace_dir
+            target_dir_rel = ""
+        else:
+            target_base = self._resolve_safe_path(draft_id, clean_target_dir)
+            target_dir_rel = target_base.relative_to(workspace_dir).as_posix()
+
+        if target_base.is_file():
+            raise ValueError(f"Target directory '{clean_target_dir}' is an existing file")
+        target_base.mkdir(parents=True, exist_ok=True)
+
+        if ext == ".zip":
+            try:
+                zf = zipfile.ZipFile(io.BytesIO(content_bytes), mode="r")
+            except (zipfile.BadZipFile, Exception) as exc:
+                raise ValueError("Corrupted or invalid zip archive") from exc
+
+            extracted_results: list[dict[str, Any]] = []
+            allowed_member_exts = self.ALLOWED_UPLOAD_EXTENSIONS - {".zip"}
+
+            for info in zf.infolist():
+                raw_mname = info.filename
+                if not raw_mname:
+                    continue
+                if "\x00" in raw_mname:
+                    raise ValueError(f"Null bytes detected in archive member: '{raw_mname}'")
+
+                mode = info.external_attr >> 16
+                if (mode & 0o120000) == 0o120000:
+                    raise ValueError(f"Symlinks are forbidden in archive member: '{raw_mname}'")
+
+                posix_m = PurePosixPath(raw_mname)
+                if (
+                    posix_m.is_absolute()
+                    or raw_mname.startswith(("/", "\\"))
+                    or re.match(r"^[a-zA-Z]:", raw_mname)
+                ):
+                    raise ValueError(f"Absolute paths forbidden in archive member: '{raw_mname}'")
+
+                if ".." in posix_m.parts:
+                    raise ValueError(
+                        f"Path traversal ('..') detected in archive member: '{raw_mname}'"
+                    )
+
+                norm_m = os.path.normpath(raw_mname).replace("\\", "/")
+                if norm_m.startswith("..") or os.path.isabs(norm_m):
+                    raise ValueError(f"Path traversal detected in archive member: '{raw_mname}'")
+
+                parts = [p for p in posix_m.parts if p and p != "."]
+                if any(
+                    p in ("__MACOSX", ".git", ".DS_Store", "Thumbs.db") or p.startswith("._")
+                    for p in parts
+                ):
+                    continue
+
+                for p in parts:
+                    if p.startswith(".env") or p in (
+                        ".git",
+                        ".ssh",
+                        ".bashrc",
+                        ".profile",
+                    ):
+                        raise ValueError(
+                            f"Archive member contains forbidden sensitive file: '{raw_mname}'"
+                        )
+
+                if info.is_dir() or raw_mname.endswith("/"):
+                    continue
+
+                m_ext = posix_m.suffix.lower()
+                if m_ext not in allowed_member_exts:
+                    raise ValueError(
+                        f"Archive member '{raw_mname}' has disallowed extension '{m_ext}'"
+                    )
+
+                sub_rel = posix_m.as_posix()
+                combined_rel = f"{target_dir_rel}/{sub_rel}" if target_dir_rel else sub_rel
+                target_file = self._resolve_safe_path(draft_id, combined_rel)
+
+                member_data = zf.read(info)
+                self._atomic_write(target_file, member_data)
+
+                clean_file_rel = target_file.relative_to(workspace_dir).as_posix()
+                extracted_results.append(
+                    {
+                        "path": clean_file_rel,
+                        "name": target_file.name,
+                        "type": "file",
+                        "size": target_file.stat().st_size,
+                        "is_text": self.is_text_file(target_file),
+                        "is_build_artifact": self.is_build_artifact(clean_file_rel),
+                        "updated_at": datetime.fromtimestamp(
+                            target_file.stat().st_mtime, tz=timezone.utc
+                        ).isoformat(),
+                    }
+                )
+
+            extracted_results.sort(key=lambda x: x["path"])
+            return extracted_results
+
+        # Non-zip single file
+        rel_path = f"{target_dir_rel}/{clean_filename}" if target_dir_rel else clean_filename
+        target_file = self._resolve_safe_path(draft_id, rel_path)
+        self._atomic_write(target_file, content_bytes)
+
+        clean_file_rel = target_file.relative_to(workspace_dir).as_posix()
+        return [
+            {
+                "path": clean_file_rel,
+                "name": target_file.name,
+                "type": "file",
+                "size": target_file.stat().st_size,
+                "is_text": self.is_text_file(target_file),
+                "is_build_artifact": self.is_build_artifact(clean_file_rel),
+                "updated_at": datetime.fromtimestamp(
+                    target_file.stat().st_mtime, tz=timezone.utc
+                ).isoformat(),
+            }
+        ]
 
     def collect_workspace_assets(self, draft_id: UUID) -> list[dict[str, Any]]:
         """Collect all non-root and auxiliary source files to pass to CLSILatexCompiler.

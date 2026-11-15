@@ -31,8 +31,10 @@ from api.schemas.draft import (
     DraftSyncTexInverseResponse,
     DraftThreadCreateRequest,
     DraftThreadResponse,
+    DraftThreadUpdateRequest,
     LatexSyntaxErrorResponse,
     UpdateDraftRequest,
+    WorkspaceCopyRequest,
     WorkspaceFileContentResponse,
     WorkspaceFileNodeSchema,
     WorkspaceFileWriteRequest,
@@ -58,11 +60,14 @@ from core.domain.exceptions import (
 from fastapi import (
     APIRouter,
     Depends,
+    File,
+    Form,
     Header,
     HTTPException,
     Query,
     Request,
     Response,
+    UploadFile,
     status,
 )
 from fastapi.responses import Response as RawResponse
@@ -1120,6 +1125,60 @@ async def create_draft_thread(
     return SingleResponseEnvelope(data=DraftThreadResponse.model_validate(thread))
 
 
+@router.patch(
+    "/{id}/threads/{thread_id}",
+    response_model=SingleResponseEnvelope[DraftThreadResponse],
+    summary="Đổi tên hội thoại bản thảo (Update Draft Thread)",
+    responses={
+        200: {"description": "Cập nhật hội thoại thành công."},
+        400: {"model": ErrorResponse, "description": "Dữ liệu không hợp lệ."},
+        401: {"model": ErrorResponse, "description": "Chưa xác thực."},
+        403: {"model": ErrorResponse, "description": "Không có quyền truy cập."},
+        404: {"model": ErrorResponse, "description": "Hội thoại hoặc bản thảo không tồn tại."},
+    },
+)
+async def update_draft_thread(
+    id: UUID,
+    thread_id: UUID,
+    request: DraftThreadUpdateRequest,
+    current_user: UserModel = Depends(get_current_user),
+    draft_service: DraftService = Depends(get_draft_service),
+) -> SingleResponseEnvelope[DraftThreadResponse]:
+    try:
+        thread = await draft_service.update_draft_thread(
+            user_id=current_user.id,
+            draft_id=id,
+            thread_id=thread_id,
+            title=request.title,
+            user_email=current_user.email,
+        )
+    except KeyError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "THREAD_NOT_FOUND",
+                "message": f"Hội thoại {thread_id} hoặc bản thảo {id} không tồn tại.",
+            },
+        )
+    except (DraftRoleForbiddenError, PermissionError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "FORBIDDEN",
+                "message": str(exc),
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "INVALID_DATA",
+                "message": str(exc),
+            },
+        )
+    return SingleResponseEnvelope(data=DraftThreadResponse.model_validate(thread))
+
+
 @router.get(
     "/{id}/threads/{thread_id}/messages",
     response_model=SingleResponseEnvelope[list[DraftMessageItem]],
@@ -1586,3 +1645,125 @@ async def delete_workspace_entry(
             },
         )
     return SingleResponseEnvelope(data=res)
+
+
+@router.post(
+    "/{id}/files:copy",
+    response_model=SingleResponseEnvelope[WorkspaceFileNodeSchema],
+    summary="Sao chép tệp tin hoặc thư mục trong workspace (Copy Workspace Entry)",
+    responses={
+        200: {"description": "Sao chép thành công."},
+        400: {"model": ErrorResponse, "description": "Thao tác sao chép không hợp lệ."},
+        401: {"model": ErrorResponse, "description": "Chưa xác thực."},
+        403: {"model": ErrorResponse, "description": "Không có quyền chỉnh sửa."},
+        404: {"model": ErrorResponse, "description": "Tệp tin nguồn hoặc bản thảo không tồn tại."},
+    },
+)
+async def copy_workspace_entry(
+    id: UUID,
+    request: WorkspaceCopyRequest,
+    current_user: UserModel = Depends(get_current_user),
+    draft_service: DraftService = Depends(get_draft_service),
+) -> SingleResponseEnvelope[WorkspaceFileNodeSchema]:
+    try:
+        node_data = await draft_service.copy_workspace_entry(
+            user_id=current_user.id,
+            draft_id=id,
+            source_path=request.source_path,
+            target_path=request.target_path,
+            user_email=current_user.email,
+        )
+    except KeyError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "DRAFT_NOT_FOUND",
+                "message": f"Bản thảo {id} không tồn tại hoặc bạn không có quyền truy cập.",
+            },
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "FILE_NOT_FOUND",
+                "message": str(exc),
+            },
+        )
+    except (DraftRoleForbiddenError, PermissionError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "FORBIDDEN",
+                "message": str(exc),
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "INVALID_OPERATION",
+                "message": str(exc),
+            },
+        )
+    return SingleResponseEnvelope(data=WorkspaceFileNodeSchema.model_validate(node_data))
+
+
+@router.post(
+    "/{id}/workspace/upload",
+    response_model=SingleResponseEnvelope[list[WorkspaceFileNodeSchema]],
+    summary="Tải lên tệp tin hoặc giải nén zip vào workspace (Upload Workspace File)",
+    responses={
+        200: {"description": "Tải lên thành công."},
+        400: {
+            "model": ErrorResponse,
+            "description": "Tệp tin tải lên không hợp lệ hoặc vượt dung lượng.",
+        },
+        401: {"model": ErrorResponse, "description": "Chưa xác thực."},
+        403: {"model": ErrorResponse, "description": "Không có quyền chỉnh sửa."},
+        404: {"model": ErrorResponse, "description": "Bản thảo không tồn tại."},
+    },
+)
+async def upload_workspace_file(
+    id: UUID,
+    target_dir: str = Form(""),
+    file: UploadFile = File(...),
+    current_user: UserModel = Depends(get_current_user),
+    draft_service: DraftService = Depends(get_draft_service),
+) -> SingleResponseEnvelope[list[WorkspaceFileNodeSchema]]:
+    try:
+        content_bytes = await file.read()
+        nodes_data = await draft_service.upload_workspace_file(
+            user_id=current_user.id,
+            draft_id=id,
+            target_dir=target_dir,
+            filename=file.filename or "",
+            content_bytes=content_bytes,
+            user_email=current_user.email,
+        )
+    except KeyError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "DRAFT_NOT_FOUND",
+                "message": f"Bản thảo {id} không tồn tại hoặc bạn không có quyền truy cập.",
+            },
+        )
+    except (DraftRoleForbiddenError, PermissionError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "FORBIDDEN",
+                "message": str(exc),
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "INVALID_UPLOAD",
+                "message": str(exc),
+            },
+        )
+    return SingleResponseEnvelope(
+        data=[WorkspaceFileNodeSchema.model_validate(n) for n in nodes_data]
+    )

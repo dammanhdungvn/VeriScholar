@@ -328,6 +328,18 @@ class DraftThreadCreateRequest(BaseModel):
     )
 
 
+class DraftThreadUpdateRequest(BaseModel):
+    """Payload to update an explicit writing workspace chat thread."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(
+        min_length=1,
+        max_length=255,
+        description="Updated title for the writing thread.",
+    )
+
+
 class DraftThreadResponse(BaseModel):
     """Public representation of a writing workspace chat thread."""
 
@@ -487,3 +499,12 @@ class WorkspaceRenameRequest(BaseModel):
 
     old_path: str = Field(description="Current relative path of the file or directory.")
     new_path: str = Field(description="New relative path of the file or directory.")
+
+
+class WorkspaceCopyRequest(BaseModel):
+    """Payload to copy a file or folder in the draft workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_path: str = Field(description="Source relative path of the file or directory.")
+    target_path: str = Field(description="Target relative path of the file or directory.")

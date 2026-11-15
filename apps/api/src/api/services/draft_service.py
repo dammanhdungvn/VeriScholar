@@ -1852,7 +1852,7 @@ class DraftService:
         draft_id: UUID,
         user_email: str | None = None,
     ) -> list[ResearchSessionModel]:
-        """List writing workspace threads for a draft."""
+        """List active writing workspace threads for a draft."""
         draft, role = await self.get_user_draft_role(
             draft_id=draft_id,
             user_id=user_id,
@@ -1867,11 +1867,83 @@ class DraftService:
                 ResearchSessionModel.draft_id == draft_id,
                 ResearchSessionModel.user_id == user_id,
                 ResearchSessionModel.workspace_type == "writing",
+                ResearchSessionModel.is_archived.is_(False),
             )
             .order_by(ResearchSessionModel.updated_at.desc())
         )
         result = await self.db.execute(stmt)
-        return list(result.scalars().all())
+        threads = list(result.scalars().all())
+        if not threads:
+            return []
+
+        thread_ids = [t.id for t in threads]
+        msg_counts_stmt = (
+            select(DraftMessageModel.thread_id, func.count(DraftMessageModel.id))
+            .where(DraftMessageModel.thread_id.in_(thread_ids))
+            .group_by(DraftMessageModel.thread_id)
+        )
+        msg_counts_res = await self.db.execute(msg_counts_stmt)
+        msg_counts_map = dict(msg_counts_res.all())
+
+        for t in threads:
+            setattr(t, "message_count", msg_counts_map.get(t.id, 0))
+
+        return threads
+
+    async def update_draft_thread(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        thread_id: UUID,
+        title: str,
+        user_email: str | None = None,
+    ) -> ResearchSessionModel:
+        """Update/rename a writing workspace chat thread."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        stmt = select(ResearchSessionModel).where(
+            ResearchSessionModel.id == thread_id,
+            ResearchSessionModel.draft_id == draft_id,
+            ResearchSessionModel.user_id == user_id,
+            ResearchSessionModel.workspace_type == "writing",
+        )
+        result = await self.db.execute(stmt)
+        thread = result.scalar_one_or_none()
+        if not thread:
+            raise KeyError(f"Writing thread {thread_id} not found")
+
+        clean_title = title.strip()
+        if not clean_title:
+            raise ValueError("Thread title cannot be empty")
+
+        thread.title = clean_title
+        thread.updated_at = datetime.now(UTC)
+        async with self._transaction():
+            pass
+        if self.db and not isinstance(self.db, (Mock, MagicMock)):
+            await self.db.refresh(thread)
+
+        count_stmt = select(func.count(DraftMessageModel.id)).where(
+            DraftMessageModel.thread_id == thread.id
+        )
+        count_res = await self.db.execute(count_stmt)
+        msg_count = count_res.scalar() or 0
+        setattr(thread, "message_count", msg_count)
+
+        logger.info(
+            "draft_thread_updated",
+            draft_id=str(draft_id),
+            thread_id=str(thread.id),
+            user_id=str(user_id),
+            title=clean_title,
+        )
+        return thread
 
     async def create_draft_thread(
         self,
@@ -2151,3 +2223,153 @@ class DraftService:
 
         res["version"] = draft.version
         return res
+
+    async def copy_workspace_entry(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        source_path: str,
+        target_path: str,
+        user_email: str | None = None,
+    ) -> dict[str, Any]:
+        """Copy a file or directory in the draft workspace."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        if not can_edit_draft_source(role):
+            raise DraftRoleForbiddenError(
+                f"Role '{role.value}' is strictly forbidden from editing draft workspace"
+            )
+
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        res = self.workspace_manager.copy_entry(draft_id, source_path, target_path)
+
+        clean_target = res.get("path", "")
+        if clean_target in ("main.tex", "./main.tex"):
+            main_path = self.workspace_manager.get_workspace_dir(draft_id) / "main.tex"
+            if main_path.exists():
+                main_content = main_path.read_text(encoding="utf-8")
+                async with self._transaction():
+                    draft.previous_snapshot = {
+                        "undo": {
+                            "content": draft.content,
+                            "bib_content": draft.bib_content,
+                            "version": draft.version,
+                            "saved_at": datetime.now(UTC).isoformat(),
+                        },
+                        "redo": None,
+                    }
+                    draft.content = main_content
+                    draft.version += 1
+                    draft.updated_at = datetime.now(UTC)
+                self._draft_pdf_cache.pop(draft_id, None)
+                if self.db and not isinstance(self.db, (Mock, MagicMock)):
+                    await self.db.refresh(draft)
+        elif clean_target in ("references.bib", "./references.bib"):
+            bib_path = self.workspace_manager.get_workspace_dir(draft_id) / "references.bib"
+            if bib_path.exists():
+                bib_content = bib_path.read_text(encoding="utf-8")
+                async with self._transaction():
+                    draft.previous_snapshot = {
+                        "undo": {
+                            "content": draft.content,
+                            "bib_content": draft.bib_content,
+                            "version": draft.version,
+                            "saved_at": datetime.now(UTC).isoformat(),
+                        },
+                        "redo": None,
+                    }
+                    draft.bib_content = bib_content
+                    draft.version += 1
+                    draft.updated_at = datetime.now(UTC)
+                self._draft_pdf_cache.pop(draft_id, None)
+                if self.db and not isinstance(self.db, (Mock, MagicMock)):
+                    await self.db.refresh(draft)
+
+        res["version"] = draft.version
+        return res
+
+    async def upload_workspace_file(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        target_dir: str,
+        filename: str,
+        content_bytes: bytes,
+        user_email: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Upload a file or extract a zip archive into the draft workspace."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        if not can_edit_draft_source(role):
+            raise DraftRoleForbiddenError(
+                f"Role '{role.value}' is strictly forbidden from editing draft workspace"
+            )
+
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        res_list = self.workspace_manager.write_uploaded_file(
+            draft_id=draft_id,
+            target_dir=target_dir,
+            filename=filename,
+            content_bytes=content_bytes,
+        )
+
+        ws_dir = self.workspace_manager.get_workspace_dir(draft_id)
+        for item in res_list:
+            clean_path = item.get("path", "")
+            if clean_path in ("main.tex", "./main.tex"):
+                main_path = ws_dir / "main.tex"
+                if main_path.exists():
+                    main_content = main_path.read_text(encoding="utf-8")
+                    async with self._transaction():
+                        draft.previous_snapshot = {
+                            "undo": {
+                                "content": draft.content,
+                                "bib_content": draft.bib_content,
+                                "version": draft.version,
+                                "saved_at": datetime.now(UTC).isoformat(),
+                            },
+                            "redo": None,
+                        }
+                        draft.content = main_content
+                        draft.version += 1
+                        draft.updated_at = datetime.now(UTC)
+                    self._draft_pdf_cache.pop(draft_id, None)
+                    if self.db and not isinstance(self.db, (Mock, MagicMock)):
+                        await self.db.refresh(draft)
+            elif clean_path in ("references.bib", "./references.bib"):
+                bib_path = ws_dir / "references.bib"
+                if bib_path.exists():
+                    bib_content = bib_path.read_text(encoding="utf-8")
+                    async with self._transaction():
+                        draft.previous_snapshot = {
+                            "undo": {
+                                "content": draft.content,
+                                "bib_content": draft.bib_content,
+                                "version": draft.version,
+                                "saved_at": datetime.now(UTC).isoformat(),
+                            },
+                            "redo": None,
+                        }
+                        draft.bib_content = bib_content
+                        draft.version += 1
+                        draft.updated_at = datetime.now(UTC)
+                    self._draft_pdf_cache.pop(draft_id, None)
+                    if self.db and not isinstance(self.db, (Mock, MagicMock)):
+                        await self.db.refresh(draft)
+
+        self._draft_pdf_cache.pop(draft_id, None)
+        return res_list
