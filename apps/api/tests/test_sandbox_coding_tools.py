@@ -311,7 +311,14 @@ async def test_run_sandbox_command_blocked_guardrails(tmp_path: Path) -> None:
         "su root",
         "cat /etc/passwd",
         "cat ../.env",
+        "cat ./../.env",
+        "cat chapters/../../outside.txt",
+        "cd ..",
         "rm -rf /",
+        "rm -rf /*",
+        "rm -rf /home",
+        "rm -r -f /var",
+        "rm --no-preserve-root /",
         "chmod 777 /",
     ]
 
@@ -441,3 +448,69 @@ async def test_tool_definitions_and_async_dispatch(tmp_path: Path) -> None:
     del_res = await workspace.execute_tool("delete_file", {"path": "file1.tex"})
     assert del_res["success"] is True
     assert not (tmp_path / "file1.tex").exists()
+
+
+@pytest.mark.asyncio
+async def test_synctex_gz_excluded_from_diff_and_assets(tmp_path: Path) -> None:
+    """Test .synctex.gz and multi-part build files are excluded from command diffs and assets."""
+    mock_compiler = MagicMock()
+    mock_compiler.compile = AsyncMock(return_value={"success": True, "logs": "OK"})
+    workspace = SandboxWorkspace(workspace_dir=tmp_path, compiler=mock_compiler)
+
+    (tmp_path / "main.tex").write_text("\\documentclass{article}\\begin{document}Hi\\end{document}")
+    (tmp_path / "main.synctex.gz").write_bytes(b"\x1f\x8b\x08")
+    (tmp_path / "main.fdb_latexmk").write_text("# latexmk")
+
+    # Verify not captured in snapshot
+    snap = workspace._snapshot_workspace_files()
+    assert "main.synctex.gz" not in snap
+    assert "main.fdb_latexmk" not in snap
+
+    # Run command creating synctex.gz
+    res_cmd = await workspace.run_sandbox_command("touch generated.synctex.gz")
+    assert res_cmd["success"] is True
+    assert "generated.synctex.gz" not in res_cmd["created_files"]
+
+    # Verify run_latex_compiler excludes .synctex.gz from collected assets
+    await workspace.run_latex_compiler()
+    kwargs = mock_compiler.compile.call_args.kwargs
+    asset_names = {a["filename"] for a in kwargs.get("assets", [])}
+    assert "main.synctex.gz" not in asset_names
+    assert "generated.synctex.gz" not in asset_names
+    assert "main.fdb_latexmk" not in asset_names
+
+
+def test_escaping_symlink_excluded_from_tools(tmp_path: Path) -> None:
+    """Test symlinks escaping workspace are skipped by find_files, grep_search, and asset collector."""
+    workspace = SandboxWorkspace(workspace_dir=tmp_path)
+    outside_file = tmp_path.parent / "outside_secret_data.txt"
+    outside_file.write_text("SUPER_SECRET_HOST_DATA_LEAK\nLine 2")
+
+    leak_link = tmp_path / "leak_symlink.txt"
+    leak_link.symlink_to(outside_file)
+
+    # 1. grep_search must NOT inspect or match escaping symlink
+    res_grep = workspace.grep_search("SUPER_SECRET_HOST_DATA")
+    assert res_grep["success"] is True
+    assert len(res_grep["matches"]) == 0
+
+    # 2. find_files must NOT return escaping symlink
+    res_find = workspace.find_files("*")
+    assert res_find["success"] is True
+    found_paths = [m["path"] for m in res_find["matches"]]
+    assert "leak_symlink.txt" not in found_paths
+
+    # 3. list_directory must NOT return escaping symlink
+    res_list = workspace.list_directory(".")
+    assert res_list["success"] is True
+    list_names = [e["name"] for e in res_list["entries"]]
+    assert "leak_symlink.txt" not in list_names
+
+    # 4. _collect_workspace_assets must NOT collect escaping symlink
+    assets = workspace._collect_workspace_assets()
+    asset_filenames = {a["filename"] for a in assets}
+    assert "leak_symlink.txt" not in asset_filenames
+
+    # 5. _snapshot_workspace_files must NOT snapshot escaping symlink
+    snap = workspace._snapshot_workspace_files()
+    assert "leak_symlink.txt" not in snap

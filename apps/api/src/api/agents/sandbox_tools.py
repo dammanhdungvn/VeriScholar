@@ -20,11 +20,33 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger(__name__)
 
+BUILD_ARTIFACT_SUFFIXES: tuple[str, ...] = (
+    ".aux",
+    ".log",
+    ".fls",
+    ".fdb_latexmk",
+    ".synctex.gz",
+    ".synctex",
+    ".toc",
+    ".out",
+    ".nav",
+    ".snm",
+    ".vrb",
+    ".bbl",
+    ".blg",
+    ".pdf",
+)
+
 FORBIDDEN_COMMAND_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"\bsudo\b", re.IGNORECASE),
     re.compile(r"\bsu\b", re.IGNORECASE),
-    re.compile(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+/(?:\s|$)", re.IGNORECASE),
-    re.compile(r"(?:^|[^\w./])\.\./"),
+    re.compile(
+        r"\brm\s+(?:-[a-zA-Z0-9_-]+\s+)*"
+        r"(?:/|/\*|/(?:home|var|usr|etc|bin|lib|opt|root|boot|dev|proc|sys|tmp)\b)",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\brm\s+.*--no-preserve-root\b", re.IGNORECASE),
+    re.compile(r"(?:\.\./|(?:^|[\s/\"';|&])\.\.(?:[\s/\"';|&]|$))"),
     re.compile(r"/etc/(?:passwd|shadow|sudoers|hosts)?", re.IGNORECASE),
     re.compile(r"~/\.ssh", re.IGNORECASE),
     re.compile(r"\.env\b", re.IGNORECASE),
@@ -408,6 +430,14 @@ class SandboxWorkspace:
             )
         return resolved
 
+    def _is_safe_workspace_file(self, file_path: Path) -> bool:
+        """Check that a file strictly resolves inside workspace_dir, rejecting escaping symlinks."""
+        try:
+            resolved = file_path.resolve()
+            return resolved.is_file() and resolved.is_relative_to(self.workspace_dir)
+        except (OSError, ValueError):
+            return False
+
     def _is_binary_file(self, file_path: Path) -> bool:
         """Check if a file appears to be binary by inspecting initial bytes."""
         try:
@@ -422,22 +452,6 @@ class SandboxWorkspace:
 
     def _snapshot_workspace_files(self) -> dict[str, tuple[int, int]]:
         """Return a map of relative POSIX path -> (mtime_ns, size) excluding build noise."""
-        ignored_suffixes = {
-            ".aux",
-            ".log",
-            ".fls",
-            ".fdb_latexmk",
-            ".synctex.gz",
-            ".synctex",
-            ".toc",
-            ".out",
-            ".nav",
-            ".snm",
-            ".vrb",
-            ".bbl",
-            ".blg",
-            ".pdf",
-        }
         ignored_dirs = {".git", ".texmf-var", "output", "cache"}
         snapshot: dict[str, tuple[int, int]] = {}
 
@@ -445,12 +459,12 @@ class SandboxWorkspace:
             return snapshot
 
         for p in self.workspace_dir.rglob("*"):
-            if not p.is_file():
+            if not self._is_safe_workspace_file(p):
                 continue
             rel = p.relative_to(self.workspace_dir)
             if any(part in ignored_dirs for part in rel.parts[:-1]):
                 continue
-            if p.suffix.lower() in ignored_suffixes:
+            if p.name.lower().endswith(BUILD_ARTIFACT_SUFFIXES):
                 continue
             try:
                 st = p.stat()
@@ -499,22 +513,6 @@ class SandboxWorkspace:
 
     def _collect_workspace_assets(self) -> list[dict[str, Any]]:
         """Collect auxiliary and nested workspace files for multi-file LaTeX compilation."""
-        excluded_extensions = {
-            ".aux",
-            ".log",
-            ".fls",
-            ".fdb_latexmk",
-            ".synctex.gz",
-            ".synctex",
-            ".toc",
-            ".out",
-            ".pdf",
-            ".nav",
-            ".snm",
-            ".vrb",
-            ".bbl",
-            ".blg",
-        }
         excluded_dirs = {".git", ".texmf-var", "output", "cache"}
         assets: list[dict[str, Any]] = []
 
@@ -522,7 +520,7 @@ class SandboxWorkspace:
             return assets
 
         for item in sorted(self.workspace_dir.rglob("*")):
-            if not item.is_file():
+            if not self._is_safe_workspace_file(item):
                 continue
             rel_path = item.relative_to(self.workspace_dir)
             rel_str = str(rel_path).replace("\\", "/")
@@ -531,7 +529,7 @@ class SandboxWorkspace:
             parts = rel_path.parts
             if any(p in excluded_dirs for p in parts[:-1]):
                 continue
-            if item.suffix.lower() in excluded_extensions:
+            if item.name.lower().endswith(BUILD_ARTIFACT_SUFFIXES):
                 continue
             assets.append(
                 {
@@ -687,6 +685,12 @@ class SandboxWorkspace:
 
             entries: list[dict[str, Any]] = []
             for item in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+                try:
+                    resolved = item.resolve()
+                    if not resolved.is_relative_to(self.workspace_dir):
+                        continue
+                except (OSError, ValueError):
+                    continue
                 rel = item.relative_to(self.workspace_dir)
                 entry_info: dict[str, Any] = {
                     "name": item.name,
@@ -719,19 +723,20 @@ class SandboxWorkspace:
 
             matches: list[dict[str, Any]] = []
             for item in sorted(target_dir.rglob(pattern)):
-                if item.is_file():
-                    rel_path = str(item.relative_to(self.workspace_dir)).replace("\\", "/")
-                    try:
-                        size = item.stat().st_size
-                    except OSError:
-                        size = 0
-                    matches.append(
-                        {
-                            "path": rel_path,
-                            "name": item.name,
-                            "size": size,
-                        }
-                    )
+                if not self._is_safe_workspace_file(item):
+                    continue
+                rel_path = str(item.relative_to(self.workspace_dir)).replace("\\", "/")
+                try:
+                    size = item.stat().st_size
+                except OSError:
+                    size = 0
+                matches.append(
+                    {
+                        "path": rel_path,
+                        "name": item.name,
+                        "size": size,
+                    }
+                )
 
             return {
                 "success": True,
@@ -769,9 +774,11 @@ class SandboxWorkspace:
                 pattern = re.compile(re.escape(query), flags)
 
             if target.is_file():
-                files_to_search = [target]
+                files_to_search = [target] if self._is_safe_workspace_file(target) else []
             else:
-                files_to_search = [p for p in sorted(target.rglob("*")) if p.is_file()]
+                files_to_search = [
+                    p for p in sorted(target.rglob("*")) if self._is_safe_workspace_file(p)
+                ]
 
             matches: list[dict[str, Any]] = []
             max_matches = 500
