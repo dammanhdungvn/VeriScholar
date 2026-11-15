@@ -1,13 +1,16 @@
-"""ReAct sandbox filesystem actuators, compiler tools, and evidence query tools."""
+"""ReAct sandbox filesystem actuators, compiler tools, coding tools, and shell execution."""
 
 from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 import re
+import signal
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import structlog
 from core.services.latex_log_parser import LatexDiagnostic, LatexLogParser
@@ -16,6 +19,20 @@ if TYPE_CHECKING:
     from api.services.clsi_latex_compiler import CLSILatexCompiler
 
 logger = structlog.get_logger(__name__)
+
+FORBIDDEN_COMMAND_PATTERNS: list[re.Pattern[str]] = [
+    re.compile(r"\bsudo\b", re.IGNORECASE),
+    re.compile(r"\bsu\b", re.IGNORECASE),
+    re.compile(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+/(?:\s|$)", re.IGNORECASE),
+    re.compile(r"(?:^|[^\w./])\.\./"),
+    re.compile(r"/etc/(?:passwd|shadow|sudoers|hosts)?", re.IGNORECASE),
+    re.compile(r"~/\.ssh", re.IGNORECASE),
+    re.compile(r"\.env\b", re.IGNORECASE),
+    re.compile(r"\bchmod\s+777\s+/", re.IGNORECASE),
+    re.compile(r"\bmkfs\b", re.IGNORECASE),
+    re.compile(r"\bdd\s+if=", re.IGNORECASE),
+    re.compile(r"/root\b", re.IGNORECASE),
+]
 
 SANDBOX_TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
@@ -103,6 +120,25 @@ SANDBOX_TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "delete_file",
+            "description": (
+                "Delete a non-root file in the workspace (main.tex cannot be deleted)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Relative file path inside the workspace to delete.",
+                    },
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "list_directory",
             "description": "List files and subdirectories in the LaTeX sandbox workspace.",
             "parameters": {
@@ -116,6 +152,102 @@ SANDBOX_TOOL_DEFINITIONS: list[dict[str, Any]] = [
                         "default": ".",
                     },
                 },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "find_files",
+            "description": (
+                "Find files matching a glob pattern across subdirectories in the workspace."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {
+                        "type": "string",
+                        "description": (
+                            "Glob pattern to match (e.g. '*.tex', '*.bib', '*'). Defaults to '*'."
+                        ),
+                        "default": "*",
+                    },
+                    "directory": {
+                        "type": "string",
+                        "description": (
+                            "Subdirectory to search within (defaults to workspace root '.')."
+                        ),
+                        "default": ".",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "grep_search",
+            "description": (
+                "Search for text or regex pattern across files in the workspace, "
+                "skipping binary files."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Search string or regex pattern to search for.",
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "File or directory path to search within (defaults to '.').",
+                        "default": ".",
+                    },
+                    "is_regex": {
+                        "type": "boolean",
+                        "description": "Whether query is a regular expression (defaults to False).",
+                        "default": False,
+                    },
+                    "case_sensitive": {
+                        "type": "boolean",
+                        "description": "Whether the search is case-sensitive (defaults to False).",
+                        "default": False,
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_sandbox_command",
+            "description": (
+                "Execute a shell command inside the isolated workspace subprocess "
+                "and track file changes."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {
+                        "type": "string",
+                        "description": "Bash command to execute inside workspace directory.",
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": (
+                            "Optional brief human-readable description of what the command does."
+                        ),
+                    },
+                    "timeout_seconds": {
+                        "type": "integer",
+                        "description": (
+                            "Maximum execution time in seconds (clamped to 1-60s, default 30)."
+                        ),
+                        "default": 30,
+                    },
+                },
+                "required": ["command"],
             },
         },
     },
@@ -218,33 +350,35 @@ RESPONSES_SANDBOX_TOOL_DEFINITIONS: list[dict[str, Any]] = [
 
 
 def get_responses_tool_definitions() -> list[dict[str, Any]]:
-    """Return all 8 sandbox tool definitions conforming to flat OpenAI Responses API format."""
+    """Return all 12 sandbox tool definitions conforming to flat OpenAI Responses API format."""
     return RESPONSES_SANDBOX_TOOL_DEFINITIONS
 
 
 def get_chat_completions_tool_definitions() -> list[dict[str, Any]]:
-    """Return all 8 sandbox tool definitions conforming to nested Chat Completions format."""
+    """Return all 12 sandbox tool definitions conforming to nested Chat Completions format."""
     return SANDBOX_TOOL_DEFINITIONS
 
 
 def get_openai_tool_definitions(flat: bool = True) -> list[dict[str, Any]]:
-    """Return all 8 sandbox tool definitions (flat by default for Responses API)."""
+    """Return all 12 sandbox tool definitions (flat by default for Responses API)."""
     return RESPONSES_SANDBOX_TOOL_DEFINITIONS if flat else SANDBOX_TOOL_DEFINITIONS
 
 
 class SandboxWorkspace:
-    """Manages an isolated LaTeX workspace sandbox with actuators and compiler tools."""
+    """Manages an isolated LaTeX workspace sandbox with actuators, coding tools, and compiler."""
 
     def __init__(
         self,
         workspace_dir: Path | str,
         compiler: CLSILatexCompiler | None = None,
         evidence_retriever: Callable[[str], Any] | None = None,
+        draft_id: UUID | None = None,
     ) -> None:
         self.workspace_dir = Path(workspace_dir).resolve()
         self.workspace_dir.mkdir(parents=True, exist_ok=True)
         self.compiler = compiler
         self.evidence_retriever = evidence_retriever
+        self.draft_id = draft_id
         self.last_compiler_log: str = ""
         self.last_compiler_result: dict[str, Any] | None = None
 
@@ -273,6 +407,139 @@ class SandboxWorkspace:
                 f"Access denied: Path '{relative_path}' escapes sandbox workspace."
             )
         return resolved
+
+    def _is_binary_file(self, file_path: Path) -> bool:
+        """Check if a file appears to be binary by inspecting initial bytes."""
+        try:
+            with file_path.open("rb") as f:
+                chunk = f.read(1024)
+            if b"\x00" in chunk:
+                return True
+            chunk.decode("utf-8")
+            return False
+        except (UnicodeDecodeError, OSError):
+            return True
+
+    def _snapshot_workspace_files(self) -> dict[str, tuple[int, int]]:
+        """Return a map of relative POSIX path -> (mtime_ns, size) excluding build noise."""
+        ignored_suffixes = {
+            ".aux",
+            ".log",
+            ".fls",
+            ".fdb_latexmk",
+            ".synctex.gz",
+            ".synctex",
+            ".toc",
+            ".out",
+            ".nav",
+            ".snm",
+            ".vrb",
+            ".bbl",
+            ".blg",
+            ".pdf",
+        }
+        ignored_dirs = {".git", ".texmf-var", "output", "cache"}
+        snapshot: dict[str, tuple[int, int]] = {}
+
+        if not self.workspace_dir.exists():
+            return snapshot
+
+        for p in self.workspace_dir.rglob("*"):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(self.workspace_dir)
+            if any(part in ignored_dirs for part in rel.parts[:-1]):
+                continue
+            if p.suffix.lower() in ignored_suffixes:
+                continue
+            try:
+                st = p.stat()
+                snapshot[str(rel).replace("\\", "/")] = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                continue
+
+        return snapshot
+
+    def _build_safe_subprocess_env(self) -> dict[str, str]:
+        """Build a scrubbed child environment stripping all secrets and credentials."""
+        safe_allowlist = {
+            "PATH",
+            "VIRTUAL_ENV",
+            "LD_LIBRARY_PATH",
+            "TERM",
+            "SHELL",
+            "USER",
+        }
+        safe_env: dict[str, str] = {}
+        for k in safe_allowlist:
+            if k in os.environ:
+                safe_env[k] = os.environ[k]
+
+        safe_env["LANG"] = "C.UTF-8"
+        safe_env["LC_ALL"] = "C.UTF-8"
+        safe_env["HOME"] = str(self.workspace_dir)
+        safe_env["TEXMFVAR"] = str(self.workspace_dir / ".texmf-var")
+
+        forbidden_substrings = (
+            "KEY",
+            "SECRET",
+            "TOKEN",
+            "DATABASE",
+            "PASSWORD",
+            "AUTH",
+            "OPENAI",
+            "LANGFUSE",
+            "AWS",
+        )
+        for k in list(safe_env.keys()):
+            if any(sub in k.upper() for sub in forbidden_substrings):
+                del safe_env[k]
+
+        return safe_env
+
+    def _collect_workspace_assets(self) -> list[dict[str, Any]]:
+        """Collect auxiliary and nested workspace files for multi-file LaTeX compilation."""
+        excluded_extensions = {
+            ".aux",
+            ".log",
+            ".fls",
+            ".fdb_latexmk",
+            ".synctex.gz",
+            ".synctex",
+            ".toc",
+            ".out",
+            ".pdf",
+            ".nav",
+            ".snm",
+            ".vrb",
+            ".bbl",
+            ".blg",
+        }
+        excluded_dirs = {".git", ".texmf-var", "output", "cache"}
+        assets: list[dict[str, Any]] = []
+
+        if not self.workspace_dir.exists():
+            return assets
+
+        for item in sorted(self.workspace_dir.rglob("*")):
+            if not item.is_file():
+                continue
+            rel_path = item.relative_to(self.workspace_dir)
+            rel_str = str(rel_path).replace("\\", "/")
+            if rel_str == "main.tex":
+                continue
+            parts = rel_path.parts
+            if any(p in excluded_dirs for p in parts[:-1]):
+                continue
+            if item.suffix.lower() in excluded_extensions:
+                continue
+            assets.append(
+                {
+                    "filename": rel_str,
+                    "storage_path": str(item),
+                }
+            )
+        return assets
 
     def read_file(
         self,
@@ -314,6 +581,8 @@ class SandboxWorkspace:
                 "path": path,
                 "content": content,
                 "total_lines": total_lines,
+                "start_line": 1 if total_lines > 0 else 0,
+                "end_line": total_lines,
             }
         except Exception as exc:
             return {"success": False, "error": str(exc)}
@@ -325,12 +594,15 @@ class SandboxWorkspace:
             if target.is_dir():
                 return {"success": False, "error": f"Path is a directory, not a file: '{path}'."}
 
+            action = "edited" if target.exists() else "created"
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
             return {
                 "success": True,
                 "path": path,
                 "bytes_written": len(content.encode("utf-8")),
+                "action": action,
+                "total_lines": len(content.splitlines()),
             }
         except Exception as exc:
             return {"success": False, "error": str(exc)}
@@ -359,12 +631,47 @@ class SandboxWorkspace:
                     ),
                 }
 
-            new_content = content.replace(target_block, replacement_block, 1)
+            idx = content.find(target_block)
+            start_line = content[:idx].count("\n") + 1
+            rep_lines = replacement_block.splitlines()
+            rep_line_count = len(rep_lines) if rep_lines else (1 if replacement_block else 0)
+            end_line = start_line + max(0, rep_line_count - 1)
+
+            new_content = content[:idx] + replacement_block + content[idx + len(target_block) :]
             target.write_text(new_content, encoding="utf-8")
             return {
                 "success": True,
                 "path": path,
                 "message": f"Successfully replaced target block in '{path}'.",
+                "start_line": start_line,
+                "end_line": end_line,
+                "total_lines": len(new_content.splitlines()),
+            }
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
+
+    def delete_file(self, path: str) -> dict[str, Any]:
+        """Delete a non-root file in the workspace, protecting main.tex and verifying boundaries."""
+        try:
+            target = self._resolve_safe_path(path)
+            if not target.exists():
+                return {"success": False, "error": f"File not found: '{path}'."}
+            if target.is_dir():
+                return {"success": False, "error": f"Path is a directory, not a file: '{path}'."}
+
+            if target == (self.workspace_dir / "main.tex"):
+                return {
+                    "success": False,
+                    "error": (
+                        "Deleting 'main.tex' is prohibited as it is the project root entrypoint."
+                    ),
+                }
+
+            target.unlink()
+            return {
+                "success": True,
+                "path": path,
+                "message": f"Successfully deleted file '{path}'.",
             }
         except Exception as exc:
             return {"success": False, "error": str(exc)}
@@ -401,6 +708,247 @@ class SandboxWorkspace:
         except Exception as exc:
             return {"success": False, "error": str(exc)}
 
+    def find_files(self, pattern: str = "*", directory: str = ".") -> dict[str, Any]:
+        """Find files matching a glob pattern across subdirectories in the workspace."""
+        try:
+            target_dir = self._resolve_safe_path(directory)
+            if not target_dir.exists():
+                return {"success": False, "error": f"Directory not found: '{directory}'."}
+            if not target_dir.is_dir():
+                return {"success": False, "error": f"Path is not a directory: '{directory}'."}
+
+            matches: list[dict[str, Any]] = []
+            for item in sorted(target_dir.rglob(pattern)):
+                if item.is_file():
+                    rel_path = str(item.relative_to(self.workspace_dir)).replace("\\", "/")
+                    try:
+                        size = item.stat().st_size
+                    except OSError:
+                        size = 0
+                    matches.append(
+                        {
+                            "path": rel_path,
+                            "name": item.name,
+                            "size": size,
+                        }
+                    )
+
+            return {
+                "success": True,
+                "pattern": pattern,
+                "directory": directory,
+                "matches": matches,
+                "total_matches": len(matches),
+            }
+        except Exception as exc:
+            return {"success": False, "error": str(exc), "matches": []}
+
+    def grep_search(
+        self,
+        query: str,
+        path: str = ".",
+        is_regex: bool = False,
+        case_sensitive: bool = False,
+    ) -> dict[str, Any]:
+        """Search for text or regex pattern across files in the workspace, skipping binary files."""
+        try:
+            target = self._resolve_safe_path(path)
+            if not target.exists():
+                return {"success": False, "error": f"Path not found: '{path}'."}
+
+            flags = 0 if case_sensitive else re.IGNORECASE
+            if is_regex:
+                try:
+                    pattern = re.compile(query, flags)
+                except re.error as re_err:
+                    return {
+                        "success": False,
+                        "error": f"Invalid regular expression (regex) '{query}': {str(re_err)}",
+                    }
+            else:
+                pattern = re.compile(re.escape(query), flags)
+
+            if target.is_file():
+                files_to_search = [target]
+            else:
+                files_to_search = [p for p in sorted(target.rglob("*")) if p.is_file()]
+
+            matches: list[dict[str, Any]] = []
+            max_matches = 500
+            truncated = False
+
+            for file_p in files_to_search:
+                if self._is_binary_file(file_p):
+                    continue
+                try:
+                    content = file_p.read_text(encoding="utf-8", errors="replace")
+                except Exception:
+                    continue
+
+                rel_path = str(file_p.relative_to(self.workspace_dir)).replace("\\", "/")
+                for line_no, line in enumerate(content.splitlines(), start=1):
+                    if pattern.search(line):
+                        matches.append(
+                            {
+                                "file": rel_path,
+                                "line": line_no,
+                                "preview": line.rstrip("\r\n"),
+                            }
+                        )
+                        if len(matches) >= max_matches:
+                            truncated = True
+                            break
+                if truncated:
+                    break
+
+            return {
+                "success": True,
+                "query": query,
+                "matches": matches,
+                "total_matches": len(matches),
+                "truncated": truncated,
+            }
+        except Exception as exc:
+            return {"success": False, "error": str(exc), "matches": []}
+
+    async def run_sandbox_command(
+        self,
+        command: str,
+        description: str | None = None,
+        timeout_seconds: int = 30,
+    ) -> dict[str, Any]:
+        """Execute command inside jailed workspace subprocess and return structured result."""
+        for pattern in FORBIDDEN_COMMAND_PATTERNS:
+            if pattern.search(command):
+                error_msg = (
+                    f"Command rejected by security guardrails: forbidden pattern in '{command}'"
+                )
+                return {
+                    "success": False,
+                    "command": command,
+                    "description": description,
+                    "exit_code": -1,
+                    "stdout": "",
+                    "stderr": error_msg,
+                    "combined_output": error_msg,
+                    "duration_ms": 0,
+                    "truncated": False,
+                    "created_files": [],
+                    "updated_files": [],
+                    "deleted_files": [],
+                    "error": error_msg,
+                }
+
+        clamped_timeout = max(1, min(60, int(timeout_seconds)))
+        safe_env = self._build_safe_subprocess_env()
+        before_snap = self._snapshot_workspace_files()
+        start_time = time.perf_counter()
+
+        max_output_len = 32768
+        truncated = False
+
+        proc = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "/bin/bash",
+                "-lc",
+                command,
+                cwd=str(self.workspace_dir),
+                env=safe_env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
+            )
+
+            stdout_bytes, stderr_bytes = await asyncio.wait_for(
+                proc.communicate(),
+                timeout=clamped_timeout,
+            )
+            exit_code = proc.returncode if proc.returncode is not None else 0
+        except asyncio.TimeoutError:
+            if proc is not None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, OSError):
+                    pass
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=2.0)
+                except Exception:
+                    pass
+            duration_ms = int((time.perf_counter() - start_time) * 1000)
+            timeout_msg = f"Command timed out after {clamped_timeout} seconds."
+            return {
+                "success": False,
+                "command": command,
+                "description": description,
+                "exit_code": 124,
+                "stdout": "",
+                "stderr": timeout_msg,
+                "combined_output": timeout_msg,
+                "duration_ms": duration_ms,
+                "truncated": False,
+                "created_files": [],
+                "updated_files": [],
+                "deleted_files": [],
+                "error": timeout_msg,
+            }
+        except Exception as exc:
+            duration_ms = int((time.perf_counter() - start_time) * 1000)
+            err_msg = f"Subprocess execution failed: {str(exc)}"
+            return {
+                "success": False,
+                "command": command,
+                "description": description,
+                "exit_code": -1,
+                "stdout": "",
+                "stderr": err_msg,
+                "combined_output": err_msg,
+                "duration_ms": duration_ms,
+                "truncated": False,
+                "created_files": [],
+                "updated_files": [],
+                "deleted_files": [],
+                "error": err_msg,
+            }
+
+        duration_ms = int((time.perf_counter() - start_time) * 1000)
+        after_snap = self._snapshot_workspace_files()
+
+        created_files = sorted(set(after_snap.keys()) - set(before_snap.keys()))
+        deleted_files = sorted(set(before_snap.keys()) - set(after_snap.keys()))
+        updated_files = sorted(
+            f
+            for f in set(before_snap.keys()) & set(after_snap.keys())
+            if before_snap[f] != after_snap[f]
+        )
+
+        stdout_str = stdout_bytes.decode("utf-8", errors="replace")
+        stderr_str = stderr_bytes.decode("utf-8", errors="replace")
+
+        if len(stdout_str) > max_output_len:
+            stdout_str = stdout_str[:max_output_len] + "\n[Output truncated]"
+            truncated = True
+        if len(stderr_str) > max_output_len:
+            stderr_str = stderr_str[:max_output_len] + "\n[Output truncated]"
+            truncated = True
+
+        combined_output = (stdout_str + ("\n" + stderr_str if stderr_str else "")).strip()
+
+        return {
+            "success": exit_code == 0,
+            "command": command,
+            "description": description,
+            "exit_code": exit_code,
+            "stdout": stdout_str,
+            "stderr": stderr_str,
+            "combined_output": combined_output,
+            "duration_ms": duration_ms,
+            "truncated": truncated,
+            "created_files": created_files,
+            "updated_files": updated_files,
+            "deleted_files": deleted_files,
+        }
+
     async def run_latex_compiler(
         self,
         engine: str = "auto",
@@ -425,20 +973,29 @@ class SandboxWorkspace:
 
                 compiler = CLSILatexCompiler(work_dir=str(self.workspace_dir.parent))
 
-            draft_id = uuid4()
+            draft_id = self.draft_id or uuid4()
             compile_fn = getattr(compiler, "compile", compiler)
+            assets = self._collect_workspace_assets()
 
             try:
                 call_res = compile_fn(
                     draft_id=draft_id,
                     main_tex=main_tex,
                     bib_content=bib_content,
+                    assets=assets,
                 )
             except TypeError:
                 try:
-                    call_res = compile_fn(main_tex=main_tex, bib_content=bib_content)
+                    call_res = compile_fn(
+                        draft_id=draft_id,
+                        main_tex=main_tex,
+                        bib_content=bib_content,
+                    )
                 except TypeError:
-                    call_res = compile_fn()
+                    try:
+                        call_res = compile_fn(main_tex=main_tex, bib_content=bib_content)
+                    except TypeError:
+                        call_res = compile_fn()
 
             if inspect.isawaitable(call_res):
                 compile_result = await call_res
@@ -603,7 +1160,11 @@ class SandboxWorkspace:
             "read_file": self.read_file,
             "write_file": self.write_file,
             "edit_file_block": self.edit_file_block,
+            "delete_file": self.delete_file,
             "list_directory": self.list_directory,
+            "find_files": self.find_files,
+            "grep_search": self.grep_search,
+            "run_sandbox_command": self.run_sandbox_command,
             "run_latex_compiler": self.run_latex_compiler,
             "inspect_compiler_log": self.inspect_compiler_log,
             "search_bibtex_keys": self.search_bibtex_keys,
@@ -632,3 +1193,11 @@ class SandboxWorkspace:
                 "success": False,
                 "error": f"Tool execution failed for '{name}': {str(exc)}",
             }
+
+    async def execute_tool_async(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Async dispatch alias for execute_tool."""
+        return await self.execute_tool(name=name, arguments=arguments)
