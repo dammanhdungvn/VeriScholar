@@ -589,6 +589,7 @@ class DraftService:
 
         self._draft_pdf_cache.pop(draft_id, None)
         await self.db.refresh(draft)
+        await self.workspace_manager.ensure_workspace(draft, sync_root_tex=True)
         logger.info("draft_updated", draft_id=str(draft_id), new_version=draft.version)
         return draft
 
@@ -856,14 +857,45 @@ class DraftService:
             zf.writestr("README.txt", readme_content)
             zf.writestr("figures/.gitkeep", "")
 
-            # Include any registered assets
-            assets = await self._load_draft_assets(draft_id)
-            for asset in assets:
-                fname = asset.get("filename")
+            # Include registered DB assets and workspace source assets
+            db_assets = await self._load_draft_assets(draft_id)
+            await self.workspace_manager.ensure_workspace(draft, assets=db_assets)
+            ws_assets = self.workspace_manager.collect_workspace_assets(draft_id)
+
+            asset_map: dict[str, dict[str, Any]] = {}
+            for a in db_assets:
+                fname = a.get("filename") or a.get("file_name")
                 if fname:
-                    arcname = fname if "/" in fname else f"figures/{fname}"
-                    asset_bytes = _read_asset_bytes(asset) or b""
-                    zf.writestr(arcname, asset_bytes)
+                    asset_map[fname] = a
+            for wa in ws_assets:
+                fname = wa.get("filename") or wa.get("file_name")
+                if fname:
+                    asset_map[fname] = wa
+
+            written_arcnames: set[str] = {
+                main_filename,
+                "references.bib",
+                "preview.pdf",
+                "README.txt",
+                "figures/.gitkeep",
+            }
+            for fname, asset in asset_map.items():
+                if fname in ("main.tex", "references.bib"):
+                    continue
+                arcname = fname if "/" in fname or fname.startswith(".") else f"figures/{fname}"
+                if arcname in written_arcnames:
+                    continue
+                written_arcnames.add(arcname)
+                asset_bytes = _read_asset_bytes(asset)
+                if asset_bytes is None:
+                    storage_path = asset.get("storage_path")
+                    if storage_path and os.path.isfile(storage_path):
+                        try:
+                            with open(storage_path, "rb") as f:
+                                asset_bytes = f.read()
+                        except OSError:
+                            asset_bytes = b""
+                zf.writestr(arcname, asset_bytes if asset_bytes is not None else b"")
 
         zip_bytes = buf.getvalue()
         logger.info(
@@ -954,6 +986,7 @@ class DraftService:
 
         self._draft_pdf_cache.pop(draft_id, None)
         await self.db.refresh(draft)
+        await self.workspace_manager.ensure_workspace(draft, sync_root_tex=True)
         logger.info(
             "draft_undo_applied",
             draft_id=str(draft_id),

@@ -11,6 +11,7 @@ import asyncio
 import os
 import re
 import shutil
+import weakref
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -88,21 +89,30 @@ class WritingWorkspaceManager:
         }
     )
 
+    _loop_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[UUID, asyncio.Lock]] = (
+        weakref.WeakKeyDictionary()
+    )
+
     def __init__(self, base_dir: Path | str | None = None) -> None:
         raw_dir = base_dir or getattr(
             settings, "WRITING_WORKSPACES_DIR", "./storage/writing_workspaces"
         )
         self.base_dir = Path(raw_dir).resolve()
         self.base_dir.mkdir(parents=True, exist_ok=True)
-        self._locks: dict[UUID, asyncio.Lock] = {}
 
     def get_lock(self, draft_id: UUID) -> asyncio.Lock:
-        """Return per-draft asyncio.Lock to serialize concurrent writes and mutations."""
-        lock = self._locks.get(draft_id)
-        if lock is None:
-            lock = asyncio.Lock()
-            self._locks[draft_id] = lock
-        return lock
+        """Return shared per-draft asyncio.Lock scoped to the running event loop."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = asyncio.get_event_loop()
+
+        if loop not in self._loop_locks:
+            self._loop_locks[loop] = {}
+        locks = self._loop_locks[loop]
+        if draft_id not in locks:
+            locks[draft_id] = asyncio.Lock()
+        return locks[draft_id]
 
     def get_workspace_dir(self, draft_id: UUID) -> Path:
         """Return absolute path to draft's isolated workspace directory."""
@@ -378,8 +388,8 @@ class WritingWorkspaceManager:
         clean_old = PurePosixPath(old_path.strip()).as_posix()
         clean_new = PurePosixPath(new_path.strip()).as_posix()
 
-        if clean_old == "main.tex":
-            raise ValueError("Deleting or renaming main.tex is forbidden")
+        if clean_old == "main.tex" or clean_new == "main.tex":
+            raise ValueError("Deleting, renaming, or replacing main.tex is forbidden")
 
         old_target = self._resolve_safe_path(draft_id, old_path)
         new_target = self._resolve_safe_path(draft_id, new_path)

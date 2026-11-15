@@ -4,7 +4,9 @@ Multi-File REST APIs & Multi-File CLSI Compiler Integration.
 
 from __future__ import annotations
 
+import io
 import os
+import zipfile
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
@@ -14,6 +16,7 @@ import pytest_asyncio
 from api.core.config import settings
 from api.db.models.draft import DraftModel
 from api.db.models.user import UserModel
+from api.schemas.draft import UpdateDraftRequest
 from api.services.auth_service import AuthService
 from api.services.clsi_latex_compiler import CLSILatexCompiler
 from api.services.draft_service import DraftService
@@ -700,3 +703,145 @@ async def test_workspace_role_permissions_forbidden_for_viewer(
             draft_id=draft_id,
             rel_path="references.bib",
         )
+
+
+@pytest.mark.asyncio
+async def test_rename_overwriting_main_tex_is_forbidden(
+    workspace_manager: WritingWorkspaceManager,
+) -> None:
+    """Renaming an entry onto main.tex must be rejected with ValueError to protect root document."""
+    draft_id = uuid4()
+    draft = DraftModel(
+        id=draft_id,
+        user_id=uuid4(),
+        title="Rename Guard Draft",
+        content="\\documentclass{article}",
+        bib_content="",
+        version=1,
+    )
+    await workspace_manager.ensure_workspace(draft)
+    workspace_manager.write_text_file(draft_id, "chapters/intro.tex", "\\section{Intro}")
+
+    with pytest.raises(ValueError, match="main.tex"):
+        workspace_manager.rename_entry(draft_id, "chapters/intro.tex", "main.tex")
+
+
+@pytest.mark.asyncio
+async def test_workspace_manager_instances_share_lock_on_same_loop(
+    workspace_tmp_dir: Path,
+) -> None:
+    """Separate WritingWorkspaceManager instances share the identical asyncio.Lock for the same draft_id."""
+    manager1 = WritingWorkspaceManager(base_dir=workspace_tmp_dir)
+    manager2 = WritingWorkspaceManager(base_dir=workspace_tmp_dir)
+
+    draft_id = uuid4()
+    lock1 = manager1.get_lock(draft_id)
+    lock2 = manager2.get_lock(draft_id)
+
+    assert lock1 is lock2
+
+
+@pytest.mark.asyncio
+async def test_export_submission_bundle_includes_workspace_assets(
+    current_user: UserModel,
+    db_session: AsyncSession,
+    workspace_tmp_dir: Path,
+) -> None:
+    """export_submission_bundle bundles nested workspace files and .latexmkrc into the camera-ready ZIP."""
+    manager = WritingWorkspaceManager(base_dir=workspace_tmp_dir)
+    service = DraftService(db=db_session, workspace_manager=manager)
+
+    draft_id = uuid4()
+    draft = DraftModel(
+        id=draft_id,
+        user_id=current_user.id,
+        title="Export Bundle Multi-File Draft",
+        content="\\documentclass{article}\\begin{document}\\input{chapters/intro.tex}\\end{document}",
+        bib_content="@article{test2026, title={Paper}}",
+        version=1,
+    )
+    db_session.add(draft)
+    await db_session.commit()
+
+    # Hydrate and create nested chapter + .latexmkrc
+    await manager.ensure_workspace(draft)
+    manager.create_folder(draft_id, "chapters")
+    manager.write_text_file(
+        draft_id, "chapters/intro.tex", "\\section{Introduction}\nMulti-file content.\n"
+    )
+    manager.write_text_file(draft_id, ".latexmkrc", "$pdf_mode = 1;\n")
+
+    zip_bytes = await service.export_submission_bundle(
+        user_id=current_user.id,
+        draft_id=draft_id,
+    )
+
+    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+        namelist = zf.namelist()
+        assert "main.tex" in namelist
+        assert "references.bib" in namelist
+        assert ".latexmkrc" in namelist
+        assert "chapters/intro.tex" in namelist
+        assert b"Multi-file content" in zf.read("chapters/intro.tex")
+
+
+@pytest.mark.asyncio
+async def test_update_draft_and_undo_refresh_workspace_files_on_disk(
+    current_user: UserModel,
+    db_session: AsyncSession,
+    workspace_tmp_dir: Path,
+) -> None:
+    """update_draft and undo_draft_snapshot keep main.tex and references.bib on disk in sync with DB."""
+    manager = WritingWorkspaceManager(base_dir=workspace_tmp_dir)
+    service = DraftService(db=db_session, workspace_manager=manager)
+
+    draft_id = uuid4()
+    draft = DraftModel(
+        id=draft_id,
+        user_id=current_user.id,
+        title="Disk Sync Draft",
+        content="\\documentclass{article}\n\\begin{document}V1\\end{document}",
+        bib_content="@article{v1, title={V1}}",
+        version=1,
+    )
+    db_session.add(draft)
+    await db_session.commit()
+
+    # 1. Hydrate initially
+    ws_dir = await manager.ensure_workspace(draft)
+    assert (ws_dir / "main.tex").read_text(encoding="utf-8") == draft.content
+
+    # 2. Update via write_workspace_file so an undo snapshot exists
+    await service.write_workspace_file(
+        user_id=current_user.id,
+        draft_id=draft_id,
+        rel_path="main.tex",
+        content="\\documentclass{article}\n\\begin{document}V2\\end{document}",
+    )
+    assert (ws_dir / "main.tex").read_text(
+        encoding="utf-8"
+    ) == "\\documentclass{article}\n\\begin{document}V2\\end{document}"
+
+    # 3. Update via service.update_draft (e.g. REST PUT /drafts/{id})
+    v3_content = "\\documentclass{article}\n\\begin{document}V3 REST\\end{document}"
+    v3_bib = "@article{v3, title={V3}}"
+    await service.update_draft(
+        user_id=current_user.id,
+        draft_id=draft_id,
+        request=UpdateDraftRequest(
+            version=2,
+            content=v3_content,
+            bib_content=v3_bib,
+        ),
+    )
+    # Verify disk files were refreshed by ensure_workspace(sync_root_tex=True)
+    assert (ws_dir / "main.tex").read_text(encoding="utf-8") == v3_content
+    assert (ws_dir / "references.bib").read_text(encoding="utf-8") == v3_bib
+
+    # 4. Undo snapshot via service.undo_draft_snapshot
+    await service.undo_draft_snapshot(
+        user_id=current_user.id,
+        draft_id=draft_id,
+    )
+    # Verify disk files were reverted and refreshed on disk
+    assert "\\begin{document}V1\\end{document}" in (ws_dir / "main.tex").read_text(encoding="utf-8")
