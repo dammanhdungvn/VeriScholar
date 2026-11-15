@@ -909,13 +909,76 @@ class DraftService:
         )
         return zip_bytes
 
+    def _snapshot_workspace_subfiles(self, work_dir: Path | str) -> dict[str, str]:
+        """Snapshot pre-turn workspace text subfiles (<= 200KB/file).
+
+        Excludes root files and build artifacts.
+        """
+        snapshot: dict[str, str] = {}
+        target_dir = Path(work_dir)
+        if not target_dir.exists():
+            return snapshot
+        max_bytes = 200 * 1024
+        for root, dirs, files in os.walk(target_dir):
+            dirs[:] = [
+                d
+                for d in dirs
+                if not d.startswith(".") and d not in ("cache", "output", "__pycache__")
+            ]
+            for fname in files:
+                p = Path(root) / fname
+                if p.is_symlink() or not p.is_file():
+                    continue
+                rel_posix = p.relative_to(target_dir).as_posix()
+                if rel_posix in ("main.tex", "references.bib", "preview.pdf"):
+                    continue
+                if self.workspace_manager.is_build_artifact(rel_posix):
+                    continue
+                if rel_posix.endswith(".pdf"):
+                    continue
+                try:
+                    if p.stat().st_size > max_bytes:
+                        continue
+                except OSError:
+                    continue
+                if not self.workspace_manager.is_text_file(p):
+                    continue
+                try:
+                    snapshot[rel_posix] = p.read_text(encoding="utf-8")
+                except Exception:
+                    continue
+        return snapshot
+
+    def _compute_workspace_subfile_deltas(
+        self,
+        work_dir: Path | str,
+        pre_turn_files: dict[str, str],
+    ) -> dict[str, str | None]:
+        """Compute subfile deltas for previous_snapshot['undo']['files'].
+
+        - Newly created files -> None (Undo removes them)
+        - Modified files -> pre-turn string content (Undo restores)
+        - Deleted files -> pre-turn string content (Undo recreates)
+        """
+        post_turn_files = self._snapshot_workspace_subfiles(work_dir)
+        deltas: dict[str, str | None] = {}
+        for path, post_content in post_turn_files.items():
+            if path not in pre_turn_files:
+                deltas[path] = None
+            elif post_content != pre_turn_files[path]:
+                deltas[path] = pre_turn_files[path]
+        for path, old_content in pre_turn_files.items():
+            if path not in post_turn_files:
+                deltas[path] = old_content
+        return deltas
+
     async def undo_draft_snapshot(
         self,
         user_id: UUID,
         draft_id: UUID,
         user_email: str | None = None,
     ) -> DraftModel:
-        """Revert draft content and bib_content to previous_snapshot and clear the snapshot."""
+        """Revert draft content, bib_content, and subfiles to previous_snapshot."""
         draft, role = await self.get_user_draft_role(
             draft_id=draft_id,
             user_id=user_id,
@@ -942,11 +1005,45 @@ class DraftService:
                 # User executes Undo -> Reverts to undo_data, current goes into redo
                 restored_content = undo_data.get("content", draft.content)
                 restored_bib = undo_data.get("bib_content", draft.bib_content)
+                undo_files = undo_data.get("files") or {}
+                redo_files: dict[str, str | None] = {}
+                for rel_path, pre_content in undo_files.items():
+                    # Record current on-disk state for Redo
+                    current_sub_content: str | None = None
+                    try:
+                        read_res = self.workspace_manager.read_text_file(draft_id, rel_path)
+                        current_sub_content = read_res.get("content")
+                    except Exception:
+                        current_sub_content = None
+                    redo_files[rel_path] = current_sub_content
+
+                    if pre_content is None:
+                        # File was newly created during AI turn -> remove on undo
+                        try:
+                            self.workspace_manager.delete_entry(draft_id, rel_path)
+                        except Exception as del_exc:
+                            logger.warning(
+                                "undo_delete_subfile_failed",
+                                path=rel_path,
+                                error=str(del_exc),
+                            )
+                    else:
+                        # Restore pre-turn text content
+                        try:
+                            self.workspace_manager.write_text_file(draft_id, rel_path, pre_content)
+                        except Exception as write_exc:
+                            logger.warning(
+                                "undo_write_subfile_failed",
+                                path=rel_path,
+                                error=str(write_exc),
+                            )
+
                 new_snapshot = {
                     "undo": None,
                     "redo": {
                         "content": draft.content,
                         "bib_content": draft.bib_content,
+                        "files": redo_files,
                         "version": draft.version,
                         "saved_at": datetime.now(UTC).isoformat(),
                     },
@@ -955,10 +1052,41 @@ class DraftService:
                 # User executes Redo -> Reverts to redo_data, current goes into undo
                 restored_content = redo_data.get("content", draft.content)
                 restored_bib = redo_data.get("bib_content", draft.bib_content)
+                redo_files = redo_data.get("files") or {}
+                undo_files: dict[str, str | None] = {}
+                for rel_path, post_content in redo_files.items():
+                    current_sub_content: str | None = None
+                    try:
+                        read_res = self.workspace_manager.read_text_file(draft_id, rel_path)
+                        current_sub_content = read_res.get("content")
+                    except Exception:
+                        current_sub_content = None
+                    undo_files[rel_path] = current_sub_content
+
+                    if post_content is None:
+                        try:
+                            self.workspace_manager.delete_entry(draft_id, rel_path)
+                        except Exception as del_exc:
+                            logger.warning(
+                                "redo_delete_subfile_failed",
+                                path=rel_path,
+                                error=str(del_exc),
+                            )
+                    else:
+                        try:
+                            self.workspace_manager.write_text_file(draft_id, rel_path, post_content)
+                        except Exception as write_exc:
+                            logger.warning(
+                                "redo_write_subfile_failed",
+                                path=rel_path,
+                                error=str(write_exc),
+                            )
+
                 new_snapshot = {
                     "undo": {
                         "content": draft.content,
                         "bib_content": draft.bib_content,
+                        "files": undo_files,
                         "version": draft.version,
                         "saved_at": datetime.now(UTC).isoformat(),
                     },
@@ -975,6 +1103,7 @@ class DraftService:
                 "redo": {
                     "content": draft.content,
                     "bib_content": draft.bib_content,
+                    "files": {},
                     "version": draft.version,
                     "saved_at": datetime.now(UTC).isoformat(),
                 },
@@ -1011,6 +1140,9 @@ class DraftService:
         reasoning_effort: str | None = None,
         thread_id: UUID | None = None,
         thread: ResearchSessionModel | None = None,
+        create_new_thread: bool = False,
+        active_skill: str | None = None,
+        mentions: list[str] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Stream unbuffered SSE events from LatexCoauthorAgent.
 
@@ -1047,8 +1179,8 @@ class DraftService:
 
         # Resolve, reuse active writing thread for draft, or auto-create writing thread
         created_new_thread = False
-        if thread is None:
-            if thread_id is not None:
+        if thread is None or create_new_thread:
+            if thread_id is not None and not create_new_thread:
                 if isinstance(self.db, (Mock, MagicMock)):
                     thread = ResearchSessionModel(
                         id=thread_id,
@@ -1067,7 +1199,7 @@ class DraftService:
                     thread = (await self.db.execute(thread_stmt)).scalar_one_or_none()
                     if not thread:
                         raise KeyError(f"Writing thread {thread_id} not found")
-            else:
+            elif not create_new_thread:
                 if not isinstance(self.db, (Mock, MagicMock)):
                     existing_thread_stmt = (
                         select(ResearchSessionModel)
@@ -1082,20 +1214,20 @@ class DraftService:
                     )
                     thread = (await self.db.execute(existing_thread_stmt)).scalar_one_or_none()
 
-                if thread is None:
-                    created_new_thread = True
-                    thread_title = draft.title or "Untitled Research Paper"
-                    thread = ResearchSessionModel(
-                        id=uuid4(),
-                        user_id=user_id,
-                        draft_id=draft_id,
-                        workspace_type="writing",
-                        title=thread_title,
-                    )
-                    async with self._transaction():
-                        self.db.add(thread)
-                    if not isinstance(self.db, (Mock, MagicMock)) and hasattr(self.db, "refresh"):
-                        await self.db.refresh(thread)
+            if thread is None or create_new_thread:
+                created_new_thread = True
+                thread_title = draft.title or "Untitled Research Paper"
+                thread = ResearchSessionModel(
+                    id=uuid4(),
+                    user_id=user_id,
+                    draft_id=draft_id,
+                    workspace_type="writing",
+                    title=thread_title,
+                )
+                async with self._transaction():
+                    self.db.add(thread)
+                if not isinstance(self.db, (Mock, MagicMock)) and hasattr(self.db, "refresh"):
+                    await self.db.refresh(thread)
 
         # Emit event: thread first before agent execution
         yield {
@@ -1109,11 +1241,30 @@ class DraftService:
             },
         }
 
+        # Hydrate bounded conversation history (last 12 messages) for existing thread
+        conversation_history: list[dict[str, str]] = []
+        if not created_new_thread and not isinstance(self.db, (Mock, MagicMock)):
+            recent_msgs_stmt = (
+                select(DraftMessageModel)
+                .where(
+                    DraftMessageModel.thread_id == thread.id,
+                    DraftMessageModel.role.in_(("user", "assistant")),
+                )
+                .order_by(DraftMessageModel.created_at.desc())
+                .limit(12)
+            )
+            result = await self.db.execute(recent_msgs_stmt)
+            recent_msgs = list(reversed(result.scalars().all()))
+            conversation_history = [{"role": m.role, "content": m.content} for m in recent_msgs]
+
         assets = await self._load_draft_assets(draft_id)
         should_sync_root = current_content is not None or current_bib_content is not None
         work_dir = await self.workspace_manager.ensure_workspace(
             draft, assets=assets, sync_root_tex=should_sync_root
         )
+
+        # Snapshot pre-turn workspace text subfiles
+        pre_turn_subfiles = self._snapshot_workspace_subfiles(work_dir)
 
         agent = LatexCoauthorAgent(
             compiler=self.clsi_compiler,
@@ -1148,6 +1299,9 @@ class DraftService:
                 model=model,
                 reasoning_effort=reasoning_effort,
                 workspace_dir=work_dir,
+                conversation_history=conversation_history,
+                active_skill=active_skill,
+                mentions=mentions,
             ):
                 ev_type = event.get("type") or event.get("event")
                 ev_data = event.get("data", {})
@@ -1210,12 +1364,16 @@ class DraftService:
         if not accumulated_reasoning_trace and reasoning_trace_parts:
             accumulated_reasoning_trace = "".join(reasoning_trace_parts).strip()
 
+        # Compute subfile deltas for undo snapshot
+        subfile_deltas = self._compute_workspace_subfile_deltas(work_dir, pre_turn_subfiles)
+
         # Post-execution persistence
         async with self._transaction():
             draft.previous_snapshot = {
                 "undo": {
                     "content": pre_turn_content,
                     "bib_content": pre_turn_bib,
+                    "files": subfile_deltas,
                     "version": pre_turn_version,
                     "saved_at": datetime.now(UTC).isoformat(),
                 },

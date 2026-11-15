@@ -194,6 +194,9 @@ class LatexCoauthorAgent:
         reasoning_effort: str | None = None,
         sandbox_dir: Path | str | None = None,
         workspace_dir: Path | str | None = None,
+        conversation_history: list[dict[str, Any]] | None = None,
+        active_skill: str | None = None,
+        mentions: list[str] | None = None,
         **kwargs: Any,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute ReAct loop in ephemeral or persistent workspace yielding SSE events."""
@@ -215,6 +218,9 @@ class LatexCoauthorAgent:
                     reasoning_effort=reasoning_effort,
                     sandbox_dir=sandbox_dir,
                     workspace_dir=workspace_dir,
+                    conversation_history=conversation_history,
+                    active_skill=active_skill,
+                    mentions=mentions,
                     **kwargs,
                 ):
                     yield ev
@@ -244,6 +250,9 @@ class LatexCoauthorAgent:
                         reasoning_effort=reasoning_effort,
                         sandbox_dir=sandbox_dir,
                         workspace_dir=workspace_dir,
+                        conversation_history=conversation_history,
+                        active_skill=active_skill,
+                        mentions=mentions,
                         **kwargs,
                     ):
                         yield ev
@@ -356,6 +365,9 @@ class LatexCoauthorAgent:
                         effective_reasoning=effective_reasoning,
                         main_tex=main_tex,
                         bib_content=bib_content,
+                        conversation_history=conversation_history,
+                        active_skill=active_skill,
+                        mentions=mentions,
                     ):
                         yield ev
                     return
@@ -384,6 +396,9 @@ class LatexCoauthorAgent:
                 effective_reasoning=effective_reasoning,
                 main_tex=main_tex,
                 bib_content=bib_content,
+                conversation_history=conversation_history,
+                active_skill=active_skill,
+                mentions=mentions,
             ):
                 yield ev
 
@@ -702,12 +717,25 @@ class LatexCoauthorAgent:
         effective_reasoning: str | None,
         main_tex: str,
         bib_content: str,
+        conversation_history: list[dict[str, Any]] | None = None,
+        active_skill: str | None = None,
+        mentions: list[str] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute ReAct turns with OpenAI Responses API."""
         tools = workspace.get_responses_tool_definitions()
         reasoning_param = build_responses_reasoning_param(canonical_model, effective_reasoning)
 
-        current_input: Any = message
+        if conversation_history:
+            history_inputs: list[dict[str, str]] = []
+            for item in conversation_history[-12:]:
+                r = item.get("role")
+                c = item.get("content")
+                if r in ("user", "assistant") and c is not None:
+                    history_inputs.append({"role": r, "content": str(c)})
+            history_inputs.append({"role": "user", "content": message})
+            current_input: Any = history_inputs
+        else:
+            current_input = message
         previous_response_id: str | None = None
         compile_state: list[int] = [0]
         final_answer_tokens: list[str] = []
@@ -1046,6 +1074,9 @@ class LatexCoauthorAgent:
         effective_reasoning: str | None,
         main_tex: str,
         bib_content: str,
+        conversation_history: list[dict[str, Any]] | None = None,
+        active_skill: str | None = None,
+        mentions: list[str] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Fallback ReAct turns with OpenAI Chat Completions API."""
         create_fn = None
@@ -1063,8 +1094,14 @@ class LatexCoauthorAgent:
         )
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": instructions},
-            {"role": "user", "content": message},
         ]
+        if conversation_history:
+            for item in conversation_history[-12:]:
+                r = item.get("role")
+                c = item.get("content")
+                if r in ("user", "assistant") and c is not None:
+                    messages.append({"role": r, "content": str(c)})
+        messages.append({"role": "user", "content": message})
         compile_state: list[int] = [0]
         final_answer_tokens: list[str] = []
         seq_counter: list[int] = [0]

@@ -315,6 +315,20 @@ class DraftChatStreamRequest(BaseModel):
         default=None,
         description="Optional ID of existing writing session/thread.",
     )
+    create_new_thread: bool = Field(
+        default=False,
+        description="Force creating a fresh writing thread even if an active thread exists.",
+    )
+    active_skill: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Active skill identifier to execute or load.",
+    )
+    mentions: list[str] = Field(
+        default_factory=list,
+        max_length=32,
+        description="Referenced relative file/folder paths.",
+    )
 
 
 class DraftThreadCreateRequest(BaseModel):

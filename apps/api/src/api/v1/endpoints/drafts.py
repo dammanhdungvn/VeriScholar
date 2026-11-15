@@ -993,7 +993,7 @@ async def chat_stream(
         )
 
     resolved_thread = None
-    if request.thread_id is not None:
+    if request.thread_id is not None and not request.create_new_thread:
         from api.db.models.session import ResearchSessionModel
         from sqlalchemy import select
 
@@ -1031,6 +1031,9 @@ async def chat_stream(
                 reasoning_effort=request.reasoning_effort,
                 thread_id=request.thread_id,
                 thread=resolved_thread,
+                create_new_thread=request.create_new_thread,
+                active_skill=request.active_skill,
+                mentions=request.mentions,
             ):
                 ev_name = ev.get("event") or ev.get("type", "message")
                 ev_data = ev.get("data", {})
