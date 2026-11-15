@@ -17,9 +17,44 @@ import {
   WorkspaceThreadSwitcher,
   useRafStreamBuffer,
   type UnifiedChatMessage,
+  DEFAULT_COMPOSER_SKILLS,
+  extractMentionsFromText,
+  type ComposerSkillItem,
+  type ComposerMentionItem,
 } from "@/components/shared/chat";
-import type { TimelineEventItem, DraftThreadResponse } from "../types";
+import type { TimelineEventItem, DraftThreadResponse, WorkspaceFileNode } from "../types";
 import { cn } from "@/lib/utils";
+
+function flattenWorkspacePaths(nodes: WorkspaceFileNode[]): ComposerMentionItem[] {
+  const folders: ComposerMentionItem[] = [];
+  const files: ComposerMentionItem[] = [];
+
+  function traverse(list: WorkspaceFileNode[]) {
+    for (const node of list) {
+      if (node.type === "directory") {
+        const folderPath = node.path.endsWith("/") ? node.path : `${node.path}/`;
+        folders.push({ path: folderPath, isDir: true });
+        if (node.children && node.children.length > 0) {
+          traverse(node.children);
+        }
+      } else {
+        files.push({ path: node.path, isDir: false });
+      }
+    }
+  }
+
+  traverse(nodes || []);
+
+  const known = new Set(files.map((f) => f.path));
+  if (!known.has("main.tex")) {
+    files.push({ path: "main.tex", isDir: false });
+  }
+  if (!known.has("references.bib")) {
+    files.push({ path: "references.bib", isDir: false });
+  }
+
+  return [...folders, ...files];
+}
 
 export interface WritingAssistantPaneProps {
   onSendAssistantPrompt?: (prompt: string) => Promise<void>;
@@ -73,6 +108,13 @@ export function WritingAssistantPane({
 
   const [messages, setMessages] = useState<UnifiedChatMessage[]>([]);
   const [promptInput, setPromptInput] = useState("");
+  const [activeSkill, setActiveSkill] = useState<string | null>(null);
+  const [mentions, setMentions] = useState<string[]>([]);
+  const [skillsList, setSkillsList] = useState<ComposerSkillItem[]>(DEFAULT_COMPOSER_SKILLS);
+
+  const workspaceFiles = useWritingStore((s) => s.workspaceFiles);
+  const workspacePaths = flattenWorkspacePaths(workspaceFiles);
+
   const [undoWarning, setUndoWarning] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isUndoing, setIsUndoing] = useState(false);
@@ -82,6 +124,38 @@ export function WritingAssistantPane({
   const currentAssistantMessageIdRef = useRef<string | null>(null);
   const createdThreadDuringStreamRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Hydrate available skills from backend
+  useEffect(() => {
+    if (!activeDraftId || typeof draftsApi.listWorkspaceSkills !== "function") return;
+    let isMounted = true;
+    try {
+      const p = draftsApi.listWorkspaceSkills(activeDraftId);
+      if (p && typeof (p as any).then === "function") {
+        (p as Promise<any>)
+          .then((skills) => {
+            if (!isMounted || !Array.isArray(skills)) return;
+            setSkillsList(
+              skills.map((s) => ({
+                name: s.name,
+                command: s.command.startsWith("/") ? s.command : `/${s.command}`,
+                description: s.description,
+                category: s.category,
+                source: s.source,
+              }))
+            );
+          })
+          .catch((err) => {
+            console.warn("Failed to list workspace skills", err);
+          });
+      }
+    } catch (err) {
+      console.warn("Failed to invoke listWorkspaceSkills", err);
+    }
+    return () => {
+      isMounted = false;
+    };
+  }, [activeDraftId]);
 
   const fetchThreads = useCallback(async () => {
     if (!activeDraftId || typeof draftsApi.listDraftThreads !== "function") return;
@@ -158,7 +232,13 @@ export function WritingAssistantPane({
 
   useEffect(() => {
     if (pendingExternalMention?.path) {
-      const mention = pendingExternalMention.isDir
+      const isDir = Boolean(pendingExternalMention.isDir);
+      const cleanPath =
+        isDir && !pendingExternalMention.path.endsWith("/")
+          ? `${pendingExternalMention.path}/`
+          : pendingExternalMention.path;
+      setMentions((prev) => (prev.includes(cleanPath) ? prev : [...prev, cleanPath]));
+      const mention = isDir
         ? `@${pendingExternalMention.path}/`
         : `@${pendingExternalMention.path}`;
       setPromptInput((prev) => (prev ? `${prev} ${mention}` : mention));
@@ -313,7 +393,10 @@ export function WritingAssistantPane({
     }
   };
 
-  const handleSendPrompt = async (textToSend?: string) => {
+  const handleSendPrompt = async (
+    textToSend?: string,
+    options?: { activeSkill?: string | null; mentions?: string[] }
+  ) => {
     const rawText = typeof textToSend === "string" && textToSend.trim() ? textToSend : promptInput;
     if (!rawText.trim() || !activeDraftId || isAssisting) return;
     const p = rawText.trim();
@@ -377,6 +460,35 @@ export function WritingAssistantPane({
     setPromptInput("");
     setAssistantPrompt("");
 
+    const parsedSkillFromPrompt = (() => {
+      const slashMatch = p.match(/^\/([a-zA-Z0-9_\-]+)/);
+      if (slashMatch) {
+        const cmdName = slashMatch[1].toLowerCase();
+        const found = skillsList.find(
+          (s) =>
+            s.name.toLowerCase() === cmdName ||
+            s.command.toLowerCase().replace(/^\//, "") === cmdName
+        );
+        return found ? found.name : cmdName;
+      }
+      return null;
+    })();
+
+    const effectiveActiveSkill =
+      options?.activeSkill ?? activeSkill ?? parsedSkillFromPrompt ?? null;
+
+    const extractedMentions = extractMentionsFromText(p);
+    const combinedMentions = Array.from(
+      new Set([
+        ...(options?.mentions ?? []),
+        ...mentions,
+        ...extractedMentions,
+      ])
+    );
+
+    setActiveSkill(null);
+    setMentions([]);
+
     const userMsgId = `user-${Date.now()}`;
     const assistantMsgId = `assistant-${Date.now()}`;
     currentAssistantMessageIdRef.current = assistantMsgId;
@@ -413,6 +525,8 @@ export function WritingAssistantPane({
           reasoningEffort,
           thread_id: activeThreadIdState ?? null,
           create_new_thread: !activeThreadIdState,
+          active_skill: effectiveActiveSkill,
+          mentions: combinedMentions,
           onThreadCreated: (payload) => {
             if (payload?.thread_id) {
               createdThreadDuringStreamRef.current = payload.thread_id;
@@ -713,6 +827,8 @@ export function WritingAssistantPane({
           try {
             const { path, isDir } = JSON.parse(data);
             if (path) {
+              const cleanPath = isDir && !path.endsWith("/") ? `${path}/` : path;
+              setMentions((prev) => (prev.includes(cleanPath) ? prev : [...prev, cleanPath]));
               const mention = isDir ? `@${path}/` : `@${path}`;
               setPromptInput((prev) => (prev ? `${prev} ${mention}` : mention));
             }
@@ -872,6 +988,12 @@ export function WritingAssistantPane({
           sendAriaLabel="Send prompt"
           selectedModel={selectedModel}
           onSelectModel={(model) => useDashboardStore.getState().setSelectedModel(model)}
+          skills={skillsList}
+          workspacePaths={workspacePaths}
+          activeSkill={activeSkill}
+          onSelectSkill={setActiveSkill}
+          mentions={mentions}
+          onChangeMentions={setMentions}
         />
       </div>
     </div>

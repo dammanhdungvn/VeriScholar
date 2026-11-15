@@ -43,3 +43,13 @@ export {
   type RafStreamFlushHandler,
   type UseRafStreamBufferOptions,
 } from "./useRafStreamBuffer";
+
+export {
+  ComposerCommandMenu,
+  DEFAULT_COMPOSER_SKILLS,
+  extractMentionsFromText,
+  type ComposerSkillItem,
+  type ComposerMentionItem,
+  type ComposerCommandMenuProps,
+} from "./ComposerCommandMenu";
+
