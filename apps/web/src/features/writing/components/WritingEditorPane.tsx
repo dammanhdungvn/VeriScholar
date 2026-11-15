@@ -81,6 +81,7 @@ export function WritingEditorPane({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const editorBodyRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
+  const [isCopiedCompileLog, setIsCopiedCompileLog] = useState(false);
   const [selectedText, setSelectedText] = useState("");
   const [selectionRange, setSelectionRange] = useState<{
     start: number;
@@ -546,11 +547,49 @@ export function WritingEditorPane({
       {/* Compile Diagnostics / Errors Panel */}
       {errors.length > 0 && (
         <div className="max-h-44 border-t border-rose-500/30 bg-rose-500/5 p-3 overflow-y-auto text-xs shrink-0 select-text">
-          <div className="flex items-center gap-1.5 font-semibold text-rose-700 dark:text-rose-400 mb-1.5">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>Phát hiện {errors.length} cảnh báo cú pháp / lỗi biên dịch:</span>
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-rose-700 dark:text-rose-400">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>Phát hiện {errors.length} cảnh báo cú pháp / lỗi biên dịch:</span>
+            </div>
+            <button
+              type="button"
+              data-testid="copy-compile-log-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                const text =
+                  lastCompileResult?.logs ||
+                  errors
+                    .map(
+                      (err) =>
+                        `Dòng ${err.line}, Cột ${err.column} [${err.rule}]: ${err.message}${
+                          err.suggested_fix ? ` (Gợi ý: ${err.suggested_fix})` : ""
+                        }`
+                    )
+                    .join("\n");
+                if (navigator?.clipboard?.writeText && text) {
+                  navigator.clipboard.writeText(text).catch(() => {});
+                }
+                setIsCopiedCompileLog(true);
+                setTimeout(() => setIsCopiedCompileLog(false), 2000);
+              }}
+              title="Sao chép lỗi biên dịch"
+              className="p-1 rounded text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 transition-colors cursor-pointer flex items-center gap-1 text-[11px] font-sans shrink-0"
+            >
+              {isCopiedCompileLog ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                  <span className="text-emerald-600 dark:text-emerald-400">Đã sao chép</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Sao chép</span>
+                </>
+              )}
+            </button>
           </div>
-          <div className="space-y-1.5 font-mono text-[11px]">
+          <div className="space-y-1.5 font-mono text-[11px] select-text">
             {errors.map((err, idx) => (
               <div
                 key={idx}

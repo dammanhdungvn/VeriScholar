@@ -96,6 +96,28 @@ const defaultTaskbarQueryClient = new QueryClient({
   },
 });
 
+export function computeTargetRoute(session: {
+  id: string;
+  target_route?: string | null;
+  workspace_type?: string | null;
+  draft_id?: string | null;
+  folder_id?: string | null;
+}): string {
+  if (session.target_route) {
+    return session.target_route;
+  }
+  const wsType = session.workspace_type ?? "reading";
+  if (wsType === "writing") {
+    return session.draft_id
+      ? `/writing/${session.draft_id}?thread=${session.id}`
+      : `/writing?thread=${session.id}`;
+  }
+  if (wsType === "graph") {
+    return `/graph?folder=${session.folder_id ?? "all"}&thread=${session.id}`;
+  }
+  return `/reading/${session.id}`;
+}
+
 function DashboardTaskbarContent({
   sessions: propSessions,
   activeSessionId,
@@ -127,16 +149,8 @@ function DashboardTaskbarContent({
     propOnSelectSession ??
     ((id: string) => {
       const session = sessions.find((s) => s.id === id);
-      if (session?.target_route) {
-        navigate(session.target_route);
-      } else if (session?.workspace_type === "writing") {
-        navigate(
-          session.draft_id
-            ? `/writing/${session.draft_id}?thread=${session.id}`
-            : `/writing?thread=${session.id}`
-        );
-      } else if (session?.workspace_type === "graph") {
-        navigate(`/graph?folder=${session.folder_id ?? "all"}&thread=${session.id}`);
+      if (session) {
+        navigate(computeTargetRoute(session));
       } else {
         navigate(`/reading/${id}`);
       }
@@ -372,6 +386,8 @@ function DashboardTaskbarContent({
       label: "Paper Search",
       title: "Paper Search",
       icon: Search,
+      to: "/search",
+      testId: "nav-search-link",
       isActive: isSearch,
       onClick: () => navigate("/search"),
     },
@@ -380,6 +396,8 @@ function DashboardTaskbarContent({
       label: "My Library",
       title: "My Library",
       icon: Library,
+      to: "/library",
+      testId: "nav-library-link",
       isActive: isLibrary,
       onClick: () => {
         onOpenLibrary?.();
@@ -391,6 +409,8 @@ function DashboardTaskbarContent({
       label: "Writing",
       title: "Writing",
       icon: PenTool,
+      to: "/writing",
+      testId: "nav-writing-link",
       isActive: isWriting,
       onClick: () => navigate("/writing"),
     },
@@ -399,6 +419,8 @@ function DashboardTaskbarContent({
       label: "Graph",
       title: "Graph",
       icon: Network,
+      to: "/graph",
+      testId: "nav-graph-link",
       isActive: isGraph,
       onClick: () => navigate("/graph"),
     },
@@ -480,9 +502,14 @@ function DashboardTaskbarContent({
         {/* Action Controls - Fixed Axis Icons, Fluid Animated Text */}
         <div className="p-2 space-y-1 shrink-0">
           {/* 1. New Chat Button */}
-          <button
-            type="button"
-            onClick={() => handleItemClick(onNewSession)}
+          <Link
+            to="/dashboard"
+            role="button"
+            data-testid="new-session-btn"
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              handleItemClick(onNewSession);
+            }}
             aria-label="New Session"
             title={!isExpanded ? "New Session" : undefined}
             className={cn(
@@ -506,16 +533,20 @@ function DashboardTaskbarContent({
                 New Session
               </span>
             </div>
-          </button>
+          </Link>
 
           {/* Module Nav Items */}
           {navItems.map((item) => {
             const Icon = item.icon;
             return (
-              <button
+              <Link
                 key={item.id}
-                type="button"
-                onClick={() => handleItemClick(item.onClick)}
+                to={item.to}
+                data-testid={item.testId}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  handleItemClick(item.onClick);
+                }}
                 aria-label={item.label}
                 title={!isExpanded ? item.title : undefined}
                 className={cn(
@@ -539,7 +570,7 @@ function DashboardTaskbarContent({
                     {item.label}
                   </span>
                 </div>
-              </button>
+              </Link>
             );
           })}
         </div>
@@ -717,9 +748,13 @@ function DashboardTaskbarContent({
                         </div>
                       ) : (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => handleSelectSession(session.id)}
+                          <Link
+                            to={computeTargetRoute(session)}
+                            data-testid={`session-item-${session.id}`}
+                            onClick={(e) => {
+                              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                              handleSelectSession(session.id);
+                            }}
                             title={activeMenuSessionId ? undefined : session.title}
                             className={cn(
                               "w-full text-left flex items-center gap-2 px-3 py-2 pr-7 min-h-[44px] md:min-h-0 rounded-xl text-xs font-anthropic-serif font-semibold transition-colors cursor-pointer relative overflow-hidden focus:outline-none",
@@ -757,7 +792,7 @@ function DashboardTaskbarContent({
                                 <Archive className="w-3 h-3 text-amber-500 shrink-0" />
                               </span>
                             )}
-                          </button>
+                          </Link>
 
                           {/* More (...) Button */}
                           <button

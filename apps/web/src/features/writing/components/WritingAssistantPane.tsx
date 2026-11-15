@@ -526,7 +526,7 @@ export function WritingAssistantPane({
   };
 
   return (
-    <div className="w-full h-full flex flex-col bg-[#faf9f5] dark:bg-[#181715] overflow-hidden select-none shrink-0 font-anthropic-sans">
+    <div className="w-full h-full flex flex-col bg-[#faf9f5] dark:bg-[#181715] overflow-hidden select-text shrink-0 font-anthropic-sans">
       {/* 1. Header with Title, Undo & Close Button */}
       <div className="h-11 px-3.5 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f5f1e8] dark:bg-[#1e1c19] flex items-center justify-between text-xs font-semibold text-ink dark:text-zinc-200 shrink-0 gap-2">
         <div className="flex items-center gap-2 min-w-0 font-sans">

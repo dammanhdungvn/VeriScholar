@@ -4,6 +4,7 @@ import {
   Loader2,
   ChevronDown,
   Check,
+  Copy,
   AlertCircle,
   FileText,
   Search,
@@ -92,6 +93,24 @@ export function ExecutionTimeline({
 
   const [expandedCommands, setExpandedCommands] = useState<Record<string, boolean>>({});
   const [isExploreClusterOpen, setIsExploreClusterOpen] = useState(true);
+  const [copiedCmdId, setCopiedCmdId] = useState<string | null>(null);
+
+  const handleCopyCommand = (item: TimelineEventItem, e: React.MouseEvent) => {
+    e.stopPropagation();
+    let text = "";
+    if (item.command && item.output) {
+      text = `$ ${item.command}\n${item.output}`;
+    } else if (item.command) {
+      text = `$ ${item.command}`;
+    } else {
+      text = item.output || "";
+    }
+    if (navigator?.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+    setCopiedCmdId(item.id);
+    setTimeout(() => setCopiedCmdId(null), 2000);
+  };
 
   if (items.length === 0 && !isStreaming && typeof workedSeconds !== "number") {
     return null;
@@ -273,15 +292,30 @@ export function ExecutionTimeline({
                   </button>
 
                   {isCmdOpen && (
-                    <div className="p-2.5 border-t border-[#e8e4dc] dark:border-[#332f28] bg-zinc-950 text-zinc-200 space-y-2 font-mono text-xs">
-                      {item.command && (
-                        <div className="flex items-start gap-1.5 text-emerald-400 break-all font-mono">
-                          <span>$ {item.command}</span>
-                        </div>
-                      )}
+                    <div className="p-2.5 border-t border-[#e8e4dc] dark:border-[#332f28] bg-zinc-950 text-zinc-200 space-y-2 font-mono text-xs select-text">
+                      <div className="flex items-center justify-between gap-2">
+                        {item.command && (
+                          <div className="flex items-start gap-1.5 text-emerald-400 break-all font-mono flex-1">
+                            <span>$ {item.command}</span>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          data-testid="copy-command-output-btn"
+                          onClick={(e) => handleCopyCommand(item, e)}
+                          title="Copy command and output"
+                          className="p-1 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 rounded transition-colors cursor-pointer shrink-0 ml-auto"
+                        >
+                          {copiedCmdId === item.id ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
 
                       {item.output && (
-                        <pre className="p-2 bg-zinc-900 rounded text-zinc-300 text-3xs overflow-x-auto whitespace-pre-wrap max-h-48 border border-zinc-800 font-mono">
+                        <pre className="p-2 bg-zinc-900 rounded text-zinc-300 text-3xs overflow-x-auto whitespace-pre-wrap max-h-48 border border-zinc-800 font-mono select-text">
                           {item.output}
                         </pre>
                       )}
