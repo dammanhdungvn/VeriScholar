@@ -181,6 +181,43 @@ def test_find_files_nested_glob(tmp_path: Path) -> None:
     assert res_bad["success"] is False
 
 
+def test_find_files_ignores_vcs_and_build_dirs_while_allowing_root_dotfiles(tmp_path: Path) -> None:
+    """Test find_files ignores VCS, build/cache directories, and hidden directories, but allows root dotfiles."""
+    workspace = SandboxWorkspace(workspace_dir=tmp_path)
+    (tmp_path / "main.tex").write_text("% main", encoding="utf-8")
+    (tmp_path / ".latexmkrc").write_text("$pdf_mode = 1;\n", encoding="utf-8")
+    (tmp_path / "chapters").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "chapters" / "intro.tex").write_text("% intro", encoding="utf-8")
+
+    # Ignored directories
+    (tmp_path / ".git").mkdir(parents=True, exist_ok=True)
+    (tmp_path / ".git" / "config").write_text("git config", encoding="utf-8")
+    (tmp_path / ".texmf-var").mkdir(parents=True, exist_ok=True)
+    (tmp_path / ".texmf-var" / "ls-R").write_text("ls-R", encoding="utf-8")
+    (tmp_path / "output").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "output" / "main.pdf").write_bytes(b"%PDF-1.5")
+    (tmp_path / "cache").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "cache" / "cache.bin").write_bytes(b"\x00\x01\x02")
+    (tmp_path / ".hidden").mkdir(parents=True, exist_ok=True)
+    (tmp_path / ".hidden" / "secret.tex").write_text("% secret", encoding="utf-8")
+
+    res = workspace.find_files("*")
+    assert res["success"] is True
+    paths = [m["path"] for m in res["matches"]]
+
+    # Root dotfiles and regular files must be included
+    assert ".latexmkrc" in paths
+    assert "main.tex" in paths
+    assert "chapters/intro.tex" in paths
+
+    # VCS, build/cache, and hidden subdirectories must be excluded
+    assert not any(p.startswith(".git") for p in paths)
+    assert not any(p.startswith(".texmf-var") for p in paths)
+    assert not any(p.startswith("output") for p in paths)
+    assert not any(p.startswith("cache") for p in paths)
+    assert not any(p.startswith(".hidden") for p in paths)
+
+
 def test_grep_search_options_and_binary_skip(tmp_path: Path) -> None:
     """Test grep_search finds line numbers, matches regex/case options, and skips binaries."""
     workspace = SandboxWorkspace(workspace_dir=tmp_path)

@@ -13,6 +13,7 @@ import { draftsApi } from "../api/draftsApi";
 import { cn } from "@/lib/utils";
 import { X, Sparkles } from "lucide-react";
 import type { SessionItem } from "@/types/dashboard";
+import type { Draft } from "../types";
 
 interface WritingWorkspaceProps {
   sessions?: SessionItem[];
@@ -278,47 +279,104 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
 
   // Save handler with OCC version tracking and multi-file flush
   const handleSave = useCallback(async () => {
-    if (!activeDraftId || !draft) return;
+    const state = useWritingStore.getState();
+    const currentDraftId = state.activeDraftId ?? activeDraftId;
+    const currentDraft = state.draft ?? draft;
+    if (!currentDraftId || !currentDraft) return;
+
     try {
       setSaving(true);
-      const isRootDirty =
-        dirtyFiles["main.tex"] ||
-        dirtyFiles["references.bib"] ||
-        editorContent !== draft.content ||
-        editorTitle !== draft.title;
 
-      let updated = draft;
+      // Snapshot which dirty paths (and their exact content strings!) are being saved
+      const flushedSnapshot: Record<string, string> = {};
+
+      const currentMain = state.fileContents["main.tex"] ?? state.editorContent;
+      const currentBib = state.fileContents["references.bib"] ?? state.editorBibContent;
+      const currentTitle = state.editorTitle ?? currentDraft.title;
+
+      const isMainDirty =
+        Boolean(state.dirtyFiles["main.tex"]) ||
+        currentMain !== currentDraft.content;
+      const isBibDirty =
+        Boolean(state.dirtyFiles["references.bib"]) ||
+        currentBib !== (currentDraft.bib_content ?? "");
+      const isTitleDirty = currentTitle !== currentDraft.title;
+      const isRootDirty = isMainDirty || isBibDirty || isTitleDirty;
+
+      if (isMainDirty) {
+        flushedSnapshot["main.tex"] = currentMain;
+      }
+      if (isBibDirty) {
+        flushedSnapshot["references.bib"] = currentBib;
+      }
+
+      for (const [filePath, isFileDirty] of Object.entries(state.dirtyFiles)) {
+        if (
+          isFileDirty &&
+          filePath !== "main.tex" &&
+          filePath !== "references.bib"
+        ) {
+          flushedSnapshot[filePath] = state.fileContents[filePath] ?? "";
+        }
+      }
+
+      let updated: Draft | null = null;
       if (isRootDirty) {
-        updated = await draftsApi.updateDraft(activeDraftId, {
-          title: editorTitle,
-          content: fileContents["main.tex"] ?? editorContent,
-          bib_content: fileContents["references.bib"] ?? editorBibContent,
-          format: draft.format,
-          version: draft.version,
+        updated = await draftsApi.updateDraft(currentDraftId, {
+          title: currentTitle,
+          content: flushedSnapshot["main.tex"] ?? currentMain,
+          bib_content: flushedSnapshot["references.bib"] ?? currentBib,
+          format: currentDraft.format,
+          version: currentDraft.version,
         });
-        markSaved(updated);
       }
 
       // Save any other dirty workspace files
-      for (const [filePath, isFileDirty] of Object.entries(dirtyFiles)) {
+      for (const [filePath, contentToSave] of Object.entries(flushedSnapshot)) {
         if (
-          isFileDirty &&
           filePath !== "main.tex" &&
           filePath !== "references.bib" &&
           draftsApi.saveWorkspaceFileContent
         ) {
           await draftsApi.saveWorkspaceFileContent(
-            activeDraftId,
+            currentDraftId,
             filePath,
-            fileContents[filePath] ?? ""
+            contentToSave
           );
         }
       }
 
-      // Clear dirty flags
-      useWritingStore.setState({
-        dirtyFiles: {},
-        isDirty: false,
+      // Only call markSaved(updated) AFTER BOTH updateDraft AND all saveWorkspaceFileContent calls settle!
+      if (updated) {
+        markSaved(updated);
+      }
+
+      // When updating dirtyFiles at completion, only clear a path p if
+      // state.fileContents[p] === flushedSnapshot[p] (or editorContent/editorBibContent for root)
+      // and recompute isDirty = Object.values(nextDirty).some(Boolean)
+      useWritingStore.setState((s) => {
+        const nextDirty = { ...s.dirtyFiles };
+        for (const [p, flushedContent] of Object.entries(flushedSnapshot)) {
+          let currentContent: string;
+          if (p === "main.tex") {
+            currentContent = s.fileContents["main.tex"] ?? s.editorContent;
+          } else if (p === "references.bib") {
+            currentContent = s.fileContents["references.bib"] ?? s.editorBibContent;
+          } else {
+            currentContent = s.fileContents[p] ?? "";
+          }
+
+          if (currentContent === flushedContent) {
+            delete nextDirty[p];
+          }
+        }
+
+        const isAnyDirty = Object.values(nextDirty).some(Boolean);
+        return {
+          dirtyFiles: nextDirty,
+          isDirty: isAnyDirty,
+          isSaving: false,
+        };
       });
     } catch (err) {
       console.error("Save draft failed:", err);

@@ -845,3 +845,132 @@ async def test_update_draft_and_undo_refresh_workspace_files_on_disk(
     )
     # Verify disk files were reverted and refreshed on disk
     assert "\\begin{document}V1\\end{document}" in (ws_dir / "main.tex").read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_create_folder_on_existing_file_raises_value_error_and_returns_400(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    current_user: UserModel,
+    db_session: AsyncSession,
+    workspace_tmp_dir: Path,
+) -> None:
+    """create_folder on an existing file raises ValueError and returns HTTP 400."""
+    manager = WritingWorkspaceManager(base_dir=workspace_tmp_dir)
+    draft_id = uuid4()
+    draft = DraftModel(
+        id=draft_id,
+        user_id=current_user.id,
+        title="Folder Collision Draft",
+        content="\\documentclass{article}",
+        bib_content="",
+        version=1,
+    )
+    db_session.add(draft)
+    await db_session.commit()
+
+    # 1. Direct manager call raises ValueError
+    await manager.ensure_workspace(draft)
+    manager.write_text_file(draft_id, "chapters/intro.tex", "% Intro")
+    with pytest.raises(ValueError, match="already exists as a file"):
+        manager.create_folder(draft_id, "chapters/intro.tex")
+
+    # 2. REST API: create file via PUT, then POST /files/mkdir returns 400
+    resp_put = await async_client.put(
+        f"/api/v1/drafts/{draft_id}/files/content",
+        headers=auth_headers,
+        json={"path": "chapters/intro.tex", "content": "% Intro"},
+    )
+    assert resp_put.status_code == 200
+
+    resp = await async_client.post(
+        f"/api/v1/drafts/{draft_id}/files/mkdir",
+        headers=auth_headers,
+        json={"path": "chapters/intro.tex"},
+    )
+    assert resp.status_code == 400
+    assert "already exists as a file" in resp.text
+
+
+@pytest.mark.asyncio
+async def test_delete_references_bib_clears_db_bib_content_and_prevents_resurrection(
+    current_user: UserModel,
+    db_session: AsyncSession,
+    workspace_tmp_dir: Path,
+) -> None:
+    """Deleting references.bib clears draft.bib_content and increments version, preventing resurrection."""
+    manager = WritingWorkspaceManager(base_dir=workspace_tmp_dir)
+    service = DraftService(db=db_session, workspace_manager=manager)
+
+    draft_id = uuid4()
+    draft = DraftModel(
+        id=draft_id,
+        user_id=current_user.id,
+        title="Bib Deletion Draft",
+        content="\\documentclass{article}\\begin{document}Hello\\end{document}",
+        bib_content="@article{sample2026, title={Sample Paper}}",
+        version=1,
+    )
+    db_session.add(draft)
+    await db_session.commit()
+
+    # Hydrate workspace
+    ws_dir = await manager.ensure_workspace(draft)
+    bib_file = ws_dir / "references.bib"
+    assert bib_file.exists()
+    assert "@article{sample2026" in bib_file.read_text(encoding="utf-8")
+
+    # Delete references.bib via draft_service
+    res = await service.delete_workspace_entry(
+        user_id=current_user.id,
+        draft_id=draft_id,
+        rel_path="references.bib",
+    )
+    assert res.get("deleted") is True
+    assert not bib_file.exists()
+
+    # Verify draft.bib_content was cleared in DB and version incremented
+    await db_session.refresh(draft)
+    assert draft.bib_content == ""
+    assert draft.version == 2
+
+    # Subsequent ensure_workspace must not resurrect references.bib with old citations
+    ws_dir_after = await manager.ensure_workspace(draft)
+    bib_after = ws_dir_after / "references.bib"
+    assert bib_after.exists()
+    assert bib_after.read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.asyncio
+async def test_delete_draft_cleans_up_workspace_directory_on_disk(
+    current_user: UserModel,
+    db_session: AsyncSession,
+    workspace_tmp_dir: Path,
+) -> None:
+    """delete_draft removes the on-disk workspace directory."""
+    manager = WritingWorkspaceManager(base_dir=workspace_tmp_dir)
+    service = DraftService(db=db_session, workspace_manager=manager)
+
+    draft_id = uuid4()
+    draft = DraftModel(
+        id=draft_id,
+        user_id=current_user.id,
+        title="Draft To Delete",
+        content="\\documentclass{article}",
+        bib_content="",
+        version=1,
+    )
+    db_session.add(draft)
+    await db_session.commit()
+
+    ws_dir = await manager.ensure_workspace(draft)
+    manager.write_text_file(draft_id, "chapters/sample.tex", "% sample")
+    assert ws_dir.exists()
+    assert (ws_dir / "chapters" / "sample.tex").exists()
+
+    # Delete draft via draft_service
+    deleted = await service.delete_draft(user_id=current_user.id, draft_id=draft_id)
+    assert deleted is True
+
+    # Verify workspace directory is completely removed
+    assert not ws_dir.exists()

@@ -703,14 +703,29 @@ export const useWritingStore = create<WritingState>((set, get) => ({
   markSaved: (updatedDraft) =>
     set((state) => {
       const nextDirtyFiles = { ...state.dirtyFiles };
-      delete nextDirtyFiles["main.tex"];
-      delete nextDirtyFiles["references.bib"];
+
+      const currentMain = state.fileContents["main.tex"] ?? state.editorContent;
+      const isMainUnchanged = currentMain === updatedDraft.content;
+      if (isMainUnchanged) {
+        delete nextDirtyFiles["main.tex"];
+      }
+
+      const currentBib =
+        state.fileContents["references.bib"] ?? state.editorBibContent;
+      const updatedBib = updatedDraft.bib_content ?? "";
+      const isBibUnchanged = currentBib === updatedBib;
+      if (isBibUnchanged) {
+        delete nextDirtyFiles["references.bib"];
+      }
 
       const nextFileContents: Record<string, string> = {
         ...state.fileContents,
-        "main.tex": updatedDraft.content,
       };
+      if (isMainUnchanged) {
+        nextFileContents["main.tex"] = updatedDraft.content;
+      }
       if (
+        isBibUnchanged &&
         updatedDraft.bib_content !== undefined &&
         updatedDraft.bib_content !== null
       ) {
@@ -721,12 +736,10 @@ export const useWritingStore = create<WritingState>((set, get) => ({
         draft: updatedDraft,
         activeDraftId: updatedDraft.id,
         editorTitle: updatedDraft.title,
-        editorContent: updatedDraft.content,
-        editorBibContent:
-          updatedDraft.bib_content !== undefined &&
-          updatedDraft.bib_content !== null
-            ? updatedDraft.bib_content
-            : state.editorBibContent,
+        editorContent: isMainUnchanged ? updatedDraft.content : state.editorContent,
+        editorBibContent: isBibUnchanged
+          ? (updatedDraft.bib_content ?? state.editorBibContent)
+          : state.editorBibContent,
         fileContents: nextFileContents,
         dirtyFiles: nextDirtyFiles,
         isDirty: Object.values(nextDirtyFiles).some(Boolean),

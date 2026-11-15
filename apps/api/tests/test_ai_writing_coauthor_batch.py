@@ -49,29 +49,37 @@ async def test_ai_writing_coauthor_batch_drafts_in_db(db_session: AsyncSession):
     drafts = (await db_session.execute(drafts_stmt)).scalars().all()
 
     # Self-heal drafts in clean test database
-    if len(drafts) < 10:
-        from api.scripts.verify_ai_writing_coauthor import (
-            PAPER_SPECS,
-            generate_academic_latex_manuscript,
-        )
+    from api.scripts.verify_ai_writing_coauthor import (
+        PAPER_SPECS,
+        generate_academic_latex_manuscript,
+    )
 
+    spec_titles = {spec["title"] for spec in PAPER_SPECS}
+    existing_spec_drafts = [d for d in drafts if d.title in spec_titles]
+
+    if len(existing_spec_drafts) < 10:
+        existing_titles = {d.title for d in existing_spec_drafts}
         for spec in PAPER_SPECS:
-            d = DraftModel(
-                user_id=user.id,
-                title=spec["title"],
-                content=generate_academic_latex_manuscript(spec),
-                bib_content=spec["bib"],
-                version=2,
-            )
-            db_session.add(d)
+            if spec["title"] not in existing_titles:
+                d = DraftModel(
+                    user_id=user.id,
+                    title=spec["title"],
+                    content=generate_academic_latex_manuscript(spec),
+                    bib_content=spec["bib"],
+                    version=2,
+                )
+                db_session.add(d)
         await db_session.flush()
         drafts = (await db_session.execute(drafts_stmt)).scalars().all()
+        existing_spec_drafts = [d for d in drafts if d.title in spec_titles]
 
-    assert len(drafts) >= 10, f"Expected >= 10 drafts authored for user, found {len(drafts)}"
+    assert len(existing_spec_drafts) >= 10, (
+        f"Expected >= 10 drafts authored for user, found {len(existing_spec_drafts)}"
+    )
 
     # 3. Verify each AI-authored draft's structure and versioning
     verified_manuscripts = 0
-    for draft in drafts:
+    for draft in existing_spec_drafts:
         if len(draft.content) > 500 and r"\section{" in draft.content:
             assert draft.version >= 2, (
                 f"Draft '{draft.title}' must be version >= 2 (got {draft.version})"

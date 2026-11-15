@@ -659,7 +659,7 @@ class LatexCoauthorAgent:
 
         # Backward-compatible content_update
         mutated_files = set(sync_created + sync_updated)
-        if any("main.tex" in f for f in mutated_files):
+        if any(f.lstrip("./") == "main.tex" for f in mutated_files):
             main_p = work_dir / "main.tex"
             if main_p.exists():
                 yield {
@@ -670,7 +670,7 @@ class LatexCoauthorAgent:
                         "content": main_p.read_text(encoding="utf-8"),
                     },
                 }
-        if any("references.bib" in f for f in mutated_files):
+        if any(f.lstrip("./") == "references.bib" for f in mutated_files):
             bib_p = work_dir / "references.bib"
             if bib_p.exists():
                 yield {

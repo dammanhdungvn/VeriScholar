@@ -721,11 +721,20 @@ class SandboxWorkspace:
             if not target_dir.is_dir():
                 return {"success": False, "error": f"Path is not a directory: '{directory}'."}
 
+            ignored_dirs = {".git", ".texmf-var", "output", "cache"}
             matches: list[dict[str, Any]] = []
             for item in sorted(target_dir.rglob(pattern)):
                 if not self._is_safe_workspace_file(item):
                     continue
-                rel_path = str(item.relative_to(self.workspace_dir)).replace("\\", "/")
+                try:
+                    rel = item.relative_to(self.workspace_dir)
+                except ValueError:
+                    continue
+                if rel.name in ignored_dirs:
+                    continue
+                if any(p in ignored_dirs or p.startswith(".") for p in rel.parts[:-1]):
+                    continue
+                rel_path = str(rel).replace("\\", "/")
                 try:
                     size = item.stat().st_size
                 except OSError:

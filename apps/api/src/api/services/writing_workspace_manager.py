@@ -371,6 +371,8 @@ class WritingWorkspaceManager:
     def create_folder(self, draft_id: UUID, rel_path: str) -> dict[str, Any]:
         """Create a nested directory in the workspace."""
         target = self._resolve_safe_path(draft_id, rel_path)
+        if target.is_file():
+            raise ValueError(f"Path '{rel_path}' already exists as a file")
         target.mkdir(parents=True, exist_ok=True)
         clean_rel = PurePosixPath(rel_path.strip()).as_posix()
         return {

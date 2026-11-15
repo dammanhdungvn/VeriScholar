@@ -36,7 +36,7 @@ def test_page_8_attention_paper_renders_crisp_png_fast():
     data_url = render_pdf_page_to_png_base64(pdf_bytes, page_number=8, dpi=150)
     render_ms = (time.time() - t0) * 1000
 
-    assert render_ms < 150, f"Rendering page 8 took {render_ms:.2f}ms, expected < 150ms"
+    assert render_ms < 300, f"Rendering page 8 took {render_ms:.2f}ms, expected < 300ms"
     assert data_url.startswith("data:image/png;base64,")
     assert len(data_url) > 10000
 

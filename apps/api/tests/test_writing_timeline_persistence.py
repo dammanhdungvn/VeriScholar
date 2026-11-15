@@ -645,3 +645,97 @@ async def test_draft_service_stream_chat_assist_syncs_current_content_to_existin
     assert "@article{ref2026" in captured_disk_content.get("bib_content", ""), (
         "Existing on-disk references.bib must be updated from client current_bib_content before agent executes"
     )
+
+
+@pytest.mark.asyncio
+async def test_subpath_or_domain_tex_does_not_emit_root_content_update(tmp_path: Path) -> None:
+    """Modifying chapters/main.tex or domain.tex must NOT trigger root content_update for main.tex."""
+    persistent_dir = tmp_path / "workspace_test_subpath_content_update"
+    persistent_dir.mkdir(parents=True, exist_ok=True)
+    (persistent_dir / "main.tex").write_text("\\documentclass{article}", encoding="utf-8")
+    (persistent_dir / "references.bib").write_text("", encoding="utf-8")
+
+    step1_chunks = [
+        MockStreamChunk(
+            "response.output_item.added",
+            item={
+                "type": "function_call",
+                "name": "write_file",
+                "arguments": json.dumps({"path": "chapters/main.tex", "content": "% chapter main"}),
+                "call_id": "call_1",
+            },
+        ),
+        MockStreamChunk(
+            "response.output_item.done",
+            item={
+                "type": "function_call",
+                "name": "write_file",
+                "arguments": json.dumps({"path": "chapters/main.tex", "content": "% chapter main"}),
+                "call_id": "call_1",
+            },
+        ),
+        MockStreamChunk("response.completed"),
+    ]
+    step2_chunks = [
+        MockStreamChunk(
+            "response.output_item.added",
+            item={
+                "type": "function_call",
+                "name": "write_file",
+                "arguments": json.dumps({"path": "domain.tex", "content": "% domain tex"}),
+                "call_id": "call_2",
+            },
+        ),
+        MockStreamChunk(
+            "response.output_item.done",
+            item={
+                "type": "function_call",
+                "name": "write_file",
+                "arguments": json.dumps({"path": "domain.tex", "content": "% domain tex"}),
+                "call_id": "call_2",
+            },
+        ),
+        MockStreamChunk("response.completed"),
+    ]
+    step3_chunks = [
+        MockStreamChunk(
+            "response.output_item.added",
+            item={"type": "message", "content": "Done creating files."},
+        ),
+        MockStreamChunk(
+            "response.output_item.done",
+            item={"type": "message", "content": "Done creating files."},
+        ),
+        MockStreamChunk("response.completed"),
+    ]
+
+    mock_client = MockLLMResponsesClient([step1_chunks, step2_chunks, step3_chunks])
+    mock_tracing = MagicMock(spec=AITracingService)
+    mock_span_ctx = MagicMock()
+    mock_span_ctx.__enter__.return_value = MagicMock()
+    mock_span_ctx.__exit__.return_value = False
+    mock_tracing.span.return_value = mock_span_ctx
+
+    agent = LatexCoauthorAgent(
+        openai_client=mock_client,
+        ai_tracing=mock_tracing,
+    )
+
+    events: list[dict[str, Any]] = []
+    async for ev in agent.run_stream(
+        draft_id=uuid4(),
+        user_id=uuid4(),
+        message="Create chapters/main.tex and domain.tex",
+        main_tex=(persistent_dir / "main.tex").read_text(encoding="utf-8"),
+        bib_content="",
+        workspace_dir=persistent_dir,
+    ):
+        events.append(ev)
+
+    content_updates = [e for e in events if (e.get("type") or e.get("event")) == "content_update"]
+    assert len(content_updates) == 0, (
+        f"Expected zero root content_update events for chapters/main.tex and domain.tex, got: {content_updates}"
+    )
+
+    assert (persistent_dir / "chapters" / "main.tex").exists()
+    assert (persistent_dir / "domain.tex").exists()

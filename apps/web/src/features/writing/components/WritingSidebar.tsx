@@ -124,7 +124,6 @@ export function WritingSidebar({
     );
     if (fileName && fileName.trim()) {
       const trimmed = fileName.trim();
-      await openWorkspaceFile(trimmed);
       if (activeDraftId && draftsApi.saveWorkspaceFileContent) {
         try {
           await draftsApi.saveWorkspaceFileContent(activeDraftId, trimmed, "");
@@ -132,6 +131,13 @@ export function WritingSidebar({
           console.error("Failed to save new workspace file:", err);
         }
       }
+      useWritingStore.setState((s) => ({
+        fileContents: {
+          ...s.fileContents,
+          [trimmed]: s.fileContents[trimmed] ?? "",
+        },
+      }));
+      await openWorkspaceFile(trimmed);
       if (activeDraftId) {
         await fetchWorkspaceFiles(activeDraftId);
       }

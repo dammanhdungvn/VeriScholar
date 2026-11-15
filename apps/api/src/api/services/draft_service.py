@@ -7,6 +7,7 @@ import base64
 import io
 import os
 import re
+import shutil
 import zipfile
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
@@ -613,6 +614,8 @@ class DraftService:
 
         async with self._transaction():
             await self.db.delete(draft)
+
+        shutil.rmtree(self.workspace_manager.get_workspace_dir(draft_id), ignore_errors=True)
 
         logger.info("draft_deleted", draft_id=str(draft_id))
         return True
@@ -2125,4 +2128,26 @@ class DraftService:
             )
 
         await self.workspace_manager.ensure_workspace(draft)
-        return self.workspace_manager.delete_entry(draft_id, rel_path)
+        res = self.workspace_manager.delete_entry(draft_id, rel_path)
+
+        clean_path = PurePosixPath(rel_path.strip()).as_posix()
+        if clean_path == "references.bib":
+            async with self._transaction():
+                draft.previous_snapshot = {
+                    "undo": {
+                        "content": draft.content,
+                        "bib_content": draft.bib_content,
+                        "version": draft.version,
+                        "saved_at": datetime.now(UTC).isoformat(),
+                    },
+                    "redo": None,
+                }
+                draft.bib_content = ""
+                draft.version += 1
+                draft.updated_at = datetime.now(UTC)
+            self._draft_pdf_cache.pop(draft_id, None)
+            if self.db and not isinstance(self.db, (Mock, MagicMock)):
+                await self.db.refresh(draft)
+
+        res["version"] = draft.version
+        return res

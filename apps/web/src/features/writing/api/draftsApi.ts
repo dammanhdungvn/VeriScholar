@@ -412,17 +412,19 @@ export const draftsApi = {
           // Reasoning trace detection
           if (evName === "reasoning" || evName === "thought") {
             const rawReasoning =
-              parsed.content ??
-              parsed.text ??
-              parsed.delta ??
-              parsed.thought ??
-              parsed.reasoning ??
-              parsed.message ??
-              parsed.data?.content ??
-              parsed.data?.text ??
-              parsed.data?.thought ??
-              parsed.data?.reasoning ??
-              parsed.data?.delta;
+              typeof parsed === "string"
+                ? parsed
+                : (parsed.content ??
+                  parsed.text ??
+                  parsed.delta ??
+                  parsed.thought ??
+                  parsed.reasoning ??
+                  parsed.message ??
+                  parsed.data?.content ??
+                  parsed.data?.text ??
+                  parsed.data?.thought ??
+                  parsed.data?.reasoning ??
+                  parsed.data?.delta);
             const reasoningText = typeof rawReasoning === "string" ? rawReasoning : "";
             if (reasoningText !== "") {
               callbacks.onReasoning?.(reasoningText);

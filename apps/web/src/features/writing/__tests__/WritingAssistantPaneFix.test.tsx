@@ -345,6 +345,38 @@ describe("WritingAssistantPaneFix", () => {
       expect(onToken).toHaveBeenCalledWith("Đã thêm tác giả.");
     });
 
+    it("streamDraftChat handles JSON string primitive in reasoning SSE event without dropping delta", async () => {
+      const onReasoning = vi.fn();
+      const onToken = vi.fn();
+
+      vi.mocked(fetchEventSource).mockImplementation(async (_url, options: any) => {
+        options.onmessage({
+          event: "reasoning",
+          data: JSON.stringify("Phân tích"),
+        });
+        options.onmessage({
+          event: "token",
+          data: JSON.stringify({ token: "Kết quả" }),
+        });
+        options.onmessage({
+          event: "done",
+          data: JSON.stringify({ final_answer: "Kết quả" }),
+        });
+      });
+
+      await draftsApi.streamDraftChat(
+        "draft-1",
+        "Thêm tác giả",
+        {
+          onReasoning,
+          onToken,
+        }
+      );
+
+      expect(onReasoning).toHaveBeenCalledWith("Phân tích");
+      expect(onToken).toHaveBeenCalledWith("Kết quả");
+    });
+
     it("renders collapsible Reasoning Trace (Thought for Xs) inside assistant message card", async () => {
       useWritingStore.setState({
         activeDraftId: "draft-123",

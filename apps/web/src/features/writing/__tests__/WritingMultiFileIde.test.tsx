@@ -805,5 +805,121 @@ describe("Task 7: VS Code Multi-File Explorer & Multi-Tab Editor IDE", () => {
       expect(draftsApi.updateDraft).not.toHaveBeenCalled();
       expect(useWritingStore.getState().isDirty).toBe(false);
     });
+
+    it("handleAddNewFile saves new file to disk before openWorkspaceFile to prevent 404 GET", async () => {
+      useWritingStore.setState({
+        draft: mockDraft,
+        activeDraftId: mockDraft.id,
+        workspaceFiles: sampleTree,
+        openFiles: ["main.tex"],
+        activeFile: "main.tex",
+        fileContents: {
+          "main.tex": mockDraft.content,
+        },
+        dirtyFiles: {},
+        isDirty: false,
+      });
+
+      const callOrder: string[] = [];
+      vi.mocked(draftsApi.saveWorkspaceFileContent).mockImplementation(async () => {
+        callOrder.push("saveWorkspaceFileContent");
+        return { path: "chapters/new_file.tex", content: "", total_lines: 0, version: 1 };
+      });
+      vi.mocked(draftsApi.getWorkspaceFileContent).mockImplementation(async () => {
+        callOrder.push("getWorkspaceFileContent");
+        return { path: "chapters/new_file.tex", content: "", total_lines: 0, version: 1 };
+      });
+      vi.mocked(draftsApi.listWorkspaceFiles).mockImplementation(async () => {
+        callOrder.push("listWorkspaceFiles");
+        return [];
+      });
+
+      vi.spyOn(window, "prompt").mockReturnValue("chapters/new_file.tex");
+
+      renderWithRouter(<WritingSidebar />);
+
+      const newFileBtn = screen.getByTestId("sidebar-new-file-btn");
+      await act(async () => {
+        fireEvent.click(newFileBtn);
+      });
+
+      expect(draftsApi.saveWorkspaceFileContent).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "chapters/new_file.tex",
+        ""
+      );
+      expect(callOrder[0]).toBe("saveWorkspaceFileContent");
+      expect(useWritingStore.getState().openFiles).toContain("chapters/new_file.tex");
+      expect(useWritingStore.getState().activeFile).toBe("chapters/new_file.tex");
+    });
+
+    it("handleSave preserves mid-flight typing to custom files without wiping dirtyFiles and keeps isSaving true until settled", async () => {
+      useWritingStore.setState({
+        draft: mockDraft,
+        activeDraftId: mockDraft.id,
+        openFiles: ["main.tex", "chapters/intro.tex"],
+        activeFile: "chapters/intro.tex",
+        fileContents: {
+          "main.tex": mockDraft.content,
+          "references.bib": mockDraft.bib_content || "",
+          "chapters/intro.tex": "Initial Content",
+        },
+        dirtyFiles: {
+          "chapters/intro.tex": true,
+        },
+        isDirty: true,
+      });
+
+      let resolveSave: (value: any) => void;
+      const savePromise = new Promise((resolve) => {
+        resolveSave = resolve;
+      });
+
+      vi.mocked(draftsApi.saveWorkspaceFileContent).mockImplementation(async () => {
+        return savePromise as any;
+      });
+
+      renderWithRouter(<WritingWorkspace />);
+
+      const saveBtn = screen.getByTestId("save-draft-btn");
+      let saveClickPromise: Promise<boolean>;
+      act(() => {
+        saveClickPromise = Promise.resolve(fireEvent.click(saveBtn));
+      });
+
+      // Verify isSaving is true while custom save is in flight
+      expect(useWritingStore.getState().isSaving).toBe(true);
+
+      // Concurrent typing happens during save!
+      act(() => {
+        useWritingStore.getState().setWorkspaceFileContent(
+          "chapters/intro.tex",
+          "Initial Content with mid-flight typing"
+        );
+      });
+
+      // Now resolve the async save
+      await act(async () => {
+        resolveSave!({
+          path: "chapters/intro.tex",
+          content: "Initial Content",
+          total_lines: 1,
+          version: 1,
+        });
+        await saveClickPromise!;
+      });
+
+      // isSaving has completed
+      expect(useWritingStore.getState().isSaving).toBe(false);
+
+      // Mid-flight edit MUST be preserved as dirty!
+      const state = useWritingStore.getState();
+      expect(state.fileContents["chapters/intro.tex"]).toBe(
+        "Initial Content with mid-flight typing"
+      );
+      expect(state.dirtyFiles["chapters/intro.tex"]).toBe(true);
+      expect(state.isDirty).toBe(true);
+    });
+
   });
 });
