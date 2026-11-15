@@ -546,5 +546,67 @@ describe("WritingAssistantPaneFix", () => {
       fireEvent.click(workedBtn);
       expect(screen.getByText("Analyzed main.tex #L1-40")).toBeInTheDocument();
     });
+
+    it("batches rapid bursts of onToken and onReasoning deltas cleanly via useRafStreamBuffer without losing trailing text on onComplete", async () => {
+      useWritingStore.setState({
+        activeDraftId: "draft-123",
+      });
+
+      let capturedCallbacks: any = null;
+      vi.spyOn(draftsApi, "streamDraftChat").mockImplementation(
+        async (_id, _prompt, callbacks) => {
+          capturedCallbacks = callbacks;
+        }
+      );
+
+      render(<WritingAssistantPane />);
+
+      const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask AI|Yêu cầu AI/i);
+      fireEvent.change(input, { target: { value: "Tóm tắt" } });
+      const submitBtn = screen.getByTitle(/Send prompt|Gửi prompt/i);
+      fireEvent.click(submitBtn);
+
+      await waitFor(() => {
+        expect(capturedCallbacks).not.toBeNull();
+      });
+
+      // Rapid burst of reasoning chunks
+      await act(async () => {
+        capturedCallbacks.onReasoning("Phân ");
+        capturedCallbacks.onReasoning("tích ");
+        capturedCallbacks.onReasoning("dữ liệu ");
+        capturedCallbacks.onReasoning("nghiên cứu.");
+      });
+
+      // Rapid burst of answer tokens
+      await act(async () => {
+        capturedCallbacks.onToken("Kết ");
+        capturedCallbacks.onToken("quả ");
+        capturedCallbacks.onToken("thực nghiệm.");
+      });
+
+      // Complete stream synchronously — flushes all queued deltas via flushAll()
+      await act(async () => {
+        capturedCallbacks.onComplete({
+          final_answer: "Kết quả thực nghiệm.",
+          thought_duration_seconds: 3,
+          worked_seconds: 7,
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.getByText("Kết quả thực nghiệm.")).toBeInTheDocument();
+      });
+
+      // ThinkingBlock should show duration and contain concatenated monologue without extra newlines
+      const thoughtBtn = screen.getByRole("button", { name: /Thought for 3s/i });
+      expect(thoughtBtn).toBeInTheDocument();
+      expect(thoughtBtn).toHaveAttribute("aria-expanded", "false");
+
+      fireEvent.click(thoughtBtn);
+      const content = screen.getByTestId("reasoning-content");
+      expect(content.textContent).toContain("Phân tích dữ liệu nghiên cứu.");
+      expect(content.textContent).not.toContain("Phân \ntích");
+    });
   });
 });

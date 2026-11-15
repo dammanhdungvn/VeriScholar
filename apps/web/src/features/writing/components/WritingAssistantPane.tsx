@@ -87,6 +87,7 @@ export function WritingAssistantPane({
         }
         return {
           ...msg,
+          isThinkingActive: false,
           content: (msg.content || "") + delta,
         };
       })
@@ -315,15 +316,6 @@ export function WritingAssistantPane({
             );
           },
           onToken: (token) => {
-            setMessages((prev) =>
-              prev.map((msg) => {
-                if (msg.id !== assistantMsgId) return msg;
-                return {
-                  ...msg,
-                  isThinkingActive: false,
-                };
-              })
-            );
             rafBuffer.enqueue("content", token);
           },
           onComplete: async (data) => {
