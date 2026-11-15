@@ -1,8 +1,7 @@
 import { useState } from "react";
 import {
-  Terminal,
   Loader2,
-  ChevronDown,
+  ChevronRight,
   Check,
   Copy,
   AlertCircle,
@@ -154,7 +153,7 @@ export function ExecutionTimeline({
     return (
       <div
         key={item.id}
-        className="flex items-center justify-between gap-2 py-1 px-2 rounded-md hover:bg-black/5 dark:hover:bg-white/5 transition-colors text-xs text-zinc-600 dark:text-zinc-300"
+        className="flex items-center justify-between gap-2 py-1 px-2 rounded-md hover:bg-black/[0.04] dark:hover:bg-white/[0.04] transition-colors text-xs text-zinc-600 dark:text-zinc-300"
       >
         <div className="flex items-center gap-2 min-w-0">
           {item.status === "running" ? (
@@ -190,67 +189,56 @@ export function ExecutionTimeline({
   };
 
   return (
-    <div data-testid={testId} className={cn("my-1.5 text-xs font-anthropic-sans", className)}>
-      {/* 1. Header trace toggle button */}
+    <div data-testid={testId} className={cn("my-1.5 text-xs font-sans", className)}>
+      {/* 1. Minimalist borderless inline trace toggle */}
       <button
         type="button"
         onClick={() => setUserExpanded(!isExpanded)}
         aria-expanded={isExpanded}
         data-testid="execution-timeline-toggle"
-        className={cn(
-          "group inline-flex items-center gap-1.5 text-xs text-zinc-600 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors select-none py-1 px-2.5 -ml-1 rounded-md cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400",
-          "bg-[#f4efe6]/60 dark:bg-[#211f1c]/60 border border-[#e5dfd4] dark:border-[#332f28] hover:border-zinc-300 dark:hover:border-zinc-700"
-        )}
+        className="group inline-flex items-center gap-1 text-xs font-sans text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors select-none py-0.5 rounded cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400"
       >
-        {isStreaming && typeof workedSeconds !== "number" ? (
-          <Loader2 className="w-3.5 h-3.5 animate-spin text-coral-500 shrink-0" />
-        ) : (
-          <Terminal className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 group-hover:text-coral-600 transition-colors shrink-0" />
+        {isStreaming && typeof workedSeconds !== "number" && (
+          <Loader2 className="w-3 h-3 animate-spin text-coral-500 shrink-0" />
         )}
-        <span className="font-mono text-xs font-medium">{headerLabel}</span>
-        <ChevronDown
+        <span className="font-medium">{headerLabel}</span>
+        <ChevronRight
           className={cn(
             "w-3.5 h-3.5 text-zinc-400 transition-transform duration-200 shrink-0",
-            isExpanded && "rotate-180"
+            isExpanded && "rotate-90"
           )}
         />
       </button>
 
-      {/* 2. Expanded trace segments */}
+      {/* 2. Expanded trace segments under subtle vertical hairline guide */}
       {isExpanded && items.length > 0 && (
         <div
           data-testid="execution-timeline-content"
-          className="border-l-2 border-stone-200 dark:border-stone-800 pl-3.5 my-2 space-y-2 text-xs font-sans leading-relaxed"
+          className="border-l border-stone-200/80 dark:border-zinc-800 pl-3 mt-1.5 space-y-0.5 text-xs font-sans leading-relaxed"
         >
           {segments.map((segment, sIdx) => {
             if (segment.type === "explore") {
               return (
-                <div
-                  key={`explore-cluster-${sIdx}`}
-                  className="rounded-lg border border-[#e8e4dc] dark:border-[#332f28] bg-white/40 dark:bg-[#1f1d1a]/40 overflow-hidden"
-                >
+                <div key={`explore-cluster-${sIdx}`}>
                   <button
                     type="button"
+                    aria-expanded={isExploreClusterOpen}
                     onClick={() => setIsExploreClusterOpen(!isExploreClusterOpen)}
-                    className="w-full flex items-center justify-between px-2.5 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer select-none"
+                    className="w-full flex items-center justify-between hover:bg-black/[0.04] dark:hover:bg-white/[0.04] rounded-md px-2 py-1 text-xs text-zinc-600 dark:text-zinc-300 transition-colors cursor-pointer select-none"
                   >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <Folder className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400 shrink-0" />
-                      <span className="truncate">Explored Files, ran commands</span>
-                      <span className="text-3xs text-zinc-400 font-mono">
-                        ({segment.items.length})
-                      </span>
-                    </div>
-                    <ChevronDown
+                    <span className="truncate">
+                      Explored files, ran commands ({segment.items.length})
+                    </span>
+                    <ChevronRight
                       className={cn(
                         "w-3.5 h-3.5 text-zinc-400 transition-transform duration-200 shrink-0",
-                        isExploreClusterOpen && "rotate-180"
+                        isExploreClusterOpen && "rotate-90"
                       )}
                     />
                   </button>
 
                   {isExploreClusterOpen && (
-                    <div className="px-1.5 pb-1.5 space-y-0.5 border-t border-[#e8e4dc]/50 dark:border-[#332f28]/50 pt-1">
+                    <div className="pl-2 space-y-0.5 pt-0.5">
                       {segment.items.map(renderExploreItem)}
                     </div>
                   )}
@@ -266,33 +254,28 @@ export function ExecutionTimeline({
 
             if (isCommand) {
               return (
-                <div
-                  key={item.id}
-                  className="rounded-lg border border-[#e8e4dc] dark:border-[#332f28] bg-white/60 dark:bg-[#1f1d1a]/60 overflow-hidden"
-                >
+                <div key={item.id}>
                   <button
                     type="button"
+                    aria-expanded={isCmdOpen}
                     onClick={() => toggleCommandExpanded(item.id)}
-                    className="w-full flex items-center justify-between px-2.5 py-1.5 text-xs text-zinc-700 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer select-none"
+                    className="w-full hover:bg-black/[0.04] dark:hover:bg-white/[0.04] rounded-md px-2 py-1 flex items-center justify-between gap-2 text-xs text-zinc-700 dark:text-zinc-300 transition-colors cursor-pointer select-none"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <Terminal className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400 shrink-0" />
-                      <span className="font-mono font-medium truncate">{item.title}</span>
+                      {renderStatusIcon(item.status)}
+                      <span className="font-mono truncate">{item.title}</span>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      {renderStatusIcon(item.status)}
-                      <ChevronDown
-                        className={cn(
-                          "w-3.5 h-3.5 text-zinc-400 transition-transform duration-200",
-                          isCmdOpen && "rotate-180"
-                        )}
-                      />
-                    </div>
+                    <ChevronRight
+                      className={cn(
+                        "w-3.5 h-3.5 text-zinc-400 transition-transform duration-200 shrink-0",
+                        isCmdOpen && "rotate-90"
+                      )}
+                    />
                   </button>
 
                   {isCmdOpen && (
-                    <div className="p-2.5 border-t border-[#e8e4dc] dark:border-[#332f28] bg-zinc-950 text-zinc-200 space-y-2 font-mono text-xs select-text">
+                    <div className="mt-1 mb-1 rounded-md p-2.5 border border-zinc-800/80 bg-zinc-950 text-zinc-200 space-y-2 font-mono text-xs select-text">
                       <div className="flex items-center justify-between gap-2">
                         {item.command && (
                           <div className="flex items-start gap-1.5 text-emerald-400 break-all font-mono flex-1">
@@ -303,7 +286,7 @@ export function ExecutionTimeline({
                           type="button"
                           data-testid="copy-command-output-btn"
                           onClick={(e) => handleCopyCommand(item, e)}
-                          title="Copy command and output"
+                          aria-label="Copy command and output"
                           className="p-1 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 rounded transition-colors cursor-pointer shrink-0 ml-auto"
                         >
                           {copiedCmdId === item.id ? (

@@ -136,6 +136,12 @@ export function WritingSidebar({
   const [inlineInputValue, setInlineInputValue] = useState("");
   const [dragOverDir, setDragOverDir] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const reportExplorerError = (fallback: string, err: unknown) => {
+    const detail = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+    setErrorMessage(detail ? `${fallback}: ${detail}` : fallback);
+  };
 
   useEffect(() => {
     if (!feedbackMessage) return;
@@ -220,6 +226,7 @@ export function WritingSidebar({
     setInlineInputState(null);
 
     try {
+      setErrorMessage(null);
       if (type === "new-file") {
         const fullPath = parentDir ? `${parentDir}/${val}` : val;
         if (typeof draftsApi.saveWorkspaceFileContent === "function") {
@@ -253,7 +260,7 @@ export function WritingSidebar({
         }
       }
     } catch (err) {
-      console.error("Failed to commit inline input:", err);
+      reportExplorerError("Failed to update workspace entry", err);
     }
   };
 
@@ -263,11 +270,13 @@ export function WritingSidebar({
     const newPath = targetDir ? `${targetDir}/${baseName}` : baseName;
 
     try {
+      setErrorMessage(null);
       if (clipboard.operation === "copy") {
         if (typeof draftsApi.copyWorkspaceEntry === "function") {
           await draftsApi.copyWorkspaceEntry(activeDraftId, clipboard.path, newPath);
         }
         await fetchWorkspaceFiles(activeDraftId);
+        setFeedbackMessage(`Copied to ${newPath}`);
       } else {
         if (newPath !== clipboard.path) {
           if (typeof draftsApi.renameWorkspaceEntry === "function") {
@@ -275,11 +284,12 @@ export function WritingSidebar({
           }
           renameWorkspaceFile(clipboard.path, newPath);
           await fetchWorkspaceFiles(activeDraftId);
+          setFeedbackMessage(`Moved to ${newPath}`);
         }
         setClipboard(null);
       }
     } catch (err) {
-      console.error("Failed to paste workspace entry:", err);
+      reportExplorerError("Failed to paste workspace entry", err);
     }
   };
 
@@ -292,12 +302,16 @@ export function WritingSidebar({
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       if (!activeDraftId || typeof draftsApi.uploadWorkspaceFile !== "function") return;
       try {
+        setErrorMessage(null);
         for (const file of Array.from(e.dataTransfer.files)) {
           await draftsApi.uploadWorkspaceFile(activeDraftId, file, targetDir);
         }
         await fetchWorkspaceFiles(activeDraftId);
+        setFeedbackMessage(
+          targetDir ? `Uploaded to ${targetDir}/` : "Uploaded to workspace root"
+        );
       } catch (err) {
-        console.error("Failed to upload external file:", err);
+        reportExplorerError("Failed to upload file", err);
       }
       return;
     }
@@ -307,6 +321,7 @@ export function WritingSidebar({
     if (!data || !activeDraftId) return;
 
     try {
+      setErrorMessage(null);
       const { path: sourcePath, isDir } = JSON.parse(data);
       if (!sourcePath) return;
 
@@ -316,7 +331,7 @@ export function WritingSidebar({
       // Loop guard & no-op check:
       if (newPath === sourcePath) return;
       if (isDir && (targetDir === sourcePath || targetDir.startsWith(sourcePath + "/"))) {
-        console.warn("Blocked moving directory into descendant:", sourcePath, targetDir);
+        setErrorMessage(`Cannot move folder "${sourcePath}" into itself or a subfolder.`);
         return;
       }
 
@@ -325,8 +340,9 @@ export function WritingSidebar({
       }
       renameWorkspaceFile(sourcePath, newPath);
       await fetchWorkspaceFiles(activeDraftId);
+      setFeedbackMessage(`Moved to ${newPath}`);
     } catch (err) {
-      console.error("Failed to move dropped workspace entry:", err);
+      reportExplorerError("Failed to move dropped entry", err);
     }
   };
 
@@ -556,6 +572,9 @@ export function WritingSidebar({
       const isBib = node.path === "references.bib";
       const isActive = activeFile === node.path;
       const isDirty = Boolean(dirtyFiles[node.path]);
+      const parentDir = node.path.includes("/")
+        ? node.path.slice(0, node.path.lastIndexOf("/"))
+        : "";
 
       const testId = isMain
         ? "file-main-tex"
@@ -574,6 +593,17 @@ export function WritingSidebar({
             );
             e.dataTransfer.effectAllowed = "move";
           }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setDragOverDir(parentDir);
+          }}
+          onDragLeave={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (dragOverDir === parentDir) setDragOverDir(null);
+          }}
+          onDrop={(e) => handleDropOnDir(e, parentDir)}
           onContextMenu={(e) =>
             handleRowContextMenu(e, {
               path: node.path,
@@ -861,6 +891,25 @@ export function WritingSidebar({
             </button>
           </div>
 
+          {/* Explorer Error Banner */}
+          {errorMessage && (
+            <div
+              role="alert"
+              data-testid="explorer-error-banner"
+              className="mx-2 my-1 px-2.5 py-1.5 rounded-md bg-rose-500/10 border border-rose-500/30 text-[11px] text-rose-700 dark:text-rose-300 flex items-center justify-between animate-in fade-in"
+            >
+              <span className="truncate">{errorMessage}</span>
+              <button
+                type="button"
+                aria-label="Dismiss error"
+                onClick={() => setErrorMessage(null)}
+                className="p-0.5 hover:text-rose-900 dark:hover:text-rose-100 text-rose-500 cursor-pointer shrink-0 ml-1"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+
           {/* Explorer Feedback Banner for Cut / Copy / Path */}
           {feedbackMessage && (
             <div
@@ -1055,13 +1104,15 @@ export function WritingSidebar({
         onConfirm={async (path) => {
           if (!activeDraftId) return;
           try {
+            setErrorMessage(null);
             if (typeof draftsApi.deleteWorkspaceEntry === "function") {
               await draftsApi.deleteWorkspaceEntry(activeDraftId, path);
             }
             deleteWorkspaceFile(path);
             await fetchWorkspaceFiles(activeDraftId);
+            setFeedbackMessage(`Deleted ${path}`);
           } catch (err) {
-            console.error("Failed to delete workspace entry:", err);
+            reportExplorerError("Failed to delete entry", err);
           }
         }}
       />
@@ -1080,13 +1131,15 @@ export function WritingSidebar({
           if (newPath === sourcePath) return;
 
           try {
+            setErrorMessage(null);
             if (typeof draftsApi.renameWorkspaceEntry === "function") {
               await draftsApi.renameWorkspaceEntry(activeDraftId, sourcePath, newPath);
             }
             renameWorkspaceFile(sourcePath, newPath);
             await fetchWorkspaceFiles(activeDraftId);
+            setFeedbackMessage(`Moved to ${newPath}`);
           } catch (err) {
-            console.error("Failed to move workspace entry:", err);
+            reportExplorerError("Failed to move entry", err);
           }
         }}
       />

@@ -158,9 +158,9 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
     expect(screen.queryByRole("button", { name: /^Formulas|^Công thức/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /Show Benchmarks|Hiện Benchmark/i })).toBeNull();
 
-    // Floating legend displays Paper and Epistemic Lineage relations
-    expect(screen.getByText("Paper (Community Clustered)")).toBeInTheDocument();
-    expect(screen.getByText("Citation Connection")).toBeInTheDocument();
+    // Floating legend displays Vietnamese Paper and Citation Connection labels
+    expect(screen.getByText("Bài báo (cụm chủ đề)")).toBeInTheDocument();
+    expect(screen.getByText("Liên kết trích dẫn")).toBeInTheDocument();
     expect(screen.queryByText(/⚡ Method/i)).toBeNull();
     expect(screen.queryByText(/∑ Formula/i)).toBeNull();
     expect(screen.queryByText(/📊 Dataset/i)).toBeNull();
@@ -176,11 +176,11 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
     );
 
     // Default state: no node selected
-    expect(screen.getByText("Paper (Community Clustered)")).toBeInTheDocument();
-    expect(screen.getByText("Citation Connection")).toBeInTheDocument();
-    expect(screen.queryByText("Focus Paper")).toBeNull();
-    expect(screen.queryByText("Prior Works (Cites)")).toBeNull();
-    expect(screen.queryByText("Successors (Cited by)")).toBeNull();
+    expect(screen.getByText("Bài báo (cụm chủ đề)")).toBeInTheDocument();
+    expect(screen.getByText("Liên kết trích dẫn")).toBeInTheDocument();
+    expect(screen.queryByText("Bài đang chọn")).toBeNull();
+    expect(screen.queryByText("Tài liệu tham khảo")).toBeNull();
+    expect(screen.queryByText("Bài trích dẫn lại")).toBeNull();
 
     // Active spotlight state (node focused)
     rerender(
@@ -191,10 +191,10 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
       />
     );
 
-    expect(screen.getByText("Focus Paper")).toBeInTheDocument();
-    expect(screen.getByText("Prior Works (Cites)")).toBeInTheDocument();
-    expect(screen.getByText("Successors (Cited by)")).toBeInTheDocument();
-    expect(screen.queryByText("Paper (Community Clustered)")).toBeNull();
+    expect(screen.getByText("Bài đang chọn")).toBeInTheDocument();
+    expect(screen.getByText("Tài liệu tham khảo")).toBeInTheDocument();
+    expect(screen.getByText("Bài trích dẫn lại")).toBeInTheDocument();
+    expect(screen.queryByText("Bài báo (cụm chủ đề)")).toBeNull();
   });
 
   it("renders spotlight banner with 'Spotlight:' and 'Reset focus' when a node is focused", () => {

@@ -115,7 +115,7 @@ describe("Graph Deep-Link Hydration & Folder Normalization", () => {
     await waitFor(() => {
       expect(getGraphSpy).toHaveBeenCalled();
     });
-    expect(getGraphSpy).toHaveBeenCalledWith(null, true, false);
+    expect(getGraphSpy).toHaveBeenCalledWith(null, false, false);
 
     // Assert GraphAssistantPane is open immediately because ?thread= is present
     expect(screen.getByTestId("graph-assistant-pane")).toBeInTheDocument();

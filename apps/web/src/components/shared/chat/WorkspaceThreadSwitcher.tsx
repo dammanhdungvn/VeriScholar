@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import {
   MessageSquare,
+  History,
   Plus,
   Check,
   ChevronDown,
@@ -12,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ActionTooltip } from "@/components/ui/tooltip";
 
 export interface WorkspaceThread {
   id: string;
@@ -21,6 +23,7 @@ export interface WorkspaceThread {
   updatedAt?: string | number | Date;
   updated_at?: string;
   createdAt?: string | number | Date;
+  created_at?: string;
   workspaceType?: "writing" | "graph" | "reading";
 }
 
@@ -36,6 +39,25 @@ export interface WorkspaceThreadSwitcherProps {
   isLoading?: boolean;
   placeholder?: string;
   newThreadLabel?: string;
+  triggerVariant?: "icon" | "pill";
+  popoverAlign?: "left" | "right";
+}
+
+function formatCompactRelativeTime(value?: string | number | Date): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  const date = value instanceof Date ? value : new Date(value);
+  const timeMs = date.getTime();
+  if (Number.isNaN(timeMs)) return null;
+
+  const diffSeconds = Math.max(0, Math.floor((Date.now() - timeMs) / 1000));
+  if (diffSeconds < 60) return "just now";
+  const diffMinutes = Math.floor(diffSeconds / 60);
+  if (diffMinutes < 60) return `${diffMinutes}m ago`;
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 export function WorkspaceThreadSwitcher({
@@ -49,7 +71,9 @@ export function WorkspaceThreadSwitcher({
   className,
   isLoading = false,
   placeholder = "Chat History",
-  newThreadLabel = "+ New Thread",
+  newThreadLabel = "New Conversation",
+  triggerVariant = "icon",
+  popoverAlign,
 }: WorkspaceThreadSwitcherProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
@@ -59,6 +83,7 @@ export function WorkspaceThreadSwitcher({
   const activeThread = threads.find((t) => t.id === activeThreadId);
   const displayTitle = activeThread?.title || placeholder;
   const messageCount = activeThread?.messageCount ?? activeThread?.message_count ?? 0;
+  const effectiveAlign = popoverAlign ?? (triggerVariant === "icon" ? "right" : "left");
 
   useEffect(() => {
     if (!isOpen) {
@@ -104,39 +129,74 @@ export function WorkspaceThreadSwitcher({
   return (
     <div ref={containerRef} className={cn("relative inline-block text-left", className)}>
       {/* Trigger Button */}
-      <button
-        type="button"
-        data-testid="thread-switcher-trigger"
-        onClick={() => setIsOpen((prev) => !prev)}
-        aria-haspopup="listbox"
-        aria-expanded={isOpen}
-        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#e5dfd4] dark:border-[#38342e] bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 hover:border-coral-500/50 hover:bg-[#fcfaf7] dark:hover:bg-[#252320] transition-colors cursor-pointer text-xs font-medium max-w-[240px] shadow-2xs select-none"
-      >
-        {isLoading ? (
-          <Loader2
-            data-testid="thread-switcher-loading"
-            className="w-3.5 h-3.5 animate-spin text-coral-500 shrink-0"
+      {triggerVariant === "icon" ? (
+        <ActionTooltip label="Chat History" side="bottom">
+          <button
+            type="button"
+            data-testid="thread-switcher-trigger"
+            onClick={() => setIsOpen((prev) => !prev)}
+            aria-label="Chat History"
+            aria-haspopup="listbox"
+            aria-expanded={isOpen}
+            className={cn(
+              "relative h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer shrink-0 select-none",
+              isOpen && "bg-[#eae4d9] dark:bg-[#282622] text-ink dark:text-zinc-100"
+            )}
+          >
+            {isLoading ? (
+              <Loader2
+                data-testid="thread-switcher-loading"
+                className="w-3.5 h-3.5 animate-spin text-coral-500 shrink-0"
+              />
+            ) : (
+              <History className="w-3.5 h-3.5 shrink-0" />
+            )}
+            {activeThreadId && !isLoading && (
+              <span
+                data-testid="thread-switcher-active-dot"
+                className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-coral-500"
+              />
+            )}
+          </button>
+        </ActionTooltip>
+      ) : (
+        <button
+          type="button"
+          data-testid="thread-switcher-trigger"
+          onClick={() => setIsOpen((prev) => !prev)}
+          aria-haspopup="listbox"
+          aria-expanded={isOpen}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#e5dfd4] dark:border-[#38342e] bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 hover:border-coral-500/50 hover:bg-[#fcfaf7] dark:hover:bg-[#252320] transition-colors cursor-pointer text-xs font-medium max-w-[240px] shadow-2xs select-none"
+        >
+          {isLoading ? (
+            <Loader2
+              data-testid="thread-switcher-loading"
+              className="w-3.5 h-3.5 animate-spin text-coral-500 shrink-0"
+            />
+          ) : (
+            <MessageSquare className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400 shrink-0" />
+          )}
+          <span className="truncate flex-1 text-left">{displayTitle}</span>
+          {messageCount > 0 && (
+            <span className="shrink-0 px-1.5 py-0.2 rounded-full text-3xs font-mono bg-black/5 dark:bg-white/10 text-muted dark:text-zinc-400">
+              {messageCount}
+            </span>
+          )}
+          <ChevronDown
+            className={cn("w-3 h-3 opacity-60 shrink-0 transition-transform", isOpen && "rotate-180")}
           />
-        ) : (
-          <MessageSquare className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400 shrink-0" />
-        )}
-        <span className="truncate flex-1 text-left">{displayTitle}</span>
-        {messageCount > 0 && (
-          <span className="shrink-0 px-1.5 py-0.2 rounded-full text-3xs font-mono bg-black/5 dark:bg-white/10 text-muted dark:text-zinc-400">
-            {messageCount}
-          </span>
-        )}
-        <ChevronDown
-          className={cn("w-3 h-3 opacity-60 shrink-0 transition-transform", isOpen && "rotate-180")}
-        />
-      </button>
+        </button>
+      )}
 
       {/* Popover List */}
       {isOpen && (
         <div
           data-testid="thread-switcher-popover"
           role="listbox"
-          className="absolute left-0 mt-1.5 w-76 max-h-80 overflow-y-auto scrollbar-thin z-50 p-1.5 rounded-2xl bg-white dark:bg-[#212120] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl animate-in fade-in zoom-in-95 duration-150"
+          className={cn(
+            "absolute mt-1.5 w-76 max-h-80 overflow-y-auto scrollbar-thin z-50 p-1.5 rounded-2xl bg-white dark:bg-[#212120] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl animate-in fade-in zoom-in-95 duration-150",
+            effectiveAlign === "right" ? "right-0" : "left-0"
+          )}
         >
           {/* New Thread CTA */}
           <div className="p-1 border-b border-[#e5dfd4]/60 dark:border-[#38342e]/60 mb-1">
@@ -146,7 +206,7 @@ export function WorkspaceThreadSwitcher({
               onClick={handleNew}
               className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-coral-600 dark:text-coral-400 hover:bg-coral-500/10 transition-colors cursor-pointer text-left"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5 shrink-0" />
               <span>{newThreadLabel}</span>
             </button>
           </div>
@@ -166,6 +226,10 @@ export function WorkspaceThreadSwitcher({
               threads.map((t) => {
                 const isSelected = t.id === activeThreadId;
                 const count = t.messageCount ?? t.message_count ?? 0;
+                const relativeTime = formatCompactRelativeTime(
+                  t.updated_at ?? t.updatedAt ?? t.created_at ?? t.createdAt
+                );
+                const msgLabel = `${count} ${count === 1 ? "msg" : "msgs"}`;
                 const isEditing = editingThreadId === t.id;
 
                 return (
@@ -205,7 +269,6 @@ export function WorkspaceThreadSwitcher({
                         />
                         <button
                           type="button"
-                          title="Save"
                           aria-label="Save"
                           data-testid={`rename-thread-save-${t.id}`}
                           onClick={(e) => {
@@ -221,7 +284,6 @@ export function WorkspaceThreadSwitcher({
                         </button>
                         <button
                           type="button"
-                          title="Cancel"
                           aria-label="Cancel"
                           data-testid={`rename-thread-cancel-${t.id}`}
                           onClick={(e) => {
@@ -239,17 +301,24 @@ export function WorkspaceThreadSwitcher({
                           type="button"
                           data-testid={`thread-item-${t.id}`}
                           onClick={() => handleSelect(t.id)}
-                          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer overflow-hidden py-0.5"
+                          title={t.title}
+                          className="flex items-start gap-2 min-w-0 flex-1 text-left cursor-pointer overflow-hidden py-0.5"
                         >
-                          <Clock className="w-3 h-3 text-muted dark:text-zinc-500 shrink-0 group-hover:text-coral-500" />
-                          <span className="truncate flex-1">{t.title}</span>
-                          {count > 0 && (
-                            <span className="shrink-0 px-1.5 py-0.2 rounded-full text-3xs font-mono bg-black/5 dark:bg-white/10 text-muted dark:text-zinc-400">
-                              {count}
-                            </span>
-                          )}
+                          <Clock className="w-3 h-3 text-muted dark:text-zinc-500 shrink-0 mt-0.5 group-hover:text-coral-500" />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate">{t.title}</div>
+                            <div className="flex items-center gap-1 text-[10px] font-mono text-muted dark:text-zinc-500 truncate">
+                              <span>{msgLabel}</span>
+                              {relativeTime && (
+                                <>
+                                  <span>·</span>
+                                  <span>{relativeTime}</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
                           {isSelected && (
-                            <Check className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400 stroke-[2.5] shrink-0" />
+                            <Check className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400 stroke-[2.5] shrink-0 mt-0.5" />
                           )}
                         </button>
 
@@ -258,7 +327,6 @@ export function WorkspaceThreadSwitcher({
                           {onRenameThread && (
                             <button
                               type="button"
-                              title="Rename"
                               aria-label="Rename"
                               data-testid={`rename-thread-btn-${t.id}`}
                               onClick={(e) => {
@@ -274,7 +342,6 @@ export function WorkspaceThreadSwitcher({
                           {onArchiveThread && (
                             <button
                               type="button"
-                              title="Archive"
                               aria-label="Archive"
                               data-testid={`archive-thread-btn-${t.id}`}
                               onClick={(e) => {
@@ -289,7 +356,6 @@ export function WorkspaceThreadSwitcher({
                           {onDeleteThread && (
                             <button
                               type="button"
-                              title="Delete"
                               aria-label="Delete"
                               data-testid={`delete-thread-btn-${t.id}`}
                               onClick={(e) => {

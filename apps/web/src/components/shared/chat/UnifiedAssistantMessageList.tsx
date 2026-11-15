@@ -94,7 +94,7 @@ export function UnifiedAssistantMessageList({
     <div
       ref={containerRef}
       className={cn(
-        "flex-1 overflow-y-auto px-4 sm:px-6 py-6 space-y-6 max-w-4xl w-full mx-auto scrollbar-none",
+        "flex-1 overflow-y-auto px-4 sm:px-6 pt-5 pb-4 space-y-6 max-w-4xl w-full mx-auto scrollbar-none",
         className
       )}
     >
@@ -123,6 +123,11 @@ export function UnifiedAssistantMessageList({
           );
         }
 
+        const timelineItems = message.timelineEvents ?? message.timeline_events;
+        const hasTimelineItems = Boolean(timelineItems && timelineItems.length > 0);
+        const hasAnswer = Boolean(message.content && message.content.length > 0);
+        const effectiveWorkedSeconds = message.workedSeconds ?? message.worked_seconds;
+
         return (
           <div key={message.id} className="flex gap-3.5 max-w-3xl">
             {/* Assistant Avatar Emblem */}
@@ -139,43 +144,32 @@ export function UnifiedAssistantMessageList({
               </div>
 
               {/* Collapsible Reasoning / Thinking Tokens (Rendered ONCE per message) */}
-              {(() => {
-                const timelineItems = message.timelineEvents ?? message.timeline_events;
-                const hasTimelineItems = Boolean(timelineItems && timelineItems.length > 0);
-                const hasAnswer = Boolean(message.content && message.content.length > 0);
-                const effectiveWorkedSeconds = message.workedSeconds ?? message.worked_seconds;
+              {(Boolean(message.thought) || Boolean(message.isThinkingActive)) && (
+                <ThinkingBlock
+                  thought={message.thought || ""}
+                  isStreaming={isStreaming}
+                  isThinkingActive={
+                    message.isThinkingActive !== undefined
+                      ? message.isThinkingActive
+                      : isStreaming && !hasAnswer && !hasTimelineItems
+                  }
+                  hasAnswerStarted={hasAnswer || hasTimelineItems}
+                  durationSeconds={message.thought_duration_seconds ?? message.durationSeconds}
+                />
+              )}
 
-                return (
-                  <>
-                    {(Boolean(message.thought) || Boolean(message.isThinkingActive)) && (
-                      <ThinkingBlock
-                        thought={message.thought || ""}
-                        isStreaming={isStreaming}
-                        isThinkingActive={
-                          message.isThinkingActive !== undefined
-                            ? message.isThinkingActive
-                            : isStreaming && !hasAnswer && !hasTimelineItems
-                        }
-                        hasAnswerStarted={hasAnswer || hasTimelineItems}
-                        durationSeconds={message.thought_duration_seconds ?? message.durationSeconds}
-                      />
-                    )}
+              {/* Antigravity-style Execution Timeline for Tool Steps */}
+              {hasTimelineItems && (
+                <ExecutionTimeline
+                  timelineEvents={timelineItems}
+                  isStreaming={isStreaming}
+                  workedSeconds={effectiveWorkedSeconds}
+                  onOpenFile={onOpenFile}
+                />
+              )}
 
-                    {/* Antigravity-style Execution Timeline for Tool Steps */}
-                    {hasTimelineItems && (
-                      <ExecutionTimeline
-                        timelineEvents={timelineItems}
-                        isStreaming={isStreaming}
-                        workedSeconds={effectiveWorkedSeconds}
-                        onOpenFile={onOpenFile}
-                      />
-                    )}
-                  </>
-                );
-              })()}
-
-              {/* ReAct Tool Call Badges */}
-              {message.toolCalls && message.toolCalls.length > 0 && (
+              {/* ReAct Tool Call Badges (suppressed when structured ExecutionTimeline is present) */}
+              {!hasTimelineItems && message.toolCalls && message.toolCalls.length > 0 && (
                 <div className="flex flex-wrap gap-1.5" data-testid="react-tool-calls">
                   {message.toolCalls.map((tool, tIdx) => (
                     <span

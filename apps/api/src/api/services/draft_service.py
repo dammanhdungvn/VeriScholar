@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import io
 import os
 import re
@@ -107,6 +108,63 @@ def _persist_asset_file_to_disk(
     target_path.parent.mkdir(parents=True, exist_ok=True)
     target_path.write_bytes(content_bytes)
     return str(target_path)
+
+
+_ASSET_BINARY_EXTENSIONS: frozenset[str] = frozenset(
+    {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".eps"}
+)
+
+
+def _derive_writing_thread_title(message: str, fallback_title: str | None) -> str:
+    """Derive a concise readable thread title from the user prompt."""
+    cleaned = " ".join((message or "").split())
+    if cleaned.startswith("/"):
+        without_cmd = re.sub(r"^/[a-zA-Z0-9_:-]+\s*", "", cleaned).strip()
+        if without_cmd:
+            cleaned = without_cmd
+    if not cleaned:
+        return (fallback_title or "").strip() or "Untitled Research Paper"
+    if len(cleaned) > 48:
+        return cleaned[:48].rstrip() + "..."
+    return cleaned
+
+
+def _move_draft_asset_storage_file(
+    draft_id: UUID,
+    old_storage_path: str,
+    new_rel_path: str,
+) -> str:
+    """Move an asset's backing file under draft_assets/{draft_id} if stored there."""
+    base_dir = (Path(settings.STORAGE_DIR).parent / "draft_assets" / str(draft_id)).resolve()
+    try:
+        old_path = Path(old_storage_path).resolve()
+        new_path = (base_dir / new_rel_path).resolve()
+    except OSError:
+        return old_storage_path
+    if not old_path.is_file() or not old_path.is_relative_to(base_dir):
+        return old_storage_path
+    if not new_path.is_relative_to(base_dir):
+        return old_storage_path
+    if old_path == new_path:
+        return str(old_path)
+    new_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(old_path), str(new_path))
+    return str(new_path)
+
+
+def _unlink_storage_paths(storage_paths: list[str]) -> None:
+    """Safely unlink deleted backing storage files."""
+    for sp in storage_paths:
+        try:
+            p = Path(sp)
+            if p.is_file():
+                p.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning(
+                "draft_asset_storage_unlink_failed",
+                storage_path=sp,
+                error=str(exc),
+            )
 
 
 def _read_asset_bytes(asset: dict[str, Any]) -> bytes | None:
@@ -912,6 +970,169 @@ class DraftService:
         )
         return zip_bytes
 
+    def _snapshot_workspace_binary_files(
+        self,
+        work_dir: Path | str,
+        tracked_filenames: set[str] | None = None,
+    ) -> dict[str, str]:
+        """Snapshot sha256 hex digests of non-build workspace asset/binary files."""
+        hashes: dict[str, str] = {}
+        target_dir = Path(work_dir)
+        if not target_dir.exists():
+            return hashes
+        tracked = tracked_filenames or set()
+        tracked_exts = {Path(name).suffix.lower() for name in tracked if Path(name).suffix}
+        candidate_exts = _ASSET_BINARY_EXTENSIONS | tracked_exts
+        for root, dirs, files in os.walk(target_dir):
+            dirs[:] = [
+                d
+                for d in dirs
+                if not d.startswith(".") and d not in ("cache", "output", "__pycache__")
+            ]
+            for fname in files:
+                if fname.startswith(".tmp_"):
+                    continue
+                p = Path(root) / fname
+                if p.is_symlink() or not p.is_file():
+                    continue
+                rel_posix = p.relative_to(target_dir).as_posix()
+                if rel_posix in ("main.tex", "references.bib", "preview.pdf"):
+                    continue
+                if self.workspace_manager.is_build_artifact(rel_posix):
+                    continue
+                if rel_posix not in tracked and p.suffix.lower() not in candidate_exts:
+                    continue
+                try:
+                    hashes[rel_posix] = hashlib.sha256(p.read_bytes()).hexdigest()
+                except OSError:
+                    continue
+        return hashes
+
+    async def _reconcile_draft_assets_after_turn(
+        self,
+        draft_id: UUID,
+        work_dir: Path | str,
+        pre_turn_binary_hashes: dict[str, str],
+    ) -> list[str]:
+        """Reconcile DraftAssetModel rows and cache against post-turn disk state.
+
+        Must be called inside an active DB transaction. Returns backing storage paths
+        to unlink after commit.
+        """
+        if self.db is None or isinstance(self.db, (Mock, MagicMock)):
+            return []
+
+        stmt = select(DraftAssetModel).where(DraftAssetModel.draft_id == draft_id)
+        rows = list((await self.db.execute(stmt)).scalars().all())
+        if not rows:
+            return []
+
+        target_dir = Path(work_dir)
+        tracked_names = {row.file_name for row in rows if row.file_name}
+        post_hashes = self._snapshot_workspace_binary_files(
+            target_dir, tracked_filenames=tracked_names
+        )
+
+        surviving_paths: set[str] = set()
+        missing_rows: list[DraftAssetModel] = []
+        for row in rows:
+            if (target_dir / row.file_name).is_file():
+                surviving_paths.add(row.file_name)
+            else:
+                missing_rows.append(row)
+
+        if not missing_rows:
+            return []
+
+        claimed_paths = set(surviving_paths)
+        newly_appeared: list[tuple[str, str]] = [
+            (rel, digest)
+            for rel, digest in post_hashes.items()
+            if rel not in pre_turn_binary_hashes and rel not in claimed_paths
+        ]
+
+        storage_paths_to_unlink: list[str] = []
+        deleted_ids: set[UUID] = set()
+        renamed_updates: dict[UUID, tuple[str, str | None]] = {}
+
+        for row in missing_rows:
+            old_name = row.file_name
+            expected_hash = pre_turn_binary_hashes.get(old_name)
+            if expected_hash is None and row.storage_path:
+                sp_path = Path(row.storage_path)
+                if sp_path.is_file():
+                    try:
+                        expected_hash = hashlib.sha256(sp_path.read_bytes()).hexdigest()
+                    except OSError:
+                        expected_hash = None
+
+            matched_rel: str | None = None
+            if expected_hash is not None:
+                for cand_rel, cand_hash in newly_appeared:
+                    if cand_rel not in claimed_paths and cand_hash == expected_hash:
+                        matched_rel = cand_rel
+                        break
+
+            if matched_rel is not None:
+                claimed_paths.add(matched_rel)
+                row.file_name = matched_rel
+                if row.storage_path:
+                    new_sp = _move_draft_asset_storage_file(
+                        draft_id=draft_id,
+                        old_storage_path=row.storage_path,
+                        new_rel_path=matched_rel,
+                    )
+                    if new_sp == row.storage_path and not Path(row.storage_path).is_file():
+                        try:
+                            new_sp = (
+                                _persist_asset_file_to_disk(
+                                    draft_id,
+                                    matched_rel,
+                                    (target_dir / matched_rel).read_bytes(),
+                                )
+                                or row.storage_path
+                            )
+                        except OSError:
+                            pass
+                    row.storage_path = new_sp
+                else:
+                    try:
+                        row.storage_path = _persist_asset_file_to_disk(
+                            draft_id,
+                            matched_rel,
+                            (target_dir / matched_rel).read_bytes(),
+                        )
+                    except OSError:
+                        pass
+                renamed_updates[row.id] = (matched_rel, row.storage_path)
+            else:
+                if row.storage_path:
+                    storage_paths_to_unlink.append(row.storage_path)
+                deleted_ids.add(row.id)
+                await self.db.delete(row)
+
+        cached = _draft_assets_cache.get(draft_id)
+        if cached is not None:
+            updated_cache: list[dict[str, Any]] = []
+            for item in cached:
+                item_id = item.get("id")
+                if item_id in deleted_ids:
+                    sp = item.get("storage_path")
+                    if sp and sp not in storage_paths_to_unlink:
+                        storage_paths_to_unlink.append(sp)
+                    continue
+                if item_id in renamed_updates:
+                    new_name, new_sp = renamed_updates[item_id]
+                    item = dict(item)
+                    item["filename"] = new_name
+                    item["storage_url"] = f"/api/v1/drafts/{draft_id}/assets/{item_id}/{new_name}"
+                    if new_sp is not None:
+                        item["storage_path"] = new_sp
+                updated_cache.append(item)
+            _draft_assets_cache[draft_id] = updated_cache
+
+        return storage_paths_to_unlink
+
     def _snapshot_workspace_subfiles(self, work_dir: Path | str) -> dict[str, str]:
         """Snapshot pre-turn workspace text subfiles (<= 200KB/file).
 
@@ -1219,7 +1440,7 @@ class DraftService:
 
             if thread is None or create_new_thread:
                 created_new_thread = True
-                thread_title = draft.title or "Untitled Research Paper"
+                thread_title = _derive_writing_thread_title(message, draft.title)
                 thread = ResearchSessionModel(
                     id=uuid4(),
                     user_id=user_id,
@@ -1266,8 +1487,12 @@ class DraftService:
             draft, assets=assets, sync_root_tex=should_sync_root
         )
 
-        # Snapshot pre-turn workspace text subfiles
+        # Snapshot pre-turn workspace text subfiles & binary/asset files
         pre_turn_subfiles = self._snapshot_workspace_subfiles(work_dir)
+        tracked_asset_names = {a["filename"] for a in assets if isinstance(a.get("filename"), str)}
+        pre_turn_binary_hashes = self._snapshot_workspace_binary_files(
+            work_dir, tracked_filenames=tracked_asset_names
+        )
 
         agent = LatexCoauthorAgent(
             compiler=self.clsi_compiler,
@@ -1286,8 +1511,8 @@ class DraftService:
         reasoning_trace_parts: list[str] = []
         accumulated_reasoning_trace: str | None = None
         accumulated_timeline_events: list[dict[str, Any]] = []
-        thought_duration_seconds: float = 0.0
-        worked_seconds: float = 0.0
+        thought_duration_seconds: float | None = None
+        worked_seconds: float | None = None
 
         run_method = getattr(agent, "run_stream", agent.run)
         try:
@@ -1322,6 +1547,12 @@ class DraftService:
                     r_text = ev_data.get("text") or ev_data.get("content") or ""
                     if r_text:
                         reasoning_trace_parts.append(r_text)
+                elif ev_type == "reasoning_done":
+                    dur = ev_data.get("duration_seconds")
+                    if isinstance(dur, (int, float)):
+                        thought_duration_seconds = round(
+                            (thought_duration_seconds or 0.0) + float(dur), 2
+                        )
                 elif ev_type == "timeline_item":
                     if ev_data.get("status") in ("done", "error"):
                         it_id = ev_data.get("id")
@@ -1347,10 +1578,13 @@ class DraftService:
                         accumulated_reasoning_trace = ev_data["reasoning_trace"]
                     if "timeline_events" in ev_data and ev_data["timeline_events"]:
                         accumulated_timeline_events = ev_data["timeline_events"]
-                    if "thought_duration_seconds" in ev_data:
-                        thought_duration_seconds = ev_data["thought_duration_seconds"]
-                    if "worked_seconds" in ev_data:
-                        worked_seconds = ev_data["worked_seconds"]
+                    if (
+                        "thought_duration_seconds" in ev_data
+                        and ev_data["thought_duration_seconds"] is not None
+                    ):
+                        thought_duration_seconds = float(ev_data["thought_duration_seconds"])
+                    if "worked_seconds" in ev_data and ev_data["worked_seconds"] is not None:
+                        worked_seconds = float(ev_data["worked_seconds"])
                     done_event = event
                     continue
 
@@ -1370,8 +1604,14 @@ class DraftService:
         # Compute subfile deltas for undo snapshot
         subfile_deltas = self._compute_workspace_subfile_deltas(work_dir, pre_turn_subfiles)
 
-        # Post-execution persistence
+        # Post-execution persistence & asset reconciliation
+        storage_paths_to_unlink: list[str] = []
         async with self._transaction():
+            storage_paths_to_unlink = await self._reconcile_draft_assets_after_turn(
+                draft_id=draft_id,
+                work_dir=work_dir,
+                pre_turn_binary_hashes=pre_turn_binary_hashes,
+            )
             draft.previous_snapshot = {
                 "undo": {
                     "content": pre_turn_content,
@@ -1407,9 +1647,19 @@ class DraftService:
                 compile_attempts=compile_attempts,
                 reasoning_trace=accumulated_reasoning_trace or None,
                 timeline_events=accumulated_timeline_events or None,
+                thought_duration_seconds=(
+                    thought_duration_seconds
+                    if thought_duration_seconds is not None
+                    and (thought_duration_seconds > 0 or accumulated_reasoning_trace)
+                    else None
+                ),
+                worked_seconds=worked_seconds,
             )
             self.db.add(assistant_msg)
             thread.updated_at = datetime.now(UTC)
+
+        if storage_paths_to_unlink:
+            _unlink_storage_paths(storage_paths_to_unlink)
 
         await self.db.refresh(draft)
 
@@ -1434,8 +1684,10 @@ class DraftService:
         done_data["bib_content"] = final_bib_content
         done_data["reasoning_trace"] = accumulated_reasoning_trace
         done_data["timeline_events"] = accumulated_timeline_events
-        done_data["thought_duration_seconds"] = thought_duration_seconds
-        done_data["worked_seconds"] = worked_seconds
+        done_data["thought_duration_seconds"] = (
+            thought_duration_seconds if thought_duration_seconds is not None else 0.0
+        )
+        done_data["worked_seconds"] = worked_seconds if worked_seconds is not None else 0.0
         yield done_event
         logger.info(
             "draft_stream_completed",
@@ -1805,11 +2057,11 @@ class DraftService:
         )
         rows = (await self.db.execute(stmt)).scalars().all()
         if not rows:
-            return cached
+            _draft_assets_cache[draft_id] = []
+            return []
 
         cached_by_name = {item.get("filename"): item for item in cached if item.get("filename")}
         merged: list[dict[str, Any]] = []
-        seen: set[str] = set()
         for row in rows:
             prev = cached_by_name.get(row.file_name, {})
             item_dict: dict[str, Any] = {
@@ -1826,12 +2078,6 @@ class DraftService:
                 "created_at": row.created_at,
             }
             merged.append(item_dict)
-            seen.add(row.file_name)
-
-        for item in cached:
-            fname = item.get("filename")
-            if fname and fname not in seen:
-                merged.append(item)
 
         _draft_assets_cache[draft_id] = merged
         return merged
@@ -2363,6 +2609,7 @@ class DraftService:
         new_clean = PurePosixPath(new_path.strip()).as_posix()
 
         # Update matching DraftAssetModel rows in DB
+        moved_storage_paths: dict[str, str] = {}
         if self.db is not None and not isinstance(self.db, (Mock, MagicMock)):
             stmt = select(DraftAssetModel).where(
                 DraftAssetModel.draft_id == draft_id,
@@ -2376,10 +2623,22 @@ class DraftService:
                 async with self._transaction():
                     for row in rows:
                         if row.file_name == old_clean:
-                            row.file_name = new_clean
+                            updated_rel = new_clean
                         elif row.file_name.startswith(f"{old_clean}/"):
                             suffix = row.file_name[len(old_clean) + 1 :]
-                            row.file_name = f"{new_clean}/{suffix}"
+                            updated_rel = f"{new_clean}/{suffix}"
+                        else:
+                            continue
+                        row.file_name = updated_rel
+                        if row.storage_path:
+                            new_sp = _move_draft_asset_storage_file(
+                                draft_id=draft_id,
+                                old_storage_path=row.storage_path,
+                                new_rel_path=updated_rel,
+                            )
+                            if new_sp != row.storage_path:
+                                row.storage_path = new_sp
+                                moved_storage_paths[updated_rel] = new_sp
 
         # Update cache
         cached = _draft_assets_cache.get(draft_id)
@@ -2392,6 +2651,8 @@ class DraftService:
                     item["filename"] = new_clean
                     item_id = item.get("id")
                     item["storage_url"] = f"/api/v1/drafts/{draft_id}/assets/{item_id}/{new_clean}"
+                    if new_clean in moved_storage_paths:
+                        item["storage_path"] = moved_storage_paths[new_clean]
                 elif fname.startswith(f"{old_clean}/"):
                     suffix = fname[len(old_clean) + 1 :]
                     updated_name = f"{new_clean}/{suffix}"
@@ -2400,6 +2661,8 @@ class DraftService:
                     item["storage_url"] = (
                         f"/api/v1/drafts/{draft_id}/assets/{item_id}/{updated_name}"
                     )
+                    if updated_name in moved_storage_paths:
+                        item["storage_path"] = moved_storage_paths[updated_name]
 
         return res
 
@@ -2463,17 +2726,7 @@ class DraftService:
             _draft_assets_cache[draft_id] = kept_cache
 
         # Safely unlink storage_path files
-        for sp in storage_paths_to_unlink:
-            try:
-                p = Path(sp)
-                if p.is_file():
-                    p.unlink(missing_ok=True)
-            except OSError as exc:
-                logger.warning(
-                    "draft_asset_storage_unlink_failed",
-                    storage_path=sp,
-                    error=str(exc),
-                )
+        _unlink_storage_paths(storage_paths_to_unlink)
 
         if clean_path == "references.bib":
             async with self._transaction():

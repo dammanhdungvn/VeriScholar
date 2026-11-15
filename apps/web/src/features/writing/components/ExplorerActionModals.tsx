@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Folder, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -32,6 +32,7 @@ export function DeleteConfirmModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close"
             className="p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-muted hover:text-ink cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -91,15 +92,37 @@ export function MoveEntryModal({
 }: MoveEntryModalProps) {
   const [selectedDir, setSelectedDir] = useState<string>("");
 
+  // Filter out root (rendered separately), self, and any descendants
+  const validDirs = useMemo(() => {
+    if (!targetPath) return [];
+    return availableDirs.filter((d) => {
+      if (!d) return false;
+      if (d === targetPath) return false;
+      if (isDir && d.startsWith(targetPath + "/")) return false;
+      return true;
+    });
+  }, [availableDirs, targetPath, isDir]);
+
+  useEffect(() => {
+    if (!isOpen || !targetPath) return;
+    const currentParent = targetPath.includes("/")
+      ? targetPath.slice(0, targetPath.lastIndexOf("/"))
+      : "";
+    const firstValidOtherDir = validDirs.find((d) => d !== currentParent);
+    if (firstValidOtherDir) {
+      setSelectedDir(firstValidOtherDir);
+    } else if (currentParent !== "") {
+      setSelectedDir("");
+    } else {
+      setSelectedDir("");
+    }
+  }, [isOpen, targetPath, validDirs]);
+
   if (!isOpen || !targetPath) return null;
 
-  // Filter out self and any descendants
-  const validDirs = availableDirs.filter((d) => {
-    if (!d) return true; // root
-    if (d === targetPath) return false;
-    if (isDir && d.startsWith(targetPath + "/")) return false;
-    return true;
-  });
+  const baseName = targetPath.split("/").pop() || targetPath;
+  const resolvedDestPath = selectedDir ? `${selectedDir}/${baseName}` : baseName;
+  const isNoOp = resolvedDestPath === targetPath;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-2xs p-4 animate-in fade-in">
@@ -114,6 +137,7 @@ export function MoveEntryModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close"
             className="p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-muted hover:text-ink cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -180,11 +204,13 @@ export function MoveEntryModal({
           <button
             type="button"
             data-testid="move-modal-confirm-btn"
+            disabled={isNoOp}
             onClick={() => {
+              if (isNoOp) return;
               onConfirm(targetPath, selectedDir);
               onClose();
             }}
-            className="px-3 py-1.5 rounded-xl bg-coral-600 hover:bg-coral-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+            className="px-3 py-1.5 rounded-xl bg-coral-600 hover:bg-coral-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Move
           </button>

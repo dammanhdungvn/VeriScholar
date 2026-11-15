@@ -129,11 +129,11 @@ describe("Folder-Scoped Knowledge Graph Workspace", () => {
     // Store holds selectedFolderId
     expect(useKnowledgeGraphStore.getState().selectedFolderId).toBe("folder-arch");
 
-    // API called with folderId === 'folder-arch' and includeSubfolders === true
+    // API called with folderId === 'folder-arch' and includeSubfolders === false
     await waitFor(() => {
       expect(libraryApi.getLibraryGraph).toHaveBeenCalledWith(
         "folder-arch",
-        true,
+        false,
         expect.anything()
       );
     });
@@ -162,7 +162,7 @@ describe("Folder-Scoped Knowledge Graph Workspace", () => {
     await waitFor(() => {
       expect(libraryApi.getLibraryGraph).toHaveBeenCalledWith(
         "folder-ai",
-        true,
+        false,
         expect.anything()
       );
     });
@@ -183,31 +183,19 @@ describe("Folder-Scoped Knowledge Graph Workspace", () => {
 
     expect(useKnowledgeGraphStore.getState().selectedFolderId).toBeNull();
     await waitFor(() => {
-      expect(libraryApi.getLibraryGraph).toHaveBeenCalledWith(null, true, expect.anything());
+      expect(libraryApi.getLibraryGraph).toHaveBeenCalledWith(null, false, expect.anything());
     });
   });
 
-  it("Toggling 'Bao gồm thư mục con' checkbox updates includeSubfolders and refetches scoped queries with false", async () => {
+  it("Does not render 'Bao gồm thư mục con' checkbox and defaults includeSubfolders to false", async () => {
     renderWithProviders(<KnowledgeGraphWorkspaceView />, "/graph?folder=folder-arch");
 
     const scopePill = await screen.findByTestId("folder-scope-pill");
     fireEvent.click(scopePill);
 
-    const subfoldersCheckbox = await screen.findByTestId("folder-scope-include-subfolders");
-    expect(subfoldersCheckbox).toBeChecked();
-
-    fireEvent.click(subfoldersCheckbox);
-    expect(subfoldersCheckbox).not.toBeChecked();
-
+    expect(screen.queryByTestId("folder-scope-include-subfolders")).not.toBeInTheDocument();
+    expect(screen.queryByText("Bao gồm thư mục con")).not.toBeInTheDocument();
     expect(useKnowledgeGraphStore.getState().includeSubfolders).toBe(false);
-
-    await waitFor(() => {
-      expect(libraryApi.getLibraryGraph).toHaveBeenCalledWith(
-        "folder-arch",
-        false,
-        expect.anything()
-      );
-    });
   });
 
   it("Clicking 'Xem Graph ↗' on FolderCard stops propagation and navigates to /graph?folder={folder.id}", async () => {

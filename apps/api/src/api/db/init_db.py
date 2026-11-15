@@ -229,7 +229,9 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ADD COLUMN IF NOT EXISTS thread_id UUID
                             REFERENCES research_sessions(id) ON DELETE CASCADE,
                         ADD COLUMN IF NOT EXISTS reasoning_trace TEXT NULL,
-                        ADD COLUMN IF NOT EXISTS timeline_events JSONB NULL;
+                        ADD COLUMN IF NOT EXISTS timeline_events JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS thought_duration_seconds DOUBLE PRECISION NULL,
+                        ADD COLUMN IF NOT EXISTS worked_seconds DOUBLE PRECISION NULL;
 
                         CREATE INDEX IF NOT EXISTS idx_draft_messages_thread_time
                         ON draft_messages (thread_id, created_at);
@@ -250,7 +252,10 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ADD COLUMN IF NOT EXISTS reasoning_trace TEXT NULL,
                         ADD COLUMN IF NOT EXISTS tool_calls JSONB NULL,
                         ADD COLUMN IF NOT EXISTS spotlight_data JSONB NULL,
-                        ADD COLUMN IF NOT EXISTS arxiv_candidates JSONB NULL;
+                        ADD COLUMN IF NOT EXISTS arxiv_candidates JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS timeline_events JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS thought_duration_seconds DOUBLE PRECISION NULL,
+                        ADD COLUMN IF NOT EXISTS worked_seconds DOUBLE PRECISION NULL;
 
                         IF NOT EXISTS (
                             SELECT 1 FROM pg_constraint

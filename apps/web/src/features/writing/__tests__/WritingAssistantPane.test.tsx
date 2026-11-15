@@ -18,7 +18,7 @@ describe("WritingAssistantPane", () => {
     useWritingStore.setState({ activeDraftId: "draft-123" });
   });
 
-  it("renders single clean icon without duplicate emoji and shows 'Hoàn tác' when undo snapshot is available", () => {
+  it("renders icon-only undo button without Undo text or native title when undo snapshot is available", () => {
     useWritingStore.setState({
       draft: {
         id: "draft-123",
@@ -40,16 +40,29 @@ describe("WritingAssistantPane", () => {
       },
     });
 
-    render(<WritingAssistantPane />);
+    render(<WritingAssistantPane onClose={vi.fn()} />);
 
     const undoBtn = screen.getByTestId("undo-draft-btn");
     expect(undoBtn).toBeInTheDocument();
     expect(undoBtn).not.toBeDisabled();
-    expect(undoBtn.textContent).toMatch(/Undo|Hoàn tác/);
-    expect(undoBtn.textContent).not.toContain("↩️");
+    expect(undoBtn).toHaveAttribute("aria-label", "Undo AI changes");
+    expect(undoBtn).not.toHaveAttribute("title");
+    expect(undoBtn.textContent).toBe("");
+
+    const newBtn = screen.getByTestId("standby-new-thread-btn");
+    expect(newBtn).toHaveAttribute("aria-label", "New Conversation");
+    expect(newBtn).not.toHaveAttribute("title");
+
+    const historyBtn = screen.getByTestId("thread-switcher-trigger");
+    expect(historyBtn).toHaveAttribute("aria-label", "Chat History");
+    expect(historyBtn).not.toHaveAttribute("title");
+
+    const closeBtn = screen.getByTestId("close-assistant-pane-btn");
+    expect(closeBtn).toHaveAttribute("aria-label", "Close AI Assistant");
+    expect(closeBtn).not.toHaveAttribute("title");
   });
 
-  it("dynamically shows 'Khôi phục (Redo)' when redo snapshot is available", () => {
+  it("dynamically updates aria-label to 'Redo AI changes' when redo snapshot is available (icon-only)", () => {
     useWritingStore.setState({
       draft: {
         id: "draft-123",
@@ -75,7 +88,9 @@ describe("WritingAssistantPane", () => {
 
     const redoBtn = screen.getByTestId("undo-draft-btn");
     expect(redoBtn).toBeInTheDocument();
-    expect(redoBtn.textContent).toMatch(/Redo|Khôi phục/);
+    expect(redoBtn).toHaveAttribute("aria-label", "Redo AI changes");
+    expect(redoBtn).not.toHaveAttribute("title");
+    expect(redoBtn.textContent).toBe("");
   });
 
   it("calls draftsApi.undoDraft when clicked", async () => {

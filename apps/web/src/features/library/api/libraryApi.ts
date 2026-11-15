@@ -1,6 +1,7 @@
 import { apiClient, resolveApiUrl } from "@/lib/api-client";
 import { AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
 import { documentsApi } from "@/features/documents/api/documentsApi";
+import type { TimelineEventItem } from "@/components/shared/chat";
 import type {
   GraphQueryRequest,
   GraphQueryResponseData,
@@ -11,6 +12,16 @@ import type {
   GraphMessageItem,
   TechnicalDeltaResponse,
 } from "../types";
+
+export interface GraphThreadMessage extends GraphMessageItem {
+  timeline_events?: TimelineEventItem[] | null;
+  thought_duration_seconds?: number | null;
+  thoughtDurationSeconds?: number | null;
+  worked_seconds?: number | null;
+  workedSeconds?: number | null;
+}
+
+export type GraphMessageResponse = GraphThreadMessage;
 
 /**
  * Normalizes graph folderId from query parameters or function arguments.
@@ -230,8 +241,8 @@ export const libraryApi = {
    * GET /api/v1/library/graph/threads/{thread_id}/messages
    * List persisted messages for a graph conversation thread.
    */
-  async listGraphThreadMessages(threadId: string): Promise<GraphMessageItem[]> {
-    return apiClient<GraphMessageItem[]>(
+  async listGraphThreadMessages(threadId: string): Promise<GraphThreadMessage[]> {
+    return apiClient<GraphThreadMessage[]>(
       `/library/graph/threads/${encodeURIComponent(threadId)}/messages`,
       {
         method: "GET",
@@ -260,6 +271,8 @@ export const libraryApi = {
         folder_id?: string | null;
       }) => void;
       onReasoning?: (content: string) => void;
+      onReasoningDone?: (data: { duration_seconds?: number; step_index?: number }) => void;
+      onTimelineItem?: (data: TimelineEventItem) => void;
       onToolCall?: (data: { name: string; arguments?: Record<string, unknown> }) => void;
       onObservation?: (data: { name: string; result?: any }) => void;
       onSpotlight?: (payload: { node_ids: string[]; edge_ids: string[]; path_order?: string[] }) => void;
@@ -299,10 +312,16 @@ export const libraryApi = {
     const decoder = new TextDecoder();
     let buffer = "";
     let currentEvent = "";
+    let receivedTerminalEvent = false;
 
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {
+        if (!receivedTerminalEvent && !callbacks.signal?.aborted) {
+          callbacks.onError?.("Kết nối trợ lý bị gián đoạn trước khi hoàn tất.");
+        }
+        break;
+      }
 
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
@@ -333,6 +352,24 @@ export const libraryApi = {
               }
               case "reasoning": {
                 if (data.content) callbacks.onReasoning?.(data.content);
+                break;
+              }
+              case "reasoning_done": {
+                const durationSeconds =
+                  data?.duration_seconds ?? data?.data?.duration_seconds ?? data?.duration;
+                const stepIndex = data?.step_index ?? data?.data?.step_index;
+                callbacks.onReasoningDone?.({
+                  duration_seconds:
+                    typeof durationSeconds === "number" ? durationSeconds : undefined,
+                  step_index: typeof stepIndex === "number" ? stepIndex : undefined,
+                });
+                break;
+              }
+              case "timeline_item": {
+                const itemData = data?.data || data;
+                if (itemData && (itemData.id || itemData.seq !== undefined)) {
+                  callbacks.onTimelineItem?.(itemData as TimelineEventItem);
+                }
                 break;
               }
               case "tool_call": {
@@ -366,10 +403,12 @@ export const libraryApi = {
                 break;
               }
               case "done": {
+                receivedTerminalEvent = true;
                 callbacks.onDone?.(data);
                 break;
               }
               case "error": {
+                receivedTerminalEvent = true;
                 callbacks.onError?.(data.error || "Không thể hoàn thành yêu cầu");
                 break;
               }

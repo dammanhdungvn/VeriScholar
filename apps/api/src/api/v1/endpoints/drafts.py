@@ -1645,6 +1645,7 @@ async def create_workspace_folder(
         401: {"model": ErrorResponse, "description": "Chưa xác thực."},
         403: {"model": ErrorResponse, "description": "Không có quyền chỉnh sửa."},
         404: {"model": ErrorResponse, "description": "Tệp tin không tồn tại."},
+        409: {"model": ErrorResponse, "description": "Đích đến đã tồn tại."},
     },
 )
 async def rename_workspace_entry(
@@ -1677,6 +1678,14 @@ async def rename_workspace_entry(
                 "message": str(exc),
             },
         )
+    except FileExistsError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "ENTRY_ALREADY_EXISTS",
+                "message": str(exc),
+            },
+        ) from exc
     except (DraftRoleForbiddenError, PermissionError) as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

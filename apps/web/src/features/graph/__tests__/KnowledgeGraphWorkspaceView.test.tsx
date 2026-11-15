@@ -89,11 +89,12 @@ describe("KnowledgeGraphWorkspaceView Component", () => {
     // Default: Graph Canvas is rendered
     expect(screen.getByTestId("knowledge-graph-canvas")).toBeInTheDocument();
 
-    // Workspace Scope Pill shows Vietnamese default
+    // Workspace Scope Pill shows Vietnamese default without subfolder checkbox
     const scopePill = screen.getByTestId("folder-scope-pill");
     expect(scopePill).toHaveTextContent("Toàn bộ Thư viện");
     fireEvent.click(scopePill);
-    expect(screen.getByText("Bao gồm thư mục con")).toBeInTheDocument();
+    expect(screen.queryByText("Bao gồm thư mục con")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("folder-scope-include-subfolders")).not.toBeInTheDocument();
     fireEvent.click(scopePill);
 
     // No wiki controls exist
@@ -315,11 +316,20 @@ describe("KnowledgeGraphWorkspaceView Component", () => {
     });
   });
 
-  it("renders toolbar header with height h-14 to match /search and global constraints", () => {
+  it("renders toolbar header with height h-14 and uses h-full with min-h-0 overflow-hidden on assistant container", () => {
     window.history.pushState({}, "", "/graph");
     renderWithProviders(<KnowledgeGraphWorkspaceView />);
+    const workspace = screen.getByTestId("wiki-graph-workspace");
+    expect(workspace.className).toContain("h-full");
+    expect(workspace.className).not.toContain("h-screen");
+
     const header = document.querySelector("header");
     expect(header).toBeInTheDocument();
     expect(header?.className).toContain("h-14");
+
+    fireEvent.click(screen.getByTestId("assistant-toggle-btn"));
+    const assistantContainer = screen.getByTestId("graph-assistant-container");
+    expect(assistantContainer.className).toContain("min-h-0");
+    expect(assistantContainer.className).toContain("overflow-hidden");
   });
 });

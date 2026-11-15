@@ -490,4 +490,51 @@ describe("WritingAssistantPaneMultiThread", () => {
     expect(screen.getByRole("button", { name: "Formalize LaTeX Equations" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Verify Citations" })).toBeInTheDocument();
   });
+
+  it("13. refreshes fetchThreads on onThreadCreated and onComplete so History popover immediately reflects newly created thread", async () => {
+    vi.mocked(draftsApi.listDraftThreads)
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([
+        {
+          id: "thread-new-101",
+          title: "Summarize Methodology",
+          workspace_type: "writing",
+          created_at: "2026-11-15T12:00:00Z",
+          updated_at: "2026-11-15T12:00:05Z",
+          message_count: 2,
+        },
+      ]);
+
+    vi.mocked(draftsApi.streamCoauthorChat).mockImplementation(
+      async (_id, _prompt, callbacks) => {
+        callbacks.onThreadCreated?.({
+          thread_id: "thread-new-101",
+          title: "Summarize Methodology",
+        });
+        callbacks.onToken?.("Methodology summary.");
+        callbacks.onComplete?.({ final_answer: "Methodology summary." });
+      }
+    );
+
+    render(<WritingAssistantPane />);
+
+    await waitFor(() => {
+      expect(draftsApi.listDraftThreads).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Summarize Methodology" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt/i }));
+
+    await waitFor(() => {
+      expect(vi.mocked(draftsApi.listDraftThreads).mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+
+    // Open History popover and verify the newly created thread appears immediately
+    fireEvent.click(screen.getByTestId("thread-switcher-trigger"));
+    expect(await screen.findByTestId("thread-item-thread-new-101")).toHaveTextContent(
+      "Summarize Methodology"
+    );
+  });
 });

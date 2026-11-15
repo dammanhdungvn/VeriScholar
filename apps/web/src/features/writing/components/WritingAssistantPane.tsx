@@ -24,6 +24,7 @@ import {
 } from "@/components/shared/chat";
 import type { TimelineEventItem, DraftThreadResponse, WorkspaceFileNode } from "../types";
 import { cn } from "@/lib/utils";
+import { ActionTooltip } from "@/components/ui/tooltip";
 
 function flattenWorkspacePaths(nodes: WorkspaceFileNode[]): ComposerMentionItem[] {
   const folders: ComposerMentionItem[] = [];
@@ -299,11 +300,16 @@ export function WritingAssistantPane({
               id: m.id,
               role: (m.role as "user" | "assistant" | "system") || "assistant",
               content: m.content || "",
-              thought: m.reasoning_trace || undefined,
+              thought: m.reasoning_trace || (m as any).thought || undefined,
               thought_duration_seconds:
-                m.thought_duration_seconds ?? m.thoughtDurationSeconds ?? undefined,
+                m.thought_duration_seconds ?? m.thoughtDurationSeconds ?? (m as any).durationSeconds ?? undefined,
               workedSeconds: m.worked_seconds ?? m.workedSeconds ?? undefined,
-              timelineEvents: Array.isArray(m.timeline_events) ? m.timeline_events : undefined,
+              worked_seconds: m.worked_seconds ?? m.workedSeconds ?? undefined,
+              timelineEvents: Array.isArray(m.timeline_events)
+                ? m.timeline_events
+                : Array.isArray((m as any).timelineEvents)
+                ? (m as any).timelineEvents
+                : undefined,
               toolCalls: Array.isArray(m.tool_calls) ? m.tool_calls : undefined,
               created_at: m.created_at,
             }))
@@ -532,9 +538,11 @@ export function WritingAssistantPane({
               createdThreadDuringStreamRef.current = payload.thread_id;
               setStoreThreadId(payload.thread_id);
               onSelectThread?.(payload.thread_id);
+              void fetchThreads();
               queryClient?.invalidateQueries({ queryKey: ["sessions"] });
               queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
               queryClient?.invalidateQueries({ queryKey: ["sessions", "list"] });
+              queryClient?.invalidateQueries({ queryKey: ["writing", "threads"] });
             }
           },
           onReasoning: (reasoningText) => {
@@ -649,8 +657,10 @@ export function WritingAssistantPane({
             }
             useWritingStore.setState({ isDirty: false });
 
+            void fetchThreads();
             queryClient?.invalidateQueries({ queryKey: ["sessions"] });
             queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+            queryClient?.invalidateQueries({ queryKey: ["writing", "threads"] });
 
             // Refresh PDF preview if compilation succeeded or main_tex was updated
             if (data?.compilation_status === "success" || data?.main_tex) {
@@ -839,21 +849,26 @@ export function WritingAssistantPane({
       }}
       className="w-full h-full flex flex-col bg-[#faf9f5] dark:bg-[#181715] overflow-hidden select-text shrink-0 font-anthropic-sans"
     >
-      {/* 1. Header with Title, Thread Switcher, Undo & Close Button */}
+      {/* 1. Header with Title, Thread Switcher, Undo & Close Button (Icon-only actions) */}
       <div className="h-11 px-3 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f5f1e8] dark:bg-[#1e1c19] flex items-center justify-between text-xs font-semibold text-ink dark:text-zinc-200 shrink-0 gap-2">
         <div className="flex items-center gap-2 min-w-0 font-sans">
           <div className="w-5 h-5 rounded-lg bg-coral-500/10 flex items-center justify-center text-coral-600 dark:text-coral-400 shrink-0">
             <Sparkles className="w-3.5 h-3.5" />
           </div>
-          <span className="font-semibold text-ink dark:text-zinc-100 tracking-tight shrink-0 font-sans hidden sm:inline">
+          <span className="font-semibold text-ink dark:text-zinc-100 tracking-tight truncate font-sans">
             AI Writing Assistant
           </span>
+        </div>
 
+        <div className="flex items-center gap-1 shrink-0">
           {activeDraftId && (
-            <div className="flex items-center gap-1 min-w-0">
+            <>
               <WorkspaceThreadSwitcher
                 threads={threads}
                 activeThreadId={activeThreadIdState}
+                triggerVariant="icon"
+                popoverAlign="right"
+                newThreadLabel="New Conversation"
                 onSelectThread={(tId) => {
                   onSelectThread?.(tId);
                   setStoreThreadId(tId);
@@ -864,60 +879,56 @@ export function WritingAssistantPane({
                 onDeleteThread={handleDeleteThread}
                 isLoading={isLoadingThreads}
               />
-              <button
-                type="button"
-                data-testid="standby-new-thread-btn"
-                onClick={handleNewThread}
-                title="New Thread"
-                aria-label="New Thread"
-                className="p-1.5 rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-coral-600 dark:hover:text-coral-400 transition-colors cursor-pointer shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-            </div>
+              <ActionTooltip label="New Conversation" side="bottom">
+                <button
+                  type="button"
+                  data-testid="standby-new-thread-btn"
+                  onClick={handleNewThread}
+                  aria-label="New Conversation"
+                  className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-coral-600 dark:hover:text-coral-400 transition-colors cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </ActionTooltip>
+            </>
           )}
-        </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {/* Symmetrical Undo / Redo Button */}
-          <button
-            type="button"
-            data-testid="undo-draft-btn"
-            onClick={handleUndo}
-            disabled={isUndoing || isAssisting || !hasSnapshot}
-            className={cn(
-              "px-2.5 py-1 rounded-lg bg-white dark:bg-[#282622] hover:bg-[#eae4d9] dark:hover:bg-[#302d28] border border-[#e2dcd2] dark:border-[#38332c] text-ink dark:text-zinc-200 text-xs font-sans flex items-center gap-1.5 cursor-pointer disabled:opacity-40 transition-colors shadow-2xs",
-              isRedoAvailable && "text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
-            )}
-            title={
-              isRedoAvailable
-                ? "Redo AI changes"
-                : "Undo AI changes to previous snapshot"
-            }
+          {/* Symmetrical Icon-only Undo / Redo Button */}
+          <ActionTooltip
+            label={isRedoAvailable ? "Redo AI changes" : "Undo AI changes"}
+            side="bottom"
           >
-            {isRedoAvailable ? (
-              <>
-                <RotateCw className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>Redo</span>
-              </>
-            ) : (
-              <>
-                <RotateCcw className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                <span>Undo</span>
-              </>
-            )}
-          </button>
-
-          {onClose && (
             <button
               type="button"
-              data-testid="close-assistant-pane-btn"
-              onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer"
-              title="Close AI Assistant (X)"
+              data-testid="undo-draft-btn"
+              onClick={handleUndo}
+              disabled={isUndoing || isAssisting || !hasSnapshot}
+              aria-label={isRedoAvailable ? "Redo AI changes" : "Undo AI changes"}
+              className={cn(
+                "h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-ink dark:text-zinc-200 cursor-pointer disabled:opacity-40 transition-colors shrink-0",
+                isRedoAvailable && "text-emerald-700 dark:text-emerald-400"
+              )}
             >
-              <X className="w-4 h-4" />
+              {isRedoAvailable ? (
+                <RotateCw className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <RotateCcw className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              )}
             </button>
+          </ActionTooltip>
+
+          {onClose && (
+            <ActionTooltip label="Close AI Assistant" side="bottom">
+              <button
+                type="button"
+                data-testid="close-assistant-pane-btn"
+                onClick={onClose}
+                aria-label="Close AI Assistant"
+                className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </ActionTooltip>
           )}
         </div>
       </div>
@@ -958,7 +969,7 @@ export function WritingAssistantPane({
         emptyStateProps={emptyStateProps}
         renderMessageExtras={renderMessageExtras}
         onOpenFile={handleOpenFile}
-        className="px-3 sm:px-4 py-4"
+        className="px-3 sm:px-4 pt-4 pb-4"
       />
 
       {/* 3. Bottom Composer Strip */}

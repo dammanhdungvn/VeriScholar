@@ -381,6 +381,8 @@ class DraftMessageItem(BaseModel):
     compile_attempts: int = 0
     reasoning_trace: str | None = None
     timeline_events: list[dict[str, Any]] | None = None
+    thought_duration_seconds: float | None = None
+    worked_seconds: float | None = None
     created_at: datetime
 
 

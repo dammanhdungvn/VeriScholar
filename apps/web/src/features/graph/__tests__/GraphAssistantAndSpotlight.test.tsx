@@ -7,6 +7,7 @@ import { GraphAssistantPane } from "../components/GraphAssistantPane";
 import { libraryApi } from "@/features/library/api/libraryApi";
 import { foldersApi } from "@/features/library/api/foldersApi";
 import { documentsApi } from "@/features/documents/api/documentsApi";
+import { useKnowledgeGraphStore } from "../stores/useKnowledgeGraphStore";
 
 beforeAll(() => {
   if (typeof window !== "undefined") {
@@ -75,6 +76,8 @@ function createSSEStreamResponse(events: Array<{ event?: string; data: any }>) {
 describe("GraphAssistantPane & Spotlight Integration", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useKnowledgeGraphStore.getState().reset();
+    vi.spyOn(libraryApi, "listGraphThreads").mockResolvedValue([]);
 
     vi.spyOn(libraryApi, "getLibraryGraph").mockResolvedValue({
       nodes: [
@@ -420,5 +423,79 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
       await screen.findByText(/Đây là phân tích mạng trích dẫn từ Graph Agent/i)
     ).toBeInTheDocument();
     expect(libraryApi.listGraphThreadMessages).not.toHaveBeenCalled();
+  });
+
+  it("renders Thought for Xs and Worked for Xs execution timeline from SSE reasoning_done and timeline_item events", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: any) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.includes("/library/graph/chat:stream")) {
+        return createSSEStreamResponse([
+          { event: "reasoning", data: { content: "Checking citation hops in graph..." } },
+          { event: "reasoning_done", data: { duration_seconds: 5, step_index: 0 } },
+          {
+            event: "timeline_item",
+            data: {
+              id: "step-1",
+              seq: 1,
+              group: "explore",
+              kind: "search",
+              status: "done",
+              title: "Searched knowledge graph",
+              matches_count: 4,
+            },
+          },
+          { event: "delta", data: { content: "Found 4 related papers." } },
+          {
+            event: "done",
+            data: {
+              status: "completed",
+              thought_duration_seconds: 5,
+              worked_seconds: 9,
+            },
+          },
+        ]);
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    renderWithProviders(<GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />);
+
+    const pane = screen.getByTestId("graph-assistant-pane");
+    expect(pane.className).toContain("min-h-0");
+    expect(pane.className).toContain("overflow-hidden");
+
+    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up/i);
+    fireEvent.change(input, { target: { value: "Trace graph citations" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
+
+    expect(await screen.findByText(/Thought for 5s/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Worked for 9s/i)).toBeInTheDocument();
+    expect(await screen.findByText("Found 4 related papers.")).toBeInTheDocument();
+    expect(screen.queryByTestId("typing-wave")).not.toBeInTheDocument();
+  });
+
+  it("finalizes streaming state and shows error when SSE stream drops unexpectedly without done event", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: any) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.includes("/library/graph/chat:stream")) {
+        return createSSEStreamResponse([
+          { event: "reasoning", data: { content: "Starting analysis..." } },
+        ]);
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    renderWithProviders(<GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />);
+
+    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up/i);
+    fireEvent.change(input, { target: { value: "Drop stream test" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
+
+    expect(
+      await screen.findByText(/Kết nối trợ lý bị gián đoạn trước khi hoàn tất/i)
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("typing-wave")).not.toBeInTheDocument();
+    // Send button should be back to idle (not stop generation button)
+    expect(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i })).toBeInTheDocument();
   });
 });

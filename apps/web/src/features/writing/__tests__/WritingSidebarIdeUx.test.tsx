@@ -588,4 +588,150 @@ describe("WritingSidebarIdeUx", () => {
     expect(within(notice).getByText("model.bin")).toBeInTheDocument();
     expect(screen.queryByTestId("writing-editor-textarea")).not.toBeInTheDocument();
   });
+
+  it("20. dropping a file onto a file row inside figures/ targets figures/ parent directory instead of bubbling to root", async () => {
+    vi.mocked(draftsApi.renameWorkspaceEntry).mockResolvedValueOnce({
+      path: "figures/intro.tex",
+      name: "intro.tex",
+      type: "file",
+    });
+
+    render(<WritingSidebar />);
+
+    const diagramFile = screen.getByTestId("file-figures-diagram-png");
+    expect(diagramFile).toBeInTheDocument();
+
+    fireEvent.drop(diagramFile, {
+      dataTransfer: {
+        getData: (type: string) => {
+          if (type === "application/x-verischolar-path") {
+            return JSON.stringify({ path: "chapters/intro.tex", isDir: false });
+          }
+          return "";
+        },
+      },
+    });
+
+    await waitFor(() => {
+      expect(draftsApi.renameWorkspaceEntry).toHaveBeenCalledTimes(1);
+      expect(draftsApi.renameWorkspaceEntry).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "chapters/intro.tex",
+        "figures/intro.tex"
+      );
+    });
+  });
+
+  it("21. MoveEntryModal resets selectedDir on open/targetPath change to avoid initial same-folder no-op and disables Move when destination equals source", async () => {
+    const { rerender } = render(<WritingSidebar />);
+
+    // Open Move modal on chapters/intro.tex
+    const introFile = screen.getByTestId("file-chapters-intro-tex");
+    fireEvent.contextMenu(introFile, { clientX: 200, clientY: 200 });
+    fireEvent.click(await screen.findByTestId("ctx-menu-move-to"));
+
+    const moveModal = await screen.findByTestId("move-entry-modal");
+    expect(moveModal).toBeInTheDocument();
+
+    // Selecting its current parent folder "chapters" makes destination === source ("chapters/intro.tex") -> Move disabled!
+    fireEvent.click(screen.getByTestId("move-target-chapters"));
+    const moveBtn = screen.getByTestId("move-modal-confirm-btn");
+    expect(moveBtn).toBeDisabled();
+
+    // Close modal and open on root file references.bib -> selectedDir must NOT default to "" (no-op); Move must be enabled!
+    fireEvent.click(screen.getByTestId("move-modal-cancel-btn"));
+    const bibFile = screen.getByTestId("file-references-bib");
+    fireEvent.contextMenu(bibFile, { clientX: 200, clientY: 200 });
+    fireEvent.click(await screen.findByTestId("ctx-menu-move-to"));
+
+    const moveBtn2 = screen.getByTestId("move-modal-confirm-btn");
+    expect(moveBtn2).not.toBeDisabled();
+
+    // Clicking Root for a root file disables Move
+    fireEvent.click(screen.getByTestId("move-target-root"));
+    expect(moveBtn2).toBeDisabled();
+
+    rerender(<WritingSidebar />);
+  });
+
+  it("22. displays visible explorer-error-banner (role='alert') when create/rename/paste/drop/delete/move operations fail", async () => {
+    vi.mocked(draftsApi.saveWorkspaceFileContent).mockRejectedValueOnce(
+      new Error("Permission denied creating file")
+    );
+    vi.mocked(draftsApi.deleteWorkspaceEntry).mockRejectedValueOnce(
+      new Error("Cannot delete locked file")
+    );
+    vi.mocked(draftsApi.renameWorkspaceEntry).mockRejectedValueOnce(
+      new Error("Move target already exists")
+    );
+    vi.mocked(draftsApi.copyWorkspaceEntry).mockRejectedValueOnce(
+      new Error("Copy failed on disk")
+    );
+
+    render(<WritingSidebar />);
+
+    // 1. commitInlineInput failure
+    fireEvent.click(screen.getByTestId("sidebar-new-file-btn"));
+    const inlineInput = await screen.findByTestId("explorer-inline-input");
+    fireEvent.change(inlineInput, { target: { value: "fail.tex" } });
+    fireEvent.keyDown(inlineInput, { key: "Enter" });
+
+    let alert = await screen.findByTestId("explorer-error-banner");
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(alert).toHaveTextContent(/Permission denied creating file/i);
+
+    // 2. DeleteConfirmModal.onConfirm failure
+    fireEvent.contextMenu(screen.getByTestId("file-chapters-intro-tex"), { clientX: 200, clientY: 200 });
+    fireEvent.click(await screen.findByTestId("ctx-menu-delete"));
+    fireEvent.click(await screen.findByTestId("delete-modal-confirm-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-error-banner")).toHaveTextContent(
+        /Cannot delete locked file/i
+      );
+    });
+
+    // 3. MoveEntryModal.onConfirm failure
+    fireEvent.contextMenu(screen.getByTestId("file-chapters-intro-tex"), { clientX: 200, clientY: 200 });
+    fireEvent.click(await screen.findByTestId("ctx-menu-move-to"));
+    fireEvent.click(await screen.findByTestId("move-target-docs"));
+    fireEvent.click(screen.getByTestId("move-modal-confirm-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-error-banner")).toHaveTextContent(
+        /Move target already exists/i
+      );
+    });
+
+    // 4. handlePaste failure
+    fireEvent.contextMenu(screen.getByTestId("file-chapters-intro-tex"), { clientX: 200, clientY: 200 });
+    fireEvent.click(await screen.findByTestId("ctx-menu-copy"));
+    fireEvent.contextMenu(screen.getByTestId("repo-folder-backup"), { clientX: 200, clientY: 200 });
+    fireEvent.click(await screen.findByTestId("ctx-menu-paste"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-error-banner")).toHaveTextContent(
+        /Copy failed on disk/i
+      );
+    });
+
+    // 5. handleDropOnDir failure
+    vi.mocked(draftsApi.renameWorkspaceEntry).mockRejectedValueOnce(
+      new Error("Drop move failed")
+    );
+    fireEvent.drop(screen.getByTestId("repo-folder-docs"), {
+      dataTransfer: {
+        getData: (type: string) =>
+          type === "application/x-verischolar-path"
+            ? JSON.stringify({ path: "chapters/intro.tex", isDir: false })
+            : "",
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-error-banner")).toHaveTextContent(
+        /Drop move failed/i
+      );
+    });
+  });
 });

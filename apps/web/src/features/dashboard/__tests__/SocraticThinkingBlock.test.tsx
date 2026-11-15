@@ -224,7 +224,7 @@ describe("SocraticThinkingBlock Component", () => {
     expect(container.querySelectorAll(".border-\\[\\#e5dfd4\\]\\/60").length).toBe(0);
     // Verify clean left border
     const thoughtContent = screen.getByTestId("socratic-thought-content");
-    expect(thoughtContent).toHaveClass("border-l-2");
-    expect(thoughtContent).toHaveClass("border-stone-200");
+    expect(thoughtContent.className).toMatch(/border-l/);
+    expect(thoughtContent.className).toMatch(/border-stone-200/);
   });
 });

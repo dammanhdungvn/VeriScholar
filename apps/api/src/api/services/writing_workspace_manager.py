@@ -430,8 +430,11 @@ class WritingWorkspaceManager:
         if not old_target.exists():
             raise FileNotFoundError(f"Source entry '{old_path}' not found")
 
-        new_target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(old_target), str(new_target))
+        if old_target != new_target:
+            if new_target.exists():
+                raise FileExistsError(f"Destination '{clean_new}' already exists")
+            new_target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(old_target), str(new_target))
 
         is_dir = new_target.is_dir()
         size = 0 if is_dir else new_target.stat().st_size

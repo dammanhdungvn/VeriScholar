@@ -175,7 +175,7 @@ describe("UnifiedAssistantMessageList", () => {
     );
   });
 
-  it("renders ReAct tool call badges when toolCalls are present", () => {
+  it("renders ReAct tool call badges when toolCalls are present without timelineEvents", () => {
     const messages: UnifiedChatMessage[] = [
       {
         id: "msg-asst-3",
@@ -196,6 +196,35 @@ describe("UnifiedAssistantMessageList", () => {
     expect(pills).toHaveLength(2);
     expect(pills[0]).toHaveTextContent("search_arxiv");
     expect(pills[1]).toHaveTextContent("highlight_graph_nodes");
+  });
+
+  it("suppresses redundant react-tool-calls pills when timelineEvents or timeline_events are present", () => {
+    const messages: UnifiedChatMessage[] = [
+      {
+        id: "msg-asst-3b",
+        role: "assistant",
+        content: "Đã cập nhật bài báo.",
+        timelineEvents: [
+          {
+            id: "tl-1",
+            group: "explore",
+            kind: "read",
+            title: "Read main.tex",
+            status: "done",
+          },
+        ],
+        toolCalls: [{ name: "read_file", status: "done" }],
+      },
+    ];
+
+    const { container } = render(<UnifiedAssistantMessageList messages={messages} />);
+    expect(screen.getByTestId("execution-timeline")).toBeInTheDocument();
+    expect(screen.queryByTestId("react-tool-calls")).toBeNull();
+    expect(screen.queryByTestId("react-tool-pill")).toBeNull();
+
+    const scrollContainer = container.firstElementChild as HTMLElement;
+    expect(scrollContainer.className).toContain("overflow-y-auto");
+    expect(scrollContainer.className).toContain("pb-4");
   });
 
   it("renders extra slot via renderMessageExtras callback", () => {
@@ -589,7 +618,7 @@ describe("WorkspaceThreadSwitcher", () => {
     },
   ];
 
-  it("renders trigger button displaying current active thread title and message count", () => {
+  it("defaults to compact icon-only trigger with aria-label='Chat History' and active dot when activeThreadId is set", () => {
     render(
       <WorkspaceThreadSwitcher
         threads={mockThreads}
@@ -601,11 +630,30 @@ describe("WorkspaceThreadSwitcher", () => {
 
     const triggerBtn = screen.getByTestId("thread-switcher-trigger");
     expect(triggerBtn).toBeInTheDocument();
+    expect(triggerBtn).toHaveAttribute("aria-label", "Chat History");
+    expect(triggerBtn).not.toHaveAttribute("title");
+    expect(triggerBtn).not.toHaveTextContent("Phân tích Attention Mechanism");
+    expect(screen.getByTestId("thread-switcher-active-dot")).toBeInTheDocument();
+  });
+
+  it("supports triggerVariant='pill' displaying current active thread title and message count", () => {
+    render(
+      <WorkspaceThreadSwitcher
+        threads={mockThreads}
+        activeThreadId="thread-1"
+        triggerVariant="pill"
+        onSelectThread={vi.fn()}
+        onNewThread={vi.fn()}
+      />
+    );
+
+    const triggerBtn = screen.getByTestId("thread-switcher-trigger");
+    expect(triggerBtn).toBeInTheDocument();
     expect(triggerBtn).toHaveTextContent("Phân tích Attention Mechanism");
     expect(triggerBtn).toHaveTextContent("5");
   });
 
-  it("opens popover list of threads when trigger is clicked and selects another thread", () => {
+  it("opens popover list of threads with message count and relative time metadata, and selects another thread", () => {
     const onSelectThread = vi.fn();
     render(
       <WorkspaceThreadSwitcher
@@ -622,9 +670,13 @@ describe("WorkspaceThreadSwitcher", () => {
     const popover = screen.getByTestId("thread-switcher-popover");
     expect(popover).toBeInTheDocument();
 
+    const thread1Item = screen.getByTestId("thread-item-thread-1");
+    expect(thread1Item).toHaveTextContent("5 msgs");
+
     const thread2Item = screen.getByTestId("thread-item-thread-2");
     expect(thread2Item).toBeInTheDocument();
     expect(thread2Item).toHaveTextContent("Hiệu chỉnh BibTeX & Trích dẫn");
+    expect(thread2Item).toHaveTextContent("2 msgs");
 
     fireEvent.click(thread2Item);
     expect(onSelectThread).toHaveBeenCalledWith("thread-2");
@@ -632,7 +684,7 @@ describe("WorkspaceThreadSwitcher", () => {
     expect(screen.queryByTestId("thread-switcher-popover")).toBeNull();
   });
 
-  it("renders + New Thread CTA and calls onNewThread when clicked", () => {
+  it("renders clean 'New Conversation' CTA (never double '+ + New Thread') and calls onNewThread when clicked", () => {
     const onNewThread = vi.fn();
     render(
       <WorkspaceThreadSwitcher
@@ -648,7 +700,8 @@ describe("WorkspaceThreadSwitcher", () => {
 
     const newThreadBtn = screen.getByTestId("new-thread-btn");
     expect(newThreadBtn).toBeInTheDocument();
-    expect(newThreadBtn).toHaveTextContent("+ New Thread");
+    expect(newThreadBtn).toHaveTextContent("New Conversation");
+    expect(newThreadBtn.textContent).not.toContain("+");
 
     fireEvent.click(newThreadBtn);
     expect(onNewThread).toHaveBeenCalledTimes(1);

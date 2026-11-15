@@ -23,7 +23,15 @@ describe("ThinkingBlock Component", () => {
 
     const content = screen.getByTestId("reasoning-content");
     expect(content).toBeInTheDocument();
-    expect(content.className).toContain("border-l-2");
+    expect(content.className).toContain("border-l");
+    expect(content.className).not.toContain("border-l-2");
+
+    // Minimalist borderless inline toggle (no heavy pill chrome) with ChevronRight rotated 90deg
+    expect(toggle.className).not.toContain("border-[#e5dfd4]");
+    expect(toggle.className).not.toContain("bg-[#f4efe6]");
+    const chevron = toggle.querySelector("svg.lucide-chevron-right");
+    expect(chevron).not.toBeNull();
+    expect(chevron?.getAttribute("class")).toContain("rotate-90");
   });
 
   it("automatically collapses into single-line pill when hasAnswerStarted transitions from false to true", () => {
@@ -193,6 +201,25 @@ describe("ThinkingBlock Component", () => {
       <ThinkingBlock thought="" isStreaming={true} hasAnswerStarted={true} />
     );
     expect(container.firstChild).toBeNull();
+  });
+
+  it("renders borderless inline toggle without Brain box chrome when collapsed", () => {
+    render(
+      <ThinkingBlock
+        thought="Reasoning steps"
+        isStreaming={false}
+        durationSeconds={4}
+      />
+    );
+
+    const toggle = screen.getByTestId("reasoning-toggle");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle.className).not.toContain("bg-[#f4efe6]");
+    expect(toggle.className).not.toContain("border-[#e5dfd4]");
+    expect(toggle.querySelector("svg.lucide-brain")).toBeNull();
+    const chevron = toggle.querySelector("svg.lucide-chevron-right");
+    expect(chevron).not.toBeNull();
+    expect(chevron?.getAttribute("class")).not.toContain("rotate-90");
   });
 });
 

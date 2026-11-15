@@ -1411,26 +1411,26 @@ export function KnowledgeGraphCanvas({
             <>
               <div className="flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-[#c15f3e] inline-block shrink-0" />
-                <span className="text-muted">Paper (Community Clustered)</span>
+                <span className="text-muted">Bài báo (cụm chủ đề)</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="w-2.5 h-0.5 bg-muted/60 inline-block shrink-0" />
-                <span className="text-muted">Citation Connection</span>
+                <span className="text-muted">Liên kết trích dẫn</span>
               </div>
             </>
           ) : (
             <>
               <div className="flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-[#ea580c] inline-block shrink-0" />
-                <span className="text-muted">Focus Paper</span>
+                <span className="text-muted">Bài đang chọn</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-[#38bdf8] inline-block shrink-0" />
-                <span className="text-muted">Prior Works (Cites)</span>
+                <span className="text-muted">Tài liệu tham khảo</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-[#2dd4bf] inline-block shrink-0" />
-                <span className="text-muted">Successors (Cited by)</span>
+                <span className="text-muted">Bài trích dẫn lại</span>
               </div>
             </>
           )}

@@ -28,6 +28,7 @@ describe("GraphAssistantMultiThread", () => {
     vi.clearAllMocks();
     localStorage.clear();
     useKnowledgeGraphStore.getState().reset();
+    vi.spyOn(libraryApi, "listGraphThreads").mockResolvedValue([]);
     vi.spyOn(libraryApi, "createGraphThread").mockResolvedValue({
       id: "thread-default-id",
       title: "New Thread",
@@ -47,8 +48,9 @@ describe("GraphAssistantMultiThread", () => {
     // Zero API calls to create thread on entry
     expect(libraryApi.createGraphThread).not.toHaveBeenCalled();
 
-    // No nested thread switcher dropdown in header
-    expect(screen.queryByTestId("thread-switcher-trigger")).toBeNull();
+    // Compact thread switcher & New Conversation button are present in header
+    expect(screen.getByTestId("thread-switcher-trigger")).toBeInTheDocument();
+    expect(screen.getByTestId("new-conversation-btn")).toBeInTheDocument();
 
     // Should render empty hint chips 0 to 3
     expect(await screen.findByTestId("empty-hint-chip-0")).toBeInTheDocument();
@@ -254,5 +256,94 @@ describe("GraphAssistantMultiThread", () => {
     ]);
 
     expect(await screen.findByText("Messages for Thread 2")).toBeInTheDocument();
+  });
+
+  it("8. hydrates thought_duration_seconds, worked_seconds, and timeline_events without duplicating legacy toolCalls pills", async () => {
+    vi.spyOn(libraryApi, "listGraphThreadMessages").mockResolvedValue([
+      {
+        id: "msg-hydrated-1",
+        thread_id: "thread-hydrated",
+        role: "assistant",
+        content: "Synthesized answer from graph.",
+        reasoning_trace: "Evaluated 3 citation paths.",
+        thought_duration_seconds: 6,
+        worked_seconds: 12,
+        timeline_events: [
+          {
+            id: "tl-1",
+            seq: 1,
+            group: "explore",
+            kind: "search",
+            status: "done",
+            title: "Searched graph nodes",
+            matches_count: 3,
+          },
+        ],
+        tool_calls: [{ name: "search_knowledge_graph" }],
+        created_at: "2026-11-08T00:00:00Z",
+      },
+    ]);
+
+    renderWithProviders(
+      <GraphAssistantPane
+        isOpen={true}
+        onToggleOpen={vi.fn()}
+        threadId="thread-hydrated"
+      />
+    );
+
+    expect(await screen.findByText("Synthesized answer from graph.")).toBeInTheDocument();
+    expect(screen.getByText(/Thought for 6s/i)).toBeInTheDocument();
+    expect(screen.getByText(/Worked for 12s/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("react-tool-calls")).not.toBeInTheDocument();
+  });
+
+  it("9. lists graph threads in header history switcher, switches thread, and resets to standby via + New Conversation", async () => {
+    const onSelectThreadSpy = vi.fn();
+    vi.spyOn(libraryApi, "listGraphThreads").mockResolvedValue([
+      {
+        id: "graph-th-1",
+        title: "Transformer Lineage",
+        workspace_type: "graph",
+        folder_id: "folder-1",
+        created_at: "2026-11-08T00:00:00Z",
+        updated_at: "2026-11-08T00:00:00Z",
+        message_count: 2,
+      },
+    ]);
+    vi.spyOn(libraryApi, "listGraphThreadMessages").mockResolvedValue([
+      {
+        id: "m-1",
+        thread_id: "graph-th-1",
+        role: "assistant",
+        content: "Loaded historical graph thread.",
+        created_at: "2026-11-08T00:00:00Z",
+      },
+    ]);
+
+    renderWithProviders(
+      <GraphAssistantPane
+        isOpen={true}
+        onToggleOpen={vi.fn()}
+        folderId="folder-1"
+        onSelectThread={onSelectThreadSpy}
+      />
+    );
+
+    await waitFor(() => {
+      expect(libraryApi.listGraphThreads).toHaveBeenCalledWith("folder-1");
+    });
+
+    fireEvent.click(screen.getByTestId("thread-switcher-trigger"));
+    const threadItem = await screen.findByTestId("thread-item-graph-th-1");
+    fireEvent.click(threadItem);
+
+    expect(onSelectThreadSpy).toHaveBeenCalledWith("graph-th-1");
+    expect(await screen.findByText("Loaded historical graph thread.")).toBeInTheDocument();
+
+    // Click sibling + New Conversation button
+    fireEvent.click(screen.getByTestId("new-conversation-btn"));
+    expect(onSelectThreadSpy).toHaveBeenLastCalledWith(null);
+    expect(await screen.findByTestId("chat-empty-state")).toBeInTheDocument();
   });
 });

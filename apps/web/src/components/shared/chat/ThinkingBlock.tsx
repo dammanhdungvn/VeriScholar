@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { Brain, Loader2, ChevronDown, Copy, Check } from "lucide-react";
+import { Loader2, ChevronRight, Copy, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 
@@ -21,13 +21,12 @@ export interface ThinkingBlockProps {
 
 /**
  * ThinkingBlock:
- * Minimalist, unified AI reasoning trace presentation modeled after leading AI research
- * platforms (Claude, Antigravity, DeepSeek).
+ * Minimalist, borderless inline AI reasoning trace presentation modeled after
+ * Antigravity / Claude.
  *
- * - Expanded automatically with left vertical rail while actively thinking
- *   (isThinkingActive || (isStreaming && !hasAnswerStarted)).
+ * - Expanded automatically with thin left vertical hairline guide while actively thinking.
  * - Renders Markdown + KaTeX math inside the rail.
- * - Automatically collapses into a compact single-line pill button ("Thought for Xs")
+ * - Automatically collapses into a clean single-line inline toggle ("Thought for Xs")
  *   as soon as hasAnswerStarted becomes true or streaming ends.
  * - Respects explicit user click toggle and prevents subsequent stream updates from
  *   overriding user choice.
@@ -62,6 +61,7 @@ export function ThinkingBlock({
 
   // userExpanded is null until user manually clicks toggle
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
+  const [isCopied, setIsCopied] = useState(false);
 
   const autoExpanded =
     isThinking ||
@@ -93,7 +93,6 @@ export function ThinkingBlock({
       ? "Thinking..."
       : "Thought process");
 
-  const [isCopied, setIsCopied] = useState(false);
   const handleCopy = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!thought) return;
@@ -115,33 +114,28 @@ export function ThinkingBlock({
           onClick={handleToggle}
           data-testid={buttonTestId || (testId ? `${testId}-header` : "reasoning-toggle")}
           aria-expanded={isExpanded}
-          className={cn(
-            "group inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors select-none py-1 px-2 -ml-1 rounded-md cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400",
-            "bg-[#f4efe6]/60 dark:bg-[#211f1c]/60 border border-[#e5dfd4] dark:border-[#332f28] hover:border-zinc-300 dark:hover:border-zinc-700"
-          )}
+          className="group inline-flex items-center gap-1 text-xs font-sans text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors select-none py-0.5 rounded cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400"
         >
           {isThinking && workingStatusTestId ? (
             <span
               data-testid={workingStatusTestId}
               className="inline-flex items-center gap-1.5"
             >
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-coral-500 shrink-0" />
-              <span className="font-mono text-xs">{pillLabel}</span>
+              <Loader2 className="w-3 h-3 animate-spin text-coral-500 shrink-0" />
+              <span>{pillLabel}</span>
             </span>
           ) : (
             <>
-              {isThinking ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-coral-500 shrink-0" />
-              ) : (
-                <Brain className="w-3.5 h-3.5 text-coral-500/80 group-hover:text-coral-600 transition-colors shrink-0" />
+              {isThinking && (
+                <Loader2 className="w-3 h-3 animate-spin text-coral-500 shrink-0" />
               )}
-              <span className="font-mono text-xs">{pillLabel}</span>
+              <span>{pillLabel}</span>
             </>
           )}
-          <ChevronDown
+          <ChevronRight
             className={cn(
               "w-3.5 h-3.5 text-zinc-400 transition-transform duration-200 shrink-0",
-              isExpanded && "rotate-180"
+              isExpanded && "rotate-90"
             )}
           />
         </button>
@@ -151,13 +145,13 @@ export function ThinkingBlock({
             type="button"
             data-testid="copy-thinking-btn"
             onClick={handleCopy}
-            title="Copy thought process"
-            className="p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-[#f4efe6] dark:hover:bg-[#211f1c] rounded transition-colors cursor-pointer"
+            aria-label="Copy thought process"
+            className="p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.04] rounded transition-colors cursor-pointer"
           >
             {isCopied ? (
-              <Check className="w-3.5 h-3.5 text-emerald-500" />
+              <Check className="w-3 h-3 text-emerald-500" />
             ) : (
-              <Copy className="w-3.5 h-3.5" />
+              <Copy className="w-3 h-3" />
             )}
           </button>
         )}
@@ -166,7 +160,7 @@ export function ThinkingBlock({
       {isExpanded && (
         <div
           data-testid={contentTestId || (testId ? `${testId}-content` : "reasoning-content")}
-          className="border-l-2 border-stone-200 dark:border-stone-800 pl-3.5 my-2 text-xs text-zinc-600 dark:text-zinc-400 font-sans leading-relaxed select-text"
+          className="border-l border-stone-200/80 dark:border-zinc-800 pl-3 my-1.5 text-xs text-zinc-600 dark:text-zinc-400 font-sans leading-relaxed select-text"
         >
           {children ?? (
             <AcademicMarkdownRenderer content={thought} isStreaming={isThinking} />

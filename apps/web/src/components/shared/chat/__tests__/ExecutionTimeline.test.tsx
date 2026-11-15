@@ -164,4 +164,54 @@ describe("ExecutionTimeline", () => {
     // Exit code pill
     expect(screen.getByText(/exit 0/i)).toBeInTheDocument();
   });
+
+  it("renders minimalist borderless inline toggle and flat rows without heavy nested bordered boxes", () => {
+    const events: TimelineEventItem[] = [
+      {
+        id: "ev-read-1",
+        group: "explore",
+        kind: "read",
+        title: "Read main.tex",
+        file_path: "main.tex",
+        status: "done",
+      },
+      {
+        id: "ev-cmd-1",
+        group: "execute",
+        kind: "command",
+        title: "Run latexmk",
+        command: "latexmk -pdf main.tex",
+        output: "Success",
+        exit_code: 0,
+        status: "done",
+      },
+    ];
+
+    render(
+      <ExecutionTimeline
+        timelineEvents={events}
+        workedSeconds={8}
+        defaultExpanded={true}
+      />
+    );
+
+    const toggle = screen.getByTestId("execution-timeline-toggle");
+    expect(toggle.className).not.toContain("bg-[#f4efe6]");
+    expect(toggle.className).not.toContain("border-[#e5dfd4]");
+    expect(toggle.querySelector("svg.lucide-terminal")).toBeNull();
+    const toggleChevron = toggle.querySelector("svg.lucide-chevron-right");
+    expect(toggleChevron).not.toBeNull();
+    expect(toggleChevron?.getAttribute("class")).toContain("rotate-90");
+
+    const content = screen.getByTestId("execution-timeline-content");
+    expect(content.className).toContain("border-l");
+    expect(content.className).not.toContain("border-l-2");
+
+    // No nested heavy bordered boxes around explore cluster or command row
+    const exploreBtn = screen.getByRole("button", { name: /Explored files, ran commands/i });
+    expect(exploreBtn.parentElement?.className).not.toContain("rounded-lg border");
+
+    const cmdRowBtn = screen.getByRole("button", { name: /Run latexmk/i });
+    expect(cmdRowBtn.parentElement?.className).not.toContain("rounded-lg border");
+  });
 });

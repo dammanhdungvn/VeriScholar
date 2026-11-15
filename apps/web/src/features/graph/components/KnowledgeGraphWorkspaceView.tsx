@@ -84,7 +84,6 @@ export function KnowledgeGraphWorkspaceView({
   const setActiveThreadId = useKnowledgeGraphStore((s) => s.setActiveThreadId);
   const setSelectedFolderId = useKnowledgeGraphStore((s) => s.setSelectedFolderId);
   const includeSubfolders = useKnowledgeGraphStore((s) => s.includeSubfolders);
-  const setIncludeSubfolders = useKnowledgeGraphStore((s) => s.setIncludeSubfolders);
 
   const rawFolder = searchParams.get("folder");
   const folderParam = rawFolder && rawFolder.trim().toLowerCase() !== "all" ? rawFolder.trim() : null;
@@ -313,7 +312,7 @@ export function KnowledgeGraphWorkspaceView({
         className="h-7 px-2.5 rounded-lg border border-[#e2dcd2]/80 dark:border-[#322f2a] bg-[#ede8df]/60 dark:bg-[#252320] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#e4ded4] dark:hover:bg-[#2c2925] flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs font-sans"
         aria-haspopup="listbox"
         aria-expanded={isFolderDropdownOpen}
-        title="Phạm vi Thư viện"
+        title="Phạm vi Thư mục"
       >
         <span
           className="w-2 h-2 rounded-full shrink-0"
@@ -334,7 +333,7 @@ export function KnowledgeGraphWorkspaceView({
           className="absolute left-0 top-full mt-1.5 w-64 max-h-80 overflow-y-auto scrollbar-thin z-50 p-1.5 rounded-2xl bg-white dark:bg-[#212120] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl animate-in fade-in zoom-in-95 duration-150"
         >
           <div className="px-2.5 py-1 text-xs font-medium text-muted dark:text-zinc-400 font-sans">
-            Phạm vi Làm việc
+            Phạm vi Thư mục
           </div>
 
           {/* Option: All Library Papers */}
@@ -354,7 +353,7 @@ export function KnowledgeGraphWorkspaceView({
             {selectedFolderId === null && <Check className="w-3.5 h-3.5 text-[#c15f3e]" />}
           </button>
 
-          {/* Hierarchical Folders */}
+          {/* Flat Folders */}
           {flatFolderHierarchy.map((folderNode) => {
             const isSelected = selectedFolderId === folderNode.id;
             return (
@@ -363,9 +362,8 @@ export function KnowledgeGraphWorkspaceView({
                 type="button"
                 data-testid={`folder-scope-option-${folderNode.id}`}
                 onClick={() => handleSelectFolder(folderNode.id)}
-                style={{ paddingLeft: `${folderNode.depth * 14 + 10}px` }}
                 className={cn(
-                  "w-full flex items-center gap-2 pr-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors text-left font-sans",
+                  "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors text-left font-sans",
                   isSelected
                     ? "bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
                     : "hover:bg-black/5 dark:hover:bg-white/5 text-ink dark:text-zinc-200"
@@ -380,26 +378,6 @@ export function KnowledgeGraphWorkspaceView({
               </button>
             );
           })}
-
-          {/* Divider */}
-          <div className="my-1.5 border-t border-[#e8e4dc] dark:border-[#2e2b26]" />
-
-          {/* Include subfolders toggle */}
-          <label
-            className="flex items-center justify-between px-2.5 py-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer text-xs font-sans"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <span className="text-muted dark:text-zinc-400 select-none">
-              Bao gồm thư mục con
-            </span>
-            <input
-              type="checkbox"
-              data-testid="folder-scope-include-subfolders"
-              checked={includeSubfolders}
-              onChange={(e) => setIncludeSubfolders(e.target.checked)}
-              className="rounded border-[#e2dcd2] text-[#c15f3e] focus:ring-[#c15f3e] cursor-pointer"
-            />
-          </label>
         </div>
       )}
     </div>
@@ -408,7 +386,7 @@ export function KnowledgeGraphWorkspaceView({
   return (
     <div
       data-testid="wiki-graph-workspace"
-      className="flex-1 flex flex-col h-screen w-full bg-[#fbf9f5] dark:bg-[#181715] text-ink dark:text-[#f3f2ef] overflow-hidden"
+      className="flex-1 flex flex-col h-full w-full bg-[#fbf9f5] dark:bg-[#181715] text-ink dark:text-[#f3f2ef] overflow-hidden"
     >
       {/* 1. Header Toolbar */}
       <header className="h-14 px-6 border-b border-[#e8e4dc]/80 dark:border-[#2e2b26]/80 bg-[#fdfcf9]/95 dark:bg-[#1c1b18]/90 backdrop-blur-md flex items-center justify-between shrink-0 gap-4 z-20">
@@ -566,7 +544,7 @@ export function KnowledgeGraphWorkspaceView({
             ref={assistantContainerRef}
             data-testid="graph-assistant-container"
             style={{ width: `${assistantWidth}px` }}
-            className="relative h-full shrink-0 flex flex-col"
+            className="relative h-full min-h-0 overflow-hidden shrink-0 flex flex-col"
           >
             {/* Draggable left border resize handle */}
             <div
