@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 from api.db.models.draft import DraftModel
+from api.db.models.draft_asset import DraftAssetModel
 from api.db.models.draft_message import DraftMessageModel
 from api.db.models.session import ResearchSessionModel
 from api.db.models.user import UserModel
@@ -19,6 +20,7 @@ from api.services.auth_service import AuthService
 from api.services.draft_service import DraftService
 from api.services.writing_workspace_manager import WritingWorkspaceManager
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -565,3 +567,309 @@ async def test_rest_api_thread_rename_and_active_threads_message_count(
 
     active_th1 = next(t for t in threads if t["id"] == thread_1_id)
     assert active_th1["message_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_delete_workspace_entry_draft_asset_sync_and_no_resurrection(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    current_user: UserModel,
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    # 1. Create a draft
+    create_resp = await async_client.post(
+        "/api/v1/drafts",
+        headers=auth_headers,
+        json={
+            "title": "Delete Asset Sync Draft",
+            "content": "\\documentclass{article}\\begin{document}Hello\\end{document}",
+        },
+    )
+    assert create_resp.status_code == 201
+    draft_id = create_resp.json()["data"]["id"]
+    draft_uuid = UUID(draft_id)
+
+    # 2. Setup asset files in external storage
+    storage_dir = tmp_path / "mock_storage"
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    asset_file1 = storage_dir / "img-1.jpeg"
+    asset_file1.write_bytes(b"\xff\xd8\xff\xe0JPEG_DATA_1")
+    asset_file2 = storage_dir / "img-2.jpeg"
+    asset_file2.write_bytes(b"\xff\xd8\xff\xe0JPEG_DATA_2")
+
+    # Insert DraftAssetModel records in DB
+    asset1 = DraftAssetModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        draft_id=draft_uuid,
+        file_name="pdf-images/img-1.jpeg",
+        mime_type="image/jpeg",
+        byte_size=len(asset_file1.read_bytes()),
+        storage_path=str(asset_file1),
+    )
+    asset2 = DraftAssetModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        draft_id=draft_uuid,
+        file_name="pdf-images/img-2.jpeg",
+        mime_type="image/jpeg",
+        byte_size=len(asset_file2.read_bytes()),
+        storage_path=str(asset_file2),
+    )
+    db_session.add(asset1)
+    db_session.add(asset2)
+    await db_session.commit()
+
+    # 3. GET /api/v1/drafts/{id}/files to trigger hydration
+    list_resp = await async_client.get(
+        f"/api/v1/drafts/{draft_id}/files",
+        headers=auth_headers,
+    )
+    assert list_resp.status_code == 200
+    files_data = list_resp.json()["data"]
+    all_paths = [node["path"] for node in files_data]
+    assert "pdf-images/img-2.jpeg" in all_paths
+
+    # 4. DELETE /api/v1/drafts/{id}/files?path=pdf-images/img-2.jpeg
+    del_resp = await async_client.delete(
+        f"/api/v1/drafts/{draft_id}/files",
+        headers=auth_headers,
+        params={"path": "pdf-images/img-2.jpeg"},
+    )
+    assert del_resp.status_code == 200, del_resp.text
+
+    # 5. Check that DraftAssetModel row is deleted in DB
+    asset2_query = await db_session.execute(
+        select(DraftAssetModel).where(
+            DraftAssetModel.draft_id == draft_uuid,
+            DraftAssetModel.file_name == "pdf-images/img-2.jpeg",
+        )
+    )
+    assert asset2_query.scalar_one_or_none() is None
+
+    # Check underlying storage_path file is unlinked
+    assert not asset_file2.exists()
+
+    # 6. Verify subsequent list_workspace_files MUST NOT resurrect pdf-images/img-2.jpeg
+    list_resp2 = await async_client.get(
+        f"/api/v1/drafts/{draft_id}/files",
+        headers=auth_headers,
+    )
+    assert list_resp2.status_code == 200
+    paths_after = [node["path"] for node in list_resp2.json()["data"]]
+    assert "pdf-images/img-2.jpeg" not in paths_after
+    assert "pdf-images/img-1.jpeg" in paths_after
+
+    # 7. Delete entire folder pdf-images
+    del_folder_resp = await async_client.delete(
+        f"/api/v1/drafts/{draft_id}/files",
+        headers=auth_headers,
+        params={"path": "pdf-images"},
+    )
+    assert del_folder_resp.status_code == 200, del_folder_resp.text
+
+    # Check that remaining asset row is deleted in DB and storage file unlinked
+    asset1_query = await db_session.execute(
+        select(DraftAssetModel).where(
+            DraftAssetModel.draft_id == draft_uuid,
+            DraftAssetModel.file_name == "pdf-images/img-1.jpeg",
+        )
+    )
+    assert asset1_query.scalar_one_or_none() is None
+    assert not asset_file1.exists()
+
+    # 8. Subsequent list_workspace_files MUST NOT resurrect pdf-images or pdf-images/img-1.jpeg
+    list_resp3 = await async_client.get(
+        f"/api/v1/drafts/{draft_id}/files",
+        headers=auth_headers,
+    )
+    assert list_resp3.status_code == 200
+    final_paths = [node["path"] for node in list_resp3.json()["data"]]
+    assert not any(p.startswith("pdf-images") for p in final_paths)
+
+
+@pytest.mark.asyncio
+async def test_rename_workspace_entry_draft_asset_sync_and_no_resurrection(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    current_user: UserModel,
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    # 1. Create a draft
+    create_resp = await async_client.post(
+        "/api/v1/drafts",
+        headers=auth_headers,
+        json={
+            "title": "Rename Asset Sync Draft",
+            "content": "\\documentclass{article}\\begin{document}Hello\\end{document}",
+        },
+    )
+    assert create_resp.status_code == 201
+    draft_id = create_resp.json()["data"]["id"]
+    draft_uuid = UUID(draft_id)
+
+    # 2. Setup asset files in external storage
+    storage_dir = tmp_path / "mock_storage_rename"
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    asset_file = storage_dir / "img-2.jpeg"
+    asset_file.write_bytes(b"\xff\xd8\xff\xe0JPEG_DATA_RENAME")
+
+    asset = DraftAssetModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        draft_id=draft_uuid,
+        file_name="pdf-images/img-2.jpeg",
+        mime_type="image/jpeg",
+        byte_size=len(asset_file.read_bytes()),
+        storage_path=str(asset_file),
+    )
+    db_session.add(asset)
+    await db_session.commit()
+
+    # 3. Rename file: pdf-images/img-2.jpeg -> figures/img-2.jpeg
+    rename_resp = await async_client.post(
+        f"/api/v1/drafts/{draft_id}/files/rename",
+        headers=auth_headers,
+        json={"old_path": "pdf-images/img-2.jpeg", "new_path": "figures/img-2.jpeg"},
+    )
+    assert rename_resp.status_code == 200, rename_resp.text
+    renamed_data = rename_resp.json()["data"]
+    assert renamed_data["path"] == "figures/img-2.jpeg"
+
+    # 4. Check DB row updated
+    updated_query = await db_session.execute(
+        select(DraftAssetModel).where(
+            DraftAssetModel.draft_id == draft_uuid,
+            DraftAssetModel.file_name == "figures/img-2.jpeg",
+        )
+    )
+    assert updated_query.scalar_one_or_none() is not None
+
+    old_query = await db_session.execute(
+        select(DraftAssetModel).where(
+            DraftAssetModel.draft_id == draft_uuid,
+            DraftAssetModel.file_name == "pdf-images/img-2.jpeg",
+        )
+    )
+    assert old_query.scalar_one_or_none() is None
+
+    # 5. Subsequent GET /files MUST NOT resurrect old path
+    list_resp = await async_client.get(
+        f"/api/v1/drafts/{draft_id}/files",
+        headers=auth_headers,
+    )
+    assert list_resp.status_code == 200
+    paths = [node["path"] for node in list_resp.json()["data"]]
+    assert "figures/img-2.jpeg" in paths
+    assert "pdf-images/img-2.jpeg" not in paths
+
+    # 6. Rename folder: figures -> illustrations
+    rename_folder_resp = await async_client.post(
+        f"/api/v1/drafts/{draft_id}/files/rename",
+        headers=auth_headers,
+        json={"old_path": "figures", "new_path": "illustrations"},
+    )
+    assert rename_folder_resp.status_code == 200, rename_folder_resp.text
+
+    # DB row should have updated prefix
+    folder_updated_query = await db_session.execute(
+        select(DraftAssetModel).where(
+            DraftAssetModel.draft_id == draft_uuid,
+            DraftAssetModel.file_name == "illustrations/img-2.jpeg",
+        )
+    )
+    assert folder_updated_query.scalar_one_or_none() is not None
+
+    # GET /files must have illustrations/img-2.jpeg and not figures
+    list_resp2 = await async_client.get(
+        f"/api/v1/drafts/{draft_id}/files",
+        headers=auth_headers,
+    )
+    assert list_resp2.status_code == 200
+    paths2 = [node["path"] for node in list_resp2.json()["data"]]
+    assert "illustrations/img-2.jpeg" in paths2
+    assert "figures/img-2.jpeg" not in paths2
+
+
+@pytest.mark.asyncio
+async def test_get_workspace_raw_file_preview_endpoint(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    current_user: UserModel,
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    # 1. Create a draft
+    create_resp = await async_client.post(
+        "/api/v1/drafts",
+        headers=auth_headers,
+        json={
+            "title": "Raw File Preview Draft",
+            "content": "\\documentclass{article}\\begin{document}Hello\\end{document}",
+        },
+    )
+    assert create_resp.status_code == 201
+    draft_id = create_resp.json()["data"]["id"]
+    draft_uuid = UUID(draft_id)
+
+    # 2. Add an image asset to DB
+    storage_dir = tmp_path / "mock_storage_raw"
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    raw_img_bytes = b"\xff\xd8\xff\xe0\x00\x10JFIF" + b"TEST_IMAGE_BYTES"
+    asset_file = storage_dir / "img-2.jpeg"
+    asset_file.write_bytes(raw_img_bytes)
+
+    asset = DraftAssetModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        draft_id=draft_uuid,
+        file_name="pdf-images/img-2.jpeg",
+        mime_type="image/jpeg",
+        byte_size=len(raw_img_bytes),
+        storage_path=str(asset_file),
+    )
+    db_session.add(asset)
+    await db_session.commit()
+
+    # 3. GET /api/v1/drafts/{id}/files/raw?path=pdf-images/img-2.jpeg -> 200 OK
+    raw_resp = await async_client.get(
+        f"/api/v1/drafts/{draft_id}/files/raw",
+        headers=auth_headers,
+        params={"path": "pdf-images/img-2.jpeg"},
+    )
+    assert raw_resp.status_code == 200, raw_resp.text
+    assert raw_resp.content == raw_img_bytes
+    assert raw_resp.headers["content-type"].startswith("image/jpeg")
+
+    # 4. Traversal attack -> 400 Bad Request
+    traversal_resp = await async_client.get(
+        f"/api/v1/drafts/{draft_id}/files/raw",
+        headers=auth_headers,
+        params={"path": "../../../etc/passwd"},
+    )
+    assert traversal_resp.status_code == 400
+
+    # 5. Unsupported binary like .exe -> 400 Bad Request
+    exe_resp = await async_client.get(
+        f"/api/v1/drafts/{draft_id}/files/raw",
+        headers=auth_headers,
+        params={"path": "malicious.exe"},
+    )
+    assert exe_resp.status_code == 400
+
+    # 6. Missing file with allowed extension -> 404 Not Found
+    missing_resp = await async_client.get(
+        f"/api/v1/drafts/{draft_id}/files/raw",
+        headers=auth_headers,
+        params={"path": "pdf-images/non_existent.jpeg"},
+    )
+    assert missing_resp.status_code == 404
+
+    # 7. Unauthenticated request -> 401 Unauthorized
+    unauth_resp = await async_client.get(
+        f"/api/v1/drafts/{draft_id}/files/raw",
+        params={"path": "pdf-images/img-2.jpeg"},
+    )
+    assert unauth_resp.status_code == 401

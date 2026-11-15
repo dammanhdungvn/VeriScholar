@@ -16,6 +16,7 @@ import {
   FileText,
   Trash2,
   Edit2,
+  X,
 } from "lucide-react";
 import { useWritingStore } from "../stores/useWritingStore";
 import { draftsApi } from "../api/draftsApi";
@@ -134,6 +135,13 @@ export function WritingSidebar({
 
   const [inlineInputValue, setInlineInputValue] = useState("");
   const [dragOverDir, setDragOverDir] = useState<string | null>(null);
+  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!feedbackMessage) return;
+    const timer = setTimeout(() => setFeedbackMessage(null), 4000);
+    return () => clearTimeout(timer);
+  }, [feedbackMessage]);
 
   // Fetch draft assets when activeDraftId or assetsVersion changes
   useEffect(() => {
@@ -356,9 +364,16 @@ export function WritingSidebar({
     return nodes.map((node) => {
       const isDir = node.type === "directory" || Boolean(node.children);
       const safePath = node.path.replace(/[/.]/g, "-");
+      const isCut = clipboard?.operation === "cut" && clipboard.path === node.path;
+      const isRenamingThis =
+        inlineInputState?.type === "rename" && inlineInputState.targetPath === node.path;
 
       if (isDir) {
-        const isExpanded = !collapsedDirs.has(node.path);
+        const isCreatingInThis =
+          inlineInputState &&
+          (inlineInputState.type === "new-file" || inlineInputState.type === "new-folder") &&
+          inlineInputState.parentDir === node.path;
+        const isExpanded = !collapsedDirs.has(node.path) || Boolean(isCreatingInThis);
         const isDragOver = dragOverDir === node.path;
 
         return (
@@ -395,7 +410,8 @@ export function WritingSidebar({
               onKeyDown={(e) => handleRowKeyDown(e, node.path, true)}
               className={cn(
                 "flex items-center group/folder rounded-md hover:bg-[#f0ebe0] dark:hover:bg-[#262420] transition-colors outline-none",
-                isDragOver && "bg-coral-500/20 ring-1 ring-coral-500"
+                isDragOver && "bg-coral-500/20 ring-1 ring-coral-500",
+                isCut && "opacity-40"
               )}
             >
               <button
@@ -415,7 +431,29 @@ export function WritingSidebar({
                 ) : (
                   <Folder className="w-3.5 h-3.5 text-[#c15f3e] shrink-0" />
                 )}
-                <span className="truncate text-[11px] font-medium">{node.name}</span>
+                {isRenamingThis ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    data-testid="explorer-inline-input"
+                    value={inlineInputValue}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => setInlineInputValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        commitInlineInput();
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        setInlineInputState(null);
+                      }
+                    }}
+                    className="flex-1 px-1 py-0.5 text-xs bg-white dark:bg-[#1f1d1a] text-ink dark:text-zinc-100 border border-coral-500 rounded outline-none font-mono"
+                  />
+                ) : (
+                  <span className="truncate text-[11px] font-medium">{node.name}</span>
+                )}
               </button>
 
               <div className="hidden group-hover/folder:flex items-center gap-0.5 pr-1.5 shrink-0">
@@ -441,12 +479,73 @@ export function WritingSidebar({
                 >
                   <FolderPlus className="w-3 h-3" />
                 </button>
+                <button
+                  type="button"
+                  data-testid={`rename-folder-${safePath}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleStartRename(node.path, true);
+                  }}
+                  className="p-0.5 hover:text-ink dark:hover:text-zinc-100 text-zinc-400 cursor-pointer"
+                  title="Rename (F2)"
+                >
+                  <Edit2 className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  data-testid={`delete-folder-${safePath}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDeleteModal({ path: node.path, isDir: true });
+                  }}
+                  className="p-0.5 hover:text-rose-500 text-zinc-400 cursor-pointer"
+                  title="Delete"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
               </div>
             </div>
 
-            {isExpanded && node.children && node.children.length > 0 && (
+            {isExpanded && (
               <div className="space-y-0.5">
-                {renderWorkspaceNodes(node.children, depth + 1)}
+                {isCreatingInThis && (
+                  <div
+                    data-testid="inline-input-row"
+                    style={{ paddingLeft: `${8 + (depth + 1) * 12}px` }}
+                    className="px-2 py-1 bg-coral-500/10 border-b border-coral-500/30 flex items-center gap-1.5 animate-in fade-in"
+                  >
+                    {inlineInputState.type === "new-folder" ? (
+                      <Folder className="w-3.5 h-3.5 text-coral-600 shrink-0" />
+                    ) : (
+                      <FileCode className="w-3.5 h-3.5 text-coral-600 shrink-0" />
+                    )}
+                    <input
+                      type="text"
+                      autoFocus
+                      data-testid="explorer-inline-input"
+                      value={inlineInputValue}
+                      onChange={(e) => setInlineInputValue(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          commitInlineInput();
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          setInlineInputState(null);
+                        }
+                      }}
+                      className="flex-1 px-1.5 py-0.5 text-xs bg-white dark:bg-[#1f1d1a] text-ink dark:text-zinc-100 border border-coral-500 rounded outline-none font-mono"
+                      placeholder={
+                        inlineInputState.type === "new-folder"
+                          ? "folder-name"
+                          : "filename.tex"
+                      }
+                    />
+                  </div>
+                )}
+                {node.children && node.children.length > 0 && (
+                  renderWorkspaceNodes(node.children, depth + 1)
+                )}
               </div>
             )}
           </div>
@@ -488,7 +587,8 @@ export function WritingSidebar({
             "w-full pr-1.5 py-1 rounded-md flex items-center gap-1.5 text-left transition-colors group/file cursor-pointer outline-none",
             isActive
               ? "bg-stone-500/10 text-ink dark:text-zinc-100 font-semibold"
-              : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 hover:bg-[#f0ebe0] dark:hover:bg-[#262420]"
+              : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 hover:bg-[#f0ebe0] dark:hover:bg-[#262420]",
+            isCut && "opacity-40"
           )}
           style={{ paddingLeft: `${8 + depth * 12}px` }}
           onClick={() => openWorkspaceFile(node.path)}
@@ -496,7 +596,29 @@ export function WritingSidebar({
           title={node.path}
         >
           {getFileIcon(node.name)}
-          <span className="truncate flex-1 text-[11px]">{node.name}</span>
+          {isRenamingThis ? (
+            <input
+              type="text"
+              autoFocus
+              data-testid="explorer-inline-input"
+              value={inlineInputValue}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => setInlineInputValue(e.target.value)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitInlineInput();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  setInlineInputState(null);
+                }
+              }}
+              className="flex-1 px-1 py-0.5 text-xs bg-white dark:bg-[#1f1d1a] text-ink dark:text-zinc-100 border border-coral-500 rounded outline-none font-mono"
+            />
+          ) : (
+            <span className="truncate flex-1 text-[11px]">{node.name}</span>
+          )}
 
           {isDirty && (
             <span
@@ -739,41 +861,60 @@ export function WritingSidebar({
             </button>
           </div>
 
-          {/* Inline Input for New File / New Folder / Rename */}
-          {inlineInputState && (
+          {/* Explorer Feedback Banner for Cut / Copy / Path */}
+          {feedbackMessage && (
             <div
-              data-testid="inline-input-row"
-              className="px-2 py-1.5 bg-coral-500/10 border-b border-coral-500/30 flex items-center gap-1.5 animate-in fade-in"
+              data-testid="explorer-feedback-banner"
+              className="mx-2 my-1 px-2.5 py-1 rounded-md bg-stone-100 dark:bg-[#252320] border border-stone-200 dark:border-[#38342e] text-[11px] text-ink/80 dark:text-zinc-300 flex items-center justify-between animate-in fade-in"
             >
-              {inlineInputState.type === "new-folder" ? (
-                <Folder className="w-3.5 h-3.5 text-coral-600 shrink-0" />
-              ) : (
-                <FileCode className="w-3.5 h-3.5 text-coral-600 shrink-0" />
-              )}
-              <input
-                type="text"
-                autoFocus
-                data-testid="explorer-inline-input"
-                value={inlineInputValue}
-                onChange={(e) => setInlineInputValue(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    commitInlineInput();
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    setInlineInputState(null);
-                  }
-                }}
-                className="flex-1 px-1.5 py-0.5 text-xs bg-white dark:bg-[#1f1d1a] text-ink dark:text-zinc-100 border border-coral-500 rounded outline-none font-mono"
-                placeholder={
-                  inlineInputState.type === "new-folder"
-                    ? "folder-name"
-                    : "filename.tex"
-                }
-              />
+              <span className="truncate">{feedbackMessage}</span>
+              <button
+                type="button"
+                onClick={() => setFeedbackMessage(null)}
+                className="p-0.5 hover:text-ink dark:hover:text-zinc-100 text-zinc-400 cursor-pointer shrink-0 ml-1"
+              >
+                <X className="w-3 h-3" />
+              </button>
             </div>
           )}
+
+          {/* Inline Input for New File / New Folder at Root */}
+          {inlineInputState &&
+            (inlineInputState.type === "new-file" || inlineInputState.type === "new-folder") &&
+            !inlineInputState.parentDir && (
+              <div
+                data-testid="inline-input-row"
+                className="px-2 py-1.5 bg-coral-500/10 border-b border-coral-500/30 flex items-center gap-1.5 animate-in fade-in"
+              >
+                {inlineInputState.type === "new-folder" ? (
+                  <Folder className="w-3.5 h-3.5 text-coral-600 shrink-0" />
+                ) : (
+                  <FileCode className="w-3.5 h-3.5 text-coral-600 shrink-0" />
+                )}
+                <input
+                  type="text"
+                  autoFocus
+                  data-testid="explorer-inline-input"
+                  value={inlineInputValue}
+                  onChange={(e) => setInlineInputValue(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      commitInlineInput();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      setInlineInputState(null);
+                    }
+                  }}
+                  className="flex-1 px-1.5 py-0.5 text-xs bg-white dark:bg-[#1f1d1a] text-ink dark:text-zinc-100 border border-coral-500 rounded outline-none font-mono"
+                  placeholder={
+                    inlineInputState.type === "new-folder"
+                      ? "folder-name"
+                      : "filename.tex"
+                  }
+                />
+              </div>
+            )}
 
           {/* File Tree List */}
           <div className="flex-1 overflow-y-auto p-2 space-y-1 font-mono text-xs">
@@ -884,14 +1025,21 @@ export function WritingSidebar({
           onAddToChat={(path, isDir) => onAddToChat?.(path, isDir)}
           onNewFile={(parentDir) => handleStartNewFile(parentDir)}
           onNewFolder={(parentDir) => handleStartNewFolder(parentDir)}
-          onCut={(path, isDir) => setClipboard({ path, isDir, operation: "cut" })}
-          onCopy={(path, isDir) => setClipboard({ path, isDir, operation: "copy" })}
+          onCut={(path, isDir) => {
+            setClipboard({ path, isDir, operation: "cut" });
+            setFeedbackMessage(`Cut ${path}. Ready to paste.`);
+          }}
+          onCopy={(path, isDir) => {
+            setClipboard({ path, isDir, operation: "copy" });
+            setFeedbackMessage(`Copied ${path}. Ready to paste.`);
+          }}
           onPaste={(targetDir) => handlePaste(targetDir)}
           onMoveTo={(path, isDir) => setMoveModal({ path, isDir })}
           onCopyRelativePath={(path) => {
             if (navigator.clipboard?.writeText) {
               navigator.clipboard.writeText(path);
             }
+            setFeedbackMessage(`Copied path: ${path}`);
           }}
           onRename={(path, isDir) => handleStartRename(path, isDir)}
           onDelete={(path, isDir) => setDeleteModal({ path, isDir })}

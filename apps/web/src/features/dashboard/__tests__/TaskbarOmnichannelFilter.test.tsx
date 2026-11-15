@@ -491,4 +491,37 @@ describe("Taskbar Omnichannel Filter & 3-Zone Cabinet Layout", () => {
     // When Filter -> Archived is active: includeArchived should be true
     expect(useDashboardSessionsSpy).toHaveBeenCalledWith({ includeArchived: true });
   });
+
+  it("does not call navigate() when clicking nav links or new session button, letting Link component handle routing", () => {
+    render(
+      <MemoryRouter>
+        <DashboardTaskbar sessions={[]} />
+      </MemoryRouter>
+    );
+
+    // Clicking Search link
+    const searchLink = screen.getByTestId("nav-search-link");
+    fireEvent.click(searchLink);
+    expect(mockNavigate).not.toHaveBeenCalledWith("/search");
+
+    // Clicking Library link
+    const libraryLink = screen.getByTestId("nav-library-link");
+    fireEvent.click(libraryLink);
+    expect(mockNavigate).not.toHaveBeenCalledWith("/library");
+
+    // Clicking Writing link
+    const writingLink = screen.getByTestId("nav-writing-link");
+    fireEvent.click(writingLink);
+    expect(mockNavigate).not.toHaveBeenCalledWith("/writing");
+
+    // Clicking Graph link
+    const graphLink = screen.getByTestId("nav-graph-link");
+    fireEvent.click(graphLink);
+    expect(mockNavigate).not.toHaveBeenCalledWith("/graph");
+
+    // Clicking New Session button without explicit propOnNewSession does not call navigate("/dashboard")
+    const newSessionBtn = screen.getByTestId("new-session-btn");
+    fireEvent.click(newSessionBtn);
+    expect(mockNavigate).not.toHaveBeenCalledWith("/dashboard");
+  });
 });

@@ -15,8 +15,9 @@ import httpx
 import structlog
 from api.services.ai_tracing_service import AITracingService, pseudonymize_user_id
 from api.services.query_decomposer import QueryDecomposer
+from core.domain.entities.reference import ResolvedAcademicReference
 from core.ports.scholarly_search import IScholarlySearchPort, ScholarlyPaperSearchResult
-from core.services.academic_cache import normalize_doi
+from core.services.academic_cache import IAcademicCatalogStore, normalize_doi
 from core.services.exa_resolver import (
     _extract_openalex_pdf_and_arxiv,
     reconstruct_abstract_from_inverted_index,
@@ -221,9 +222,11 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
         timeout_seconds: float = 10.0,
         exa_api_key: str | None | Any = _UNSET,
         ai_tracing: AITracingService | None = None,
+        catalog_store: IAcademicCatalogStore | None = None,
     ) -> None:
         self.timeout_seconds = timeout_seconds
         self.ai_tracing = ai_tracing or AITracingService()
+        self.catalog_store = catalog_store
         _SEARCH_CACHE.clear()
         if exa_api_key is not _UNSET:
             self.exa_api_key = exa_api_key
@@ -242,6 +245,43 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
     def clear_cache(cls) -> None:
         """Clear the in-memory scholarly search TTL cache."""
         _SEARCH_CACHE.clear()
+
+    async def write_through_catalog(self, papers: list[ScholarlyPaperSearchResult]) -> None:
+        """Write public papers discovered in search into the shared Redis+Postgres catalog."""
+        if not self.catalog_store:
+            return
+        for p in papers:
+            if not p.doi and not p.arxiv_id:
+                continue
+            try:
+                sources = ["ScholarlySearch"]
+                if p.venue:
+                    sources.append(p.venue)
+                landing_url = (
+                    f"https://arxiv.org/abs/{p.arxiv_id}"
+                    if p.arxiv_id
+                    else (f"https://doi.org/{p.doi}" if p.doi else None)
+                )
+                ref = ResolvedAcademicReference(
+                    ref_index=1,
+                    raw_text=p.title,
+                    title=p.title,
+                    authors=p.authors or [],
+                    year=p.publication_year,
+                    doi=p.doi,
+                    arxiv_id=p.arxiv_id,
+                    open_access_pdf_url=p.pdf_url,
+                    landing_url=landing_url,
+                    abstract=p.abstract,
+                    citation_count=getattr(p, "citation_count", None),
+                    sources=sources,
+                    access_status=p.access_status
+                    or ("open_access_pdf" if p.pdf_url else "abstract_only"),
+                    is_publicly_validated=True,
+                )
+                await self.catalog_store.save_entry(ref, is_public=True)
+            except Exception as exc:
+                logger.debug("scholarly_search_catalog_write_through_error", error=str(exc))
 
     @staticmethod
     def _classify_peer_reviewed(venue: str | None, doi: str | None) -> bool:
@@ -1302,6 +1342,12 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                     ],
                 }
             )
+            if self.catalog_store:
+                try:
+                    await self.write_through_catalog(final_results)
+                except Exception as exc:
+                    logger.debug("write_through_catalog_error", error=str(exc))
+
             return final_results
 
     @classmethod

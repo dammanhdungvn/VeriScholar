@@ -749,7 +749,7 @@ export function WritingAssistantPane({
   ];
 
   const latexQuickChips = (
-    <div className="flex flex-wrap gap-1.5 px-1">
+    <div className="flex items-center gap-1.5 px-1 overflow-x-auto min-w-0 py-0.5 no-scrollbar">
       {promptPresets.map((preset, i) => (
         <button
           key={i}
@@ -757,7 +757,7 @@ export function WritingAssistantPane({
           onClick={() => {
             setPromptInput(preset);
           }}
-          className="text-xs px-2.5 py-1 rounded-full bg-white dark:bg-[#252320] border border-[#e2dcd2] dark:border-[#2e2b26] text-muted hover:text-ink dark:text-zinc-300 hover:border-coral-500/40 transition-all cursor-pointer shadow-2xs whitespace-nowrap"
+          className="text-xs px-2.5 py-1 rounded-full bg-white dark:bg-[#252320] border border-[#e2dcd2] dark:border-[#2e2b26] text-muted hover:text-ink dark:text-zinc-300 hover:border-coral-500/40 transition-all cursor-pointer shadow-2xs whitespace-nowrap shrink-0"
         >
           {preset}
         </button>
@@ -980,7 +980,7 @@ export function WritingAssistantPane({
               ? "AI is generating..."
               : (messages.length > 0 ? "Ask a follow-up..." : "How can I help you?")
           }
-          quickActionsSlot={latexQuickChips}
+          quickActionsSlot={messages.length > 0 ? latexQuickChips : undefined}
           showModelSelector={true}
           showReasoning={true}
           popoverAlign="right"

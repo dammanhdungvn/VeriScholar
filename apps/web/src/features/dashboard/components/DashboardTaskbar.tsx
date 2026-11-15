@@ -155,7 +155,6 @@ function DashboardTaskbarContent({
         navigate(`/reading/${id}`);
       }
     });
-  const onNewSession = propOnNewSession ?? (() => navigate("/dashboard"));
 
   const isExpanded = sidebarState === "expanded";
   const [searchQuery, setSearchQuery] = useState("");
@@ -389,7 +388,6 @@ function DashboardTaskbarContent({
       to: "/search",
       testId: "nav-search-link",
       isActive: isSearch,
-      onClick: () => navigate("/search"),
     },
     {
       id: "library",
@@ -401,7 +399,6 @@ function DashboardTaskbarContent({
       isActive: isLibrary,
       onClick: () => {
         onOpenLibrary?.();
-        navigate("/library");
       },
     },
     {
@@ -412,7 +409,6 @@ function DashboardTaskbarContent({
       to: "/writing",
       testId: "nav-writing-link",
       isActive: isWriting,
-      onClick: () => navigate("/writing"),
     },
     {
       id: "graph",
@@ -422,7 +418,6 @@ function DashboardTaskbarContent({
       to: "/graph",
       testId: "nav-graph-link",
       isActive: isGraph,
-      onClick: () => navigate("/graph"),
     },
   ];
 
@@ -507,7 +502,12 @@ function DashboardTaskbarContent({
             data-testid="new-session-btn"
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-              handleItemClick(onNewSession);
+              if (propOnNewSession) {
+                propOnNewSession();
+              }
+              if (typeof window !== "undefined" && window.innerWidth < 768 && isExpanded) {
+                toggleSidebar();
+              }
             }}
             aria-label="New Session"
             title={!isExpanded ? "New Session" : undefined}
@@ -544,7 +544,12 @@ function DashboardTaskbarContent({
                 data-testid={item.testId}
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                  handleItemClick(item.onClick);
+                  if (item.onClick) {
+                    item.onClick();
+                  }
+                  if (typeof window !== "undefined" && window.innerWidth < 768 && isExpanded) {
+                    toggleSidebar();
+                  }
                 }}
                 aria-label={item.label}
                 title={!isExpanded ? item.title : undefined}

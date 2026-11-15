@@ -179,7 +179,7 @@ export function ComposerCommandMenu({
       <div
         data-testid="composer-command-menu"
         className={cn(
-          "absolute bottom-full left-0 right-0 mb-2 p-3 rounded-2xl border bg-[#fbf9f5] dark:bg-[#212120] border-[#e5dfd4] dark:border-[#38342e] shadow-lg dark:shadow-2xl z-40 text-xs text-muted dark:text-zinc-400 select-none",
+          "absolute bottom-full left-0 right-0 mb-2 p-3 rounded-2xl border bg-[#fbf9f5] dark:bg-[#212120] border-[#e5dfd4] dark:border-[#38342e] shadow-lg dark:shadow-2xl z-50 text-xs text-muted dark:text-zinc-400 select-none",
           className
         )}
       >
@@ -193,7 +193,7 @@ export function ComposerCommandMenu({
       ref={containerRef}
       data-testid="composer-command-menu"
       className={cn(
-        "absolute bottom-full left-0 right-0 mb-2 max-h-64 overflow-y-auto p-1.5 rounded-2xl border bg-[#fbf9f5] dark:bg-[#212120] border-[#e5dfd4] dark:border-[#38342e] shadow-lg dark:shadow-2xl z-40 flex flex-col gap-0.5 select-none font-anthropic-sans",
+        "absolute bottom-full left-0 right-0 mb-2 max-h-64 overflow-y-auto p-1.5 rounded-2xl border bg-[#fbf9f5] dark:bg-[#212120] border-[#e5dfd4] dark:border-[#38342e] shadow-lg dark:shadow-2xl z-50 flex flex-col gap-0.5 select-none font-anthropic-sans",
         className
       )}
     >
@@ -222,10 +222,10 @@ export function ComposerCommandMenu({
             >
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 {getSkillIcon(skill.command)}
-                <span className="font-semibold truncate text-ink dark:text-zinc-100">
+                <span className="font-semibold font-mono text-xs shrink-0 text-ink dark:text-zinc-100">
                   {skill.command}
                 </span>
-                <span className="text-[11px] text-muted dark:text-zinc-400 truncate hidden sm:inline">
+                <span className="text-[11px] text-muted dark:text-zinc-400 truncate min-w-0 flex-1 hidden sm:block">
                   {skill.description}
                 </span>
               </div>
@@ -256,7 +256,7 @@ export function ComposerCommandMenu({
             >
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 {getMentionIcon(mention.path, mention.isDir)}
-                <span className="font-medium truncate text-ink dark:text-zinc-100 font-mono text-[11px]">
+                <span className="font-medium truncate min-w-0 flex-1 text-ink dark:text-zinc-100 font-mono text-[11px]">
                   {mention.path}
                 </span>
               </div>

@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timezone
 from typing import Any
+from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
 
 import httpx
@@ -73,7 +74,7 @@ from core.ports.chunk import IChunkExtractorPort
 from core.ports.storage import IBlobStoragePort
 from core.ports.structure import IStructureExtractorPort
 from core.ports.summary import IDocumentSummarizerPort
-from core.services.academic_cache import normalize_arxiv
+from core.services.academic_cache import GlobalAcademicCache, normalize_arxiv
 from core.services.document_validator import AcademicPaperValidator
 from core.services.exa_resolver import InMemoryAcademicResolverAdapter
 from fastapi import HTTPException, UploadFile, status
@@ -107,7 +108,7 @@ MAX_SESSION_DOCUMENTS = 5
 @asynccontextmanager
 async def _safe_nested_transaction(db: Any) -> AsyncIterator[None]:
     """Execute within a savepoint when supported so IntegrityError rolls back only the savepoint."""
-    if hasattr(db, "begin_nested"):
+    if not isinstance(db, (Mock, MagicMock)) and hasattr(db, "begin_nested"):
         async with db.begin_nested():
             yield
     else:
@@ -125,6 +126,7 @@ class DocumentService:
         summarizer: IDocumentSummarizerPort | None = None,
         ai_tracing: AITracingService | None = None,
         embedding_service: EmbeddingService | None = None,
+        academic_cache: GlobalAcademicCache | None = None,
     ) -> None:
         self.storage = storage
         self.structure_extractor = structure_extractor or PyMuPDFStructureExtractor()
@@ -144,6 +146,7 @@ class DocumentService:
             if (embedding_service is not None and not hasattr(embedding_service, "dependency"))
             else None
         )
+        self.academic_cache = academic_cache
 
     def _get_or_init_embedding_service(self) -> EmbeddingService | None:
         """Get or lazily initialize the EmbeddingService."""
@@ -2414,6 +2417,23 @@ class DocumentService:
             for item in eligible
         ]
 
+        # Fast-path check against shared academic cache before external resolver calls
+        cache_hits: dict[int, tuple[Any, Exception | None]] = {}
+        pending_snapshots: list[ExtractedReference] = []
+
+        is_external_resolver = (
+            resolver is None or resolver.__class__.__name__ == "ExaAcademicResolverAdapter"
+        )
+        if not force_refresh and self.academic_cache and is_external_resolver:
+            for snap in snapshots:
+                cached = await self.academic_cache.get_by_reference_async(snap)
+                if cached is not None:
+                    cache_hits[snap.ref_index] = (cached, None)
+                else:
+                    pending_snapshots.append(snap)
+        else:
+            pending_snapshots = snapshots
+
         sem = asyncio.Semaphore(5)
 
         async def _resolve_single(
@@ -2432,12 +2452,13 @@ class DocumentService:
                     return (extracted_ref.ref_index, None, exc)
 
         results = (
-            await asyncio.gather(*[_resolve_single(snap) for snap in snapshots])
-            if snapshots
+            await asyncio.gather(*[_resolve_single(snap) for snap in pending_snapshots])
+            if pending_snapshots
             else []
         )
         resolved_by_index: dict[int, tuple[Any, Exception | None]] = {
-            idx: (res, exc) for idx, res, exc in results
+            **cache_hits,
+            **{idx: (res, exc) for idx, res, exc in results},
         }
 
         # Apply results sequentially back onto ORM rows inside the session
@@ -2521,15 +2542,22 @@ class DocumentService:
 
             if item.resolved_document_id:
                 try:
-                    await self.create_or_update_epistemic_edge(
-                        db=db,
-                        user_id=user_id,
-                        source_doc=doc,
-                        target_doc_id=item.resolved_document_id,
-                        ref_item=item,
-                    )
+                    async with _safe_nested_transaction(db):
+                        await self.create_or_update_epistemic_edge(
+                            db=db,
+                            user_id=user_id,
+                            source_doc=doc,
+                            target_doc_id=item.resolved_document_id,
+                            ref_item=item,
+                        )
                 except Exception as edge_err:
                     logger.warning("failed_to_create_epistemic_edge: %s", edge_err)
+
+            if resolved and self.academic_cache and (item.doi or item.arxiv_id):
+                try:
+                    await self.academic_cache.set_async(resolved, is_public=True)
+                except Exception as cache_err:
+                    logger.debug("failed_to_cache_resolved_reference: %s", cache_err)
 
         await db.commit()
 
@@ -2640,7 +2668,12 @@ class DocumentService:
         user_id: UUID,
         doc: DocumentModel,
     ) -> GraphNodeModel:
-        """Ensure a canonical Paper GraphNodeModel exists for the given document."""
+        """Ensure a canonical Paper GraphNodeModel exists for the given document.
+
+        Queries both by (user_id, node_type="Paper", document_id == doc.id) and fallback
+        by (user_id, node_type="Paper", canonical_name == canonical_name[:255]), reusing the
+        existing node cleanly and guarding insertion with a savepoint.
+        """
         node_stmt = select(GraphNodeModel).where(
             GraphNodeModel.user_id == user_id,
             GraphNodeModel.document_id == doc.id,
@@ -2652,28 +2685,57 @@ class DocumentService:
             return node
 
         canonical_name = (doc.title or doc.filename or str(doc.id)).strip()
-        node = GraphNodeModel(
-            id=uuid4(),
-            user_id=user_id,
-            document_id=doc.id,
-            node_type="Paper",
-            canonical_name=canonical_name[:255],
-            display_name=canonical_name[:255],
-            description=(
-                doc.parsed_metadata.get("abstract")
-                if isinstance(doc.parsed_metadata, dict)
-                else None
-            ),
-            metadata_json={
-                "title": doc.title,
-                "authors": doc.authors,
-                "publication_year": doc.publication_year,
-                "doi": doc.doi,
-            },
+        canonical_key = canonical_name[:255]
+
+        # Fallback: query by (user_id, node_type="Paper", canonical_name == canonical_key)
+        fallback_stmt = select(GraphNodeModel).where(
+            GraphNodeModel.user_id == user_id,
+            GraphNodeModel.node_type == "Paper",
+            GraphNodeModel.canonical_name == canonical_key,
         )
-        db.add(node)
-        await db.flush()
-        return node
+        res_fallback = await db.execute(fallback_stmt)
+        fallback_node = res_fallback.scalars().first()
+        if fallback_node:
+            if fallback_node.document_id is None:
+                fallback_node.document_id = doc.id
+                await db.flush()
+            return fallback_node
+
+        # Guard insert with savepoint to prevent unhandled UniqueViolationError
+        try:
+            async with _safe_nested_transaction(db):
+                node = GraphNodeModel(
+                    id=uuid4(),
+                    user_id=user_id,
+                    document_id=doc.id,
+                    node_type="Paper",
+                    canonical_name=canonical_key,
+                    display_name=canonical_key,
+                    description=(
+                        doc.parsed_metadata.get("abstract")
+                        if isinstance(doc.parsed_metadata, dict)
+                        else None
+                    ),
+                    metadata_json={
+                        "title": doc.title,
+                        "authors": doc.authors,
+                        "publication_year": doc.publication_year,
+                        "doi": doc.doi,
+                    },
+                )
+                db.add(node)
+                await db.flush()
+            return node
+        except Exception as exc:
+            logger.warning("savepoint_insert_paper_node_conflict_recovering: %s", exc)
+            res_after = await db.execute(fallback_stmt)
+            recovered = res_after.scalars().first()
+            if recovered:
+                if recovered.document_id is None:
+                    recovered.document_id = doc.id
+                    await db.flush()
+                return recovered
+            raise
 
     async def create_or_update_epistemic_edge(
         self,

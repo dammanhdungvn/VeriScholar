@@ -168,8 +168,10 @@ describe("WritingAssistantPaneMultiThread", () => {
 
     render(<WritingAssistantPane onSelectThread={onSelectThreadSpy} />);
 
-    // Click quick chip to populate prompt
-    fireEvent.click(screen.getByText("Draft Literature Review"));
+    // Type prompt in Standby mode
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Draft Literature Review" },
+    });
 
     // Send prompt
     const sendBtn = screen.getByRole("button", { name: /Gửi yêu cầu|Send prompt/i });
@@ -455,5 +457,37 @@ describe("WritingAssistantPaneMultiThread", () => {
 
     const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
     expect(textarea.value).toContain("@chapters/intro.tex");
+  });
+
+  it("12. hides duplicated bottom quickActionsSlot pills when messages.length === 0 and shows them when messages.length > 0", async () => {
+    // 1. With empty messages (Standby mode or empty thread)
+    vi.mocked(draftsApi.listThreadMessages).mockResolvedValue([]);
+    const { unmount } = render(<WritingAssistantPane />);
+
+    // Bottom quick pills should NOT be present (since empty state already has hint prompts)
+    expect(screen.queryByRole("button", { name: "Draft Literature Review" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Formalize LaTeX Equations" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Verify Citations" })).not.toBeInTheDocument();
+
+    unmount();
+
+    // 2. With existing messages
+    vi.mocked(draftsApi.listThreadMessages).mockResolvedValue([
+      {
+        id: "msg-1",
+        thread_id: "thread-active",
+        role: "user",
+        content: "Hello",
+        created_at: "2026-11-15T00:00:00Z",
+      },
+    ]);
+
+    render(<WritingAssistantPane threadId="thread-active" />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Draft Literature Review" })).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Formalize LaTeX Equations" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Verify Citations" })).toBeInTheDocument();
   });
 });

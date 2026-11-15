@@ -427,10 +427,74 @@ describe("SessionsManagerPage (/sessions)", () => {
       expect(screen.getByText("Archived Deep Learning Study")).toBeInTheDocument();
     });
 
-    // Row action shows Restore
+    // Row action shows icon-only Restore with sr-only label
     const restoreBtn = screen.getByTestId("session-restore-btn-s-archived-99");
     expect(restoreBtn).toBeInTheDocument();
-    expect(restoreBtn).toHaveTextContent(/Restore/i);
+    expect(restoreBtn).toHaveClass("p-1.5", "rounded-lg");
+    expect(restoreBtn).toHaveAttribute("title", "Restore");
+    expect(restoreBtn).toHaveAttribute("aria-label", "Restore");
+    expect(restoreBtn.querySelector(".sr-only")).toHaveTextContent("Restore");
+  });
+
+  it("13. renders stable full-height shell and keeps table container with headers on 0 rows preventing layout shift", async () => {
+    vi.spyOn(sessionsApi, "listSessions").mockResolvedValue({
+      data: [],
+      meta: {
+        total: 0,
+        page: 1,
+        per_page: 15,
+        total_pages: 0,
+        request_id: "req-empty",
+        timestamp: "2026-11-09T00:00:00Z",
+      },
+      links: { first: "", prev: null, self: "", next: null, last: "" },
+    });
+
+    const { container } = renderWithClient(<SessionsManagerPage />);
+
+    // Shell architecture matching LibraryWorkspaceView
+    const shell = container.firstChild as HTMLElement;
+    expect(shell.className).toContain("h-full");
+    expect(shell.className).toContain("flex-1");
+    expect(shell.className).toContain("flex-col");
+    expect(shell.className).toContain("overflow-hidden");
+
+    // Scrollable body has stable scrollbar gutter
+    const scrollBody = container.querySelector(".overflow-y-auto");
+    expect(scrollBody?.className).toContain("[scrollbar-gutter:stable]");
+
+    // Stable card container & table header remain present on 0 rows
+    const table = screen.getByRole("table");
+    expect(table).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Workspace/i })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Session/i })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Actions/i })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText("No sessions yet")).toBeInTheDocument();
+    });
+  });
+
+  it("14. renders icon-only Archive button aligned with ExternalLink, Pencil, and Trash2", async () => {
+    renderWithClient(<SessionsManagerPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Attention Is All You Need Paper")).toBeInTheDocument();
+    });
+
+    const archiveBtn = screen.getByTestId("session-archive-btn-s-1");
+    expect(archiveBtn).toBeInTheDocument();
+    expect(archiveBtn).toHaveClass("p-1.5", "rounded-lg");
+    expect(archiveBtn).toHaveAttribute("title", "Archive");
+    expect(archiveBtn).toHaveAttribute("aria-label", "Archive");
+    expect(archiveBtn.querySelector(".sr-only")).toHaveTextContent("Archive");
+
+    const openLink = screen.getByTestId("session-open-link-s-1");
+    const renameBtn = screen.getByTestId("session-rename-btn-s-1");
+    const deleteBtn = screen.getByTestId("session-delete-btn-s-1");
+
+    expect(openLink).toHaveClass("p-1.5", "rounded-lg");
+    expect(renameBtn).toHaveClass("p-1.5", "rounded-lg");
+    expect(deleteBtn).toHaveClass("p-1.5", "rounded-lg");
   });
 
   it("11. clicking Archive on the sole item of page=2 calls batchArchiveSessions and decrements page to 1", async () => {

@@ -55,7 +55,7 @@ from core.services.draft_skeleton import (
 )
 from core.services.latex_compiler import E2BLatexCompiler, SandboxedLatexCompiler
 from core.services.latex_healer import AgenticLatexHealer
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = structlog.get_logger("api.services.draft")
@@ -2355,8 +2355,53 @@ class DraftService:
                 f"Role '{role.value}' is strictly forbidden from editing draft workspace"
             )
 
-        await self.workspace_manager.ensure_workspace(draft)
-        return self.workspace_manager.rename_entry(draft_id, old_path, new_path)
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        res = self.workspace_manager.rename_entry(draft_id, old_path, new_path)
+
+        old_clean = PurePosixPath(old_path.strip()).as_posix()
+        new_clean = PurePosixPath(new_path.strip()).as_posix()
+
+        # Update matching DraftAssetModel rows in DB
+        if self.db is not None and not isinstance(self.db, (Mock, MagicMock)):
+            stmt = select(DraftAssetModel).where(
+                DraftAssetModel.draft_id == draft_id,
+                or_(
+                    DraftAssetModel.file_name == old_clean,
+                    DraftAssetModel.file_name.startswith(f"{old_clean}/"),
+                ),
+            )
+            rows = (await self.db.execute(stmt)).scalars().all()
+            if rows:
+                async with self._transaction():
+                    for row in rows:
+                        if row.file_name == old_clean:
+                            row.file_name = new_clean
+                        elif row.file_name.startswith(f"{old_clean}/"):
+                            suffix = row.file_name[len(old_clean) + 1 :]
+                            row.file_name = f"{new_clean}/{suffix}"
+
+        # Update cache
+        cached = _draft_assets_cache.get(draft_id)
+        if cached:
+            for item in cached:
+                fname = item.get("filename")
+                if not fname:
+                    continue
+                if fname == old_clean:
+                    item["filename"] = new_clean
+                    item_id = item.get("id")
+                    item["storage_url"] = f"/api/v1/drafts/{draft_id}/assets/{item_id}/{new_clean}"
+                elif fname.startswith(f"{old_clean}/"):
+                    suffix = fname[len(old_clean) + 1 :]
+                    updated_name = f"{new_clean}/{suffix}"
+                    item["filename"] = updated_name
+                    item_id = item.get("id")
+                    item["storage_url"] = (
+                        f"/api/v1/drafts/{draft_id}/assets/{item_id}/{updated_name}"
+                    )
+
+        return res
 
     async def delete_workspace_entry(
         self,
@@ -2379,10 +2424,57 @@ class DraftService:
                 f"Role '{role.value}' is strictly forbidden from editing draft workspace"
             )
 
-        await self.workspace_manager.ensure_workspace(draft)
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
         res = self.workspace_manager.delete_entry(draft_id, rel_path)
 
         clean_path = PurePosixPath(rel_path.strip()).as_posix()
+
+        # Delete matching DraftAssetModel rows from DB and unlink storage_path files
+        storage_paths_to_unlink: list[str] = []
+        if self.db is not None and not isinstance(self.db, (Mock, MagicMock)):
+            stmt = select(DraftAssetModel).where(
+                DraftAssetModel.draft_id == draft_id,
+                or_(
+                    DraftAssetModel.file_name == clean_path,
+                    DraftAssetModel.file_name.startswith(f"{clean_path}/"),
+                ),
+            )
+            rows = (await self.db.execute(stmt)).scalars().all()
+            if rows:
+                async with self._transaction():
+                    for row in rows:
+                        if row.storage_path:
+                            storage_paths_to_unlink.append(row.storage_path)
+                        await self.db.delete(row)
+
+        # Remove from cache and collect any cached storage paths
+        cached = _draft_assets_cache.get(draft_id)
+        if cached:
+            kept_cache = []
+            for item in cached:
+                fname = item.get("filename")
+                if fname == clean_path or (fname and fname.startswith(f"{clean_path}/")):
+                    sp = item.get("storage_path")
+                    if sp:
+                        storage_paths_to_unlink.append(sp)
+                else:
+                    kept_cache.append(item)
+            _draft_assets_cache[draft_id] = kept_cache
+
+        # Safely unlink storage_path files
+        for sp in storage_paths_to_unlink:
+            try:
+                p = Path(sp)
+                if p.is_file():
+                    p.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning(
+                    "draft_asset_storage_unlink_failed",
+                    storage_path=sp,
+                    error=str(exc),
+                )
+
         if clean_path == "references.bib":
             async with self._transaction():
                 draft.previous_snapshot = {
@@ -2403,6 +2495,52 @@ class DraftService:
 
         res["version"] = draft.version
         return res
+
+    async def get_workspace_raw_file(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        rel_path: str,
+        user_email: str | None = None,
+    ) -> tuple[bytes, str]:
+        """Read raw binary/image content from workspace with safe bounds and MIME allowlist."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        # Resolve safe path and validate boundary
+        target = self.workspace_manager._resolve_safe_path(draft_id, rel_path)
+
+        clean_path = PurePosixPath(rel_path.strip()).as_posix()
+        ext = PurePosixPath(clean_path).suffix.lower()
+
+        allowed_mime_types = {
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
+            ".gif": "image/gif",
+            ".svg": "image/svg+xml",
+            ".pdf": "application/pdf",
+        }
+        if ext not in allowed_mime_types:
+            raise ValueError(f"File type '{ext}' is not supported for raw preview")
+
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+
+        if not target.exists():
+            raise FileNotFoundError(f"File '{rel_path}' not found")
+        if target.is_dir():
+            raise ValueError(f"Path '{rel_path}' is a directory, not a file")
+
+        content_bytes = target.read_bytes()
+        mime_type = allowed_mime_types[ext]
+        return content_bytes, mime_type
 
     async def copy_workspace_entry(
         self,

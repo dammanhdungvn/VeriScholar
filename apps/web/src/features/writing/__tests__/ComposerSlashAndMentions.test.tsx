@@ -270,4 +270,46 @@ describe("ComposerSlashAndMentions", () => {
       );
     });
   });
+
+  it("5. skill.command span has shrink-0 font-mono text-xs and description has truncate min-w-0 flex-1 hidden sm:block", async () => {
+    render(<WritingAssistantPane />);
+
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "/" } });
+
+    await screen.findByTestId("composer-command-menu");
+
+    const cmdItem = screen.getByTestId("command-item-brainstorming");
+    const cmdSpan = cmdItem.querySelector("span.font-semibold");
+    expect(cmdSpan?.className).toContain("shrink-0");
+    expect(cmdSpan?.className).toContain("font-mono");
+    expect(cmdSpan?.className).toContain("text-xs");
+
+    const descSpan = cmdItem.querySelector("span.text-\\[11px\\]");
+    expect(descSpan?.className).toContain("min-w-0");
+    expect(descSpan?.className).toContain("flex-1");
+    expect(descSpan?.className).toContain("sm:block");
+    expect(descSpan?.className).not.toContain("sm:inline");
+  });
+
+  it("6. typing @ -> dismissing with Escape -> typing @ again at index 0 opens mention menu even if selectionStart was initially 0 before focus", async () => {
+    render(<WritingAssistantPane />);
+
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+
+    // First time typing @
+    fireEvent.change(textarea, { target: { value: "@" } });
+    expect(await screen.findByTestId("composer-command-menu")).toBeInTheDocument();
+
+    // Dismiss with Escape
+    fireEvent.keyDown(textarea, { key: "Escape" });
+    expect(screen.queryByTestId("composer-command-menu")).not.toBeInTheDocument();
+
+    // Clear input
+    fireEvent.change(textarea, { target: { value: "" } });
+
+    // Type @ again (with unfocused programmatic change where selectionStart is 0)
+    fireEvent.change(textarea, { target: { value: "@" } });
+    expect(await screen.findByTestId("composer-command-menu")).toBeInTheDocument();
+  });
 });

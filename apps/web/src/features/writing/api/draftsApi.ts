@@ -662,6 +662,17 @@ export const draftsApi = {
   },
 
   /**
+   * GET /api/v1/drafts/{id}/files/raw?path={path}
+   * Retrieve binary/raw file content as a Blob.
+   */
+  async getWorkspaceRawBlob(id: string, path: string): Promise<Blob> {
+    const searchParams = new URLSearchParams({ path });
+    return apiClientBlob(`/drafts/${id}/files/raw?${searchParams.toString()}`, {
+      method: "GET",
+    });
+  },
+
+  /**
    * PUT /api/v1/drafts/{id}/files/content
    * Save or overwrite content of a workspace file.
    */

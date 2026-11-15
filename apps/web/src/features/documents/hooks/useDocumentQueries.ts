@@ -96,7 +96,20 @@ export function useDocumentChunks(
 export function useDocumentReferences(documentId: string | null | undefined) {
   return useQuery({
     queryKey: DOCUMENT_QUERY_KEYS.references(documentId ?? ""),
-    queryFn: () => documentsApi.extractReferences(documentId!),
+    queryFn: async () => {
+      if (!documentId) {
+        return { document_id: "", total_references: 0, references: [] };
+      }
+      try {
+        const res = await documentsApi.getReferences(documentId);
+        if (res && res.references && res.references.length > 0) {
+          return res;
+        }
+      } catch {
+        // Fall back cleanly to extractReferences if getReferences throws or is unavailable
+      }
+      return documentsApi.extractReferences(documentId);
+    },
     enabled: Boolean(documentId),
     staleTime: Infinity,
   });

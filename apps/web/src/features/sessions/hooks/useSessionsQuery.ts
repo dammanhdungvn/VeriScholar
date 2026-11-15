@@ -32,6 +32,7 @@ export function useSessionsList(params: ListSessionsParams = {}) {
     queryKey: SESSION_QUERY_KEYS.list(normalizedParams),
     queryFn: () => sessionsApi.listSessions(normalizedParams),
     staleTime: 1000 * 60, // 1 min
+    placeholderData: (previousData) => previousData,
   });
 }
 

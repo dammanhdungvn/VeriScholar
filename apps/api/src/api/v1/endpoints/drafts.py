@@ -4,6 +4,7 @@ import io
 import json
 import math
 from collections.abc import AsyncIterator
+from pathlib import PurePosixPath
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -1459,6 +1460,74 @@ async def get_workspace_file_content(
             },
         )
     return SingleResponseEnvelope(data=WorkspaceFileContentResponse.model_validate(file_data))
+
+
+@router.get(
+    "/{id}/files/raw",
+    summary="Tải về hoặc xem trước tệp tin raw trong workspace (Raw File Preview)",
+    responses={
+        200: {"description": "Nội dung tệp tin thô (raw bytes)."},
+        400: {
+            "model": ErrorResponse,
+            "description": "Đường dẫn không hợp lệ hoặc tệp không hỗ trợ xem trước.",
+        },
+        401: {"model": ErrorResponse, "description": "Chưa xác thực."},
+        403: {"model": ErrorResponse, "description": "Không có quyền truy cập."},
+        404: {"model": ErrorResponse, "description": "Tệp tin không tồn tại."},
+    },
+)
+async def get_workspace_raw_file(
+    id: UUID,
+    path: str = Query(..., description="Đường dẫn tương đối của tệp tin raw"),
+    current_user: UserModel = Depends(get_current_user),
+    draft_service: DraftService = Depends(get_draft_service),
+) -> RawResponse:
+    try:
+        raw_bytes, mime_type = await draft_service.get_workspace_raw_file(
+            user_id=current_user.id,
+            draft_id=id,
+            rel_path=path,
+            user_email=current_user.email,
+        )
+    except KeyError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "DRAFT_NOT_FOUND",
+                "message": f"Bản thảo {id} không tồn tại hoặc bạn không có quyền truy cập.",
+            },
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "FILE_NOT_FOUND",
+                "message": str(exc),
+            },
+        )
+    except (DraftRoleForbiddenError, PermissionError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "FORBIDDEN",
+                "message": str(exc),
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "INVALID_PATH",
+                "message": str(exc),
+            },
+        )
+
+    filename = PurePosixPath(path.strip()).name
+    return RawResponse(
+        content=raw_bytes,
+        media_type=mime_type,
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
 
 
 @router.put(

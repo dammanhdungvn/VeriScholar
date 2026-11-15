@@ -342,7 +342,13 @@ export const useWritingStore = create<WritingState>((set, get) => ({
       pendingScrollTarget,
     });
 
+    const isBinaryOrImage =
+      /\.(png|jpg|jpeg|webp|gif|svg|pdf|eps|zip|tar|gz|bin|exe|dll|so|dylib|pb|onnx|pt|pth|pkl|h5)$/i.test(
+        path
+      );
+
     if (
+      !isBinaryOrImage &&
       get().fileContents[path] === undefined &&
       path !== "main.tex" &&
       path !== "references.bib"

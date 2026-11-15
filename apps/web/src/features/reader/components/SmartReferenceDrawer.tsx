@@ -225,6 +225,7 @@ export function SmartReferenceDrawer({
   const [pageSize, setPageSize] = useState<number>(propPageSize ?? 10);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [ingestError, setIngestError] = useState<string | null>(null);
+  const [resolutionError, setResolutionError] = useState<string | null>(null);
 
   // Progressive batch resolution state
   const [resolutionProgress, setResolutionProgress] = useState<{
@@ -356,6 +357,12 @@ export function SmartReferenceDrawer({
           break;
         }
         console.warn("Reference batch resolution error:", err);
+        const msg =
+          err?.response?.data?.detail?.message ||
+          err?.response?.data?.detail ||
+          err?.message ||
+          "Không thể phân giải danh sách tài liệu tham khảo theo đợt.";
+        setResolutionError(typeof msg === "string" ? msg : JSON.stringify(msg));
       }
     }
 
@@ -503,6 +510,7 @@ export function SmartReferenceDrawer({
     if (isReextracting || isFetching) return;
     setIsReextracting(true);
     setIngestError(null);
+    setResolutionError(null);
     abortControllerRef.current?.abort();
     generationRef.current += 1;
     setResolutionProgress(null);
@@ -1175,6 +1183,18 @@ export function SmartReferenceDrawer({
             >
               <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
               <span>{ingestError}</span>
+            </div>
+          )}
+
+          {/* Resolution error alert */}
+          {resolutionError && (
+            <div
+              role="alert"
+              data-testid="resolution-error-banner"
+              className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800 text-red-800 dark:text-red-300 text-xs flex items-center gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+              <span>{resolutionError}</span>
             </div>
           )}
 

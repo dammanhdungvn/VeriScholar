@@ -677,7 +677,11 @@ export function DashboardWorkspace({
   const handleReextractReferences = async () => {
     if (!activeDocumentId || activeDocumentId === "doc-default") return;
     try {
-      await documentsApi.extractReferences(activeDocumentId, true);
+      if (typeof documentsApi.resolveReferences === "function") {
+        await documentsApi.resolveReferences(activeDocumentId, { forceRefresh: true });
+      } else {
+        await documentsApi.extractReferences(activeDocumentId, true);
+      }
       queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.references(activeDocumentId) });
       showToast("success", "Đã phân giải lại danh sách tài liệu tham khảo.");
     } catch (err) {
@@ -1871,10 +1875,15 @@ export function DashboardWorkspace({
                 Chưa có tài liệu tham khảo nào được trích xuất.
               </div>
             ) : (
-              documentReferences.references.map((ref) => {
-                const parsed = ref.parsed;
-                const arxivUrl = parsed.arxiv_id ? `https://arxiv.org/abs/${parsed.arxiv_id}` : null;
-                const doiUrl = parsed.doi ? `https://doi.org/${parsed.doi}` : null;
+              documentReferences.references.map((ref: any) => {
+                const parsed = ref.parsed || {};
+                const parsedTitle = ref.parsed_title || parsed.title;
+                const arxivId = ref.arxiv_id || parsed.arxiv_id;
+                const doi = ref.doi || parsed.doi;
+                const authors = ref.parsed_authors || parsed.authors;
+                const year = ref.parsed_year || parsed.year;
+                const arxivUrl = arxivId ? `https://arxiv.org/abs/${arxivId}` : null;
+                const doiUrl = doi ? `https://doi.org/${doi}` : null;
 
                 return (
                   <div
@@ -1886,13 +1895,13 @@ export function DashboardWorkspace({
                         [{ref.ref_index}]
                       </span>
                       <h5 className="flex-1 font-serif font-medium text-ink dark:text-zinc-100 text-xs leading-snug">
-                        {parsed.title || ref.raw_text}
+                        {parsedTitle || ref.raw_text}
                       </h5>
                     </div>
 
-                    {parsed.authors && parsed.authors.length > 0 && (
+                    {authors && authors.length > 0 && (
                       <p className="text-[11px] text-muted font-sans pl-7">
-                        {parsed.authors.join(", ")} {parsed.year ? `(${parsed.year})` : ""}
+                        {authors.join(", ")} {year ? `(${year})` : ""}
                       </p>
                     )}
 
@@ -1904,7 +1913,7 @@ export function DashboardWorkspace({
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-mono"
                         >
-                          <span>arXiv:{parsed.arxiv_id}</span>
+                          <span>arXiv:{arxivId}</span>
                           <ExternalLink className="w-2.5 h-2.5" />
                         </a>
                       )}
@@ -1915,7 +1924,7 @@ export function DashboardWorkspace({
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 text-[11px] text-teal-600 dark:text-teal-400 hover:underline font-mono"
                         >
-                          <span>DOI:{parsed.doi}</span>
+                          <span>DOI:{doi}</span>
                           <ExternalLink className="w-2.5 h-2.5" />
                         </a>
                       )}

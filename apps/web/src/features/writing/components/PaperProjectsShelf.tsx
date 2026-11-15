@@ -46,6 +46,8 @@ export function PaperProjectsShelf() {
   const { data: listResponse, isLoading, isError } = useQuery({
     queryKey: ["drafts", "shelf"],
     queryFn: () => draftsApi.listDrafts(1, 100),
+    staleTime: 60_000,
+    placeholderData: (prev) => prev,
   });
 
   const drafts: Draft[] = useMemo(() => {

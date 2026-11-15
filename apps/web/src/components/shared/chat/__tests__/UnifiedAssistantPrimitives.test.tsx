@@ -543,6 +543,34 @@ describe("UnifiedAssistantComposer", () => {
     expect(screen.queryByTestId("active-skill-chip")).not.toBeInTheDocument();
     expect(screen.queryByTestId("mention-pill-chapters/ch1.tex")).not.toBeInTheDocument();
   });
+
+  it("positions ComposerCommandMenu at z-50 and pill container at relative z-30 above quickActionsSlot relative z-10", async () => {
+    render(
+      <UnifiedAssistantComposer
+        value="/"
+        onChange={vi.fn()}
+        onSend={vi.fn()}
+        quickActionsSlot={<div data-testid="test-quick-slot">Slot</div>}
+        skills={[
+          {
+            name: "brainstorming",
+            command: "/brainstorming",
+            description: "Explore ideas",
+            category: "workflow",
+          },
+        ]}
+      />
+    );
+
+    const menu = await screen.findByTestId("composer-command-menu");
+    expect(menu.className).toContain("z-50");
+
+    const pillContainer = screen.getByTestId("chat-input-pill-container");
+    expect(pillContainer.className).toContain("z-30");
+
+    const quickSlotWrapper = screen.getByTestId("test-quick-slot").parentElement;
+    expect(quickSlotWrapper?.className).toContain("z-10");
+  });
 });
 
 describe("WorkspaceThreadSwitcher", () => {

@@ -16,7 +16,9 @@ import {
   PanelLeftOpen,
   FileText,
   Image as ImageIcon,
+  Loader2,
 } from "lucide-react";
+import { draftsApi } from "../api/draftsApi";
 import { useWritingStore } from "../stores/useWritingStore";
 import { buildSelectionContextBuffer } from "../lib/contextBuffer";
 import { WritingSelectionPopover } from "./WritingSelectionPopover";
@@ -91,6 +93,53 @@ export function WritingEditorPane({
     top: number;
     left: number;
   } | null>(null);
+
+  const isImage = /\.(png|jpg|jpeg|webp|gif|svg)$/i.test(activeFile);
+  const isBinaryNonImage =
+    !isImage &&
+    /\.(pdf|eps|zip|tar|gz|bin|exe|dll|so|dylib|pb|onnx|pt|pth|pkl|h5|npy|npz)$/i.test(
+      activeFile
+    );
+
+  const [imageBlobUrl, setImageBlobUrl] = useState<string | null>(null);
+  const [imageLoading, setImageLoading] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isImage || !activeDraftId) {
+      setImageBlobUrl(null);
+      setImageLoading(false);
+      setImageError(null);
+      return;
+    }
+
+    let isMounted = true;
+    let localUrl: string | null = null;
+    setImageLoading(true);
+    setImageError(null);
+
+    draftsApi
+      .getWorkspaceRawBlob(activeDraftId, activeFile)
+      .then((blob) => {
+        if (!isMounted) return;
+        localUrl = URL.createObjectURL(blob);
+        setImageBlobUrl(localUrl);
+        setImageLoading(false);
+      })
+      .catch((err) => {
+        if (!isMounted) return;
+        console.error("Failed to load image blob:", err);
+        setImageError("Failed to load image preview.");
+        setImageLoading(false);
+      });
+
+    return () => {
+      isMounted = false;
+      if (localUrl) {
+        URL.revokeObjectURL(localUrl);
+      }
+    };
+  }, [activeDraftId, activeFile, isImage]);
 
   const currentContent =
     fileContents[activeFile] ??
@@ -483,66 +532,106 @@ export function WritingEditorPane({
         </div>
       )}
 
-      {/* 3. Editor Body: Code View */}
-      <div
-        ref={editorBodyRef}
-        className="flex-1 flex overflow-hidden relative font-mono text-xs"
-      >
-        {/* Floating Context Selection Toolbar */}
-        <WritingSelectionPopover
-          selectedText={selectedText}
-          position={popoverPos || { top: 60, left: 240 }}
-          isOpen={Boolean(selectedText && selectedText.length >= 2)}
-          onAddToChat={() => handleAddToChatClick(false)}
-          onAskAi={() => handleAddToChatClick(true)}
-        />
-
-        {/* Line numbers gutter */}
-        <div className="w-12 py-3 bg-[#f7f5f0] dark:bg-[#161513] border-r border-[#ece8df] dark:border-[#2a2824] select-none text-right pr-2 text-zinc-400 dark:text-zinc-600 overflow-hidden leading-5">
-          {Array.from({ length: lineCount }).map((_, i) => {
-            const lineNum = i + 1;
-            const hasError = errors.some((e) => e.line === lineNum);
-            return (
-              <div
-                key={lineNum}
-                onClick={() => hasError && jumpToLine(lineNum)}
-                className={cn(
-                  "h-5 flex items-center justify-end gap-1 cursor-default",
-                  hasError &&
-                    "text-rose-500 font-bold bg-rose-500/15 cursor-pointer hover:bg-rose-500/25 px-0.5 rounded-xs"
-                )}
-                title={
-                  hasError
-                    ? `Lỗi biên dịch tại dòng ${lineNum}. Nhấn để nhảy tới dòng này.`
-                    : undefined
-                }
-                data-testid={hasError ? `gutter-error-line-${lineNum}` : undefined}
-              >
-                {hasError && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 inline-block animate-pulse shrink-0" />
-                )}
-                <span>{lineNum}</span>
-              </div>
-            );
-          })}
+      {/* 3. Editor Body: Image Viewer / Binary Notice / Code View */}
+      {isImage ? (
+        <div
+          data-testid="image-asset-viewer"
+          className="flex-1 flex flex-col items-center justify-center p-6 bg-[#fbf9f5] dark:bg-[#1a1917] overflow-auto select-none"
+        >
+          <div className="mb-4 px-3 py-1 rounded-full bg-black/5 dark:bg-white/10 text-xs font-mono text-ink dark:text-zinc-200 border border-black/10 dark:border-white/10">
+            {activeFile.split("/").pop()}
+          </div>
+          {imageLoading ? (
+            <div className="flex items-center gap-2 text-xs text-muted">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Loading image preview...</span>
+            </div>
+          ) : imageError ? (
+            <div className="text-xs text-rose-500">{imageError}</div>
+          ) : imageBlobUrl ? (
+            <div className="max-w-full max-h-full flex items-center justify-center p-2 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e5dfd4] dark:border-[#38342e] shadow-xs">
+              <img
+                src={imageBlobUrl}
+                alt={activeFile}
+                className="max-h-[70vh] max-w-full object-contain rounded"
+              />
+            </div>
+          ) : null}
         </div>
+      ) : isBinaryNonImage ? (
+        <div
+          data-testid="binary-asset-notice"
+          className="flex-1 flex flex-col items-center justify-center p-6 text-center bg-[#fbf9f5] dark:bg-[#1a1917] text-muted dark:text-zinc-400 select-none"
+        >
+          <FileCode className="w-10 h-10 mb-3 text-zinc-400 opacity-60" />
+          <div className="mb-1 font-mono text-xs font-semibold text-ink dark:text-zinc-200">
+            {activeFile.split("/").pop()}
+          </div>
+          <p className="text-xs max-w-sm">
+            This binary file cannot be edited directly in the text editor.
+          </p>
+        </div>
+      ) : (
+        <div
+          ref={editorBodyRef}
+          className="flex-1 flex overflow-hidden relative font-mono text-xs"
+        >
+          {/* Floating Context Selection Toolbar */}
+          <WritingSelectionPopover
+            selectedText={selectedText}
+            position={popoverPos || { top: 60, left: 240 }}
+            isOpen={Boolean(selectedText && selectedText.length >= 2)}
+            onAddToChat={() => handleAddToChatClick(false)}
+            onAskAi={() => handleAddToChatClick(true)}
+          />
 
-        {/* Textarea */}
-        <textarea
-          ref={textareaRef}
-          data-testid="writing-editor-textarea"
-          aria-label="Soạn thảo mã nguồn LaTeX"
-          value={currentContent}
-          onChange={(e) => setWorkspaceFileContent(activeFile, e.target.value)}
-          onKeyDown={handleKeyDown}
-          onKeyUp={handleTextareaKeyUp}
-          onMouseUp={handleTextareaMouseUp}
-          onClick={handleSelect}
-          onSelect={handleSelect}
-          spellCheck={false}
-          className="flex-1 p-3 bg-transparent text-ink dark:text-zinc-200 outline-none resize-none leading-5 overflow-auto font-mono text-xs selection:bg-coral-500/20"
-        />
-      </div>
+          {/* Line numbers gutter */}
+          <div className="w-12 py-3 bg-[#f7f5f0] dark:bg-[#161513] border-r border-[#ece8df] dark:border-[#2a2824] select-none text-right pr-2 text-zinc-400 dark:text-zinc-600 overflow-hidden leading-5">
+            {Array.from({ length: lineCount }).map((_, i) => {
+              const lineNum = i + 1;
+              const hasError = errors.some((e) => e.line === lineNum);
+              return (
+                <div
+                  key={lineNum}
+                  onClick={() => hasError && jumpToLine(lineNum)}
+                  className={cn(
+                    "h-5 flex items-center justify-end gap-1 cursor-default",
+                    hasError &&
+                      "text-rose-500 font-bold bg-rose-500/15 cursor-pointer hover:bg-rose-500/25 px-0.5 rounded-xs"
+                  )}
+                  title={
+                    hasError
+                      ? `Lỗi biên dịch tại dòng ${lineNum}. Nhấn để nhảy tới dòng này.`
+                      : undefined
+                  }
+                  data-testid={hasError ? `gutter-error-line-${lineNum}` : undefined}
+                >
+                  {hasError && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500 inline-block animate-pulse shrink-0" />
+                  )}
+                  <span>{lineNum}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Textarea */}
+          <textarea
+            ref={textareaRef}
+            data-testid="writing-editor-textarea"
+            aria-label="Soạn thảo mã nguồn LaTeX"
+            value={currentContent}
+            onChange={(e) => setWorkspaceFileContent(activeFile, e.target.value)}
+            onKeyDown={handleKeyDown}
+            onKeyUp={handleTextareaKeyUp}
+            onMouseUp={handleTextareaMouseUp}
+            onClick={handleSelect}
+            onSelect={handleSelect}
+            spellCheck={false}
+            className="flex-1 p-3 bg-transparent text-ink dark:text-zinc-200 outline-none resize-none leading-5 overflow-auto font-mono text-xs selection:bg-coral-500/20"
+          />
+        </div>
+      )}
 
       {/* Compile Diagnostics / Errors Panel */}
       {errors.length > 0 && (

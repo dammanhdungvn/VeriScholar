@@ -547,4 +547,46 @@ describe("SmartReferenceGuardAndResolution", () => {
       ).toBeInTheDocument();
     });
   });
+
+  it("surfaces clean error state/message banner when batch resolution fails with HTTP 5xx error", async () => {
+    const unverifiedRef = {
+      ref_index: 1,
+      raw_text: "Ref 1 raw text",
+      parsed_title: "Paper To Resolve",
+      parsed_authors: ["Author A"],
+      parsed_year: 2021,
+      access_status: "unverified",
+      pdf_url: null,
+      is_in_session: false,
+    };
+
+    vi.mocked(documentsApi.getReferences).mockResolvedValueOnce({
+      document_id: "doc-5xx",
+      total_references: 1,
+      references: [unverifiedRef as any],
+    });
+
+    vi.mocked(documentsApi.resolveReferences).mockRejectedValueOnce(
+      new Error("HTTP 502 Bad Gateway: Upstream scholarly provider timeout")
+    );
+
+    render(
+      <SmartReferenceDrawer
+        isOpen={true}
+        onClose={vi.fn()}
+        documentId="doc-5xx"
+        sessionId="sess-1"
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Paper To Resolve")).toBeInTheDocument();
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/HTTP 502 Bad Gateway|Không thể phân giải|Failed to resolve/i)
+      ).toBeInTheDocument();
+    });
+  });
 });

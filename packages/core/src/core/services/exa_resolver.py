@@ -679,6 +679,15 @@ async def query_arxiv_by_title(
             "https://export.arxiv.org/api/query",
             params={"search_query": f'ti:"{clean_title}"', "start": 0, "max_results": 5},
         )
+        if (resp.status_code != 200 or "<entry>" not in resp.text) and len(
+            clean_title.split()
+        ) <= 8:
+            # Fallback without quotes if strict quote search returned 0 results
+            resp = await active_client.get(
+                "https://export.arxiv.org/api/query",
+                params={"search_query": f"ti:{clean_title}", "start": 0, "max_results": 5},
+            )
+
         if resp.status_code != 200 or "<entry>" not in resp.text:
             return None
 
@@ -686,14 +695,15 @@ async def query_arxiv_by_title(
         ns = {"atom": "http://www.w3.org/2005/Atom"}
         first_author_last = ""
         if authors:
-            first_parts = authors[0].strip().split()
-            if first_parts:
-                first_author_last = first_parts[-1].lower()
+            surnames = _extract_surnames(authors)
+            first_author_last = surnames[0] if surnames else authors[0].strip().split()[-1].lower()
 
         for entry in root.findall("atom:entry", ns):
             title_el = entry.find("atom:title", ns)
             cand_title = " ".join((title_el.text or "").split()) if title_el is not None else ""
-            if not _titles_match_strictly(clean_title, cand_title):
+            if not _titles_match_strictly(
+                clean_title, cand_title
+            ) and not _reference_matches_candidate(clean_title, cand_title, authors=authors):
                 continue
 
             entry_authors = []
@@ -1362,7 +1372,7 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
         """
         # 1. Check Global Academic Cache (respect force_refresh)
         if not force_refresh:
-            cached = self.cache.get_by_reference(reference)
+            cached = await self.cache.get_by_reference_async(reference)
             if cached is not None:
                 res = cached.model_copy()
                 res.ref_index = reference.ref_index
@@ -1630,12 +1640,10 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
                 async def _search_oa() -> dict[str, Any] | None:
                     async with sem:
                         try:
-                            return await query_openalex_work(
+                            return await self._query_openalex(
                                 title=search_title,
                                 authors=reference.parsed.authors,
                                 year=reference.parsed.year,
-                                client=client,
-                                timeout=self.timeout,
                             )
                         except Exception as e:
                             logger.debug("OpenAlex title search failed: %s", e)
@@ -1644,12 +1652,10 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
                 async def _search_s2() -> dict[str, Any] | None:
                     async with sem:
                         try:
-                            return await query_semantic_scholar_by_title(
+                            return await self._query_semantic_scholar_title(
                                 title=search_title,
                                 authors=reference.parsed.authors,
                                 year=reference.parsed.year,
-                                client=client,
-                                timeout=self.timeout,
                             )
                         except Exception as e:
                             logger.debug("S2 title match failed: %s", e)
@@ -1658,11 +1664,9 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
                 async def _search_arxiv() -> dict[str, Any] | None:
                     async with sem:
                         try:
-                            return await query_arxiv_by_title(
+                            return await self._query_arxiv_title(
                                 title=search_title,
                                 authors=reference.parsed.authors,
-                                client=client,
-                                timeout=self.timeout,
                             )
                         except Exception as e:
                             logger.debug("arXiv title search failed: %s", e)
@@ -1671,12 +1675,10 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
                 async def _search_dblp() -> dict[str, Any] | None:
                     async with sem:
                         try:
-                            return await query_dblp_by_title(
+                            return await self._query_dblp(
                                 title=search_title,
                                 authors=reference.parsed.authors,
                                 year=reference.parsed.year,
-                                client=client,
-                                timeout=self.timeout,
                             )
                         except Exception as e:
                             logger.debug("DBLP title search failed: %s", e)
@@ -1685,13 +1687,11 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
                 async def _search_crossref() -> dict[str, Any] | None:
                     async with sem:
                         try:
-                            return await query_crossref_bibliographic(
+                            return await self._query_crossref_bibliographic(
                                 query=reference.raw_text,
                                 title=search_title,
                                 authors=reference.parsed.authors,
                                 year=reference.parsed.year,
-                                client=client,
-                                timeout=self.timeout,
                             )
                         except Exception as e:
                             logger.debug("Crossref title search failed: %s", e)
@@ -1705,91 +1705,126 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
                     _search_crossref(),
                 )
 
-                if s2_match and s2_match.get("abstract"):
-                    best_abstract = best_abstract or s2_match.get("abstract")
-                if oa_res and oa_res.get("abstract"):
-                    best_abstract = best_abstract or oa_res.get("abstract")
-                if s2_match and s2_match.get("citation_count") is not None:
-                    best_citation_count = best_citation_count or s2_match.get("citation_count")
-                if oa_res and oa_res.get("citation_count") is not None:
-                    best_citation_count = best_citation_count or oa_res.get("citation_count")
-
-                found_pdf = None
-                found_source = None
-                found_doi = doi
-                found_arxiv = reference.parsed.arxiv_id
-                found_landing = None
-                found_authors = reference.parsed.authors or []
+                found_pdf: str | None = None
+                found_doi: str | None = doi
+                found_arxiv: str | None = reference.parsed.arxiv_id
+                found_landing: str | None = None
+                found_authors = list(reference.parsed.authors or [])
                 found_year = reference.parsed.year
+                found_title = reference.parsed.title
+                sources: list[str] = []
 
-                if s2_match and s2_match.get("pdf_url"):
-                    found_pdf = s2_match["pdf_url"]
-                    found_source = "Semantic Scholar"
-                    found_doi = found_doi or s2_match.get("doi")
-                    found_arxiv = found_arxiv or s2_match.get("arxiv_id")
-                    if s2_match.get("authors") and not found_authors:
-                        found_authors = s2_match["authors"]
-                    if s2_match.get("year") and not found_year:
-                        found_year = s2_match["year"]
-                elif oa_res and oa_res.get("pdf_url"):
-                    found_pdf = oa_res["pdf_url"]
-                    found_source = "OpenAlex"
-                    found_doi = found_doi or oa_res.get("doi")
-                    found_arxiv = found_arxiv or oa_res.get("arxiv_id")
-                    found_landing = oa_res.get("landing_url")
-                elif arxiv_match and arxiv_match.get("pdf_url"):
-                    found_pdf = arxiv_match["pdf_url"]
-                    found_source = "arXiv"
-                    found_arxiv = found_arxiv or arxiv_match.get("arxiv_id")
-                    found_landing = arxiv_match.get("landing_url")
-                    if arxiv_match.get("authors") and not found_authors:
-                        found_authors = arxiv_match["authors"]
-                elif dblp_data and dblp_data.get("pdf_url"):
-                    found_pdf = dblp_data["pdf_url"]
-                    found_source = "DBLP"
-                    found_doi = found_doi or dblp_data.get("doi")
-                    found_landing = dblp_data.get("landing_url")
-                    if dblp_data.get("authors") and not found_authors:
-                        found_authors = dblp_data["authors"]
-                    if dblp_data.get("year") and not found_year:
-                        found_year = dblp_data["year"]
+                candidate_providers = [
+                    ("Semantic Scholar", s2_match),
+                    ("OpenAlex", oa_res),
+                    ("arXiv", arxiv_match),
+                    ("DBLP", dblp_data),
+                    ("Crossref", crossref_data),
+                ]
 
-                # If still no PDF, but Crossref or DBLP found a new DOI,
+                # Merge metadata across ALL concurrent matches
+                for src_name, match_dict in candidate_providers:
+                    if not match_dict:
+                        continue
+                    if src_name not in sources:
+                        sources.append(src_name)
+
+                    # Merge DOI
+                    cand_doi = normalize_doi(match_dict.get("doi"))
+                    if cand_doi and not found_doi:
+                        found_doi = cand_doi
+
+                    # Merge arXiv ID
+                    cand_arxiv = normalize_arxiv(match_dict.get("arxiv_id"))
+                    if cand_arxiv and not found_arxiv:
+                        found_arxiv = cand_arxiv
+
+                    # Merge PDF URL (prioritize first available open access PDF)
+                    cand_pdf = match_dict.get("pdf_url")
+                    if cand_pdf and not found_pdf:
+                        found_pdf = cand_pdf
+
+                    # Merge landing URL
+                    cand_landing = match_dict.get("landing_url")
+                    if cand_landing and not found_landing:
+                        found_landing = cand_landing
+
+                    # Merge abstract
+                    cand_abstract = match_dict.get("abstract")
+                    if cand_abstract and not best_abstract:
+                        best_abstract = cand_abstract
+
+                    # Merge citation count
+                    cand_citations = match_dict.get("citation_count")
+                    if cand_citations is not None and best_citation_count is None:
+                        best_citation_count = cand_citations
+
+                    # Merge authors
+                    cand_authors = match_dict.get("authors")
+                    if cand_authors and not found_authors:
+                        found_authors = list(cand_authors)
+
+                    # Merge year
+                    cand_year = match_dict.get("year")
+                    if cand_year and not found_year:
+                        found_year = cand_year
+
+                    # Merge title
+                    cand_title = match_dict.get("title")
+                    if cand_title and not found_title:
+                        found_title = cand_title
+
+                # If still no PDF, but Crossref / DBLP / OpenAlex found a new DOI,
                 # chain into Unpaywall + S2 DOI
-                if not found_pdf:
-                    cand_doi = (crossref_data.get("doi") if crossref_data else None) or (
-                        dblp_data.get("doi") if dblp_data else None
+                if not found_pdf and found_doi and found_doi != doi:
+                    unp_chain, s2_chain = await asyncio.gather(
+                        query_unpaywall(doi=found_doi, client=client, timeout=self.timeout),
+                        query_semantic_scholar(doi=found_doi, client=client, timeout=self.timeout),
                     )
-                    if cand_doi and cand_doi != doi:
-                        found_doi = found_doi or cand_doi
-                        unp_chain, s2_chain = await asyncio.gather(
-                            query_unpaywall(doi=cand_doi, client=client, timeout=self.timeout),
-                            query_semantic_scholar(
-                                doi=cand_doi, client=client, timeout=self.timeout
-                            ),
-                        )
-                        if unp_chain and unp_chain.get("pdf_url"):
-                            found_pdf = unp_chain["pdf_url"]
-                            found_source = "Unpaywall"
-                        elif s2_chain and s2_chain.get("pdf_url"):
+                    if unp_chain and unp_chain.get("pdf_url") and not found_pdf:
+                        found_pdf = unp_chain["pdf_url"]
+                        if "Unpaywall" not in sources:
+                            sources.append("Unpaywall")
+                    if s2_chain:
+                        if s2_chain.get("pdf_url") and not found_pdf:
                             found_pdf = s2_chain["pdf_url"]
-                            found_source = "Semantic Scholar"
-                        if s2_chain and s2_chain.get("abstract"):
-                            best_abstract = best_abstract or s2_chain.get("abstract")
+                            if "Semantic Scholar" not in sources:
+                                sources.append("Semantic Scholar")
+                        if s2_chain.get("arxiv_id") and not found_arxiv:
+                            found_arxiv = normalize_arxiv(s2_chain["arxiv_id"])
+                        if s2_chain.get("abstract") and not best_abstract:
+                            best_abstract = s2_chain["abstract"]
+
+                # If any provider returns arxiv_id and pdf_url is missing,
+                # synthesize the canonical arXiv PDF URL.
+                if found_arxiv:
+                    norm_ar = normalize_arxiv(found_arxiv)
+                    if norm_ar:
+                        found_arxiv = norm_ar
+                        if not found_pdf:
+                            found_pdf = f"https://arxiv.org/pdf/{norm_ar}.pdf"
+                            if "arXiv" not in sources:
+                                sources.append("arXiv")
+
+                # If any provider returned ACL DOI and pdf_url is still missing, synthesize ACL PDF
+                if not found_pdf and found_doi:
+                    acl_id = detect_acl(found_doi)
+                    if acl_id:
+                        found_pdf = f"https://aclanthology.org/{acl_id}.pdf"
+                        if "ACL Anthology" not in sources:
+                            sources.append("ACL Anthology")
 
                 if found_pdf:
-                    title = (
-                        reference.parsed.title
-                        or (s2_match.get("title") if s2_match else None)
-                        or (oa_res.get("title") if oa_res else None)
-                        or (arxiv_match.get("title") if arxiv_match else None)
-                        or (dblp_data.get("title") if dblp_data else None)
-                        or (crossref_data.get("title") if crossref_data else None)
-                        or reference.raw_text.strip()
-                    )
-                    sources = [found_source]
+                    title = found_title or reference.parsed.title or reference.raw_text.strip()
                     if found_doi and "Crossref" not in sources:
                         sources.append("Crossref")
+                    if found_landing is None:
+                        found_landing = (
+                            f"https://arxiv.org/abs/{found_arxiv}"
+                            if found_arxiv
+                            else (f"https://doi.org/{found_doi}" if found_doi else None)
+                        )
+                    access_status = "open_access_pdf"
                     resolved = ResolvedAcademicReference(
                         ref_index=reference.ref_index,
                         raw_text=reference.raw_text,
@@ -1802,21 +1837,17 @@ class ExaAcademicResolverAdapter(IAcademicSearchResolverPort):
                         abstract=best_abstract or f"Open-access publication for {title}.",
                         citation_count=best_citation_count,
                         sources=sources,
-                        landing_url=(
-                            found_landing or (f"https://doi.org/{found_doi}" if found_doi else None)
-                        ),
+                        landing_url=found_landing,
                         is_ingested=False,
                         resolved_document_id=None,
                         is_publicly_validated=bool(found_doi or found_arxiv),
-                        access_status="open_access_pdf",
+                        access_status=access_status,
                     )
                     self.cache.set(resolved, is_public=True)
                     return resolved
 
                 if not doi:
-                    doi = (crossref_data.get("doi") if crossref_data else None) or (
-                        dblp_data.get("doi") if dblp_data else None
-                    )
+                    doi = found_doi
 
             # 5. Free-First Precedence: HTML Meta Tag (citation_pdf_url)
             landing_candidates: list[str] = []

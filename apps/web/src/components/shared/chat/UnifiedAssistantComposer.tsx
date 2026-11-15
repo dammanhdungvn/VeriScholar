@@ -99,14 +99,28 @@ export function UnifiedAssistantComposer({
     onChangeMentions?.(nextMentions);
   };
 
+  const [cursorPos, setCursorPos] = useState<number>(value.length);
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const [menuSelectedIndex, setMenuSelectedIndex] = useState<number>(-1);
+
   // Derive trigger immediately preceding cursor: /(^|\s)(\/|\@)([^\s]*)$/
-  const deriveTrigger = (text: string, el: HTMLTextAreaElement | null) => {
+  const deriveTrigger = (
+    text: string,
+    currentPos: number,
+    el: HTMLTextAreaElement | null
+  ) => {
     const hasSkills = Boolean(skills && skills.length > 0);
     const hasPaths = Boolean(workspacePaths && workspacePaths.length > 0);
     if (!hasSkills && !hasPaths) return null;
 
-    const cursorPos = el?.selectionStart ?? text.length;
-    const textBefore = text.slice(0, cursorPos);
+    const isFocused =
+      typeof document !== "undefined" && el
+        ? document.activeElement === el
+        : false;
+
+    // If focused, respect current cursor position; if unfocused (e.g. test or programmatic edit where selectionStart defaults to 0), use text.length
+    const effectivePos = isFocused ? currentPos : text.length;
+    const textBefore = text.slice(0, effectivePos);
     const match = textBefore.match(/(^|\s)(\/|\@)([^\s]*)$/);
     if (!match) return null;
 
@@ -124,19 +138,42 @@ export function UnifiedAssistantComposer({
     return null;
   };
 
-  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
-  const [menuSelectedIndex, setMenuSelectedIndex] = useState<number>(-1);
-
-  const activeTrigger = deriveTrigger(value, textareaRef.current);
+  const activeTrigger = deriveTrigger(value, cursorPos, textareaRef.current);
   const activeTriggerKey = activeTrigger
     ? `${activeTrigger.type}:${activeTrigger.triggerIndex}:${activeTrigger.query}`
     : null;
 
   const isMenuOpen = Boolean(activeTrigger && activeTriggerKey !== dismissedKey);
 
+  // Clear dismissedKey whenever trigger becomes null
+  useEffect(() => {
+    if (!activeTrigger) {
+      setDismissedKey(null);
+    }
+  }, [activeTriggerKey]);
+
   useEffect(() => {
     setMenuSelectedIndex(-1);
   }, [activeTriggerKey]);
+
+  const updateCursorFromEvent = (
+    e: React.SyntheticEvent<HTMLTextAreaElement>
+  ) => {
+    if (typeof e.currentTarget.selectionStart === "number") {
+      setCursorPos(e.currentTarget.selectionStart);
+    }
+  };
+
+  const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const nextVal = e.target.value;
+    const nextPos =
+      typeof e.currentTarget.selectionStart === "number"
+        ? e.currentTarget.selectionStart
+        : nextVal.length;
+    setCursorPos(nextPos);
+    setDismissedKey(null);
+    onChange(nextVal);
+  };
 
   const storeModel = useDashboardStore((s) => s.selectedModel);
   const reasoningEffort = useDashboardStore((s) => s.reasoningEffort);
@@ -343,12 +380,12 @@ export function UnifiedAssistantComposer({
   return (
     <div className={cn("w-full max-w-3xl md:max-w-4xl mx-auto px-4 select-text relative", className)}>
       {/* Quick Action Chips above pill container */}
-      {quickActionsSlot && <div className="mb-2 relative z-20">{quickActionsSlot}</div>}
+      {quickActionsSlot && <div className="mb-2 relative z-10">{quickActionsSlot}</div>}
 
       {/* Main Rounded-3xl Pill Container */}
       <div
         data-testid="chat-input-pill-container"
-        className="transition-all duration-200 relative rounded-3xl shadow-[0_4px_24px_rgba(0,0,0,0.05)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.45)] border bg-[#fbf9f5] dark:bg-[#212120] border-[#e5dfd4] dark:border-[#38342e] focus-within:border-coral-500/50 dark:focus-within:border-[#cc785c]/60 focus-within:ring-3 focus-within:ring-coral-500/10 dark:focus-within:ring-[#cc785c]/15"
+        className="transition-all duration-200 relative z-30 rounded-3xl shadow-[0_4px_24px_rgba(0,0,0,0.05)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.45)] border bg-[#fbf9f5] dark:bg-[#212120] border-[#e5dfd4] dark:border-[#38342e] focus-within:border-coral-500/50 dark:focus-within:border-[#cc785c]/60 focus-within:ring-3 focus-within:ring-coral-500/10 dark:focus-within:ring-[#cc785c]/15"
       >
         {/* Floating Command Menu */}
         {isMenuOpen && activeTrigger && (
@@ -417,7 +454,10 @@ export function UnifiedAssistantComposer({
             ref={textareaRef}
             data-testid={inputTestId}
             value={value}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={handleTextChange}
+            onClick={updateCursorFromEvent}
+            onKeyUp={updateCursorFromEvent}
+            onSelect={updateCursorFromEvent}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
             disabled={disabled}

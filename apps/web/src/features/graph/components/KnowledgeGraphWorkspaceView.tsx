@@ -270,6 +270,8 @@ export function KnowledgeGraphWorkspaceView({
   } = useQuery({
     queryKey: ["library", "graph", selectedFolderId, includeSubfolders],
     queryFn: () => libraryApi.getLibraryGraph(selectedFolderId, includeSubfolders, false),
+    staleTime: 60_000,
+    placeholderData: (prev) => prev,
   });
 
   const rawNodes = graphData?.nodes || [];
@@ -598,20 +600,7 @@ export function KnowledgeGraphWorkspaceView({
           </div>
         )}
 
-        {/* Floating FAB to reopen assistant if collapsed (offset to bottom-20 to avoid zoom controls collision) */}
-        {!isAssistantOpen && (
-          <button
-            type="button"
-            data-testid="graph-assistant-fab"
-            onClick={() => setIsAssistantOpen(true)}
-            className="fixed bottom-20 right-6 z-30 px-3.5 py-2.5 rounded-full bg-[#1c1b18] text-[#fdfcf9] dark:bg-[#fdfcf9] dark:text-[#1c1b18] shadow-lg border border-[#e2dcd2]/20 dark:border-[#322f2a] text-xs font-medium flex items-center gap-2 hover:scale-105 active:scale-95 transition-all cursor-pointer"
-            aria-label="AI Graph Assistant"
-            title="Mở / đóng AI Graph Assistant"
-          >
-            <Sparkles className="w-4 h-4 text-[#c15f3e]" />
-            <span>AI Graph Assistant</span>
-          </button>
-        )}
+        {/* Assistant sidebar ends */}
       </div>
     </div>
   );

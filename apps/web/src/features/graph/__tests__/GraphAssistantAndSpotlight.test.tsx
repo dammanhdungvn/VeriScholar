@@ -121,9 +121,9 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     const assistantToggleBtn = screen.getByTestId("assistant-toggle-btn");
     expect(assistantToggleBtn).toBeInTheDocument();
 
-    // Default: assistant pane is closed, fab is present
+    // Default: assistant pane is closed, floating fab is removed
     expect(screen.queryByTestId("graph-assistant-pane")).not.toBeInTheDocument();
-    expect(screen.getByTestId("graph-assistant-fab")).toBeInTheDocument();
+    expect(screen.queryByTestId("graph-assistant-fab")).not.toBeInTheDocument();
 
     // Click to expand
     fireEvent.click(assistantToggleBtn);
@@ -337,24 +337,22 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     expect(screen.getByTestId("reasoning-popover")).toBeInTheDocument();
   });
 
-  it("renders floating FAB button when assistant is collapsed and clicking reopens it", async () => {
+  it("does not render floating FAB button and opens/collapses assistant via header toggle button", async () => {
     renderWithProviders(<KnowledgeGraphWorkspaceView />);
 
-    // Default: assistant is collapsed on load, floating FAB is visible with bottom-20 offset
-    const fabBtn = screen.getByTestId("graph-assistant-fab");
-    expect(fabBtn).toBeInTheDocument();
-    expect(fabBtn.className).toContain("bottom-20");
+    // Default: assistant is collapsed on load, floating FAB is absent
+    expect(screen.queryByTestId("graph-assistant-fab")).not.toBeInTheDocument();
 
-    // Clicking FAB reopens assistant
-    fireEvent.click(fabBtn);
+    // Header toggle button opens assistant
+    const assistantToggleBtn = screen.getByTestId("assistant-toggle-btn");
+    fireEvent.click(assistantToggleBtn);
     expect(screen.getByTestId("graph-assistant-pane")).toBeInTheDocument();
     expect(screen.queryByTestId("graph-assistant-fab")).not.toBeInTheDocument();
 
-    // Collapse assistant via header button
-    const assistantToggleBtn = screen.getByTestId("assistant-toggle-btn");
+    // Clicking header toggle button collapses assistant; FAB remains absent
     fireEvent.click(assistantToggleBtn);
     expect(screen.queryByTestId("graph-assistant-pane")).not.toBeInTheDocument();
-    expect(screen.getByTestId("graph-assistant-fab")).toBeInTheDocument();
+    expect(screen.queryByTestId("graph-assistant-fab")).not.toBeInTheDocument();
   });
 
   it("starts in clean Standby Mode without pre-creating sessions or loading stale cache", async () => {

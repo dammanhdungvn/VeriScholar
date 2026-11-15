@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import {
   FileCode,
   FilePlus,
@@ -58,16 +59,18 @@ export function ExplorerContextMenu({
   onDelete,
 }: ExplorerContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose();
+        onCloseRef.current();
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        onClose();
+        onCloseRef.current();
       }
     };
 
@@ -77,7 +80,7 @@ export function ExplorerContextMenu({
       document.removeEventListener("mousedown", handleOutsideClick);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [onClose]);
+  }, []);
 
   // Viewport clamping
   const menuWidth = 190;
@@ -92,12 +95,12 @@ export function ExplorerContextMenu({
   const isDir = Boolean(target?.isDir);
   const parentDir = target ? (isDir ? target.path : target.path.includes("/") ? target.path.substring(0, target.path.lastIndexOf("/")) : "") : "";
 
-  return (
+  const menuContent = (
     <div
       ref={menuRef}
       data-testid="explorer-context-menu"
       style={{ left: `${Math.max(8, clampedX)}px`, top: `${Math.max(8, clampedY)}px` }}
-      className="fixed z-50 w-48 rounded-xl bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl py-1 text-xs select-none animate-in fade-in zoom-in-95 duration-100"
+      className="fixed z-[9999] w-48 rounded-xl bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl py-1 text-xs select-none animate-in fade-in zoom-in-95 duration-100"
     >
       {target && !isDir && (
         <>
@@ -298,4 +301,9 @@ export function ExplorerContextMenu({
       )}
     </div>
   );
+
+  if (typeof document !== "undefined" && document.body) {
+    return createPortal(menuContent, document.body);
+  }
+  return menuContent;
 }

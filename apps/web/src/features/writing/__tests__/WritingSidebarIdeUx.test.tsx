@@ -1,6 +1,7 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { WritingSidebar } from "../components/WritingSidebar";
+import { WritingEditorPane } from "../components/WritingEditorPane";
 import { useWritingStore } from "../stores/useWritingStore";
 import { draftsApi } from "../api/draftsApi";
 import type { WorkspaceFileNode } from "../types";
@@ -10,6 +11,7 @@ vi.mock("../api/draftsApi", () => ({
     listAssets: vi.fn().mockResolvedValue({ items: [], total: 0 }),
     listWorkspaceFiles: vi.fn(),
     getWorkspaceFileContent: vi.fn(),
+    getWorkspaceRawBlob: vi.fn(),
     saveWorkspaceFileContent: vi.fn(),
     createWorkspaceFolder: vi.fn(),
     renameWorkspaceEntry: vi.fn(),
@@ -65,13 +67,29 @@ describe("WritingSidebarIdeUx", () => {
       path: "figures",
       name: "figures",
       type: "directory",
-      children: [],
+      children: [
+        {
+          path: "figures/diagram.png",
+          name: "diagram.png",
+          type: "file",
+          size: 1024,
+          is_text: false,
+        },
+      ],
     },
     {
       path: "backup",
       name: "backup",
       type: "directory",
-      children: [],
+      children: [
+        {
+          path: "backup/model.bin",
+          name: "model.bin",
+          type: "file",
+          size: 2048,
+          is_text: false,
+        },
+      ],
     },
   ];
 
@@ -449,5 +467,125 @@ describe("WritingSidebarIdeUx", () => {
     fireEvent.click(copyPathItem);
 
     expect(writeTextSpy).toHaveBeenCalledWith("chapters/intro.tex");
+  });
+
+  it("14. ExplorerContextMenu is rendered via createPortal in document.body at z-[9999]", async () => {
+    render(<WritingSidebar />);
+
+    const introFile = screen.getByTestId("file-chapters-intro-tex");
+    fireEvent.contextMenu(introFile, { clientX: 200, clientY: 200 });
+
+    const menu = await screen.findByTestId("explorer-context-menu");
+    expect(menu).toBeInTheDocument();
+    expect(menu.parentElement).toBe(document.body);
+    expect(menu.className).toContain("z-[9999]");
+  });
+
+  it("15. folder rows have inline hover Delete button opening DeleteConfirmModal", async () => {
+    render(<WritingSidebar />);
+
+    const deleteFolderBtn = screen.getByTestId("delete-folder-chapters");
+    expect(deleteFolderBtn).toBeInTheDocument();
+
+    fireEvent.click(deleteFolderBtn);
+
+    const modal = await screen.findByTestId("delete-confirm-modal");
+    expect(modal).toBeInTheDocument();
+    expect(within(modal).getByText("chapters")).toBeInTheDocument();
+  });
+
+  it("16. Cut dims the cut row and displays feedback banner, and Copy Relative Path shows feedback", async () => {
+    Object.assign(navigator, {
+      clipboard: {
+        writeText: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+
+    render(<WritingSidebar />);
+
+    // 1. Cut chapters/intro.tex
+    const introFile = screen.getByTestId("file-chapters-intro-tex");
+    fireEvent.contextMenu(introFile, { clientX: 200, clientY: 200 });
+    const cutItem = await screen.findByTestId("ctx-menu-cut");
+    fireEvent.click(cutItem);
+
+    // Row should be dimmed
+    expect(introFile.className).toMatch(/opacity-(40|50)/);
+
+    // Explorer feedback pill/banner should be visible
+    const feedbackPill = await screen.findByTestId("explorer-feedback-banner");
+    expect(feedbackPill).toBeInTheDocument();
+    expect(feedbackPill).toHaveTextContent(/Cut/i);
+
+    // 2. Copy Relative Path shows feedback
+    fireEvent.contextMenu(introFile, { clientX: 200, clientY: 200 });
+    const copyPathItem = await screen.findByTestId("ctx-menu-copy-path");
+    fireEvent.click(copyPathItem);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-feedback-banner")).toHaveTextContent(/Copied path/i);
+    });
+  });
+
+  it("17. Rename inline input renders directly inside the target row", async () => {
+    render(<WritingSidebar />);
+
+    const introFile = screen.getByTestId("file-chapters-intro-tex");
+    fireEvent.contextMenu(introFile, { clientX: 200, clientY: 200 });
+
+    const renameItem = await screen.findByTestId("ctx-menu-rename");
+    fireEvent.click(renameItem);
+
+    const inlineInput = await screen.findByTestId("explorer-inline-input");
+    expect(inlineInput).toBeInTheDocument();
+    expect(introFile).toContainElement(inlineInput);
+  });
+
+  it("18. opening binary image asset (.png) calls draftsApi.getWorkspaceRawBlob and renders image-asset-viewer", async () => {
+    const fakeBlob = new Blob(["fake png bytes"], { type: "image/png" });
+    vi.mocked(draftsApi.getWorkspaceRawBlob).mockResolvedValueOnce(fakeBlob);
+
+    const createObjectURLSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:http://localhost/fake-img");
+    const revokeObjectURLSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+
+    useWritingStore.setState({
+      activeDraftId: "draft-ide-123",
+      activeFile: "figures/diagram.png",
+      openFiles: ["figures/diagram.png"],
+    });
+
+    const { unmount } = render(<WritingEditorPane />);
+
+    await waitFor(() => {
+      expect(draftsApi.getWorkspaceRawBlob).toHaveBeenCalledWith("draft-ide-123", "figures/diagram.png");
+    });
+
+    const viewer = await screen.findByTestId("image-asset-viewer");
+    expect(viewer).toBeInTheDocument();
+    expect(within(viewer).getByText("diagram.png")).toBeInTheDocument();
+
+    const img = screen.getByRole("img");
+    expect(img).toHaveAttribute("src", "blob:http://localhost/fake-img");
+
+    unmount();
+    expect(revokeObjectURLSpy).toHaveBeenCalledWith("blob:http://localhost/fake-img");
+
+    createObjectURLSpy.mockRestore();
+    revokeObjectURLSpy.mockRestore();
+  });
+
+  it("19. opening unsupported non-image binary (.bin) renders binary-asset-notice rather than blank textarea", async () => {
+    useWritingStore.setState({
+      activeDraftId: "draft-ide-123",
+      activeFile: "backup/model.bin",
+      openFiles: ["backup/model.bin"],
+    });
+
+    render(<WritingEditorPane />);
+
+    const notice = await screen.findByTestId("binary-asset-notice");
+    expect(notice).toBeInTheDocument();
+    expect(within(notice).getByText("model.bin")).toBeInTheDocument();
+    expect(screen.queryByTestId("writing-editor-textarea")).not.toBeInTheDocument();
   });
 });

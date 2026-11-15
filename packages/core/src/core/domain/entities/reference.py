@@ -87,7 +87,7 @@ def has_public_academic_identifier(reference: ResolvedAcademicReference) -> bool
 
 
 _ARXIV_PATTERN = re.compile(
-    r"(?i)(?:\barxiv(?:\.org/abs/|/abs/|[:\s]+|\s+preprint\s+(?:arxiv:)?|\.)|doi\.org/10\.\d+/arxiv\.)\s*"
+    r"(?i)(?:\barxiv(?:\.org/abs/|/abs/|[:\s]+|\s+preprint\s+(?:arxiv:)?|\.)|doi\.org/10\.\d+/arxiv\.|\bCoRR,?\s*abs/)\s*"
     r"([0-9]{4}\.[0-9]{4,5}(?:v[0-9]+)?|[a-z\-]+(?:\.[a-z\-]+)?/[0-9]{7})"
 )
 _DOI_PATTERN = re.compile(r"\b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)")

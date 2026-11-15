@@ -79,9 +79,9 @@ describe("KnowledgeGraphWorkspaceView Component", () => {
       expect(kgBadge.closest("div")).toHaveTextContent("1");
     });
 
-    // AI Graph Assistant is closed by default on page load
+    // AI Graph Assistant is closed by default on page load, floating FAB is absent
     expect(screen.queryByTestId("graph-assistant-pane")).not.toBeInTheDocument();
-    expect(screen.getByTestId("graph-assistant-fab")).toBeInTheDocument();
+    expect(screen.queryByTestId("graph-assistant-fab")).not.toBeInTheDocument();
 
     // No duplicate reload button in header toolbar
     expect(screen.queryByRole("button", { name: /Refresh/i })).not.toBeInTheDocument();
@@ -267,7 +267,7 @@ describe("KnowledgeGraphWorkspaceView Component", () => {
     await waitFor(() => {
       // Paper delta drawer is open, assistant container should be collapsed automatically on <1600px
       expect(screen.queryByTestId("graph-assistant-container")).not.toBeInTheDocument();
-      expect(screen.getByTestId("graph-assistant-fab")).toBeInTheDocument();
+      expect(screen.queryByTestId("graph-assistant-fab")).not.toBeInTheDocument();
     });
   });
 
