@@ -22,6 +22,8 @@ import type {
   DraftThreadResponse,
   DraftMessageItem,
   TimelineEventItem,
+  WorkspaceFileNode,
+  WorkspaceFileContent,
 } from "../types";
 
 export const draftsApi = {
@@ -582,6 +584,88 @@ export const draftsApi = {
     return options !== undefined
       ? this.streamDraftChat(id, prompt, callbacks, options)
       : this.streamDraftChat(id, prompt, callbacks);
+  },
+
+  /**
+   * GET /api/v1/drafts/{id}/files
+   * List files and folders in workspace.
+   */
+  async listWorkspaceFiles(id: string): Promise<WorkspaceFileNode[]> {
+    return apiClient<WorkspaceFileNode[]>(`/drafts/${id}/files`, {
+      method: "GET",
+    });
+  },
+
+  /**
+   * GET /api/v1/drafts/{id}/files/content?path={path}
+   * Get text content of a workspace file.
+   */
+  async getWorkspaceFileContent(
+    id: string,
+    path: string
+  ): Promise<WorkspaceFileContent> {
+    const searchParams = new URLSearchParams({ path });
+    return apiClient<WorkspaceFileContent>(
+      `/drafts/${id}/files/content?${searchParams.toString()}`,
+      {
+        method: "GET",
+      }
+    );
+  },
+
+  /**
+   * PUT /api/v1/drafts/{id}/files/content
+   * Save or overwrite content of a workspace file.
+   */
+  async saveWorkspaceFileContent(
+    id: string,
+    path: string,
+    content: string
+  ): Promise<WorkspaceFileContent> {
+    return apiClient<WorkspaceFileContent>(`/drafts/${id}/files/content`, {
+      method: "PUT",
+      body: JSON.stringify({ path, content }),
+    });
+  },
+
+  /**
+   * POST /api/v1/drafts/{id}/files/mkdir
+   * Create a directory in workspace.
+   */
+  async createWorkspaceFolder(
+    id: string,
+    path: string
+  ): Promise<WorkspaceFileNode> {
+    return apiClient<WorkspaceFileNode>(`/drafts/${id}/files/mkdir`, {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    });
+  },
+
+  /**
+   * POST /api/v1/drafts/{id}/files/rename
+   * Rename or move a workspace file or directory.
+   */
+  async renameWorkspaceEntry(
+    id: string,
+    oldPath: string,
+    newPath: string
+  ): Promise<WorkspaceFileNode> {
+    return apiClient<WorkspaceFileNode>(`/drafts/${id}/files/rename`, {
+      method: "POST",
+      body: JSON.stringify({ old_path: oldPath, new_path: newPath }),
+    });
+  },
+
+  /**
+   * DELETE /api/v1/drafts/{id}/files?path={path}
+   * Delete a file or directory in workspace.
+   */
+  async deleteWorkspaceEntry(id: string, path: string): Promise<void> {
+    const searchParams = new URLSearchParams({ path });
+    return apiClient<void>(`/drafts/${id}/files?${searchParams.toString()}`, {
+      method: "DELETE",
+    });
   },
 };
 

@@ -28,6 +28,11 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     editorTitle,
     editorContent,
     editorBibContent,
+    fileContents,
+    dirtyFiles,
+    fetchWorkspaceFiles,
+    openWorkspaceFile,
+    applyWorkspaceSync,
     workspaceMode,
     mobileActiveTab,
     setMobileActiveTab,
@@ -80,6 +85,13 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     },
     [searchParams, setSearchParams, setActiveThreadId, queryClient]
   );
+
+  // Load workspace files tree on mount
+  useEffect(() => {
+    if (activeDraftId && fetchWorkspaceFiles) {
+      fetchWorkspaceFiles(activeDraftId);
+    }
+  }, [activeDraftId, fetchWorkspaceFiles]);
 
   // Overleaf-style draggable splitters & navigation
   const [sidebarWidth, setSidebarWidth] = useState(240);
@@ -264,19 +276,50 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     };
   }, [isDraggingAssistant]);
 
-  // Save handler with OCC version tracking
+  // Save handler with OCC version tracking and multi-file flush
   const handleSave = useCallback(async () => {
     if (!activeDraftId || !draft) return;
     try {
       setSaving(true);
-      const updated = await draftsApi.updateDraft(activeDraftId, {
-        title: editorTitle,
-        content: editorContent,
-        bib_content: editorBibContent,
-        format: draft.format,
-        version: draft.version,
+      const isRootDirty =
+        dirtyFiles["main.tex"] ||
+        dirtyFiles["references.bib"] ||
+        editorContent !== draft.content ||
+        editorTitle !== draft.title;
+
+      let updated = draft;
+      if (isRootDirty || isDirty) {
+        updated = await draftsApi.updateDraft(activeDraftId, {
+          title: editorTitle,
+          content: fileContents["main.tex"] ?? editorContent,
+          bib_content: fileContents["references.bib"] ?? editorBibContent,
+          format: draft.format,
+          version: draft.version,
+        });
+        markSaved(updated);
+      }
+
+      // Save any other dirty workspace files
+      for (const [filePath, isFileDirty] of Object.entries(dirtyFiles)) {
+        if (
+          isFileDirty &&
+          filePath !== "main.tex" &&
+          filePath !== "references.bib" &&
+          draftsApi.saveWorkspaceFileContent
+        ) {
+          await draftsApi.saveWorkspaceFileContent(
+            activeDraftId,
+            filePath,
+            fileContents[filePath] ?? ""
+          );
+        }
+      }
+
+      // Clear dirty flags
+      useWritingStore.setState({
+        dirtyFiles: {},
+        isDirty: false,
       });
-      markSaved(updated);
     } catch (err) {
       console.error("Save draft failed:", err);
     } finally {
@@ -290,6 +333,9 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     editorTitle,
     editorContent,
     editorBibContent,
+    fileContents,
+    dirtyFiles,
+    isDirty,
     markSaved,
     setSaving,
   ]);
@@ -566,6 +612,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
               >
                 <WritingEditorPane
                   scrollToLine={targetScrollLine}
+                  onSave={handleSave}
                   onSelectionAddToChat={(buffer) => {
                     handleSelectionAddToChat(buffer);
                     if (typeof window !== "undefined" && window.innerWidth < 768) {
@@ -649,6 +696,14 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
               key={activeDraftId ?? "draft"}
               threadId={activeThreadId}
               onSelectThread={handleSelectThread}
+              onOpenWorkspaceFile={(filePath, line) => {
+                openWorkspaceFile(filePath, line);
+              }}
+              onWorkspaceSync={(sync) => {
+                if (activeDraftId) {
+                  applyWorkspaceSync(activeDraftId, sync);
+                }
+              }}
               onClose={() => {
                 setIsAssistantOpen(false);
                 if (mobileActiveTab === "assistant") {

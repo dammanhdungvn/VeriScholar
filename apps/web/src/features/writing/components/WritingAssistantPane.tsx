@@ -293,12 +293,13 @@ export function WritingAssistantPane({
             );
           },
           onWorkspaceSync: (sync) => {
-            onWorkspaceSyncProp?.(sync);
-            const storeState = useWritingStore.getState() as any;
-            if (typeof storeState.applyWorkspaceSync === "function") {
-              storeState.applyWorkspaceSync(sync);
-            } else if (typeof storeState.syncWorkspaceChanges === "function") {
-              storeState.syncWorkspaceChanges(sync);
+            if (onWorkspaceSyncProp) {
+              onWorkspaceSyncProp(sync);
+            } else {
+              const storeState = useWritingStore.getState() as any;
+              if (typeof storeState.applyWorkspaceSync === "function") {
+                storeState.applyWorkspaceSync(sync);
+              }
             }
           },
           onBadge: (badge) => {

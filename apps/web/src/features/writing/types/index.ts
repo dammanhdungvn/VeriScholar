@@ -214,5 +214,35 @@ export interface DraftMessageItem {
   created_at: string;
 }
 
+// =============================================================================
+// Workspace Multi-File IDE Types (/drafts/{id}/files...)
+// =============================================================================
+
+export interface WorkspaceFileNode {
+  path: string;
+  name: string;
+  type: "file" | "directory";
+  size?: number;
+  is_text?: boolean;
+  is_build_artifact?: boolean;
+  updated_at?: string;
+  children?: WorkspaceFileNode[] | null;
+}
+
+export interface WorkspaceFileContent {
+  path: string;
+  content: string;
+  total_lines: number;
+  size?: number;
+  version?: number | null;
+}
+
+export interface WorkspaceSyncEvent {
+  created_files?: string[];
+  updated_files?: string[];
+  deleted_files?: string[];
+}
+
+
 
 
