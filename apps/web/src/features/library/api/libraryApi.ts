@@ -12,6 +12,17 @@ import type {
   TechnicalDeltaResponse,
 } from "../types";
 
+/**
+ * Normalizes graph folderId from query parameters or function arguments.
+ * Returns null for "", undefined, or "all" (case-insensitive).
+ */
+export function normalizeGraphFolderId(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === "all") return null;
+  return trimmed;
+}
+
 export const libraryApi = {
   /**
    * Dual-level GraphRAG query: micro CTE traversal, macro community summaries, or hybrid
@@ -50,8 +61,10 @@ export const libraryApi = {
       folderId = folderIdOrOptions;
     }
 
+    const normalizedFolderId = normalizeGraphFolderId(folderId);
+
     const params = new URLSearchParams();
-    if (folderId) params.append("folder_id", folderId);
+    if (normalizedFolderId) params.append("folder_id", normalizedFolderId);
     if (!incSub) params.append("include_subfolders", "false");
     if (incBench) params.append("include_benchmarks", "true");
     const query = params.toString() ? `?${params.toString()}` : "";

@@ -86,7 +86,8 @@ export function KnowledgeGraphWorkspaceView({
   const includeSubfolders = useKnowledgeGraphStore((s) => s.includeSubfolders);
   const setIncludeSubfolders = useKnowledgeGraphStore((s) => s.setIncludeSubfolders);
 
-  const folderParam = searchParams.get("folder")?.trim() || null;
+  const rawFolder = searchParams.get("folder");
+  const folderParam = rawFolder && rawFolder.trim().toLowerCase() !== "all" ? rawFolder.trim() : null;
   const selectedFolderId = folderParam;
 
   useEffect(() => {
@@ -121,7 +122,13 @@ export function KnowledgeGraphWorkspaceView({
   const navigate = useNavigate();
   const [selectedNode, setSelectedNode] = useState<LibraryGraphNode | null>(null);
   const [selectedCommunityId, setSelectedCommunityId] = useState<number | null>(null);
-  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
+  const [isAssistantOpen, setIsAssistantOpen] = useState(Boolean(urlThreadId));
+
+  useEffect(() => {
+    if (urlThreadId) {
+      setIsAssistantOpen(true);
+    }
+  }, [urlThreadId]);
   const [assistantWidth, setAssistantWidth] = useState<number>(380);
   const [isDraggingAssistant, setIsDraggingAssistant] = useState<boolean>(false);
   const assistantContainerRef = useRef<HTMLDivElement | null>(null);

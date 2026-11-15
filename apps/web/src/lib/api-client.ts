@@ -89,7 +89,7 @@ export async function refreshAccessTokenQueued(): Promise<string | null> {
       refresh_token?: string;
       tokens?: { access_token: string; refresh_token?: string };
     }>;
-    const payload = body?.data;
+    const payload = body?.data ?? (body as unknown as { access_token?: string; refresh_token?: string; tokens?: { access_token: string; refresh_token?: string } });
     const newAccessToken = payload?.access_token || payload?.tokens?.access_token;
     const newRefreshToken = payload?.refresh_token || payload?.tokens?.refresh_token;
 
@@ -122,7 +122,7 @@ export async function refreshAccessTokenQueued(): Promise<string | null> {
   }
 }
 
-async function fetchWithAuthRetry(endpoint: string, options: RequestInit = {}): Promise<Response> {
+export async function fetchWithAuthRetry(endpoint: string, options: RequestInit = {}): Promise<Response> {
   const url = resolveApiUrl(endpoint);
   const headers = buildHeaders(options);
 
@@ -277,13 +277,7 @@ export async function apiClientWithHeaders<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<ApiResponseWithHeaders<T>> {
-  const url = resolveApiUrl(endpoint);
-  const headers = buildHeaders(options);
-
-  const response = await fetch(url, {
-    ...options,
-    headers,
-  });
+  const response = await fetchWithAuthRetry(endpoint, options);
 
   if (response.status === 204) {
     return {
@@ -312,13 +306,7 @@ export async function apiClientWithMeta<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<ApiPaginatedResult<T>> {
-  const url = resolveApiUrl(endpoint);
-  const headers = buildHeaders(options);
-
-  const response = await fetch(url, {
-    ...options,
-    headers,
-  });
+  const response = await fetchWithAuthRetry(endpoint, options);
 
   if (!response.ok) {
     await handleResponseError(response);
@@ -339,13 +327,7 @@ export async function apiClientBlob(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<Blob> {
-  const url = resolveApiUrl(endpoint);
-  const headers = buildHeaders(options);
-
-  const response = await fetch(url, {
-    ...options,
-    headers,
-  });
+  const response = await fetchWithAuthRetry(endpoint, options);
 
   if (!response.ok) {
     await handleResponseError(response);
