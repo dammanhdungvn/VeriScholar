@@ -63,6 +63,8 @@ export interface SessionHistoryItem {
   folder_id?: string | null;
   target_route?: string;
   message_count?: number;
+  draft_title?: string | null;
+  folder_name?: string | null;
   created_at: string;
   updated_at: string;
 }

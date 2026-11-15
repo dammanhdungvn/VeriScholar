@@ -4,6 +4,8 @@ import { MemoryRouter } from "react-router-dom";
 import { DashboardTaskbar } from "../components/DashboardTaskbar";
 import { useAuthStore } from "@/features/auth/stores/useAuthStore";
 import { useDashboardStore } from "../stores/useDashboardStore";
+import { sessionsApi } from "@/features/sessions/api/sessionsApi";
+import * as dashboardSessionsModule from "../hooks/useDashboardSessions";
 import type { SessionItem } from "@/types/dashboard";
 
 const mockNavigate = vi.fn();
@@ -343,5 +345,112 @@ describe("Taskbar Omnichannel Filter & 3-Zone Cabinet Layout", () => {
     expect(screen.queryByText("Untitled Research Paper — prompt repeat")).not.toBeInTheDocument();
     expect(screen.queryByText("Untitled Research Paper — prompt fail")).not.toBeInTheDocument();
     expect(screen.getByText("Another Manuscript")).toBeInTheDocument();
+  });
+
+  it("collapses multiple active writing threads for the same draft_id to the most recently updated entry", () => {
+    const activeWritingDups: SessionItem[] = [
+      {
+        id: "w-older-active",
+        title: "Older Active Discussion",
+        document_ids: [],
+        workspace_type: "writing",
+        draft_id: "draft-shared",
+        message_count: 5,
+        version: 1,
+        is_archived: false,
+        created_at: "2026-11-14T09:00:00Z",
+        updated_at: "2026-11-14T09:00:00Z",
+      },
+      {
+        id: "w-newer-active",
+        title: "Newer Active Discussion",
+        document_ids: [],
+        workspace_type: "writing",
+        draft_id: "draft-shared",
+        message_count: 3,
+        version: 1,
+        is_archived: false,
+        created_at: "2026-11-14T11:00:00Z",
+        updated_at: "2026-11-14T11:00:00Z",
+      },
+    ];
+
+    render(
+      <MemoryRouter>
+        <DashboardTaskbar sessions={activeWritingDups} />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText("Newer Active Discussion")).toBeInTheDocument();
+    expect(screen.queryByText("Older Active Discussion")).not.toBeInTheDocument();
+  });
+
+  it("shows Archive button in context menu and calls batchArchiveSessions([id], true)", async () => {
+    const batchArchiveSpy = vi.spyOn(sessionsApi, "batchArchiveSessions").mockResolvedValue({
+      affected_count: 1,
+      ids: ["session-to-archive"],
+    });
+
+    const sessions: SessionItem[] = [
+      {
+        id: "session-to-archive",
+        title: "Paper Discussion To Archive",
+        document_ids: [],
+        workspace_type: "reading",
+        version: 1,
+        is_archived: false,
+        created_at: "2026-11-14T10:00:00Z",
+        updated_at: "2026-11-14T10:00:00Z",
+      },
+    ];
+
+    render(
+      <MemoryRouter>
+        <DashboardTaskbar sessions={sessions} />
+      </MemoryRouter>
+    );
+
+    const moreBtn = screen.getByTestId("session-more-btn-session-to-archive");
+    fireEvent.click(moreBtn);
+
+    const archiveBtn = screen.getByTestId("session-archive-btn-session-to-archive");
+    expect(archiveBtn).toBeInTheDocument();
+    expect(archiveBtn).toHaveTextContent(/Archive/i);
+
+    fireEvent.click(archiveBtn);
+
+    expect(batchArchiveSpy).toHaveBeenCalledWith(["session-to-archive"], true);
+  });
+
+  it("useDashboardSessions defaults to includeArchived: false and switches to includeArchived: true only when Filter -> Archived is active", () => {
+    const useDashboardSessionsSpy = vi.spyOn(dashboardSessionsModule, "useDashboardSessions").mockReturnValue({
+      sessions: [],
+      activeSession: undefined,
+      activeSessionId: undefined,
+      isLoading: false,
+      error: null,
+      createSession: vi.fn(),
+      deleteSession: vi.fn(),
+      updateTitle: vi.fn(),
+      selectSession: vi.fn(),
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardTaskbar />
+      </MemoryRouter>
+    );
+
+    // Initial render: includeArchived should be false
+    expect(useDashboardSessionsSpy).toHaveBeenCalledWith({ includeArchived: false });
+
+    // Open filter popover and choose Archived
+    const filterBtn = screen.getByTestId("recents-filter-btn");
+    fireEvent.click(filterBtn);
+    const archivedItem = screen.getByRole("menuitem", { name: /archived/i });
+    fireEvent.click(archivedItem);
+
+    // When Filter -> Archived is active: includeArchived should be true
+    expect(useDashboardSessionsSpy).toHaveBeenCalledWith({ includeArchived: true });
   });
 });

@@ -26,6 +26,9 @@ export interface ListSessionsParams {
   page?: number;
   per_page?: number;
   include_archived?: boolean;
+  archived_only?: boolean;
+  archivedOnly?: boolean;
+  q?: string;
   workspace_type?: "all" | "reading" | "writing" | "graph";
   draft_id?: string;
   folder_id?: string;
@@ -84,6 +87,9 @@ export const sessionsApi = {
     if (params.page !== undefined) query.set("page", String(params.page));
     if (params.per_page !== undefined) query.set("per_page", String(params.per_page));
     if (params.include_archived !== undefined) query.set("include_archived", String(params.include_archived));
+    const archivedOnly = params.archived_only ?? params.archivedOnly;
+    if (archivedOnly !== undefined) query.set("archived_only", String(archivedOnly));
+    if (params.q) query.set("q", params.q);
     if (params.workspace_type !== undefined) query.set("workspace_type", params.workspace_type);
     if (params.draft_id !== undefined) query.set("draft_id", params.draft_id);
     if (params.folder_id !== undefined) query.set("folder_id", params.folder_id);

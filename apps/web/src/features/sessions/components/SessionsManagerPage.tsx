@@ -1,5 +1,5 @@
-import { useState, useMemo, useRef, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState, useMemo, useEffect, useRef } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import {
   BookOpen,
   PenTool,
@@ -8,7 +8,6 @@ import {
   Plus,
   Check,
   X,
-  MoreHorizontal,
   Archive,
   ArchiveRestore,
   Trash2,
@@ -16,9 +15,12 @@ import {
   MessageSquare,
   CheckSquare,
   ExternalLink,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { SessionHistoryItem, WorkspaceType } from "@/types/session";
+import type { ListSessionsParams } from "../api/sessionsApi";
 import {
   useSessionsList,
   useBatchDeleteSessionsMutation,
@@ -28,7 +30,10 @@ import {
 
 type FilterTab = "all" | "reading" | "writing" | "graph" | "archived";
 
-const SESSIONS_PAGE_PARAMS = { include_archived: true, per_page: 100 };
+interface SessionsManagerPageProps {
+  initialPage?: number;
+  initialPerPage?: number;
+}
 
 function formatRelativeTime(dateString?: string): string {
   if (!dateString) return "";
@@ -74,25 +79,37 @@ function getWorkspaceBadge(workspaceType?: WorkspaceType) {
   }
 }
 
-export function SessionsManagerPage() {
+function getTargetRoute(session: SessionHistoryItem): string {
+  if (session.target_route) return session.target_route;
+  if (session.workspace_type === "writing") {
+    return session.draft_id
+      ? `/writing/${session.draft_id}?thread=${session.id}`
+      : `/writing?thread=${session.id}`;
+  }
+  if (session.workspace_type === "graph") {
+    return `/graph?folder=${session.folder_id ?? "all"}&thread=${session.id}`;
+  }
+  return `/reading/${session.id}`;
+}
+
+export function SessionsManagerPage({
+  initialPage = 1,
+  initialPerPage = 15,
+}: SessionsManagerPageProps = {}) {
   const navigate = useNavigate();
 
-  // Queries & Mutations
-  const { data, isLoading } = useSessionsList(SESSIONS_PAGE_PARAMS);
-  const sessions: SessionHistoryItem[] = useMemo(() => data?.data ?? [], [data?.data]);
-
-  const batchDeleteMutation = useBatchDeleteSessionsMutation();
-  const batchArchiveMutation = useBatchArchiveSessionsMutation();
-  const updateMetadataMutation = useUpdateSessionMetadataMutation();
-
-  // Local state
+  // Local state for pagination, filtering, searching
+  const [page, setPage] = useState<number>(initialPage);
+  const [perPage, setPerPage] = useState<number>(initialPerPage);
   const [activeFilter, setActiveFilter] = useState<FilterTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+
+  // Selection mode & batch actions
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
-  // Context menu & action state
-  const [activeMenuSessionId, setActiveMenuSessionId] = useState<string | null>(null);
+  // Inline rename state
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   const [isSubmittingRename, setIsSubmittingRename] = useState(false);
@@ -100,20 +117,53 @@ export function SessionsManagerPage() {
   // Delete modal state
   const [confirmDeleteIds, setConfirmDeleteIds] = useState<string[] | null>(null);
 
-  const menuRef = useRef<HTMLDivElement>(null);
-
+  // Debounce search query by 300ms
   useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setActiveMenuSessionId(null);
-      }
-    }
-    if (activeMenuSessionId) {
-      document.addEventListener("mousedown", handleClickOutside);
-      return () => document.removeEventListener("mousedown", handleClickOutside);
-    }
-  }, [activeMenuSessionId]);
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
+  // Reset page = 1 on filter, perPage, or debouncedSearch changes (skip initial mount)
+  const isFirstMountRef = useRef(true);
+  useEffect(() => {
+    if (isFirstMountRef.current) {
+      isFirstMountRef.current = false;
+      return;
+    }
+    setPage(1);
+  }, [activeFilter, perPage, debouncedSearch]);
+
+  // Query Params
+  const queryParams: ListSessionsParams = useMemo(() => {
+    const isArchived = activeFilter === "archived";
+    return {
+      page,
+      per_page: perPage,
+      workspace_type: !isArchived && activeFilter !== "all" ? activeFilter : undefined,
+      archived_only: isArchived,
+      include_archived: isArchived,
+      q: debouncedSearch.trim() || undefined,
+    };
+  }, [page, perPage, activeFilter, debouncedSearch]);
+
+  const { data, isLoading, isError, error, refetch } = useSessionsList(queryParams);
+  const rawSessions: SessionHistoryItem[] = useMemo(() => data?.data ?? [], [data?.data]);
+  const meta = data?.meta;
+
+  const batchDeleteMutation = useBatchDeleteSessionsMutation();
+  const batchArchiveMutation = useBatchArchiveSessionsMutation();
+  const updateMetadataMutation = useUpdateSessionMetadataMutation();
+
+  // Auto-clamp page down if meta.total_pages > 0 and page > meta.total_pages
+  useEffect(() => {
+    if (meta?.total_pages !== undefined && meta.total_pages > 0 && page > meta.total_pages) {
+      setPage(meta.total_pages);
+    }
+  }, [meta?.total_pages, page]);
+
+  // Escape listener for delete modal
   useEffect(() => {
     if (!confirmDeleteIds || confirmDeleteIds.length === 0) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -125,9 +175,9 @@ export function SessionsManagerPage() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [confirmDeleteIds]);
 
-  // Filtered session list
+  // Client-side filtering ensures synchronous responsiveness with search input and filter tabs
   const filteredSessions = useMemo(() => {
-    return sessions.filter((session) => {
+    return rawSessions.filter((session) => {
       // 1. Workspace / Archive filter
       if (activeFilter === "archived") {
         if (!session.is_archived) return false;
@@ -145,12 +195,19 @@ export function SessionsManagerPage() {
       // 2. Title search filter
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
-        return session.title.toLowerCase().includes(q);
+        return (
+          session.title?.toLowerCase().includes(q) ||
+          session.draft_title?.toLowerCase().includes(q) ||
+          session.folder_name?.toLowerCase().includes(q)
+        );
       }
 
       return true;
     });
-  }, [sessions, activeFilter, searchQuery]);
+  }, [rawSessions, activeFilter, searchQuery]);
+
+  const totalPages = meta?.total_pages ?? Math.max(1, Math.ceil(filteredSessions.length / perPage));
+  const totalCount = meta?.total ?? filteredSessions.length;
 
   const allVisibleSelected =
     filteredSessions.length > 0 &&
@@ -158,19 +215,7 @@ export function SessionsManagerPage() {
 
   // Navigation router
   const handleNavigateToSession = (session: SessionHistoryItem) => {
-    if (session.target_route) {
-      navigate(session.target_route);
-    } else if (session.workspace_type === "writing") {
-      navigate(
-        session.draft_id
-          ? `/writing/${session.draft_id}?thread=${session.id}`
-          : `/writing?thread=${session.id}`
-      );
-    } else if (session.workspace_type === "graph") {
-      navigate(`/graph?folder=${session.folder_id ?? "all"}&thread=${session.id}`);
-    } else {
-      navigate(`/reading/${session.id}`);
-    }
+    navigate(getTargetRoute(session));
   };
 
   // Selection toggles
@@ -231,6 +276,9 @@ export function SessionsManagerPage() {
       confirmDeleteIds.forEach((id) => next.delete(id));
       return next;
     });
+    if (filteredSessions.length <= confirmDeleteIds.length && page > 1) {
+      setPage((p) => Math.max(1, p - 1));
+    }
     setConfirmDeleteIds(null);
     if (isSelectionMode && selectedIds.size <= confirmDeleteIds.length) {
       setIsSelectionMode(false);
@@ -239,7 +287,6 @@ export function SessionsManagerPage() {
 
   // Inline rename
   const handleStartRename = (session: SessionHistoryItem) => {
-    setActiveMenuSessionId(null);
     setEditingSessionId(session.id);
     setEditingTitle(session.title);
   };
@@ -264,6 +311,18 @@ export function SessionsManagerPage() {
     }
   };
 
+  // Row archive / restore with last-item page-shrink clamp
+  const handleRowArchive = async (session: SessionHistoryItem) => {
+    const isArchiving = !session.is_archived;
+    await batchArchiveMutation.mutateAsync({
+      ids: [session.id],
+      isArchived: isArchiving,
+    });
+    if (filteredSessions.length <= 1 && page > 1) {
+      setPage((p) => Math.max(1, p - 1));
+    }
+  };
+
   const filterTabs: Array<{ id: FilterTab; label: string }> = [
     { id: "all", label: "All" },
     { id: "reading", label: "Reading" },
@@ -272,8 +331,119 @@ export function SessionsManagerPage() {
     { id: "archived", label: "Archived" },
   ];
 
+  const getPageNumbers = (current: number, total: number): (number | "...")[] => {
+    if (total <= 7) {
+      return Array.from({ length: Math.max(1, total) }, (_, i) => i + 1);
+    }
+    const pages: (number | "...")[] = [1];
+    const start = Math.max(2, current - 1);
+    const end = Math.min(total - 1, current + 1);
+
+    if (start > 2) {
+      pages.push("...");
+    }
+    for (let i = start; i <= end; i++) {
+      pages.push(i);
+    }
+    if (end < total - 1) {
+      pages.push("...");
+    }
+    pages.push(total);
+    return pages;
+  };
+
+  const renderPagination = () => {
+    if (filteredSessions.length === 0) return null;
+
+    return (
+      <div
+        data-testid="sessions-pagination-bar"
+        className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-[#ece8df] dark:border-[#282622]"
+      >
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-muted dark:text-zinc-400 font-mono">
+            Page {page} / {totalPages}
+          </span>
+          <div className="flex items-center gap-1.5 pl-2 border-l border-[#ece8df] dark:border-[#282622]">
+            <label htmlFor="sessions-page-size-select" className="text-xs text-muted dark:text-zinc-400">
+              Per page:
+            </label>
+            <select
+              id="sessions-page-size-select"
+              data-testid="page-size-selector"
+              aria-label="Items per page"
+              value={perPage}
+              onChange={(e) => {
+                setPerPage(Number(e.target.value));
+                setPage(1);
+              }}
+              className="h-7 px-2 text-xs rounded-lg border border-[#e2dcd2] dark:border-[#302d28] bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 outline-none focus:border-coral-500 transition-colors cursor-pointer"
+            >
+              <option value={15}>15</option>
+              <option value={30}>30</option>
+              <option value={50}>50</option>
+              <option value={100}>100</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="sessions-pagination-prev"
+            disabled={page <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer flex items-center gap-1"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+            <span>Prev</span>
+          </button>
+
+          <div className="flex items-center gap-1">
+            {getPageNumbers(page, totalPages).map((p, idx) =>
+              p === "..." ? (
+                <span
+                  key={`ellipsis-${idx}`}
+                  className="px-2 text-xs text-muted dark:text-zinc-500"
+                >
+                  …
+                </span>
+              ) : (
+                <button
+                  key={`page-${p}`}
+                  type="button"
+                  data-testid={`sessions-page-btn-${p}`}
+                  onClick={() => setPage(p)}
+                  className={cn(
+                    "min-w-8 h-8 px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center justify-center",
+                    page === p
+                      ? "bg-coral-500 text-white shadow-xs font-semibold"
+                      : "border border-[#e2dcd2] dark:border-[#302d28] text-ink dark:text-zinc-300 hover:bg-[#ece8df] dark:hover:bg-[#282622]"
+                  )}
+                >
+                  {p}
+                </button>
+              )
+            )}
+          </div>
+
+          <button
+            type="button"
+            data-testid="sessions-pagination-next"
+            disabled={page >= totalPages}
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            className="h-8 px-2.5 rounded-lg border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#ece8df] dark:hover:bg-[#282622] transition-colors cursor-pointer flex items-center gap-1"
+          >
+            <span>Next</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   return (
-    <div className="bg-[#faf9f5] dark:bg-[#181715] min-h-screen text-ink dark:text-zinc-100 p-4 sm:p-8 max-w-4xl mx-auto space-y-6">
+    <div className="bg-[#faf9f5] dark:bg-[#181715] min-h-screen text-ink dark:text-zinc-100 p-4 sm:p-8 max-w-5xl mx-auto space-y-6">
       {/* Header Container */}
       <div className="border-b border-[#ece7de] dark:border-[#2a2723] pb-5 space-y-4">
         {!isSelectionMode ? (
@@ -284,7 +454,11 @@ export function SessionsManagerPage() {
                 Chats & Tasks
               </h1>
               <p className="text-xs text-muted dark:text-zinc-400 mt-1 font-sans">
-                {isLoading ? "Loading sessions..." : `${filteredSessions.length} ${filteredSessions.length === 1 ? "session" : "sessions"}`}
+                {isError
+                  ? "Error loading sessions"
+                  : isLoading
+                  ? "Loading sessions..."
+                  : `${totalCount} ${totalCount === 1 ? "session" : "sessions"}`}
               </p>
             </div>
 
@@ -333,7 +507,7 @@ export function SessionsManagerPage() {
                 type="button"
                 onClick={handleBulkArchive}
                 disabled={selectedIds.size === 0}
-                title={activeFilter === "archived" ? "Khôi phục các phiên đã chọn" : "Lưu trữ các phiên đã chọn"}
+                title={activeFilter === "archived" ? "Restore selected sessions" : "Archive selected sessions"}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-[#e5dfd4] dark:border-[#38332c] bg-[#faf9f5] dark:bg-[#181715] hover:bg-[#f4efe6] dark:hover:bg-[#282521] text-ink dark:text-zinc-200 disabled:opacity-40 transition-colors cursor-pointer"
               >
                 {activeFilter === "archived" ? (
@@ -354,7 +528,7 @@ export function SessionsManagerPage() {
                 data-testid="batch-delete-btn"
                 onClick={handleOpenBatchDelete}
                 disabled={selectedIds.size === 0}
-                title="Xóa các phiên đã chọn"
+                title="Delete selected sessions"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-rose-500 hover:bg-rose-500/10 border border-rose-200 dark:border-rose-900/40 bg-[#faf9f5] dark:bg-[#181715] disabled:opacity-40 transition-colors cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -364,7 +538,7 @@ export function SessionsManagerPage() {
               <button
                 type="button"
                 onClick={handleExitSelectionMode}
-                title="Thoát chế độ chọn"
+                title="Exit selection mode"
                 className="p-1.5 rounded-xl text-muted hover:text-ink dark:hover:text-zinc-100 hover:bg-[#f4efe6] dark:hover:bg-[#282521] transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -420,247 +594,334 @@ export function SessionsManagerPage() {
         </div>
       </div>
 
-      {/* Sessions List */}
-      <div className="space-y-1.5">
-        {isLoading ? (
-          <div className="py-12 text-center text-xs text-muted dark:text-zinc-500 font-sans">
-            Loading sessions...
-          </div>
-        ) : filteredSessions.length === 0 ? (
-          <div className="py-16 text-center space-y-2">
-            <p className="text-sm font-serif text-muted dark:text-zinc-400">
-              {searchQuery.trim()
-                ? "No matching sessions found"
-                : activeFilter === "archived"
-                ? "No archived sessions"
-                : "No sessions yet"}
-            </p>
-            {searchQuery.trim() && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery("")}
-                className="text-xs text-coral-600 dark:text-coral-400 hover:underline cursor-pointer"
-              >
-                Clear search filter
-              </button>
-            )}
-          </div>
-        ) : (
-          filteredSessions.map((session) => {
-            const isSelected = selectedIds.has(session.id);
-            const isEditing = editingSessionId === session.id;
-            const isMenuOpen = activeMenuSessionId === session.id;
-            const badge = getWorkspaceBadge(session.workspace_type);
-            const BadgeIcon = badge.icon;
-
-            return (
-              <div
-                key={session.id}
-                onClick={() => {
-                  if (isSelectionMode) {
-                    handleToggleSelect(session.id);
-                  } else if (!isEditing) {
-                    handleNavigateToSession(session);
-                  }
-                }}
-                className={cn(
-                  "group relative flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border transition-all cursor-pointer",
-                  isSelected
-                    ? "bg-coral-50/50 dark:bg-coral-950/20 border-coral-500/50 shadow-2xs"
-                    : "bg-white dark:bg-[#201e1b] border-[#ece7de] dark:border-[#2f2c27] hover:border-coral-500/40 hover:shadow-xs"
-                )}
-              >
-                <div className="flex items-center gap-3 min-w-0 flex-1">
-                  {/* Selection Checkbox */}
+      {/* Main Content Area */}
+      {isError ? (
+        <div
+          data-testid="sessions-error-panel"
+          className="p-8 text-center rounded-2xl border border-rose-200 dark:border-rose-900/40 bg-rose-50/50 dark:bg-rose-950/20 space-y-3"
+        >
+          <p className="text-sm font-semibold text-rose-700 dark:text-rose-400">
+            Failed to load sessions
+          </p>
+          <p className="text-xs text-muted dark:text-zinc-400 font-sans">
+            {(error as Error)?.message || "An unexpected error occurred while fetching sessions."}
+          </p>
+          <button
+            type="button"
+            data-testid="sessions-retry-btn"
+            onClick={() => refetch()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-white bg-coral-500 hover:bg-coral-600 transition-colors shadow-xs cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      ) : isLoading ? (
+        <div className="py-12 text-center text-xs text-muted dark:text-zinc-500 font-sans">
+          Loading sessions...
+        </div>
+      ) : filteredSessions.length === 0 ? (
+        <div className="py-16 text-center space-y-2">
+          <p className="text-sm font-serif text-muted dark:text-zinc-400">
+            {searchQuery.trim()
+              ? "No matching sessions found"
+              : activeFilter === "archived"
+              ? "No archived sessions"
+              : "No sessions yet"}
+          </p>
+          {searchQuery.trim() && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              className="text-xs text-coral-600 dark:text-coral-400 hover:underline cursor-pointer"
+            >
+              Clear search filter
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="bg-white/95 dark:bg-[#1f1d1a]/90 backdrop-blur-md rounded-2xl border border-[#e8e4dc]/80 dark:border-[#2a2824]/80 overflow-hidden shadow-2xs">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f8f6f0] dark:bg-[#181715] text-muted dark:text-zinc-400 font-medium">
                   {isSelectionMode && (
-                    <div
-                      role="checkbox"
-                      aria-checked={isSelected}
-                      tabIndex={0}
+                    <th className="py-3 px-4 w-10 text-center">
+                      <span className="sr-only">Select</span>
+                    </th>
+                  )}
+                  <th className="py-3 px-4 w-28">Workspace</th>
+                  <th className="py-3 px-4">Session</th>
+                  <th className="py-3 px-4 w-24 text-center">Messages</th>
+                  <th className="py-3 px-4 w-32">Updated</th>
+                  <th className="py-3 px-4 w-36 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#f0eae1] dark:divide-[#282622]">
+                {filteredSessions.map((session) => {
+                  const isSelected = selectedIds.has(session.id);
+                  const isEditing = editingSessionId === session.id;
+                  const badge = getWorkspaceBadge(session.workspace_type);
+                  const BadgeIcon = badge.icon;
+                  const targetRoute = getTargetRoute(session);
+
+                  return (
+                    <tr
+                      key={session.id}
                       onClick={(e) => {
-                        e.stopPropagation();
-                        handleToggleSelect(session.id);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === " " || e.key === "Enter") {
-                          e.preventDefault();
+                        if (isSelectionMode) {
                           handleToggleSelect(session.id);
+                          return;
                         }
+                        const sel = window.getSelection()?.toString();
+                        if (sel && sel.trim().length > 0) return;
+                        if ((e.target as HTMLElement).closest("button, input, a")) return;
+                        handleNavigateToSession(session);
                       }}
                       className={cn(
-                        "w-4 h-4 rounded border flex items-center justify-center transition-colors cursor-pointer shrink-0",
-                        isSelected
-                          ? "bg-coral-500 border-coral-500 text-white"
-                          : "border-[#cfc9be] dark:border-[#423d35] hover:border-coral-400 bg-transparent"
+                        "hover:bg-[#fbf9f5] dark:hover:bg-[#252320] transition-colors cursor-pointer group",
+                        isSelected && "bg-coral-50/50 dark:bg-coral-950/20"
                       )}
                     >
-                      {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                    </div>
-                  )}
-
-                  {/* Workspace Micro-Pill */}
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full border shrink-0",
-                      badge.badgeClass
-                    )}
-                  >
-                    <BadgeIcon className="w-3 h-3" />
-                    <span>{badge.label}</span>
-                  </span>
-
-                  {/* Session Title or Inline Rename */}
-                  {isEditing ? (
-                    <div
-                      className="flex items-center gap-1.5 flex-1 min-w-0"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <input
-                        type="text"
-                        autoFocus
-                        value={editingTitle}
-                        onChange={(e) => setEditingTitle(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") handleSaveRename(session);
-                          if (e.key === "Escape") setEditingSessionId(null);
-                        }}
-                        disabled={isSubmittingRename}
-                        className="flex-1 bg-surface-cream dark:bg-[#282622] px-2 py-1 rounded-lg border border-coral-500 text-xs text-ink dark:text-zinc-100 outline-none min-w-0"
-                      />
-                      <button
-                        type="button"
-                        disabled={isSubmittingRename}
-                        onClick={() => handleSaveRename(session)}
-                        className="p-1 text-emerald-600 hover:bg-emerald-500/10 rounded cursor-pointer"
-                        title="Lưu (Enter)"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingSessionId(null)}
-                        className="p-1 text-muted hover:text-ink rounded cursor-pointer"
-                        title="Hủy (Esc)"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ) : (
-                    <span className="font-serif font-semibold text-xs sm:text-sm text-ink dark:text-zinc-100 truncate flex-1 min-w-0">
-                      {session.title || "Untitled Session"}
-                    </span>
-                  )}
-                </div>
-
-                {/* Right Metadata & Action Menu */}
-                {!isEditing && (
-                  <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-                    {/* Message Count Badge */}
-                    {session.message_count !== undefined && session.message_count > 0 && (
-                      <span
-                        title={`${session.message_count} tin nhắn`}
-                        className="hidden sm:inline-flex items-center gap-1 text-[10px] text-muted dark:text-zinc-400 bg-[#f4efe6] dark:bg-[#282622] px-1.5 py-0.5 rounded-full"
-                      >
-                        <MessageSquare className="w-2.5 h-2.5" />
-                        <span>{session.message_count}</span>
-                      </span>
-                    )}
-
-                    {/* Updated Relative Timestamp */}
-                    <span className="text-[11px] text-muted/80 dark:text-zinc-500 whitespace-nowrap">
-                      {formatRelativeTime(session.updated_at || session.created_at)}
-                    </span>
-
-                    {/* Action Menu (...) */}
-                    <div className="relative" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        type="button"
-                        data-testid={`session-actions-${session.id}`}
-                        aria-label={`Options for ${session.title}`}
-                        onClick={() =>
-                          setActiveMenuSessionId(isMenuOpen ? null : session.id)
-                        }
-                        className={cn(
-                          "w-7 h-7 rounded-lg flex items-center justify-center text-muted hover:text-ink dark:hover:text-zinc-100 hover:bg-[#eae4d8] dark:hover:bg-[#2d2a25] transition-colors cursor-pointer",
-                          isMenuOpen ? "bg-[#eae4d8] dark:bg-[#2d2a25] text-ink dark:text-zinc-100" : ""
-                        )}
-                      >
-                        <MoreHorizontal className="w-3.5 h-3.5" />
-                      </button>
-
-                      {isMenuOpen && (
-                        <div
-                          ref={menuRef}
-                          className="absolute right-0 top-full mt-1 z-50 w-44 p-1 rounded-xl bg-white dark:bg-[#201e1b] border border-[#e5dfd4] dark:border-[#38332c] shadow-xl text-xs select-none animate-in fade-in zoom-in-95 duration-100 space-y-0.5"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveMenuSessionId(null);
-                              handleNavigateToSession(session);
+                      {/* Checkbox cell in selection mode */}
+                      {isSelectionMode && (
+                        <td className="py-3 px-4 text-center">
+                          <div
+                            role="checkbox"
+                            aria-checked={isSelected}
+                            tabIndex={0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleSelect(session.id);
                             }}
-                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-ink dark:text-zinc-200 hover:bg-[#f4efe6] dark:hover:bg-[#2c2925] transition-colors cursor-pointer"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5 text-zinc-500" />
-                            <span>Open</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleStartRename(session)}
-                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-ink dark:text-zinc-200 hover:bg-[#f4efe6] dark:hover:bg-[#2c2925] transition-colors cursor-pointer"
-                          >
-                            <Pencil className="w-3.5 h-3.5 text-zinc-500" />
-                            <span>Rename</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              setActiveMenuSessionId(null);
-                              await batchArchiveMutation.mutateAsync({
-                                ids: [session.id],
-                                isArchived: !session.is_archived,
-                              });
+                            onKeyDown={(e) => {
+                              if (e.key === " " || e.key === "Enter") {
+                                e.preventDefault();
+                                handleToggleSelect(session.id);
+                              }
                             }}
-                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-ink dark:text-zinc-200 hover:bg-[#f4efe6] dark:hover:bg-[#2c2925] transition-colors cursor-pointer"
-                          >
-                            {session.is_archived ? (
-                              <>
-                                <ArchiveRestore className="w-3.5 h-3.5 text-zinc-500" />
-                                <span>Restore</span>
-                              </>
-                            ) : (
-                              <>
-                                <Archive className="w-3.5 h-3.5 text-zinc-500" />
-                                <span>Archive</span>
-                              </>
+                            className={cn(
+                              "w-4 h-4 mx-auto rounded border flex items-center justify-center transition-colors cursor-pointer shrink-0",
+                              isSelected
+                                ? "bg-coral-500 border-coral-500 text-white"
+                                : "border-[#cfc9be] dark:border-[#423d35] hover:border-coral-400 bg-transparent"
                             )}
-                          </button>
+                          >
+                            {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                          </div>
+                        </td>
+                      )}
 
-                          <div className="my-1 border-t border-[#ece7de] dark:border-[#2f2c27]" />
+                      {/* Workspace Badge */}
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span
+                          className={cn(
+                            "inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full border shrink-0",
+                            badge.badgeClass
+                          )}
+                        >
+                          <BadgeIcon className="w-3 h-3" />
+                          <span>{badge.label}</span>
+                        </span>
+                      </td>
 
+                      {/* Session Title & Metadata */}
+                      <td className="py-3 px-4 font-medium text-ink dark:text-zinc-200">
+                        {isEditing ? (
+                          <div
+                            className="flex items-center gap-1.5 min-w-0 max-w-md"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editingTitle}
+                              onChange={(e) => setEditingTitle(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") handleSaveRename(session);
+                                if (e.key === "Escape") setEditingSessionId(null);
+                              }}
+                              disabled={isSubmittingRename}
+                              className="flex-1 bg-surface-cream dark:bg-[#282622] px-2 py-1 rounded-lg border border-coral-500 text-xs text-ink dark:text-zinc-100 outline-none min-w-0"
+                            />
+                            <button
+                              type="button"
+                              disabled={isSubmittingRename}
+                              onClick={() => handleSaveRename(session)}
+                              className="p-1 text-emerald-600 hover:bg-emerald-500/10 rounded cursor-pointer"
+                              title="Lưu (Enter)"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingSessionId(null)}
+                              className="p-1 text-muted hover:text-ink rounded cursor-pointer"
+                              title="Hủy (Esc)"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex flex-col gap-1 min-w-0">
+                            <div className="flex items-center gap-2">
+                              <Link
+                                to={targetRoute}
+                                onClick={(e) => {
+                                  const sel = window.getSelection()?.toString();
+                                  if (sel && sel.trim().length > 0) {
+                                    e.preventDefault();
+                                    return;
+                                  }
+                                  handleNavigateToSession(session);
+                                }}
+                                className="font-serif font-semibold text-xs sm:text-sm text-ink dark:text-zinc-100 hover:text-coral-600 dark:hover:text-coral-400 transition-colors truncate max-w-md"
+                              >
+                                {session.title || "Untitled Session"}
+                              </Link>
+                              {session.is_archived && (
+                                <span className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20">
+                                  <Archive className="w-2.5 h-2.5" />
+                                  <span>Archived</span>
+                                </span>
+                              )}
+                            </div>
+
+                            {/* draft_title / folder_name micro-badge */}
+                            {(session.draft_title || session.folder_name) && (
+                              <div className="flex items-center gap-1.5 text-[10px] text-muted dark:text-zinc-400">
+                                {session.draft_title && (
+                                  <span
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-700 dark:text-purple-300 border border-purple-500/20 font-sans truncate max-w-[200px]"
+                                    title={session.draft_title}
+                                  >
+                                    <PenTool className="w-2.5 h-2.5" />
+                                    <span className="truncate">{session.draft_title}</span>
+                                  </span>
+                                )}
+                                {session.folder_name && (
+                                  <span
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20 font-sans truncate max-w-[200px]"
+                                    title={session.folder_name}
+                                  >
+                                    <Network className="w-2.5 h-2.5" />
+                                    <span className="truncate">{session.folder_name}</span>
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Messages count */}
+                      <td className="py-3 px-4 text-center">
+                        {(session.message_count ?? 0) > 0 ? (
+                          <span
+                            title={`${session.message_count} messages`}
+                            className="inline-flex items-center gap-1 text-[11px] font-mono text-muted dark:text-zinc-400 bg-black/5 dark:bg-[#181614] px-2 py-0.5 rounded border border-zinc-200 dark:border-[#282522]"
+                          >
+                            <MessageSquare className="w-2.5 h-2.5" />
+                            <span>{session.message_count}</span>
+                          </span>
+                        ) : (
+                          <span className="text-muted dark:text-zinc-500 font-mono text-xs">—</span>
+                        )}
+                      </td>
+
+                      {/* Updated time */}
+                      <td className="py-3 px-4 text-muted dark:text-zinc-400 font-mono text-xs whitespace-nowrap">
+                        {formatRelativeTime(session.updated_at || session.created_at)}
+                      </td>
+
+                      {/* Actions */}
+                      <td className="py-3 px-4 text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          {/* Open Link */}
+                          <Link
+                            to={targetRoute}
+                            data-testid={`session-open-link-${session.id}`}
+                            className="p-1.5 rounded-lg text-muted hover:text-coral-600 hover:bg-coral-500/10 cursor-pointer transition-colors"
+                            title="Open session"
+                            aria-label="Open"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </Link>
+
+                          {/* Rename */}
                           <button
                             type="button"
-                            onClick={() => {
-                              setActiveMenuSessionId(null);
+                            data-testid={`session-rename-btn-${session.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleStartRename(session);
+                            }}
+                            className="p-1.5 rounded-lg text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer transition-colors"
+                            title="Rename session"
+                            aria-label="Rename"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+
+                          {/* Archive / Restore */}
+                          {session.is_archived ? (
+                            <button
+                              type="button"
+                              data-testid={`session-restore-btn-${session.id}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRowArchive(session);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
+                              title="Restore session"
+                              aria-label="Restore"
+                            >
+                              <ArchiveRestore className="w-3.5 h-3.5" />
+                              <span>Restore</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              data-testid={`session-archive-btn-${session.id}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRowArchive(session);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
+                              title="Archive session"
+                              aria-label="Archive"
+                            >
+                              <Archive className="w-3.5 h-3.5" />
+                              <span>Archive</span>
+                            </button>
+                          )}
+
+                          {/* Delete */}
+                          <button
+                            type="button"
+                            data-testid={`session-delete-btn-${session.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setConfirmDeleteIds([session.id]);
                             }}
-                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer font-medium"
+                            className="p-1.5 rounded-lg text-muted hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer transition-colors"
+                            title="Delete session"
+                            aria-label="Delete"
                           >
-                            <Trash2 className="w-3.5 h-3.5 text-rose-500" />
-                            <span>Delete</span>
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })
-        )}
-      </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Pagination Controls */}
+          {renderPagination()}
+        </div>
+      )}
 
       {/* Delete Confirmation Dialog */}
       {confirmDeleteIds && confirmDeleteIds.length > 0 && (

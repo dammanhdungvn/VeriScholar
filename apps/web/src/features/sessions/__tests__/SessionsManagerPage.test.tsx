@@ -156,7 +156,9 @@ describe("SessionsManagerPage (/sessions)", () => {
     fireEvent.change(searchInput, { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Archived" }));
 
-    expect(screen.getByText("Archived Transformer Study")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText("Archived Transformer Study")).toBeInTheDocument();
+    });
     expect(screen.queryByText("Attention Is All You Need Paper")).not.toBeInTheDocument();
   });
 
@@ -348,5 +350,185 @@ describe("SessionsManagerPage (/sessions)", () => {
     // Click backdrop (dialog itself)
     fireEvent.click(dialog2);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("9. renders table matching /library columns and sessions-pagination-bar with page size selector", async () => {
+    renderWithClient(<SessionsManagerPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Attention Is All You Need Paper")).toBeInTheDocument();
+    });
+
+    const table = screen.getByRole("table");
+    expect(table).toHaveClass("w-full", "text-left", "text-xs");
+
+    // Headers
+    expect(screen.getByRole("columnheader", { name: /Workspace/i })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Session/i })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Messages/i })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Updated/i })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Actions/i })).toBeInTheDocument();
+
+    // Pagination bar
+    const paginationBar = screen.getByTestId("sessions-pagination-bar");
+    expect(paginationBar).toBeInTheDocument();
+
+    // Page size selector with [15, 30, 50, 100]
+    const pageSizeSelect = screen.getByTestId("page-size-selector");
+    expect(pageSizeSelect).toBeInTheDocument();
+    const options = Array.from((pageSizeSelect as HTMLSelectElement).options).map((o) => Number(o.value));
+    expect(options).toEqual([15, 30, 50, 100]);
+
+    // Session title as Link
+    const link = screen.getByRole("link", { name: /Attention Is All You Need Paper/i });
+    expect(link).toBeInTheDocument();
+  });
+
+  it("10. clicking Archived tab queries archived_only: true and shows Restore", async () => {
+    const listSessionsSpy = vi.spyOn(sessionsApi, "listSessions").mockResolvedValue({
+      data: [
+        {
+          id: "s-archived-99",
+          title: "Archived Deep Learning Study",
+          document_count: 1,
+          active_tab: "chat",
+          is_archived: true,
+          workspace_type: "reading",
+          created_at: "2026-10-01T10:00:00Z",
+          updated_at: "2026-10-01T12:00:00Z",
+          message_count: 3,
+        },
+      ],
+      meta: {
+        total: 1,
+        page: 1,
+        per_page: 15,
+        total_pages: 1,
+        request_id: "req-test-archived",
+        timestamp: "2026-11-09T00:00:00Z",
+      },
+      links: { first: "", prev: null, self: "", next: null, last: "" },
+    });
+
+    renderWithClient(<SessionsManagerPage />);
+
+    const archivedTab = screen.getByRole("button", { name: "Archived" });
+    fireEvent.click(archivedTab);
+
+    await waitFor(() => {
+      expect(listSessionsSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          archived_only: true,
+        })
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Archived Deep Learning Study")).toBeInTheDocument();
+    });
+
+    // Row action shows Restore
+    const restoreBtn = screen.getByTestId("session-restore-btn-s-archived-99");
+    expect(restoreBtn).toBeInTheDocument();
+    expect(restoreBtn).toHaveTextContent(/Restore/i);
+  });
+
+  it("11. clicking Archive on the sole item of page=2 calls batchArchiveSessions and decrements page to 1", async () => {
+    const batchArchiveSpy = vi.spyOn(sessionsApi, "batchArchiveSessions").mockResolvedValue({
+      affected_count: 1,
+      ids: ["s-sole-p2"],
+    });
+
+    let activePage = 2;
+    vi.spyOn(sessionsApi, "listSessions").mockImplementation(async (params) => {
+      const p = params?.page ?? activePage;
+      if (p === 2) {
+        return {
+          data: [
+            {
+              id: "s-sole-p2",
+              title: "Last Item on Page Two",
+              document_count: 1,
+              active_tab: "chat",
+              is_archived: false,
+              workspace_type: "reading",
+              created_at: "2026-11-01T10:00:00Z",
+              updated_at: "2026-11-01T12:00:00Z",
+              message_count: 1,
+            },
+          ],
+          meta: {
+            total: 16,
+            page: 2,
+            per_page: 15,
+            total_pages: 2,
+            request_id: "req-p2",
+            timestamp: "2026-11-09T00:00:00Z",
+          },
+          links: { first: "", prev: null, self: "", next: null, last: "" },
+        };
+      }
+      return {
+        data: [
+          {
+            id: "s-p1",
+            title: "Item on Page One",
+            document_count: 1,
+            active_tab: "chat",
+            is_archived: false,
+            workspace_type: "reading",
+            created_at: "2026-11-01T10:00:00Z",
+            updated_at: "2026-11-01T12:00:00Z",
+            message_count: 1,
+          },
+        ],
+        meta: {
+          total: 15,
+          page: 1,
+          per_page: 15,
+          total_pages: 1,
+          request_id: "req-p1",
+          timestamp: "2026-11-09T00:00:00Z",
+        },
+        links: { first: "", prev: null, self: "", next: null, last: "" },
+      };
+    });
+
+    renderWithClient(<SessionsManagerPage initialPage={2} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Last Item on Page Two")).toBeInTheDocument();
+    });
+
+    // Archive the sole item on page 2
+    const archiveBtn = screen.getByTestId("session-archive-btn-s-sole-p2");
+    fireEvent.click(archiveBtn);
+
+    await waitFor(() => {
+      expect(batchArchiveSpy).toHaveBeenCalledWith(["s-sole-p2"], true);
+    });
+
+    // Page decrements to 1 and loads page 1 item
+    await waitFor(() => {
+      expect(screen.getByText("Item on Page One")).toBeInTheDocument();
+    });
+  });
+
+  it("12. failed query renders error retry UI instead of 0 sessions", async () => {
+    vi.spyOn(sessionsApi, "listSessions").mockRejectedValue(new Error("Network connection lost"));
+
+    renderWithClient(<SessionsManagerPage />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("sessions-error-panel")).toBeInTheDocument();
+    });
+
+    expect(screen.getByText("Failed to load sessions")).toBeInTheDocument();
+    expect(screen.getByText("Network connection lost")).toBeInTheDocument();
+    expect(screen.queryByText(/0 sessions/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No sessions yet/i)).not.toBeInTheDocument();
+
+    const retryBtn = screen.getByTestId("sessions-retry-btn");
+    expect(retryBtn).toBeInTheDocument();
   });
 });

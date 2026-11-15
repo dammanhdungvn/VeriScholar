@@ -8,8 +8,12 @@ import {
   useUpdateSessionTitleMutation
 } from "./useDashboardQueries";
 
-export function useDashboardSessions() {
-  const { data: sessions = [], isLoading, error } = useSessionsQuery(1, 50, undefined, true);
+export function useDashboardSessions({
+  includeArchived = false,
+}: {
+  includeArchived?: boolean;
+} = {}) {
+  const { data: sessions = [], isLoading, error } = useSessionsQuery(1, 50, undefined, includeArchived);
   const createMutation = useCreateSessionMutation();
   const deleteMutation = useDeleteSessionMutation();
   const updateTitleMutation = useUpdateSessionTitleMutation();

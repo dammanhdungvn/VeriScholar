@@ -10,6 +10,7 @@ import {
   PanelLeft,
   Search,
   Archive,
+  ArchiveRestore,
   CheckCircle2,
   ChevronDown,
   MoreHorizontal,
@@ -24,6 +25,7 @@ import {
   Filter,
 } from "lucide-react";
 import { AcademicLogo } from "@/components/shared/AcademicLogo";
+import { useDashboardSessions } from "../hooks/useDashboardSessions";
 import { useDashboardStore } from "../stores/useDashboardStore";
 import { useAuthStore } from "@/features/auth/stores/useAuthStore";
 import { AccountSettingsModal } from "@/features/auth/components/AccountSettingsModal";
@@ -31,7 +33,7 @@ import { AvatarDropdownPopover } from "@/features/auth/components/AvatarDropdown
 import { getScholarInitials } from "@/features/auth/utils/avatarUtils";
 import { useTheme } from "@/hooks/useTheme";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
-import { QueryClientContext } from "@tanstack/react-query";
+import { QueryClientContext, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { SessionItem } from "@/types/dashboard";
 import { cn } from "@/lib/utils";
 
@@ -88,7 +90,13 @@ interface DashboardTaskbarProps {
   onDeleteSession?: (sessionId: string) => Promise<void>;
 }
 
-export function DashboardTaskbar({
+const defaultTaskbarQueryClient = new QueryClient({
+  defaultOptions: {
+    queries: { retry: false },
+  },
+});
+
+function DashboardTaskbarContent({
   sessions: propSessions,
   activeSessionId,
   onSelectSession: propOnSelectSession,
@@ -107,7 +115,14 @@ export function DashboardTaskbar({
 
   const queryClient = useContext(QueryClientContext);
 
-  const sessions = useMemo(() => propSessions ?? [], [propSessions]);
+  const [recentsFilter, setRecentsFilter] = useState<RecentsFilter>("all");
+  const { sessions: fetchedSessions } = useDashboardSessions({
+    includeArchived: recentsFilter === "archived",
+  });
+  const sessions = useMemo(
+    () => propSessions ?? fetchedSessions ?? [],
+    [propSessions, fetchedSessions]
+  );
   const onSelectSession =
     propOnSelectSession ??
     ((id: string) => {
@@ -130,7 +145,6 @@ export function DashboardTaskbar({
 
   const isExpanded = sidebarState === "expanded";
   const [searchQuery, setSearchQuery] = useState("");
-  const [recentsFilter, setRecentsFilter] = useState<RecentsFilter>("all");
   const [isFilterPopoverOpen, setIsFilterPopoverOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAvatarDropdownOpen, setIsAvatarDropdownOpen] = useState(false);
@@ -279,34 +293,37 @@ export function DashboardTaskbar({
   };
 
   const displayedSessions = useMemo(() => {
-    // Collapse multiple writing threads belonging to the same draft_id into one representative session,
+    // Outside "archived" mode, collapse multiple writing threads belonging to the same draft_id into one representative session,
     // preferring non-empty active threads and most recently updated entries.
-    const bestByDraft = new Map<string, SessionItem>();
-    for (const s of sessions) {
-      if ((s.workspace_type ?? "reading") !== "writing" || !s.draft_id) continue;
-      const existing = bestByDraft.get(s.draft_id);
-      if (!existing) {
-        bestByDraft.set(s.draft_id, s);
-        continue;
+    let baseSessions = sessions;
+    if (recentsFilter !== "archived") {
+      const bestByDraft = new Map<string, SessionItem>();
+      for (const s of sessions) {
+        if ((s.workspace_type ?? "reading") !== "writing" || !s.draft_id) continue;
+        const existing = bestByDraft.get(s.draft_id);
+        if (!existing) {
+          bestByDraft.set(s.draft_id, s);
+          continue;
+        }
+        const existingHasMsgs = (existing.message_count ?? 0) > 0 ? 1 : 0;
+        const currHasMsgs = (s.message_count ?? 0) > 0 ? 1 : 0;
+        if (currHasMsgs > existingHasMsgs) {
+          bestByDraft.set(s.draft_id, s);
+        } else if (
+          currHasMsgs === existingHasMsgs &&
+          new Date(s.updated_at).getTime() > new Date(existing.updated_at).getTime()
+        ) {
+          bestByDraft.set(s.draft_id, s);
+        }
       }
-      const existingHasMsgs = (existing.message_count ?? 0) > 0 ? 1 : 0;
-      const currHasMsgs = (s.message_count ?? 0) > 0 ? 1 : 0;
-      if (currHasMsgs > existingHasMsgs) {
-        bestByDraft.set(s.draft_id, s);
-      } else if (
-        currHasMsgs === existingHasMsgs &&
-        new Date(s.updated_at).getTime() > new Date(existing.updated_at).getTime()
-      ) {
-        bestByDraft.set(s.draft_id, s);
-      }
+
+      baseSessions = sessions.filter((s) => {
+        if ((s.workspace_type ?? "reading") !== "writing" || !s.draft_id) return true;
+        return bestByDraft.get(s.draft_id)?.id === s.id;
+      });
     }
 
-    const deduplicated = sessions.filter((s) => {
-      if ((s.workspace_type ?? "reading") !== "writing" || !s.draft_id) return true;
-      return bestByDraft.get(s.draft_id)?.id === s.id;
-    });
-
-    const filtered = deduplicated.filter((session) => {
+    const filtered = baseSessions.filter((session) => {
       if (recentsFilter === "archived") {
         if (!session.is_archived) return false;
       } else {
@@ -813,6 +830,31 @@ export function DashboardTaskbar({
                                 <Pencil className="w-3.5 h-3.5 text-zinc-500" />
                                 <span>Rename</span>
                               </button>
+                              <button
+                                type="button"
+                                data-testid={`session-archive-btn-${session.id}`}
+                                onClick={async () => {
+                                  setActiveMenuSessionId(null);
+                                  const willArchive = !session.is_archived;
+                                  await sessionsApi.batchArchiveSessions([session.id], willArchive);
+                                  queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+                                  queryClient?.invalidateQueries({ queryKey: ["sessions"] });
+                                  queryClient?.invalidateQueries({ queryKey: ["writing", "threads"] });
+                                }}
+                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-ink dark:text-zinc-200 hover:bg-[#f4efe6] dark:hover:bg-[#2c2925] transition-colors cursor-pointer"
+                              >
+                                {session.is_archived ? (
+                                  <>
+                                    <ArchiveRestore className="w-3.5 h-3.5 text-zinc-500" />
+                                    <span>Restore</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Archive className="w-3.5 h-3.5 text-zinc-500" />
+                                    <span>Archive</span>
+                                  </>
+                                )}
+                              </button>
                               <div className="my-1 border-t border-hairline dark:border-[#2f2b26]" />
                               <button
                                 type="button"
@@ -952,5 +994,17 @@ export function DashboardTaskbar({
     )}
   </>
   );
+}
+
+export function DashboardTaskbar(props: DashboardTaskbarProps) {
+  const queryClient = useContext(QueryClientContext);
+  if (!queryClient) {
+    return (
+      <QueryClientProvider client={defaultTaskbarQueryClient}>
+        <DashboardTaskbarContent {...props} />
+      </QueryClientProvider>
+    );
+  }
+  return <DashboardTaskbarContent {...props} />;
 }
 
