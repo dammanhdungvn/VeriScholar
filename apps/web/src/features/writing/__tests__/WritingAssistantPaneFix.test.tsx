@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { WritingAssistantPane } from "../components/WritingAssistantPane";
 import { draftsApi } from "../api/draftsApi";
@@ -370,8 +370,181 @@ describe("WritingAssistantPaneFix", () => {
 
       // Verify reasoning trace is rendered
       await waitFor(() => {
-        expect(screen.getAllByText(/Reasoning|Suy luận/i)[0]).toBeInTheDocument();
+        expect(screen.getByTestId("reasoning-accordion")).toBeInTheDocument();
       });
+    });
+
+    it("concatenates sequential reasoning deltas directly without injecting newline characters", async () => {
+      useWritingStore.setState({
+        activeDraftId: "draft-123",
+      });
+
+      vi.spyOn(draftsApi, "streamDraftChat").mockImplementation(
+        async (_id, _prompt, callbacks) => {
+          callbacks.onReasoning?.("Phân");
+          callbacks.onReasoning?.(" tích");
+          callbacks.onReasoning?.(" yêu cầu");
+          callbacks.onComplete?.({
+            final_answer: "Xong.",
+          });
+        }
+      );
+
+      render(<WritingAssistantPane />);
+
+      const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask AI|Yêu cầu AI/i);
+      fireEvent.change(input, { target: { value: "Phân tích" } });
+      const submitBtn = screen.getByTitle(/Send prompt|Gửi prompt/i);
+      fireEvent.click(submitBtn);
+
+      await waitFor(() => {
+        expect(screen.getByTestId("reasoning-accordion")).toBeInTheDocument();
+      });
+
+      // Expand reasoning accordion to view text
+      const toggle = screen.getByRole("button", { name: /Thought|Thinking/i });
+      fireEvent.click(toggle);
+
+      const content = screen.getByTestId("reasoning-content");
+      expect(content.textContent).toContain("Phân tích yêu cầu");
+      expect(content.textContent).not.toContain("Phân\n tích");
+      expect(content.textContent).not.toContain("Phân\n");
+    });
+
+    it("streams onReasoning, onTimelineItem, and onToken updating UI cleanly and collapses ThinkingBlock once onToken starts", async () => {
+      useWritingStore.setState({
+        activeDraftId: "draft-123",
+      });
+
+      let capturedCallbacks: any = null;
+      let streamResolver: () => void = () => {};
+      const streamPromise = new Promise<void>((resolve) => {
+        streamResolver = resolve;
+      });
+
+      vi.spyOn(draftsApi, "streamDraftChat").mockImplementation(
+        async (_id, _prompt, callbacks) => {
+          capturedCallbacks = callbacks;
+          return streamPromise;
+        }
+      );
+
+      render(<WritingAssistantPane />);
+
+      const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask AI|Yêu cầu AI/i);
+      fireEvent.change(input, { target: { value: "Viết intro" } });
+      const submitBtn = screen.getByTitle(/Send prompt|Gửi prompt/i);
+      fireEvent.click(submitBtn);
+
+      await waitFor(() => {
+        expect(capturedCallbacks).not.toBeNull();
+      });
+
+      // 1. Stream reasoning: ThinkingBlock is active ("Thinking...")
+      await act(async () => {
+        capturedCallbacks.onReasoning("Bắt đầu suy nghĩ...");
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId("reasoning-accordion")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /Thinking\.\.\./i })).toBeInTheDocument();
+      });
+
+      // 2. Stream timeline item
+      await act(async () => {
+        capturedCallbacks.onTimelineItem({
+          id: "tl-1",
+          group: "explore",
+          kind: "read",
+          title: "Analyzed main.tex #L1-40",
+          file_path: "main.tex",
+          start_line: 1,
+          end_line: 40,
+          status: "done",
+        });
+      });
+
+      // 3. Stream token: answer begins, which auto-collapses ThinkingBlock
+      await act(async () => {
+        capturedCallbacks.onToken("Đây là phần mở đầu.");
+      });
+
+      await waitFor(() => {
+        // ThinkingBlock should no longer show "Thinking..." but auto-collapsed "Thought for" or "Thought process"
+        expect(screen.queryByRole("button", { name: /Thinking\.\.\./i })).not.toBeInTheDocument();
+        expect(screen.getByText("Đây là phần mở đầu.")).toBeInTheDocument();
+      });
+
+      // Complete stream
+      await act(async () => {
+        capturedCallbacks.onComplete({
+          final_answer: "Đây là phần mở đầu.",
+          worked_seconds: 4,
+        });
+        streamResolver();
+      });
+
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: /Worked for 4s/i })).toBeInTheDocument();
+      });
+    });
+
+    it("hydrates thread messages with reasoning_trace and timeline_events on mount, rendering collapsed ThinkingBlock and ExecutionTimeline", async () => {
+      useWritingStore.setState({
+        activeDraftId: "draft-123",
+        activeThreadId: "thread-xyz",
+      });
+
+      vi.spyOn(draftsApi, "listThreadMessages").mockResolvedValue([
+        {
+          id: "msg-user-1",
+          thread_id: "thread-xyz",
+          role: "user",
+          content: "Tạo dàn ý",
+          created_at: "2026-11-15T00:00:00Z",
+        },
+        {
+          id: "msg-asst-1",
+          thread_id: "thread-xyz",
+          role: "assistant",
+          content: "Dàn ý hoàn chỉnh.",
+          reasoning_trace: "Suy luận chi tiết về cấu trúc IMRAD.",
+          thought_duration_seconds: 6,
+          worked_seconds: 14,
+          timeline_events: [
+            {
+              id: "ev-1",
+              group: "explore",
+              kind: "read",
+              title: "Analyzed main.tex #L1-40",
+              file_path: "main.tex",
+              start_line: 1,
+              end_line: 40,
+              status: "done",
+            },
+          ],
+          created_at: "2026-11-15T00:00:01Z",
+        },
+      ]);
+
+      render(<WritingAssistantPane />);
+
+      // Wait for thread messages to hydrate
+      await waitFor(() => {
+        expect(screen.getByText("Dàn ý hoàn chỉnh.")).toBeInTheDocument();
+      });
+
+      // Both ThinkingBlock and ExecutionTimeline should be rendered and start collapsed
+      const thoughtBtn = screen.getByRole("button", { name: /Thought for 6s/i });
+      expect(thoughtBtn).toBeInTheDocument();
+      expect(thoughtBtn).toHaveAttribute("aria-expanded", "false");
+
+      const workedBtn = screen.getByRole("button", { name: /Worked for 14s/i });
+      expect(workedBtn).toBeInTheDocument();
+      expect(workedBtn).toHaveAttribute("aria-expanded", "false");
+
+      // Expand ExecutionTimeline
+      fireEvent.click(workedBtn);
+      expect(screen.getByText("Analyzed main.tex #L1-40")).toBeInTheDocument();
     });
   });
 });

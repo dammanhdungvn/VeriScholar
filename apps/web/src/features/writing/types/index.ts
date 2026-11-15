@@ -149,6 +149,42 @@ export interface DraftAssetListResponse {
 }
 
 // =============================================================================
+// Execution Timeline & Agent Workspace Types
+// =============================================================================
+
+export type TimelineGroup = "explore" | "execute";
+
+export type TimelineKind =
+  | "read"
+  | "search"
+  | "list"
+  | "create"
+  | "edit"
+  | "delete"
+  | "command"
+  | "compile"
+  | "inspect_log"
+  | "search_bib"
+  | "library";
+
+export interface TimelineEventItem {
+  id: string;
+  seq?: number;
+  group?: TimelineGroup;
+  kind: TimelineKind;
+  status: "running" | "done" | "error";
+  title: string;
+  file_path?: string;
+  start_line?: number;
+  end_line?: number;
+  command?: string;
+  output?: string;
+  exit_code?: number;
+  matches_count?: number;
+  duration_ms?: number;
+}
+
+// =============================================================================
 // Multi-Thread Chat Types (/drafts/{id}/threads)
 // =============================================================================
 
@@ -169,7 +205,14 @@ export interface DraftMessageItem {
   content: string;
   tool_calls?: any;
   compile_attempts?: number;
+  reasoning_trace?: string | null;
+  timeline_events?: TimelineEventItem[] | null;
+  thought_duration_seconds?: number | null;
+  thoughtDurationSeconds?: number;
+  worked_seconds?: number | null;
+  workedSeconds?: number;
   created_at: string;
 }
+
 
 

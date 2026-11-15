@@ -29,6 +29,15 @@ export {
 } from "./ThinkingBlock";
 
 export {
+  ExecutionTimeline,
+  formatWorkedDuration,
+  type ExecutionTimelineProps,
+  type TimelineEventItem,
+  type TimelineGroup,
+  type TimelineKind,
+} from "./ExecutionTimeline";
+
+export {
   useRafStreamBuffer,
   type RafStreamBuffer,
   type RafStreamFlushHandler,

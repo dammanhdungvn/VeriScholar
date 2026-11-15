@@ -12,8 +12,10 @@ import { draftsApi } from "../api/draftsApi";
 import {
   UnifiedAssistantMessageList,
   UnifiedAssistantComposer,
+  useRafStreamBuffer,
   type UnifiedChatMessage,
 } from "@/components/shared/chat";
+import type { TimelineEventItem } from "../types";
 import { cn } from "@/lib/utils";
 
 export interface WritingAssistantPaneProps {
@@ -22,6 +24,12 @@ export interface WritingAssistantPaneProps {
   externalPrompt?: string;
   threadId?: string | null;
   onSelectThread?: (threadId: string | null) => void;
+  onOpenWorkspaceFile?: (filePath: string, line?: number) => void;
+  onWorkspaceSync?: (sync: {
+    created_files?: string[];
+    updated_files?: string[];
+    deleted_files?: string[];
+  }) => void;
 }
 
 export function WritingAssistantPane({
@@ -30,6 +38,8 @@ export function WritingAssistantPane({
   externalPrompt,
   threadId: controlledThreadId,
   onSelectThread,
+  onOpenWorkspaceFile,
+  onWorkspaceSync: onWorkspaceSyncProp,
 }: WritingAssistantPaneProps) {
   const queryClient = useContext(QueryClientContext);
 
@@ -61,8 +71,27 @@ export function WritingAssistantPane({
   const [undoWarning, setUndoWarning] = useState<string | null>(null);
   const [isUndoing, setIsUndoing] = useState(false);
 
+  const currentAssistantMessageIdRef = useRef<string | null>(null);
   const createdThreadDuringStreamRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  const rafBuffer = useRafStreamBuffer<"thought" | "content">((key, delta) => {
+    setMessages((prev) =>
+      prev.map((msg) => {
+        if (msg.id !== currentAssistantMessageIdRef.current) return msg;
+        if (key === "thought") {
+          return {
+            ...msg,
+            thought: (msg.thought || "") + delta,
+          };
+        }
+        return {
+          ...msg,
+          content: (msg.content || "") + delta,
+        };
+      })
+    );
+  });
 
   // 1. Hydrate messages from thread if activeThreadIdState is present, otherwise reset to Standby
   useEffect(() => {
@@ -99,6 +128,11 @@ export function WritingAssistantPane({
               id: m.id,
               role: (m.role as "user" | "assistant" | "system") || "assistant",
               content: m.content || "",
+              thought: m.reasoning_trace || undefined,
+              thought_duration_seconds:
+                m.thought_duration_seconds ?? m.thoughtDurationSeconds ?? undefined,
+              workedSeconds: m.worked_seconds ?? m.workedSeconds ?? undefined,
+              timelineEvents: Array.isArray(m.timeline_events) ? m.timeline_events : undefined,
               toolCalls: Array.isArray(m.tool_calls) ? m.tool_calls : undefined,
               created_at: m.created_at,
             }))
@@ -151,6 +185,19 @@ export function WritingAssistantPane({
     }
   };
 
+  const handleOpenFile = (filePath: string, line?: number) => {
+    if (onOpenWorkspaceFile) {
+      onOpenWorkspaceFile(filePath, line);
+      return;
+    }
+    const storeState = useWritingStore.getState() as any;
+    if (typeof storeState.openWorkspaceFile === "function") {
+      storeState.openWorkspaceFile(filePath, line);
+    } else if (filePath === "main.tex" || filePath === "references.bib") {
+      storeState.setActiveFile?.(filePath);
+    }
+  };
+
   const handleSendPrompt = async (textToSend?: string) => {
     const rawText = typeof textToSend === "string" && textToSend.trim() ? textToSend : promptInput;
     if (!rawText.trim() || !activeDraftId || isAssisting) return;
@@ -160,6 +207,7 @@ export function WritingAssistantPane({
 
     const userMsgId = `user-${Date.now()}`;
     const assistantMsgId = `assistant-${Date.now()}`;
+    currentAssistantMessageIdRef.current = assistantMsgId;
 
     setMessages((prev) => [
       ...prev,
@@ -169,6 +217,7 @@ export function WritingAssistantPane({
         role: "assistant",
         content: "",
         thought: "",
+        isThinkingActive: true,
         is_streaming: true,
         isStreaming: true,
         created_at: new Date().toISOString(),
@@ -202,17 +251,54 @@ export function WritingAssistantPane({
             }
           },
           onReasoning: (reasoningText) => {
+            rafBuffer.enqueue("thought", reasoningText);
+          },
+          onReasoningDone: (payload) => {
+            rafBuffer.flushKey("thought");
             setMessages((prev) =>
               prev.map((msg) => {
-                if (msg.id === assistantMsgId) {
-                  const updatedThought = msg.thought
-                    ? `${msg.thought}\n${reasoningText}`
-                    : reasoningText;
-                  return { ...msg, thought: updatedThought, is_streaming: true, isStreaming: true };
-                }
-                return msg;
+                if (msg.id !== assistantMsgId) return msg;
+                return {
+                  ...msg,
+                  isThinkingActive: false,
+                  thought_duration_seconds:
+                    payload?.duration_seconds ?? msg.thought_duration_seconds,
+                };
               })
             );
+          },
+          onTimelineItem: (item: TimelineEventItem) => {
+            rafBuffer.flushKey("thought");
+            setMessages((prev) =>
+              prev.map((msg) => {
+                if (msg.id !== assistantMsgId) return msg;
+                const currentEvents = msg.timelineEvents ? [...msg.timelineEvents] : [];
+                const existingIdx = currentEvents.findIndex((e) => e.id === item.id);
+                if (existingIdx >= 0) {
+                  currentEvents[existingIdx] = {
+                    ...currentEvents[existingIdx],
+                    ...item,
+                  };
+                } else {
+                  currentEvents.push(item);
+                }
+                currentEvents.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+                return {
+                  ...msg,
+                  isThinkingActive: false,
+                  timelineEvents: currentEvents,
+                };
+              })
+            );
+          },
+          onWorkspaceSync: (sync) => {
+            onWorkspaceSyncProp?.(sync);
+            const storeState = useWritingStore.getState() as any;
+            if (typeof storeState.applyWorkspaceSync === "function") {
+              storeState.applyWorkspaceSync(sync);
+            } else if (typeof storeState.syncWorkspaceChanges === "function") {
+              storeState.syncWorkspaceChanges(sync);
+            }
           },
           onBadge: (badge) => {
             addExecutionBadge(badge);
@@ -230,20 +316,33 @@ export function WritingAssistantPane({
           },
           onToken: (token) => {
             setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === assistantMsgId
-                  ? { ...msg, content: msg.content + token }
-                  : msg
-              )
+              prev.map((msg) => {
+                if (msg.id !== assistantMsgId) return msg;
+                return {
+                  ...msg,
+                  isThinkingActive: false,
+                };
+              })
             );
+            rafBuffer.enqueue("content", token);
           },
           onComplete: async (data) => {
+            rafBuffer.flushAll();
             setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === assistantMsgId
-                  ? { ...msg, is_streaming: false, isStreaming: false }
-                  : msg
-              )
+              prev.map((msg) => {
+                if (msg.id !== assistantMsgId) return msg;
+                return {
+                  ...msg,
+                  is_streaming: false,
+                  isStreaming: false,
+                  isThinkingActive: false,
+                  thought: data?.reasoning_trace ?? msg.thought,
+                  thought_duration_seconds:
+                    data?.thought_duration_seconds ?? msg.thought_duration_seconds,
+                  workedSeconds: data?.worked_seconds ?? msg.workedSeconds,
+                  timelineEvents: data?.timeline_events ?? msg.timelineEvents,
+                };
+              })
             );
             if (data?.main_tex) {
               setEditorContent(data.main_tex);
@@ -300,6 +399,7 @@ export function WritingAssistantPane({
             }
           },
           onError: (err) => {
+            rafBuffer.flushAll();
             console.error("Stream draft chat error:", err);
             const errorMsg =
               typeof err === "string"
@@ -312,6 +412,7 @@ export function WritingAssistantPane({
                       ...msg,
                       is_streaming: false,
                       isStreaming: false,
+                      isThinkingActive: false,
                       content: msg.content
                         ? `${msg.content}\n\n❌ ${errorMsg}`
                         : `❌ ${errorMsg}`,
@@ -323,6 +424,7 @@ export function WritingAssistantPane({
         }
       );
     } catch (err: any) {
+      rafBuffer.flushAll();
       if (err?.name !== "AbortError") {
         console.error("Failed to stream chat:", err);
         const errMsg =
@@ -336,6 +438,7 @@ export function WritingAssistantPane({
                   ...msg,
                   is_streaming: false,
                   isStreaming: false,
+                  isThinkingActive: false,
                   content: msg.content ? `${msg.content}\n\n❌ ${errMsg}` : `❌ ${errMsg}`,
                 }
               : msg
@@ -343,10 +446,11 @@ export function WritingAssistantPane({
         );
       }
     } finally {
+      rafBuffer.flushAll();
       setMessages((prev) =>
         prev.map((msg) =>
           msg.id === assistantMsgId && (msg.is_streaming || msg.isStreaming)
-            ? { ...msg, is_streaming: false, isStreaming: false }
+            ? { ...msg, is_streaming: false, isStreaming: false, isThinkingActive: false }
             : msg
         )
       );
@@ -506,6 +610,7 @@ export function WritingAssistantPane({
         assistantName="Co-Author AI"
         emptyStateProps={emptyStateProps}
         renderMessageExtras={renderMessageExtras}
+        onOpenFile={handleOpenFile}
         className="px-3 sm:px-4 py-4"
       />
 
@@ -517,6 +622,7 @@ export function WritingAssistantPane({
           onSend={handleSendPrompt}
           isGenerating={isAssisting}
           onStopGeneration={() => {
+            rafBuffer.flushAll();
             abortControllerRef.current?.abort();
             abortControllerRef.current = null;
             setAssisting(false);

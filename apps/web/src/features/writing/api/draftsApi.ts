@@ -21,6 +21,7 @@ import type {
   SyncTexInverseResult,
   DraftThreadResponse,
   DraftMessageItem,
+  TimelineEventItem,
 } from "../types";
 
 export const draftsApi = {
@@ -299,6 +300,13 @@ export const draftsApi = {
       onToken?: (token: string) => void;
       onBadge?: (badge: string) => void;
       onReasoning?: (text: string) => void;
+      onReasoningDone?: (payload: { duration_seconds?: number }) => void;
+      onTimelineItem?: (item: TimelineEventItem) => void;
+      onWorkspaceSync?: (sync: {
+        created_files?: string[];
+        updated_files?: string[];
+        deleted_files?: string[];
+      }) => void;
       onComplete?: (data: any) => void;
       onError?: (err: any) => void;
       onThreadCreated?: (payload: {
@@ -401,15 +409,49 @@ export const draftsApi = {
 
           // Reasoning trace detection
           if (evName === "reasoning" || evName === "thought") {
-            const reasoningText =
-              parsed.text ||
-              parsed.data?.text ||
-              parsed.message ||
-              parsed.data?.message ||
-              "";
-            if (reasoningText) {
+            const rawReasoning =
+              parsed.content ??
+              parsed.text ??
+              parsed.delta ??
+              parsed.thought ??
+              parsed.reasoning ??
+              parsed.message ??
+              parsed.data?.content ??
+              parsed.data?.text ??
+              parsed.data?.thought ??
+              parsed.data?.reasoning ??
+              parsed.data?.delta;
+            const reasoningText = typeof rawReasoning === "string" ? rawReasoning : "";
+            if (reasoningText !== "") {
               callbacks.onReasoning?.(reasoningText);
             }
+          }
+
+          // Reasoning completion detection
+          if (evName === "reasoning_done") {
+            const durationSeconds =
+              parsed.duration_seconds ??
+              parsed.data?.duration_seconds ??
+              parsed.duration ??
+              parsed.data?.duration;
+            callbacks.onReasoningDone?.({
+              duration_seconds:
+                typeof durationSeconds === "number" ? durationSeconds : undefined,
+            });
+          }
+
+          // Timeline items (agent explorer & actuator steps)
+          if (evName === "timeline_item") {
+            const itemData = parsed.data || parsed;
+            if (itemData && itemData.id) {
+              callbacks.onTimelineItem?.(itemData as TimelineEventItem);
+            }
+          }
+
+          // Workspace file mutations synchronization
+          if (evName === "workspace_sync") {
+            const syncData = parsed.data || parsed;
+            callbacks.onWorkspaceSync?.(syncData);
           }
 
           // Badge detection
@@ -433,11 +475,20 @@ export const draftsApi = {
 
           // Token emission
           if (evName === "token" || evName === "delta") {
-            const tokenStr =
+            const rawDelta =
               typeof parsed === "string"
                 ? parsed
-                : parsed.token || parsed.delta || parsed.text || "";
-            if (tokenStr) {
+                : parsed.content ??
+                  parsed.text ??
+                  parsed.delta ??
+                  parsed.token ??
+                  parsed.message ??
+                  parsed.data?.content ??
+                  parsed.data?.text ??
+                  parsed.data?.delta ??
+                  parsed.data?.token;
+            const tokenStr = typeof rawDelta === "string" ? rawDelta : "";
+            if (tokenStr !== "") {
               hasStreamedTokens = true;
               callbacks.onToken?.(tokenStr);
             }
@@ -449,15 +500,16 @@ export const draftsApi = {
           // Completion
           if (evName === "done") {
             streamTerminatedCleanly = true;
+            const payload = parsed.data || parsed;
             const answer =
-              parsed.final_answer ||
-              parsed.data?.final_answer ||
-              parsed.answer ||
-              parsed.data?.answer;
+              payload.final_answer ??
+              payload.answer ??
+              parsed.final_answer ??
+              parsed.answer;
             if (!hasStreamedTokens && answer) {
               callbacks.onToken?.(answer);
             }
-            callbacks.onComplete?.(parsed.data || parsed);
+            callbacks.onComplete?.(payload);
           }
 
           // Error
@@ -495,6 +547,13 @@ export const draftsApi = {
       onToken?: (token: string) => void;
       onBadge?: (badge: string) => void;
       onReasoning?: (text: string) => void;
+      onReasoningDone?: (payload: { duration_seconds?: number }) => void;
+      onTimelineItem?: (item: TimelineEventItem) => void;
+      onWorkspaceSync?: (sync: {
+        created_files?: string[];
+        updated_files?: string[];
+        deleted_files?: string[];
+      }) => void;
       onComplete?: (data: any) => void;
       onError?: (err: any) => void;
       onThreadCreated?: (payload: {

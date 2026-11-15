@@ -3,6 +3,7 @@ import { Sparkles, User, Copy, Check, Wrench, Loader2 } from "lucide-react";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { TypingWaveIndicator } from "@/components/shared/TypingWaveIndicator";
 import { ThinkingBlock } from "./ThinkingBlock";
+import { ExecutionTimeline, type TimelineEventItem } from "./ExecutionTimeline";
 import type { CitationBadgeData } from "@/types/dashboard";
 import {
   UnifiedAssistantEmptyState,
@@ -25,6 +26,11 @@ export interface UnifiedChatMessage {
   thought?: string;
   thought_duration_seconds?: number;
   durationSeconds?: number;
+  isThinkingActive?: boolean;
+  timelineEvents?: TimelineEventItem[];
+  timeline_events?: TimelineEventItem[];
+  workedSeconds?: number;
+  worked_seconds?: number;
   toolCalls?: UnifiedChatMessageToolCall[];
   isStreaming?: boolean;
   is_streaming?: boolean;
@@ -44,6 +50,7 @@ export interface UnifiedAssistantMessageListProps {
   onWikilinkClick?: (slug: string) => void;
   onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void;
   onCopyMessage?: (text: string, msgId: string) => void;
+  onOpenFile?: (filePath: string, line?: number) => void;
   className?: string;
   scrollRef?: React.RefObject<HTMLDivElement | null>;
 }
@@ -60,6 +67,7 @@ export function UnifiedAssistantMessageList({
   onWikilinkClick,
   onCitationClick,
   onCopyMessage,
+  onOpenFile,
   className,
   scrollRef,
 }: UnifiedAssistantMessageListProps) {
@@ -130,15 +138,41 @@ export function UnifiedAssistantMessageList({
                 </span>
               </div>
 
-              {/* Collapsible Reasoning / Thinking Tokens */}
-              {message.thought && (
-                <ThinkingBlock
-                  thought={message.thought}
-                  isStreaming={isStreaming}
-                  hasAnswerStarted={Boolean(message.content && message.content.length > 0)}
-                  durationSeconds={message.thought_duration_seconds ?? message.durationSeconds}
-                />
-              )}
+              {/* Collapsible Reasoning / Thinking Tokens (Rendered ONCE per message) */}
+              {(() => {
+                const timelineItems = message.timelineEvents ?? message.timeline_events;
+                const hasTimelineItems = Boolean(timelineItems && timelineItems.length > 0);
+                const hasAnswer = Boolean(message.content && message.content.length > 0);
+                const effectiveWorkedSeconds = message.workedSeconds ?? message.worked_seconds;
+
+                return (
+                  <>
+                    {(Boolean(message.thought) || Boolean(message.isThinkingActive)) && (
+                      <ThinkingBlock
+                        thought={message.thought || ""}
+                        isStreaming={isStreaming}
+                        isThinkingActive={
+                          message.isThinkingActive !== undefined
+                            ? message.isThinkingActive
+                            : isStreaming && !hasAnswer && !hasTimelineItems
+                        }
+                        hasAnswerStarted={hasAnswer || hasTimelineItems}
+                        durationSeconds={message.thought_duration_seconds ?? message.durationSeconds}
+                      />
+                    )}
+
+                    {/* Antigravity-style Execution Timeline for Tool Steps */}
+                    {hasTimelineItems && (
+                      <ExecutionTimeline
+                        timelineEvents={timelineItems}
+                        isStreaming={isStreaming}
+                        workedSeconds={effectiveWorkedSeconds}
+                        onOpenFile={onOpenFile}
+                      />
+                    )}
+                  </>
+                );
+              })()}
 
               {/* ReAct Tool Call Badges */}
               {message.toolCalls && message.toolCalls.length > 0 && (
