@@ -152,6 +152,7 @@ describe("UnifiedAssistantMessageList", () => {
         role: "assistant",
         content: "Đây là câu trả lời cuối cùng.",
         thought: "Bước 1: Kiểm tra cấu trúc phân rã ma trận Attention.",
+        thought_duration_seconds: 4,
       },
     ];
 
@@ -159,7 +160,15 @@ describe("UnifiedAssistantMessageList", () => {
 
     const accordion = screen.getByTestId("reasoning-accordion");
     expect(accordion).toBeInTheDocument();
-    expect(accordion).toHaveTextContent("Suy luận");
+
+    // In collapsed finished state, displays single-line pill "Thought for 4s"
+    const toggle = screen.getByRole("button", { name: /Thought for 4s/i });
+    expect(toggle).toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    // Click to expand reasoning monologue
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(accordion).toHaveTextContent(
       "Bước 1: Kiểm tra cấu trúc phân rã ma trận Attention."
     );

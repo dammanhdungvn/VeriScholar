@@ -22,3 +22,15 @@ export {
   type WorkspaceThread,
   type WorkspaceThreadSwitcherProps,
 } from "./WorkspaceThreadSwitcher";
+
+export {
+  ThinkingBlock,
+  type ThinkingBlockProps,
+} from "./ThinkingBlock";
+
+export {
+  useRafStreamBuffer,
+  type RafStreamBuffer,
+  type RafStreamFlushHandler,
+  type UseRafStreamBufferOptions,
+} from "./useRafStreamBuffer";

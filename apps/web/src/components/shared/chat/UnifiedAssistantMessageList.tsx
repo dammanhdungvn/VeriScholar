@@ -1,7 +1,8 @@
 import React, { useRef, useEffect, useState } from "react";
-import { Sparkles, User, Brain, Copy, Check, Wrench, Loader2 } from "lucide-react";
+import { Sparkles, User, Copy, Check, Wrench, Loader2 } from "lucide-react";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { TypingWaveIndicator } from "@/components/shared/TypingWaveIndicator";
+import { ThinkingBlock } from "./ThinkingBlock";
 import type { CitationBadgeData } from "@/types/dashboard";
 import {
   UnifiedAssistantEmptyState,
@@ -22,6 +23,8 @@ export interface UnifiedChatMessage {
   role: "user" | "assistant" | "system";
   content: string;
   thought?: string;
+  thought_duration_seconds?: number;
+  durationSeconds?: number;
   toolCalls?: UnifiedChatMessageToolCall[];
   isStreaming?: boolean;
   is_streaming?: boolean;
@@ -129,27 +132,12 @@ export function UnifiedAssistantMessageList({
 
               {/* Collapsible Reasoning / Thinking Tokens */}
               {message.thought && (
-                <details
-                  open={Boolean(isStreaming && !message.content)}
-                  data-testid="reasoning-accordion"
-                  className="group p-2 rounded-xl bg-[#f4efe6]/80 dark:bg-[#211f1c] border border-[#e5dfd4] dark:border-[#332f28] text-2xs font-mono text-muted dark:text-zinc-400"
-                >
-                  <summary className="cursor-pointer font-medium select-none flex items-center justify-between text-ink dark:text-zinc-300 hover:text-coral-600 dark:hover:text-coral-400 transition-colors">
-                    <div className="flex items-center gap-1.5">
-                      <Brain className="w-3.5 h-3.5 text-coral-500" />
-                      <span aria-hidden="true">Suy luận</span>
-                      <span className="sr-only">Suy luận học thuật</span>
-                    </div>
-                    {isStreaming && !message.content && (
-                      <span className="text-3xs text-coral-600 dark:text-coral-400 animate-pulse">
-                        Đang tư duy...
-                      </span>
-                    )}
-                  </summary>
-                  <div className="mt-2 pt-2 border-t border-hairline/60 dark:border-zinc-800 text-3xs font-mono leading-relaxed whitespace-pre-wrap text-zinc-700 dark:text-zinc-300">
-                    {message.thought}
-                  </div>
-                </details>
+                <ThinkingBlock
+                  thought={message.thought}
+                  isStreaming={isStreaming}
+                  hasAnswerStarted={Boolean(message.content && message.content.length > 0)}
+                  durationSeconds={message.thought_duration_seconds ?? message.durationSeconds}
+                />
               )}
 
               {/* ReAct Tool Call Badges */}

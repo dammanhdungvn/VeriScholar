@@ -186,7 +186,9 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
       );
     });
 
-    // Verify reasoning content
+    // Verify reasoning content (expand collapsed thinking block)
+    const reasoningToggle = await screen.findByTestId("reasoning-toggle");
+    fireEvent.click(reasoningToggle);
     await waitFor(() => {
       expect(screen.getByText(/Đang phân tích cấu trúc đồ thị.../i)).toBeInTheDocument();
     });

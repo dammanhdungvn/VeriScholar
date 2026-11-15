@@ -15,6 +15,7 @@ import { useKnowledgeGraphStore } from "../stores/useKnowledgeGraphStore";
 import {
   UnifiedAssistantMessageList,
   UnifiedAssistantComposer,
+  useRafStreamBuffer,
   type UnifiedChatMessage,
   type UnifiedChatMessageToolCall,
   type PromptHint,
@@ -131,6 +132,19 @@ export function GraphAssistantPane({
   const [importingState, setImportingState] = useState<Record<string, "idle" | "loading" | "done" | "error">>({});
 
   const [messages, setMessages] = useState<UnifiedChatMessage[]>([]);
+  const currentAssistantMessageIdRef = useRef<string | null>(null);
+
+  const rafBuffer = useRafStreamBuffer<"thought" | "content">((key, delta) => {
+    setMessages((prev) =>
+      prev.map((msg) => {
+        if (msg.id !== currentAssistantMessageIdRef.current) return msg;
+        if (key === "thought") {
+          return { ...msg, thought: (msg.thought || "") + delta };
+        }
+        return { ...msg, content: (msg.content || "") + delta };
+      })
+    );
+  });
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const createdThreadDuringStreamRef = useRef<string | null>(null);
@@ -213,6 +227,7 @@ export function GraphAssistantPane({
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
+    rafBuffer.flushAll();
     setIsStreaming(false);
   };
 
@@ -266,6 +281,7 @@ export function GraphAssistantPane({
     };
 
     setMessages((prev) => [...prev, newUserMsg, newAssistantMsg]);
+    currentAssistantMessageIdRef.current = assistantMessageId;
     setInputPrompt("");
     setIsStreaming(true);
 
@@ -298,15 +314,10 @@ export function GraphAssistantPane({
             }
           },
           onReasoning: (content) => {
-            setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === assistantMessageId
-                  ? { ...msg, thought: (msg.thought || "") + content }
-                  : msg
-              )
-            );
+            rafBuffer.enqueue("thought", content);
           },
           onToolCall: (data) => {
+            rafBuffer.flushAll();
             const toolName = data.name || "tool";
             const toolBadge: UnifiedChatMessageToolCall = {
               id: `tool-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -323,6 +334,7 @@ export function GraphAssistantPane({
             );
           },
           onObservation: (data) => {
+            rafBuffer.flushAll();
             const toolName = data.name;
             const result = data.result;
 
@@ -349,6 +361,7 @@ export function GraphAssistantPane({
             );
           },
           onSpotlight: (payload) => {
+            rafBuffer.flushAll();
             onSpotlight?.(payload);
             setMessages((prev) =>
               prev.map((msg) =>
@@ -362,15 +375,10 @@ export function GraphAssistantPane({
             onOpenWiki?.(payload);
           },
           onDelta: (content) => {
-            setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === assistantMessageId
-                  ? { ...msg, content: (msg.content || "") + content }
-                  : msg
-              )
-            );
+            rafBuffer.enqueue("content", content);
           },
           onDone: () => {
+            rafBuffer.flushAll();
             setIsStreaming(false);
             setMessages((prev) =>
               prev.map((msg) =>
@@ -381,6 +389,7 @@ export function GraphAssistantPane({
             );
           },
           onError: (errText) => {
+            rafBuffer.flushAll();
             setMessages((prev) =>
               prev.map((msg) =>
                 msg.id === assistantMessageId
@@ -402,6 +411,7 @@ export function GraphAssistantPane({
     } catch (err: any) {
       if (err.name !== "AbortError") {
         console.error("Graph chat streaming error:", err);
+        rafBuffer.flushAll();
         setMessages((prev) =>
           prev.map((msg) =>
             msg.id === assistantMessageId
