@@ -1304,7 +1304,7 @@ class GraphRAGService:
 
         if self.openai_client is not None or has_key:
             try:
-                llm_answer, llm_reasoning = await self._call_openai_synthesis(
+                synth_res = await self._call_openai_synthesis(
                     query=query,
                     mode=mode,
                     summaries=summaries,
@@ -1315,6 +1315,13 @@ class GraphRAGService:
                     model=effective_model,
                     reasoning_effort=effective_effort,
                 )
+                if isinstance(synth_res, tuple) and len(synth_res) == 2:
+                    llm_answer, llm_reasoning = synth_res
+                elif isinstance(synth_res, str):
+                    llm_answer, llm_reasoning = synth_res, ""
+                else:
+                    llm_answer, llm_reasoning = str(synth_res or ""), ""
+
                 if llm_answer and len(llm_answer.strip()) > 10:
                     has_real_reasoning = bool(
                         llm_reasoning and isinstance(llm_reasoning, str) and llm_reasoning.strip()

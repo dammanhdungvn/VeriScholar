@@ -4239,7 +4239,7 @@ class SessionChatService:
                         should_use_llm = can_use_llm and not crag_abstain
 
                         # Multi-step academic Reasoning Trace (Steps 2, 3, 4 gated on non-LLM)
-                        if not should_use_llm:
+                        if not can_use_llm:
                             reasoning_trace = self._build_structured_reasoning_trace(
                                 question=request.question,
                                 intent=intent,

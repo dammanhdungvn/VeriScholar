@@ -417,3 +417,127 @@ async def test_session_chat_service_streaming_does_not_emit_static_steps_on_real
     assert "[Bước 1" not in full_thoughts
     assert "[Bước 2" not in full_thoughts
     assert "Mô hình Transformer" in full_tokens
+
+
+@pytest.mark.asyncio
+async def test_session_chat_service_crag_abstention_does_not_duplicate_steps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from api.schemas.session import SessionChatMessageRequest
+    from api.services.session_chat_service import SessionChatService
+
+    mock_db = MagicMock()
+    mock_db.add = MagicMock()
+    mock_db.commit = AsyncMock()
+    mock_db.rollback = AsyncMock()
+
+    mock_session = MagicMock()
+    mock_session.is_archived = False
+    mock_db_res = MagicMock()
+    mock_db_res.scalar_one_or_none = MagicMock(return_value=mock_session)
+    mock_db_res.scalars = MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))
+
+    mock_openai_client = MagicMock()
+    mock_responses = MagicMock()
+    mock_openai_client.responses = mock_responses
+
+    service = SessionChatService(db=mock_db, openai_client=mock_openai_client)
+    # Simulate CRAG active abstention (crag_abstain=True) with can_use_llm=True
+    monkeypatch.setattr(
+        service,
+        "retrieve_and_prepare_context",
+        AsyncMock(return_value=([], [], True)),
+    )
+    monkeypatch.setattr(
+        service,
+        "_safe_db_execute",
+        AsyncMock(return_value=mock_db_res),
+    )
+    monkeypatch.setattr(
+        service,
+        "_safe_db_add",
+        AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(
+        service,
+        "_safe_db_commit",
+        AsyncMock(return_value=None),
+    )
+
+    req = SessionChatMessageRequest(
+        question="Chi tiết công thức không có trong tài liệu?",
+        scope="single_paper",
+        model="gpt-6-astra",
+        reasoning_effort="xhigh",
+    )
+
+    thoughts: list[str] = []
+    async for raw_sse in service.stream_chat_response(
+        session_id=uuid4(),
+        user_id=uuid4(),
+        request=req,
+        is_disconnected=AsyncMock(return_value=False),
+    ):
+        for line in raw_sse.splitlines():
+            if line.startswith("data: ") and line != "data: [DONE]":
+                try:
+                    payload = json.loads(line[6:])
+                    if "thought" in payload:
+                        thoughts.append(payload["thought"])
+                except Exception:
+                    pass
+
+    full_thoughts = "".join(thoughts)
+    # Step 1 and Step 2 must be emitted exactly once in the fallback trace, never duplicated
+    assert full_thoughts.count("Bước 1") == 1
+    assert full_thoughts.count("Bước 2") == 1
+    assert full_thoughts.count("Bước 3") == 1
+    assert full_thoughts.count("Bước 4") == 1
+
+
+@pytest.mark.asyncio
+async def test_graph_rag_service_synthesize_answer_defensive_unpacking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from api.services.graph_rag_service import GraphRagService
+
+    service = GraphRagService(openai_client=MagicMock())
+
+    # 1. Plain str return from legacy mock / caller
+    monkeypatch.setattr(
+        service,
+        "_call_openai_synthesis",
+        AsyncMock(return_value="Nội dung tổng hợp học thuật dạng plain text."),
+    )
+    ans1, trace1 = await service._synthesize_answer(
+        query="So sánh Transformer và RNN",
+        mode="hybrid",
+        summaries=[],
+        nodes=[],
+        edges=[],
+        evidence=[],
+        model="gpt-6-luna",
+    )
+    assert ans1 == "Nội dung tổng hợp học thuật dạng plain text."
+    assert "[Bước 1" in trace1
+
+    # 2. 2-tuple return (content, reasoning)
+    monkeypatch.setattr(
+        service,
+        "_call_openai_synthesis",
+        AsyncMock(return_value=("Nội dung trả lời.", "Lý luận chi tiết từ mô hình.")),
+    )
+    ans2, trace2 = await service._synthesize_answer(
+        query="So sánh Transformer và RNN",
+        mode="hybrid",
+        summaries=[],
+        nodes=[],
+        edges=[],
+        evidence=[],
+        model="gpt-6-astra",
+    )
+    assert ans2 == "Nội dung trả lời."
+    assert trace2 == "Lý luận chi tiết từ mô hình."
+    assert "[Bước 1" not in trace2
