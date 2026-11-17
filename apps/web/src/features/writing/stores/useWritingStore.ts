@@ -6,6 +6,7 @@ import type {
   WorkspaceFileNode,
 } from "../types";
 import { draftsApi } from "../api/draftsApi";
+import { normalizeWorkspaceTree } from "../lib/workspaceTreeUtils";
 
 interface WritingState {
   activeDraftId?: string;
@@ -310,7 +311,8 @@ export const useWritingStore = create<WritingState>((set, get) => ({
     get().closeWorkspaceTab(file);
   },
 
-  setWorkspaceFiles: (workspaceFiles) => set({ workspaceFiles }),
+  setWorkspaceFiles: (workspaceFiles) =>
+    set({ workspaceFiles: normalizeWorkspaceTree(workspaceFiles) }),
 
   fetchWorkspaceFiles: async (draftId?: string) => {
     const targetId = draftId || get().activeDraftId;
@@ -318,7 +320,7 @@ export const useWritingStore = create<WritingState>((set, get) => ({
     try {
       const files = await draftsApi.listWorkspaceFiles(targetId);
       if (files) {
-        set({ workspaceFiles: files });
+        set({ workspaceFiles: normalizeWorkspaceTree(files) });
       }
     } catch {
       // ignore
@@ -567,7 +569,7 @@ export const useWritingStore = create<WritingState>((set, get) => ({
     if (draftId && draftsApi.listWorkspaceFiles) {
       try {
         const files = await draftsApi.listWorkspaceFiles(draftId);
-        if (files) set({ workspaceFiles: files });
+        if (files) set({ workspaceFiles: normalizeWorkspaceTree(files) });
       } catch {
         // ignore
       }

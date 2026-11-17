@@ -888,4 +888,51 @@ describe("WritingSidebarIdeUx", () => {
     expect(screen.getByTestId("file-photo-jpg")).toHaveAttribute("draggable", "true");
     expect(screen.getByTestId("repo-folder-figures")).toHaveAttribute("draggable", "true");
   });
+
+  it("27. normalizes flat API file list into nested VS Code tree without root duplicate or false Empty folder", () => {
+    const flatApiEntries: WorkspaceFileNode[] = [
+      { path: "chapter", name: "chapter", type: "directory", size: 0, is_text: false },
+      { path: "chapter/photo.jpg", name: "photo.jpg", type: "file", size: 512, is_text: false },
+      { path: "main.tex", name: "main.tex", type: "file", size: 100, is_text: true },
+      { path: "references.bib", name: "references.bib", type: "file", size: 50, is_text: true },
+    ];
+
+    useWritingStore.getState().setWorkspaceFiles(flatApiEntries);
+    render(<WritingSidebar />);
+
+    const chapterSubtree = screen.getByTestId("folder-subtree-chapter");
+    const chapterChildren = within(chapterSubtree).getByTestId("folder-children-chapter");
+
+    // Child image MUST be nested inside folder-children-chapter, never showing Empty folder
+    expect(within(chapterChildren).getByTestId("file-chapter-photo-jpg")).toBeInTheDocument();
+    expect(screen.queryByTestId("folder-empty-chapter")).toBeNull();
+
+    // And MUST NOT appear duplicated anywhere outside chapter
+    expect(screen.getAllByTestId("file-chapter-photo-jpg")).toHaveLength(1);
+  });
+
+  it("28. deduplicates mixed flat and nested entries returned from listWorkspaceFiles", async () => {
+    vi.mocked(draftsApi.listWorkspaceFiles).mockResolvedValueOnce([
+      {
+        path: "figures",
+        name: "figures",
+        type: "directory",
+        children: [
+          { path: "figures/img.jpg", name: "img.jpg", type: "file", size: 256, is_text: false },
+        ],
+      },
+      // Same nested file also present as a flat entry (mixed payload)
+      { path: "figures/img.jpg", name: "img.jpg", type: "file", size: 256, is_text: false },
+      { path: "main.tex", name: "main.tex", type: "file", size: 100, is_text: true },
+    ]);
+
+    await useWritingStore.getState().fetchWorkspaceFiles("draft-ide-123");
+    render(<WritingSidebar />);
+
+    expect(screen.getAllByTestId("file-figures-img-jpg")).toHaveLength(1);
+    const figuresChildren = within(screen.getByTestId("folder-subtree-figures")).getByTestId(
+      "folder-children-figures"
+    );
+    expect(within(figuresChildren).getByTestId("file-figures-img-jpg")).toBeInTheDocument();
+  });
 });

@@ -2664,6 +2664,34 @@ class DraftService:
                     if updated_name in moved_storage_paths:
                         item["storage_path"] = moved_storage_paths[updated_name]
 
+        if (old_clean == "references.bib" and new_clean != "references.bib") or (
+            new_clean == "references.bib" and old_clean != "references.bib"
+        ):
+            next_bib_content = ""
+            if new_clean == "references.bib":
+                try:
+                    moved_bib = self.workspace_manager.read_text_file(draft_id, "references.bib")
+                    next_bib_content = moved_bib.get("content", "")
+                except Exception:
+                    next_bib_content = ""
+            async with self._transaction():
+                draft.previous_snapshot = {
+                    "undo": {
+                        "content": draft.content,
+                        "bib_content": draft.bib_content,
+                        "version": draft.version,
+                        "saved_at": datetime.now(UTC).isoformat(),
+                    },
+                    "redo": None,
+                }
+                draft.bib_content = next_bib_content
+                draft.version += 1
+                draft.updated_at = datetime.now(UTC)
+            self._draft_pdf_cache.pop(draft_id, None)
+            if self.db and not isinstance(self.db, (Mock, MagicMock)):
+                await self.db.refresh(draft)
+
+        res["version"] = draft.version
         return res
 
     async def delete_workspace_entry(

@@ -974,3 +974,54 @@ async def test_delete_draft_cleans_up_workspace_directory_on_disk(
 
     # Verify workspace directory is completely removed
     assert not ws_dir.exists()
+
+
+@pytest.mark.asyncio
+async def test_moving_references_bib_into_folder_does_not_resurrect_duplicate_at_root(
+    current_user: UserModel,
+    db_session: AsyncSession,
+    workspace_tmp_dir: Path,
+) -> None:
+    """Moving references.bib into a subfolder must not duplicate references.bib back at root."""
+    manager = WritingWorkspaceManager(base_dir=workspace_tmp_dir)
+    service = DraftService(db=db_session, workspace_manager=manager)
+
+    draft_id = uuid4()
+    draft = DraftModel(
+        id=draft_id,
+        user_id=current_user.id,
+        title="Move Bib Draft",
+        content="\\documentclass{article}\\begin{document}Hello\\end{document}",
+        bib_content="@article{sample2026, title={Moved Bib}}",
+        version=1,
+    )
+    db_session.add(draft)
+    await db_session.commit()
+
+    ws_dir = await manager.ensure_workspace(draft)
+    assert (ws_dir / "references.bib").exists()
+
+    await service.create_workspace_folder(
+        user_id=current_user.id,
+        draft_id=draft_id,
+        rel_path="chapter",
+    )
+    await service.rename_workspace_entry(
+        user_id=current_user.id,
+        draft_id=draft_id,
+        old_path="references.bib",
+        new_path="chapter/references.bib",
+    )
+
+    entries = await service.list_workspace_files(user_id=current_user.id, draft_id=draft_id)
+    paths = [e["path"] for e in entries]
+
+    assert "chapter/references.bib" in paths
+    assert "references.bib" not in paths
+    assert not (ws_dir / "references.bib").exists()
+    assert "@article{sample2026" in (ws_dir / "chapter" / "references.bib").read_text(
+        encoding="utf-8"
+    )
+
+    await db_session.refresh(draft)
+    assert draft.bib_content == ""

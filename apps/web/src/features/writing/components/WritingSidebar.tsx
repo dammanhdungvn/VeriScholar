@@ -22,6 +22,7 @@ import { useWritingStore } from "../stores/useWritingStore";
 import { draftsApi } from "../api/draftsApi";
 import type { DraftAsset, WorkspaceFileNode } from "../types";
 import { buildRepoTree, type RepoTreeNode } from "../lib/assetUtils";
+import { normalizeWorkspaceTree } from "../lib/workspaceTreeUtils";
 import { ExplorerContextMenu, type ContextMenuTarget } from "./ExplorerContextMenu";
 import { DeleteConfirmModal, MoveEntryModal } from "./ExplorerActionModals";
 import { cn } from "@/lib/utils";
@@ -172,9 +173,13 @@ export function WritingSidebar({
   }, [activeDraftId, assetsVersion]);
 
   const repoTree = useMemo(() => buildRepoTree(assets), [assets]);
-  const availableDirs = useMemo(
-    () => collectAllDirs(workspaceFiles || []),
+  const normalizedWorkspaceFiles = useMemo(
+    () => normalizeWorkspaceTree(workspaceFiles || []),
     [workspaceFiles]
+  );
+  const availableDirs = useMemo(
+    () => collectAllDirs(normalizedWorkspaceFiles),
+    [normalizedWorkspaceFiles]
   );
 
   const toggleDir = (dirPath: string) => {
@@ -1019,8 +1024,8 @@ export function WritingSidebar({
               dragOverDir === "" && "bg-coral-500/5 ring-1 ring-inset ring-coral-500/30 rounded-md"
             )}
           >
-            {workspaceFiles && workspaceFiles.length > 0 ? (
-              renderWorkspaceNodes(workspaceFiles)
+            {normalizedWorkspaceFiles.length > 0 ? (
+              renderWorkspaceNodes(normalizedWorkspaceFiles)
             ) : (
               <>
                 {/* Fallback default files when workspaceFiles not yet loaded */}

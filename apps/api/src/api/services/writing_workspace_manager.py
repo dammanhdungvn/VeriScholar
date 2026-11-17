@@ -283,7 +283,11 @@ class WritingWorkspaceManager:
                 self._atomic_write(main_path, draft.content or "")
 
             bib_path = workspace_dir / "references.bib"
-            if sync_root_tex or not bib_path.exists():
+            has_nested_bib = any(
+                p != bib_path and p.name == "references.bib"
+                for p in workspace_dir.rglob("references.bib")
+            )
+            if sync_root_tex or (not bib_path.exists() and not has_nested_bib):
                 self._atomic_write(bib_path, draft.bib_content or "")
 
             if assets:

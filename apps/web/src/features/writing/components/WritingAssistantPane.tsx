@@ -25,6 +25,7 @@ import {
 import type { TimelineEventItem, DraftThreadResponse, WorkspaceFileNode } from "../types";
 import { cn } from "@/lib/utils";
 import { ActionTooltip } from "@/components/ui/tooltip";
+import { normalizeWorkspaceTree } from "../lib/workspaceTreeUtils";
 
 function flattenWorkspacePaths(nodes: WorkspaceFileNode[]): ComposerMentionItem[] {
   const folders: ComposerMentionItem[] = [];
@@ -44,7 +45,7 @@ function flattenWorkspacePaths(nodes: WorkspaceFileNode[]): ComposerMentionItem[
     }
   }
 
-  traverse(nodes || []);
+  traverse(normalizeWorkspaceTree(nodes || []));
 
   const known = new Set(files.map((f) => f.path));
   if (!known.has("main.tex")) {
