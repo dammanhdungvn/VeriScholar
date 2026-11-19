@@ -103,6 +103,34 @@ describe("WritingAssistantPaneFix", () => {
       expect(onToken).toHaveBeenCalledWith("Câu trả lời trực tiếp");
       expect(onComplete).toHaveBeenCalled();
     });
+
+    it("streamCoauthorChat forwards compile_attempt SSE events to onCompileAttempt callback", async () => {
+      const onCompileAttempt = vi.fn();
+      const onComplete = vi.fn();
+
+      vi.mocked(fetchEventSource).mockImplementation(async (_url, options: any) => {
+        options.onmessage({
+          event: "compile_attempt",
+          data: JSON.stringify({ attempt: 1, success: true }),
+        });
+        options.onmessage({
+          event: "done",
+          data: JSON.stringify({
+            final_answer: "Compiled cleanly.",
+            version: 2,
+          }),
+        });
+      });
+
+      await draftsApi.streamCoauthorChat("draft-1", "Compile subfile", {
+        onCompileAttempt,
+        onComplete,
+      });
+
+      expect(onCompileAttempt).toHaveBeenCalledTimes(1);
+      expect(onCompileAttempt).toHaveBeenCalledWith({ attempt: 1, success: true });
+      expect(onComplete).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe("WritingAssistantPane OCC Version, Undo, and PDF Refresh", () => {
@@ -204,6 +232,85 @@ describe("WritingAssistantPaneFix", () => {
 
       window.URL.createObjectURL = originalCreateObjectURL;
       window.URL.revokeObjectURL = originalRevokeObjectURL;
+    });
+
+    it("refreshes previewPdfBlobUrl and revokes prior blob URL on successful onCompileAttempt even when onComplete has no main_tex", async () => {
+      const initialDraft = {
+        id: "draft-subfile-1",
+        user_id: "user-1",
+        title: "Subfile Paper",
+        content: "\\documentclass{article}\\begin{document}\\input{chapters/ch1}\\end{document}",
+        bib_content: "",
+        format: "latex" as const,
+        version: 1,
+        created_at: "2026-11-01T00:00:00Z",
+        updated_at: "2026-11-01T00:00:00Z",
+        previous_snapshot: null,
+      };
+
+      const fetchWorkspaceFilesSpy = vi.fn().mockResolvedValue(undefined);
+      useWritingStore.setState({
+        activeDraftId: "draft-subfile-1",
+        draft: initialDraft,
+        editorContent: initialDraft.content,
+        isDirty: false,
+        previewPdfBlobUrl: "blob:http://localhost/old-subfile-preview.pdf",
+        fetchWorkspaceFiles: fetchWorkspaceFilesSpy,
+      });
+
+      const mockPdfBlob = new Blob(["updated subfile pdf"], { type: "application/pdf" });
+      vi.mocked(draftsApi.getPreviewPdfBlob).mockResolvedValue(mockPdfBlob);
+      const originalCreateObjectURL = window.URL.createObjectURL;
+      const originalRevokeObjectURL = window.URL.revokeObjectURL;
+      window.URL.createObjectURL = vi
+        .fn()
+        .mockReturnValue("blob:http://localhost/new-subfile-preview.pdf");
+      window.URL.revokeObjectURL = vi.fn();
+
+      const streamSpy = vi
+        .spyOn(draftsApi, "streamCoauthorChat")
+        .mockImplementation(async (_id, _prompt, callbacks: any) => {
+          callbacks.onWorkspaceSync?.({
+            created_files: [],
+            updated_files: ["chapters/ch1.tex"],
+            deleted_files: [],
+          });
+          callbacks.onCompileAttempt?.({ attempt: 1, success: true });
+          callbacks.onToken?.("Updated chapters/ch1.tex and compiled.");
+          callbacks.onComplete?.({
+            final_answer: "Updated chapters/ch1.tex and compiled.",
+            version: 2,
+          });
+        });
+
+      try {
+        render(<WritingAssistantPane />);
+
+        const input = screen.getByPlaceholderText(
+          /How can I help you|Ask a follow-up|Ask AI|Yêu cầu AI/i
+        );
+        fireEvent.change(input, { target: { value: "Update chapters/ch1.tex" } });
+        const submitBtn = screen.getByTitle(/Send prompt|Gửi prompt/i);
+        fireEvent.click(submitBtn);
+
+        await waitFor(() => {
+          expect(streamSpy).toHaveBeenCalled();
+        });
+
+        await waitFor(() => {
+          expect(draftsApi.getPreviewPdfBlob).toHaveBeenCalledWith("draft-subfile-1");
+          expect(window.URL.revokeObjectURL).toHaveBeenCalledWith(
+            "blob:http://localhost/old-subfile-preview.pdf"
+          );
+          expect(useWritingStore.getState().previewPdfBlobUrl).toBe(
+            "blob:http://localhost/new-subfile-preview.pdf"
+          );
+        });
+        expect(fetchWorkspaceFilesSpy).toHaveBeenCalledWith("draft-subfile-1");
+      } finally {
+        window.URL.createObjectURL = originalCreateObjectURL;
+        window.URL.revokeObjectURL = originalRevokeObjectURL;
+      }
     });
   });
 

@@ -328,6 +328,7 @@ export const draftsApi = {
         updated_files?: string[];
         deleted_files?: string[];
       }) => void;
+      onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onComplete?: (data: any) => void;
       onError?: (err: any) => void;
       onThreadCreated?: (payload: {
@@ -352,6 +353,7 @@ export const draftsApi = {
       create_new_thread?: boolean;
       active_skill?: string | null;
       mentions?: string[];
+      onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onThreadCreated?: (payload: {
         thread_id: string;
         title: string;
@@ -498,6 +500,20 @@ export const draftsApi = {
             callbacks.onWorkspaceSync?.(syncData);
           }
 
+          // Compilation attempt notification
+          if (evName === "compile_attempt") {
+            const compileData = parsed.data || parsed;
+            const compilePayload = {
+              attempt:
+                typeof compileData.attempt === "number"
+                  ? compileData.attempt
+                  : Number(compileData.attempt ?? 1),
+              success: Boolean(compileData.success),
+            };
+            callbacks.onCompileAttempt?.(compilePayload);
+            options?.onCompileAttempt?.(compilePayload);
+          }
+
           // Badge detection
           if (evName === "thinking" || evName === "status" || evName === "badge") {
             const badgeText = parsed.badge || parsed.message || parsed.status || parsed.data?.message;
@@ -598,6 +614,7 @@ export const draftsApi = {
         updated_files?: string[];
         deleted_files?: string[];
       }) => void;
+      onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onComplete?: (data: any) => void;
       onError?: (err: any) => void;
       onThreadCreated?: (payload: {
@@ -622,6 +639,7 @@ export const draftsApi = {
       create_new_thread?: boolean;
       active_skill?: string | null;
       mentions?: string[];
+      onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onThreadCreated?: (payload: {
         thread_id: string;
         title: string;

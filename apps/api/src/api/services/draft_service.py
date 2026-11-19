@@ -1488,6 +1488,10 @@ class DraftService:
         )
 
         # Snapshot pre-turn workspace text subfiles & binary/asset files
+        work_dir_path = Path(work_dir)
+        pre_turn_had_root_bib = (
+            (work_dir_path / "references.bib").is_file() if work_dir_path.is_dir() else False
+        )
         pre_turn_subfiles = self._snapshot_workspace_subfiles(work_dir)
         tracked_asset_names = {a["filename"] for a in assets if isinstance(a.get("filename"), str)}
         pre_turn_binary_hashes = self._snapshot_workspace_binary_files(
@@ -1513,6 +1517,7 @@ class DraftService:
         accumulated_timeline_events: list[dict[str, Any]] = []
         thought_duration_seconds: float | None = None
         worked_seconds: float | None = None
+        pdf_cache_updated_from_obs = False
 
         run_method = getattr(agent, "run_stream", agent.run)
         try:
@@ -1541,8 +1546,32 @@ class DraftService:
                         final_main_tex = content
                     elif target_file == "references.bib":
                         final_bib_content = content
+                    _draft_pdf_cache.pop(draft_id, None)
+                    pdf_cache_updated_from_obs = False
+                elif ev_type == "workspace_sync":
+                    _draft_pdf_cache.pop(draft_id, None)
+                    pdf_cache_updated_from_obs = False
+                elif ev_type == "observation":
+                    if ev_data.get("name") == "run_latex_compiler":
+                        comp_res = ev_data.get("result")
+                        if isinstance(comp_res, dict) and comp_res.get("success"):
+                            _draft_pdf_cache.pop(draft_id, None)
+                            pdf_cache_updated_from_obs = False
+                            pdf_path = comp_res.get("pdf_path")
+                            if pdf_path and os.path.exists(pdf_path):
+                                try:
+                                    with open(pdf_path, "rb") as f:
+                                        _draft_pdf_cache[draft_id] = f.read()
+                                    pdf_cache_updated_from_obs = True
+                                except OSError:
+                                    pass
                 elif ev_type == "compile_attempt":
                     compile_attempts = ev_data.get("attempt", compile_attempts + 1)
+                    if ev_data.get("success"):
+                        if pdf_cache_updated_from_obs:
+                            pdf_cache_updated_from_obs = False
+                        else:
+                            _draft_pdf_cache.pop(draft_id, None)
                 elif ev_type == "reasoning":
                     r_text = ev_data.get("text") or ev_data.get("content") or ""
                     if r_text:
@@ -1571,7 +1600,7 @@ class DraftService:
                 elif ev_type == "done":
                     if "main_tex" in ev_data and ev_data["main_tex"]:
                         final_main_tex = ev_data["main_tex"]
-                    if "bib_content" in ev_data and ev_data["bib_content"]:
+                    if "bib_content" in ev_data and ev_data["bib_content"] is not None:
                         final_bib_content = ev_data["bib_content"]
                     final_answer = ev_data.get("final_answer")
                     if "reasoning_trace" in ev_data and ev_data["reasoning_trace"]:
@@ -1600,6 +1629,21 @@ class DraftService:
 
         if not accumulated_reasoning_trace and reasoning_trace_parts:
             accumulated_reasoning_trace = "".join(reasoning_trace_parts).strip()
+
+        # Reconcile root references.bib state against disk if moved, deleted, or created during turn
+        root_bib_absent_after_turn = False
+        if work_dir_path.is_dir():
+            post_bib_path = work_dir_path / "references.bib"
+            if not post_bib_path.exists():
+                root_bib_absent_after_turn = True
+                final_bib_content = ""
+            elif post_bib_path.is_file():
+                try:
+                    disk_bib = post_bib_path.read_text(encoding="utf-8", errors="replace")
+                    if not pre_turn_had_root_bib or disk_bib != pre_turn_bib:
+                        final_bib_content = disk_bib
+                except OSError:
+                    pass
 
         # Compute subfile deltas for undo snapshot
         subfile_deltas = self._compute_workspace_subfile_deltas(work_dir, pre_turn_subfiles)
@@ -1664,7 +1708,11 @@ class DraftService:
         await self.db.refresh(draft)
 
         # Sync root files on disk so disk stays in sync with committed DB content
-        await self.workspace_manager.ensure_workspace(draft, sync_root_tex=True)
+        # without resurrecting references.bib if it was moved or deleted during the turn.
+        if root_bib_absent_after_turn and work_dir_path.is_dir():
+            (work_dir_path / "main.tex").write_text(draft.content or "", encoding="utf-8")
+        else:
+            await self.workspace_manager.ensure_workspace(draft, sync_root_tex=True)
 
         if done_event is None:
             done_event = {

@@ -126,6 +126,39 @@ export function WritingAssistantPane({
   const currentAssistantMessageIdRef = useRef<string | null>(null);
   const createdThreadDuringStreamRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const previewRefreshSeqRef = useRef(0);
+
+  const refreshPreviewPdf = useCallback(
+    async (draftId: string) => {
+      if (!draftId || typeof draftsApi.getPreviewPdfBlob !== "function") return;
+      const seq = ++previewRefreshSeqRef.current;
+      try {
+        const blob = await draftsApi.getPreviewPdfBlob(draftId);
+        if (blob && (blob instanceof Blob || typeof (blob as any)?.size === "number")) {
+          const url = URL.createObjectURL(blob);
+          if (seq !== previewRefreshSeqRef.current) {
+            if (url.startsWith("blob:") && typeof URL.revokeObjectURL === "function") {
+              URL.revokeObjectURL(url);
+            }
+            return;
+          }
+          const prevUrl = useWritingStore.getState().previewPdfBlobUrl;
+          if (
+            prevUrl &&
+            prevUrl !== url &&
+            prevUrl.startsWith("blob:") &&
+            typeof URL.revokeObjectURL === "function"
+          ) {
+            URL.revokeObjectURL(prevUrl);
+          }
+          setPreviewPdfBlobUrl(url);
+        }
+      } catch (e) {
+        console.error("Failed to refresh PDF preview:", e);
+      }
+    },
+    [setPreviewPdfBlobUrl]
+  );
 
   // Hydrate available skills from backend
   useEffect(() => {
@@ -518,6 +551,8 @@ export function WritingAssistantPane({
     setAssisting(true);
     const controller = new AbortController();
     abortControllerRef.current = controller;
+    let compiledDuringTurn = false;
+    let workspaceMutatedDuringTurn = false;
 
     try {
       const streamAssistantChat =
@@ -588,12 +623,28 @@ export function WritingAssistantPane({
             );
           },
           onWorkspaceSync: (sync) => {
+            if (
+              (sync?.created_files?.length ?? 0) > 0 ||
+              (sync?.updated_files?.length ?? 0) > 0 ||
+              (sync?.deleted_files?.length ?? 0) > 0
+            ) {
+              workspaceMutatedDuringTurn = true;
+            }
             if (onWorkspaceSyncProp) {
               onWorkspaceSyncProp(sync);
             } else {
               const storeState = useWritingStore.getState() as any;
               if (typeof storeState.applyWorkspaceSync === "function") {
                 storeState.applyWorkspaceSync(sync);
+              }
+            }
+          },
+          onCompileAttempt: (payload) => {
+            if (payload?.success) {
+              compiledDuringTurn = true;
+              const targetId = activeDraftId || useWritingStore.getState().draft?.id;
+              if (targetId) {
+                void refreshPreviewPdf(targetId);
               }
             }
           },
@@ -635,7 +686,7 @@ export function WritingAssistantPane({
             if (data?.main_tex) {
               setEditorContent(data.main_tex);
             }
-            if (data?.bib_content) {
+            if (data?.bib_content !== undefined) {
               setEditorBibContent(data.bib_content);
             }
 
@@ -663,29 +714,20 @@ export function WritingAssistantPane({
             queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
             queryClient?.invalidateQueries({ queryKey: ["writing", "threads"] });
 
-            // Refresh PDF preview if compilation succeeded or main_tex was updated
-            if (data?.compilation_status === "success" || data?.main_tex) {
-              const targetId = activeDraftId || currentDraft?.id;
-              if (targetId) {
-                try {
-                  const blob = await draftsApi.getPreviewPdfBlob(targetId);
-                  if (blob && (blob instanceof Blob || typeof (blob as any)?.size === "number")) {
-                    const url = URL.createObjectURL(blob);
-                    const prevUrl = useWritingStore.getState().previewPdfBlobUrl;
-                    if (
-                      prevUrl &&
-                      prevUrl !== url &&
-                      prevUrl.startsWith("blob:") &&
-                      typeof URL.revokeObjectURL === "function"
-                    ) {
-                      URL.revokeObjectURL(prevUrl);
-                    }
-                    setPreviewPdfBlobUrl(url);
-                  }
-                } catch (e) {
-                  console.error("Failed to refresh PDF preview:", e);
-                }
+            const targetId = activeDraftId || currentDraft?.id;
+            if (workspaceMutatedDuringTurn && targetId) {
+              const storeState = useWritingStore.getState();
+              if (typeof storeState.fetchWorkspaceFiles === "function") {
+                void storeState.fetchWorkspaceFiles(targetId);
               }
+            }
+
+            // Refresh PDF preview if compilation succeeded, main_tex updated, or compile succeeded during turn
+            if (
+              (data?.compilation_status === "success" || data?.main_tex || compiledDuringTurn) &&
+              targetId
+            ) {
+              await refreshPreviewPdf(targetId);
             }
           },
           onError: (err) => {

@@ -77,7 +77,10 @@ DEFAULT_LATEX_COAUTHOR_SYSTEM = (
     "- `read_file(path, start_line?, end_line?)`: Inspect document source or line ranges.\n"
     "- `write_file(path, content)`: Write/overwrite files (creates parent dirs).\n"
     "- `edit_file_block(path, target_block, replacement_block)`: Surgical block replacements.\n"
-    "- `delete_file(path)`: Safely delete non-root files within the project workspace.\n"
+    "- `create_directory(path)`: Create folders (and missing parent dirs) in the workspace.\n"
+    "- `move_entry(old_path, new_path)`: Move/rename files or directories (protects `main.tex`).\n"
+    "- `delete_entry(path)`: Delete a file or folder recursively (protects `main.tex`).\n"
+    "- `delete_file(path)`: Safely delete a single non-root file within the project workspace.\n"
     "- `list_directory(path='.')`: Explore workspace files and directory hierarchy.\n"
     "- `find_files(pattern='*', directory='.')`: Glob discovery across subdirectories.\n"
     "- `grep_search(query, path='.', is_regex=false, case_sensitive=false)`: Fast regex search.\n"
@@ -91,11 +94,15 @@ DEFAULT_LATEX_COAUTHOR_SYSTEM = (
     "   `read_file`) before modifying files.\n"
     "2. For targeted edits, prefer `edit_file_block` with exact whitespace matching;\n"
     "   use `write_file` for new chapters/modules.\n"
-    "3. Whenever you modify files, run `run_latex_compiler` or fast verification to check build.\n"
-    "4. If compilation fails, use `inspect_compiler_log` to diagnose, fix, and re-compile.\n"
-    "5. Check `references.bib` via `search_bibtex_keys` or retrieve evidence with\n"
+    "3. Prefer structured filesystem tools (`create_directory`, `move_entry`, `delete_entry`)\n"
+    "   over shell `mkdir`, `mv`, or `rm` so workspace state and UI Explorer stay synchronized.\n"
+    "   After moving or renaming files/folders, `grep_search` and update all affected\n"
+    "   `\\includegraphics`, `\\input`, and `\\include` paths in `.tex` files before compiling.\n"
+    "4. Whenever you modify files, run `run_latex_compiler` or fast verification to check build.\n"
+    "5. If compilation fails, use `inspect_compiler_log` to diagnose, fix, and re-compile.\n"
+    "6. Check `references.bib` via `search_bibtex_keys` or retrieve evidence with\n"
     "   `query_library_evidence` when adding citations.\n"
-    "6. Provide clear explanations of changes in your final response.\n"
+    "7. Provide clear explanations of changes in your final response.\n"
 )
 
 
@@ -629,8 +636,15 @@ class LatexCoauthorAgent:
             # Unpack files into workspace
             if created_sandbox or not (work_dir / "main.tex").exists():
                 (work_dir / "main.tex").write_text(main_tex, encoding="utf-8")
-            if created_sandbox or not (work_dir / "references.bib").exists():
-                (work_dir / "references.bib").write_text(bib_content or "", encoding="utf-8")
+            bib_path = work_dir / "references.bib"
+            has_nested_bib = any(
+                p != bib_path and p.name == "references.bib"
+                for p in work_dir.rglob("references.bib")
+            )
+            if created_sandbox or (
+                not bib_path.exists() and (bool(bib_content) or not has_nested_bib)
+            ):
+                bib_path.write_text(bib_content or "", encoding="utf-8")
 
             if assets:
                 for asset in assets:
@@ -668,10 +682,20 @@ class LatexCoauthorAgent:
                         logger.warning("evidence_retrieval_failed", error=str(exc))
                 return []
 
+            parsed_draft_id: UUID | None = None
+            if isinstance(draft_id, UUID):
+                parsed_draft_id = draft_id
+            elif isinstance(draft_id, str):
+                try:
+                    parsed_draft_id = UUID(draft_id)
+                except ValueError:
+                    parsed_draft_id = None
+
             workspace = SandboxWorkspace(
                 workspace_dir=work_dir,
                 compiler=self.compiler,
                 evidence_retriever=_evidence_retriever,
+                draft_id=parsed_draft_id,
             )
 
             client = self.openai_client
@@ -821,6 +845,9 @@ class LatexCoauthorAgent:
             "grep_search": "search",
             "edit_file_block": "edit",
             "delete_file": "delete",
+            "create_directory": "create",
+            "move_entry": "edit",
+            "delete_entry": "delete",
             "run_sandbox_command": "command",
             "run_latex_compiler": "compile",
             "inspect_compiler_log": "inspect_log",
@@ -830,6 +857,8 @@ class LatexCoauthorAgent:
         }
 
         path_arg = str(t_args.get("path", "")).strip() if "path" in t_args else None
+        old_path_arg = str(t_args.get("old_path", "")).strip() if "old_path" in t_args else None
+        new_path_arg = str(t_args.get("new_path", "")).strip() if "new_path" in t_args else None
         if t_name == "write_file":
             target_file_exists = bool(path_arg and (work_dir / path_arg).exists())
             kind = "edit" if target_file_exists else "create"
@@ -858,6 +887,16 @@ class LatexCoauthorAgent:
             title = f"Edited {p}"
         elif t_name == "delete_file":
             p = path_arg or "file"
+            title = f"Deleted {p}"
+        elif t_name == "create_directory":
+            p = path_arg or "folder"
+            title = f"Created folder {p}"
+        elif t_name == "move_entry":
+            src = old_path_arg or "entry"
+            dst = new_path_arg or "destination"
+            title = f"Moved {src} -> {dst}"
+        elif t_name == "delete_entry":
+            p = path_arg or "entry"
             title = f"Deleted {p}"
         elif t_name == "list_directory":
             p = path_arg or "."
@@ -891,6 +930,7 @@ class LatexCoauthorAgent:
         tl_id = f"tl_{uuid4().hex[:8]}"
 
         # Running timeline item
+        effective_file_path = path_arg or (new_path_arg if t_name == "move_entry" else None)
         running_data: dict[str, Any] = {
             "id": tl_id,
             "seq": seq,
@@ -899,8 +939,8 @@ class LatexCoauthorAgent:
             "status": "running",
             "title": title,
         }
-        if path_arg:
-            running_data["file_path"] = path_arg
+        if effective_file_path:
+            running_data["file_path"] = effective_file_path
         if "start_line" in t_args and t_args["start_line"] is not None:
             running_data["start_line"] = int(t_args["start_line"])
         if "end_line" in t_args and t_args["end_line"] is not None:
@@ -1014,6 +1054,12 @@ class LatexCoauthorAgent:
                         if dirty_latex_files is not None:
                             dirty_latex_files.add(path_arg)
                         mutation_state["dirty_after_compile"] = True
+                elif t_name in ("move_entry", "delete_entry"):
+                    for f in tool_res.get("created_files", []) + tool_res.get("deleted_files", []):
+                        if str(f).lower().endswith((".tex", ".bib", ".cls", ".sty")):
+                            if dirty_latex_files is not None:
+                                dirty_latex_files.add(str(f))
+                            mutation_state["dirty_after_compile"] = True
                 elif t_name == "run_sandbox_command":
                     for f in (
                         tool_res.get("created_files", [])
@@ -1047,8 +1093,8 @@ class LatexCoauthorAgent:
             "title": title,
             "duration_ms": duration_ms,
         }
-        if path_arg:
-            finalized_data["file_path"] = path_arg
+        if effective_file_path:
+            finalized_data["file_path"] = effective_file_path
         if "start_line" in t_args and t_args["start_line"] is not None:
             finalized_data["start_line"] = int(t_args["start_line"])
         if "end_line" in t_args and t_args["end_line"] is not None:
@@ -1096,6 +1142,27 @@ class LatexCoauthorAgent:
                 sync_updated.append(path_arg)
             elif t_name == "delete_file" and path_arg:
                 sync_deleted.append(path_arg)
+            elif t_name == "create_directory":
+                dir_path = str(tool_res.get("path") or path_arg or "").strip()
+                if dir_path and dir_path != ".":
+                    sync_created.append(dir_path)
+            elif t_name == "move_entry":
+                created_list = tool_res.get("created_files", [])
+                deleted_list = tool_res.get("deleted_files", [])
+                if created_list:
+                    sync_created.extend(created_list)
+                elif tool_res.get("new_path") or new_path_arg:
+                    sync_created.append(str(tool_res.get("new_path") or new_path_arg))
+                if deleted_list:
+                    sync_deleted.extend(deleted_list)
+                elif tool_res.get("old_path") or old_path_arg:
+                    sync_deleted.append(str(tool_res.get("old_path") or old_path_arg))
+            elif t_name == "delete_entry":
+                deleted_list = tool_res.get("deleted_files", [])
+                if deleted_list:
+                    sync_deleted.extend(deleted_list)
+                elif tool_res.get("path") or path_arg:
+                    sync_deleted.append(str(tool_res.get("path") or path_arg))
             elif t_name == "run_sandbox_command":
                 sync_created.extend(tool_res.get("created_files", []))
                 sync_updated.extend(tool_res.get("updated_files", []))
@@ -1134,6 +1201,16 @@ class LatexCoauthorAgent:
                     "data": {
                         "target_file": "references.bib",
                         "content": bib_p.read_text(encoding="utf-8"),
+                    },
+                }
+        elif any(f.lstrip("./") == "references.bib" for f in sync_deleted):
+            if not (work_dir / "references.bib").exists():
+                yield {
+                    "type": "content_update",
+                    "event": "content_update",
+                    "data": {
+                        "target_file": "references.bib",
+                        "content": "",
                     },
                 }
 
@@ -1516,7 +1593,7 @@ class LatexCoauthorAgent:
         final_bib = (
             (work_dir / "references.bib").read_text(encoding="utf-8")
             if (work_dir / "references.bib").exists()
-            else bib_content
+            else ""
         )
         answer_text = (
             "".join(str(t) for t in final_answer_tokens if isinstance(t, str)).strip()
@@ -1819,7 +1896,7 @@ class LatexCoauthorAgent:
         final_bib = (
             (work_dir / "references.bib").read_text(encoding="utf-8")
             if (work_dir / "references.bib").exists()
-            else bib_content
+            else ""
         )
         answer_text = (
             "".join(str(t) for t in final_answer_tokens if isinstance(t, str)).strip()
