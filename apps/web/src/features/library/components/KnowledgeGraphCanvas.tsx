@@ -45,6 +45,8 @@ export interface KnowledgeGraphCanvasProps {
   onSelectCommunityId?: (communityId: number | null) => void;
   onSpotlightChange?: (state: EgoGraphSpotlightState) => void;
   folderScopeSlot?: React.ReactNode;
+  isContainerResizing?: boolean;
+  autoFitTrigger?: string | number;
   className?: string;
 }
 
@@ -172,6 +174,8 @@ export function KnowledgeGraphCanvas({
   onSelectCommunityId,
   onSpotlightChange,
   folderScopeSlot,
+  isContainerResizing = false,
+  autoFitTrigger,
   defaultEntityType = "Paper",
   className,
 }: KnowledgeGraphCanvasProps) {
@@ -208,6 +212,14 @@ export function KnowledgeGraphCanvas({
   const panRef = useRef(pan);
   zoomRef.current = zoom;
   panRef.current = pan;
+  const cameraTweenRafRef = useRef<number | null>(null);
+  const resizePanRafRef = useRef<number | null>(null);
+  const pendingPanDeltaRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  const isContainerResizingRef = useRef<boolean>(isContainerResizing);
+  const prevIsContainerResizingRef = useRef<boolean>(isContainerResizing);
+  const prevAutoFitTriggerRef = useRef<string | number | undefined>(autoFitTrigger);
+  isContainerResizingRef.current = isContainerResizing;
 
   const rawNodes = useMemo(() => {
     const inputNodes = nodes && nodes.length > 0 ? nodes : graphData?.nodes || [];
@@ -389,6 +401,139 @@ export function KnowledgeGraphCanvas({
     }
   }, [effectiveFocusNodeId]);
 
+  const cancelCameraTween = useCallback(() => {
+    if (cameraTweenRafRef.current !== null) {
+      cancelAnimationFrame(cameraTweenRafRef.current);
+      cameraTweenRafRef.current = null;
+    }
+  }, []);
+
+  const getViewportSize = useCallback((overrideSize?: { w: number; h: number }) => {
+    const canvasRect = canvasRef.current?.getBoundingClientRect();
+    if (overrideSize) {
+      if (overrideSize.w <= 0 || overrideSize.h <= 0) {
+        return { w: 0, h: 0 };
+      }
+      if (
+        canvasRect &&
+        canvasRect.width > 0 &&
+        canvasRect.height > 0 &&
+        Math.abs(canvasRect.width - overrideSize.w) < 2
+      ) {
+        return { w: canvasRect.width, h: canvasRect.height };
+      }
+      return overrideSize;
+    }
+
+    if (canvasRect && canvasRect.width > 0 && canvasRect.height > 0) {
+      return { w: canvasRect.width, h: canvasRect.height };
+    }
+
+    const containerRect = containerRef.current?.getBoundingClientRect();
+    if (containerRect && containerRect.width > 0 && containerRect.height > 0) {
+      return { w: containerRect.width, h: containerRect.height };
+    }
+
+    return lastSizeRef.current;
+  }, []);
+
+  const tweenCameraToNodes = useCallback(
+    (
+      targetNodes: SimNode[],
+      durationMs: number,
+      overrideSize?: { w: number; h: number }
+    ) => {
+      if (!targetNodes || targetNodes.length === 0) return;
+
+      const validNodes = targetNodes.filter(
+        (n) =>
+          n.x !== undefined &&
+          n.y !== undefined &&
+          Number.isFinite(n.x) &&
+          Number.isFinite(n.y)
+      );
+      if (validNodes.length === 0) return;
+
+      const { w, h } = getViewportSize(overrideSize);
+      if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
+
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+
+      validNodes.forEach((n) => {
+        if (n.x! < minX) minX = n.x!;
+        if (n.x! > maxX) maxX = n.x!;
+        if (n.y! < minY) minY = n.y!;
+        if (n.y! > maxY) maxY = n.y!;
+      });
+
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      const spanX = Math.max(maxX - minX + 160, 200);
+      const spanY = Math.max(maxY - minY + 160, 200);
+
+      const fitZoom = Math.min(
+        Math.max(Math.min((w * 0.75) / spanX, (h * 0.75) / spanY), 0.4),
+        2.0
+      );
+      const targetPanX = w / 2 - cx * fitZoom;
+      const targetPanY = h / 2 - cy * fitZoom;
+
+      if (
+        !Number.isFinite(fitZoom) ||
+        !Number.isFinite(targetPanX) ||
+        !Number.isFinite(targetPanY)
+      ) {
+        return;
+      }
+
+      cancelCameraTween();
+
+      const startPanX = panRef.current.x;
+      const startPanY = panRef.current.y;
+      const startZoom = zoomRef.current;
+
+      if (durationMs <= 0) {
+        panRef.current = { x: targetPanX, y: targetPanY };
+        zoomRef.current = fitZoom;
+        setPan({ x: targetPanX, y: targetPanY });
+        setZoom(fitZoom);
+        return;
+      }
+
+      const startTime = performance.now();
+
+      const stepTween = (now: number) => {
+        const elapsed = Math.max(0, now - startTime);
+        const progress = Math.min(elapsed / durationMs, 1);
+        const ease =
+          progress < 0.5
+            ? 4 * progress * progress * progress
+            : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+
+        const currentPanX = startPanX + (targetPanX - startPanX) * ease;
+        const currentPanY = startPanY + (targetPanY - startPanY) * ease;
+        const currentZoom = startZoom + (fitZoom - startZoom) * ease;
+
+        panRef.current = { x: currentPanX, y: currentPanY };
+        zoomRef.current = currentZoom;
+        setPan({ x: currentPanX, y: currentPanY });
+        setZoom(currentZoom);
+
+        if (progress < 1) {
+          cameraTweenRafRef.current = requestAnimationFrame(stepTween);
+        } else {
+          cameraTweenRafRef.current = null;
+        }
+      };
+
+      cameraTweenRafRef.current = requestAnimationFrame(stepTween);
+    },
+    [cancelCameraTween, getViewportSize]
+  );
+
   // Camera tweening and auto-pan when spotlightNodeIds is provided
   useEffect(() => {
     if (!spotlightNodeIds || spotlightNodeIds.length === 0 || !containerRef.current) return;
@@ -397,66 +542,114 @@ export function KnowledgeGraphCanvas({
     );
     if (targetNodes.length === 0) return;
 
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
+    tweenCameraToNodes(targetNodes, 400);
+    return () => {
+      cancelCameraTween();
+    };
+  }, [spotlightNodeIds, tweenCameraToNodes, cancelCameraTween]);
 
-    targetNodes.forEach((n) => {
-      if (n.x! < minX) minX = n.x!;
-      if (n.x! > maxX) maxX = n.x!;
-      if (n.y! < minY) minY = n.y!;
-      if (n.y! > maxY) maxY = n.y!;
+  // ResizeObserver for smooth pan-shift during drag and animated camera auto-fit on container resize
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+
+    const initialRect = el.getBoundingClientRect();
+    if (initialRect.width > 0 && initialRect.height > 0) {
+      lastSizeRef.current = { w: initialRect.width, h: initialRect.height };
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      const nextW = entry.contentRect.width;
+      const nextH = entry.contentRect.height;
+
+      if (!Number.isFinite(nextW) || !Number.isFinite(nextH) || nextW <= 0 || nextH <= 0) {
+        return;
+      }
+
+      const prev = lastSizeRef.current;
+      if (prev.w <= 0 || prev.h <= 0) {
+        lastSizeRef.current = { w: nextW, h: nextH };
+        return;
+      }
+
+      const dw = nextW - prev.w;
+      const dh = nextH - prev.h;
+      lastSizeRef.current = { w: nextW, h: nextH };
+
+      if (dw === 0 && dh === 0) return;
+
+      if (isContainerResizingRef.current) {
+        cancelCameraTween();
+        pendingPanDeltaRef.current.dx += dw / 2;
+        pendingPanDeltaRef.current.dy += dh / 2;
+
+        if (resizePanRafRef.current === null) {
+          resizePanRafRef.current = requestAnimationFrame(() => {
+            resizePanRafRef.current = null;
+            const { dx, dy } = pendingPanDeltaRef.current;
+            pendingPanDeltaRef.current = { dx: 0, dy: 0 };
+            if (dx !== 0 || dy !== 0) {
+              const nextPan = {
+                x: panRef.current.x + dx,
+                y: panRef.current.y + dy,
+              };
+              panRef.current = nextPan;
+              setPan(nextPan);
+            }
+          });
+        }
+        return;
+      }
+
+      if (Math.abs(dw) > 24) {
+        tweenCameraToNodes(simNodesRef.current, 320, { w: nextW, h: nextH });
+      }
     });
 
-    const rect = containerRef.current.getBoundingClientRect();
-    const w = rect.width || 800;
-    const h = rect.height || 600;
+    observer.observe(el);
 
-    const cx = (minX + maxX) / 2;
-    const cy = (minY + maxY) / 2;
-    const spanX = Math.max(maxX - minX + 160, 200);
-    const spanY = Math.max(maxY - minY + 160, 200);
-
-    const fitZoom = Math.min(
-      Math.max(Math.min((w * 0.75) / spanX, (h * 0.75) / spanY), 0.4),
-      2.0
-    );
-    const targetPanX = w / 2 - cx * fitZoom;
-    const targetPanY = h / 2 - cy * fitZoom;
-
-    const startPanX = panRef.current.x;
-    const startPanY = panRef.current.y;
-    const startZoom = zoomRef.current;
-    const startTime = performance.now();
-    const duration = 400;
-
-    let animId: number;
-    const stepTween = (now: number) => {
-      const elapsed = now - startTime;
-      const progress = Math.min(elapsed / duration, 1);
-      const ease =
-        progress < 0.5
-          ? 4 * progress * progress * progress
-          : 1 - Math.pow(-2 * progress + 2, 3) / 2;
-
-      const currentPanX = startPanX + (targetPanX - startPanX) * ease;
-      const currentPanY = startPanY + (targetPanY - startPanY) * ease;
-      const currentZoom = startZoom + (fitZoom - startZoom) * ease;
-
-      setPan({ x: currentPanX, y: currentPanY });
-      setZoom(currentZoom);
-
-      if (progress < 1) {
-        animId = requestAnimationFrame(stepTween);
-      }
-    };
-
-    animId = requestAnimationFrame(stepTween);
     return () => {
-      cancelAnimationFrame(animId);
+      observer.disconnect();
+      if (resizePanRafRef.current !== null) {
+        cancelAnimationFrame(resizePanRafRef.current);
+        resizePanRafRef.current = null;
+      }
+      pendingPanDeltaRef.current = { dx: 0, dy: 0 };
+      cancelCameraTween();
     };
-  }, [spotlightNodeIds]);
+  }, [cancelCameraTween, tweenCameraToNodes]);
+
+  // Smooth auto-fit when active container drag ends (true -> false)
+  useEffect(() => {
+    const wasResizing = prevIsContainerResizingRef.current;
+    prevIsContainerResizingRef.current = isContainerResizing;
+
+    if (wasResizing && !isContainerResizing) {
+      if (resizePanRafRef.current !== null) {
+        cancelAnimationFrame(resizePanRafRef.current);
+        resizePanRafRef.current = null;
+      }
+      const { dx, dy } = pendingPanDeltaRef.current;
+      pendingPanDeltaRef.current = { dx: 0, dy: 0 };
+      if (dx !== 0 || dy !== 0) {
+        panRef.current = {
+          x: panRef.current.x + dx,
+          y: panRef.current.y + dy,
+        };
+      }
+      tweenCameraToNodes(simNodesRef.current, 320);
+    }
+  }, [isContainerResizing, tweenCameraToNodes]);
+
+  // Trigger camera auto-fit when autoFitTrigger changes outside active drag
+  useEffect(() => {
+    if (prevAutoFitTriggerRef.current === autoFitTrigger) return;
+    prevAutoFitTriggerRef.current = autoFitTrigger;
+    if (isContainerResizingRef.current) return;
+    tweenCameraToNodes(simNodesRef.current, 320);
+  }, [autoFitTrigger, tweenCameraToNodes]);
 
   // 60fps HTML5 Canvas Render Loop
   useEffect(() => {
@@ -1041,6 +1234,7 @@ export function KnowledgeGraphCanvas({
         simulationRef.current.alphaTarget(0.3).restart();
       }
     } else {
+      cancelCameraTween();
       isPanningRef.current = true;
     }
 
@@ -1133,6 +1327,7 @@ export function KnowledgeGraphCanvas({
   // Smooth touchpad pan and zoom
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
+    cancelCameraTween();
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
 
@@ -1192,9 +1387,16 @@ export function KnowledgeGraphCanvas({
   };
 
   // Toolbar Actions
-  const handleZoomIn = () => setZoom((z) => Math.min(3.5, z * 1.25));
-  const handleZoomOut = () => setZoom((z) => Math.max(0.3, z * 0.8));
+  const handleZoomIn = () => {
+    cancelCameraTween();
+    setZoom((z) => Math.min(3.5, z * 1.25));
+  };
+  const handleZoomOut = () => {
+    cancelCameraTween();
+    setZoom((z) => Math.max(0.3, z * 0.8));
+  };
   const handleReset = () => {
+    cancelCameraTween();
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setInternalCommunityId(null);
@@ -1210,6 +1412,7 @@ export function KnowledgeGraphCanvas({
       data-visible-edge-count={filteredSubgraph.edges.length}
       data-active-filter={selectedEntityType}
       data-visible-node-types={selectedEntityType === "all" ? "all" : selectedEntityType}
+      data-auto-fit-trigger={autoFitTrigger !== undefined ? String(autoFitTrigger) : undefined}
       className={cn(
         "relative flex flex-col h-full w-full bg-[#fbf9f5] dark:bg-[#181715] overflow-hidden select-none",
         className
@@ -1374,6 +1577,9 @@ export function KnowledgeGraphCanvas({
           data-selected-node={egoSpotlight.selectedNodeId || undefined}
           data-ancestor-nodes={egoSpotlight.ancestorNodeIds.join(",")}
           data-descendant-nodes={egoSpotlight.descendantNodeIds.join(",")}
+          data-camera-zoom={Number.isFinite(zoom) ? zoom.toFixed(3) : "1.000"}
+          data-camera-pan-x={Number.isFinite(pan.x) ? pan.x.toFixed(1) : "0.0"}
+          data-camera-pan-y={Number.isFinite(pan.y) ? pan.y.toFixed(1) : "0.0"}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}

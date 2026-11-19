@@ -429,8 +429,14 @@ export function KnowledgeGraphWorkspaceView({
       </header>
 
       {/* 2. Workspace Body */}
-      <div className="flex-1 flex min-h-0 overflow-hidden relative">
-        <div className="flex-1 flex flex-col min-w-0 relative h-full overflow-hidden">
+      <div
+        data-testid="graph-panes-canvas"
+        className="flex-1 flex min-h-0 overflow-hidden bg-[#ebe6dd] dark:bg-[#0c0b0a] md:p-1.5"
+      >
+        <div
+          data-testid="graph-canvas-card"
+          className="flex-1 min-w-0 relative flex flex-col overflow-hidden md:rounded-xl md:border md:border-[#dfd9ce] md:dark:border-[#2a2824] bg-[#fbf9f5] dark:bg-[#141311]"
+        >
           <div className="h-full w-full relative">
             <KnowledgeGraphCanvas
               graphData={graphData || null}
@@ -444,6 +450,8 @@ export function KnowledgeGraphWorkspaceView({
               onSelectNode={(node) => handleSelectNode(node)}
               onSelectDocument={onSelectDocument}
               folderScopeSlot={folderScopeSlot}
+              isContainerResizing={isDraggingAssistant}
+              autoFitTrigger={`${isAssistantOpen}-${assistantWidth}`}
             />
 
             {/* Paper 3-Second Technical Delta Drawer */}
@@ -538,44 +546,53 @@ export function KnowledgeGraphWorkspaceView({
           </div>
         </div>
 
-        {/* Right AI Assistant Sidebar with Draggable Resize Handle */}
+        {/* Right AI Assistant Sidebar with Draggable Resize Gutter */}
         {isAssistantOpen && (
-          <div
-            ref={assistantContainerRef}
-            data-testid="graph-assistant-container"
-            style={{ width: `${assistantWidth}px` }}
-            className="relative h-full min-h-0 overflow-hidden shrink-0 flex flex-col"
-          >
-            {/* Draggable left border resize handle */}
+          <>
             <div
               data-testid="assistant-resize-handle"
               onPointerDown={(e) => {
                 e.preventDefault();
                 setIsDraggingAssistant(true);
               }}
-              className="absolute inset-y-0 -left-1.5 w-3 cursor-col-resize hover:bg-coral-500/25 active:bg-coral-500/40 transition-colors z-30 flex items-center justify-center group touch-none select-none"
+              className={cn(
+                "flex w-2 shrink-0 bg-transparent hover:bg-coral-500/15 cursor-col-resize relative items-center justify-center select-none touch-none group transition-colors z-10",
+                isDraggingAssistant && "bg-coral-500/15"
+              )}
               title="Kéo để thay đổi kích thước khung trợ lý (320px - 850px)"
             >
-              <div className="w-0.5 h-8 rounded-full bg-stone-300 dark:bg-stone-600 group-hover:bg-coral-500 transition-colors" />
+              <div
+                className={cn(
+                  "w-[3px] h-8 group-hover:h-12 rounded-full bg-[#d3cbc0] dark:bg-[#383530] group-hover:bg-coral-500 transition-all",
+                  isDraggingAssistant && "h-12 bg-coral-500"
+                )}
+              />
             </div>
 
-            <GraphAssistantPane
-              key={selectedFolderId ?? "all"}
-              isOpen={true}
-              onToggleOpen={() => setIsAssistantOpen(false)}
-              folderId={selectedFolderId}
-              threadId={activeThreadId}
-              onSelectThread={handleSelectThread}
-              onSpotlight={(payload) => {
-                setSpotlightState({
-                  nodeIds: payload.node_ids,
-                  edgeIds: payload.edge_ids,
-                  pathOrder: payload.path_order,
-                });
-              }}
-              className="w-full flex-1"
-            />
-          </div>
+            <div
+              ref={assistantContainerRef}
+              data-testid="graph-assistant-container"
+              style={{ width: `${assistantWidth}px` }}
+              className="relative h-full min-h-0 shrink-0 flex flex-col md:rounded-xl md:border md:border-[#dfd9ce] md:dark:border-[#2a2824] bg-[#fbf9f5] dark:bg-[#161513] overflow-hidden"
+            >
+              <GraphAssistantPane
+                key={selectedFolderId ?? "all"}
+                isOpen={true}
+                onToggleOpen={() => setIsAssistantOpen(false)}
+                folderId={selectedFolderId}
+                threadId={activeThreadId}
+                onSelectThread={handleSelectThread}
+                onSpotlight={(payload) => {
+                  setSpotlightState({
+                    nodeIds: payload.node_ids,
+                    edgeIds: payload.edge_ids,
+                    pathOrder: payload.path_order,
+                  });
+                }}
+                className="w-full flex-1"
+              />
+            </div>
+          </>
         )}
 
         {/* Assistant sidebar ends */}
