@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   X,
   UploadCloud,
@@ -6,14 +6,12 @@ import {
   FileText,
   BookOpen,
   FolderOpen,
-  FolderUp,
   Copy,
   Check,
   Loader2,
   AlertCircle,
 } from "lucide-react";
-import { draftsApi } from "../api/draftsApi";
-import type { DraftAsset, CreateDraftAssetRequest } from "../types";
+import type { DraftAsset, WorkspaceFileNode } from "../types";
 import { useWritingStore } from "../stores/useWritingStore";
 import {
   formatBytes,
@@ -21,6 +19,11 @@ import {
   validateRepoUploadFiles,
   type RepoUploadEntry,
 } from "../lib/assetUtils";
+import {
+  collectDroppedEntries,
+  flattenWorkspaceProjectFiles,
+  uploadWorkspaceEntries,
+} from "../lib/dropUploadUtils";
 import { cn } from "@/lib/utils";
 
 interface DraftAssetManagementModalProps {
@@ -32,84 +35,18 @@ interface DraftAssetManagementModalProps {
 
 type FilterCategory = "all" | "image" | "tex" | "bibtex" | "other";
 
-function inferAssetType(filename: string): CreateDraftAssetRequest["asset_type"] {
-  const lower = filename.toLowerCase();
-  if (lower.endsWith(".zip")) return "archive";
-  if (
-    lower.endsWith(".png") ||
-    lower.endsWith(".jpg") ||
-    lower.endsWith(".jpeg") ||
-    lower.endsWith(".webp")
-  ) {
-    return "image";
-  }
-  if (lower.endsWith(".bib")) return "bibtex";
-  if (lower.endsWith(".cls") || lower.endsWith(".sty") || lower.endsWith(".bst")) {
-    return "style";
-  }
-  return "supplementary";
-}
-
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as string;
-      const base64 = result.includes(",") ? result.split(",")[1] : result;
-      resolve(base64);
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
-async function readAllDirectoryEntries(
-  dirReader: FileSystemDirectoryReader
-): Promise<FileSystemEntry[]> {
-  const entries: FileSystemEntry[] = [];
-  while (true) {
-    const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => {
-      dirReader.readEntries(resolve, reject);
-    });
-    if (batch.length === 0) break;
-    entries.push(...batch);
-  }
-  return entries;
-}
-
-async function walkFileSystemEntry(entry: FileSystemEntry): Promise<RepoUploadEntry[]> {
-  if (entry.isFile) {
-    const fileEntry = entry as FileSystemFileEntry;
-    const file = await new Promise<File>((resolve, reject) => {
-      fileEntry.file(resolve, reject);
-    });
-    const relpath = entry.fullPath.replace(/^\/+/, "") || file.name;
-    return [{ file, relpath }];
-  }
-  if (entry.isDirectory) {
-    const dirEntry = entry as FileSystemDirectoryEntry;
-    const childEntries = await readAllDirectoryEntries(dirEntry.createReader());
-    const nested = await Promise.all(childEntries.map(walkFileSystemEntry));
-    return nested.flat();
-  }
-  return [];
-}
-
-async function collectDroppedEntries(dataTransfer: DataTransfer): Promise<RepoUploadEntry[]> {
-  const items = Array.from(dataTransfer.items || []);
-  const fsEntries = items
-    .map((item) => item.webkitGetAsEntry?.())
-    .filter((entry): entry is FileSystemEntry => Boolean(entry));
-
-  if (fsEntries.length > 0) {
-    const collected = await Promise.all(fsEntries.map(walkFileSystemEntry));
-    return collected.flat();
-  }
-
-  return Array.from(dataTransfer.files || []).map((file) => ({
-    file,
-    relpath: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
-  }));
+function toSnippetAsset(node: WorkspaceFileNode, draftId: string): DraftAsset {
+  const ext = node.path.split(".").pop()?.toLowerCase() || "";
+  const isImg = ["png", "jpg", "jpeg", "webp", "eps"].includes(ext);
+  const isBib = ext === "bib";
+  return {
+    id: node.path,
+    draft_id: draftId,
+    asset_type: isImg ? "image" : isBib ? "bibtex" : "supplementary",
+    filename: node.path,
+    file_size_bytes: node.size ?? 0,
+    created_at: node.updated_at || "",
+  };
 }
 
 export function DraftAssetManagementModal({
@@ -117,18 +54,16 @@ export function DraftAssetManagementModal({
   onClose: propOnClose,
   draftId: propDraftId,
 }: DraftAssetManagementModalProps) {
-  const {
-    activeDraftId,
-    isAssetModalOpen,
-    closeAssetModal,
-    bumpAssetsVersion,
-  } = useWritingStore();
+  const activeDraftId = useWritingStore((s) => s.activeDraftId);
+  const isAssetModalOpen = useWritingStore((s) => s.isAssetModalOpen);
+  const closeAssetModal = useWritingStore((s) => s.closeAssetModal);
+  const workspaceFiles = useWritingStore((s) => s.workspaceFiles);
+  const fetchWorkspaceFiles = useWritingStore((s) => s.fetchWorkspaceFiles);
 
   const isOpen = propIsOpen ?? isAssetModalOpen;
   const onClose = propOnClose ?? closeAssetModal;
   const effectiveDraftId = propDraftId ?? activeDraftId;
 
-  const [assets, setAssets] = useState<DraftAsset[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -137,23 +72,24 @@ export function DraftAssetManagementModal({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
+
+  const projectFiles = useMemo(
+    () => flattenWorkspaceProjectFiles(workspaceFiles),
+    [workspaceFiles]
+  );
 
   useEffect(() => {
     if (!isOpen || !effectiveDraftId) return;
 
     let isMounted = true;
-    async function loadAssets() {
+    async function loadWorkspaceFiles() {
       setIsLoading(true);
       setErrorMessage(null);
       try {
-        const res = await draftsApi.listAssets(effectiveDraftId!);
-        if (isMounted) {
-          setAssets(res.items || []);
-        }
+        await fetchWorkspaceFiles(effectiveDraftId);
       } catch (err) {
         if (isMounted) {
-          console.error("Failed to list draft assets:", err);
+          console.error("Failed to list workspace files:", err);
           setErrorMessage("Không thể tải danh sách tệp dự án. Vui lòng thử lại.");
         }
       } finally {
@@ -163,11 +99,11 @@ export function DraftAssetManagementModal({
       }
     }
 
-    loadAssets();
+    void loadWorkspaceFiles();
     return () => {
       isMounted = false;
     };
-  }, [isOpen, effectiveDraftId]);
+  }, [isOpen, effectiveDraftId, fetchWorkspaceFiles]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -181,42 +117,14 @@ export function DraftAssetManagementModal({
 
   if (!isOpen) return null;
 
-  const mergeUploadedAssets = (responses: DraftAsset[]) => {
-    const flattened: DraftAsset[] = [];
-    for (const res of responses) {
-      if (res.created_items && res.created_items.length > 0) {
-        flattened.push(...res.created_items);
-      } else {
-        flattened.push(res);
-      }
-    }
-    setAssets((prev) => {
-      const byFilename = new Map(prev.map((item) => [item.filename, item]));
-      for (const item of flattened) {
-        byFilename.set(item.filename, item);
-      }
-      return Array.from(byFilename.values());
-    });
-  };
-
   const handleUploadEntries = async (rawEntries: RepoUploadEntry[]) => {
     if (!effectiveDraftId) {
       setErrorMessage("Vui lòng chọn hoặc lưu bản thảo trước khi tải tài nguyên lên.");
       return;
     }
 
-    const { accepted, rejected } = validateRepoUploadFiles(rawEntries);
-    if (rejected.length > 0) {
-      const preview = rejected
-        .slice(0, 3)
-        .map((r) => `${r.relpath} (${r.reason})`)
-        .join("; ");
-      const suffix = rejected.length > 3 ? ` và ${rejected.length - 3} tệp khác` : "";
-      setErrorMessage(`Từ chối tải lên vì chứa tệp không được LaTeX hỗ trợ: ${preview}${suffix}.`);
-      return;
-    }
-
-    if (accepted.length === 0) {
+    const preCheck = validateRepoUploadFiles(rawEntries);
+    if (preCheck.rejected.length === 0 && preCheck.accepted.length === 0) {
       setErrorMessage("Không tìm thấy tệp LaTeX hợp lệ trong lựa chọn của bạn.");
       return;
     }
@@ -224,32 +132,26 @@ export function DraftAssetManagementModal({
     setIsUploading(true);
     setErrorMessage(null);
     try {
-      const uploadedItems: DraftAsset[] = [];
-      const chunkSize = 4;
-      for (let i = 0; i < accepted.length; i += chunkSize) {
-        const chunk = accepted.slice(i, i + chunkSize);
-        const batchResults = await Promise.all(
-          chunk.map(async ({ file, relpath }) => {
-            const base64 = await fileToBase64(file);
-            const assetType = inferAssetType(relpath);
-            const payload: CreateDraftAssetRequest = {
-              asset_type: assetType,
-              filename: relpath,
-              content_base64: base64,
-            };
-            return draftsApi.createAsset(effectiveDraftId, payload);
-          })
+      const { rejected } = await uploadWorkspaceEntries(effectiveDraftId, rawEntries, "");
+      if (rejected.length > 0) {
+        const preview = rejected
+          .slice(0, 3)
+          .map((r) => `${r.relpath} (${r.reason})`)
+          .join("; ");
+        const suffix = rejected.length > 3 ? ` và ${rejected.length - 3} tệp khác` : "";
+        setErrorMessage(
+          `Từ chối tải lên vì chứa tệp không được LaTeX hỗ trợ: ${preview}${suffix}.`
         );
-        uploadedItems.push(...batchResults);
+        return;
       }
 
-      mergeUploadedAssets(uploadedItems);
-      bumpAssetsVersion();
+      await fetchWorkspaceFiles(effectiveDraftId);
     } catch (err) {
-      console.error("Failed to upload draft assets:", err);
+      console.error("Failed to upload workspace files:", err);
       const errDetail =
         (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error
-          ?.message || "Tải lên thất bại. Vui lòng kiểm tra định dạng hoặc giới hạn dung lượng (tối đa 10MB).";
+          ?.message ||
+        "Tải lên thất bại. Vui lòng kiểm tra định dạng hoặc giới hạn dung lượng (tối đa 25MB).";
       setErrorMessage(errDetail);
     } finally {
       setIsUploading(false);
@@ -297,20 +199,20 @@ export function DraftAssetManagementModal({
     setTimeout(() => setCopiedKey(null), 1800);
   };
 
-  const filteredAssets = assets.filter((asset) => {
+  const filteredFiles = projectFiles.filter((file) => {
     if (filterCategory === "all") return true;
-    const ext = asset.filename.split(".").pop()?.toLowerCase() || "";
+    const ext = file.path.split(".").pop()?.toLowerCase() || "";
     if (filterCategory === "image") {
-      return ["png", "jpg", "jpeg", "webp", "eps"].includes(ext) || asset.asset_type === "image";
+      return ["png", "jpg", "jpeg", "webp", "eps"].includes(ext);
     }
     if (filterCategory === "tex") {
       return ext === "tex";
     }
     if (filterCategory === "bibtex") {
-      return ext === "bib" || asset.asset_type === "bibtex";
+      return ext === "bib";
     }
     if (filterCategory === "other") {
-      return ["cls", "sty", "bst", "pdf"].includes(ext);
+      return !["png", "jpg", "jpeg", "webp", "eps", "tex", "bib"].includes(ext);
     }
     return true;
   });
@@ -336,9 +238,9 @@ export function DraftAssetManagementModal({
             <h2 className="text-sm font-semibold font-sans text-ink dark:text-zinc-100">
               Project Files & Assets
             </h2>
-            {assets.length > 0 && (
+            {projectFiles.length > 0 && (
               <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#ece8df] dark:bg-[#2a2723] text-muted dark:text-zinc-400">
-                {assets.length} tệp
+                {projectFiles.length} tệp
               </span>
             )}
           </div>
@@ -368,14 +270,18 @@ export function DraftAssetManagementModal({
             </div>
           )}
 
-          {/* Upload Dropzone + Folder Picker */}
+          {/* Unified Upload Dropzone */}
           <div
+            onClick={() => {
+              if (!isUploading) fileInputRef.current?.click();
+            }}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={(e) => void handleDrop(e)}
             data-testid="asset-dropzone"
             className={cn(
-              "relative rounded-xl border-2 border-dashed transition-all p-5 flex flex-col items-center justify-center text-center",
+              "relative rounded-xl border-2 border-dashed transition-all p-6 flex flex-col items-center justify-center text-center cursor-pointer",
+              isUploading && "pointer-events-none opacity-75",
               isDragging
                 ? "border-[#c15f3e] bg-[#f8f3f0] dark:bg-[#2a201c]"
                 : "border-[#dad4c8] dark:border-[#32302c] hover:border-[#c15f3e]/60 bg-[#fdfcfa] dark:bg-[#1d1c19]"
@@ -386,20 +292,11 @@ export function DraftAssetManagementModal({
               type="file"
               accept=".png,.jpg,.jpeg,.webp,.pdf,.eps,.bib,.cls,.sty,.tex,.bst,.zip"
               multiple
+              onClick={(e) => e.stopPropagation()}
               onChange={handleFileChange}
               className="sr-only"
               data-testid="asset-file-input"
               aria-label="Chọn tệp hoặc gói .zip tải lên"
-            />
-            <input
-              ref={folderInputRef}
-              type="file"
-              multiple
-              {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
-              onChange={handleFileChange}
-              className="sr-only"
-              data-testid="asset-folder-input"
-              aria-label="Chọn thư mục dự án tải lên"
             />
 
             <div className="w-10 h-10 rounded-full bg-[#f3eae5] dark:bg-[#2a2320] flex items-center justify-center text-[#c15f3e] mb-2.5">
@@ -409,38 +306,18 @@ export function DraftAssetManagementModal({
                 <UploadCloud className="w-5 h-5" />
               )}
             </div>
-            <p className="text-xs font-medium text-ink dark:text-zinc-200 mb-2">
+            <p className="text-xs font-medium text-ink dark:text-zinc-200 mb-1.5">
               {isUploading
                 ? "Đang kiểm tra bảo mật & lưu tài nguyên vào dự án..."
-                : "Kéo thả tệp, thư mục hoặc gói nén .zip vào đây"}
+                : "Drop files, folders, or .zip archives here — or click to browse"}
             </p>
-            <div className="flex flex-wrap items-center justify-center gap-2 mb-2">
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={isUploading}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#ece8df] hover:bg-[#e2ddd1] dark:bg-[#2a2723] dark:hover:bg-[#34302b] text-ink dark:text-zinc-200 transition-colors cursor-pointer disabled:opacity-50"
-              >
-                Select Files / .zip
-              </button>
-              <button
-                type="button"
-                onClick={() => folderInputRef.current?.click()}
-                disabled={isUploading}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 bg-[#ece8df] hover:bg-[#e2ddd1] dark:bg-[#2a2723] dark:hover:bg-[#34302b] text-ink dark:text-zinc-200 transition-colors cursor-pointer disabled:opacity-50"
-                title="Chọn cả thư mục — hệ thống sẽ kiểm tra từng tệp bên trong"
-              >
-                <FolderUp className="w-3.5 h-3.5 text-[#c15f3e]" />
-                <span>Select Folder</span>
-              </button>
-            </div>
             <p className="text-[11px] text-muted dark:text-zinc-500">
               Chỉ hỗ trợ tệp LaTeX hợp lệ (.tex, .bib, .cls, .sty, .bst, .png, .jpg, .webp, .pdf, .eps) và .zip giải nén tự động.
             </p>
           </div>
 
-          {/* Filter Bar & Asset List */}
-          {assets.length > 0 && (
+          {/* Filter Bar & Workspace Project File List */}
+          {projectFiles.length > 0 && (
             <>
               <div className="flex items-center justify-between gap-2 border-b border-[#ece8df] dark:border-[#2a2824] pb-2">
                 <div className="flex items-center gap-1 flex-wrap">
@@ -469,7 +346,7 @@ export function DraftAssetManagementModal({
                   ))}
                 </div>
                 <span className="text-[11px] text-muted dark:text-zinc-500 font-sans">
-                  {filteredAssets.length} / {assets.length} tệp
+                  {filteredFiles.length} / {projectFiles.length} tệp
                 </span>
               </div>
 
@@ -480,18 +357,16 @@ export function DraftAssetManagementModal({
                 </div>
               ) : (
                 <div className="space-y-2" data-testid="asset-list-container">
-                  {filteredAssets.map((asset) => {
-                    const ext = asset.filename.split(".").pop()?.toLowerCase() || "";
-                    const isImg =
-                      ["png", "jpg", "jpeg", "webp", "eps"].includes(ext) ||
-                      asset.asset_type === "image";
-                    const isBib = ext === "bib" || asset.asset_type === "bibtex";
-                    const isCopiedPath = copiedKey === `path:${asset.id}`;
-                    const isCopiedSnippet = copiedKey === `latex:${asset.id}`;
+                  {filteredFiles.map((file) => {
+                    const ext = file.path.split(".").pop()?.toLowerCase() || "";
+                    const isImg = ["png", "jpg", "jpeg", "webp", "eps"].includes(ext);
+                    const isBib = ext === "bib";
+                    const isCopiedPath = copiedKey === `path:${file.path}`;
+                    const isCopiedSnippet = copiedKey === `latex:${file.path}`;
 
                     return (
                       <div
-                        key={asset.id}
+                        key={file.path}
                         data-testid="asset-item-card"
                         className="group p-3 rounded-xl bg-white dark:bg-[#21201d] border border-[#e6e1d8] dark:border-[#32302c] hover:border-[#c15f3e]/40 transition-all flex items-center justify-between gap-3"
                       >
@@ -508,10 +383,10 @@ export function DraftAssetManagementModal({
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
                               <span className="text-xs font-mono font-medium text-ink dark:text-zinc-100 truncate">
-                                {asset.filename}
+                                {file.path}
                               </span>
                               <span className="text-[10px] font-mono text-muted dark:text-zinc-500 shrink-0">
-                                {formatBytes(asset.file_size_bytes)}
+                                {formatBytes(file.size ?? 0)}
                               </span>
                             </div>
                           </div>
@@ -520,7 +395,7 @@ export function DraftAssetManagementModal({
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => void handleCopyText(`path:${asset.id}`, asset.filename)}
+                            onClick={() => void handleCopyText(`path:${file.path}`, file.path)}
                             className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium border border-[#dad4c8] dark:border-[#3a3834] text-ink dark:text-zinc-300 hover:bg-[#f2efe8] dark:hover:bg-[#2a2723] transition-colors flex items-center gap-1.5 cursor-pointer"
                             title="Sao chép đường dẫn tương đối để tự chèn khi cần"
                           >
@@ -541,7 +416,10 @@ export function DraftAssetManagementModal({
                             type="button"
                             data-testid="copy-latex-btn"
                             onClick={() =>
-                              void handleCopyText(`latex:${asset.id}`, generateLatexSnippet(asset))
+                              void handleCopyText(
+                                `latex:${file.path}`,
+                                generateLatexSnippet(toSnippetAsset(file, effectiveDraftId || ""))
+                              )
                             }
                             className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium border border-[#dad4c8] dark:border-[#3a3834] text-ink dark:text-zinc-300 hover:bg-[#f2efe8] dark:hover:bg-[#2a2723] transition-colors flex items-center gap-1.5 cursor-pointer"
                             title="Sao chép đoạn mã gợi ý LaTeX vào clipboard"

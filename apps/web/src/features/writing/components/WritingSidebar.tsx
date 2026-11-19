@@ -22,6 +22,7 @@ import { useWritingStore } from "../stores/useWritingStore";
 import { draftsApi } from "../api/draftsApi";
 import type { DraftAsset, WorkspaceFileNode } from "../types";
 import { buildRepoTree, type RepoTreeNode } from "../lib/assetUtils";
+import { collectDroppedEntries, uploadWorkspaceEntries } from "../lib/dropUploadUtils";
 import { normalizeWorkspaceTree } from "../lib/workspaceTreeUtils";
 import { ExplorerContextMenu, type ContextMenuTarget } from "./ExplorerContextMenu";
 import { DeleteConfirmModal, MoveEntryModal } from "./ExplorerActionModals";
@@ -271,25 +272,50 @@ export function WritingSidebar({
 
     try {
       setErrorMessage(null);
-      if (type === "new-file") {
-        const fullPath = parentDir ? `${parentDir}/${val}` : val;
-        if (typeof draftsApi.saveWorkspaceFileContent === "function") {
-          await draftsApi.saveWorkspaceFileContent(activeDraftId, fullPath, "");
+      if (type === "new-file" || type === "new-folder") {
+        if (val.includes("\\")) {
+          setErrorMessage("Invalid path: parent traversal ('..') is not allowed.");
+          return;
         }
-        useWritingStore.setState((s) => ({
-          fileContents: {
-            ...s.fileContents,
-            [fullPath]: s.fileContents[fullPath] ?? "",
-          },
-        }));
-        await openWorkspaceFile(fullPath);
-        await fetchWorkspaceFiles(activeDraftId);
-      } else if (type === "new-folder") {
-        const fullPath = parentDir ? `${parentDir}/${val}` : val;
-        if (typeof draftsApi.createWorkspaceFolder === "function") {
-          await draftsApi.createWorkspaceFolder(activeDraftId, fullPath);
+        const normalizedVal = val
+          .replace(/^\/+|\/+$/g, "")
+          .replace(/\/+/g, "/")
+          .trim();
+        if (!normalizedVal) return;
+        const segments = normalizedVal.split("/");
+        if (segments.some((seg) => seg === "..")) {
+          setErrorMessage("Invalid path: parent traversal ('..') is not allowed.");
+          return;
         }
-        await fetchWorkspaceFiles(activeDraftId);
+        const cleanParent = parentDir
+          .trim()
+          .replace(/^\/+|\/+$/g, "")
+          .replace(/\/+/g, "/");
+        const fullPath = cleanParent ? `${cleanParent}/${normalizedVal}` : normalizedVal;
+
+        if (type === "new-file") {
+          if (typeof draftsApi.saveWorkspaceFileContent === "function") {
+            await draftsApi.saveWorkspaceFileContent(activeDraftId, fullPath, "");
+          }
+          useWritingStore.setState((s) => ({
+            fileContents: {
+              ...s.fileContents,
+              [fullPath]: s.fileContents[fullPath] ?? "",
+            },
+          }));
+          const parentChain = fullPath.includes("/")
+            ? fullPath.slice(0, fullPath.lastIndexOf("/"))
+            : "";
+          expandDirectoryChain(parentChain);
+          await openWorkspaceFile(fullPath);
+          await fetchWorkspaceFiles(activeDraftId);
+        } else {
+          if (typeof draftsApi.createWorkspaceFolder === "function") {
+            await draftsApi.createWorkspaceFolder(activeDraftId, fullPath);
+          }
+          expandDirectoryChain(fullPath);
+          await fetchWorkspaceFiles(activeDraftId);
+        }
       } else if (type === "rename" && targetPath) {
         const parent = targetPath.includes("/")
           ? targetPath.substring(0, targetPath.lastIndexOf("/"))
@@ -344,14 +370,37 @@ export function WritingSidebar({
     e.stopPropagation();
     setDragOverDir(null);
 
-    // 1. External OS file drop upload
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+    const internalData =
+      typeof e.dataTransfer?.getData === "function"
+        ? e.dataTransfer.getData("application/x-verischolar-path")
+        : "";
+
+    // 1. External OS file / folder drop upload
+    const hasExternalDrop =
+      !internalData &&
+      Boolean(
+        (e.dataTransfer?.items && e.dataTransfer.items.length > 0) ||
+          (e.dataTransfer?.files && e.dataTransfer.files.length > 0)
+      );
+
+    if (hasExternalDrop) {
       if (!activeDraftId || typeof draftsApi.uploadWorkspaceFile !== "function") return;
       try {
         setErrorMessage(null);
-        for (const file of Array.from(e.dataTransfer.files)) {
-          await draftsApi.uploadWorkspaceFile(activeDraftId, file, targetDir);
+        const entries = await collectDroppedEntries(e.dataTransfer);
+        if (entries.length === 0) return;
+
+        const { rejected } = await uploadWorkspaceEntries(activeDraftId, entries, targetDir);
+        if (rejected.length > 0) {
+          const preview = rejected
+            .slice(0, 3)
+            .map((r) => `${r.relpath} (${r.reason})`)
+            .join("; ");
+          const suffix = rejected.length > 3 ? ` and ${rejected.length - 3} more` : "";
+          setErrorMessage(`Upload rejected: ${preview}${suffix}`);
+          return;
         }
+
         expandDirectoryChain(targetDir);
         await fetchWorkspaceFiles(activeDraftId);
         setFeedbackMessage(
@@ -364,7 +413,7 @@ export function WritingSidebar({
     }
 
     // 2. Internal Drag-and-Drop move
-    const data = e.dataTransfer.getData("application/x-verischolar-path");
+    const data = internalData;
     if (!data || !activeDraftId) return;
 
     try {

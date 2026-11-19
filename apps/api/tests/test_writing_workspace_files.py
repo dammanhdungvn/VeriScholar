@@ -1025,3 +1025,106 @@ async def test_moving_references_bib_into_folder_does_not_resurrect_duplicate_at
 
     await db_session.refresh(draft)
     assert draft.bib_content == ""
+
+
+@pytest.mark.asyncio
+async def test_upload_workspace_file_invalidates_stale_asset_cache(
+    current_user: UserModel,
+    db_session: AsyncSession,
+    workspace_tmp_dir: Path,
+) -> None:
+    """Uploading over an existing path clears any stale _draft_assets_cache entry for that path."""
+    from api.db.models.draft_asset import DraftAssetModel
+    from api.services.draft_service import _draft_assets_cache
+
+    manager = WritingWorkspaceManager(base_dir=workspace_tmp_dir)
+    service = DraftService(db=db_session, workspace_manager=manager)
+
+    draft_id = uuid4()
+    draft = DraftModel(
+        id=draft_id,
+        user_id=current_user.id,
+        title="Cache Invalidation Draft",
+        content="\\documentclass{article}\\begin{document}Hello\\end{document}",
+        bib_content="",
+        version=1,
+    )
+    db_session.add(draft)
+
+    stale_storage = workspace_tmp_dir / "legacy_stale_arch.png"
+    stale_storage.write_bytes(b"OLD_STALE_PNG_BYTES")
+    other_storage = workspace_tmp_dir / "legacy_other.png"
+    other_storage.write_bytes(b"OTHER_PNG_BYTES")
+
+    stale_row_id = uuid4()
+    other_row_id = uuid4()
+    db_session.add_all(
+        [
+            DraftAssetModel(
+                id=stale_row_id,
+                user_id=current_user.id,
+                draft_id=draft_id,
+                file_name="figures/arch.png",
+                mime_type="image/png",
+                byte_size=len(b"OLD_STALE_PNG_BYTES"),
+                storage_path=str(stale_storage),
+            ),
+            DraftAssetModel(
+                id=other_row_id,
+                user_id=current_user.id,
+                draft_id=draft_id,
+                file_name="figures/other.png",
+                mime_type="image/png",
+                byte_size=len(b"OTHER_PNG_BYTES"),
+                storage_path=str(other_storage),
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    _draft_assets_cache[draft_id] = [
+        {
+            "id": stale_row_id,
+            "draft_id": draft_id,
+            "asset_type": "image",
+            "filename": "figures/arch.png",
+            "file_size_bytes": len(b"OLD_STALE_PNG_BYTES"),
+            "storage_path": str(stale_storage),
+            "content": b"OLD_STALE_PNG_BYTES",
+        },
+        {
+            "id": other_row_id,
+            "draft_id": draft_id,
+            "asset_type": "image",
+            "filename": "figures/other.png",
+            "file_size_bytes": len(b"OTHER_PNG_BYTES"),
+            "storage_path": str(other_storage),
+            "content": b"OTHER_PNG_BYTES",
+        },
+    ]
+
+    try:
+        new_bytes = b"\x89PNG\r\n\x1a\nFRESH_UPLOADED_PNG"
+        uploaded = await service.upload_workspace_file(
+            user_id=current_user.id,
+            draft_id=draft_id,
+            target_dir="figures",
+            filename="arch.png",
+            content_bytes=new_bytes,
+        )
+        assert any(item["path"] == "figures/arch.png" for item in uploaded)
+
+        # Stale cache entry for figures/arch.png must be removed, while unrelated entry stays
+        cached_filenames = [
+            entry.get("filename") for entry in _draft_assets_cache.get(draft_id, [])
+        ]
+        assert "figures/arch.png" not in cached_filenames
+        assert "figures/other.png" in cached_filenames
+
+        # On-disk file must contain fresh bytes and survive subsequent ensure_workspace
+        ws_dir = manager.get_workspace_dir(draft_id)
+        assert (ws_dir / "figures" / "arch.png").read_bytes() == new_bytes
+        refreshed_assets = await service._load_draft_assets(draft_id)
+        assert all(a.get("filename") != "figures/arch.png" for a in refreshed_assets)
+    finally:
+        _draft_assets_cache.pop(draft_id, None)

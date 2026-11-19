@@ -2928,6 +2928,58 @@ class DraftService:
         )
 
         ws_dir = self.workspace_manager.get_workspace_dir(draft_id)
+        uploaded_paths = {
+            PurePosixPath(item["path"].strip()).as_posix().lstrip("/")
+            for item in res_list
+            if isinstance(item.get("path"), str) and item["path"].strip()
+        }
+        if uploaded_paths:
+            storage_paths_to_unlink: list[str] = []
+            ws_dir_resolved = ws_dir.resolve()
+            if self.db is not None and not isinstance(self.db, (Mock, MagicMock)):
+                stmt = select(DraftAssetModel).where(
+                    DraftAssetModel.draft_id == draft_id,
+                    DraftAssetModel.file_name.in_(uploaded_paths),
+                )
+                stale_rows = (await self.db.execute(stmt)).scalars().all()
+                if stale_rows:
+                    async with self._transaction():
+                        for row in stale_rows:
+                            if row.storage_path:
+                                try:
+                                    sp_resolved = Path(row.storage_path).resolve()
+                                    if not sp_resolved.is_relative_to(ws_dir_resolved):
+                                        storage_paths_to_unlink.append(row.storage_path)
+                                except OSError:
+                                    pass
+                            await self.db.delete(row)
+
+            cached = _draft_assets_cache.get(draft_id)
+            if cached:
+                kept_cache = []
+                for entry in cached:
+                    raw_fname = entry.get("filename")
+                    norm_fname = (
+                        PurePosixPath(raw_fname.strip()).as_posix().lstrip("/")
+                        if isinstance(raw_fname, str) and raw_fname.strip()
+                        else ""
+                    )
+                    if norm_fname and norm_fname in uploaded_paths:
+                        sp = entry.get("storage_path")
+                        if isinstance(sp, str) and sp:
+                            try:
+                                sp_resolved = Path(sp).resolve()
+                                if not sp_resolved.is_relative_to(ws_dir_resolved):
+                                    storage_paths_to_unlink.append(sp)
+                            except OSError:
+                                pass
+                    else:
+                        kept_cache.append(entry)
+                _draft_assets_cache[draft_id] = kept_cache
+
+            if storage_paths_to_unlink:
+                _unlink_storage_paths(storage_paths_to_unlink)
+
         for item in res_list:
             clean_path = item.get("path", "")
             if clean_path in ("main.tex", "./main.tex"):

@@ -935,4 +935,140 @@ describe("WritingSidebarIdeUx", () => {
     );
     expect(within(figuresChildren).getByTestId("file-figures-img-jpg")).toBeInTheDocument();
   });
+
+  it("29. normalizes nested inline New File path, expands ancestor chain, and rejects parent traversal", async () => {
+    vi.mocked(draftsApi.saveWorkspaceFileContent).mockResolvedValueOnce({
+      path: "chapters/sec1/intro.tex",
+      content: "",
+      total_lines: 0,
+    });
+    vi.mocked(draftsApi.listWorkspaceFiles).mockResolvedValueOnce([
+      ...sampleWorkspaceFiles,
+      {
+        path: "chapters/sec1/intro.tex",
+        name: "intro.tex",
+        type: "file",
+        size: 0,
+        is_text: true,
+      },
+    ]);
+
+    render(<WritingSidebar />);
+
+    // Collapse chapters/ first so we can verify ancestor expansion on nested file creation
+    const chaptersHeaderBtn = within(screen.getByTestId("repo-folder-chapters")).getByRole(
+      "button",
+      { name: /chapters/i }
+    );
+    fireEvent.click(chaptersHeaderBtn);
+    expect(screen.queryByTestId("folder-children-chapters")).toBeNull();
+
+    // 1. Create nested file with redundant slashes: //chapters//sec1//intro.tex
+    fireEvent.click(screen.getByTestId("sidebar-new-file-btn"));
+    const inlineInput = await screen.findByTestId("explorer-inline-input");
+    fireEvent.change(inlineInput, { target: { value: "//chapters//sec1//intro.tex" } });
+    fireEvent.keyDown(inlineInput, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(draftsApi.saveWorkspaceFileContent).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "chapters/sec1/intro.tex",
+        ""
+      );
+    });
+
+    // Ancestor chain must be expanded
+    await waitFor(() => {
+      expect(screen.getByTestId("folder-children-chapters")).toBeInTheDocument();
+      expect(screen.getByTestId("folder-children-chapters-sec1")).toBeInTheDocument();
+    });
+
+    // 2. Parent traversal ../escape.tex must show explorer-error-banner without calling API
+    vi.mocked(draftsApi.saveWorkspaceFileContent).mockClear();
+    fireEvent.click(screen.getByTestId("sidebar-new-file-btn"));
+    const traversalInput = await screen.findByTestId("explorer-inline-input");
+    fireEvent.change(traversalInput, { target: { value: "../escape.tex" } });
+    fireEvent.keyDown(traversalInput, { key: "Enter" });
+
+    const errorBanner = await screen.findByTestId("explorer-error-banner");
+    expect(errorBanner).toBeInTheDocument();
+    expect(errorBanner).toHaveTextContent(/Invalid path.*parent traversal/i);
+    expect(draftsApi.saveWorkspaceFileContent).not.toHaveBeenCalled();
+  });
+
+  it("30. dropping a nested directory entry via webkitGetAsEntry onto folder-subtree-figures preserves nested targetDir", async () => {
+    const plotFile = new File(["png-bytes"], "plot.png", { type: "image/png" });
+    vi.mocked(draftsApi.uploadWorkspaceFile).mockResolvedValueOnce([
+      {
+        path: "figures/myfigs/sub/plot.png",
+        name: "plot.png",
+        type: "file",
+        size: 9,
+        is_text: false,
+      },
+    ]);
+
+    const plotEntry = {
+      isFile: true,
+      isDirectory: false,
+      name: "plot.png",
+      fullPath: "/myfigs/sub/plot.png",
+      file: (cb: (f: File) => void) => cb(plotFile),
+    };
+    const subEntry = {
+      isFile: false,
+      isDirectory: true,
+      name: "sub",
+      fullPath: "/myfigs/sub",
+      createReader: () => {
+        let done = false;
+        return {
+          readEntries: (cb: (entries: unknown[]) => void) => {
+            if (done) cb([]);
+            else {
+              done = true;
+              cb([plotEntry]);
+            }
+          },
+        };
+      },
+    };
+    const rootDirEntry = {
+      isFile: false,
+      isDirectory: true,
+      name: "myfigs",
+      fullPath: "/myfigs",
+      createReader: () => {
+        let done = false;
+        return {
+          readEntries: (cb: (entries: unknown[]) => void) => {
+            if (done) cb([]);
+            else {
+              done = true;
+              cb([subEntry]);
+            }
+          },
+        };
+      },
+    };
+
+    render(<WritingSidebar />);
+
+    const figuresSubtree = screen.getByTestId("folder-subtree-figures");
+    fireEvent.drop(figuresSubtree, {
+      dataTransfer: {
+        items: [{ webkitGetAsEntry: () => rootDirEntry }],
+        files: [],
+        getData: () => "",
+      },
+    });
+
+    await waitFor(() => {
+      expect(draftsApi.uploadWorkspaceFile).toHaveBeenCalledWith(
+        "draft-ide-123",
+        plotFile,
+        "figures/myfigs/sub"
+      );
+    });
+  });
 });
