@@ -441,23 +441,26 @@ async def test_run_latex_compiler_multi_file_collection(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_tool_definitions_and_async_dispatch(tmp_path: Path) -> None:
-    """Test all 12 tool schemas are registered and execute_tool dispatches new tools."""
+    """Test all 15 tool schemas are registered and execute_tool dispatches new tools."""
     workspace = SandboxWorkspace(workspace_dir=tmp_path)
 
-    # 1. 12 tool definitions
+    # 1. 15 tool definitions
     flat_tools = get_responses_tool_definitions()
     nested_tools = get_chat_completions_tool_definitions()
     openai_flat = get_openai_tool_definitions(flat=True)
 
-    assert len(flat_tools) == 12
-    assert len(nested_tools) == 12
-    assert len(openai_flat) == 12
+    assert len(flat_tools) == 15
+    assert len(nested_tools) == 15
+    assert len(openai_flat) == 15
 
     expected_tool_names = {
         "read_file",
         "write_file",
         "edit_file_block",
         "delete_file",
+        "create_directory",
+        "move_entry",
+        "delete_entry",
         "list_directory",
         "find_files",
         "grep_search",
@@ -485,6 +488,21 @@ async def test_tool_definitions_and_async_dispatch(tmp_path: Path) -> None:
     del_res = await workspace.execute_tool("delete_file", {"path": "file1.tex"})
     assert del_res["success"] is True
     assert not (tmp_path / "file1.tex").exists()
+
+    # 5. Dispatch create_directory, move_entry, and delete_entry via execute_tool
+    mkdir_res = await workspace.execute_tool("create_directory", {"path": "sections/drafts"})
+    assert mkdir_res["success"] is True
+    (tmp_path / "note.tex").write_text("notes", encoding="utf-8")
+    mv_res = await workspace.execute_tool(
+        "move_entry", {"old_path": "note.tex", "new_path": "sections/drafts/note.tex"}
+    )
+    assert mv_res["success"] is True
+    assert mv_res["created_files"] == ["sections/drafts/note.tex"]
+    assert mv_res["deleted_files"] == ["note.tex"]
+    rm_res = await workspace.execute_tool("delete_entry", {"path": "sections"})
+    assert rm_res["success"] is True
+    assert rm_res["is_dir"] is True
+    assert rm_res["deleted_files"] == ["sections/drafts/note.tex"]
 
 
 @pytest.mark.asyncio
@@ -551,3 +569,173 @@ def test_escaping_symlink_excluded_from_tools(tmp_path: Path) -> None:
     # 5. _snapshot_workspace_files must NOT snapshot escaping symlink
     snap = workspace._snapshot_workspace_files()
     assert "leak_symlink.txt" not in snap
+
+
+def test_create_directory_move_entry_and_delete_entry_happy_path(tmp_path: Path) -> None:
+    """Test create_directory, move_entry (file & dir), and recursive delete_entry happy path."""
+    workspace = SandboxWorkspace(workspace_dir=tmp_path)
+    (tmp_path / "img.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    # 1. Create nested directory figures/sub
+    res_mkdir = workspace.create_directory("figures/sub")
+    assert res_mkdir["success"] is True
+    assert res_mkdir["path"] == "figures/sub"
+    assert "figures/sub" in res_mkdir["created_dirs"]
+    assert (tmp_path / "figures" / "sub").is_dir()
+
+    # 2. Move file img.png -> figures/sub/img.png
+    res_move_file = workspace.move_entry("img.png", "figures/sub/img.png")
+    assert res_move_file["success"] is True
+    assert res_move_file["old_path"] == "img.png"
+    assert res_move_file["new_path"] == "figures/sub/img.png"
+    assert res_move_file["is_dir"] is False
+    assert res_move_file["created_files"] == ["figures/sub/img.png"]
+    assert res_move_file["deleted_files"] == ["img.png"]
+    assert not (tmp_path / "img.png").exists()
+    assert (tmp_path / "figures" / "sub" / "img.png").is_file()
+
+    # 3. Move directory figures -> assets/figures
+    res_move_dir = workspace.move_entry("figures", "assets/figures")
+    assert res_move_dir["success"] is True
+    assert res_move_dir["old_path"] == "figures"
+    assert res_move_dir["new_path"] == "assets/figures"
+    assert res_move_dir["is_dir"] is True
+    assert res_move_dir["created_files"] == ["assets/figures/sub/img.png"]
+    assert res_move_dir["deleted_files"] == ["figures/sub/img.png"]
+    assert not (tmp_path / "figures").exists()
+    assert (tmp_path / "assets" / "figures" / "sub" / "img.png").is_file()
+
+    # 4. Delete directory assets recursively
+    res_del_dir = workspace.delete_entry("assets")
+    assert res_del_dir["success"] is True
+    assert res_del_dir["path"] == "assets"
+    assert res_del_dir["is_dir"] is True
+    assert "assets/figures/sub/img.png" in res_del_dir["deleted_files"]
+    assert not (tmp_path / "assets").exists()
+
+
+def test_move_entry_and_delete_entry_protect_main_tex_and_prevent_loops(tmp_path: Path) -> None:
+    """Test move_entry and delete_entry protect main.tex, workspace root, and prevent directory loops."""
+    workspace = SandboxWorkspace(workspace_dir=tmp_path)
+    main_content = "\\documentclass{article}\n\\begin{document}Root\\end{document}\n"
+    other_content = "% secondary file\n"
+    ch1_content = "\\chapter{One}\n"
+
+    (tmp_path / "main.tex").write_text(main_content, encoding="utf-8")
+    (tmp_path / "other.tex").write_text(other_content, encoding="utf-8")
+    (tmp_path / "chapters").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "chapters" / "ch1.tex").write_text(ch1_content, encoding="utf-8")
+
+    # 1. Moving main.tex is blocked
+    res_move_main = workspace.move_entry("main.tex", "backup.tex")
+    assert res_move_main["success"] is False
+    assert (tmp_path / "main.tex").read_text(encoding="utf-8") == main_content
+    assert not (tmp_path / "backup.tex").exists()
+
+    # 2. Overwriting main.tex is blocked
+    res_overwrite_main = workspace.move_entry("other.tex", "main.tex")
+    assert res_overwrite_main["success"] is False
+    assert (tmp_path / "main.tex").read_text(encoding="utf-8") == main_content
+    assert (tmp_path / "other.tex").read_text(encoding="utf-8") == other_content
+
+    # 3. Moving directory chapters into chapters/sub is blocked
+    res_loop = workspace.move_entry("chapters", "chapters/sub")
+    assert res_loop["success"] is False
+    assert (tmp_path / "chapters" / "ch1.tex").read_text(encoding="utf-8") == ch1_content
+    assert not (tmp_path / "chapters" / "sub").exists()
+
+    # 4. Deleting main.tex is blocked
+    res_del_main = workspace.delete_entry("main.tex")
+    assert res_del_main["success"] is False
+    assert (tmp_path / "main.tex").read_text(encoding="utf-8") == main_content
+
+    # 5. Deleting workspace root '.' is blocked
+    res_del_root = workspace.delete_entry(".")
+    assert res_del_root["success"] is False
+    assert (tmp_path / "main.tex").exists()
+    assert (tmp_path / "other.tex").exists()
+    assert (tmp_path / "chapters" / "ch1.tex").exists()
+
+
+def test_edit_file_block_ambiguity_guard_normalized_fallback_and_closest_lines(
+    tmp_path: Path,
+) -> None:
+    """Test edit_file_block ambiguity rejection, normalized whitespace fallback, and closest-line hints."""
+    workspace = SandboxWorkspace(workspace_dir=tmp_path)
+    doc_path = tmp_path / "paper.tex"
+    initial_lines = [
+        "\\begin{table}",
+        "\\begin{tabular}{ll}",
+        "\\hline",
+        "Metric & Score \\\\",
+        "\\hline",
+        "F1 & 0.94 \\\\",
+        "\\end{tabular}",
+        "\\end{table}",
+        "  \\section{Experimental Setup}   ",
+        "    We evaluate our model on three scholarly benchmarks.  ",
+        "\\section{Conclusion}",
+    ]
+    initial_content = "\n".join(initial_lines) + "\n"
+    doc_path.write_text(initial_content, encoding="utf-8")
+
+    # 1. Duplicate target_block (\hline at lines 3 and 5) returns Ambiguous with both 1-based line numbers
+    res_ambig = workspace.edit_file_block(
+        path="paper.tex",
+        target_block="\\hline",
+        replacement_block="\\midrule",
+    )
+    assert res_ambig["success"] is False
+    assert "Ambiguous" in res_ambig["error"]
+    assert "3" in res_ambig["error"]
+    assert "5" in res_ambig["error"]
+    assert doc_path.read_text(encoding="utf-8") == initial_content
+
+    # 2. Unique block with minor leading/trailing whitespace difference succeeds via normalized_whitespace
+    res_norm = workspace.edit_file_block(
+        path="paper.tex",
+        target_block="\\section{Experimental Setup}\nWe evaluate our model on three scholarly benchmarks.",
+        replacement_block="\\section{Experiments}\nWe evaluate VeriScholar on four scholarly benchmarks.",
+    )
+    assert res_norm["success"] is True
+    assert res_norm["match_mode"] == "normalized_whitespace"
+    assert res_norm["start_line"] == 9
+    assert res_norm["end_line"] == 10
+    updated_lines = doc_path.read_text(encoding="utf-8").splitlines()
+    assert updated_lines[8] == "\\section{Experiments}"
+    assert updated_lines[9] == "We evaluate VeriScholar on four scholarly benchmarks."
+    assert updated_lines[10] == "\\section{Conclusion}"
+
+    # 3. Exact match returns match_mode == "exact"
+    res_exact = workspace.edit_file_block(
+        path="paper.tex",
+        target_block="\\section{Conclusion}",
+        replacement_block="\\section{Conclusions}",
+    )
+    assert res_exact["success"] is True
+    assert res_exact["match_mode"] == "exact"
+
+    # 4. Non-matching block returns closest candidate line number(s) and snippet excerpt
+    res_miss = workspace.edit_file_block(
+        path="paper.tex",
+        target_block="\\section{Experiments}\nWe evaluate VeriScholar on ten unseen datasets.",
+        replacement_block="\\section{Experiments}\nReplacement.",
+    )
+    assert res_miss["success"] is False
+    assert "9" in res_miss["error"]
+    assert "\\section{Experiments}" in res_miss["error"]
+
+
+def test_new_tools_present_in_flat_responses_schema() -> None:
+    """Test get_openai_tool_definitions(flat=True) exposes create_directory, move_entry, and delete_entry."""
+    flat_tools = get_openai_tool_definitions(flat=True)
+    by_name = {t["name"]: t for t in flat_tools}
+
+    for tool_name in ("create_directory", "move_entry", "delete_entry"):
+        assert tool_name in by_name
+        entry = by_name[tool_name]
+        assert entry["type"] == "function"
+        assert entry["name"] == tool_name
+        assert "description" in entry
+        assert "parameters" in entry
+        assert "function" not in entry

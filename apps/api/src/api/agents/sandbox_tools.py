@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import difflib
 import inspect
 import os
 import re
+import shutil
 import signal
 import time
 from pathlib import Path
@@ -152,6 +154,79 @@ SANDBOX_TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "path": {
                         "type": "string",
                         "description": "Relative file path inside the workspace to delete.",
+                    },
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_directory",
+            "description": (
+                "Create a directory (and any missing parent directories) "
+                "inside the LaTeX workspace."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": (
+                            "Relative directory path inside the workspace (e.g., 'figures/sub')."
+                        ),
+                    },
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "move_entry",
+            "description": (
+                "Move or rename a file or directory within the workspace "
+                "(main.tex cannot be moved or overwritten, and directories "
+                "cannot be moved into themselves)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "old_path": {
+                        "type": "string",
+                        "description": (
+                            "Relative source file or directory path inside the workspace."
+                        ),
+                    },
+                    "new_path": {
+                        "type": "string",
+                        "description": (
+                            "Relative destination file or directory path inside the workspace."
+                        ),
+                    },
+                },
+                "required": ["old_path", "new_path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_entry",
+            "description": (
+                "Delete a file or recursively delete a directory in the workspace "
+                "(main.tex and workspace root cannot be deleted)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": (
+                            "Relative file or directory path inside the workspace to delete."
+                        ),
                     },
                 },
                 "required": ["path"],
@@ -372,17 +447,17 @@ RESPONSES_SANDBOX_TOOL_DEFINITIONS: list[dict[str, Any]] = [
 
 
 def get_responses_tool_definitions() -> list[dict[str, Any]]:
-    """Return all 12 sandbox tool definitions conforming to flat OpenAI Responses API format."""
+    """Return all 15 sandbox tool definitions conforming to flat OpenAI Responses API format."""
     return RESPONSES_SANDBOX_TOOL_DEFINITIONS
 
 
 def get_chat_completions_tool_definitions() -> list[dict[str, Any]]:
-    """Return all 12 sandbox tool definitions conforming to nested Chat Completions format."""
+    """Return all 15 sandbox tool definitions conforming to nested Chat Completions format."""
     return SANDBOX_TOOL_DEFINITIONS
 
 
 def get_openai_tool_definitions(flat: bool = True) -> list[dict[str, Any]]:
-    """Return all 12 sandbox tool definitions (flat by default for Responses API)."""
+    """Return all 15 sandbox tool definitions (flat by default for Responses API)."""
     return RESPONSES_SANDBOX_TOOL_DEFINITIONS if flat else SANDBOX_TOOL_DEFINITIONS
 
 
@@ -605,45 +680,221 @@ class SandboxWorkspace:
         except Exception as exc:
             return {"success": False, "error": str(exc)}
 
+    @staticmethod
+    def _find_closest_block_matches(
+        file_lines: list[str],
+        target_lines: list[str],
+        min_ratio: float = 0.55,
+        max_candidates: int = 3,
+        max_excerpt_lines: int = 6,
+    ) -> list[str]:
+        """Return up to max_candidates formatted excerpts of closest sliding windows."""
+        if not file_lines or not target_lines:
+            return []
+
+        stripped_file_lines = [line.rstrip("\r\n") for line in file_lines]
+        norm_file_lines = [line.strip() for line in stripped_file_lines]
+        norm_target_text = "\n".join(line.strip() for line in target_lines)
+        if not norm_target_text:
+            return []
+
+        window_size = max(1, min(len(target_lines), len(stripped_file_lines)))
+        scored: list[tuple[float, int]] = []
+        for idx in range(len(stripped_file_lines) - window_size + 1):
+            window_text = "\n".join(norm_file_lines[idx : idx + window_size])
+            if not window_text:
+                continue
+            matcher = difflib.SequenceMatcher(None, norm_target_text, window_text)
+            if matcher.quick_ratio() < min_ratio:
+                continue
+            ratio = matcher.ratio()
+            if ratio >= min_ratio:
+                scored.append((ratio, idx))
+
+        if not scored:
+            return []
+
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        selected: list[tuple[float, int]] = []
+        for ratio, idx in scored:
+            if any(
+                not (idx + window_size <= s_idx or idx >= s_idx + window_size)
+                for _, s_idx in selected
+            ):
+                continue
+            selected.append((ratio, idx))
+            if len(selected) >= max_candidates:
+                break
+
+        formatted: list[str] = []
+        for ratio, start_idx in selected:
+            display_count = min(window_size, max_excerpt_lines)
+            start_ln = start_idx + 1
+            end_ln = start_idx + display_count
+            header = (
+                f"- Line {start_ln} (similarity {ratio:.2f}):"
+                if start_ln == end_ln
+                else f"- Lines {start_ln}-{end_ln} (similarity {ratio:.2f}):"
+            )
+            excerpt_rows = [
+                f"  {start_idx + offset + 1}: {stripped_file_lines[start_idx + offset]}"
+                for offset in range(display_count)
+            ]
+            if window_size > max_excerpt_lines:
+                excerpt_rows.append("  ...")
+            formatted.append("\n".join([header, *excerpt_rows]))
+
+        return formatted
+
     def edit_file_block(
         self,
         path: str,
         target_block: str,
         replacement_block: str,
     ) -> dict[str, Any]:
-        """Replace an exact block of text within a file with replacement text."""
+        """Replace a unique block of text with ambiguity guard and whitespace fallback."""
         try:
             target = self._resolve_safe_path(path)
             if not target.exists():
                 return {"success": False, "error": f"File not found: '{path}'."}
             if target.is_dir():
                 return {"success": False, "error": f"Path is a directory: '{path}'."}
+            if not target_block:
+                return {"success": False, "error": "target_block must not be empty."}
 
             content = target.read_text(encoding="utf-8")
-            if target_block not in content:
+            exact_count = content.count(target_block)
+
+            if exact_count == 1:
+                idx = content.find(target_block)
+                start_line = content[:idx].count("\n") + 1
+                rep_lines = replacement_block.splitlines()
+                rep_line_count = len(rep_lines) if rep_lines else (1 if replacement_block else 0)
+                end_line = start_line + max(0, rep_line_count - 1)
+
+                new_content = content[:idx] + replacement_block + content[idx + len(target_block) :]
+                target.write_text(new_content, encoding="utf-8")
+                return {
+                    "success": True,
+                    "path": path,
+                    "message": f"Successfully replaced target block in '{path}'.",
+                    "match_mode": "exact",
+                    "start_line": start_line,
+                    "end_line": end_line,
+                    "total_lines": len(new_content.splitlines()),
+                }
+
+            if exact_count > 1:
+                match_lines: list[int] = []
+                search_start = 0
+                while True:
+                    pos = content.find(target_block, search_start)
+                    if pos == -1:
+                        break
+                    match_lines.append(content[:pos].count("\n") + 1)
+                    search_start = pos + len(target_block)
+                lines_desc = ", ".join(f"line {ln}" for ln in match_lines)
                 return {
                     "success": False,
                     "error": (
-                        f"Target block not found in '{path}'. "
-                        "Ensure exact character and whitespace match."
+                        f"Ambiguous target_block in '{path}': matched {exact_count} occurrences "
+                        f"at {lines_desc}. Include more surrounding context lines to make the "
+                        "match unique."
+                    ),
+                    "match_lines": match_lines,
+                }
+
+            # Fallback: unique line-trimmed whitespace comparison
+            file_lines = content.splitlines(keepends=True)
+            target_lines = target_block.splitlines()
+            if target_lines:
+                norm_target = [line.strip() for line in target_lines]
+                window_size = len(target_lines)
+                norm_matches: list[int] = []
+                for idx in range(len(file_lines) - window_size + 1):
+                    window = file_lines[idx : idx + window_size]
+                    if [line.strip() for line in window] == norm_target:
+                        norm_matches.append(idx)
+
+                if len(norm_matches) == 1:
+                    match_idx = norm_matches[0]
+                    last_matched_line = file_lines[match_idx + window_size - 1]
+                    if last_matched_line.endswith("\r\n"):
+                        line_ending = "\r\n"
+                    elif last_matched_line.endswith("\n"):
+                        line_ending = "\n"
+                    else:
+                        line_ending = ""
+
+                    if replacement_block == "":
+                        replacement_text = ""
+                    elif line_ending and not replacement_block.endswith(("\n", "\r\n")):
+                        replacement_text = replacement_block + line_ending
+                    else:
+                        replacement_text = replacement_block
+
+                    new_content = (
+                        "".join(file_lines[:match_idx])
+                        + replacement_text
+                        + "".join(file_lines[match_idx + window_size :])
+                    )
+                    target.write_text(new_content, encoding="utf-8")
+
+                    start_line = match_idx + 1
+                    rep_lines = replacement_block.splitlines()
+                    rep_line_count = (
+                        len(rep_lines) if rep_lines else (1 if replacement_block else 0)
+                    )
+                    end_line = start_line + max(0, rep_line_count - 1)
+                    return {
+                        "success": True,
+                        "path": path,
+                        "message": (
+                            f"Successfully replaced target block in '{path}' "
+                            "(matched with normalized whitespace)."
+                        ),
+                        "match_mode": "normalized_whitespace",
+                        "start_line": start_line,
+                        "end_line": end_line,
+                        "total_lines": len(new_content.splitlines()),
+                    }
+
+                if len(norm_matches) > 1:
+                    match_lines = [idx + 1 for idx in norm_matches]
+                    lines_desc = ", ".join(f"line {ln}" for ln in match_lines)
+                    return {
+                        "success": False,
+                        "error": (
+                            f"Ambiguous target_block in '{path}' (normalized whitespace): "
+                            f"matched {len(norm_matches)} occurrences at {lines_desc}. "
+                            "Include more surrounding context lines to make the match unique."
+                        ),
+                        "match_lines": match_lines,
+                    }
+
+            closest_candidates = self._find_closest_block_matches(
+                file_lines=file_lines,
+                target_lines=target_lines,
+                min_ratio=0.55,
+                max_candidates=3,
+                max_excerpt_lines=6,
+            )
+            if closest_candidates:
+                excerpts_text = "\n".join(closest_candidates)
+                return {
+                    "success": False,
+                    "error": (
+                        f"Target block not found in '{path}'. Closest matching lines:\n"
+                        f"{excerpts_text}"
                     ),
                 }
 
-            idx = content.find(target_block)
-            start_line = content[:idx].count("\n") + 1
-            rep_lines = replacement_block.splitlines()
-            rep_line_count = len(rep_lines) if rep_lines else (1 if replacement_block else 0)
-            end_line = start_line + max(0, rep_line_count - 1)
-
-            new_content = content[:idx] + replacement_block + content[idx + len(target_block) :]
-            target.write_text(new_content, encoding="utf-8")
             return {
-                "success": True,
-                "path": path,
-                "message": f"Successfully replaced target block in '{path}'.",
-                "start_line": start_line,
-                "end_line": end_line,
-                "total_lines": len(new_content.splitlines()),
+                "success": False,
+                "error": (
+                    f"Target block not found in '{path}'. "
+                    "Ensure exact character and whitespace match."
+                ),
             }
         except Exception as exc:
             return {"success": False, "error": str(exc)}
@@ -670,6 +921,190 @@ class SandboxWorkspace:
                 "success": True,
                 "path": path,
                 "message": f"Successfully deleted file '{path}'.",
+            }
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
+
+    def create_directory(self, path: str) -> dict[str, Any]:
+        """Create a directory (and missing parent directories) safely inside the workspace."""
+        try:
+            if not str(path).strip():
+                return {"success": False, "error": "Directory path must not be empty."}
+
+            target = self._resolve_safe_path(path)
+            if target.exists() and not target.is_dir():
+                return {
+                    "success": False,
+                    "error": f"Path already exists and is a file: '{path}'.",
+                }
+
+            rel = target.relative_to(self.workspace_dir)
+            created_dirs: list[str] = []
+            cur = self.workspace_dir
+            for part in rel.parts:
+                cur = cur / part
+                if cur.exists() and not cur.is_dir():
+                    cur_rel = cur.relative_to(self.workspace_dir).as_posix()
+                    return {
+                        "success": False,
+                        "error": f"Parent path '{cur_rel}' is a file, not a directory.",
+                    }
+                if not cur.exists():
+                    created_dirs.append(cur.relative_to(self.workspace_dir).as_posix())
+
+            target.mkdir(parents=True, exist_ok=True)
+            rel_str = str(rel).replace("\\", "/") if target != self.workspace_dir else "."
+            return {
+                "success": True,
+                "path": rel_str,
+                "created_dirs": created_dirs,
+            }
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
+
+    def move_entry(self, old_path: str, new_path: str) -> dict[str, Any]:
+        """Move or rename a file or directory safely within the workspace."""
+        try:
+            if not str(old_path).strip() or not str(new_path).strip():
+                return {
+                    "success": False,
+                    "error": "Both old_path and new_path must be non-empty.",
+                }
+
+            old_target = self._resolve_safe_path(old_path)
+            new_target = self._resolve_safe_path(new_path)
+
+            if old_target == self.workspace_dir:
+                return {
+                    "success": False,
+                    "error": "Moving the workspace root directory is prohibited.",
+                }
+            if new_target == self.workspace_dir:
+                return {
+                    "success": False,
+                    "error": "Cannot move an entry onto the workspace root directory.",
+                }
+
+            main_tex = self.workspace_dir / "main.tex"
+            if old_target == main_tex:
+                return {
+                    "success": False,
+                    "error": (
+                        "Moving 'main.tex' is prohibited as it is the project root entrypoint."
+                    ),
+                }
+            if new_target == main_tex:
+                return {
+                    "success": False,
+                    "error": (
+                        "Overwriting 'main.tex' is prohibited as it is the project root entrypoint."
+                    ),
+                }
+
+            if not old_target.exists():
+                return {"success": False, "error": f"Source path not found: '{old_path}'."}
+
+            if new_target == old_target or (
+                old_target.is_dir() and new_target.is_relative_to(old_target)
+            ):
+                return {
+                    "success": False,
+                    "error": (
+                        f"Cannot move '{old_path}' into itself or its descendant '{new_path}'."
+                    ),
+                }
+
+            if new_target.exists() or new_target.is_symlink():
+                return {
+                    "success": False,
+                    "error": f"Destination already exists: '{new_path}'.",
+                }
+
+            # Verify no ancestor of new_target is an existing regular file before creating dirs
+            cur = self.workspace_dir
+            for part in new_target.parent.relative_to(self.workspace_dir).parts:
+                cur = cur / part
+                if cur.exists() and not cur.is_dir():
+                    cur_rel = cur.relative_to(self.workspace_dir).as_posix()
+                    return {
+                        "success": False,
+                        "error": f"Destination parent '{cur_rel}' is a file, not a directory.",
+                    }
+
+            is_dir = old_target.is_dir()
+            old_rel = str(old_target.relative_to(self.workspace_dir)).replace("\\", "/")
+            new_rel = str(new_target.relative_to(self.workspace_dir)).replace("\\", "/")
+
+            if is_dir:
+                rel_subpaths = [
+                    p.relative_to(old_target)
+                    for p in sorted(old_target.rglob("*"))
+                    if self._is_safe_workspace_file(p)
+                ]
+                deleted_files = [
+                    str((old_target / sub).relative_to(self.workspace_dir)).replace("\\", "/")
+                    for sub in rel_subpaths
+                ]
+                created_files = [
+                    str((new_target / sub).relative_to(self.workspace_dir)).replace("\\", "/")
+                    for sub in rel_subpaths
+                ]
+            else:
+                deleted_files = [old_rel]
+                created_files = [new_rel]
+
+            new_target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(old_target), str(new_target))
+
+            return {
+                "success": True,
+                "old_path": old_rel,
+                "new_path": new_rel,
+                "is_dir": is_dir,
+                "created_files": created_files,
+                "deleted_files": deleted_files,
+            }
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
+
+    def delete_entry(self, path: str) -> dict[str, Any]:
+        """Delete a file or recursively delete a directory safely inside the workspace."""
+        try:
+            target = self._resolve_safe_path(path)
+            if target == self.workspace_dir:
+                return {
+                    "success": False,
+                    "error": "Deleting the workspace root directory is prohibited.",
+                }
+            if target == (self.workspace_dir / "main.tex"):
+                return {
+                    "success": False,
+                    "error": (
+                        "Deleting 'main.tex' is prohibited as it is the project root entrypoint."
+                    ),
+                }
+            if not target.exists():
+                return {"success": False, "error": f"Path not found: '{path}'."}
+
+            rel_str = str(target.relative_to(self.workspace_dir)).replace("\\", "/")
+            if target.is_dir():
+                deleted_files = [
+                    str(p.relative_to(self.workspace_dir)).replace("\\", "/")
+                    for p in sorted(target.rglob("*"))
+                    if self._is_safe_workspace_file(p)
+                ]
+                shutil.rmtree(target)
+                is_dir = True
+            else:
+                deleted_files = [rel_str]
+                target.unlink()
+                is_dir = False
+
+            return {
+                "success": True,
+                "path": rel_str,
+                "is_dir": is_dir,
+                "deleted_files": deleted_files,
             }
         except Exception as exc:
             return {"success": False, "error": str(exc)}
@@ -1177,6 +1612,9 @@ class SandboxWorkspace:
             "write_file": self.write_file,
             "edit_file_block": self.edit_file_block,
             "delete_file": self.delete_file,
+            "create_directory": self.create_directory,
+            "move_entry": self.move_entry,
+            "delete_entry": self.delete_entry,
             "list_directory": self.list_directory,
             "find_files": self.find_files,
             "grep_search": self.grep_search,
