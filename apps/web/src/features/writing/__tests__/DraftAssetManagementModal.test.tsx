@@ -250,4 +250,26 @@ describe("DraftAssetManagementModal", () => {
     expect(await screen.findByText("figures/z1.png")).toBeInTheDocument();
     expect(await screen.findByText("sections/z2.tex")).toBeInTheDocument();
   });
+
+  it("rejects invalid files synchronously before entering uploading state and validates only once", async () => {
+    const assetUtils = await import("../lib/assetUtils");
+    const validateSpy = vi.spyOn(assetUtils, "validateRepoUploadFiles");
+
+    render(<DraftAssetManagementModal isOpen={true} onClose={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(draftsApi.listWorkspaceFiles).toHaveBeenCalledWith("test-draft-123");
+    });
+
+    const badFile = new File(["#!/bin/sh"], "script.sh", { type: "text/x-shellscript" });
+    const fileInput = screen.getByTestId("asset-file-input");
+
+    fireEvent.change(fileInput, { target: { files: [badFile] } });
+
+    expect(await screen.findByText(/script\.sh/i)).toBeInTheDocument();
+    expect(draftsApi.uploadWorkspaceFile).not.toHaveBeenCalled();
+    expect(validateSpy).toHaveBeenCalledTimes(1);
+
+    validateSpy.mockRestore();
+  });
 });

@@ -732,10 +732,12 @@ export const useWritingStore = create<WritingState>((set, get) => ({
       if (isMainUnchanged) {
         nextFileContents["main.tex"] = updatedDraft.content;
       }
+      const hasRootBib = "references.bib" in state.fileContents;
       if (
         isBibUnchanged &&
         updatedDraft.bib_content !== undefined &&
-        updatedDraft.bib_content !== null
+        updatedDraft.bib_content !== null &&
+        (updatedDraft.bib_content !== "" || hasRootBib)
       ) {
         nextFileContents["references.bib"] = updatedDraft.bib_content;
       }

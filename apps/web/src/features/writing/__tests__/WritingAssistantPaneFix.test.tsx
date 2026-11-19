@@ -248,6 +248,7 @@ describe("WritingAssistantPaneFix", () => {
         previous_snapshot: null,
       };
 
+      const originalFetchWorkspaceFiles = useWritingStore.getState().fetchWorkspaceFiles;
       const fetchWorkspaceFilesSpy = vi.fn().mockResolvedValue(undefined);
       useWritingStore.setState({
         activeDraftId: "draft-subfile-1",
@@ -306,7 +307,264 @@ describe("WritingAssistantPaneFix", () => {
             "blob:http://localhost/new-subfile-preview.pdf"
           );
         });
+        expect(draftsApi.getPreviewPdfBlob).toHaveBeenCalledTimes(1);
         expect(fetchWorkspaceFilesSpy).toHaveBeenCalledWith("draft-subfile-1");
+      } finally {
+        useWritingStore.setState({ fetchWorkspaceFiles: originalFetchWorkspaceFiles });
+        window.URL.createObjectURL = originalCreateObjectURL;
+        window.URL.revokeObjectURL = originalRevokeObjectURL;
+      }
+    });
+
+    it("clears pre-existing failed lastCompileResult when AI compiles cleanly (onCompileAttempt and onComplete)", async () => {
+      const initialDraft = {
+        id: "draft-compile-fix-1",
+        user_id: "user-1",
+        title: "Compile Recovery",
+        content: "\\documentclass{article}\\begin{document}\\broken\\end{document}",
+        bib_content: "",
+        format: "latex" as const,
+        version: 1,
+        created_at: "2026-11-01T00:00:00Z",
+        updated_at: "2026-11-01T00:00:00Z",
+        previous_snapshot: null,
+      };
+
+      useWritingStore.setState({
+        activeDraftId: "draft-compile-fix-1",
+        draft: initialDraft,
+        editorContent: initialDraft.content,
+        lastCompileResult: {
+          success: false,
+          errors: [{ line: 1, message: "Undefined control sequence \\broken" }],
+          logs: "! Undefined control sequence.",
+        } as any,
+      });
+
+      const mockPdfBlob = new Blob(["fixed pdf"], { type: "application/pdf" });
+      vi.mocked(draftsApi.getPreviewPdfBlob).mockResolvedValue(mockPdfBlob);
+      const originalCreateObjectURL = window.URL.createObjectURL;
+      const originalRevokeObjectURL = window.URL.revokeObjectURL;
+      window.URL.createObjectURL = vi.fn().mockReturnValue("blob:http://localhost/fixed.pdf");
+      window.URL.revokeObjectURL = vi.fn();
+
+      const streamSpy = vi
+        .spyOn(draftsApi, "streamCoauthorChat")
+        .mockImplementationOnce(async (_id, _prompt, callbacks: any) => {
+          callbacks.onCompileAttempt?.({ attempt: 1, success: true });
+          await callbacks.onComplete?.({
+            final_answer: "Fixed the LaTeX command and compiled cleanly.",
+            main_tex: "\\documentclass{article}\\begin{document}Fixed\\end{document}",
+            compilation_status: "success",
+            version: 2,
+          });
+        })
+        .mockImplementationOnce(async (_id, _prompt, callbacks: any) => {
+          await callbacks.onComplete?.({
+            final_answer: "Recompiled cleanly on completion.",
+            compilation_status: "success",
+            version: 3,
+          });
+        });
+
+      try {
+        render(<WritingAssistantPane />);
+
+        const input = screen.getByPlaceholderText(
+          /How can I help you|Ask a follow-up|Ask AI|Yêu cầu AI/i
+        );
+        // Turn 1: cleared via onCompileAttempt({ success: true }) without duplicate PDF fetch
+        fireEvent.change(input, { target: { value: "Fix the compile error" } });
+        fireEvent.click(screen.getByTitle(/Send prompt|Gửi prompt/i));
+
+        await waitFor(() => {
+          expect(streamSpy).toHaveBeenCalledTimes(1);
+          expect(useWritingStore.getState().lastCompileResult).toBeNull();
+          expect(useWritingStore.getState().previewPdfBlobUrl).toBe(
+            "blob:http://localhost/fixed.pdf"
+          );
+        });
+        expect(draftsApi.getPreviewPdfBlob).toHaveBeenCalledTimes(1);
+
+        // Turn 2: cleared via onComplete({ compilation_status: "success" }) after preview refresh
+        useWritingStore.setState({
+          lastCompileResult: {
+            success: false,
+            errors: [{ line: 5, message: "Missing $ inserted" }],
+            logs: "! Missing $ inserted.",
+          } as any,
+        });
+        fireEvent.change(input, { target: { value: "Fix math mode" } });
+        fireEvent.click(screen.getByTitle(/Send prompt|Gửi prompt/i));
+
+        await waitFor(() => {
+          expect(streamSpy).toHaveBeenCalledTimes(2);
+          expect(useWritingStore.getState().lastCompileResult).toBeNull();
+        });
+        expect(draftsApi.getPreviewPdfBlob).toHaveBeenCalledTimes(2);
+      } finally {
+        window.URL.createObjectURL = originalCreateObjectURL;
+        window.URL.revokeObjectURL = originalRevokeObjectURL;
+      }
+    });
+
+    it("guards null bib_content and does not re-insert deleted references.bib into fileContents on completion", async () => {
+      const initialDraft = {
+        id: "draft-bib-guard-1",
+        user_id: "user-1",
+        title: "Bib Guard Paper",
+        content: "\\documentclass{article}\\begin{document}Hi\\end{document}",
+        bib_content: "@article{old2026}",
+        format: "latex" as const,
+        version: 1,
+        created_at: "2026-11-01T00:00:00Z",
+        updated_at: "2026-11-01T00:00:00Z",
+        previous_snapshot: null,
+      };
+
+      // Case 1: bib_content: null must not overwrite editorBibContent with null
+      useWritingStore.setState({
+        activeDraftId: "draft-bib-guard-1",
+        draft: initialDraft,
+        editorContent: initialDraft.content,
+        editorBibContent: "@article{old2026}",
+        openFiles: ["main.tex", "references.bib"],
+        fileContents: {
+          "main.tex": initialDraft.content,
+          "references.bib": "@article{old2026}",
+        },
+      });
+
+      const streamSpy = vi
+        .spyOn(draftsApi, "streamCoauthorChat")
+        .mockImplementationOnce(async (_id, _prompt, callbacks: any) => {
+          await callbacks.onComplete?.({
+            final_answer: "Reviewed.",
+            bib_content: null,
+            version: 2,
+          });
+        })
+        .mockImplementationOnce(async (_id, _prompt, callbacks: any) => {
+          // Simulate workspace_sync having removed root references.bib during move/delete
+          useWritingStore.setState((s) => {
+            const nextContents = { ...s.fileContents };
+            delete nextContents["references.bib"];
+            return {
+              openFiles: s.openFiles.filter((f) => f !== "references.bib"),
+              fileContents: nextContents,
+            };
+          });
+          callbacks.onWorkspaceSync?.({
+            created_files: ["bib/references.bib"],
+            updated_files: [],
+            deleted_files: ["references.bib"],
+          });
+          await callbacks.onComplete?.({
+            final_answer: "Moved references.bib into bib/.",
+            bib_content: "",
+            version: 3,
+          });
+        });
+
+      render(<WritingAssistantPane />);
+
+      // Turn 1: bib_content: null
+      const input = screen.getByPlaceholderText(
+        /How can I help you|Ask a follow-up|Ask AI|Yêu cầu AI/i
+      );
+      fireEvent.change(input, { target: { value: "Review draft" } });
+      fireEvent.click(screen.getByTitle(/Send prompt|Gửi prompt/i));
+
+      await waitFor(() => {
+        expect(streamSpy).toHaveBeenCalledTimes(1);
+        expect(useWritingStore.getState().draft?.version).toBe(2);
+      });
+      expect(typeof useWritingStore.getState().editorBibContent).toBe("string");
+      expect(useWritingStore.getState().editorBibContent).toBe("@article{old2026}");
+
+      // Turn 2: root references.bib moved/deleted + done returns bib_content: ""
+      fireEvent.change(input, { target: { value: "Move references.bib to bib/" } });
+      fireEvent.click(screen.getByTitle(/Send prompt|Gửi prompt/i));
+
+      await waitFor(() => {
+        expect(streamSpy).toHaveBeenCalledTimes(2);
+        expect(useWritingStore.getState().draft?.version).toBe(3);
+      });
+      expect(useWritingStore.getState().editorBibContent).toBe("");
+      expect("references.bib" in useWritingStore.getState().fileContents).toBe(false);
+      expect(useWritingStore.getState().dirtyFiles["references.bib"]).toBeUndefined();
+    });
+
+    it("does not allocate an object URL when refreshPreviewPdf resolves after switching drafts", async () => {
+      const initialDraft = {
+        id: "draft-race-1",
+        user_id: "user-1",
+        title: "Race Paper",
+        content: "\\documentclass{article}\\begin{document}Hi\\end{document}",
+        bib_content: "",
+        format: "latex" as const,
+        version: 1,
+        created_at: "2026-11-01T00:00:00Z",
+        updated_at: "2026-11-01T00:00:00Z",
+        previous_snapshot: null,
+      };
+
+      useWritingStore.setState({
+        activeDraftId: "draft-race-1",
+        draft: initialDraft,
+        editorContent: initialDraft.content,
+        previewPdfBlobUrl: "blob:http://localhost/initial.pdf",
+      });
+
+      let resolveBlob: (blob: Blob) => void = () => {};
+      const pendingBlobPromise = new Promise<Blob>((resolve) => {
+        resolveBlob = resolve;
+      });
+      vi.mocked(draftsApi.getPreviewPdfBlob).mockReturnValueOnce(pendingBlobPromise);
+
+      const originalCreateObjectURL = window.URL.createObjectURL;
+      const originalRevokeObjectURL = window.URL.revokeObjectURL;
+      const createObjectURLMock = vi.fn().mockReturnValue("blob:http://localhost/stale.pdf");
+      window.URL.createObjectURL = createObjectURLMock;
+      window.URL.revokeObjectURL = vi.fn();
+
+      vi.spyOn(draftsApi, "streamCoauthorChat").mockImplementationOnce(
+        async (_id, _prompt, callbacks: any) => {
+          callbacks.onCompileAttempt?.({ attempt: 1, success: true });
+          // Switch active draft before the preview blob resolves
+          useWritingStore.setState({
+            activeDraftId: "draft-other-2",
+            draft: { ...initialDraft, id: "draft-other-2" },
+            previewPdfBlobUrl: "blob:http://localhost/other-draft.pdf",
+          });
+          resolveBlob(new Blob(["stale pdf"], { type: "application/pdf" }));
+          await callbacks.onComplete?.({
+            final_answer: "Done.",
+            version: 2,
+          });
+        }
+      );
+
+      try {
+        render(<WritingAssistantPane />);
+
+        const input = screen.getByPlaceholderText(
+          /How can I help you|Ask a follow-up|Ask AI|Yêu cầu AI/i
+        );
+        fireEvent.change(input, { target: { value: "Compile draft" } });
+        fireEvent.click(screen.getByTitle(/Send prompt|Gửi prompt/i));
+
+        await waitFor(() => {
+          expect(draftsApi.getPreviewPdfBlob).toHaveBeenCalledWith("draft-race-1");
+        });
+        await act(async () => {
+          await pendingBlobPromise;
+        });
+
+        expect(createObjectURLMock).not.toHaveBeenCalled();
+        expect(useWritingStore.getState().previewPdfBlobUrl).toBe(
+          "blob:http://localhost/other-draft.pdf"
+        );
       } finally {
         window.URL.createObjectURL = originalCreateObjectURL;
         window.URL.revokeObjectURL = originalRevokeObjectURL;

@@ -930,7 +930,8 @@ class LatexCoauthorAgent:
         tl_id = f"tl_{uuid4().hex[:8]}"
 
         # Running timeline item
-        effective_file_path = path_arg or (new_path_arg if t_name == "move_entry" else None)
+        non_openable_tools = ("create_directory", "delete_entry", "delete_file", "move_entry")
+        running_file_path = None if t_name in non_openable_tools else path_arg
         running_data: dict[str, Any] = {
             "id": tl_id,
             "seq": seq,
@@ -939,8 +940,8 @@ class LatexCoauthorAgent:
             "status": "running",
             "title": title,
         }
-        if effective_file_path:
-            running_data["file_path"] = effective_file_path
+        if running_file_path:
+            running_data["file_path"] = running_file_path
         if "start_line" in t_args and t_args["start_line"] is not None:
             running_data["start_line"] = int(t_args["start_line"])
         if "end_line" in t_args and t_args["end_line"] is not None:
@@ -1093,8 +1094,16 @@ class LatexCoauthorAgent:
             "title": title,
             "duration_ms": duration_ms,
         }
-        if effective_file_path:
-            finalized_data["file_path"] = effective_file_path
+        finalized_file_path: str | None = None
+        if t_name == "move_entry":
+            if is_success and not tool_res.get("is_dir"):
+                finalized_file_path = (
+                    str(tool_res.get("new_path") or new_path_arg or "").strip() or None
+                )
+        elif t_name not in ("create_directory", "delete_entry", "delete_file"):
+            finalized_file_path = path_arg
+        if finalized_file_path:
+            finalized_data["file_path"] = finalized_file_path
         if "start_line" in t_args and t_args["start_line"] is not None:
             finalized_data["start_line"] = int(t_args["start_line"])
         if "end_line" in t_args and t_args["end_line"] is not None:

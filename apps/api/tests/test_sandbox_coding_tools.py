@@ -739,3 +739,26 @@ def test_new_tools_present_in_flat_responses_schema() -> None:
         assert "description" in entry
         assert "parameters" in entry
         assert "function" not in entry
+
+
+def test_create_directory_move_entry_delete_entry_reject_none_paths(tmp_path: Path) -> None:
+    """Test None/non-string paths are rejected instead of being coerced to literal 'None'."""
+    workspace = SandboxWorkspace(workspace_dir=tmp_path)
+    (tmp_path / "source.tex").write_text("% src", encoding="utf-8")
+
+    res_mkdir = workspace.create_directory(None)  # type: ignore[arg-type]
+    assert res_mkdir["success"] is False
+    assert not (tmp_path / "None").exists()
+
+    res_move_old = workspace.move_entry(None, "dest.tex")  # type: ignore[arg-type]
+    assert res_move_old["success"] is False
+    assert not (tmp_path / "dest.tex").exists()
+
+    res_move_new = workspace.move_entry("source.tex", None)  # type: ignore[arg-type]
+    assert res_move_new["success"] is False
+    assert (tmp_path / "source.tex").exists()
+    assert not (tmp_path / "None").exists()
+
+    res_del = workspace.delete_entry(None)  # type: ignore[arg-type]
+    assert res_del["success"] is False
+    assert (tmp_path / "source.tex").exists()

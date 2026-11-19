@@ -928,7 +928,7 @@ class SandboxWorkspace:
     def create_directory(self, path: str) -> dict[str, Any]:
         """Create a directory (and missing parent directories) safely inside the workspace."""
         try:
-            if not str(path).strip():
+            if not isinstance(path, str) or not path.strip():
                 return {"success": False, "error": "Directory path must not be empty."}
 
             target = self._resolve_safe_path(path)
@@ -965,7 +965,12 @@ class SandboxWorkspace:
     def move_entry(self, old_path: str, new_path: str) -> dict[str, Any]:
         """Move or rename a file or directory safely within the workspace."""
         try:
-            if not str(old_path).strip() or not str(new_path).strip():
+            if (
+                not isinstance(old_path, str)
+                or not isinstance(new_path, str)
+                or not old_path.strip()
+                or not new_path.strip()
+            ):
                 return {
                     "success": False,
                     "error": "Both old_path and new_path must be non-empty.",
@@ -1070,6 +1075,8 @@ class SandboxWorkspace:
     def delete_entry(self, path: str) -> dict[str, Any]:
         """Delete a file or recursively delete a directory safely inside the workspace."""
         try:
+            if not isinstance(path, str) or not path.strip():
+                return {"success": False, "error": "Entry path must not be empty."}
             target = self._resolve_safe_path(path)
             if target == self.workspace_dir:
                 return {

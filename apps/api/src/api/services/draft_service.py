@@ -1484,7 +1484,10 @@ class DraftService:
         assets = await self._load_draft_assets(draft_id)
         should_sync_root = current_content is not None or current_bib_content is not None
         work_dir = await self.workspace_manager.ensure_workspace(
-            draft, assets=assets, sync_root_tex=should_sync_root
+            draft,
+            assets=assets,
+            sync_root_tex=current_content is not None,
+            sync_root_bib=(current_bib_content is not None) if should_sync_root else None,
         )
 
         # Snapshot pre-turn workspace text subfiles & binary/asset files
@@ -1707,12 +1710,14 @@ class DraftService:
 
         await self.db.refresh(draft)
 
-        # Sync root files on disk so disk stays in sync with committed DB content
-        # without resurrecting references.bib if it was moved or deleted during the turn.
-        if root_bib_absent_after_turn and work_dir_path.is_dir():
-            (work_dir_path / "main.tex").write_text(draft.content or "", encoding="utf-8")
-        else:
-            await self.workspace_manager.ensure_workspace(draft, sync_root_tex=True)
+        # Sync root files on disk under workspace lock via atomic write so disk stays
+        # in sync with committed DB content without resurrecting references.bib if it
+        # was moved or deleted during the turn.
+        await self.workspace_manager.ensure_workspace(
+            draft,
+            sync_root_tex=True,
+            sync_root_bib=not root_bib_absent_after_turn,
+        )
 
         if done_event is None:
             done_event = {

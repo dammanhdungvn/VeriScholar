@@ -78,12 +78,15 @@ export async function uploadWorkspaceEntries(
   draftId: string,
   entries: RepoUploadEntry[],
   baseTargetDir: string = "",
-  concurrency: number = 4
+  concurrency: number = 4,
+  options?: { preValidated?: boolean }
 ): Promise<{
   uploaded: WorkspaceFileNode[];
   rejected: { relpath: string; reason: string }[];
 }> {
-  const { accepted, rejected } = validateRepoUploadFiles(entries);
+  const { accepted, rejected } = options?.preValidated
+    ? { accepted: entries, rejected: [] }
+    : validateRepoUploadFiles(entries);
   if (rejected.length > 0) {
     return { uploaded: [], rejected };
   }

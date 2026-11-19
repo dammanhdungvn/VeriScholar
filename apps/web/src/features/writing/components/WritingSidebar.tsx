@@ -282,16 +282,17 @@ export function WritingSidebar({
           .replace(/\/+/g, "/")
           .trim();
         if (!normalizedVal) return;
-        const segments = normalizedVal.split("/");
-        if (segments.some((seg) => seg === "..")) {
-          setErrorMessage("Invalid path: parent traversal ('..') is not allowed.");
+        const segments = normalizedVal.split("/").map((seg) => seg.trim());
+        if (segments.some((seg) => !seg || seg === ".." || seg === ".")) {
+          setErrorMessage("Invalid path: parent traversal ('..') or '.' segments are not allowed.");
           return;
         }
+        const cleanVal = segments.join("/");
         const cleanParent = parentDir
           .trim()
           .replace(/^\/+|\/+$/g, "")
           .replace(/\/+/g, "/");
-        const fullPath = cleanParent ? `${cleanParent}/${normalizedVal}` : normalizedVal;
+        const fullPath = cleanParent ? `${cleanParent}/${cleanVal}` : cleanVal;
 
         if (type === "new-file") {
           if (typeof draftsApi.saveWorkspaceFileContent === "function") {
@@ -390,7 +391,11 @@ export function WritingSidebar({
         const entries = await collectDroppedEntries(e.dataTransfer);
         if (entries.length === 0) return;
 
-        const { rejected } = await uploadWorkspaceEntries(activeDraftId, entries, targetDir);
+        const { uploaded, rejected } = await uploadWorkspaceEntries(
+          activeDraftId,
+          entries,
+          targetDir
+        );
         if (rejected.length > 0) {
           const preview = rejected
             .slice(0, 3)
@@ -398,6 +403,10 @@ export function WritingSidebar({
             .join("; ");
           const suffix = rejected.length > 3 ? ` and ${rejected.length - 3} more` : "";
           setErrorMessage(`Upload rejected: ${preview}${suffix}`);
+          return;
+        }
+        if (uploaded.length === 0) {
+          setFeedbackMessage("No supported LaTeX files found in drop.");
           return;
         }
 

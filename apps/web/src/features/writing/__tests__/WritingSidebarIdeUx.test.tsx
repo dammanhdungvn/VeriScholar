@@ -1071,4 +1071,67 @@ describe("WritingSidebarIdeUx", () => {
       );
     });
   });
+
+  it("31. dropping OS-junk-only files (.DS_Store) does not show Uploaded success feedback", async () => {
+    const dsStoreFile = new File(["junk"], ".DS_Store", { type: "application/octet-stream" });
+    render(<WritingSidebar />);
+
+    const figuresSubtree = screen.getByTestId("folder-subtree-figures");
+    fireEvent.drop(figuresSubtree, {
+      dataTransfer: {
+        items: [],
+        files: [dsStoreFile],
+        getData: () => "",
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-feedback-banner")).toHaveTextContent(
+        /No supported LaTeX files found in drop/i
+      );
+    });
+    expect(screen.getByTestId("explorer-feedback-banner")).not.toHaveTextContent(/Uploaded to/i);
+    expect(draftsApi.uploadWorkspaceFile).not.toHaveBeenCalled();
+  });
+
+  it("32. inline creation trims segments and rejects whitespace-padded '..' and '.' segments client-side", async () => {
+    render(<WritingSidebar />);
+
+    // 1. Whitespace-padded '..' segment must be rejected without API call
+    fireEvent.click(screen.getByTestId("sidebar-new-file-btn"));
+    let inlineInput = await screen.findByTestId("explorer-inline-input");
+    fireEvent.change(inlineInput, { target: { value: "chapters/ .. /escape.tex" } });
+    fireEvent.keyDown(inlineInput, { key: "Enter" });
+
+    expect(await screen.findByTestId("explorer-error-banner")).toBeInTheDocument();
+    expect(draftsApi.saveWorkspaceFileContent).not.toHaveBeenCalled();
+
+    // 2. Single-dot '.' segment must be rejected without API call
+    fireEvent.click(screen.getByTestId("sidebar-new-file-btn"));
+    inlineInput = await screen.findByTestId("explorer-inline-input");
+    fireEvent.change(inlineInput, { target: { value: "./sub/note.tex" } });
+    fireEvent.keyDown(inlineInput, { key: "Enter" });
+
+    expect(await screen.findByTestId("explorer-error-banner")).toBeInTheDocument();
+    expect(draftsApi.saveWorkspaceFileContent).not.toHaveBeenCalled();
+
+    // 3. Valid padded segments are trimmed cleanly before saving
+    vi.mocked(draftsApi.saveWorkspaceFileContent).mockResolvedValueOnce({
+      path: "chapters/sec2/note.tex",
+      content: "",
+      total_lines: 0,
+    });
+    fireEvent.click(screen.getByTestId("sidebar-new-file-btn"));
+    inlineInput = await screen.findByTestId("explorer-inline-input");
+    fireEvent.change(inlineInput, { target: { value: " chapters / sec2 / note.tex " } });
+    fireEvent.keyDown(inlineInput, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(draftsApi.saveWorkspaceFileContent).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "chapters/sec2/note.tex",
+        ""
+      );
+    });
+  });
 });

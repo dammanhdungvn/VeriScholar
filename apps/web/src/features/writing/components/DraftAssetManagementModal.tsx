@@ -124,7 +124,19 @@ export function DraftAssetManagementModal({
     }
 
     const preCheck = validateRepoUploadFiles(rawEntries);
-    if (preCheck.rejected.length === 0 && preCheck.accepted.length === 0) {
+    if (preCheck.rejected.length > 0) {
+      const preview = preCheck.rejected
+        .slice(0, 3)
+        .map((r) => `${r.relpath} (${r.reason})`)
+        .join("; ");
+      const suffix =
+        preCheck.rejected.length > 3 ? ` và ${preCheck.rejected.length - 3} tệp khác` : "";
+      setErrorMessage(
+        `Từ chối tải lên vì chứa tệp không được LaTeX hỗ trợ: ${preview}${suffix}.`
+      );
+      return;
+    }
+    if (preCheck.accepted.length === 0) {
       setErrorMessage("Không tìm thấy tệp LaTeX hợp lệ trong lựa chọn của bạn.");
       return;
     }
@@ -132,18 +144,9 @@ export function DraftAssetManagementModal({
     setIsUploading(true);
     setErrorMessage(null);
     try {
-      const { rejected } = await uploadWorkspaceEntries(effectiveDraftId, rawEntries, "");
-      if (rejected.length > 0) {
-        const preview = rejected
-          .slice(0, 3)
-          .map((r) => `${r.relpath} (${r.reason})`)
-          .join("; ");
-        const suffix = rejected.length > 3 ? ` và ${rejected.length - 3} tệp khác` : "";
-        setErrorMessage(
-          `Từ chối tải lên vì chứa tệp không được LaTeX hỗ trợ: ${preview}${suffix}.`
-        );
-        return;
-      }
+      await uploadWorkspaceEntries(effectiveDraftId, preCheck.accepted, "", 4, {
+        preValidated: true,
+      });
 
       await fetchWorkspaceFiles(effectiveDraftId);
     } catch (err) {

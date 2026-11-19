@@ -756,11 +756,13 @@ async def test_dispatch_tool_fs_ops_emit_timeline_and_workspace_sync(tmp_path: P
     assert mkdir_tl[0]["group"] == "execute"
     assert mkdir_tl[0]["kind"] == "create"
     assert "figures/sub" in mkdir_tl[0]["title"]
+    for tl_ev in (e["data"] for e in ev_mkdir if e.get("type") == "timeline_item"):
+        assert "file_path" not in tl_ev
     mkdir_sync = [e["data"] for e in ev_mkdir if e.get("type") == "workspace_sync"]
     assert len(mkdir_sync) == 1
     assert "figures/sub" in mkdir_sync[0]["created_files"]
 
-    # 2. move_entry
+    # 2. move_entry (file -> exposes destination file_path on finalized timeline item)
     out_res = [None]
     ev_move = [
         ev
@@ -793,12 +795,46 @@ async def test_dispatch_tool_fs_ops_emit_timeline_and_workspace_sync(tmp_path: P
     assert move_tl[0]["kind"] == "edit"
     assert "assets/fig1.png" in move_tl[0]["title"]
     assert "figures/sub/fig1.png" in move_tl[0]["title"]
+    assert move_tl[0].get("file_path") == "figures/sub/fig1.png"
     move_sync = [e["data"] for e in ev_move if e.get("type") == "workspace_sync"]
     assert len(move_sync) == 1
     assert move_sync[0]["created_files"] == ["figures/sub/fig1.png"]
     assert move_sync[0]["deleted_files"] == ["assets/fig1.png"]
 
-    # 3. delete_entry (recursive directory with .tex file)
+    # 2b. move_entry (directory -> omits file_path on both running and finalized timeline items)
+    out_res = [None]
+    ev_move_dir = [
+        ev
+        async for ev in agent._dispatch_tool(
+            tc={
+                "call_id": "call_move_dir",
+                "name": "move_entry",
+                "arguments": {
+                    "old_path": "figures",
+                    "new_path": "media_figures",
+                },
+            },
+            workspace=workspace,
+            work_dir=ws,
+            seq=3,
+            compile_state=compile_state,
+            timeline_events=timeline_events,
+            out_tool_res=out_res,
+            mutation_state=mutation_state,
+            dirty_latex_files=dirty_latex_files,
+        )
+    ]
+    move_dir_tl = [
+        e["data"]
+        for e in ev_move_dir
+        if e.get("type") == "timeline_item" and e["data"]["status"] == "done"
+    ]
+    assert len(move_dir_tl) == 1
+    assert move_dir_tl[0]["kind"] == "edit"
+    for tl_ev in (e["data"] for e in ev_move_dir if e.get("type") == "timeline_item"):
+        assert "file_path" not in tl_ev
+
+    # 3. delete_entry (recursive directory with .tex file -> omits file_path)
     out_res = [None]
     ev_del = [
         ev
@@ -810,7 +846,7 @@ async def test_dispatch_tool_fs_ops_emit_timeline_and_workspace_sync(tmp_path: P
             },
             workspace=workspace,
             work_dir=ws,
-            seq=3,
+            seq=4,
             compile_state=compile_state,
             timeline_events=timeline_events,
             out_tool_res=out_res,
@@ -827,11 +863,44 @@ async def test_dispatch_tool_fs_ops_emit_timeline_and_workspace_sync(tmp_path: P
     assert del_tl[0]["group"] == "execute"
     assert del_tl[0]["kind"] == "delete"
     assert "drafts" in del_tl[0]["title"]
+    for tl_ev in (e["data"] for e in ev_del if e.get("type") == "timeline_item"):
+        assert "file_path" not in tl_ev
     del_sync = [e["data"] for e in ev_del if e.get("type") == "workspace_sync"]
     assert len(del_sync) == 1
     assert del_sync[0]["deleted_files"] == ["drafts/old.tex"]
     assert mutation_state["dirty_after_compile"] is True
     assert "drafts/old.tex" in dirty_latex_files
+
+    # 4. delete_file -> omits file_path on running and finalized timeline items
+    (ws / "obsolete.tex").write_text("% obsolete", encoding="utf-8")
+    out_res = [None]
+    ev_del_file = [
+        ev
+        async for ev in agent._dispatch_tool(
+            tc={
+                "call_id": "call_del_file",
+                "name": "delete_file",
+                "arguments": {"path": "obsolete.tex"},
+            },
+            workspace=workspace,
+            work_dir=ws,
+            seq=5,
+            compile_state=compile_state,
+            timeline_events=timeline_events,
+            out_tool_res=out_res,
+            mutation_state=mutation_state,
+            dirty_latex_files=dirty_latex_files,
+        )
+    ]
+    del_file_tl = [
+        e["data"]
+        for e in ev_del_file
+        if e.get("type") == "timeline_item" and e["data"]["status"] == "done"
+    ]
+    assert len(del_file_tl) == 1
+    assert del_file_tl[0]["kind"] == "delete"
+    for tl_ev in (e["data"] for e in ev_del_file if e.get("type") == "timeline_item"):
+        assert "file_path" not in tl_ev
 
 
 @pytest.mark.asyncio
@@ -917,3 +986,115 @@ async def test_draft_service_stream_chat_assist_syncs_bib_when_moved_or_deleted(
     assert (ws_dir / "bib" / "references.bib").read_text(encoding="utf-8") == (
         "@article{key2026, title={Moved Bib}}"
     )
+
+
+@pytest.mark.asyncio
+async def test_stream_chat_assist_current_content_without_bib_does_not_resurrect_nested_bib(
+    tmp_path: Path,
+):
+    """Verify passing current_content with current_bib_content=None does not resurrect root references.bib
+    when references.bib lives in a subfolder, and post-turn main.tex sync runs through ensure_workspace
+    (locked + _atomic_write)."""
+    from api.services.draft_service import DraftService
+    from api.services.writing_workspace_manager import WritingWorkspaceManager
+    from core.domain.entities.draft import DraftRole
+
+    ws_manager = WritingWorkspaceManager(base_dir=tmp_path / "ws")
+    mock_db = MagicMock()
+    mock_db.commit = AsyncMock()
+    mock_db.refresh = AsyncMock()
+    mock_db.in_transaction = MagicMock(return_value=False)
+
+    service = DraftService(db=mock_db, workspace_manager=ws_manager)
+
+    mock_draft = MagicMock()
+    mock_draft.id = uuid4()
+    mock_draft.user_id = uuid4()
+    mock_draft.version = 2
+    mock_draft.content = r"\documentclass{article}\begin{document}V1\end{document}"
+    mock_draft.bib_content = ""
+    mock_draft.previous_snapshot = None
+    mock_draft.title = "Nested Bib Paper"
+
+    # Pre-seed workspace with references.bib already moved into bib/references.bib
+    ws_dir = ws_manager.get_workspace_dir(mock_draft.id)
+    (ws_dir / "bib").mkdir(parents=True, exist_ok=True)
+    (ws_dir / "main.tex").write_text(mock_draft.content, encoding="utf-8")
+    (ws_dir / "bib" / "references.bib").write_text(
+        "@article{nested2026, title={Subfolder Bib}}", encoding="utf-8"
+    )
+    assert not (ws_dir / "references.bib").exists()
+
+    service.get_user_draft_role = AsyncMock(return_value=(mock_draft, DraftRole.OWNER))
+    service._load_draft_assets = AsyncMock(return_value=[])
+    service._reconcile_draft_assets_after_turn = AsyncMock(return_value=[])
+
+    ensure_calls: list[dict[str, Any]] = []
+    orig_ensure = ws_manager.ensure_workspace
+
+    async def _spy_ensure(*args, **kwargs):
+        ensure_calls.append({"args": args, "kwargs": kwargs})
+        return await orig_ensure(*args, **kwargs)
+
+    ws_manager.ensure_workspace = _spy_ensure  # type: ignore[method-assign]
+
+    saw_root_bib_during_turn: list[bool] = []
+
+    async def _mock_run_stream(**kwargs):
+        work_dir = Path(kwargs["workspace_dir"])
+        saw_root_bib_during_turn.append((work_dir / "references.bib").exists())
+        updated_tex = r"\documentclass{article}\begin{document}V3 from AI\end{document}"
+        yield {
+            "type": "done",
+            "event": "done",
+            "data": {
+                "main_tex": updated_tex,
+                "bib_content": "",
+                "final_answer": "Updated main.tex.",
+                "status": "completed",
+            },
+        }
+
+    mock_agent = MagicMock()
+    mock_agent.run_stream = _mock_run_stream
+    mock_agent.run = _mock_run_stream
+
+    mock_thread = MagicMock()
+    mock_thread.id = uuid4()
+    mock_thread.title = "Nested Bib Thread"
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("api.services.draft_service.LatexCoauthorAgent", lambda **kw: mock_agent)
+        events = [
+            ev
+            async for ev in service.stream_chat_assist(
+                user_id=mock_draft.user_id,
+                draft_id=mock_draft.id,
+                message="Refine intro",
+                current_content=r"\documentclass{article}\begin{document}V2 client edit\end{document}",
+                current_bib_content=None,
+                thread=mock_thread,
+            )
+        ]
+
+    # 1. Pre-turn ensure_workspace must NOT have resurrected root references.bib
+    assert saw_root_bib_during_turn == [False]
+    assert not (ws_dir / "references.bib").exists()
+    assert (ws_dir / "bib" / "references.bib").read_text(encoding="utf-8") == (
+        "@article{nested2026, title={Subfolder Bib}}"
+    )
+
+    # 2. Post-turn sync must run through ensure_workspace(sync_root_tex=True, sync_root_bib=False)
+    assert len(ensure_calls) == 2
+    assert ensure_calls[0]["kwargs"].get("sync_root_tex") is True
+    assert ensure_calls[0]["kwargs"].get("sync_root_bib") is False
+    assert ensure_calls[1]["kwargs"].get("sync_root_tex") is True
+    assert ensure_calls[1]["kwargs"].get("sync_root_bib") is False
+
+    # 3. main.tex updated cleanly on disk without resurrecting references.bib
+    assert (ws_dir / "main.tex").read_text(encoding="utf-8") == (
+        r"\documentclass{article}\begin{document}V3 from AI\end{document}"
+    )
+    assert not (ws_dir / "references.bib").exists()
+    done_ev = next(e for e in events if e.get("type") == "done")
+    assert done_ev["data"]["bib_content"] == ""

@@ -267,11 +267,15 @@ class WritingWorkspaceManager:
         assets: list[dict[str, Any]] | None = None,
         *,
         sync_root_tex: bool = False,
+        sync_root_bib: bool | None = None,
     ) -> Path:
         """Ensure workspace directory exists and hydrate root files and assets.
 
         - Writes main.tex from draft.content if missing or when sync_root_tex is True.
-        - Writes references.bib from draft.bib_content if missing or when sync_root_tex is True.
+        - Writes references.bib from draft.bib_content according to sync_root_bib
+          (defaults to sync_root_tex when None). When sync_root_bib is False,
+          never overwrites or resurrects root references.bib if a nested references.bib
+          exists or draft.bib_content is empty.
         - Materializes assets if not already present on disk (preserving nested edits).
         """
         async with self.get_lock(draft.id):
@@ -287,7 +291,12 @@ class WritingWorkspaceManager:
                 p != bib_path and p.name == "references.bib"
                 for p in workspace_dir.rglob("references.bib")
             )
-            if sync_root_tex or (not bib_path.exists() and not has_nested_bib):
+            effective_sync_bib = sync_root_tex if sync_root_bib is None else sync_root_bib
+            if effective_sync_bib or (
+                not bib_path.exists()
+                and not has_nested_bib
+                and (sync_root_bib is not False or bool(draft.bib_content))
+            ):
                 self._atomic_write(bib_path, draft.bib_content or "")
 
             if assets:

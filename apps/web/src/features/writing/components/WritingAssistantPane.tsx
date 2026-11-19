@@ -92,6 +92,7 @@ export function WritingAssistantPane({
     draft,
     setDraft,
     markSaved,
+    setCompileResult,
     setPreviewPdfBlobUrl,
     setEditorContent,
     setEditorBibContent,
@@ -129,20 +130,22 @@ export function WritingAssistantPane({
   const previewRefreshSeqRef = useRef(0);
 
   const refreshPreviewPdf = useCallback(
-    async (draftId: string) => {
-      if (!draftId || typeof draftsApi.getPreviewPdfBlob !== "function") return;
+    async (draftId: string): Promise<boolean> => {
+      if (!draftId || typeof draftsApi.getPreviewPdfBlob !== "function") return false;
+      const initialState = useWritingStore.getState();
+      const initialDraftId = initialState.activeDraftId ?? initialState.draft?.id;
+      if (initialDraftId !== draftId) return false;
       const seq = ++previewRefreshSeqRef.current;
       try {
         const blob = await draftsApi.getPreviewPdfBlob(draftId);
         if (blob && (blob instanceof Blob || typeof (blob as any)?.size === "number")) {
-          const url = URL.createObjectURL(blob);
-          if (seq !== previewRefreshSeqRef.current) {
-            if (url.startsWith("blob:") && typeof URL.revokeObjectURL === "function") {
-              URL.revokeObjectURL(url);
-            }
-            return;
+          const currentState = useWritingStore.getState();
+          const currentDraftId = currentState.activeDraftId ?? currentState.draft?.id;
+          if (seq !== previewRefreshSeqRef.current || currentDraftId !== draftId) {
+            return false;
           }
-          const prevUrl = useWritingStore.getState().previewPdfBlobUrl;
+          const url = URL.createObjectURL(blob);
+          const prevUrl = currentState.previewPdfBlobUrl;
           if (
             prevUrl &&
             prevUrl !== url &&
@@ -152,9 +155,12 @@ export function WritingAssistantPane({
             URL.revokeObjectURL(prevUrl);
           }
           setPreviewPdfBlobUrl(url);
+          return true;
         }
+        return false;
       } catch (e) {
         console.error("Failed to refresh PDF preview:", e);
+        return false;
       }
     },
     [setPreviewPdfBlobUrl]
@@ -553,6 +559,9 @@ export function WritingAssistantPane({
     abortControllerRef.current = controller;
     let compiledDuringTurn = false;
     let workspaceMutatedDuringTurn = false;
+    let refreshedPdfSinceLastEdit = false;
+    let compileRefreshPromise: Promise<boolean> | null = null;
+    let rootBibRemovedDuringTurn = false;
 
     try {
       const streamAssistantChat =
@@ -629,6 +638,17 @@ export function WritingAssistantPane({
               (sync?.deleted_files?.length ?? 0) > 0
             ) {
               workspaceMutatedDuringTurn = true;
+              refreshedPdfSinceLastEdit = false;
+              compileRefreshPromise = null;
+            }
+            if (sync?.deleted_files?.includes("references.bib")) {
+              rootBibRemovedDuringTurn = true;
+            }
+            if (
+              sync?.created_files?.includes("references.bib") ||
+              sync?.updated_files?.includes("references.bib")
+            ) {
+              rootBibRemovedDuringTurn = false;
             }
             if (onWorkspaceSyncProp) {
               onWorkspaceSyncProp(sync);
@@ -642,9 +662,13 @@ export function WritingAssistantPane({
           onCompileAttempt: (payload) => {
             if (payload?.success) {
               compiledDuringTurn = true;
-              const targetId = activeDraftId || useWritingStore.getState().draft?.id;
-              if (targetId) {
-                void refreshPreviewPdf(targetId);
+              const liveState = useWritingStore.getState();
+              const targetId = activeDraftId || liveState.draft?.id;
+              const liveDraftId = liveState.activeDraftId ?? liveState.draft?.id;
+              if (targetId && liveDraftId === targetId) {
+                setCompileResult(null);
+                refreshedPdfSinceLastEdit = true;
+                compileRefreshPromise = refreshPreviewPdf(targetId);
               }
             }
           },
@@ -686,8 +710,26 @@ export function WritingAssistantPane({
             if (data?.main_tex) {
               setEditorContent(data.main_tex);
             }
-            if (data?.bib_content !== undefined) {
-              setEditorBibContent(data.bib_content);
+            if (typeof data?.bib_content === "string") {
+              const currentStore = useWritingStore.getState();
+              const rootBibAbsent =
+                !("references.bib" in currentStore.fileContents) &&
+                !currentStore.openFiles.includes("references.bib");
+              if (data.bib_content === "" && (rootBibAbsent || rootBibRemovedDuringTurn)) {
+                useWritingStore.setState((s) => {
+                  const nextFileContents = { ...s.fileContents };
+                  const nextDirtyFiles = { ...s.dirtyFiles };
+                  delete nextFileContents["references.bib"];
+                  delete nextDirtyFiles["references.bib"];
+                  return {
+                    editorBibContent: "",
+                    fileContents: nextFileContents,
+                    dirtyFiles: nextDirtyFiles,
+                  };
+                });
+              } else {
+                setEditorBibContent(data.bib_content);
+              }
             }
 
             const currentDraft = useWritingStore.getState().draft;
@@ -701,7 +743,7 @@ export function WritingAssistantPane({
                     : currentDraft.previous_snapshot,
                 content: data?.main_tex ?? currentDraft.content,
                 bib_content:
-                  data?.bib_content !== undefined
+                  typeof data?.bib_content === "string"
                     ? data.bib_content
                     : currentDraft.bib_content,
               };
@@ -723,11 +765,18 @@ export function WritingAssistantPane({
             }
 
             // Refresh PDF preview if compilation succeeded, main_tex updated, or compile succeeded during turn
-            if (
-              (data?.compilation_status === "success" || data?.main_tex || compiledDuringTurn) &&
-              targetId
-            ) {
-              await refreshPreviewPdf(targetId);
+            const didTurnCompile = compiledDuringTurn || data?.compilation_status === "success";
+            if ((didTurnCompile || data?.main_tex) && targetId) {
+              let refreshed = false;
+              if (refreshedPdfSinceLastEdit && compileRefreshPromise) {
+                refreshed = await compileRefreshPromise;
+              }
+              if (!refreshed) {
+                refreshed = await refreshPreviewPdf(targetId);
+              }
+              if (refreshed && didTurnCompile) {
+                setCompileResult(null);
+              }
             }
           },
           onError: (err) => {
