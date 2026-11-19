@@ -49,6 +49,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     setWorkspaceMode,
     setAssistantPrompt,
     isFileTreeOpen,
+    setFileTreeOpen,
     toggleFileTree,
     openAssetModal,
   } = useWritingStore();
@@ -106,6 +107,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
   const [pendingMention, setPendingMention] = useState<{ path: string; isDir?: boolean; nonce: number } | null>(null);
   const mainWorkspaceRef = useRef<HTMLDivElement>(null);
   const workspaceContainerRef = useRef<HTMLDivElement>(null);
+  const panesCanvasRef = useRef<HTMLDivElement>(null);
   const sidebarContainerRef = useRef<HTMLDivElement>(null);
   const editorColumnRef = useRef<HTMLDivElement>(null);
   const previewColumnRef = useRef<HTMLDivElement>(null);
@@ -114,6 +116,8 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
   const liveEditorRatioRef = useRef<number>(editorRatio);
   const liveAssistantWidthRef = useRef<number>(assistantWidth);
   const dragRafIdRef = useRef<number | null>(null);
+  const autoCollapsedFileTreeRef = useRef(false);
+  const prevIsAssistantOpenRef = useRef(false);
 
   // Sync assistant drawer state with mode & mobile tab
   useEffect(() => {
@@ -123,6 +127,32 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
       setIsAssistantOpen(false);
     }
   }, [workspaceMode, mobileActiveTab]);
+
+  // Adaptive 4-pane auto-fit: on medium desktop (768..1439px), auto-collapse Files when AI Assistant opens
+  // and restore it on close unless the user manually re-opened Files while AI Assistant was open.
+  useEffect(() => {
+    const wasAssistantOpen = prevIsAssistantOpenRef.current;
+    prevIsAssistantOpenRef.current = isAssistantOpen;
+
+    if (!wasAssistantOpen && isAssistantOpen) {
+      const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1440;
+      if (viewportWidth >= 768 && viewportWidth < 1440 && isFileTreeOpen) {
+        autoCollapsedFileTreeRef.current = true;
+        setFileTreeOpen(false);
+      }
+      return;
+    }
+
+    if (isAssistantOpen && isFileTreeOpen && autoCollapsedFileTreeRef.current) {
+      autoCollapsedFileTreeRef.current = false;
+      return;
+    }
+
+    if (wasAssistantOpen && !isAssistantOpen && autoCollapsedFileTreeRef.current) {
+      autoCollapsedFileTreeRef.current = false;
+      setFileTreeOpen(true);
+    }
+  }, [isAssistantOpen, isFileTreeOpen, setFileTreeOpen]);
 
   // Drag handler for Sidebar Width relative to workspace container (60fps DOM update via rAF)
   useEffect(() => {
@@ -134,8 +164,9 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     document.body.style.userSelect = "none";
 
     const handlePointerMove = (e: PointerEvent) => {
-      if (!workspaceContainerRef.current) return;
-      const rect = workspaceContainerRef.current.getBoundingClientRect();
+      const container = panesCanvasRef.current ?? workspaceContainerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
       const currentX = e.clientX - rect.left;
       const newWidth = Math.max(160, Math.min(420, currentX));
       liveSidebarWidthRef.current = newWidth;
@@ -238,8 +269,14 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     }
 
     const handlePointerMove = (e: PointerEvent) => {
-      const currentX = window.innerWidth - e.clientX;
-      const maxWidth = Math.min(850, Math.floor(window.innerWidth * 0.85));
+      const containerRect =
+        panesCanvasRef.current?.getBoundingClientRect() ??
+        workspaceContainerRef.current?.getBoundingClientRect();
+      const hasMeasuredContainer = Boolean(containerRect && containerRect.width > 0);
+      const containerWidth = hasMeasuredContainer ? containerRect!.width : window.innerWidth;
+      const rightEdge = hasMeasuredContainer ? containerRect!.right : window.innerWidth;
+      const currentX = rightEdge - e.clientX;
+      const maxWidth = Math.min(640, Math.floor(containerWidth * 0.48));
       const newWidth = Math.max(320, Math.min(maxWidth, currentX));
       liveAssistantWidthRef.current = newWidth;
       if (dragRafIdRef.current !== null) cancelAnimationFrame(dragRafIdRef.current);
@@ -583,7 +620,11 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
         />
 
         {/* Workspace Adaptive Grid / Flex */}
-        <div className="flex-1 flex overflow-hidden relative">
+        <div
+          ref={panesCanvasRef}
+          data-testid="writing-panes-canvas"
+          className="flex-1 flex overflow-hidden relative min-w-0 bg-[#ebe6dd] dark:bg-[#0c0b0a] md:p-1.5"
+        >
           {/* Collapsible Overleaf-style Sidebar (File Tree & Outline) */}
           {isFileTreeOpen && (
             <>
@@ -594,12 +635,12 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                 className="md:hidden fixed inset-0 bg-black/50 backdrop-blur-2xs z-40 transition-opacity animate-in fade-in"
               />
 
-              {/* Unified Sidebar Container: Drawer on mobile, inline resizable panel on desktop */}
+              {/* Unified Sidebar Container: Drawer on mobile, framed resizable card on desktop */}
               <div
                 ref={sidebarContainerRef}
                 data-testid="sidebar-container"
                 style={{ width: `${sidebarWidth}px` }}
-                className="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] h-full shadow-2xl md:relative md:inset-auto md:z-auto md:shadow-none md:w-auto md:h-full shrink-0 overflow-hidden bg-[#fbf9f5] dark:bg-[#181715] border-r border-[#e5dfd4] dark:border-[#2a2824] flex flex-col animate-in slide-in-from-left duration-200 md:animate-none"
+                className="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] h-full shadow-2xl md:relative md:inset-auto md:z-auto md:shadow-none md:h-full shrink-0 overflow-hidden bg-[#fbf9f5] dark:bg-[#161513] border-r border-[#e5dfd4] dark:border-[#2a2824] md:rounded-xl md:border md:border-[#dfd9ce] md:dark:border-[#2a2824] flex flex-col animate-in slide-in-from-left duration-200 md:animate-none"
               >
                 {/* Mobile Drawer Header with Close Button */}
                 <div className="md:hidden h-11 px-3 border-b border-[#e5dfd4] dark:border-[#2a2824] flex items-center justify-between bg-[#f4eee5] dark:bg-[#1e1c19] text-xs font-semibold shrink-0">
@@ -651,16 +692,21 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                 }}
                 title="Drag to resize file tree"
                 className={cn(
-                  "hidden md:flex w-1.5 shrink-0 bg-[#f0eae1] dark:bg-[#252320] hover:bg-coral-500/60 transition-colors cursor-col-resize relative items-center justify-center select-none group z-10",
-                  isDraggingSidebar && "bg-coral-500"
+                  "hidden md:flex w-2 shrink-0 bg-transparent hover:bg-coral-500/15 cursor-col-resize relative items-center justify-center select-none touch-none group transition-colors z-10",
+                  isDraggingSidebar && "bg-coral-500/15"
                 )}
               >
-                <div className="w-0.5 h-6 rounded-full bg-zinc-300 dark:bg-zinc-600 group-hover:bg-coral-500 transition-colors" />
+                <div
+                  className={cn(
+                    "w-[3px] h-8 group-hover:h-12 rounded-full bg-[#d3cbc0] dark:bg-[#383530] group-hover:bg-coral-500 transition-all",
+                    isDraggingSidebar && "h-12 bg-coral-500"
+                  )}
+                />
               </div>
             </>
           )}
 
-          {/* Main Work Columns (Editor | Preview | AI) */}
+          {/* Main Work Columns (Editor | Preview) */}
           <div
             ref={mainWorkspaceRef}
             className="flex-1 flex overflow-hidden relative min-w-0 h-full w-full"
@@ -669,9 +715,10 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
             {showCode && (
               <div
                 ref={editorColumnRef}
+                data-testid="editor-pane-card"
                 style={showPdf ? { flex: `${editorRatio} 1 0%` } : undefined}
                 className={cn(
-                  "flex-col relative min-w-0 h-full",
+                  "flex-col relative min-w-0 h-full md:rounded-xl md:border md:border-[#dfd9ce] md:dark:border-[#2a2824] bg-[#fbf9f5] dark:bg-[#161513] overflow-hidden",
                   mobileActiveTab === "editor" ? "flex w-full" : "hidden md:flex",
                   !showPdf && "flex-1"
                 )}
@@ -699,11 +746,16 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                 }}
                 title="Drag to resize editor and preview split"
                 className={cn(
-                  "hidden md:flex w-1.5 shrink-0 bg-[#f0eae1] dark:bg-[#252320] hover:bg-coral-500/60 transition-colors cursor-col-resize relative items-center justify-center select-none group z-10",
-                  isDraggingEditor && "bg-coral-500"
+                  "hidden md:flex w-2 shrink-0 bg-transparent hover:bg-coral-500/15 cursor-col-resize relative items-center justify-center select-none touch-none group transition-colors z-10",
+                  isDraggingEditor && "bg-coral-500/15"
                 )}
               >
-                <div className="w-0.5 h-6 rounded-full bg-zinc-300 dark:bg-zinc-600 group-hover:bg-coral-500 transition-colors" />
+                <div
+                  className={cn(
+                    "w-[3px] h-8 group-hover:h-12 rounded-full bg-[#d3cbc0] dark:bg-[#383530] group-hover:bg-coral-500 transition-all",
+                    isDraggingEditor && "h-12 bg-coral-500"
+                  )}
+                />
               </div>
             )}
 
@@ -711,9 +763,10 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
             {showPdf && (
               <div
                 ref={previewColumnRef}
+                data-testid="preview-pane-card"
                 style={showCode ? { flex: `${100 - editorRatio} 1 0%` } : undefined}
                 className={cn(
-                  "flex-col relative min-w-0 h-full",
+                  "flex-col relative min-w-0 h-full md:rounded-xl md:border md:border-[#dfd9ce] md:dark:border-[#2a2824] bg-[#fbf9f5] dark:bg-[#161513] overflow-hidden",
                   mobileActiveTab === "preview" ? "flex w-full" : "hidden md:flex",
                   !showCode && "flex-1"
                 )}
@@ -726,64 +779,75 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                 />
               </div>
             )}
-
           </div>
+
+          {/* Socratic Assistant: docked inline framed card on desktop (md+), slide-over drawer on mobile */}
+          {isAssistantOpen && (
+            <>
+              <div
+                data-testid="writing-assistant-backdrop"
+                onClick={() => {
+                  setIsAssistantOpen(false);
+                  if (mobileActiveTab === "assistant") {
+                    setMobileActiveTab("editor");
+                  }
+                }}
+                className="fixed inset-0 bg-black/20 z-40 md:hidden backdrop-blur-2xs transition-opacity animate-in fade-in"
+              />
+              {/* Draggable Resizable Splitter 3: Workspace | AI Assistant (Desktop only) */}
+              <div
+                data-testid="assistant-resize-handle"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  setIsDraggingAssistant(true);
+                }}
+                className={cn(
+                  "hidden md:flex w-2 shrink-0 bg-transparent hover:bg-coral-500/15 cursor-col-resize relative items-center justify-center select-none touch-none group transition-colors z-10",
+                  isDraggingAssistant && "bg-coral-500/15"
+                )}
+                title="Drag to resize AI Assistant"
+              >
+                <div
+                  className={cn(
+                    "w-[3px] h-8 group-hover:h-12 rounded-full bg-[#d3cbc0] dark:bg-[#383530] group-hover:bg-coral-500 transition-all",
+                    isDraggingAssistant && "h-12 bg-coral-500"
+                  )}
+                />
+              </div>
+              <div
+                ref={assistantDrawerRef}
+                data-testid="writing-assistant-drawer"
+                style={{ width: `${assistantWidth}px` }}
+                className="fixed inset-y-0 right-0 max-w-[95vw] shadow-2xl z-40 md:relative md:inset-auto md:z-auto md:shadow-none md:h-full md:max-w-[48%] shrink-0 md:rounded-xl md:border md:border-[#dfd9ce] md:dark:border-[#2a2824] bg-[#fbf9f5] dark:bg-[#161513] border-l border-[#ece8df] dark:border-[#2a2824] overflow-hidden flex flex-col animate-in slide-in-from-right duration-200 md:animate-none"
+              >
+                <WritingAssistantPane
+                  key={activeDraftId ?? "draft"}
+                  threadId={activeThreadId}
+                  pendingExternalMention={pendingMention}
+                  onSelectThread={handleSelectThread}
+                  onOpenWorkspaceFile={(filePath, line) => {
+                    openWorkspaceFile(filePath, line);
+                  }}
+                  onWorkspaceSync={(sync) => {
+                    if (activeDraftId) {
+                      applyWorkspaceSync(activeDraftId, sync);
+                    }
+                  }}
+                  onClose={() => {
+                    setIsAssistantOpen(false);
+                    if (mobileActiveTab === "assistant") {
+                      setMobileActiveTab("editor");
+                    }
+                    if (workspaceMode === "tri-pane") {
+                      setWorkspaceMode("dual-code");
+                    }
+                  }}
+                />
+              </div>
+            </>
+          )}
         </div>
       </div>
-
-      {/* Socratic Assistant Overlay Drawer (420px slide-out) */}
-      {isAssistantOpen && (
-        <>
-          <div
-            data-testid="writing-assistant-backdrop"
-            onClick={() => setIsAssistantOpen(false)}
-            className="fixed inset-0 bg-black/20 z-40 md:hidden backdrop-blur-2xs transition-opacity animate-in fade-in"
-          />
-          <div
-            ref={assistantDrawerRef}
-            data-testid="writing-assistant-drawer"
-            style={{ width: `${assistantWidth}px` }}
-            className="fixed inset-y-0 right-0 max-w-[95vw] shadow-2xl z-40 bg-[#fbf9f5] dark:bg-[#181715] border-l border-[#ece8df] dark:border-[#2a2824] flex flex-col animate-in slide-in-from-right duration-200"
-          >
-            {/* Draggable left border resize handle */}
-            <div
-              data-testid="assistant-resize-handle"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                setIsDraggingAssistant(true);
-              }}
-              className="absolute inset-y-0 -left-2 w-4 cursor-col-resize hover:bg-coral-500/25 active:bg-coral-500/40 transition-colors z-50 flex items-center justify-center group touch-none select-none"
-              title="Drag to resize AI Assistant"
-            >
-              <div className="w-1 h-10 rounded-full bg-stone-300 dark:bg-stone-600 group-hover:bg-coral-500 transition-colors" />
-            </div>
-
-            <WritingAssistantPane
-              key={activeDraftId ?? "draft"}
-              threadId={activeThreadId}
-              pendingExternalMention={pendingMention}
-              onSelectThread={handleSelectThread}
-              onOpenWorkspaceFile={(filePath, line) => {
-                openWorkspaceFile(filePath, line);
-              }}
-              onWorkspaceSync={(sync) => {
-                if (activeDraftId) {
-                  applyWorkspaceSync(activeDraftId, sync);
-                }
-              }}
-              onClose={() => {
-                setIsAssistantOpen(false);
-                if (mobileActiveTab === "assistant") {
-                  setMobileActiveTab("editor");
-                }
-                if (workspaceMode === "tri-pane") {
-                  setWorkspaceMode("dual-code");
-                }
-              }}
-            />
-          </div>
-        </>
-      )}
 
       {/* Socratic Assistant Floating Action Button (FAB) at bottom right */}
       {!isAssistantOpen && (
