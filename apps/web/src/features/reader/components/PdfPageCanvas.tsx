@@ -7,6 +7,14 @@ import type { BoundingBox } from "@/types/api";
 import type { ReaderColorTheme, ReadingMode } from "../stores/useReaderStore";
 import { cn } from "@/lib/utils";
 
+/**
+ * Clamp devicePixelRatio to [1, 2] so browser zoom-out (<100%, where DPR < 1)
+ * never shrinks the backing bitmap below CSS size while capping memory on ultra-HiDPI displays.
+ */
+export function resolveEffectiveDpr(devicePixelRatio?: number): number {
+  return Math.max(1, Math.min(devicePixelRatio || 1, 2));
+}
+
 interface PdfPageCanvasProps {
   pdfDoc?: PDFDocumentProxy | null;
   pageNumber: number;
@@ -50,6 +58,61 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
   const [isVisible, setIsVisible] = useState(false);
   const [baseSize, setBaseSize] = useState<{ width: number; height: number } | null>(null);
   const [renderZoom, setRenderZoom] = useState<number>(zoomRatio);
+  const [devicePixelRatio, setDevicePixelRatio] = useState<number>(() =>
+    typeof window !== "undefined" ? resolveEffectiveDpr(window.devicePixelRatio) : 1
+  );
+
+  // Track live browser zoom / display DPR changes via matchMedia + debounced resize fallback
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    let removeMediaListener: (() => void) | null = null;
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const updateDpr = () => {
+      const next = resolveEffectiveDpr(window.devicePixelRatio);
+      setDevicePixelRatio((prev) => (prev === next ? prev : next));
+    };
+
+    const subscribeMatchMedia = () => {
+      if (removeMediaListener) {
+        removeMediaListener();
+        removeMediaListener = null;
+      }
+      if (typeof window.matchMedia !== "function") return;
+      const mq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      if (!mq) return;
+      const handleChange = () => {
+        updateDpr();
+        subscribeMatchMedia();
+      };
+      if (typeof mq.addEventListener === "function") {
+        mq.addEventListener("change", handleChange);
+        removeMediaListener = () => mq.removeEventListener("change", handleChange);
+      } else if (typeof mq.addListener === "function") {
+        mq.addListener(handleChange);
+        removeMediaListener = () => mq.removeListener(handleChange);
+      }
+    };
+
+    subscribeMatchMedia();
+
+    const handleResize = () => {
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        updateDpr();
+        subscribeMatchMedia();
+      }, 150);
+    };
+
+    window.addEventListener("resize", handleResize);
+
+    return () => {
+      if (removeMediaListener) removeMediaListener();
+      if (resizeTimer) clearTimeout(resizeTimer);
+      window.removeEventListener("resize", handleResize);
+    };
+  }, []);
 
   const isRenderedRef = useRef(isRendered);
   isRenderedRef.current = isRendered;
@@ -127,8 +190,10 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
     return () => pageObserver.disconnect();
   }, [pageNumber, onPageVisible, scrollRoot]);
 
+  const effectiveDpr = devicePixelRatio;
+
   // Unique task id for queue coordination
-  const taskId = `page-${pageNumber}-z${renderZoom}-r${rotationDeg}`;
+  const taskId = `page-${pageNumber}-z${renderZoom}-r${rotationDeg}-d${effectiveDpr}`;
 
   // 3. Render PDF Page on HTML5 Canvas via Concurrency-Controlled Render Queue & Offscreen Double Buffer
   useEffect(() => {
@@ -173,8 +238,8 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
         const visibleCtx = canvas.getContext("2d", { alpha: false });
         if (!visibleCtx) return;
 
-        // Retina / High-DPI screen sharp scaling (clamped to max 2 for memory efficiency)
-        const dpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+        // Retina / High-DPI screen sharp scaling (clamped to [1, 2])
+        const dpr = effectiveDpr;
         const targetCanvasWidth = Math.floor(scaledWidth * dpr);
         const targetCanvasHeight = Math.floor(scaledHeight * dpr);
 
@@ -207,12 +272,20 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
           }
         }
 
-        targetCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        // Reset canvas transform to identity and pre-fill white so { alpha: false } never
+        // leaves unpainted black pixels (which invert to solid white bands in Dark Mode).
+        targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+        if (typeof targetCtx.fillRect === "function") {
+          targetCtx.fillStyle = "#ffffff";
+          targetCtx.fillRect(0, 0, targetCanvasWidth, targetCanvasHeight);
+        }
 
+        const transform = dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined;
         const renderTask = page.render({
           canvasContext: targetCtx,
           viewport: viewport,
           canvas: targetCanvas,
+          transform,
         });
         setCancelHandler(() => {
           try {
@@ -280,7 +353,7 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
       if (cancelIdle) cancelIdle();
       pdfRenderQueue.cancel(taskId);
     };
-  }, [pdfDoc, pageNumber, renderZoom, rotationDeg, isVisible, taskId]);
+  }, [pdfDoc, pageNumber, renderZoom, rotationDeg, isVisible, effectiveDpr, taskId]);
 
   // Compute CSS display box synchronously from zoomRatio so 0ms GPU scaling stays fluid
   const aspectWidth = baseSize?.width ?? fallbackDimensions?.[0] ?? 595;
@@ -315,7 +388,7 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
       {/* Main Page Container */}
       <div
         className={cn(
-          "page relative overflow-hidden select-none bg-white dark:bg-[#1a1917] sm:shadow-[0_2px_14px_rgba(0,0,0,0.06),0_1px_3px_rgba(0,0,0,0.03)] dark:sm:shadow-[0_4px_24px_rgba(0,0,0,0.5)] border-y sm:border border-[#ded8cc] dark:border-[#2f2b26] sm:rounded-xs transition-colors duration-150 shrink-0",
+          "page relative overflow-hidden select-none bg-white sm:shadow-[0_2px_14px_rgba(0,0,0,0.06),0_1px_3px_rgba(0,0,0,0.03)] dark:sm:shadow-[0_4px_24px_rgba(0,0,0,0.5)] border-y sm:border border-[#ded8cc] dark:border-[#2f2b26] sm:rounded-xs transition-colors duration-150 shrink-0",
           themeFilterClass,
           positionInSpread === "left" && "rounded-r-none border-r-[#dfd8cc] dark:border-r-[#24211d]",
           positionInSpread === "right" && "rounded-l-none border-l-0"
