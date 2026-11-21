@@ -14,9 +14,10 @@ from api.db.models.draft import DraftModel
 from api.db.models.draft_message import DraftMessageModel
 from api.db.models.graph_message import GraphMessageModel
 from api.db.models.session import ResearchSessionModel, SessionTurnModel
-from api.services.ai_tracing_service import AITracingService
+from api.services.ai_tracing_service import AITracingService, scrub_sensitive_text
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = structlog.get_logger("api.services.feedback")
@@ -242,6 +243,7 @@ class FeedbackService:
             existing.trace_id = target.trace_id
             existing.updated_at = now
             row = existing
+            await db.flush()
         else:
             row = AssistantMessageFeedbackModel(
                 user_id=user_id,
@@ -255,9 +257,23 @@ class FeedbackService:
                 created_at=now,
                 updated_at=now,
             )
-            db.add(row)
+            try:
+                async with db.begin_nested():
+                    db.add(row)
+                    await db.flush()
+            except IntegrityError:
+                existing = (await db.execute(existing_stmt)).scalar_one_or_none()
+                if existing is None:
+                    raise
+                existing.rating = rating
+                existing.category = normalized_category
+                existing.details = normalized_details
+                existing.session_id = target.session_id
+                existing.trace_id = target.trace_id
+                existing.updated_at = now
+                row = existing
+                await db.flush()
 
-        await db.flush()
         await db.refresh(row)
 
         if self.ai_tracing is not None:
@@ -285,7 +301,7 @@ class FeedbackService:
                 logger.warning(
                     "feedback_langfuse_record_score_error",
                     score_id=score_id,
-                    error=str(exc),
+                    error=scrub_sensitive_text(str(exc)),
                 )
 
         return FeedbackSummary(
@@ -335,7 +351,7 @@ class FeedbackService:
                 logger.warning(
                     "feedback_langfuse_delete_score_error",
                     score_id=score_id,
-                    error=str(exc),
+                    error=scrub_sensitive_text(str(exc)),
                 )
 
         return deleted

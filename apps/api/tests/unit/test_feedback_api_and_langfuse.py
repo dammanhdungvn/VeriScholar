@@ -34,11 +34,27 @@ from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
 
 
+class _AsyncNestedTxShim:
+    """Async context manager delegating to SQLAlchemy Session.begin_nested()."""
+
+    def __init__(self, sync_session: Session) -> None:
+        self._ctx = sync_session.begin_nested()
+
+    async def __aenter__(self) -> Any:
+        return self._ctx.__enter__()
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
+        return self._ctx.__exit__(exc_type, exc, tb)
+
+
 class _AsyncSessionShim:
     """Minimal AsyncSession-compatible wrapper over an in-memory SQLite SQLAlchemy Session."""
 
     def __init__(self, sync_session: Session) -> None:
         self._session = sync_session
+
+    def begin_nested(self) -> _AsyncNestedTxShim:
+        return _AsyncNestedTxShim(self._session)
 
     async def execute(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
         return self._session.execute(statement, *args, **kwargs)
@@ -233,7 +249,7 @@ def test_record_score_zdr_preserves_safe_enum_metadata_omits_free_text_details_a
     assert kwargs["value"] == 0.0
     assert kwargs["trace_id"] == "tr-1"
     assert kwargs["session_id"] == "s-1"
-    assert kwargs["comment"] is None or "Secret draft text" not in str(kwargs["comment"])
+    assert kwargs["comment"] is None
     assert kwargs["metadata"]["rating"] == "negative"
     assert kwargs["metadata"]["category"] == "incorrect_information"
     assert kwargs["metadata"]["workspace_type"] == "writing"
@@ -684,5 +700,100 @@ async def test_get_feedback_map_batch_fetches_in_single_query() -> None:
         assert t3_unrated not in fb_map
         assert t_other_type not in fb_map
     finally:
+        sync_session.close()
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_upsert_feedback_recovers_from_concurrent_insert_integrity_error() -> None:
+    """Concurrent PUT race causing IntegrityError on INSERT recovers via savepoint re-query and UPDATE (200)."""
+    engine, sync_session, async_db, _ = _create_sqlite_test_env()
+    owner = _seed_user(sync_session, "owner.race@verischolar.org")
+    targets = _seed_targets_for_user(sync_session, owner)
+    turn_id = targets["session_turn"].id
+    mock_tracing = MagicMock(spec=AITracingService)
+    mock_tracing.record_score.return_value = True
+
+    # Pre-seed an existing row (as if a concurrent PUT committed right after our initial SELECT)
+    now = datetime.now(UTC)
+    sync_session.add(
+        AssistantMessageFeedbackModel(
+            id=uuid4(),
+            user_id=owner.id,
+            target_type="session_turn",
+            target_id=turn_id,
+            session_id=targets["reading_session"].id,
+            rating="positive",
+            category="helpful_response",
+            details="First writer won insert",
+            trace_id="trace-reading-1",
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    sync_session.commit()
+
+    # Intercept ONLY the first SELECT on assistant_message_feedbacks to return None (simulating race window)
+    original_execute = async_db.execute
+    missed_first_lookup = {"done": False}
+
+    class _EmptyScalarResult:
+        def scalar_one_or_none(self) -> None:
+            return None
+
+    async def _racing_execute(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        sql_text = str(statement)
+        if not missed_first_lookup["done"] and "assistant_message_feedbacks" in sql_text:
+            missed_first_lookup["done"] = True
+            return _EmptyScalarResult()
+        return await original_execute(statement, *args, **kwargs)
+
+    async_db.execute = _racing_execute  # type: ignore[method-assign]
+
+    async def _override_db() -> AsyncGenerator[Any, None]:
+        yield async_db
+
+    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_current_user] = lambda: owner
+    app.dependency_overrides[get_ai_tracing_service] = lambda: mock_tracing
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            res = await client.put(
+                f"/api/v1/feedback/session_turn/{turn_id}",
+                json={
+                    "rating": "negative",
+                    "category": "incomplete_answer",
+                    "details": "Second writer wins update cleanly",
+                },
+            )
+            assert res.status_code == 200, res.text
+            data = res.json()["data"]
+            assert data["rating"] == "negative"
+            assert data["category"] == "incomplete_answer"
+            assert data["details"] == "Second writer wins update cleanly"
+
+        rows = (
+            sync_session.execute(
+                select(AssistantMessageFeedbackModel).where(
+                    AssistantMessageFeedbackModel.user_id == owner.id,
+                    AssistantMessageFeedbackModel.target_type == "session_turn",
+                    AssistantMessageFeedbackModel.target_id == turn_id,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(rows) == 1
+        assert rows[0].rating == "negative"
+        assert rows[0].category == "incomplete_answer"
+        assert rows[0].details == "Second writer wins update cleanly"
+        mock_tracing.record_score.assert_called_once()
+        assert mock_tracing.record_score.call_args.kwargs["score_id"] == (
+            f"feedback:{owner.id}:{turn_id}"
+        )
+    finally:
+        app.dependency_overrides.clear()
         sync_session.close()
         engine.dispose()
