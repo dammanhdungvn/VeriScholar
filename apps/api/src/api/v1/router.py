@@ -6,6 +6,7 @@ from api.v1.endpoints import (
     documents,
     drafts,
     evaluations,
+    feedback,
     folders,
     graph,
     library,
@@ -24,4 +25,5 @@ api_v1_router.include_router(drafts.router)
 api_v1_router.include_router(folders.router)
 api_v1_router.include_router(library.router)
 api_v1_router.include_router(graph.router)
+api_v1_router.include_router(feedback.router)
 api_v1_router.include_router(evaluations.router, prefix="/evaluations", tags=["evaluations"])

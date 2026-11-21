@@ -42,6 +42,7 @@ class GraphMessageModel(IdentifiableTimestampedModel):
     timeline_events: Mapped[dict | list | None] = mapped_column(JSONType, nullable=True)
     thought_duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
     worked_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     __table_args__ = (
         CheckConstraint(

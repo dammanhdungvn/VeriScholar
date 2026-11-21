@@ -11,6 +11,7 @@ Features:
 import contextvars
 import hashlib
 import hmac
+import inspect
 import os
 import random
 import re
@@ -905,28 +906,99 @@ class AITracingService:
         session_id: str | None = None,
         comment: str | None = None,
         metadata: dict[str, Any] | None = None,
+        score_id: str | None = None,
+        unmask_metadata_keys: set[str] | None = None,
+        omit_comment_under_zdr: bool = False,
     ) -> bool:
         """Record user feedback, evaluation, or benchmark score to Langfuse."""
         if not self.client:
             return False
         try:
-            self.client.create_score(
-                name=name,
-                value=value,
-                trace_id=trace_id,
-                session_id=str(session_id) if session_id else None,
-                comment=scrub_sensitive_text(comment) if comment else None,
-                metadata=(
-                    mask_payload(metadata, mask_enabled=self.mask_input_output)
-                    if metadata
-                    else None
-                ),
-            )
+            if self.mask_input_output and omit_comment_under_zdr:
+                safe_comment: str | None = None
+            else:
+                safe_comment = scrub_sensitive_text(comment) if comment else None
+
+            safe_metadata: dict[str, Any] | None = None
+            if metadata:
+                if self.mask_input_output and unmask_metadata_keys:
+                    safe_metadata = {
+                        k: (scrub_sensitive_text(v) if isinstance(v, str) else v)
+                        if k in unmask_metadata_keys
+                        else mask_payload(v, mask_enabled=True)
+                        for k, v in metadata.items()
+                    }
+                else:
+                    safe_metadata = mask_payload(metadata, mask_enabled=self.mask_input_output)
+
+            create_kwargs: dict[str, Any] = {
+                "name": name,
+                "value": value,
+                "trace_id": trace_id,
+                "session_id": str(session_id) if session_id else None,
+                "comment": safe_comment,
+                "metadata": safe_metadata,
+            }
+            if score_id:
+                try:
+                    params = inspect.signature(self.client.create_score).parameters
+                except (TypeError, ValueError):
+                    params = {}
+                if "score_id" in params:
+                    create_kwargs["score_id"] = score_id
+                elif "id" in params:
+                    create_kwargs["id"] = score_id
+                else:
+                    # Langfuse Python SDK v5 accepts `score_id` (serialized to API `id`)
+                    create_kwargs["score_id"] = score_id
+
+            self.client.create_score(**create_kwargs)
             return True
         except Exception as ex:
             logger.warning(
                 "langfuse_create_score_failed",
                 name=name,
+                error=scrub_sensitive_text(str(ex)),
+            )
+            return False
+
+    def delete_score(self, score_id: str) -> bool:
+        """Delete a Langfuse score by deterministic score_id (best-effort, fail-safe)."""
+        if not self.client or not score_id:
+            return False
+        try:
+            delete_fn: Any = None
+            direct_delete = getattr(self.client, "delete_score", None)
+            if callable(direct_delete):
+                delete_fn = direct_delete
+            else:
+                api_client = getattr(self.client, "api", None)
+                if api_client is not None:
+                    scores_client = getattr(api_client, "scores", None)
+                    if scores_client is not None and callable(
+                        getattr(scores_client, "delete", None)
+                    ):
+                        delete_fn = scores_client.delete
+                    else:
+                        score_v2_client = getattr(api_client, "score_v_2", None)
+                        if score_v2_client is not None and callable(
+                            getattr(score_v2_client, "delete", None)
+                        ):
+                            delete_fn = score_v2_client.delete
+
+            if delete_fn is None:
+                logger.warning(
+                    "langfuse_delete_score_unsupported",
+                    score_id=score_id,
+                )
+                return False
+
+            delete_fn(score_id)
+            return True
+        except Exception as ex:
+            logger.warning(
+                "langfuse_delete_score_failed",
+                score_id=score_id,
                 error=scrub_sensitive_text(str(ex)),
             )
             return False

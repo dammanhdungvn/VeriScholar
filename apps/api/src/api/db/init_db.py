@@ -255,7 +255,8 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ADD COLUMN IF NOT EXISTS arxiv_candidates JSONB NULL,
                         ADD COLUMN IF NOT EXISTS timeline_events JSONB NULL,
                         ADD COLUMN IF NOT EXISTS thought_duration_seconds DOUBLE PRECISION NULL,
-                        ADD COLUMN IF NOT EXISTS worked_seconds DOUBLE PRECISION NULL;
+                        ADD COLUMN IF NOT EXISTS worked_seconds DOUBLE PRECISION NULL,
+                        ADD COLUMN IF NOT EXISTS trace_id VARCHAR(64) NULL;
 
                         IF NOT EXISTS (
                             SELECT 1 FROM pg_constraint

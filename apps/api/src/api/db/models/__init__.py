@@ -1,6 +1,7 @@
-"""Database models re-export (21 PostgreSQL 16 + pgvector models)."""
+"""Database models re-export (22 PostgreSQL 16 + pgvector models)."""
 
 from api.db.models.academic_catalog import AcademicCatalogModel
+from api.db.models.assistant_message_feedback import AssistantMessageFeedbackModel
 from api.db.models.base import Base, IdentifiableTimestampedModel
 from api.db.models.blob import DocumentStorageBlobModel
 from api.db.models.chunk import DocumentChunkModel
@@ -30,6 +31,7 @@ from api.db.models.wiki import WikiPageModel
 
 __all__ = [
     "AcademicCatalogModel",
+    "AssistantMessageFeedbackModel",
     "Base",
     "IdentifiableTimestampedModel",
     "UserModel",
