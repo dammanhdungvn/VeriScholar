@@ -1016,6 +1016,7 @@ async def stream_graph_chat(
 
         assistant_msg_id = uuid4()
         persisted = False
+        persisted_ok = False
 
         reasoning_tokens: list[str] = []
         content_tokens: list[str] = []
@@ -1049,10 +1050,10 @@ async def stream_graph_chat(
                 trace_span = None
                 entered_trace_span = False
 
-        async def _persist_turn() -> None:
-            nonlocal persisted
+        async def _persist_turn() -> bool:
+            nonlocal persisted, persisted_ok
             if persisted:
-                return
+                return persisted_ok
             persisted = True
 
             buffered_reasoning = "".join(reasoning_tokens).strip() or None
@@ -1118,8 +1119,12 @@ async def stream_graph_chat(
                     db.add(assistant_msg)
                     if hasattr(db, "commit"):
                         await db.commit()
+                persisted_ok = True
+                return True
             except Exception as db_exc:
                 logger.warning("graph_chat_persistence_failed", error=str(db_exc))
+                persisted_ok = False
+                return False
 
         try:
             async for ev in agent.stream_chat(
@@ -1170,9 +1175,10 @@ async def stream_graph_chat(
                         thought_duration_seconds = float(ev_data["thought_duration_seconds"])
                     if isinstance(ev_data.get("worked_seconds"), (int, float)):
                         worked_seconds = float(ev_data["worked_seconds"])
-                    await _persist_turn()
+                    persist_ok = await _persist_turn()
                     ev_data = dict(ev_data)
-                    ev_data["message_id"] = str(assistant_msg_id)
+                    if persist_ok:
+                        ev_data["message_id"] = str(assistant_msg_id)
                 elif ev_name == "tool_call":
                     tool_calls.append(ev_data)
                 elif ev_name == "graph_spotlight":
