@@ -115,4 +115,41 @@ describe("useStreamingChat composer draft preservation", () => {
     });
     expect(result.current.inputText).toBe("");
   });
+
+  it("clears inputText when setInputText(chipPrompt) is followed by sendMessage(chipPrompt) without feedbackContext (hint chips)", async () => {
+    vi.mocked(fetchEventSource).mockImplementation(async (_url, opts: any) => {
+      opts.onmessage?.({
+        event: "done",
+        data: JSON.stringify({ type: "done", turn_id: "turn-chip-1", finish_reason: "stop" }),
+      });
+    });
+
+    const { result } = renderHook(() =>
+      useStreamingChat({ activeSessionId: "session-1" })
+    );
+
+    const chipPrompt = "Hãy tóm tắt ngắn gọn và toàn diện nội dung bài báo này.";
+    act(() => {
+      result.current.setInputText(chipPrompt);
+    });
+    expect(result.current.inputText).toBe(chipPrompt);
+
+    await act(async () => {
+      await result.current.sendMessage(chipPrompt);
+    });
+    expect(result.current.inputText).toBe("");
+
+    // Retrying with feedbackContext while user has an unsent draft preserves that draft
+    act(() => {
+      result.current.setInputText("Unsent follow-up draft");
+    });
+    await act(async () => {
+      await result.current.sendMessage(chipPrompt, undefined, "session-1", {
+        category: "incomplete_answer",
+        details: "Include tables",
+        reference_message_id: "turn-chip-1",
+      });
+    });
+    expect(result.current.inputText).toBe("Unsent follow-up draft");
+  });
 });

@@ -368,7 +368,7 @@ export function GraphAssistantPane({
 
     setMessages((prev) => [...prev, newUserMsg, newAssistantMsg]);
     currentAssistantMessageIdRef.current = assistantMessageId;
-    if (!promptToSend) {
+    if (!options?.feedbackContext) {
       setInputPrompt("");
     }
     setIsStreaming(true);
@@ -850,7 +850,7 @@ export function GraphAssistantPane({
         <UnifiedAssistantComposer
           value={inputPrompt}
           onChange={setInputPrompt}
-          onSend={(_text, opts) => void handleSendPrompt(undefined, opts)}
+          onSend={handleSendPrompt}
           isGenerating={isStreaming}
           onStopGeneration={handleStopStreaming}
           placeholder={messages.length > 0 ? "Ask a follow-up..." : "How can I help you?"}

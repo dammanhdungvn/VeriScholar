@@ -765,8 +765,11 @@ async def list_graph_threads(
     result = await db.execute(stmt)
     threads = list(result.scalars().all())
 
+    if is_mock:
+        return SingleResponseEnvelope(data=[GraphThreadResponse.model_validate(t) for t in threads])
+
     counts_map: dict[UUID, int] = {}
-    if threads and not is_mock:
+    if threads:
         thread_ids = [t.id for t in threads]
         counts_stmt = (
             select(GraphMessageModel.thread_id, func.count(GraphMessageModel.id))

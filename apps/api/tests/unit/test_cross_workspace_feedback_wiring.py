@@ -1000,3 +1000,47 @@ async def test_list_graph_threads_aggregates_message_counts_with_batch_query_and
         app.dependency_overrides.clear()
         sync_session.close()
         engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_list_graph_threads_preserves_mock_message_count_when_db_is_mock() -> None:
+    """When db is a mock in unit tests, list_graph_threads preserves pre-set message_count on mock thread items."""
+    from types import SimpleNamespace
+
+    owner = SimpleNamespace(id=uuid4(), email="mock.graph@verischolar.org")
+    now = datetime.now(UTC)
+    mock_thread = SimpleNamespace(
+        id=uuid4(),
+        title="Mock Graph Thread",
+        workspace_type="graph",
+        folder_id=None,
+        created_at=now,
+        updated_at=now,
+        message_count=5,
+    )
+
+    mock_scalars = MagicMock()
+    mock_scalars.all.return_value = [mock_thread]
+    mock_result = MagicMock()
+    mock_result.scalars.return_value = mock_scalars
+    mock_db = AsyncMock()
+    mock_db.execute = AsyncMock(return_value=mock_result)
+
+    async def _override_db() -> AsyncGenerator[Any, None]:
+        yield mock_db
+
+    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_current_user] = lambda: owner
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            res = await client.get("/api/v1/library/graph/threads")
+
+        assert res.status_code == 200, res.text
+        items = res.json()["data"]
+        assert len(items) == 1
+        assert items[0]["message_count"] == 5
+        mock_db.execute.assert_awaited_once()
+    finally:
+        app.dependency_overrides.clear()
