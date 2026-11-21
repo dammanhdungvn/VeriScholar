@@ -851,11 +851,16 @@ export function DashboardWorkspace({
   );
 
   const { data: paperSessionsResult, isLoading: isLoadingPaperSessions } = useQuery({
-    queryKey: ["sessions", "list", { document_id: activeDocumentId, per_page: 5 }],
+    queryKey: [
+      "sessions",
+      "list",
+      { document_id: activeDocumentId, workspace_type: "reading", per_page: 10 },
+    ],
     queryFn: () =>
       sessionsApi.listSessions({
         document_id: activeDocumentId!,
-        per_page: 5,
+        workspace_type: "reading",
+        per_page: 10,
       }),
     enabled: canFetchPaperSessions,
     staleTime: 1000 * 30,
@@ -885,6 +890,10 @@ export function DashboardWorkspace({
   );
 
   const handleStartFreshThread = useCallback(async () => {
+    if (messages.length === 0 && effectiveSessionId) {
+      return;
+    }
+
     const docIdsToAttach =
       isRealDocument && activeDocumentId
         ? [
@@ -895,7 +904,7 @@ export function DashboardWorkspace({
           ]
         : effectiveOpenIds.filter((id) => id && id !== "doc-default");
 
-    if (docIdsToAttach.length === 0 && (!effectiveSessionId || messages.length === 0)) {
+    if (docIdsToAttach.length === 0 && !effectiveSessionId) {
       onResetChat();
       return;
     }

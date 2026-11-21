@@ -101,10 +101,28 @@ describe("ContextualRecentChats", () => {
         messageCount: 0,
       },
       {
+        id: "unnamed-empty-5",
+        title: "Nghiên cứu: Attention Is All You Need",
+        updatedAt: "2026-11-21T11:44:00Z",
+        messageCount: 0,
+      },
+      {
+        id: "unnamed-empty-6",
+        title: "Phiên nghiên cứu: Draft Reading",
+        updatedAt: "2026-11-21T11:43:00Z",
+        messageCount: 0,
+      },
+      {
         id: "named-zero-turn",
-        title: "Custom Named Bookmark Thread",
+        title: "My Transformer Notes",
         updatedAt: "2026-11-21T11:40:00Z",
         messageCount: 0,
+      },
+      {
+        id: "eligible-paper-named",
+        title: "Nghiên cứu: Attention Is All You Need",
+        updatedAt: "2026-11-21T11:35:00Z",
+        messageCount: 2,
       },
       {
         id: "eligible-1",
@@ -124,14 +142,16 @@ describe("ContextualRecentChats", () => {
     );
 
     const rows = screen.getAllByTestId("recent-chat-item");
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
     expect(screen.queryByText("Current Active Thread")).toBeNull();
     expect(screen.queryByText("New Conversation")).toBeNull();
     expect(screen.queryByText("Untitled Session")).toBeNull();
-    expect(screen.queryByText(/Phiên nghiên cứu/)).toBeNull();
+    expect(screen.queryByText(/21\/11\/2026/)).toBeNull();
+    expect(screen.queryByText("Phiên nghiên cứu: Draft Reading")).toBeNull();
     expect(screen.queryByText("Paper Draft — New Thread")).toBeNull();
-    expect(rows[0]).toHaveTextContent("Custom Named Bookmark Thread");
-    expect(rows[1]).toHaveTextContent("Baseline Comparison");
+    expect(rows[0]).toHaveTextContent("My Transformer Notes");
+    expect(rows[1]).toHaveTextContent("Nghiên cứu: Attention Is All You Need");
+    expect(rows[2]).toHaveTextContent("Baseline Comparison");
   });
 
   it("invokes onSelect(item.id) on click, has data-testid='recent-chat-item', and displays relative timestamp", () => {

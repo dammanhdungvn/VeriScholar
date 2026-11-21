@@ -552,8 +552,8 @@ describe("DashboardWorkspace URL Synchronization (?view=references)", () => {
           updated_at: "2026-11-21T11:00:00Z",
         },
         {
-          id: "session-empty-unnamed",
-          title: "New Conversation",
+          id: "session-empty-paper-default",
+          title: "Nghiên cứu: Sample Paper",
           document_count: 1,
           active_tab: "chat",
           is_archived: false,
@@ -596,7 +596,7 @@ describe("DashboardWorkspace URL Synchronization (?view=references)", () => {
           updated_at: "2026-11-21T07:00:00Z",
         },
       ],
-      meta: { total: 6, page: 1, per_page: 5, total_pages: 2, request_id: "req-1", timestamp: "2026-11-21T12:00:00Z" },
+      meta: { total: 6, page: 1, per_page: 10, total_pages: 1, request_id: "req-1", timestamp: "2026-11-21T12:00:00Z" },
       links: { first: "", prev: null, self: "", next: null, last: "" },
     });
     const createSpy = vi.spyOn(sessionsApi, "createSession").mockResolvedValue({
@@ -622,7 +622,7 @@ describe("DashboardWorkspace URL Synchronization (?view=references)", () => {
       return <div data-testid="test-location">{location.pathname}</div>;
     }
 
-    render(
+    const { rerender } = render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={["/reading/session-1"]}>
           <DashboardWorkspace
@@ -642,7 +642,11 @@ describe("DashboardWorkspace URL Synchronization (?view=references)", () => {
     );
 
     await waitFor(() => {
-      expect(listSpy).toHaveBeenCalledWith({ document_id: "doc-1", per_page: 5 });
+      expect(listSpy).toHaveBeenCalledWith({
+        document_id: "doc-1",
+        workspace_type: "reading",
+        per_page: 10,
+      });
     });
 
     expect(await screen.findByText("Continue a recent chat")).toBeInTheDocument();
@@ -652,14 +656,46 @@ describe("DashboardWorkspace URL Synchronization (?view=references)", () => {
     expect(recentItems[1]).toHaveTextContent("Positional Encoding Check");
     expect(recentItems[2]).toHaveTextContent("Decoder Masking Notes");
     expect(screen.queryByText("Overflow Older Thread")).toBeNull();
-    expect(screen.queryByText("New Conversation")).toBeNull();
+    expect(screen.queryByText("Nghiên cứu: Sample Paper")).toBeNull();
 
     // Clicking a recent chat navigates to /reading/{id}
     fireEvent.click(recentItems[0]);
     expect(screen.getByTestId("test-location")).toHaveTextContent("/reading/session-prev-1");
 
-    // Header switcher is icon-only (no New Chat text) and creates session pre-attached with open document
+    // Clicking New Conversation while already on a 0-turn active session short-circuits duplicate empty-session creation
     expect(screen.queryByText("New Chat")).toBeNull();
+    fireEvent.click(screen.getByTestId("thread-switcher-trigger"));
+    fireEvent.click(screen.getByTestId("new-thread-btn"));
+    expect(createSpy).not.toHaveBeenCalled();
+
+    // Once the active session has turns, header switcher creates a pre-attached reading session and navigates
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/reading/session-1"]}>
+          <DashboardWorkspace
+            messages={[
+              {
+                id: "m-1",
+                session_id: "session-1",
+                role: "user",
+                content: "Summarize section 3",
+                created_at: "2026-11-21T11:55:00Z",
+              },
+            ]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={vi.fn()}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-1"
+            initialAssistantOpen={true}
+          />
+          <LocationWatcher />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
     fireEvent.click(screen.getByTestId("thread-switcher-trigger"));
     fireEvent.click(screen.getByTestId("new-thread-btn"));
 

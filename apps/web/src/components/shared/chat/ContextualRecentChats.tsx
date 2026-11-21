@@ -24,6 +24,8 @@ const DEFAULT_UNTITLED_PATTERNS: RegExp[] = [
   /^untitled(\s+(session|chat|thread|draft|document|paper))?$/i,
   /^knowledge graph inquiry$/i,
   /^graph chat thread$/i,
+  /^nghiên cứu:\s+/i,
+  /^phiên nghiên cứu:/i,
   /^phiên (nghiên cứu|viết|đồ thị)(\s+(mới|\d{1,2}\/\d{1,2}\/\d{4}.*))?$/i,
   /\s+—\s+new thread$/i,
 ];
