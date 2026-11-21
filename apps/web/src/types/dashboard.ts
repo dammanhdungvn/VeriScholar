@@ -5,10 +5,13 @@ export type BoundingBox = [number, number, number, number, number]; // [x0, y0, 
 
 export interface CitationBadgeData {
   citation_id?: string;
-  paper_id: string;
+  paper_id?: string;
+  document_id?: string;
   paper_title: string;
-  page: number;
-  bbox: BoundingBox;
+  document_title?: string;
+  page?: number;
+  page_number?: number;
+  bbox?: BoundingBox;
   bounding_boxes?: BoundingBox[];
   snippet?: string;
   concept_name?: string;

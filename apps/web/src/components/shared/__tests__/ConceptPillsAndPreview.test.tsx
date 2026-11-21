@@ -27,7 +27,7 @@ describe("ConceptPillsAndPreview", () => {
     },
   ];
 
-  it("renders concept pills [ ↪ Architecture ] instead of raw [1] [2]", () => {
+  it("renders bracket-free alphaXiv concept pills ↪ Architecture instead of raw [1] [2]", () => {
     // Test explicit concept tag [cite:Architecture]
     const { rerender } = render(
       <AcademicMarkdownRenderer
@@ -40,7 +40,8 @@ describe("ConceptPillsAndPreview", () => {
     expect(pill).toBeInTheDocument();
     expect(pill.textContent).toContain("↪");
     expect(pill.textContent).toContain("Architecture");
-    expect(pill.textContent).toBe("[ ↪ Architecture ]");
+    expect(pill.textContent).not.toContain("[");
+    expect(pill.textContent).not.toContain("]");
     // Ensure raw [1] or raw [cite:...] token is NOT rendered
     expect(screen.queryByText("[1]")).toBeNull();
     expect(screen.queryByText("[cite:Architecture]")).toBeNull();
@@ -54,7 +55,9 @@ describe("ConceptPillsAndPreview", () => {
     );
 
     const pillMapped = screen.getByTestId("concept-pill");
-    expect(pillMapped.textContent).toBe("[ ↪ Architecture ]");
+    expect(pillMapped.textContent).toContain("↪");
+    expect(pillMapped.textContent).toContain("Architecture");
+    expect(pillMapped.textContent).not.toContain("[");
     expect(screen.queryByText("[1]")).toBeNull();
   });
 

@@ -13,12 +13,14 @@ export interface AcademicMarkdownRendererProps {
   onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void;
   onWikilinkClick?: (target: string) => void;
   isStreaming?: boolean;
+  showPaperPrefix?: boolean;
 }
 
 export interface ConceptPillProps {
   concept: string;
   citation?: CitationBadgeData | null;
   citId?: string;
+  paperPrefix?: string;
   onClick?: (citation: CitationBadgeData | null | string, citId?: string) => void;
 }
 
@@ -29,7 +31,7 @@ export interface ConceptPillProps {
  * e.g. "SelectiveAttention" -> "Selective Attention"
  * e.g. "Table 3: transcribe all contents..." -> "Table 3"
  */
-export function formatConceptTitle(raw: string): string {
+export function formatConceptTitle(raw: string, maxLength = 28): string {
   if (!raw) return "";
   let text = raw.trim();
 
@@ -67,8 +69,8 @@ export function formatConceptTitle(raw: string): string {
   formatted = formatted.replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2");
   formatted = formatted.replace(/\s+/g, " ").trim();
 
-  if (formatted.length > 40) {
-    formatted = formatted.slice(0, 37) + "...";
+  if (formatted.length > maxLength) {
+    formatted = formatted.slice(0, Math.max(1, maxLength - 3)).trimEnd() + "...";
   }
 
   return formatted;
@@ -76,6 +78,87 @@ export function formatConceptTitle(raw: string): string {
 
 function normalizeKey(str: string): string {
   return str.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function getCitationPageNumber(citation?: CitationBadgeData | null): number | undefined {
+  if (!citation) return undefined;
+  const page = citation.page ?? citation.page_number ?? (citation.bbox ? citation.bbox[4] : undefined);
+  return typeof page === "number" && !Number.isNaN(page) ? page : undefined;
+}
+
+function formatShortPaperPrefix(title?: string): string {
+  if (!title) return "";
+  const primary = title.split(/[:\n]/)[0].trim();
+  if (!primary || primary === "Tài liệu trích dẫn") return "";
+  const stopWords = new Set([
+    "a",
+    "an",
+    "the",
+    "of",
+    "in",
+    "on",
+    "for",
+    "and",
+    "or",
+    "to",
+    "with",
+    "is",
+    "are",
+  ]);
+  let words = primary.split(/\s+/).filter(Boolean);
+  if (words.length > 1 && stopWords.has(words[0].toLowerCase())) {
+    words = words.slice(1);
+  }
+  if (words.length === 0) return "";
+  const first = words[0];
+  if (first.length > 14) return `${first.slice(0, 13)}…`;
+  if (words.length > 1 && !stopWords.has(words[1].toLowerCase())) {
+    const two = `${first} ${words[1]}`;
+    if (two.length <= 14) return two;
+  }
+  return first;
+}
+
+function findNumericCitation(
+  numStr: string,
+  citations?: CitationBadgeData[]
+): CitationBadgeData | null {
+  if (!citations || citations.length === 0) return null;
+  const trimmed = numStr.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const byCitId = citations.find((c) => c.citation_id === `cit_${trimmed}`);
+  if (byCitId) return byCitId;
+  const idx = parseInt(trimmed, 10) - 1;
+  if (idx >= 0 && idx < citations.length) {
+    return citations[idx];
+  }
+  return null;
+}
+
+function resolveCitationLabelAndPrefix(
+  matched: CitationBadgeData | null | undefined,
+  explicitLabel?: string,
+  fallbackConcept?: string,
+  showPaperPrefix = false
+): { concept: string; paperPrefix?: string } {
+  const cleanExplicit = explicitLabel?.trim();
+  const pageNum = getCitationPageNumber(matched);
+  const pageFallback = pageNum !== undefined ? `Page ${pageNum}` : fallbackConcept || "Page 1";
+
+  let concept = cleanExplicit;
+  if (!concept) {
+    const matchedConcept = matched?.concept_name?.trim();
+    const matchedTitle = matched?.paper_title?.trim() || matched?.document_title?.trim();
+    const isTitleLeak =
+      !showPaperPrefix && matchedConcept && matchedTitle && matchedConcept === matchedTitle;
+    concept = (!isTitleLeak && matchedConcept) || pageFallback;
+  }
+
+  const paperPrefix = showPaperPrefix
+    ? formatShortPaperPrefix(matched?.paper_title || matched?.document_title) || undefined
+    : undefined;
+
+  return { concept, paperPrefix };
 }
 
 function findBestCitationMatch(
@@ -89,29 +172,20 @@ function findBestCitationMatch(
   // 0. Purely numeric index mapping (e.g. [Cite:2], [Cite:3])
   const trimmedConcept = conceptName.trim();
   if (/^\d+$/.test(trimmedConcept) && citations.length > 0) {
-    const idx = parseInt(trimmedConcept, 10) - 1;
-    if (idx >= 0 && idx < citations.length) {
-      return citations[idx];
-    }
-    // Check if any citation has citation_id === "cit_" + trimmedConcept
-    const byCitId = citations.find((c) => c.citation_id === `cit_${trimmedConcept}`);
-    if (byCitId) return byCitId;
-    return null;
+    return findNumericCitation(trimmedConcept, citations);
   }
 
   // 1. Direct chunk ID / citation ID match
   if (chunkId) {
     const byId = citations.find(
-      (c) => c.citation_id === chunkId || c.paper_id === chunkId
+      (c) => c.citation_id === chunkId || c.paper_id === chunkId || c.document_id === chunkId
     );
     if (byId) return byId;
   }
 
   // 2. Direct page match if page is specified
   if (pageNum && !isNaN(pageNum)) {
-    const byPage = citations.find(
-      (c) => (c.page ?? (c as unknown as Record<string, unknown>).page_number) === pageNum
-    );
+    const byPage = citations.find((c) => getCitationPageNumber(c) === pageNum);
     if (byPage) return byPage;
   }
 
@@ -160,18 +234,22 @@ export function ConceptPill({
   concept,
   citation,
   citId,
+  paperPrefix,
   onClick,
 }: ConceptPillProps) {
   const [isHovered, setIsHovered] = useState(false);
-  const pageNumber = citation?.page ?? (citation?.bbox ? citation.bbox[4] : 1);
+  const pageNumber = getCitationPageNumber(citation) ?? 1;
+  const paperTitle = citation?.paper_title || citation?.document_title;
   const snippet =
     citation?.snippet ||
     citation?.content ||
-    citation?.paper_title ||
+    paperTitle ||
     "Đoạn bằng chứng khoa học trích xuất từ tài liệu học thuật.";
 
   const resolvedCitId = citId || citation?.citation_id || "cit_1";
   const displayName = formatConceptTitle(concept);
+  const accessibleLabel = paperPrefix ? `${paperPrefix} · ${displayName}` : displayName;
+  const popoverHeaderTitle = paperTitle || displayName;
 
   return (
     <span
@@ -183,22 +261,25 @@ export function ConceptPill({
         type="button"
         data-testid="concept-pill"
         data-citation-id={resolvedCitId}
-        aria-label={`[ ↪ ${displayName} ]`}
+        aria-label={accessibleLabel}
         onClick={(e) => {
           e.stopPropagation();
           onClick?.(citation || null, resolvedCitId);
         }}
         className={cn(
-          "inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 rounded-md text-xs font-sans font-medium transition-all cursor-pointer align-baseline select-none",
-          "bg-[#f4efe6] hover:bg-[#ede5d8] text-[#38342e] hover:text-[#141413] border border-[#e3ded3] hover:border-[#cc785c]",
+          "inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md text-[11px] font-sans font-medium leading-tight transition-all cursor-pointer align-baseline select-none",
+          "bg-[#f4efe6] hover:bg-[#ede5d8] text-[#38342e] hover:text-[#141413] border border-[#e3ded3]/90 hover:border-[#cc785c]",
           "dark:bg-[#22211e] dark:hover:bg-[#2a2824] dark:text-[#dcd7cc] dark:hover:text-[#f5f3ed] dark:border-[#38342e] dark:hover:border-[#cc785c]",
           "shadow-2xs active:scale-95"
         )}
       >
-        <span className="opacity-50 text-[11px] font-mono">[ </span>
-        <span className="text-[11px] opacity-75">↪</span>
-        <span> {displayName} </span>
-        <span className="opacity-50 text-[11px] font-mono">]</span>
+        <span className="text-[10px] opacity-70 text-[#cc785c]" aria-hidden="true">
+          ↪
+        </span>
+        {paperPrefix && (
+          <span className="opacity-70 font-normal truncate max-w-[90px]">{paperPrefix} ·</span>
+        )}
+        <span className="truncate max-w-[180px]">{displayName}</span>
         <span data-testid="citation-badge" className="hidden" aria-hidden="true" />
       </button>
 
@@ -215,7 +296,7 @@ export function ConceptPill({
           <span className="flex items-center justify-between gap-2 mb-2 pb-1.5 border-b border-[#38342e]/80">
             <span className="text-[11px] font-medium text-[#a8a29e] truncate flex items-center gap-1">
               <span className="text-[#cc785c]">↪</span>
-              <span className="truncate">{displayName}</span>
+              <span className="truncate">{popoverHeaderTitle}</span>
             </span>
             <span
               data-testid="popover-page-badge"
@@ -289,11 +370,12 @@ function parseInlineCitationsAndMath(
   text: string,
   citations?: CitationBadgeData[],
   onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void,
-  onWikilinkClick?: (target: string) => void
+  onWikilinkClick?: (target: string) => void,
+  showPaperPrefix = false
 ): React.ReactNode {
   // Regex matches:
   // 0. [[concept-or-slug]] (wikilink)
-  // 1. [cite:concept_name] or [cite:chunk_id:page:concept_name]
+  // 1. [Cite:N|Label] or [cite:concept_name] or [cite:chunk_id:page:concept_name]
   // 2. [ ↪ concept_name ]
   // 3. [1], [2], [^1], [^2], [^cit_x], [cit_x]
   // 4. [ConceptName] (e.g. [Architecture])
@@ -304,11 +386,78 @@ function parseInlineCitationsAndMath(
   const parts = text.split(regex);
   if (parts.length === 1) return text;
 
-  return parts.map((part, index) => {
-    if (!part) return null;
+  type LastPillMeta = {
+    citId: string;
+    pageNum?: number;
+    normalizedLabel: string;
+  };
+
+  const nodes: React.ReactNode[] = [];
+  let lastPill: LastPillMeta | null = null;
+  let pendingWhitespace = "";
+
+  const flushWhitespace = () => {
+    if (pendingWhitespace) {
+      nodes.push(pendingWhitespace);
+      pendingWhitespace = "";
+    }
+  };
+
+  const pushPill = (
+    key: number,
+    concept: string,
+    matched: CitationBadgeData | null | undefined,
+    citId: string,
+    paperPrefix?: string
+  ) => {
+    const normalizedLabel = normalizeKey(formatConceptTitle(concept));
+    const pageNum = getCitationPageNumber(matched);
+    const dedupeCitId = matched?.citation_id || (matched ? citId : "");
+
+    const isDuplicate =
+      lastPill !== null &&
+      ((Boolean(dedupeCitId) && lastPill.citId === dedupeCitId) ||
+        ((lastPill.pageNum ?? "") === (pageNum ?? "") &&
+          lastPill.normalizedLabel === normalizedLabel));
+
+    if (isDuplicate) {
+      // Drop whitespace between consecutive duplicate pills so punctuation attaches cleanly
+      pendingWhitespace = "";
+      return;
+    }
+
+    flushWhitespace();
+    nodes.push(
+      <ConceptPill
+        key={key}
+        concept={concept}
+        citation={matched}
+        citId={citId}
+        paperPrefix={paperPrefix}
+        onClick={onCitationClick}
+      />
+    );
+    lastPill = { citId: dedupeCitId, pageNum, normalizedLabel };
+  };
+
+  for (let index = 0; index < parts.length; index++) {
+    const part = parts[index];
+    if (!part) continue;
+
+    // Preserve whitespace-only gaps until we know whether the next token is a duplicate pill
+    if (/^\s+$/.test(part)) {
+      if (lastPill !== null) {
+        pendingWhitespace += part;
+      } else {
+        nodes.push(part);
+      }
+      continue;
+    }
 
     // 0. Wikilink [[concept-or-slug]] or [[slug|display_text]]
     if (part.startsWith("[[") && part.endsWith("]]") && part.length > 4) {
+      flushWhitespace();
+      lastPill = null;
       const raw = part.slice(2, -2).trim();
       let slug = raw;
       let displayText = raw;
@@ -317,7 +466,7 @@ function parseInlineCitationsAndMath(
         slug = s.trim();
         displayText = rest.join("|").trim();
       }
-      return (
+      nodes.push(
         <button
           key={index}
           type="button"
@@ -333,12 +482,36 @@ function parseInlineCitationsAndMath(
           {displayText}
         </button>
       );
+      continue;
     }
 
-    // 1. Explicit [cite:...] concept tag
+    // 1. Explicit [Cite:N|Label] or [cite:...] concept tag
     if ((part.startsWith("[cite:") || part.startsWith("[Cite:")) && part.endsWith("]")) {
-      const inner = part.slice(6, -1).trim();
-      const segments = inner.split(":");
+      const rawInner = part.slice(6, -1).trim();
+      const pipeIdx = rawInner.indexOf("|");
+      const refPart = (pipeIdx >= 0 ? rawInner.slice(0, pipeIdx) : rawInner).trim();
+      const explicitLabel = pipeIdx >= 0 ? rawInner.slice(pipeIdx + 1).trim() : "";
+
+      if (/^\d+$/.test(refPart)) {
+        const matched = findNumericCitation(refPart, citations);
+        if (!matched) {
+          flushWhitespace();
+          lastPill = null;
+          nodes.push(part);
+          continue;
+        }
+        const citId = matched.citation_id || `cit_${refPart}`;
+        const { concept, paperPrefix } = resolveCitationLabelAndPrefix(
+          matched,
+          explicitLabel,
+          `Page ${refPart}`,
+          showPaperPrefix
+        );
+        pushPill(index, concept, matched, citId, paperPrefix);
+        continue;
+      }
+
+      const segments = refPart.split(":");
       const conceptName = segments[segments.length - 1].trim();
       const pageStr = segments.length >= 2 ? segments[segments.length - 2] : "";
       const pageNum = parseInt(pageStr, 10);
@@ -357,24 +530,21 @@ function parseInlineCitationsAndMath(
 
       // If numeric citation index is ungrounded (out of bounds), preserve as plain text
       if (!matched && /^\d+$/.test(conceptName)) {
-        return part;
+        flushWhitespace();
+        lastPill = null;
+        nodes.push(part);
+        continue;
       }
 
       const citId = matched?.citation_id || chunkId || "cit_1";
-      const resolvedConcept =
-        matched?.concept_name ||
-        matched?.paper_title ||
-        (/^\d+$/.test(conceptName) ? `Tài liệu ${conceptName}` : conceptName);
-
-      return (
-        <ConceptPill
-          key={index}
-          concept={resolvedConcept}
-          citation={matched}
-          citId={citId}
-          onClick={onCitationClick}
-        />
+      const { concept, paperPrefix } = resolveCitationLabelAndPrefix(
+        matched,
+        explicitLabel,
+        /^\d+$/.test(conceptName) ? `Page ${conceptName}` : conceptName,
+        showPaperPrefix
       );
+      pushPill(index, concept, matched, citId, paperPrefix);
+      continue;
     }
 
     // 1b. Literal [ ↪ concept_name ] tag
@@ -383,16 +553,14 @@ function parseInlineCitationsAndMath(
       const conceptName = literalArrowMatch[1].trim();
       const matched = findBestCitationMatch(conceptName, undefined, undefined, citations);
       const citId = matched?.citation_id || "cit_1";
-
-      return (
-        <ConceptPill
-          key={index}
-          concept={matched?.concept_name || conceptName}
-          citation={matched}
-          citId={citId}
-          onClick={onCitationClick}
-        />
+      const { concept, paperPrefix } = resolveCitationLabelAndPrefix(
+        matched,
+        undefined,
+        conceptName,
+        showPaperPrefix
       );
+      pushPill(index, concept, matched, citId, paperPrefix);
+      continue;
     }
 
     // 2. Numbered citation marker like [1], [2], [^1], [cit_1]
@@ -408,23 +576,20 @@ function parseInlineCitationsAndMath(
         (numIndex >= 0 && citations && citations[numIndex] ? citations[numIndex] : null);
 
       if (!matchedCitation) {
-        return part;
+        flushWhitespace();
+        lastPill = null;
+        nodes.push(part);
+        continue;
       }
 
-      const conceptName =
-        matchedCitation.concept_name ||
-        matchedCitation.paper_title ||
-        (numericPart ? `Tài liệu ${numericPart}` : rawCitId);
-
-      return (
-        <ConceptPill
-          key={index}
-          concept={conceptName}
-          citation={matchedCitation}
-          citId={citId}
-          onClick={onCitationClick}
-        />
+      const { concept, paperPrefix } = resolveCitationLabelAndPrefix(
+        matchedCitation,
+        undefined,
+        numericPart ? `Page ${numericPart}` : rawCitId,
+        showPaperPrefix
       );
+      pushPill(index, concept, matchedCitation, matchedCitation.citation_id || citId, paperPrefix);
+      continue;
     }
 
     // 3. Bracketed concept name e.g. [Architecture]
@@ -434,56 +599,73 @@ function parseInlineCitationsAndMath(
       const matched = findBestCitationMatch(candidate, undefined, undefined, citations);
 
       if (matched) {
-        return (
-          <ConceptPill
-            key={index}
-            concept={matched.concept_name || candidate}
-            citation={matched}
-            citId={matched.citation_id || "cit_1"}
-            onClick={onCitationClick}
-          />
+        const { concept, paperPrefix } = resolveCitationLabelAndPrefix(
+          matched,
+          undefined,
+          candidate,
+          showPaperPrefix
         );
+        pushPill(index, concept, matched, matched.citation_id || "cit_1", paperPrefix);
+        continue;
       }
     }
 
     // 4. Inline LaTeX math \( ... \)
     if (part.startsWith("\\(") && part.endsWith("\\)") && part.length > 4) {
-      return (
+      flushWhitespace();
+      lastPill = null;
+      nodes.push(
         <MathRenderer
           key={index}
           math={part.slice(2, -2).trim()}
           className="text-coral-600 dark:text-amber-400 px-0.5 inline-block align-middle font-serif"
         />
       );
+      continue;
     }
 
     // 5. Inline math $ ... $
     if (part.startsWith("$") && part.endsWith("$") && part.length > 2) {
-      return (
+      flushWhitespace();
+      lastPill = null;
+      nodes.push(
         <MathRenderer
           key={index}
           math={part.slice(1, -1).trim()}
           className="text-coral-600 dark:text-amber-400 px-0.5 inline-block align-middle font-serif"
         />
       );
+      continue;
     }
 
-    return part;
-  });
+    flushWhitespace();
+    lastPill = null;
+    nodes.push(part);
+  }
+
+  flushWhitespace();
+  return nodes;
 }
 
 function renderFormattedNode(
   node: React.ReactNode,
   citations?: CitationBadgeData[],
   onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void,
-  onWikilinkClick?: (target: string) => void
+  onWikilinkClick?: (target: string) => void,
+  showPaperPrefix = false
 ): React.ReactNode {
   if (typeof node === "string") {
-    return parseInlineCitationsAndMath(node, citations, onCitationClick, onWikilinkClick);
+    return parseInlineCitationsAndMath(
+      node,
+      citations,
+      onCitationClick,
+      onWikilinkClick,
+      showPaperPrefix
+    );
   }
   if (Array.isArray(node)) {
     return React.Children.map(node, (child) =>
-      renderFormattedNode(child, citations, onCitationClick, onWikilinkClick)
+      renderFormattedNode(child, citations, onCitationClick, onWikilinkClick, showPaperPrefix)
     );
   }
   return node;
@@ -500,6 +682,7 @@ export const AcademicMarkdownRenderer = React.memo(function AcademicMarkdownRend
   onCitationClick,
   onWikilinkClick,
   isStreaming = false,
+  showPaperPrefix,
 }: AcademicMarkdownRendererProps) {
   // 1. Split block math ($$...$$) so KaTeX renders blocks cleanly without markdown interference
   const segments = useMemo(() => {
@@ -511,6 +694,17 @@ export const AcademicMarkdownRenderer = React.memo(function AcademicMarkdownRend
       text: part,
     }));
   }, [content]);
+
+  const effectiveShowPaperPrefix = useMemo(() => {
+    if (showPaperPrefix !== undefined) return showPaperPrefix;
+    if (!citations || citations.length === 0) return false;
+    const distinctDocIds = new Set(
+      citations
+        .map((c) => c.document_id || c.paper_id)
+        .filter((id): id is string => Boolean(id))
+    );
+    return distinctDocIds.size >= 2;
+  }, [citations, showPaperPrefix]);
 
   return (
     <div
@@ -538,27 +732,27 @@ export const AcademicMarkdownRenderer = React.memo(function AcademicMarkdownRend
             components={{
               h1: ({ children }) => (
                 <h1 className="font-serif text-lg sm:text-xl font-medium tracking-tight text-[#141413] dark:text-zinc-100 mt-4 mb-2 first:mt-0">
-                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick, effectiveShowPaperPrefix)}
                 </h1>
               ),
               h2: ({ children }) => (
                 <h2 className="font-serif text-base sm:text-lg font-medium tracking-tight text-[#141413] dark:text-zinc-100 mt-3.5 mb-2 first:mt-0 pb-1 border-b border-hairline/60 dark:border-zinc-800">
-                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick, effectiveShowPaperPrefix)}
                 </h2>
               ),
               h3: ({ children }) => (
                 <h3 className="font-serif text-sm sm:text-base font-medium text-[#141413] dark:text-zinc-100 mt-3 mb-1.5 first:mt-0">
-                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick, effectiveShowPaperPrefix)}
                 </h3>
               ),
               h4: ({ children }) => (
                 <h4 className="font-serif text-xs sm:text-sm font-semibold text-[#141413] dark:text-zinc-200 mt-2.5 mb-1 first:mt-0">
-                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick, effectiveShowPaperPrefix)}
                 </h4>
               ),
               p: ({ children }) => (
                 <p className="my-2 leading-[1.55] text-[#3d3d3a] dark:text-zinc-200">
-                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick, effectiveShowPaperPrefix)}
                 </p>
               ),
               ul: ({ children }) => (
@@ -573,22 +767,22 @@ export const AcademicMarkdownRenderer = React.memo(function AcademicMarkdownRend
               ),
               li: ({ children }) => (
                 <li className="leading-[1.55] pl-1 text-[#3d3d3a] dark:text-zinc-200">
-                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick, effectiveShowPaperPrefix)}
                 </li>
               ),
               strong: ({ children }) => (
                 <strong className="font-semibold text-[#141413] dark:text-zinc-100">
-                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick, effectiveShowPaperPrefix)}
                 </strong>
               ),
               em: ({ children }) => (
                 <em className="italic text-[#3d3d3a] dark:text-zinc-200">
-                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick, effectiveShowPaperPrefix)}
                 </em>
               ),
               blockquote: ({ children }) => (
                 <blockquote className="border-l-2 border-primary/60 dark:border-primary/40 pl-3.5 py-1 my-3 italic text-muted dark:text-zinc-400 bg-surface-soft/40 dark:bg-[#201e1b]/40 rounded-r-md">
-                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick, effectiveShowPaperPrefix)}
                 </blockquote>
               ),
               code: ({ className: codeClassName, children, ...props }) => {
@@ -646,11 +840,18 @@ export const AcademicMarkdownRenderer = React.memo(function AcademicMarkdownRend
                       ) ||
                       citations?.[0] ||
                       null;
+                    const { concept, paperPrefix } = resolveCitationLabelAndPrefix(
+                      matched,
+                      undefined,
+                      conceptName,
+                      effectiveShowPaperPrefix
+                    );
                     return (
                       <ConceptPill
-                        concept={conceptName}
+                        concept={concept}
                         citation={matched}
                         citId={matched?.citation_id || "cit_1"}
+                        paperPrefix={paperPrefix}
                         onClick={onCitationClick}
                       />
                     );
@@ -668,14 +869,19 @@ export const AcademicMarkdownRenderer = React.memo(function AcademicMarkdownRend
                     return `[${children}]`;
                   }
 
-                  const conceptName =
-                    matched.concept_name || matched.paper_title || (numPart ? `Tài liệu ${numPart}` : rawCitId);
+                  const { concept, paperPrefix } = resolveCitationLabelAndPrefix(
+                    matched,
+                    undefined,
+                    numPart ? `Page ${numPart}` : rawCitId,
+                    effectiveShowPaperPrefix
+                  );
 
                   return (
                     <ConceptPill
-                      concept={conceptName}
+                      concept={concept}
                       citation={matched}
-                      citId={citId}
+                      citId={matched.citation_id || citId}
+                      paperPrefix={paperPrefix}
                       onClick={onCitationClick}
                     />
                   );
@@ -714,12 +920,12 @@ export const AcademicMarkdownRenderer = React.memo(function AcademicMarkdownRend
               ),
               th: ({ children }) => (
                 <th className="px-3 py-2 font-semibold text-ink dark:text-zinc-100 border-r border-hairline/60 dark:border-[#38332c] last:border-r-0">
-                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick, effectiveShowPaperPrefix)}
                 </th>
               ),
               td: ({ children }) => (
                 <td className="px-3 py-2 border-b border-hairline/60 dark:border-[#38332c] border-r border-hairline/40 dark:border-[#38332c] last:border-r-0 text-[#3d3d3a] dark:text-zinc-200">
-                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick)}
+                  {renderFormattedNode(children, citations, onCitationClick, onWikilinkClick, effectiveShowPaperPrefix)}
                 </td>
               ),
               a: ({ href, children, ...props }) => {
@@ -748,14 +954,19 @@ export const AcademicMarkdownRenderer = React.memo(function AcademicMarkdownRend
                     return `[${rawCitId}]`;
                   }
 
-                  const conceptName =
-                    matched.concept_name || matched.paper_title || (numPart ? `Tài liệu ${numPart}` : rawCitId);
+                  const { concept, paperPrefix } = resolveCitationLabelAndPrefix(
+                    matched,
+                    undefined,
+                    numPart ? `Page ${numPart}` : rawCitId,
+                    effectiveShowPaperPrefix
+                  );
 
                   return (
                     <ConceptPill
-                      concept={conceptName}
+                      concept={concept}
                       citation={matched}
-                      citId={citId}
+                      citId={matched.citation_id || citId}
+                      paperPrefix={paperPrefix}
                       onClick={onCitationClick}
                     />
                   );

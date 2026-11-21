@@ -136,10 +136,13 @@ describe("AcademicMarkdownRenderer isStreaming caret", () => {
       />
     );
 
-    // Only grounded citation should be rendered as an interactive concept pill button
+    // Only grounded citation should be rendered as an interactive concept pill button (without brackets or paper title)
     const pills = screen.getAllByTestId("concept-pill");
     expect(pills.length).toBe(1);
-    expect(pills[0].textContent).toBe("[ ↪ Attention Is All You Need ]");
+    expect(pills[0].textContent).toContain("↪");
+    expect(pills[0].textContent).toContain("Page 2");
+    expect(pills[0].textContent).not.toContain("[");
+    expect(pills[0].textContent).not.toContain("Attention Is All You Need");
 
     // [13] and [7] should be present as text in the document, but NOT as buttons
     expect(screen.getByText(/LSTM \[13\]/)).toBeDefined();

@@ -53,3 +53,5 @@ export {
   type ComposerCommandMenuProps,
 } from "./ComposerCommandMenu";
 
+export { stripCitationMarkupForCopy } from "./copy-utils";
+
