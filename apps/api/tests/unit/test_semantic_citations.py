@@ -82,6 +82,18 @@ def test_derive_citation_concept_name_handles_edge_cases():
         )
         <= 40
     )
+    # Whitespace-only concept_name must not shadow section_title
+    assert (
+        derive_citation_concept_name(
+            {
+                "concept_name": "   ",
+                "section_title": "3.2.1 Scaled Dot-Product Attention",
+                "document_title": "Paper Title",
+            },
+            page_number=4,
+        )
+        == "Scaled Dot-Product Attention"
+    )
 
 
 def test_parse_cite_tags_handles_semantic_and_legacy_and_ignores_invalid():
@@ -120,7 +132,7 @@ def test_socratic_prompt_instructs_semantic_pipe_format():
     assert "2–4" in tmpl or "2-4" in tmpl
 
 
-def test_socratic_agent_process_citations_falls_back_to_page_not_title():
+def test_socratic_agent_process_citations_uses_full_three_tier_fallback():
     agent = SocraticAgent(openai_client=MagicMock())
     citations: list[dict] = []
     tool_output = agent._process_and_register_citations(
@@ -128,16 +140,112 @@ def test_socratic_agent_process_citations_falls_back_to_page_not_title():
             {
                 "document_id": "doc-1",
                 "document_title": "Attention Is All You Need",
+                "section_title": "3.2.1 Scaled Dot-Product Attention",
+                "page_number": 3,
+                "content": "We call our particular attention Scaled Dot-Product Attention.",
+                "bounding_boxes": [[0.1, 0.1, 0.9, 0.3, 3]],
+            },
+            {
+                "document_id": "doc-1",
+                "document_title": "Attention Is All You Need",
+                "page_number": 7,
+                "content": (
+                    "Hardware and Schedule\n"
+                    "We trained our models on one machine with 8 NVIDIA P100 GPUs."
+                ),
+                "bounding_boxes": [[0.1, 0.1, 0.9, 0.3, 7]],
+            },
+            {
+                "document_id": "doc-1",
+                "document_title": "Attention Is All You Need",
                 "page_number": 4,
                 "content": "Scaled dot-product attention computes dot products of queries and keys.",
                 "bounding_boxes": [[0.1, 0.1, 0.9, 0.3, 4]],
-            }
+            },
         ],
         all_citations=citations,
     )
-    assert len(citations) == 1
-    assert citations[0]["concept_name"] == "Page 4"
+    assert [c["concept_name"] for c in citations] == [
+        "Scaled Dot-Product Attention",
+        "Hardware and Schedule",
+        "Page 4",
+    ]
     assert "[Cite:N|Short Topic Label]" in tool_output
+
+
+@pytest.mark.asyncio
+async def test_stream_chat_persists_mixed_legacy_and_semantic_citations():
+    mock_db = MagicMock()
+    added_models = []
+    mock_db.add = MagicMock(side_effect=lambda obj: added_models.append(obj))
+    mock_db.commit = AsyncMock()
+    mock_db.rollback = AsyncMock()
+
+    service = SessionChatService(db=mock_db)
+
+    with (
+        patch.object(service, "_resolve_active_model_and_client") as mock_resolve,
+        patch("api.agents.socratic_agent.SocraticAgent.execute_turn") as mock_agent_turn,
+    ):
+        mock_resolve.return_value = ("gpt-6-luna", MagicMock())
+
+        async def fake_events(*args, **kwargs):
+            yield {
+                "type": "citations",
+                "citations": [
+                    {
+                        "citation_id": "cit_1",
+                        "document_id": "doc-1",
+                        "document_title": "Attention Is All You Need",
+                        "page_number": 1,
+                        "bounding_boxes": [[0.1, 0.1, 0.8, 0.3, 1]],
+                        "score": 0.9,
+                        "snippet": "Legacy abstract...",
+                        "concept_name": "Page 1",
+                    },
+                    {
+                        "citation_id": "cit_2",
+                        "document_id": "doc-1",
+                        "document_title": "Attention Is All You Need",
+                        "page_number": 8,
+                        "bounding_boxes": [[0.1, 0.1, 0.8, 0.3, 8]],
+                        "score": 0.85,
+                        "snippet": "Training took 3.5 days...",
+                        "concept_name": "Page 8",
+                    },
+                    {
+                        "citation_id": "cit_3",
+                        "document_id": "doc-1",
+                        "document_title": "Attention Is All You Need",
+                        "page_number": 9,
+                        "bounding_boxes": [[0.1, 0.1, 0.8, 0.3, 9]],
+                        "score": 0.8,
+                        "snippet": "Unused chunk...",
+                        "concept_name": "Page 9",
+                    },
+                ],
+            }
+            answer = "First point [Cite:1] and second point [Cite:2|Training Speed]."
+            yield {"type": "token", "content": answer}
+            yield {"type": "done", "full_content": answer}
+
+        mock_agent_turn.side_effect = fake_events
+
+        req = SessionChatMessageRequest(content="Tóm tắt tốc độ huấn luyện")
+        async for _ in service.stream_chat(
+            session_id=uuid4(),
+            user_id=uuid4(),
+            request=req,
+            is_disconnected=AsyncMock(return_value=False),
+        ):
+            pass
+
+    assert len(added_models) == 1
+    persisted = added_models[0].citations
+    assert [(c["citation_id"], c["concept_name"]) for c in persisted] == [
+        ("cit_1", "Page 1"),
+        ("cit_2", "Training Speed"),
+    ]
 
 
 @pytest.mark.asyncio

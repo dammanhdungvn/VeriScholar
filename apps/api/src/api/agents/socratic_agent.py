@@ -17,6 +17,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import openai
+from core.services.citation_parser import derive_citation_concept_name
 
 from api.agents.openai_reasoning import (
     build_responses_reasoning_param,
@@ -613,11 +614,6 @@ class SocraticAgent:
                 )
                 page_num = item.get("page_number") or item.get("page") or 1
                 snippet = item.get("snippet") or item.get("content") or ""
-                concept_name = (
-                    item.get("concept_name")
-                    or item.get("section_title")
-                    or f"Page {int(page_num) if page_num else 1}"
-                )
                 score = item.get("score") or item.get("rrf_score") or 1.0
             else:
                 bboxes = (
@@ -633,15 +629,11 @@ class SocraticAgent:
                 )
                 page_num = getattr(item, "page_number", 1)
                 snippet = getattr(item, "snippet", "") or getattr(item, "content", "")
-                concept_name = (
-                    getattr(item, "concept_name", None)
-                    or getattr(item, "section_title", None)
-                    or f"Page {int(page_num) if page_num else 1}"
-                )
                 score = getattr(item, "score", 1.0)
 
             doc_id_str = str(doc_id) if doc_id else ""
             page_num_int = int(page_num) if page_num else 1
+            concept_name = derive_citation_concept_name(item, page_num_int)
             snippet_str = str(snippet)
             snippet_prefix = snippet_str[:100]
 
