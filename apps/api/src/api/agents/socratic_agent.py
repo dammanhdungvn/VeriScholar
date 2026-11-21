@@ -143,11 +143,14 @@ SOCRATIC_SYSTEM_PROMPT = (
     "gãy gọn, mạch lạc và tự nhiên.\n"
     "2. Khi trả lời các câu hỏi về bài báo khoa học, luôn chủ động truy xuất dẫn chứng từ công cụ "
     "`retrieve_paper_evidence` hoặc kiểm tra cấu trúc qua `get_paper_structure`.\n"
-    "3. Khi trích dẫn dẫn chứng từ kết quả tìm kiếm, BẮT BUỘC sử dụng đúng ký hiệu trích dẫn "
-    "`[Cite:N]` tương ứng (ví dụ: [Cite:1], [Cite:2]) ngay sau nhận định hoặc dữ kiện "
-    "được tham chiếu.\n"
-    "4. Tuyệt đối KHÔNG bịa đặt ký hiệu trích dẫn `[Cite:N]` nếu thông tin đó không xuất phát từ "
-    "bằng chứng trả về từ công cụ.\n"
+    "3. Khi trích dẫn dẫn chứng từ kết quả tìm kiếm, BẮT BUỘC sử dụng ký hiệu trích dẫn ngữ nghĩa "
+    "`[Cite:N|Short Topic Label]` với nhãn chủ đề ngắn gọn 2–4 từ (ví dụ: `[Cite:1|Core Idea]`, "
+    "`[Cite:2|Translation Results]`, `[Cite:3|Training Speed]`, `[Cite:4|Limits]`; tương thích "
+    "ngược với `[Cite:N]`) ngay sau nhận định hoặc dữ kiện được tham chiếu. Mỗi luận điểm hoặc "
+    "gạch đầu dòng chỉ gắn tối đa 1–2 thẻ trích dẫn khác nhau, tuyệt đối KHÔNG lặp lại liên tiếp "
+    "cùng một `[Cite:N]` và tuyệt đối KHÔNG lấy tiêu đề bài báo làm nhãn.\n"
+    "4. Tuyệt đối KHÔNG bịa đặt ký hiệu trích dẫn `[Cite:N|Label]` hay `[Cite:N]` nếu thông tin đó "
+    "không xuất phát từ bằng chứng trả về từ công cụ.\n"
     "5. Nếu bằng chứng trong tài liệu không đủ để kết luận hoặc bài báo không đề cập đến nội dung "
     "được hỏi, hãy giải thích lịch sự, nhã nhặn và trung thực về giới hạn của tài liệu; tuyệt đối "
     "không suy diễn vô căn cứ hoặc hiển thị các phân đoạn thô chưa xử lý."
@@ -502,7 +505,9 @@ class SocraticAgent:
                 f"{content}\n\n"
                 f"[Đã trích xuất cấu trúc trực quan từ trang {page_num_int}. "
                 f"Hãy sử dụng số liệu/thông tin này để trả lời câu hỏi và đính kèm trích dẫn "
-                f"[Cite:{num}].]"
+                f"dạng [Cite:{num}|Short Topic Label] với nhãn chủ đề ngắn gọn 2–4 từ "
+                f"(tối đa 1–2 thẻ mỗi luận điểm, không lặp lại liên tiếp cùng một [Cite:{num}], "
+                f"không dùng tiêu đề bài báo làm nhãn; tương thích ngược với [Cite:{num}]).]"
             )
         else:
             tool_output_content = (
@@ -608,7 +613,11 @@ class SocraticAgent:
                 )
                 page_num = item.get("page_number") or item.get("page") or 1
                 snippet = item.get("snippet") or item.get("content") or ""
-                concept_name = item.get("concept_name") or doc_title
+                concept_name = (
+                    item.get("concept_name")
+                    or item.get("section_title")
+                    or f"Page {int(page_num) if page_num else 1}"
+                )
                 score = item.get("score") or item.get("rrf_score") or 1.0
             else:
                 bboxes = (
@@ -624,7 +633,11 @@ class SocraticAgent:
                 )
                 page_num = getattr(item, "page_number", 1)
                 snippet = getattr(item, "snippet", "") or getattr(item, "content", "")
-                concept_name = getattr(item, "concept_name", None) or doc_title
+                concept_name = (
+                    getattr(item, "concept_name", None)
+                    or getattr(item, "section_title", None)
+                    or f"Page {int(page_num) if page_num else 1}"
+                )
                 score = getattr(item, "score", 1.0)
 
             doc_id_str = str(doc_id) if doc_id else ""
@@ -692,7 +705,11 @@ class SocraticAgent:
                 "\n\n[Đã cung cấp đủ bằng chứng từ bài báo. Hãy tổng hợp "
                 "câu trả lời hoàn chỉnh, mạch lạc bằng tiếng Việt, giải thích "
                 "rõ mục tiêu, phương pháp và kết luận nếu câu hỏi yêu cầu, "
-                "kèm trích dẫn [Cite:N]. Tuyệt đối không lặp lại nguyên văn.]"
+                "kèm trích dẫn ngữ nghĩa [Cite:N|Short Topic Label] với nhãn chủ đề 2–4 từ "
+                "(ví dụ: [Cite:1|Core Idea], [Cite:2|Translation Results], "
+                "[Cite:3|Training Speed], [Cite:4|Limits]; tương thích [Cite:N]), "
+                "tối đa 1–2 thẻ cho mỗi luận điểm, không lặp lại liên tiếp cùng một [Cite:N] "
+                "và không dùng tiêu đề bài báo làm nhãn. Tuyệt đối không lặp lại nguyên văn.]"
             )
         else:
             tool_output_content = "Không tìm thấy đoạn trích hoặc bằng chứng phù hợp trong bài báo."
@@ -1053,7 +1070,9 @@ class SocraticAgent:
                     "input": (
                         "Dựa trên các bằng chứng tài liệu học thuật đã trích xuất ở trên, "
                         "hãy tổng hợp câu trả lời mạch lạc, hoàn chỉnh bằng tiếng Việt, "
-                        "kèm các trích dẫn [Cite:N] tương ứng."
+                        "kèm các trích dẫn ngữ nghĩa [Cite:N|Short Topic Label] với nhãn 2–4 từ "
+                        "(tối đa 1–2 thẻ mỗi luận điểm, không dùng tiêu đề bài báo; "
+                        "tương thích [Cite:N])."
                     ),
                     "stream": True,
                 }
@@ -1391,7 +1410,9 @@ class SocraticAgent:
                         "content": (
                             "Dựa trên các bằng chứng tài liệu học thuật đã trích xuất ở trên, "
                             "hãy tổng hợp câu trả lời mạch lạc, hoàn chỉnh bằng tiếng Việt, "
-                            "kèm các trích dẫn [Cite:N] tương ứng."
+                            "kèm các trích dẫn ngữ nghĩa [Cite:N|Short Topic Label] với nhãn "
+                            "2–4 từ (tối đa 1–2 thẻ mỗi luận điểm, không dùng tiêu đề bài báo; "
+                            "tương thích [Cite:N])."
                         ),
                     }
                 )

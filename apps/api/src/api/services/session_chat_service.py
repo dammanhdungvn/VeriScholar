@@ -54,6 +54,74 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = structlog.get_logger("api.services.session_chat")
 
+_SECTION_NUM_PREFIX_RE = re.compile(r"^\d+(?:\.\d+)*\.?\s+")
+_CITE_TAG_RE = re.compile(r"\[Cite:(\d+)(?:\|([^\]]+))?\]", re.IGNORECASE)
+
+
+def derive_citation_concept_name(item: dict[str, Any], page_number: int) -> str:
+    """Derive a concise citation pill concept name without falling back to paper title."""
+    raw_label = item.get("concept_name") or item.get("section_title")
+    if isinstance(raw_label, str):
+        raw_label = raw_label.strip()
+        if raw_label:
+            if len(raw_label) > 28 and _SECTION_NUM_PREFIX_RE.match(raw_label):
+                raw_label = _SECTION_NUM_PREFIX_RE.sub("", raw_label, count=1).strip()
+            if raw_label:
+                return raw_label[:40].strip()
+
+    raw_content = item.get("content") or item.get("text_content") or ""
+    if isinstance(raw_content, str) and raw_content.strip():
+        first_line = raw_content.strip().split("\n")[0].strip("#* ").strip()
+        if (
+            3 <= len(first_line) <= 50
+            and not first_line.endswith((".", ":", ","))
+            and not first_line.isdigit()
+        ):
+            return first_line
+
+    return f"Page {page_number}"
+
+
+def parse_cite_tags(text: str) -> list[tuple[int, str | None]]:
+    """Parse [Cite:N] and [Cite:N|Label] citation markers from assistant text."""
+    if not text:
+        return []
+    results: list[tuple[int, str | None]] = []
+    for match in _CITE_TAG_RE.finditer(text):
+        idx = int(match.group(1))
+        raw_label = match.group(2)
+        label = raw_label.strip() if raw_label and raw_label.strip() else None
+        results.append((idx, label))
+    return results
+
+
+def enrich_citations_with_semantic_labels(
+    answer: str,
+    citations: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return a non-mutating copy of citations enriched with [Cite:N|Label] semantic labels."""
+    if not citations:
+        return []
+    label_by_cid: dict[str, str] = {}
+    for idx, raw_label in parse_cite_tags(answer):
+        if not raw_label:
+            continue
+        cleaned = raw_label.strip()[:40].strip()
+        if not cleaned:
+            continue
+        cid = f"cit_{idx}"
+        if cid not in label_by_cid:
+            label_by_cid[cid] = cleaned
+
+    enriched: list[dict[str, Any]] = []
+    for cit in citations:
+        item = dict(cit)
+        cid = str(item.get("citation_id") or "")
+        if cid in label_by_cid:
+            item["concept_name"] = label_by_cid[cid]
+        enriched.append(item)
+    return enriched
+
 
 class AmbiguityType(str, Enum):
     """Categorization of query ambiguity aligned with AT-CoT framework."""
@@ -2264,14 +2332,7 @@ class SessionChatService:
 
                     raw_content = item.get("content") or item.get("text_content") or ""
                     snippet = raw_content[:300].strip() if raw_content else None
-                    concept_name = item.get("concept_name") or item.get("section_title")
-                    if not concept_name and raw_content:
-                        first_line = raw_content.strip().split("\n")[0].strip("#* ")
-                        if 3 <= len(first_line) <= 40:
-                            concept_name = first_line
-                    if not concept_name:
-                        doc_t = item.get("document_title") or item.get("filename") or "Khái niệm"
-                        concept_name = doc_t.split(".")[0][:30]
+                    concept_name = derive_citation_concept_name(item, page_num)
 
                     cit_score = (
                         item.get("rerank_score")
@@ -2370,16 +2431,7 @@ class SessionChatService:
             for idx, chk_dict in enumerate(selected_chunks, start=1):
                 chk_content = chk_dict.get("content") or chk_dict.get("text_content") or ""
                 snippet = chk_content[:300].strip() if chk_content else None
-                concept_name = chk_dict.get("concept_name") or chk_dict.get("section_title")
-                if not concept_name and chk_content:
-                    first_line = chk_content.strip().split("\n")[0].strip("#* ")
-                    if 3 <= len(first_line) <= 40:
-                        concept_name = first_line
-                if not concept_name:
-                    doc_t = (
-                        chk_dict.get("document_title") or chk_dict.get("filename") or "Khái niệm"
-                    )
-                    concept_name = doc_t.split(".")[0][:30]
+                concept_name = derive_citation_concept_name(chk_dict, chk_dict["page_number"])
 
                 citations.append(
                     {
@@ -4670,6 +4722,15 @@ class SessionChatService:
                                     bridge_hint_payload = hint_final
                                 final_answer = cleaned_final
 
+                                enriched_citations = enrich_citations_with_semantic_labels(
+                                    final_answer, citations
+                                )
+                                if enriched_citations != citations:
+                                    citations = enriched_citations
+                                    evt_cit_enriched = emit("citations", {"citations": citations})
+                                    if evt_cit_enriched:
+                                        yield evt_cit_enriched
+
                                 latency_ms = (time.perf_counter() - start_time) * 1000
                                 full_thought = "".join(thought_parts) if thought_parts else None
 
@@ -4853,6 +4914,8 @@ class SessionChatService:
                     as_type="span",
                 ) as persist_span:
                     cited_indices = extract_citation_markers(final_answer)
+                    if not cited_indices:
+                        cited_indices = [idx for idx, _ in parse_cite_tags(final_answer)]
                     if cited_indices:
                         active_cids = {f"cit_{idx}" for idx in cited_indices}
                         persisted_citations = [
