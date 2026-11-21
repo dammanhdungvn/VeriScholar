@@ -272,4 +272,41 @@ describe("DraftAssetManagementModal", () => {
 
     validateSpy.mockRestore();
   });
+
+  it("scopes uploads to assetModalTargetDir from store, displays target badge, and clears on close", async () => {
+    vi.mocked(draftsApi.uploadWorkspaceFile).mockResolvedValue([
+      {
+        name: "diagram.png",
+        path: "figures/sub/diagram.png",
+        type: "file",
+        size: 512,
+      },
+    ]);
+
+    useWritingStore.getState().openAssetModal("/figures/sub/");
+    expect(useWritingStore.getState().assetModalTargetDir).toBe("figures/sub");
+
+    render(<DraftAssetManagementModal />);
+
+    await waitFor(() => {
+      expect(draftsApi.listWorkspaceFiles).toHaveBeenCalledWith("test-draft-123");
+    });
+
+    const badge = screen.getByTestId("upload-target-dir-badge");
+    expect(badge).toHaveTextContent("Target: figures/sub/");
+
+    const file = new File(["png-bytes"], "diagram.png", { type: "image/png" });
+    fireEvent.change(screen.getByTestId("asset-file-input"), { target: { files: [file] } });
+
+    await waitFor(() => {
+      expect(draftsApi.uploadWorkspaceFile).toHaveBeenCalledWith(
+        "test-draft-123",
+        file,
+        "figures/sub"
+      );
+    });
+
+    useWritingStore.getState().closeAssetModal();
+    expect(useWritingStore.getState().assetModalTargetDir).toBe("");
+  });
 });

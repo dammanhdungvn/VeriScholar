@@ -666,11 +666,11 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                         toggleFileTree();
                       }
                     }}
-                    onUploadAsset={() => {
+                    onUploadAsset={(targetDir) => {
                       if (typeof window !== "undefined" && window.innerWidth < 768) {
                         toggleFileTree();
                       }
-                      openAssetModal();
+                      openAssetModal(targetDir);
                     }}
                     onAddToChat={(path, isDir) => {
                       setPendingMention({ path, isDir, nonce: Date.now() });

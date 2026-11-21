@@ -30,6 +30,7 @@ interface DraftAssetManagementModalProps {
   isOpen?: boolean;
   onClose?: () => void;
   draftId?: string;
+  targetDir?: string;
   onInsertLatex?: (snippet: string) => void;
 }
 
@@ -53,9 +54,11 @@ export function DraftAssetManagementModal({
   isOpen: propIsOpen,
   onClose: propOnClose,
   draftId: propDraftId,
+  targetDir: propTargetDir,
 }: DraftAssetManagementModalProps) {
   const activeDraftId = useWritingStore((s) => s.activeDraftId);
   const isAssetModalOpen = useWritingStore((s) => s.isAssetModalOpen);
+  const storeTargetDir = useWritingStore((s) => s.assetModalTargetDir);
   const closeAssetModal = useWritingStore((s) => s.closeAssetModal);
   const workspaceFiles = useWritingStore((s) => s.workspaceFiles);
   const fetchWorkspaceFiles = useWritingStore((s) => s.fetchWorkspaceFiles);
@@ -63,6 +66,9 @@ export function DraftAssetManagementModal({
   const isOpen = propIsOpen ?? isAssetModalOpen;
   const onClose = propOnClose ?? closeAssetModal;
   const effectiveDraftId = propDraftId ?? activeDraftId;
+  const effectiveTargetDir = (propTargetDir ?? storeTargetDir)
+    .trim()
+    .replace(/^\/+|\/+$/g, "");
 
   const [isLoading, setIsLoading] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -144,7 +150,7 @@ export function DraftAssetManagementModal({
     setIsUploading(true);
     setErrorMessage(null);
     try {
-      await uploadWorkspaceEntries(effectiveDraftId, preCheck.accepted, "", 4, {
+      await uploadWorkspaceEntries(effectiveDraftId, preCheck.accepted, effectiveTargetDir, 4, {
         preValidated: true,
       });
 
@@ -233,16 +239,25 @@ export function DraftAssetManagementModal({
     >
       <div className="w-full max-w-2xl bg-[#fbfaf8] dark:bg-[#191816] border border-[#dad4c8] dark:border-[#32302c] rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-[#dad4c8] dark:border-[#32302c] flex items-center justify-between bg-[#fbf9f5] dark:bg-[#1f1e1b]">
-          <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-[#f3eae5] dark:bg-[#2a2320] flex items-center justify-center text-[#c15f3e]">
+        <div className="px-5 py-3.5 border-b border-[#dad4c8] dark:border-[#32302c] flex items-center justify-between gap-3 bg-[#fbf9f5] dark:bg-[#1f1e1b]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-[#f3eae5] dark:bg-[#2a2320] flex items-center justify-center text-[#c15f3e] shrink-0">
               <FolderOpen className="w-4 h-4" />
             </div>
-            <h2 className="text-sm font-semibold font-sans text-ink dark:text-zinc-100">
+            <h2 className="text-sm font-semibold font-sans text-ink dark:text-zinc-100 shrink-0">
               Project Files & Assets
             </h2>
+            {effectiveTargetDir && (
+              <span
+                data-testid="upload-target-dir-badge"
+                title={`Target: ${effectiveTargetDir}/`}
+                className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#f3eae5] dark:bg-[#2a2320] text-[#c15f3e] dark:text-[#e08b6d] border border-[#e3cfc5] dark:border-[#42322b] truncate"
+              >
+                Target: {effectiveTargetDir}/
+              </span>
+            )}
             {projectFiles.length > 0 && (
-              <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#ece8df] dark:bg-[#2a2723] text-muted dark:text-zinc-400">
+              <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#ece8df] dark:bg-[#2a2723] text-muted dark:text-zinc-400 shrink-0">
                 {projectFiles.length} tệp
               </span>
             )}
@@ -250,7 +265,7 @@ export function DraftAssetManagementModal({
           <button
             type="button"
             onClick={onClose}
-            className="w-7 h-7 rounded-lg flex items-center justify-center text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-[#ece8df] dark:hover:bg-[#2a2723] transition-colors cursor-pointer"
+            className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-[#ece8df] dark:hover:bg-[#2a2723] transition-colors cursor-pointer"
             title="Đóng"
           >
             <X className="w-4 h-4" />

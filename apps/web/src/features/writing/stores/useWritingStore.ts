@@ -42,6 +42,7 @@ interface WritingState {
   isAssisting: boolean;
   selectionRange: { start: number; end: number } | null;
   isAssetModalOpen: boolean;
+  assetModalTargetDir: string;
   assetsVersion: number;
   isFileTreeOpen: boolean;
   activeSidebarTab: "files" | "outline";
@@ -105,7 +106,7 @@ interface WritingState {
   setAssistantPrompt: (prompt: string) => void;
   setSelectionRange: (range: { start: number; end: number } | null) => void;
   setAssisting: (assisting: boolean) => void;
-  openAssetModal: () => void;
+  openAssetModal: (targetDir?: string) => void;
   closeAssetModal: () => void;
   markSaved: (updatedDraft: Draft) => void;
   reset: () => void;
@@ -188,6 +189,7 @@ export const useWritingStore = create<WritingState>((set, get) => ({
   isAssisting: false,
   selectionRange: null,
   isAssetModalOpen: false,
+  assetModalTargetDir: "",
   assetsVersion: 0,
   isFileTreeOpen: true,
   activeSidebarTab: "files",
@@ -704,9 +706,13 @@ export const useWritingStore = create<WritingState>((set, get) => ({
 
   setAssisting: (isAssisting) => set({ isAssisting }),
 
-  openAssetModal: () => set({ isAssetModalOpen: true }),
+  openAssetModal: (targetDir?: string) =>
+    set({
+      isAssetModalOpen: true,
+      assetModalTargetDir: (targetDir ?? "").trim().replace(/^\/+|\/+$/g, ""),
+    }),
 
-  closeAssetModal: () => set({ isAssetModalOpen: false }),
+  closeAssetModal: () => set({ isAssetModalOpen: false, assetModalTargetDir: "" }),
 
   markSaved: (updatedDraft) =>
     set((state) => {
@@ -789,6 +795,7 @@ export const useWritingStore = create<WritingState>((set, get) => ({
       isAssisting: false,
       selectionRange: null,
       isAssetModalOpen: false,
+      assetModalTargetDir: "",
       assetsVersion: 0,
       isFileTreeOpen: true,
       activeSidebarTab: "files",

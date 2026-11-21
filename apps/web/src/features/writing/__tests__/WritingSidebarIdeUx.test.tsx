@@ -1134,4 +1134,136 @@ describe("WritingSidebarIdeUx", () => {
       );
     });
   });
+
+  it("Wave 1: Upload Here scopes targetDir for folder, file parent, and empty explorer background", async () => {
+    const onUploadAsset = vi.fn();
+    useWritingStore.setState({
+      activeDraftId: "draft-ide-123",
+      workspaceFiles: [
+        { name: "main.tex", path: "main.tex", type: "file" },
+        {
+          name: "figures",
+          path: "figures",
+          type: "directory",
+          children: [{ name: "plot.png", path: "figures/plot.png", type: "file" }],
+        },
+      ],
+    });
+
+    render(<WritingSidebar onUploadAsset={onUploadAsset} />);
+
+    // 1. Folder -> targetDir = "figures"
+    fireEvent.contextMenu(screen.getByTestId("repo-folder-figures"));
+    fireEvent.click(screen.getByTestId("ctx-menu-upload-here"));
+    expect(onUploadAsset).toHaveBeenLastCalledWith("figures");
+
+    // 2. Nested file -> targetDir = "figures"
+    fireEvent.contextMenu(screen.getByTestId("file-figures-plot-png"));
+    fireEvent.click(screen.getByTestId("ctx-menu-upload-here"));
+    expect(onUploadAsset).toHaveBeenLastCalledWith("figures");
+
+    // 3. Empty background -> targetDir = ""
+    fireEvent.contextMenu(screen.getByTestId("explorer-file-tree"));
+    fireEvent.click(screen.getByTestId("ctx-menu-upload-here"));
+    expect(onUploadAsset).toHaveBeenLastCalledWith("");
+  });
+
+  it("Wave 1: Download fetches raw blob for binary files, text content for .tex files, and hides on folders", async () => {
+    const mockBlob = new Blob(["binary-png"], { type: "image/png" });
+    vi.mocked(draftsApi.getWorkspaceRawBlob).mockResolvedValue(mockBlob);
+    vi.mocked(draftsApi.getWorkspaceFileContent).mockResolvedValue({
+      path: "sections/intro.tex",
+      content: "\\section{Intro}",
+      total_lines: 1,
+    });
+
+    const createObjectUrlSpy = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:mock-download-url");
+    const revokeObjectUrlSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+
+    try {
+      useWritingStore.setState({
+        activeDraftId: "draft-ide-123",
+        fileContents: {},
+        workspaceFiles: [
+          { name: "main.tex", path: "main.tex", type: "file" },
+          {
+            name: "figures",
+            path: "figures",
+            type: "directory",
+            children: [{ name: "plot.png", path: "figures/plot.png", type: "file" }],
+          },
+          {
+            name: "sections",
+            path: "sections",
+            type: "directory",
+            children: [{ name: "intro.tex", path: "sections/intro.tex", type: "file" }],
+          },
+        ],
+      });
+
+      render(<WritingSidebar />);
+
+      // Folder should NOT show Download
+      fireEvent.contextMenu(screen.getByTestId("repo-folder-figures"));
+      expect(screen.queryByTestId("ctx-menu-download")).not.toBeInTheDocument();
+
+      // Binary file downloads via getWorkspaceRawBlob
+      fireEvent.contextMenu(screen.getByTestId("file-figures-plot-png"));
+      fireEvent.click(screen.getByTestId("ctx-menu-download"));
+      await waitFor(() => {
+        expect(draftsApi.getWorkspaceRawBlob).toHaveBeenCalledWith(
+          "draft-ide-123",
+          "figures/plot.png"
+        );
+      });
+      expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:mock-download-url");
+
+      // Text file downloads via getWorkspaceFileContent
+      fireEvent.contextMenu(screen.getByTestId("file-sections-intro-tex"));
+      fireEvent.click(screen.getByTestId("ctx-menu-download"));
+      await waitFor(() => {
+        expect(draftsApi.getWorkspaceFileContent).toHaveBeenCalledWith(
+          "draft-ide-123",
+          "sections/intro.tex"
+        );
+      });
+      expect(anchorClickSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      createObjectUrlSpy.mockRestore();
+      revokeObjectUrlSpy.mockRestore();
+      anchorClickSpy.mockRestore();
+    }
+  });
+
+  it("Wave 1: locks Cut, Move to, Rename, Delete and F2/Delete keys for main.tex", async () => {
+    useWritingStore.setState({
+      activeDraftId: "draft-ide-123",
+      workspaceFiles: [
+        { name: "main.tex", path: "main.tex", type: "file" },
+        { name: "references.bib", path: "references.bib", type: "file" },
+      ],
+    });
+
+    render(<WritingSidebar />);
+
+    const mainRow = screen.getByTestId("file-main-tex");
+    fireEvent.contextMenu(mainRow);
+
+    expect(screen.getByTestId("ctx-menu-cut")).toBeDisabled();
+    expect(screen.getByTestId("ctx-menu-move-to")).toBeDisabled();
+    expect(screen.getByTestId("ctx-menu-rename")).toBeDisabled();
+    expect(screen.getByTestId("ctx-menu-delete")).toBeDisabled();
+    expect(screen.getByTestId("ctx-menu-copy")).not.toBeDisabled();
+    expect(screen.getByTestId("ctx-menu-download")).not.toBeDisabled();
+
+    // F2 on main.tex should not enter inline rename
+    fireEvent.keyDown(mainRow, { key: "F2" });
+    expect(screen.queryByTestId("explorer-inline-input")).not.toBeInTheDocument();
+  });
 });

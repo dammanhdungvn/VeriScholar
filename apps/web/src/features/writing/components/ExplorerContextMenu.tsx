@@ -9,6 +9,8 @@ import {
   Copy,
   Clipboard,
   FolderInput,
+  Download,
+  Upload,
   Link,
   Edit2,
   Trash2,
@@ -31,10 +33,12 @@ export interface ExplorerContextMenuProps {
   onAddToChat?: (path: string, isDir: boolean) => void;
   onNewFile?: (parentDir: string) => void;
   onNewFolder?: (parentDir: string) => void;
+  onUploadHere?: (targetDir: string) => void;
   onCut?: (path: string, isDir: boolean) => void;
   onCopy?: (path: string, isDir: boolean) => void;
   onPaste?: (targetDir: string) => void;
   onMoveTo?: (path: string, isDir: boolean) => void;
+  onDownload?: (path: string) => void;
   onCopyRelativePath?: (path: string) => void;
   onRename?: (path: string, isDir: boolean) => void;
   onDelete?: (path: string, isDir: boolean) => void;
@@ -50,17 +54,22 @@ export function ExplorerContextMenu({
   onAddToChat,
   onNewFile,
   onNewFolder,
+  onUploadHere,
   onCut,
   onCopy,
   onPaste,
   onMoveTo,
+  onDownload,
   onCopyRelativePath,
   onRename,
   onDelete,
 }: ExplorerContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
@@ -82,25 +91,31 @@ export function ExplorerContextMenu({
     };
   }, []);
 
+  const isMain = target?.path === "main.tex";
+  const isDir = Boolean(target?.isDir);
+  const parentDir = target
+    ? isDir
+      ? target.path
+      : target.path.includes("/")
+        ? target.path.substring(0, target.path.lastIndexOf("/"))
+        : ""
+    : "";
+
   // Viewport clamping
-  const menuWidth = 190;
-  const menuHeight = target ? 290 : 130;
+  const menuWidth = 204;
+  const menuHeight = target ? (isDir ? 320 : 365) : 165;
   const winWidth = typeof window !== "undefined" ? window.innerWidth : 1000;
   const winHeight = typeof window !== "undefined" ? window.innerHeight : 800;
 
   const clampedX = Math.min(x, winWidth - menuWidth - 10);
   const clampedY = Math.min(y, winHeight - menuHeight - 10);
 
-  const isMain = target?.path === "main.tex";
-  const isDir = Boolean(target?.isDir);
-  const parentDir = target ? (isDir ? target.path : target.path.includes("/") ? target.path.substring(0, target.path.lastIndexOf("/")) : "") : "";
-
   const menuContent = (
     <div
       ref={menuRef}
       data-testid="explorer-context-menu"
       style={{ left: `${Math.max(8, clampedX)}px`, top: `${Math.max(8, clampedY)}px` }}
-      className="fixed z-[9999] w-48 rounded-xl bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl py-1 text-xs select-none animate-in fade-in zoom-in-95 duration-100"
+      className="fixed z-[9999] w-52 rounded-xl bg-white dark:bg-[#201e1a] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl py-1 text-xs select-none animate-in fade-in zoom-in-95 duration-100"
     >
       {target && !isDir && (
         <>
@@ -180,6 +195,19 @@ export function ExplorerContextMenu({
         <span>New Folder...</span>
       </button>
 
+      <button
+        type="button"
+        data-testid="ctx-menu-upload-here"
+        onClick={() => {
+          onUploadHere?.(parentDir);
+          onClose();
+        }}
+        className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+      >
+        <Upload className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
+        <span>Upload Here...</span>
+      </button>
+
       {/* Paste option (for folders or root) */}
       {(!target || isDir) && (
         <button
@@ -211,12 +239,20 @@ export function ExplorerContextMenu({
           {/* Cut & Copy */}
           <button
             type="button"
+            disabled={isMain}
             data-testid="ctx-menu-cut"
             onClick={() => {
-              onCut?.(target.path, isDir);
-              onClose();
+              if (!isMain) {
+                onCut?.(target.path, isDir);
+                onClose();
+              }
             }}
-            className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+            className={cn(
+              "w-full px-2.5 py-1.5 flex items-center gap-2 text-left",
+              isMain
+                ? "opacity-40 cursor-not-allowed text-muted"
+                : "hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+            )}
           >
             <Scissors className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
             <span>Cut</span>
@@ -237,16 +273,39 @@ export function ExplorerContextMenu({
 
           <button
             type="button"
+            disabled={isMain}
             data-testid="ctx-menu-move-to"
             onClick={() => {
-              onMoveTo?.(target.path, isDir);
-              onClose();
+              if (!isMain) {
+                onMoveTo?.(target.path, isDir);
+                onClose();
+              }
             }}
-            className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+            className={cn(
+              "w-full px-2.5 py-1.5 flex items-center gap-2 text-left",
+              isMain
+                ? "opacity-40 cursor-not-allowed text-muted"
+                : "hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+            )}
           >
             <FolderInput className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
             <span>Move to...</span>
           </button>
+
+          {!isDir && (
+            <button
+              type="button"
+              data-testid="ctx-menu-download"
+              onClick={() => {
+                onDownload?.(target.path);
+                onClose();
+              }}
+              className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
+              <span>Download</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -266,12 +325,20 @@ export function ExplorerContextMenu({
           {/* Rename & Delete */}
           <button
             type="button"
+            disabled={isMain}
             data-testid="ctx-menu-rename"
             onClick={() => {
-              onRename?.(target.path, isDir);
-              onClose();
+              if (!isMain) {
+                onRename?.(target.path, isDir);
+                onClose();
+              }
             }}
-            className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+            className={cn(
+              "w-full px-2.5 py-1.5 flex items-center gap-2 text-left",
+              isMain
+                ? "opacity-40 cursor-not-allowed text-muted"
+                : "hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+            )}
           >
             <Edit2 className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
             <span>Rename</span>

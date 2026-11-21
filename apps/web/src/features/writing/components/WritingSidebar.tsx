@@ -38,7 +38,7 @@ interface OutlineItem {
 
 interface WritingSidebarProps {
   onSelectOutlineItem?: (line: number, title: string) => void;
-  onUploadAsset?: () => void;
+  onUploadAsset?: (targetDir?: string) => void;
   onAddToChat?: (path: string, isDir: boolean) => void;
 }
 
@@ -97,6 +97,7 @@ export function WritingSidebar({
     deleteWorkspaceFile,
     renameWorkspaceFile,
     workspaceFiles,
+    fileContents,
     fetchWorkspaceFiles,
     dirtyFiles,
     assetsVersion,
@@ -452,6 +453,50 @@ export function WritingSidebar({
     }
   };
 
+  const handleDownloadFile = async (path: string) => {
+    if (!activeDraftId) return;
+    const leafName = path.split("/").pop() || path;
+    const ext = leafName.includes(".")
+      ? leafName.split(".").pop()?.toLowerCase() || ""
+      : "";
+    const isBinary = ["png", "jpg", "jpeg", "pdf", "svg", "gif", "webp"].includes(ext);
+
+    let objectUrl: string | null = null;
+    try {
+      setErrorMessage(null);
+      let blob: Blob;
+      if (isBinary) {
+        blob = await draftsApi.getWorkspaceRawBlob(activeDraftId, path);
+      } else {
+        const cached = fileContents?.[path];
+        let content = cached;
+        if (content === undefined) {
+          const res = await draftsApi.getWorkspaceFileContent(activeDraftId, path);
+          content = res.content;
+        }
+        blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+      }
+
+      objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = leafName;
+      document.body.appendChild(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+      }
+      setFeedbackMessage(`Downloaded ${leafName}`);
+    } catch (err) {
+      reportExplorerError("Failed to download file", err);
+    } finally {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    }
+  };
+
   const handleRowContextMenu = (
     e: React.MouseEvent,
     target: ContextMenuTarget | null
@@ -470,7 +515,12 @@ export function WritingSidebar({
     path: string,
     isDir: boolean
   ) => {
-    if (e.key === "F2") {
+    const targetTag = (e.target as HTMLElement | null)?.tagName;
+    if (targetTag === "INPUT" || targetTag === "TEXTAREA") {
+      return;
+    }
+
+    if (e.key === "F2" && path !== "main.tex") {
       e.preventDefault();
       handleStartRename(path, isDir);
     } else if (e.key === "Delete" && path !== "main.tex") {
@@ -1189,7 +1239,12 @@ export function WritingSidebar({
           onAddToChat={(path, isDir) => onAddToChat?.(path, isDir)}
           onNewFile={(parentDir) => handleStartNewFile(parentDir)}
           onNewFolder={(parentDir) => handleStartNewFolder(parentDir)}
+          onUploadHere={(dir) => {
+            if (onUploadAsset) onUploadAsset(dir);
+            else openAssetModal(dir);
+          }}
           onCut={(path, isDir) => {
+            if (path === "main.tex") return;
             setClipboard({ path, isDir, operation: "cut" });
             setFeedbackMessage(`Cut ${path}. Ready to paste.`);
           }}
@@ -1197,16 +1252,26 @@ export function WritingSidebar({
             setClipboard({ path, isDir, operation: "copy" });
             setFeedbackMessage(`Copied ${path}. Ready to paste.`);
           }}
-          onPaste={(targetDir) => handlePaste(targetDir)}
-          onMoveTo={(path, isDir) => setMoveModal({ path, isDir })}
+          onPaste={(targetDir) => void handlePaste(targetDir)}
+          onMoveTo={(path, isDir) => {
+            if (path === "main.tex") return;
+            setMoveModal({ path, isDir });
+          }}
+          onDownload={(path) => void handleDownloadFile(path)}
           onCopyRelativePath={(path) => {
             if (navigator.clipboard?.writeText) {
-              navigator.clipboard.writeText(path);
+              void Promise.resolve(navigator.clipboard.writeText(path)).catch(() => {});
             }
             setFeedbackMessage(`Copied path: ${path}`);
           }}
-          onRename={(path, isDir) => handleStartRename(path, isDir)}
-          onDelete={(path, isDir) => setDeleteModal({ path, isDir })}
+          onRename={(path, isDir) => {
+            if (path === "main.tex") return;
+            handleStartRename(path, isDir);
+          }}
+          onDelete={(path, isDir) => {
+            if (path === "main.tex") return;
+            setDeleteModal({ path, isDir });
+          }}
         />
       )}
 
