@@ -74,15 +74,21 @@ describe("apiClient 401 Auth Retry Parity", () => {
     localStorage.setItem(AUTH_REFRESH_TOKEN_STORAGE_KEY, "refresh-tok");
     useAuthStore.setState({ accessToken: "expired-tok", refreshToken: "refresh-tok", isAuthenticated: true });
 
-    const dummyBlob = new Blob(["pdf content"], { type: "application/pdf" });
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "fresh-tok" }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(dummyBlob, { status: 200 }));
+      .mockResolvedValueOnce(
+        new Response("pdf content", {
+          status: 200,
+          headers: { "Content-Type": "application/pdf" },
+        })
+      );
 
     const res = await apiClientBlob("/documents/doc-1/pdf");
-    expect(res).toBeInstanceOf(Blob);
+    expect(Object.prototype.toString.call(res)).toBe("[object Blob]");
+    expect(res.size).toBe(11);
+    expect(res.type).toContain("application/pdf");
     expect(fetchSpy).toHaveBeenCalledTimes(3);
   });
 });
