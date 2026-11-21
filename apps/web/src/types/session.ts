@@ -5,6 +5,10 @@
  */
 
 import type { BoundingBox } from "./api";
+import type {
+  FeedbackContextPayload,
+  FeedbackSummary,
+} from "@/features/feedback/api/feedbackApi";
 
 export interface ViewportStateSchema {
   page: number;
@@ -126,6 +130,7 @@ export interface SessionTurnItem {
   latency_ms?: number;
   finish_reason?: string;
   created_at: string;
+  feedback?: FeedbackSummary | null;
 }
 
 export interface SessionChatMessageRequest {
@@ -137,6 +142,7 @@ export interface SessionChatMessageRequest {
   interactive_response?: Record<string, unknown> | null;
   model?: string | null;
   reasoning_effort?: string | null;
+  feedback_context?: FeedbackContextPayload | null;
 }
 
 export type {

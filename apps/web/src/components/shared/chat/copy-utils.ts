@@ -34,3 +34,21 @@ export function stripCitationMarkupForCopy(markdown: string): string {
     return protectedBlocks[Number(idx)] ?? "";
   });
 }
+
+/**
+ * Finds the user prompt immediately preceding an assistant message in a chat stream.
+ */
+export function findPrecedingUserPrompt(
+  messages: ReadonlyArray<{ id: string; role: string; content: string }>,
+  targetMessageId: string
+): string | null {
+  const targetIdx = messages.findIndex((m) => m.id === targetMessageId);
+  if (targetIdx <= 0) return null;
+  for (let i = targetIdx - 1; i >= 0; i--) {
+    const candidate = messages[i];
+    if (candidate?.role === "user" && candidate.content.trim()) {
+      return candidate.content.trim();
+    }
+  }
+  return null;
+}

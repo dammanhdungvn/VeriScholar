@@ -1,6 +1,10 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { fetchEventSource } from "@microsoft/fetch-event-source";
 import type { ChatMessage, CitationBadgeData } from "@/types/dashboard";
+import type {
+  FeedbackContextPayload,
+  FeedbackSummary,
+} from "@/features/feedback/api/feedbackApi";
 import { AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
 import { generateRequestId } from "@/lib/api-client";
@@ -116,7 +120,12 @@ export function useStreamingChat({
   }, [streamBuffer]);
 
   const sendMessage = useCallback(
-    async (explicitPrompt?: string, customRequestId?: string, targetSessionId?: string) => {
+    async (
+      explicitPrompt?: string,
+      customRequestId?: string,
+      targetSessionId?: string,
+      feedbackContext?: FeedbackContextPayload | null
+    ) => {
       const textToSend = (explicitPrompt ?? inputText).trim();
       if (!textToSend || isGenerating) return;
 
@@ -202,8 +211,9 @@ export function useStreamingChat({
       };
 
       let streamFinished = false;
+      let serverTurnId: string | null = null;
 
-      const finishStream = () => {
+      const finishStream = (promoteServerTurnId = false) => {
         if (streamFinished) return;
         streamFinished = true;
 
@@ -216,11 +226,15 @@ export function useStreamingChat({
           );
         }
 
+        const finalTurnId = promoteServerTurnId ? serverTurnId : null;
+
         setMessages((prev) =>
           prev.map((msg) =>
             msg.id === assistantMsgId
               ? {
                   ...msg,
+                  id: finalTurnId || msg.id,
+                  turn_id: finalTurnId ?? msg.turn_id,
                   is_streaming: false,
                   citations: citationsList.length > 0 ? citationsList : msg.citations,
                   thought_duration_seconds:
@@ -252,6 +266,7 @@ export function useStreamingChat({
             message: textToSend,
             model: selectedModel,
             reasoning_effort: reasoningEffort,
+            ...(feedbackContext ? { feedback_context: feedbackContext } : {}),
           }),
           signal: controller.signal,
           openWhenHidden: true,
@@ -263,13 +278,15 @@ export function useStreamingChat({
           onmessage(ev) {
             if (isCancelledRef.current || streamFinished) return;
 
-            // Direct check for [DONE] token or done event
-            if (
-              ev.event === "done" ||
-              ev.data === "[DONE]" ||
-              ev.data === "DONE"
-            ) {
+            // Direct check for [DONE] token or empty done event
+            if (ev.data === "[DONE]" || ev.data === "DONE") {
               finishStream();
+              controller.abort();
+              return;
+            }
+
+            if (ev.event === "done" && !ev.data) {
+              finishStream(true);
               controller.abort();
               return;
             }
@@ -277,12 +294,23 @@ export function useStreamingChat({
             try {
               const parsed = JSON.parse(ev.data);
 
+              if (ev.event === "start" || parsed.type === "start") {
+                if (typeof parsed.turn_id === "string" && parsed.turn_id) {
+                  serverTurnId = parsed.turn_id;
+                }
+                return;
+              }
+
               if (
+                ev.event === "done" ||
                 parsed.type === "done" ||
                 parsed.finish_reason ||
                 parsed.status === "completed"
               ) {
-                finishStream();
+                if (typeof parsed.turn_id === "string" && parsed.turn_id) {
+                  serverTurnId = parsed.turn_id;
+                }
+                finishStream(true);
                 controller.abort();
                 return;
               }
@@ -339,6 +367,11 @@ export function useStreamingChat({
                 queueToken(parsed.token || parsed.text);
               }
             } catch {
+              if (ev.event === "done") {
+                finishStream(true);
+                controller.abort();
+                return;
+              }
               if (ev.data && ev.data !== "[DONE]" && ev.data !== "DONE") {
                 queueToken(ev.data);
               }
@@ -429,11 +462,13 @@ export function useStreamingChat({
               created_at: turn.created_at,
             });
             mappedMessages.push({
-              id: `${turn.id}-a`,
+              id: turn.id,
+              turn_id: turn.id,
               session_id: turn.session_id,
               role: "assistant",
               content: turn.answer,
               citations: turn.citations?.map(normalizeCitation),
+              feedback: turn.feedback ?? null,
               created_at: turn.created_at,
             });
           }
@@ -448,6 +483,19 @@ export function useStreamingChat({
     [stopGeneration, isGenerating]
   );
 
+  const updateMessageFeedback = useCallback(
+    (messageId: string, feedback: FeedbackSummary | null) => {
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === messageId || msg.turn_id === messageId
+            ? { ...msg, feedback }
+            : msg
+        )
+      );
+    },
+    []
+  );
+
   return {
     messages,
     inputText,
@@ -457,5 +505,6 @@ export function useStreamingChat({
     stopGeneration,
     resetChat,
     loadExistingSession,
+    updateMessageFeedback,
   };
 }

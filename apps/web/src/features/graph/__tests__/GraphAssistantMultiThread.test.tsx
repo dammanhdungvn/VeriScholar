@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
 import { GraphAssistantPane } from "../components/GraphAssistantPane";
 import { libraryApi } from "@/features/library/api/libraryApi";
+import { feedbackApi } from "@/features/feedback/api/feedbackApi";
 import { useKnowledgeGraphStore } from "../stores/useKnowledgeGraphStore";
 
 function renderWithProviders(ui: React.ReactElement) {
@@ -345,5 +346,113 @@ describe("GraphAssistantMultiThread", () => {
     fireEvent.click(screen.getByTestId("new-conversation-btn"));
     expect(onSelectThreadSpy).toHaveBeenLastCalledWith(null);
     expect(await screen.findByTestId("chat-empty-state")).toBeInTheDocument();
+  });
+
+  it("10. replaces temp assistant ID with done.message_id for immediate feedback, hydrates persisted feedback, and supports Submit & Retry with feedback_context", async () => {
+    const serverMsgId = "aaaa1111-1111-4111-8111-111111111111";
+    const submitSpy = vi.spyOn(feedbackApi, "submitFeedback").mockResolvedValue({
+      rating: "negative",
+      category: "incomplete_answer",
+      details: "Add 2024 follow-ups",
+      updated_at: "2026-11-21T12:00:00Z",
+    });
+
+    const streamSpy = vi
+      .spyOn(libraryApi, "streamGraphChat")
+      .mockImplementationOnce(async (_payload, callbacks) => {
+        callbacks.onThreadCreated?.({
+          thread_id: "graph-fb-thread-1",
+          title: "Graph Feedback Thread",
+        });
+        callbacks.onDelta?.("Bahdanau introduced additive attention.");
+        callbacks.onDone?.({
+          status: "completed",
+          message_id: serverMsgId,
+        });
+      })
+      .mockImplementationOnce(async (_payload, callbacks) => {
+        callbacks.onDelta?.("Bahdanau (2015) -> Vaswani (2017) -> FlashAttention (2022/2024).");
+        callbacks.onDone?.({
+          status: "completed",
+          message_id: "bbbb2222-2222-4222-8222-222222222222",
+        });
+      });
+
+    renderWithProviders(<GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />);
+
+    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up/i);
+    fireEvent.change(input, { target: { value: "Trace attention lineage" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
+
+    expect(
+      await screen.findByText("Bahdanau introduced additive attention.")
+    ).toBeInTheDocument();
+
+    // Server message_id replaced the temporary client ID immediately
+    const dislikeBtn = await screen.findByTestId(`dislike-msg-btn-${serverMsgId}`);
+    fireEvent.click(dislikeBtn);
+
+    fireEvent.click(screen.getByRole("radio", { name: "Incomplete answer" }));
+    fireEvent.change(
+      screen.getByPlaceholderText("Tell us more about your feedback..."),
+      { target: { value: "Add 2024 follow-ups" } }
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Submit & Retry" }));
+
+    await waitFor(() => {
+      expect(submitSpy).toHaveBeenCalledWith("graph_message", serverMsgId, {
+        rating: "negative",
+        category: "incomplete_answer",
+        details: "Add 2024 follow-ups",
+      });
+      expect(streamSpy).toHaveBeenCalledTimes(2);
+    });
+
+    expect(streamSpy.mock.calls[1][0]).toEqual(
+      expect.objectContaining({
+        message: "Trace attention lineage",
+        feedback_context: {
+          category: "incomplete_answer",
+          details: "Add 2024 follow-ups",
+          reference_message_id: serverMsgId,
+        },
+      })
+    );
+
+    expect(
+      await screen.findByText(
+        "Bahdanau (2015) -> Vaswani (2017) -> FlashAttention (2022/2024)."
+      )
+    ).toBeInTheDocument();
+
+    // Also verify feedback hydration on thread load
+    vi.spyOn(libraryApi, "listGraphThreadMessages").mockResolvedValue([
+      {
+        id: "cccc3333-3333-4333-8333-333333333333",
+        thread_id: "graph-hydrated-fb",
+        role: "assistant",
+        content: "Hydrated graph response.",
+        created_at: "2026-11-21T12:00:00Z",
+        feedback: {
+          rating: "positive",
+          category: "helpful_response",
+          details: null,
+          updated_at: "2026-11-21T12:01:00Z",
+        },
+      },
+    ]);
+
+    renderWithProviders(
+      <GraphAssistantPane
+        isOpen={true}
+        onToggleOpen={vi.fn()}
+        threadId="graph-hydrated-fb"
+      />
+    );
+
+    const hydratedLikeBtn = await screen.findByTestId(
+      "like-msg-btn-cccc3333-3333-4333-8333-333333333333"
+    );
+    expect(hydratedLikeBtn).toHaveAttribute("aria-pressed", "true");
   });
 });

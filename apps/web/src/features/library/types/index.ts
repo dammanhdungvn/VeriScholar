@@ -1,6 +1,7 @@
 /**
  * Types for Module 4 & 5: Personal Paper Library, Folders & GraphRAG Subgraph
  */
+import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
 
 export interface FolderItem {
   id: string;
@@ -286,6 +287,7 @@ export interface GraphMessageItem {
   } | null;
   arxiv_candidates?: any;
   created_at: string;
+  feedback?: FeedbackSummary | null;
 }
 
 // =============================================================================

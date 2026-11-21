@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { WritingAssistantPane } from "../components/WritingAssistantPane";
 import { draftsApi } from "../api/draftsApi";
+import { feedbackApi } from "@/features/feedback/api/feedbackApi";
 import { useWritingStore } from "../stores/useWritingStore";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 
@@ -536,5 +537,83 @@ describe("WritingAssistantPaneMultiThread", () => {
     expect(await screen.findByTestId("thread-item-thread-new-101")).toHaveTextContent(
       "Summarize Methodology"
     );
+  });
+
+  it("14. replaces temp assistant ID with message_id on complete, hydrates feedback, and uses Submit-only mode on Dislike (no Submit & Retry)", async () => {
+    const serverMsgId = "dddd4444-4444-4444-8444-444444444444";
+    const submitSpy = vi.spyOn(feedbackApi, "submitFeedback").mockResolvedValue({
+      rating: "negative",
+      category: "poor_formatting",
+      details: "Fix equation alignment",
+      updated_at: "2026-11-21T12:10:00Z",
+    });
+
+    vi.mocked(draftsApi.streamCoauthorChat).mockImplementationOnce(
+      async (_id, _prompt, callbacks) => {
+        callbacks.onThreadCreated?.({
+          thread_id: "writing-fb-thread",
+          title: "Equation Polish",
+        });
+        callbacks.onToken?.("Refined LaTeX derivation.");
+        callbacks.onComplete?.({
+          message_id: serverMsgId,
+          final_answer: "Refined LaTeX derivation.",
+        });
+      }
+    );
+
+    render(<WritingAssistantPane />);
+
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Polish equation" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt/i }));
+
+    const dislikeBtn = await screen.findByTestId(`dislike-msg-btn-${serverMsgId}`);
+    fireEvent.click(dislikeBtn);
+
+    // /writing disables Submit & Retry (Submit-only)
+    expect(screen.getByRole("button", { name: "Submit" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Submit & Retry" })
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Poor formatting" }));
+    fireEvent.change(
+      screen.getByPlaceholderText("Tell us more about your feedback..."),
+      { target: { value: "Fix equation alignment" } }
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+
+    await waitFor(() => {
+      expect(submitSpy).toHaveBeenCalledWith("draft_message", serverMsgId, {
+        rating: "negative",
+        category: "poor_formatting",
+        details: "Fix equation alignment",
+      });
+    });
+
+    // Hydrates feedback from listThreadMessages
+    vi.mocked(draftsApi.listThreadMessages).mockResolvedValue([
+      {
+        id: "eeee5555-5555-4555-8555-555555555555",
+        thread_id: "writing-fb-hydrated",
+        role: "assistant",
+        content: "Hydrated writing turn.",
+        created_at: "2026-11-21T12:00:00Z",
+        feedback: {
+          rating: "positive",
+          category: "well_formatted",
+          details: null,
+          updated_at: "2026-11-21T12:02:00Z",
+        },
+      },
+    ]);
+
+    render(<WritingAssistantPane threadId="writing-fb-hydrated" />);
+    const hydratedLikeBtn = await screen.findByTestId(
+      "like-msg-btn-eeee5555-5555-4555-8555-555555555555"
+    );
+    expect(hydratedLikeBtn).toHaveAttribute("aria-pressed", "true");
   });
 });

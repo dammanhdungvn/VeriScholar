@@ -9,9 +9,6 @@ import {
   MessageSquare,
   User,
   Copy,
-  Check,
-  ThumbsUp,
-  ThumbsDown,
   Square,
   ExternalLink,
   Settings,
@@ -26,6 +23,8 @@ import {
   Info,
 } from "lucide-react";
 import type { ChatMessage } from "@/types/dashboard";
+import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
+import { findPrecedingUserPrompt, MessageActionBar } from "@/components/shared/chat";
 import type { BoundingBox } from "@/types/api";
 import { useTheme } from "@/hooks/useTheme";
 import { useDashboardStore } from "../stores/useDashboardStore";
@@ -91,6 +90,12 @@ interface DashboardWorkspaceProps {
   onStopGeneration: () => void;
   onUploadFile?: (file: File) => void;
   onResetChat: () => void;
+  onFeedbackChange?: (messageId: string, feedback: FeedbackSummary | null) => void;
+  onRetryWithFeedback?: (
+    message: ChatMessage,
+    category: string | null,
+    details: string | null
+  ) => void | Promise<void>;
   summary?: DocumentSummaryResponse | null;
   sessionId?: string;
   sessionTitle?: string;
@@ -112,6 +117,8 @@ export function DashboardWorkspace({
   onStopGeneration = () => {},
   onUploadFile,
   onResetChat = () => {},
+  onFeedbackChange,
+  onRetryWithFeedback,
   summary = null,
   sessionId,
   sessionTitle,
@@ -343,7 +350,6 @@ export function DashboardWorkspace({
       return next;
     });
   }, [setSearchParams]);
-  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   // Academic Context Menu State (guards against accidental browser back / gestures)
   const [contextMenu, setContextMenu] = useState<{
@@ -601,12 +607,6 @@ export function DashboardWorkspace({
     setCurrentPage,
     setTotalPages,
   ]);
-
-  const handleCopy = (msgId: string, text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedMsgId(msgId);
-    setTimeout(() => setCopiedMsgId(null), 2000);
-  };
 
   const handleSelectDoc = (docId: string) => {
     setCurrentPage(1);
@@ -1626,35 +1626,28 @@ export function DashboardWorkspace({
                       />
 
                       {/* Action Toolbar */}
-                      {!message.is_streaming && (
-                        <div className="flex items-center gap-1 pt-1 text-ink-muted dark:text-zinc-500 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(message.id, message.content)}
-                            title="Sao chép câu trả lời"
-                            className="p-1 rounded-lg hover:bg-white dark:hover:bg-[#252320] border border-transparent hover:border-[#e5dfd4] dark:hover:border-[#38332c] hover:text-ink dark:hover:text-zinc-200 transition-all cursor-pointer"
-                          >
-                            {copiedMsgId === message.id ? (
-                              <Check className="w-3 h-3 text-emerald-500" />
-                            ) : (
-                              <Copy className="w-3 h-3" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            title="Hữu ích"
-                            className="p-1 rounded-lg hover:bg-white dark:hover:bg-[#252320] border border-transparent hover:border-[#e5dfd4] dark:hover:border-[#38332c] hover:text-ink dark:hover:text-zinc-200 transition-all cursor-pointer"
-                          >
-                            <ThumbsUp className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            title="Chưa chính xác"
-                            className="p-1 rounded-lg hover:bg-white dark:hover:bg-[#252320] border border-transparent hover:border-[#e5dfd4] dark:hover:border-[#38332c] hover:text-ink dark:hover:text-zinc-200 transition-all cursor-pointer"
-                          >
-                            <ThumbsDown className="w-3 h-3" />
-                          </button>
-                        </div>
+                      {!message.is_streaming && Boolean(message.content) && (
+                        <MessageActionBar
+                          messageId={message.turn_id || message.id}
+                          content={message.content}
+                          targetType="session_turn"
+                          initialFeedback={message.feedback ?? null}
+                          enableRetryOnDislike={true}
+                          onFeedbackChange={onFeedbackChange}
+                          onRetryWithFeedback={async (category, details) => {
+                            if (onRetryWithFeedback) {
+                              await onRetryWithFeedback(message, category, details);
+                              return;
+                            }
+                            const precedingPrompt = findPrecedingUserPrompt(
+                              messages,
+                              message.id
+                            );
+                            if (precedingPrompt) {
+                              onSend(precedingPrompt);
+                            }
+                          }}
+                        />
                       )}
                     </div>
                   </div>

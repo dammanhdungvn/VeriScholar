@@ -1,3 +1,8 @@
+import type {
+  FeedbackContextPayload,
+  FeedbackSummary,
+} from "@/features/feedback/api/feedbackApi";
+
 export type SidebarState = "collapsed" | "expanded";
 export type AppMode = "chat" | "library";
 
@@ -27,6 +32,7 @@ export interface PresuppositionAlertData {
 
 export interface ChatMessage {
   id: string;
+  turn_id?: string;
   session_id: string;
   role: "user" | "assistant";
   content: string;
@@ -36,6 +42,7 @@ export interface ChatMessage {
   thought_duration_seconds?: number;
   citations?: CitationBadgeData[];
   presupposition_alert?: PresuppositionAlertData;
+  feedback?: FeedbackSummary | null;
 }
 
 export interface ViewportState {
@@ -114,11 +121,18 @@ export interface AddDocumentToSessionResponse {
   message: string;
 }
 
+export type {
+  FeedbackContextPayload,
+  FeedbackSummary,
+  FeedbackTargetType,
+} from "@/features/feedback/api/feedbackApi";
+
 export interface PostSessionMessageRequest {
   question: string;
   stream?: boolean;
   scope?: "multi_paper" | "active_paper";
   interactive_response?: Record<string, unknown> | null;
+  feedback_context?: FeedbackContextPayload | null;
 }
 
 export interface SSESessionStartEvent {
@@ -150,6 +164,8 @@ export interface SSESessionTokenEvent {
 
 export interface SSESessionDoneEvent {
   finish_reason: string;
+  turn_id?: string;
+  message_id?: string;
   prompt_tokens?: number;
   completion_tokens?: number;
   total_tokens?: number;
@@ -173,6 +189,7 @@ export interface SessionTurnItem {
   prompt_tokens?: number;
   completion_tokens?: number;
   created_at: string;
+  feedback?: FeedbackSummary | null;
 }
 
 export interface IdeaPrompt {

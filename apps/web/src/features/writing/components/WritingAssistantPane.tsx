@@ -23,6 +23,7 @@ import {
   type ComposerMentionItem,
 } from "@/components/shared/chat";
 import type { TimelineEventItem, DraftThreadResponse, WorkspaceFileNode } from "../types";
+import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
 import { cn } from "@/lib/utils";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { normalizeWorkspaceTree } from "../lib/workspaceTreeUtils";
@@ -351,6 +352,7 @@ export function WritingAssistantPane({
                 ? (m as any).timelineEvents
                 : undefined,
               toolCalls: Array.isArray(m.tool_calls) ? m.tool_calls : undefined,
+              feedback: m.feedback ?? null,
               created_at: m.created_at,
             }))
           );
@@ -537,6 +539,7 @@ export function WritingAssistantPane({
 
     const userMsgId = `user-${Date.now()}`;
     const assistantMsgId = `assistant-${Date.now()}`;
+    let resolvedAssistantMsgId = assistantMsgId;
     currentAssistantMessageIdRef.current = assistantMsgId;
 
     setMessages((prev) => [
@@ -597,7 +600,7 @@ export function WritingAssistantPane({
             rafBuffer.flushKey("thought");
             setMessages((prev) =>
               prev.map((msg) => {
-                if (msg.id !== assistantMsgId) return msg;
+                if (msg.id !== resolvedAssistantMsgId) return msg;
                 return {
                   ...msg,
                   isThinkingActive: false,
@@ -611,7 +614,7 @@ export function WritingAssistantPane({
             rafBuffer.flushKey("thought");
             setMessages((prev) =>
               prev.map((msg) => {
-                if (msg.id !== assistantMsgId) return msg;
+                if (msg.id !== resolvedAssistantMsgId) return msg;
                 const currentEvents = msg.timelineEvents ? [...msg.timelineEvents] : [];
                 const existingIdx = currentEvents.findIndex((e) => e.id === item.id);
                 if (existingIdx >= 0) {
@@ -676,7 +679,7 @@ export function WritingAssistantPane({
             addExecutionBadge(badge);
             setMessages((prev) =>
               prev.map((msg) => {
-                if (msg.id === assistantMsgId) {
+                if (msg.id === resolvedAssistantMsgId) {
                   const currentBadges = (msg as any).badges || [];
                   return currentBadges.includes(badge)
                     ? msg
@@ -691,11 +694,18 @@ export function WritingAssistantPane({
           },
           onComplete: async (data) => {
             rafBuffer.flushAll();
+            const prevId = resolvedAssistantMsgId;
+            const nextId =
+              typeof data?.message_id === "string" && data.message_id.trim()
+                ? data.message_id.trim()
+                : prevId;
+            resolvedAssistantMsgId = nextId;
             setMessages((prev) =>
               prev.map((msg) => {
-                if (msg.id !== assistantMsgId) return msg;
+                if (msg.id !== prevId) return msg;
                 return {
                   ...msg,
+                  id: nextId,
                   is_streaming: false,
                   isStreaming: false,
                   isThinkingActive: false,
@@ -788,7 +798,7 @@ export function WritingAssistantPane({
                 : err?.error || err?.message || "Có lỗi xảy ra khi trợ lý AI xử lý yêu cầu.";
             setMessages((prev) =>
               prev.map((msg) =>
-                msg.id === assistantMsgId
+                msg.id === resolvedAssistantMsgId
                   ? {
                       ...msg,
                       is_streaming: false,
@@ -814,7 +824,7 @@ export function WritingAssistantPane({
             : err?.message || "Không thể kết nối tới AI Writing Assistant. Vui lòng thử lại.";
         setMessages((prev) =>
           prev.map((msg) =>
-            msg.id === assistantMsgId
+            msg.id === resolvedAssistantMsgId
               ? {
                   ...msg,
                   is_streaming: false,
@@ -830,7 +840,7 @@ export function WritingAssistantPane({
       rafBuffer.flushAll();
       setMessages((prev) =>
         prev.map((msg) =>
-          msg.id === assistantMsgId && (msg.is_streaming || msg.isStreaming)
+          msg.id === resolvedAssistantMsgId && (msg.is_streaming || msg.isStreaming)
             ? { ...msg, is_streaming: false, isStreaming: false, isThinkingActive: false }
             : msg
         )
@@ -843,6 +853,15 @@ export function WritingAssistantPane({
       await onSendAssistantPrompt(p);
     }
   };
+
+  const handleFeedbackChange = useCallback(
+    (messageId: string, feedback: FeedbackSummary | null) => {
+      setMessages((prev) =>
+        prev.map((msg) => (msg.id === messageId ? { ...msg, feedback } : msg))
+      );
+    },
+    []
+  );
 
   const promptPresets = [
     "Draft Literature Review",
@@ -1061,6 +1080,9 @@ export function WritingAssistantPane({
         emptyStateProps={emptyStateProps}
         renderMessageExtras={renderMessageExtras}
         onOpenFile={handleOpenFile}
+        feedbackTargetType="draft_message"
+        enableRetryOnDislike={false}
+        onFeedbackChange={handleFeedbackChange}
         className="px-3 sm:px-4 pt-4 pb-4"
       />
 

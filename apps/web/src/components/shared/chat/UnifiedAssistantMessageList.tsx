@@ -1,9 +1,14 @@
-import React, { useRef, useEffect, useState } from "react";
-import { Sparkles, User, Copy, Check, Wrench, Loader2 } from "lucide-react";
+import React, { useRef, useEffect } from "react";
+import { Sparkles, User, Wrench, Loader2 } from "lucide-react";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { TypingWaveIndicator } from "@/components/shared/TypingWaveIndicator";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { ExecutionTimeline, type TimelineEventItem } from "./ExecutionTimeline";
+import { MessageActionBar } from "./MessageActionBar";
+import type {
+  FeedbackSummary,
+  FeedbackTargetType,
+} from "@/features/feedback/api/feedbackApi";
 import type { CitationBadgeData } from "@/types/dashboard";
 import {
   UnifiedAssistantEmptyState,
@@ -35,6 +40,7 @@ export interface UnifiedChatMessage {
   isStreaming?: boolean;
   is_streaming?: boolean;
   citations?: CitationBadgeData[];
+  feedback?: FeedbackSummary | null;
   created_at?: string | number;
 }
 
@@ -51,6 +57,14 @@ export interface UnifiedAssistantMessageListProps {
   onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void;
   onCopyMessage?: (text: string, msgId: string) => void;
   onOpenFile?: (filePath: string, line?: number) => void;
+  feedbackTargetType?: FeedbackTargetType;
+  enableRetryOnDislike?: boolean;
+  onFeedbackChange?: (messageId: string, feedback: FeedbackSummary | null) => void;
+  onRetryWithFeedback?: (
+    message: UnifiedChatMessage,
+    category: string | null,
+    details: string | null
+  ) => void | Promise<void>;
   className?: string;
   scrollRef?: React.RefObject<HTMLDivElement | null>;
 }
@@ -68,27 +82,21 @@ export function UnifiedAssistantMessageList({
   onCitationClick,
   onCopyMessage,
   onOpenFile,
+  feedbackTargetType,
+  enableRetryOnDislike = true,
+  onFeedbackChange,
+  onRetryWithFeedback,
   className,
   scrollRef,
 }: UnifiedAssistantMessageListProps) {
   const localContainerRef = useRef<HTMLDivElement>(null);
   const containerRef = scrollRef || localContainerRef;
-  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   useEffect(() => {
     if (containerRef.current) {
       containerRef.current.scrollTop = containerRef.current.scrollHeight;
     }
   }, [messages, isGenerating, containerRef]);
-
-  const handleCopy = (msgId: string, text: string) => {
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).catch(() => {});
-    }
-    setCopiedMsgId(msgId);
-    onCopyMessage?.(text, msgId);
-    setTimeout(() => setCopiedMsgId(null), 2000);
-  };
 
   return (
     <div
@@ -210,21 +218,21 @@ export function UnifiedAssistantMessageList({
 
               {/* Action Toolbar */}
               {!isStreaming && Boolean(message.content) && (
-                <div className="flex items-center gap-1.5 pt-1 text-muted dark:text-zinc-500 text-xs">
-                  <button
-                    type="button"
-                    data-testid={`copy-msg-btn-${message.id}`}
-                    onClick={() => handleCopy(message.id, message.content)}
-                    title="Sao chép câu trả lời"
-                    className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#252320] border border-transparent hover:border-[#e5dfd4] dark:hover:border-[#38332c] hover:text-ink dark:hover:text-zinc-200 transition-all cursor-pointer"
-                  >
-                    {copiedMsgId === message.id ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-500" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
+                <MessageActionBar
+                  messageId={message.id}
+                  content={message.content}
+                  targetType={feedbackTargetType}
+                  initialFeedback={message.feedback ?? null}
+                  enableRetryOnDislike={enableRetryOnDislike}
+                  onCopyMessage={onCopyMessage}
+                  onFeedbackChange={onFeedbackChange}
+                  onRetryWithFeedback={
+                    onRetryWithFeedback
+                      ? (category, details) =>
+                          onRetryWithFeedback(message, category, details)
+                      : undefined
+                  }
+                />
               )}
             </div>
           </div>

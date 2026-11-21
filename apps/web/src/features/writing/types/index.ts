@@ -1,6 +1,7 @@
 /**
  * TypeScript Interfaces and Types for Academic Writing & LaTeX Compilation (Module 2).
  */
+import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
 
 export type DraftFormat = "latex" | "markdown";
 
@@ -215,6 +216,7 @@ export interface DraftMessageItem {
   worked_seconds?: number | null;
   workedSeconds?: number;
   created_at: string;
+  feedback?: FeedbackSummary | null;
 }
 
 // =============================================================================

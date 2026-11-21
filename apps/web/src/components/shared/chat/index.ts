@@ -53,5 +53,20 @@ export {
   type ComposerCommandMenuProps,
 } from "./ComposerCommandMenu";
 
-export { stripCitationMarkupForCopy } from "./copy-utils";
+export {
+  stripCitationMarkupForCopy,
+  findPrecedingUserPrompt,
+} from "./copy-utils";
+
+export {
+  FeedbackModal,
+  type FeedbackModalProps,
+  type FeedbackModalSubmitPayload,
+} from "./FeedbackModal";
+
+export {
+  MessageActionBar,
+  type MessageActionBarProps,
+} from "./MessageActionBar";
+
 

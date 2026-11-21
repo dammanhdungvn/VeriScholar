@@ -1,9 +1,14 @@
-import { useRef, useEffect, useState } from "react";
-import { Copy, Check, ThumbsUp, ThumbsDown, Square, Sparkles, User } from "lucide-react";
+import { useRef, useEffect } from "react";
+import { Square, Sparkles, User } from "lucide-react";
 import type { ChatMessage } from "@/types/dashboard";
+import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { TypingWaveIndicator } from "@/components/shared/TypingWaveIndicator";
-import { ThinkingBlock } from "@/components/shared/chat";
+import {
+  findPrecedingUserPrompt,
+  MessageActionBar,
+  ThinkingBlock,
+} from "@/components/shared/chat";
 import { PresuppositionBanner } from "./PresuppositionBanner";
 import { DashboardChatInputBox } from "./DashboardChatInputBox";
 import { useDashboardStore } from "../stores/useDashboardStore";
@@ -18,6 +23,12 @@ interface DashboardChatStreamViewProps {
   onStopGeneration: () => void;
   onUploadFile?: (file: File) => void;
   onOpenReferences?: () => void;
+  onFeedbackChange?: (messageId: string, feedback: FeedbackSummary | null) => void;
+  onRetryWithFeedback?: (
+    message: ChatMessage,
+    category: string | null,
+    details: string | null
+  ) => void | Promise<void>;
 }
 
 export function DashboardChatStreamView({
@@ -29,10 +40,11 @@ export function DashboardChatStreamView({
   onStopGeneration,
   onUploadFile,
   onOpenReferences: _onOpenReferences,
+  onFeedbackChange,
+  onRetryWithFeedback,
 }: DashboardChatStreamViewProps) {
   const setActiveBbox = useDashboardStore((s) => s.setActiveBbox);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   // Auto scroll to bottom when messages update
   useEffect(() => {
@@ -40,12 +52,6 @@ export function DashboardChatStreamView({
       scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
     }
   }, [messages, isGenerating]);
-
-  const handleCopy = (msgId: string, text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedMsgId(msgId);
-    setTimeout(() => setCopiedMsgId(null), 2000);
-  };
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#faf9f5] dark:bg-[#181715] select-text relative">
@@ -200,35 +206,28 @@ export function DashboardChatStreamView({
                 />
 
                 {/* Action Toolbar */}
-                {!message.is_streaming && (
-                  <div className="flex items-center gap-1.5 pt-1.5 text-muted dark:text-zinc-500 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(message.id, message.content)}
-                      title="Sao chép câu trả lời"
-                      className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#252320] border border-transparent hover:border-[#e5dfd4] dark:hover:border-[#38332c] hover:text-ink dark:hover:text-zinc-200 transition-all cursor-pointer"
-                    >
-                      {copiedMsgId === message.id ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-500" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      title="Hữu ích"
-                      className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#252320] border border-transparent hover:border-[#e5dfd4] dark:hover:border-[#38332c] hover:text-ink dark:hover:text-zinc-200 transition-all cursor-pointer"
-                    >
-                      <ThumbsUp className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title="Chưa chính xác"
-                      className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#252320] border border-transparent hover:border-[#e5dfd4] dark:hover:border-[#38332c] hover:text-ink dark:hover:text-zinc-200 transition-all cursor-pointer"
-                    >
-                      <ThumbsDown className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                {!message.is_streaming && Boolean(message.content) && (
+                  <MessageActionBar
+                    messageId={message.turn_id || message.id}
+                    content={message.content}
+                    targetType="session_turn"
+                    initialFeedback={message.feedback ?? null}
+                    enableRetryOnDislike={true}
+                    onFeedbackChange={onFeedbackChange}
+                    onRetryWithFeedback={async (category, details) => {
+                      if (onRetryWithFeedback) {
+                        await onRetryWithFeedback(message, category, details);
+                        return;
+                      }
+                      const precedingPrompt = findPrecedingUserPrompt(
+                        messages,
+                        message.id
+                      );
+                      if (precedingPrompt) {
+                        onSend(precedingPrompt);
+                      }
+                    }}
+                  />
                 )}
               </div>
             </div>

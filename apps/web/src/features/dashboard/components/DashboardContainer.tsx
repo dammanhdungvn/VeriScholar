@@ -1,6 +1,8 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { findPrecedingUserPrompt } from "@/components/shared/chat";
+import type { ChatMessage } from "@/types/dashboard";
 import { DASHBOARD_QUERY_KEYS } from "../hooks/useDashboardQueries";
 import { DashboardTaskbar } from "./DashboardTaskbar";
 import { LibraryWorkspaceView } from "@/features/library/components/LibraryWorkspaceView";
@@ -68,6 +70,7 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
     stopGeneration,
     resetChat,
     loadExistingSession,
+    updateMessageFeedback,
   } = useStreamingChat({
     activeSessionId: effectiveSessionId,
     onSessionCreated: (newId) => {
@@ -75,6 +78,23 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
       navigate(`/reading/${newId}`, { replace: true });
     },
   });
+
+  const handleRetryWithFeedback = useCallback(
+    async (
+      message: ChatMessage,
+      category: string | null,
+      details: string | null
+    ) => {
+      const precedingQuestion = findPrecedingUserPrompt(messages, message.id);
+      if (!precedingQuestion) return;
+      await sendMessage(precedingQuestion, undefined, effectiveSessionId, {
+        category: category ?? null,
+        details: details ?? null,
+        reference_message_id: message.turn_id || message.id,
+      });
+    },
+    [messages, sendMessage, effectiveSessionId]
+  );
 
   // Query session detail when routeSessionId is present
   const { data: sessionDetailRes } = useSessionDetail(routeSessionId);
@@ -476,6 +496,8 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
               onStopGeneration={stopGeneration}
               onUploadFile={handleFileUpload}
               onResetChat={resetChat}
+              onFeedbackChange={updateMessageFeedback}
+              onRetryWithFeedback={handleRetryWithFeedback}
               sessionId={activeSession?.id || effectiveSessionId}
               sessionTitle={activeSession?.title || (documentTitle ? `Nghiên cứu: ${documentTitle}` : undefined)}
               sessionVersion={activeSession?.version}

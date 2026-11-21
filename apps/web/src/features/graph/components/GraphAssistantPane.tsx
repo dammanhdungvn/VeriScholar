@@ -19,11 +19,16 @@ import {
   UnifiedAssistantComposer,
   WorkspaceThreadSwitcher,
   useRafStreamBuffer,
+  findPrecedingUserPrompt,
   type TimelineEventItem,
   type UnifiedChatMessage,
   type UnifiedChatMessageToolCall,
   type PromptHint,
 } from "@/components/shared/chat";
+import type {
+  FeedbackContextPayload,
+  FeedbackSummary,
+} from "@/features/feedback/api/feedbackApi";
 
 export interface GraphAssistantPaneProps {
   isOpen: boolean;
@@ -160,7 +165,16 @@ export function GraphAssistantPane({
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const createdThreadDuringStreamRef = useRef<string | null>(null);
-  const handleSendPromptRef = useRef<(promptToSend?: string) => Promise<void>>(() => Promise.resolve());
+  const handleSendPromptRef = useRef<
+    (
+      promptToSend?: string,
+      options?: {
+        activeSkill?: string | null;
+        mentions?: string[];
+        feedbackContext?: FeedbackContextPayload | null;
+      }
+    ) => Promise<void>
+  >(() => Promise.resolve());
 
   const fetchThreads = useCallback(async () => {
     if (!isOpen || typeof libraryApi.listGraphThreads !== "function") return;
@@ -246,6 +260,7 @@ export function GraphAssistantPane({
                   toolCalls: parsedTools,
                   spotlightData: m.spotlight_data || undefined,
                   arxivPapers: Array.isArray(m.arxiv_candidates) ? m.arxiv_candidates : undefined,
+                  feedback: m.feedback ?? null,
                   created_at: m.created_at,
                 };
               })
@@ -317,12 +332,20 @@ export function GraphAssistantPane({
     }
   };
 
-  const handleSendPrompt = async (promptToSend?: string) => {
+  const handleSendPrompt = async (
+    promptToSend?: string,
+    options?: {
+      activeSkill?: string | null;
+      mentions?: string[];
+      feedbackContext?: FeedbackContextPayload | null;
+    }
+  ) => {
     const prompt = (promptToSend || inputPrompt).trim();
     if (!prompt || isStreaming) return;
 
     const userMessageId = `user-${Date.now()}`;
     const assistantMessageId = `asst-${Date.now()}`;
+    let resolvedAssistantId = assistantMessageId;
 
     const newUserMsg: GraphChatMessage = {
       id: userMessageId,
@@ -362,6 +385,9 @@ export function GraphAssistantPane({
           history: messages
             .filter((m) => m.role === "user" || m.role === "assistant")
             .map((m) => ({ role: m.role, content: m.content })),
+          ...(options?.feedbackContext
+            ? { feedback_context: options.feedbackContext }
+            : {}),
         },
         {
           signal: controller.signal,
@@ -379,10 +405,10 @@ export function GraphAssistantPane({
           },
           onReasoning: (content) => {
             setMessages((prev) => {
-              const target = prev.find((m) => m.id === assistantMessageId);
+              const target = prev.find((m) => m.id === resolvedAssistantId);
               if (!target || target.isThinkingActive) return prev;
               return prev.map((msg) =>
-                msg.id === assistantMessageId ? { ...msg, isThinkingActive: true } : msg
+                msg.id === resolvedAssistantId ? { ...msg, isThinkingActive: true } : msg
               );
             });
             rafBuffer.enqueue("thought", content);
@@ -391,7 +417,7 @@ export function GraphAssistantPane({
             rafBuffer.flushAll();
             setMessages((prev) =>
               prev.map((msg) =>
-                msg.id === assistantMessageId
+                msg.id === resolvedAssistantId
                   ? {
                       ...msg,
                       isThinkingActive: false,
@@ -406,7 +432,7 @@ export function GraphAssistantPane({
             rafBuffer.flushAll();
             setMessages((prev) =>
               prev.map((msg) => {
-                if (msg.id !== assistantMessageId) return msg;
+                if (msg.id !== resolvedAssistantId) return msg;
                 const currentEvents = msg.timelineEvents ? [...msg.timelineEvents] : [];
                 const existingIdx = currentEvents.findIndex((e) =>
                   item.id ? e.id === item.id : e.seq !== undefined && e.seq === item.seq
@@ -439,7 +465,7 @@ export function GraphAssistantPane({
             };
             setMessages((prev) =>
               prev.map((msg) =>
-                msg.id === assistantMessageId
+                msg.id === resolvedAssistantId
                   ? {
                       ...msg,
                       isThinkingActive: false,
@@ -456,7 +482,7 @@ export function GraphAssistantPane({
 
             setMessages((prev) =>
               prev.map((msg) => {
-                if (msg.id !== assistantMessageId) return msg;
+                if (msg.id !== resolvedAssistantId) return msg;
                 const updatedTools = (msg.toolCalls || []).map((t) =>
                   t.name.includes(toolName) || t.name === getToolDisplayInfo(toolName)
                     ? { ...t, status: "done" as const, result }
@@ -481,7 +507,7 @@ export function GraphAssistantPane({
             onSpotlight?.(payload);
             setMessages((prev) =>
               prev.map((msg) =>
-                msg.id === assistantMessageId
+                msg.id === resolvedAssistantId
                   ? { ...msg, spotlightData: payload }
                   : msg
               )
@@ -492,10 +518,10 @@ export function GraphAssistantPane({
           },
           onDelta: (content) => {
             setMessages((prev) => {
-              const target = prev.find((m) => m.id === assistantMessageId);
+              const target = prev.find((m) => m.id === resolvedAssistantId);
               if (!target || !target.isThinkingActive) return prev;
               return prev.map((msg) =>
-                msg.id === assistantMessageId ? { ...msg, isThinkingActive: false } : msg
+                msg.id === resolvedAssistantId ? { ...msg, isThinkingActive: false } : msg
               );
             });
             rafBuffer.enqueue("content", content);
@@ -503,12 +529,19 @@ export function GraphAssistantPane({
           onDone: (data) => {
             rafBuffer.flushAll();
             setIsStreaming(false);
+            const prevId = resolvedAssistantId;
+            const nextId =
+              typeof data?.message_id === "string" && data.message_id.trim()
+                ? data.message_id.trim()
+                : prevId;
+            resolvedAssistantId = nextId;
             setMessages((prev) =>
               prev.map((msg) => {
-                if (msg.id !== assistantMessageId) return msg;
+                if (msg.id !== prevId) return msg;
                 const finalAnswer = data?.final_answer ?? data?.answer ?? data?.content;
                 return {
                   ...msg,
+                  id: nextId,
                   content:
                     !msg.content && typeof finalAnswer === "string" && finalAnswer
                       ? finalAnswer
@@ -532,7 +565,7 @@ export function GraphAssistantPane({
             rafBuffer.flushAll();
             setMessages((prev) =>
               prev.map((msg) =>
-                msg.id === assistantMessageId
+                msg.id === resolvedAssistantId
                   ? {
                       ...msg,
                       content:
@@ -555,7 +588,7 @@ export function GraphAssistantPane({
         rafBuffer.flushAll();
         setMessages((prev) =>
           prev.map((msg) =>
-            msg.id === assistantMessageId
+            msg.id === resolvedAssistantId
               ? {
                   ...msg,
                   content:
@@ -573,7 +606,7 @@ export function GraphAssistantPane({
       rafBuffer.flushAll();
       setMessages((prev) =>
         prev.map((msg) =>
-          msg.id === assistantMessageId &&
+          msg.id === resolvedAssistantId &&
           (msg.isStreaming || msg.is_streaming || msg.isThinkingActive)
             ? {
                 ...msg,
@@ -589,6 +622,31 @@ export function GraphAssistantPane({
     }
   };
   handleSendPromptRef.current = handleSendPrompt;
+
+  const handleFeedbackChange = useCallback(
+    (messageId: string, feedback: FeedbackSummary | null) => {
+      setMessages((prev) =>
+        prev.map((msg) => (msg.id === messageId ? { ...msg, feedback } : msg))
+      );
+    },
+    []
+  );
+
+  const handleRetryWithFeedback = async (
+    message: UnifiedChatMessage,
+    category: string | null,
+    details: string | null
+  ) => {
+    const precedingPrompt = findPrecedingUserPrompt(messages, message.id);
+    if (!precedingPrompt) return;
+    await handleSendPrompt(precedingPrompt, {
+      feedbackContext: {
+        category: category ?? null,
+        details: details ?? null,
+        reference_message_id: message.id,
+      },
+    });
+  };
 
   const renderMessageExtras = (message: UnifiedChatMessage) => {
     const msg = message as GraphChatMessage;
@@ -758,6 +816,10 @@ export function GraphAssistantPane({
         assistantName="Graph Agent"
         userName="You"
         onWikilinkClick={handleWikilinkClick}
+        feedbackTargetType="graph_message"
+        enableRetryOnDislike={true}
+        onFeedbackChange={handleFeedbackChange}
+        onRetryWithFeedback={handleRetryWithFeedback}
         emptyStateProps={{
           title: "Socratic Graph Assistant",
           subtitle: "Explore knowledge graph lineages, detect research gaps, and discover arXiv papers.",

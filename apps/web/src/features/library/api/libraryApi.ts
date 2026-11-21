@@ -2,6 +2,7 @@ import { apiClient, resolveApiUrl } from "@/lib/api-client";
 import { AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
 import { documentsApi } from "@/features/documents/api/documentsApi";
 import type { TimelineEventItem } from "@/components/shared/chat";
+import type { FeedbackContextPayload } from "@/features/feedback/api/feedbackApi";
 import type {
   GraphQueryRequest,
   GraphQueryResponseData,
@@ -262,6 +263,7 @@ export const libraryApi = {
       folder_id?: string | null;
       thread_id?: string | null;
       history?: Array<{ role: string; content: string }>;
+      feedback_context?: FeedbackContextPayload | null;
     },
     callbacks: {
       onThreadCreated?: (payload: {
