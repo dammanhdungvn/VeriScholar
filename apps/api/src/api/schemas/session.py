@@ -5,6 +5,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from api.schemas.envelope import PaginatedResponseEnvelope, SingleResponseEnvelope
+from api.services.feedback_service import FeedbackContextPayload, FeedbackSummary
 from core.domain.value_objects.reasoning_effort import ReasoningEffortLevel
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
@@ -276,6 +277,7 @@ class SessionTurnItem(BaseModel):
     latency_ms: int = 0
     finish_reason: str = "stop"
     created_at: datetime
+    feedback: FeedbackSummary | None = None
 
 
 class SessionTurnListEnvelope(PaginatedResponseEnvelope[SessionTurnItem]):
@@ -318,6 +320,13 @@ class SessionChatMessageRequest(BaseModel):
     interactive_response: dict[str, Any] | None = Field(
         default=None,
         description="Dữ liệu phản hồi tùy chọn (persona_id, quiz) khi chọn thẻ AT-CoT",
+    )
+    feedback_context: FeedbackContextPayload | None = Field(
+        default=None,
+        description=(
+            "Ngữ cảnh phản hồi tiêu cực tùy chọn để hướng dẫn thử lại ở mức system prompt "
+            "(không lưu vào câu hỏi người dùng)"
+        ),
     )
 
 

@@ -313,6 +313,8 @@ theo định dạng Server-Sent Events (`text/event-stream`).
     các bài trong phiên) hoặc `"active_paper"` (chỉ bài báo đang mở).
   - `interactive_response` (dict, Tùy chọn): Dữ liệu phản hồi tùy chọn khi người dùng tương tác
     với thẻ chẩn đoán (`persona_id`, `quiz_answers`, `action_id`) từ AT-CoT Options.
+  - `feedback_context` (object, Tùy chọn): Ngữ cảnh phản hồi tiêu cực (`category`, `details`,
+    `reference_message_id`) chỉ đưa vào system prompt cho lượt thử lại, không lưu vào câu hỏi.
 
 📤 **Đầu ra & Cấu trúc Luồng Sự kiện SSE chuẩn SOTA (`text/event-stream`):**
 Mọi sự kiện SSE được định danh tuần tự bằng `id: <seq_id>`:
@@ -353,7 +355,7 @@ toàn bộ câu hỏi, câu trả lời, và danh sách trích dẫn dẫn chứ
 
 📤 **Đầu ra & Dữ liệu phản hồi:**
 - `HTTP 200 OK`: `SessionTurnListEnvelope` chứa danh sách các lượt hỏi đáp theo thứ tự thời
-  gian tăng dần kèm đầy đủ trích dẫn và toạ độ Bounding Boxes.
+  gian tăng dần kèm đầy đủ trích dẫn, toạ độ Bounding Boxes, và trạng thái phản hồi `feedback`.
 
 🤖 **Chỉ dẫn tự động hóa cho AI Agent:**
 Gọi endpoint này để nạp lại toàn bộ ngữ cảnh hội thoại trước đó khi tiếp tục phiên làm việc

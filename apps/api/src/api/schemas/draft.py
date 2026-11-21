@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
+from api.services.feedback_service import FeedbackSummary
 from core.domain.value_objects.reasoning_effort import ReasoningEffortLevel
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -384,6 +385,7 @@ class DraftMessageItem(BaseModel):
     thought_duration_seconds: float | None = None
     worked_seconds: float | None = None
     created_at: datetime
+    feedback: FeedbackSummary | None = None
 
 
 class DraftSyncTexForwardRequest(BaseModel):

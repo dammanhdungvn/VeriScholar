@@ -37,6 +37,65 @@ def get_active_trace_context() -> dict[str, Any] | None:
     return _active_trace_context.get()
 
 
+def _clean_trace_id(val: Any) -> str | None:
+    """Return a trimmed string trace_id (<= 64 chars) or None for non-strings/mocks."""
+    if isinstance(val, str):
+        cleaned = val.strip()
+        if cleaned:
+            return cleaned[:64]
+    return None
+
+
+def resolve_active_trace_id(
+    ai_tracing: Any = None,
+    span: Any = None,
+) -> str | None:
+    """Resolve the active Langfuse/OTel trace_id from span, tracing service, or contextvar."""
+    if span is not None:
+        tid = _clean_trace_id(getattr(span, "trace_id", None))
+        if tid:
+            return tid
+        raw_span = getattr(span, "_raw_span", None)
+        if raw_span is not None:
+            tid = _clean_trace_id(getattr(raw_span, "trace_id", None))
+            if tid:
+                return tid
+        span_ctx = getattr(span, "context", None)
+        if isinstance(span_ctx, Mapping):
+            tid = _clean_trace_id(span_ctx.get("trace_id"))
+            if tid:
+                return tid
+
+    if ai_tracing is not None:
+        client = getattr(ai_tracing, "client", None)
+        if client is not None:
+            client_get_tid = getattr(client, "get_current_trace_id", None)
+            if callable(client_get_tid):
+                try:
+                    tid = _clean_trace_id(client_get_tid())
+                    if tid:
+                        return tid
+                except Exception:
+                    pass
+        # Support mocked ai_tracing services exposing get_current_trace_id directly
+        svc_get_tid = getattr(ai_tracing, "get_current_trace_id", None)
+        if callable(svc_get_tid) and not isinstance(ai_tracing, AITracingService):
+            try:
+                tid = _clean_trace_id(svc_get_tid())
+                if tid:
+                    return tid
+            except Exception:
+                pass
+
+    active = _active_trace_context.get()
+    if isinstance(active, Mapping):
+        tid = _clean_trace_id(active.get("trace_id"))
+        if tid:
+            return tid
+
+    return None
+
+
 # Sensitive text scrubbing patterns
 _BEARER_PATTERN = re.compile(r"Bearer\s+[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE)
 _OPENAI_KEY_PATTERN = re.compile(r"sk-[a-zA-Z0-9_\-]{16,}")
@@ -110,6 +169,7 @@ class BaseTraceSpan(AbstractContextManager, AbstractAsyncContextManager):
         self.user_id = user_id
         self.tags = tags
         self.version = version
+        self.trace_id: str | None = None
 
     def set_input(self, input_data: Any) -> None:
         pass
@@ -202,6 +262,8 @@ class NoOpTraceSpan(BaseTraceSpan):
             version=version,
         )
         self.context = context
+        if isinstance(context, Mapping):
+            self.trace_id = _clean_trace_id(context.get("trace_id"))
         self._token: Any = None
 
     def __enter__(self) -> "NoOpTraceSpan":
@@ -303,6 +365,19 @@ class LangfuseTraceSpan(BaseTraceSpan):
                 version=self.version,
             )
             self._raw_span = self._cm.__enter__()
+
+            resolved_tid = _clean_trace_id(getattr(self._raw_span, "trace_id", None))
+            if not resolved_tid:
+                get_tid = getattr(self.client, "get_current_trace_id", None)
+                if callable(get_tid):
+                    try:
+                        resolved_tid = _clean_trace_id(get_tid())
+                    except Exception:
+                        resolved_tid = None
+            if resolved_tid:
+                self.trace_id = resolved_tid
+                if isinstance(self.context, dict):
+                    self.context["trace_id"] = resolved_tid
 
             # Propagate first-class OpenTelemetry attributes for Langfuse
             # users/sessions/tags dashboards
@@ -897,6 +972,10 @@ class AITracingService:
             model_parameters=model_parameters,
             usage_details=usage_details,
         )
+
+    def get_current_trace_id(self, span: Any = None) -> str | None:
+        """Resolve active trace_id from the given span, Langfuse client, or active context."""
+        return resolve_active_trace_id(ai_tracing=self, span=span)
 
     def record_score(
         self,

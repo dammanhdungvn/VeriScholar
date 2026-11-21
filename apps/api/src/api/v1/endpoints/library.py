@@ -23,7 +23,7 @@ from api.db.models.reference import ReferenceItemModel
 from api.db.models.session import ResearchSessionModel
 from api.db.models.user import UserModel
 from api.db.session import get_db
-from api.deps import get_current_user, get_graph_rag_service
+from api.deps import get_ai_tracing_service, get_current_user, get_graph_rag_service
 from api.schemas.envelope import ResponseMeta, SingleResponseEnvelope
 from api.schemas.error import ErrorResponse
 from api.schemas.library import (
@@ -35,6 +35,13 @@ from api.schemas.library import (
     LibraryGraphNode,
     LibraryGraphResponseData,
     LibraryGraphResponseEnvelope,
+)
+from api.services.ai_tracing_service import AITracingService, resolve_active_trace_id
+from api.services.feedback_service import (
+    FeedbackContextPayload,
+    FeedbackService,
+    FeedbackSummary,
+    build_retry_system_directive,
 )
 from api.services.graph_community_service import GraphCommunityService
 from api.services.graph_rag_router import GraphRAGRouter
@@ -661,6 +668,13 @@ class GraphChatStreamRequest(BaseModel):
     history: list[dict[str, Any]] = Field(
         default_factory=list, description="Prior conversation messages."
     )
+    feedback_context: FeedbackContextPayload | None = Field(
+        default=None,
+        description=(
+            "Optional negative feedback context used as a system-only retry directive "
+            "(never persisted into user messages)."
+        ),
+    )
 
 
 class GraphThreadCreateRequest(BaseModel):
@@ -704,6 +718,7 @@ class GraphMessageItem(BaseModel):
     thought_duration_seconds: float | None = None
     worked_seconds: float | None = None
     created_at: datetime
+    feedback: FeedbackSummary | None = None
 
 
 @router.get(
@@ -857,7 +872,24 @@ async def list_graph_thread_messages(
     )
     result = await db.execute(stmt)
     messages = list(result.scalars().all())
-    return SingleResponseEnvelope(data=[GraphMessageItem.model_validate(m) for m in messages])
+    assistant_ids = [m.id for m in messages if m.role == "assistant"]
+    feedback_map = (
+        await FeedbackService.get_feedback_map(
+            db,
+            current_user.id,
+            "graph_message",
+            assistant_ids,
+        )
+        if assistant_ids
+        else {}
+    )
+    items = [
+        GraphMessageItem.model_validate(m).model_copy(
+            update={"feedback": feedback_map.get(m.id) if m.role == "assistant" else None}
+        )
+        for m in messages
+    ]
+    return SingleResponseEnvelope(data=items)
 
 
 @router.post(
@@ -882,6 +914,7 @@ async def stream_graph_chat(
     current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     graph_rag_service: GraphRAGService = Depends(get_graph_rag_service),
+    ai_tracing: AITracingService = Depends(get_ai_tracing_service),
 ) -> StreamingResponse:
     """Stream chat session with GraphAgent emitting canvas spotlighting and wiki events."""
     is_mock = isinstance(db, (Mock, MagicMock, AsyncMock)) or hasattr(db, "_mock_return_value")
@@ -968,6 +1001,8 @@ async def stream_graph_chat(
         model=request.model,
         reasoning_effort=request.reasoning_effort,
     )
+    retry_directive = build_retry_system_directive(request.feedback_context)
+    active_tracing = ai_tracing or getattr(graph_rag_service, "ai_tracing", None)
 
     async def sse_stream():
         # Emit event: thread first
@@ -979,6 +1014,9 @@ async def stream_graph_chat(
         }
         yield f"event: thread\ndata: {json.dumps(thread_payload, ensure_ascii=False)}\n\n"
 
+        assistant_msg_id = uuid4()
+        persisted = False
+
         reasoning_tokens: list[str] = []
         content_tokens: list[str] = []
         final_answer: str | None = None
@@ -989,6 +1027,100 @@ async def stream_graph_chat(
         thought_duration_seconds: float | None = None
         worked_seconds: float | None = None
 
+        trace_span = None
+        entered_trace_span = False
+        if active_tracing is not None and callable(getattr(active_tracing, "trace", None)):
+            try:
+                trace_span = active_tracing.trace(
+                    name="graph_chat",
+                    session_id=thread.id,
+                    user_id=current_user.id,
+                    metadata={
+                        "workspace_type": "graph",
+                        "folder_id": str(effective_folder_id) if effective_folder_id else None,
+                    },
+                    input=request.message,
+                )
+                if trace_span is not None and hasattr(trace_span, "__enter__"):
+                    trace_span.__enter__()
+                    entered_trace_span = True
+            except Exception as trace_exc:
+                logger.debug("graph_chat_trace_enter_failed", error=str(trace_exc))
+                trace_span = None
+                entered_trace_span = False
+
+        async def _persist_turn() -> None:
+            nonlocal persisted
+            if persisted:
+                return
+            persisted = True
+
+            buffered_reasoning = "".join(reasoning_tokens).strip() or None
+            buffered_content = "".join(content_tokens).strip() or final_answer or "Hoàn thành."
+            active_trace_id = resolve_active_trace_id(
+                ai_tracing=active_tracing,
+                span=trace_span,
+            )
+            user_msg = GraphMessageModel(
+                user_id=current_user.id,
+                thread_id=thread.id,
+                folder_id=effective_folder_id,
+                role="user",
+                content=request.message,
+            )
+            spotlight_data = (
+                spotlight_events[0]
+                if len(spotlight_events) == 1
+                else (spotlight_events if spotlight_events else None)
+            )
+            assistant_msg = GraphMessageModel(
+                id=assistant_msg_id,
+                user_id=current_user.id,
+                thread_id=thread.id,
+                folder_id=effective_folder_id,
+                role="assistant",
+                content=buffered_content,
+                reasoning_trace=buffered_reasoning,
+                tool_calls=tool_calls if tool_calls else None,
+                spotlight_data=spotlight_data,
+                arxiv_candidates=arxiv_candidates if arxiv_candidates else None,
+                timeline_events=timeline_events if timeline_events else None,
+                thought_duration_seconds=(
+                    thought_duration_seconds
+                    if thought_duration_seconds is not None
+                    and (thought_duration_seconds > 0 or buffered_reasoning)
+                    else None
+                ),
+                worked_seconds=worked_seconds,
+                trace_id=active_trace_id,
+            )
+            thread.updated_at = datetime.now(UTC)
+
+            try:
+                if is_mock:
+                    u_res = db.add(user_msg)
+                    if inspect.isawaitable(u_res):
+                        await u_res
+                    a_res = db.add(assistant_msg)
+                    if inspect.isawaitable(a_res):
+                        await a_res
+                elif hasattr(db, "in_transaction") and db.in_transaction():
+                    async with db.begin_nested():
+                        db.add(user_msg)
+                        db.add(assistant_msg)
+                    await db.commit()
+                elif hasattr(db, "begin"):
+                    async with db.begin():
+                        db.add(user_msg)
+                        db.add(assistant_msg)
+                else:
+                    db.add(user_msg)
+                    db.add(assistant_msg)
+                    if hasattr(db, "commit"):
+                        await db.commit()
+            except Exception as db_exc:
+                logger.warning("graph_chat_persistence_failed", error=str(db_exc))
+
         try:
             async for ev in agent.stream_chat(
                 user_id=current_user.id,
@@ -998,6 +1130,7 @@ async def stream_graph_chat(
                 model=request.model,
                 reasoning_effort=request.reasoning_effort,
                 db=db,
+                retry_directive=retry_directive,
             ):
                 ev_name = ev.get("event") or ev.get("type", "message")
                 ev_data = ev.get("data", {})
@@ -1037,6 +1170,9 @@ async def stream_graph_chat(
                         thought_duration_seconds = float(ev_data["thought_duration_seconds"])
                     if isinstance(ev_data.get("worked_seconds"), (int, float)):
                         worked_seconds = float(ev_data["worked_seconds"])
+                    await _persist_turn()
+                    ev_data = dict(ev_data)
+                    ev_data["message_id"] = str(assistant_msg_id)
                 elif ev_name == "tool_call":
                     tool_calls.append(ev_data)
                 elif ev_name == "graph_spotlight":
@@ -1062,65 +1198,12 @@ async def stream_graph_chat(
             err_data = json.dumps({"error": str(exc), "status": "failed"}, ensure_ascii=False)
             yield f"event: error\ndata: {err_data}\n\n"
         finally:
-            buffered_reasoning = "".join(reasoning_tokens).strip() or None
-            buffered_content = "".join(content_tokens).strip() or final_answer or "Hoàn thành."
-            user_msg = GraphMessageModel(
-                user_id=current_user.id,
-                thread_id=thread.id,
-                folder_id=effective_folder_id,
-                role="user",
-                content=request.message,
-            )
-            spotlight_data = (
-                spotlight_events[0]
-                if len(spotlight_events) == 1
-                else (spotlight_events if spotlight_events else None)
-            )
-            assistant_msg = GraphMessageModel(
-                user_id=current_user.id,
-                thread_id=thread.id,
-                folder_id=effective_folder_id,
-                role="assistant",
-                content=buffered_content,
-                reasoning_trace=buffered_reasoning,
-                tool_calls=tool_calls if tool_calls else None,
-                spotlight_data=spotlight_data,
-                arxiv_candidates=arxiv_candidates if arxiv_candidates else None,
-                timeline_events=timeline_events if timeline_events else None,
-                thought_duration_seconds=(
-                    thought_duration_seconds
-                    if thought_duration_seconds is not None
-                    and (thought_duration_seconds > 0 or buffered_reasoning)
-                    else None
-                ),
-                worked_seconds=worked_seconds,
-            )
-            thread.updated_at = datetime.now(UTC)
-
-            try:
-                if is_mock:
-                    u_res = db.add(user_msg)
-                    if inspect.isawaitable(u_res):
-                        await u_res
-                    a_res = db.add(assistant_msg)
-                    if inspect.isawaitable(a_res):
-                        await a_res
-                elif hasattr(db, "in_transaction") and db.in_transaction():
-                    async with db.begin_nested():
-                        db.add(user_msg)
-                        db.add(assistant_msg)
-                    await db.commit()
-                elif hasattr(db, "begin"):
-                    async with db.begin():
-                        db.add(user_msg)
-                        db.add(assistant_msg)
-                else:
-                    db.add(user_msg)
-                    db.add(assistant_msg)
-                    if hasattr(db, "commit"):
-                        await db.commit()
-            except Exception as db_exc:
-                logger.warning("graph_chat_persistence_failed", error=str(db_exc))
+            await _persist_turn()
+            if entered_trace_span and trace_span is not None:
+                try:
+                    trace_span.__exit__(None, None, None)
+                except Exception as exit_exc:
+                    logger.debug("graph_chat_trace_exit_failed", error=str(exit_exc))
 
     return StreamingResponse(
         sse_stream(),

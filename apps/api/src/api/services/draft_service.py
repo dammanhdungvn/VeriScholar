@@ -32,7 +32,7 @@ from api.schemas.draft import (
     DraftAssetResponse,
     UpdateDraftRequest,
 )
-from api.services.ai_tracing_service import AITracingService
+from api.services.ai_tracing_service import AITracingService, resolve_active_trace_id
 from api.services.clsi_latex_compiler import CLSILatexCompiler
 from api.services.skill_manager import SkillManagerService, SkillMetadata, get_skill_manager
 from api.services.writing_workspace_manager import WritingWorkspaceManager
@@ -1522,232 +1522,275 @@ class DraftService:
         worked_seconds: float | None = None
         pdf_cache_updated_from_obs = False
 
+        trace_span = None
+        entered_trace_span = False
+        if self.ai_tracing is not None and callable(getattr(self.ai_tracing, "trace", None)):
+            try:
+                trace_span = self.ai_tracing.trace(
+                    name="draft_chat",
+                    session_id=thread.id,
+                    user_id=user_id,
+                    metadata={
+                        "draft_id": str(draft_id),
+                        "workspace_type": "writing",
+                    },
+                    input=message,
+                )
+                if trace_span is not None and hasattr(trace_span, "__enter__"):
+                    trace_span.__enter__()
+                    entered_trace_span = True
+            except Exception as trace_exc:
+                logger.debug("draft_chat_trace_enter_failed", error=str(trace_exc))
+                trace_span = None
+                entered_trace_span = False
+
         run_method = getattr(agent, "run_stream", agent.run)
         try:
-            async for event in run_method(
-                draft_id=draft_id,
-                user_id=user_id,
-                message=message,
-                main_tex=draft.content,
-                bib_content=draft.bib_content,
-                assets=assets,
-                db=self.db,
-                model=model,
-                reasoning_effort=reasoning_effort,
-                workspace_dir=work_dir,
-                conversation_history=conversation_history,
-                active_skill=active_skill,
-                mentions=mentions,
-            ):
-                ev_type = event.get("type") or event.get("event")
-                ev_data = event.get("data", {})
+            try:
+                async for event in run_method(
+                    draft_id=draft_id,
+                    user_id=user_id,
+                    message=message,
+                    main_tex=draft.content,
+                    bib_content=draft.bib_content,
+                    assets=assets,
+                    db=self.db,
+                    model=model,
+                    reasoning_effort=reasoning_effort,
+                    workspace_dir=work_dir,
+                    conversation_history=conversation_history,
+                    active_skill=active_skill,
+                    mentions=mentions,
+                ):
+                    ev_type = event.get("type") or event.get("event")
+                    ev_data = event.get("data", {})
 
-                if ev_type == "content_update":
-                    target_file = ev_data.get("target_file", "main.tex")
-                    content = ev_data.get("content", "")
-                    if target_file == "main.tex":
-                        final_main_tex = content
-                    elif target_file == "references.bib":
-                        final_bib_content = content
-                    _draft_pdf_cache.pop(draft_id, None)
-                    pdf_cache_updated_from_obs = False
-                elif ev_type == "workspace_sync":
-                    _draft_pdf_cache.pop(draft_id, None)
-                    pdf_cache_updated_from_obs = False
-                elif ev_type == "observation":
-                    if ev_data.get("name") == "run_latex_compiler":
-                        comp_res = ev_data.get("result")
-                        if isinstance(comp_res, dict) and comp_res.get("success"):
-                            _draft_pdf_cache.pop(draft_id, None)
-                            pdf_cache_updated_from_obs = False
-                            pdf_path = comp_res.get("pdf_path")
-                            if pdf_path and os.path.exists(pdf_path):
-                                try:
-                                    with open(pdf_path, "rb") as f:
-                                        _draft_pdf_cache[draft_id] = f.read()
-                                    pdf_cache_updated_from_obs = True
-                                except OSError:
-                                    pass
-                elif ev_type == "compile_attempt":
-                    compile_attempts = ev_data.get("attempt", compile_attempts + 1)
-                    if ev_data.get("success"):
-                        if pdf_cache_updated_from_obs:
-                            pdf_cache_updated_from_obs = False
-                        else:
-                            _draft_pdf_cache.pop(draft_id, None)
-                elif ev_type == "reasoning":
-                    r_text = ev_data.get("text") or ev_data.get("content") or ""
-                    if r_text:
-                        reasoning_trace_parts.append(r_text)
-                elif ev_type == "reasoning_done":
-                    dur = ev_data.get("duration_seconds")
-                    if isinstance(dur, (int, float)):
-                        thought_duration_seconds = round(
-                            (thought_duration_seconds or 0.0) + float(dur), 2
+                    if ev_type == "content_update":
+                        target_file = ev_data.get("target_file", "main.tex")
+                        content = ev_data.get("content", "")
+                        if target_file == "main.tex":
+                            final_main_tex = content
+                        elif target_file == "references.bib":
+                            final_bib_content = content
+                        _draft_pdf_cache.pop(draft_id, None)
+                        pdf_cache_updated_from_obs = False
+                    elif ev_type == "workspace_sync":
+                        _draft_pdf_cache.pop(draft_id, None)
+                        pdf_cache_updated_from_obs = False
+                    elif ev_type == "observation":
+                        if ev_data.get("name") == "run_latex_compiler":
+                            comp_res = ev_data.get("result")
+                            if isinstance(comp_res, dict) and comp_res.get("success"):
+                                _draft_pdf_cache.pop(draft_id, None)
+                                pdf_cache_updated_from_obs = False
+                                pdf_path = comp_res.get("pdf_path")
+                                if pdf_path and os.path.exists(pdf_path):
+                                    try:
+                                        with open(pdf_path, "rb") as f:
+                                            _draft_pdf_cache[draft_id] = f.read()
+                                        pdf_cache_updated_from_obs = True
+                                    except OSError:
+                                        pass
+                    elif ev_type == "compile_attempt":
+                        compile_attempts = ev_data.get("attempt", compile_attempts + 1)
+                        if ev_data.get("success"):
+                            if pdf_cache_updated_from_obs:
+                                pdf_cache_updated_from_obs = False
+                            else:
+                                _draft_pdf_cache.pop(draft_id, None)
+                    elif ev_type == "reasoning":
+                        r_text = ev_data.get("text") or ev_data.get("content") or ""
+                        if r_text:
+                            reasoning_trace_parts.append(r_text)
+                    elif ev_type == "reasoning_done":
+                        dur = ev_data.get("duration_seconds")
+                        if isinstance(dur, (int, float)):
+                            thought_duration_seconds = round(
+                                (thought_duration_seconds or 0.0) + float(dur), 2
+                            )
+                    elif ev_type == "timeline_item":
+                        if ev_data.get("status") in ("done", "error"):
+                            it_id = ev_data.get("id")
+                            existing_idx = next(
+                                (
+                                    i
+                                    for i, x in enumerate(accumulated_timeline_events)
+                                    if x.get("id") == it_id
+                                ),
+                                None,
+                            )
+                            if existing_idx is not None:
+                                accumulated_timeline_events[existing_idx] = ev_data
+                            else:
+                                accumulated_timeline_events.append(ev_data)
+                    elif ev_type == "done":
+                        if "main_tex" in ev_data and ev_data["main_tex"]:
+                            final_main_tex = ev_data["main_tex"]
+                        if "bib_content" in ev_data and ev_data["bib_content"] is not None:
+                            final_bib_content = ev_data["bib_content"]
+                        final_answer = ev_data.get("final_answer")
+                        if "reasoning_trace" in ev_data and ev_data["reasoning_trace"]:
+                            accumulated_reasoning_trace = ev_data["reasoning_trace"]
+                        if "timeline_events" in ev_data and ev_data["timeline_events"]:
+                            accumulated_timeline_events = ev_data["timeline_events"]
+                        if (
+                            "thought_duration_seconds" in ev_data
+                            and ev_data["thought_duration_seconds"] is not None
+                        ):
+                            thought_duration_seconds = float(ev_data["thought_duration_seconds"])
+                        if "worked_seconds" in ev_data and ev_data["worked_seconds"] is not None:
+                            worked_seconds = float(ev_data["worked_seconds"])
+                        done_event = event
+                        continue
+
+                    yield event
+            except Exception:
+                if created_new_thread and not isinstance(self.db, (Mock, MagicMock)):
+                    try:
+                        async with self._transaction():
+                            await self.db.delete(thread)
+                    except Exception as cleanup_exc:
+                        logger.warning(
+                            "writing_orphan_thread_cleanup_failed", error=str(cleanup_exc)
                         )
-                elif ev_type == "timeline_item":
-                    if ev_data.get("status") in ("done", "error"):
-                        it_id = ev_data.get("id")
-                        existing_idx = next(
-                            (
-                                i
-                                for i, x in enumerate(accumulated_timeline_events)
-                                if x.get("id") == it_id
-                            ),
-                            None,
-                        )
-                        if existing_idx is not None:
-                            accumulated_timeline_events[existing_idx] = ev_data
-                        else:
-                            accumulated_timeline_events.append(ev_data)
-                elif ev_type == "done":
-                    if "main_tex" in ev_data and ev_data["main_tex"]:
-                        final_main_tex = ev_data["main_tex"]
-                    if "bib_content" in ev_data and ev_data["bib_content"] is not None:
-                        final_bib_content = ev_data["bib_content"]
-                    final_answer = ev_data.get("final_answer")
-                    if "reasoning_trace" in ev_data and ev_data["reasoning_trace"]:
-                        accumulated_reasoning_trace = ev_data["reasoning_trace"]
-                    if "timeline_events" in ev_data and ev_data["timeline_events"]:
-                        accumulated_timeline_events = ev_data["timeline_events"]
-                    if (
-                        "thought_duration_seconds" in ev_data
-                        and ev_data["thought_duration_seconds"] is not None
-                    ):
-                        thought_duration_seconds = float(ev_data["thought_duration_seconds"])
-                    if "worked_seconds" in ev_data and ev_data["worked_seconds"] is not None:
-                        worked_seconds = float(ev_data["worked_seconds"])
-                    done_event = event
-                    continue
+                raise
 
-                yield event
-        except Exception:
-            if created_new_thread and not isinstance(self.db, (Mock, MagicMock)):
-                try:
-                    async with self._transaction():
-                        await self.db.delete(thread)
-                except Exception as cleanup_exc:
-                    logger.warning("writing_orphan_thread_cleanup_failed", error=str(cleanup_exc))
-            raise
+            if not accumulated_reasoning_trace and reasoning_trace_parts:
+                accumulated_reasoning_trace = "".join(reasoning_trace_parts).strip()
 
-        if not accumulated_reasoning_trace and reasoning_trace_parts:
-            accumulated_reasoning_trace = "".join(reasoning_trace_parts).strip()
+            # Reconcile root references.bib state against disk if moved, deleted, or created
+            root_bib_absent_after_turn = False
+            if work_dir_path.is_dir():
+                post_bib_path = work_dir_path / "references.bib"
+                if not post_bib_path.exists():
+                    root_bib_absent_after_turn = True
+                    final_bib_content = ""
+                elif post_bib_path.is_file():
+                    try:
+                        disk_bib = post_bib_path.read_text(encoding="utf-8", errors="replace")
+                        if not pre_turn_had_root_bib or disk_bib != pre_turn_bib:
+                            final_bib_content = disk_bib
+                    except OSError:
+                        pass
 
-        # Reconcile root references.bib state against disk if moved, deleted, or created during turn
-        root_bib_absent_after_turn = False
-        if work_dir_path.is_dir():
-            post_bib_path = work_dir_path / "references.bib"
-            if not post_bib_path.exists():
-                root_bib_absent_after_turn = True
-                final_bib_content = ""
-            elif post_bib_path.is_file():
-                try:
-                    disk_bib = post_bib_path.read_text(encoding="utf-8", errors="replace")
-                    if not pre_turn_had_root_bib or disk_bib != pre_turn_bib:
-                        final_bib_content = disk_bib
-                except OSError:
-                    pass
+            # Compute subfile deltas for undo snapshot
+            subfile_deltas = self._compute_workspace_subfile_deltas(work_dir, pre_turn_subfiles)
 
-        # Compute subfile deltas for undo snapshot
-        subfile_deltas = self._compute_workspace_subfile_deltas(work_dir, pre_turn_subfiles)
-
-        # Post-execution persistence & asset reconciliation
-        storage_paths_to_unlink: list[str] = []
-        async with self._transaction():
-            storage_paths_to_unlink = await self._reconcile_draft_assets_after_turn(
-                draft_id=draft_id,
-                work_dir=work_dir,
-                pre_turn_binary_hashes=pre_turn_binary_hashes,
+            # Capture active trace_id before persisting assistant turn
+            active_trace_id = resolve_active_trace_id(
+                ai_tracing=self.ai_tracing,
+                span=trace_span,
             )
-            draft.previous_snapshot = {
-                "undo": {
-                    "content": pre_turn_content,
-                    "bib_content": pre_turn_bib,
-                    "files": subfile_deltas,
-                    "version": pre_turn_version,
-                    "saved_at": datetime.now(UTC).isoformat(),
-                },
-                "redo": None,
-            }
-            draft.content = final_main_tex
-            draft.bib_content = final_bib_content
-            draft.version += 1
-            draft.updated_at = datetime.now(UTC)
+            assistant_msg_id = uuid4()
 
-            # Record user turn
-            user_msg = DraftMessageModel(
-                user_id=user_id,
-                draft_id=draft_id,
-                thread_id=thread.id,
-                role="user",
-                content=message,
+            # Post-execution persistence & asset reconciliation
+            storage_paths_to_unlink: list[str] = []
+            async with self._transaction():
+                storage_paths_to_unlink = await self._reconcile_draft_assets_after_turn(
+                    draft_id=draft_id,
+                    work_dir=work_dir,
+                    pre_turn_binary_hashes=pre_turn_binary_hashes,
+                )
+                draft.previous_snapshot = {
+                    "undo": {
+                        "content": pre_turn_content,
+                        "bib_content": pre_turn_bib,
+                        "files": subfile_deltas,
+                        "version": pre_turn_version,
+                        "saved_at": datetime.now(UTC).isoformat(),
+                    },
+                    "redo": None,
+                }
+                draft.content = final_main_tex
+                draft.bib_content = final_bib_content
+                draft.version += 1
+                draft.updated_at = datetime.now(UTC)
+
+                # Record user turn
+                user_msg = DraftMessageModel(
+                    user_id=user_id,
+                    draft_id=draft_id,
+                    thread_id=thread.id,
+                    role="user",
+                    content=message,
+                )
+                self.db.add(user_msg)
+
+                # Record assistant turn
+                assistant_msg = DraftMessageModel(
+                    id=assistant_msg_id,
+                    user_id=user_id,
+                    draft_id=draft_id,
+                    thread_id=thread.id,
+                    role="assistant",
+                    content=final_answer or "Hoàn thành.",
+                    compile_attempts=compile_attempts,
+                    reasoning_trace=accumulated_reasoning_trace or None,
+                    timeline_events=accumulated_timeline_events or None,
+                    thought_duration_seconds=(
+                        thought_duration_seconds
+                        if thought_duration_seconds is not None
+                        and (thought_duration_seconds > 0 or accumulated_reasoning_trace)
+                        else None
+                    ),
+                    worked_seconds=worked_seconds,
+                    trace_id=active_trace_id,
+                )
+                self.db.add(assistant_msg)
+                thread.updated_at = datetime.now(UTC)
+
+            if storage_paths_to_unlink:
+                _unlink_storage_paths(storage_paths_to_unlink)
+
+            await self.db.refresh(draft)
+            if not isinstance(self.db, (Mock, MagicMock)) and hasattr(self.db, "refresh"):
+                await self.db.refresh(assistant_msg)
+
+            # Sync root files on disk under workspace lock via atomic write so disk stays
+            # in sync with committed DB content without resurrecting references.bib if it
+            # was moved or deleted during the turn.
+            await self.workspace_manager.ensure_workspace(
+                draft,
+                sync_root_tex=True,
+                sync_root_bib=not root_bib_absent_after_turn,
             )
-            self.db.add(user_msg)
 
-            # Record assistant turn
-            assistant_msg = DraftMessageModel(
-                user_id=user_id,
-                draft_id=draft_id,
-                thread_id=thread.id,
-                role="assistant",
-                content=final_answer or "Hoàn thành.",
+            if done_event is None:
+                done_event = {
+                    "event": "done",
+                    "type": "done",
+                    "data": {
+                        "final_answer": final_answer or "Hoàn thành.",
+                        "success": True,
+                        "compile_count": compile_attempts,
+                    },
+                }
+
+            done_data = done_event.setdefault("data", {})
+            done_data["message_id"] = str(assistant_msg.id)
+            done_data["version"] = draft.version
+            done_data["previous_snapshot"] = draft.previous_snapshot
+            done_data["main_tex"] = final_main_tex
+            done_data["bib_content"] = final_bib_content
+            done_data["reasoning_trace"] = accumulated_reasoning_trace
+            done_data["timeline_events"] = accumulated_timeline_events
+            done_data["thought_duration_seconds"] = (
+                thought_duration_seconds if thought_duration_seconds is not None else 0.0
+            )
+            done_data["worked_seconds"] = worked_seconds if worked_seconds is not None else 0.0
+            yield done_event
+            logger.info(
+                "draft_stream_completed",
+                draft_id=str(draft_id),
+                new_version=draft.version,
                 compile_attempts=compile_attempts,
-                reasoning_trace=accumulated_reasoning_trace or None,
-                timeline_events=accumulated_timeline_events or None,
-                thought_duration_seconds=(
-                    thought_duration_seconds
-                    if thought_duration_seconds is not None
-                    and (thought_duration_seconds > 0 or accumulated_reasoning_trace)
-                    else None
-                ),
-                worked_seconds=worked_seconds,
             )
-            self.db.add(assistant_msg)
-            thread.updated_at = datetime.now(UTC)
-
-        if storage_paths_to_unlink:
-            _unlink_storage_paths(storage_paths_to_unlink)
-
-        await self.db.refresh(draft)
-
-        # Sync root files on disk under workspace lock via atomic write so disk stays
-        # in sync with committed DB content without resurrecting references.bib if it
-        # was moved or deleted during the turn.
-        await self.workspace_manager.ensure_workspace(
-            draft,
-            sync_root_tex=True,
-            sync_root_bib=not root_bib_absent_after_turn,
-        )
-
-        if done_event is None:
-            done_event = {
-                "event": "done",
-                "type": "done",
-                "data": {
-                    "final_answer": final_answer or "Hoàn thành.",
-                    "success": True,
-                    "compile_count": compile_attempts,
-                },
-            }
-
-        done_data = done_event.setdefault("data", {})
-        done_data["version"] = draft.version
-        done_data["previous_snapshot"] = draft.previous_snapshot
-        done_data["main_tex"] = final_main_tex
-        done_data["bib_content"] = final_bib_content
-        done_data["reasoning_trace"] = accumulated_reasoning_trace
-        done_data["timeline_events"] = accumulated_timeline_events
-        done_data["thought_duration_seconds"] = (
-            thought_duration_seconds if thought_duration_seconds is not None else 0.0
-        )
-        done_data["worked_seconds"] = worked_seconds if worked_seconds is not None else 0.0
-        yield done_event
-        logger.info(
-            "draft_stream_completed",
-            draft_id=str(draft_id),
-            new_version=draft.version,
-            compile_attempts=compile_attempts,
-        )
+        finally:
+            if entered_trace_span and trace_span is not None:
+                try:
+                    trace_span.__exit__(None, None, None)
+                except Exception as exit_exc:
+                    logger.debug("draft_chat_trace_exit_failed", error=str(exit_exc))
 
     async def compile_draft_clsi(
         self,

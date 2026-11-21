@@ -23,6 +23,10 @@ from api.core.config import (
     resolve_openai_model,
     settings,
 )
+from api.services.feedback_service import (
+    FeedbackContextPayload,
+    build_retry_system_directive,
+)
 from api.services.skill_manager import SkillManagerService, get_skill_manager
 
 if TYPE_CHECKING:
@@ -274,12 +278,17 @@ class GraphAgent:
         self.reasoning_effort = reasoning_effort
         self.max_react_turns = max_react_turns
 
-    def build_system_instructions(self) -> str:
+    def build_system_instructions(self, retry_directive: str | None = None) -> str:
         """Combine base system prompt with specialized literature synthesis skills."""
         skills_text = self.skill_manager.get_skills_for_task("graph")
-        if skills_text:
-            return f"{DEFAULT_GRAPH_AGENT_SYSTEM}\n\n{skills_text}"
-        return DEFAULT_GRAPH_AGENT_SYSTEM
+        base = (
+            f"{DEFAULT_GRAPH_AGENT_SYSTEM}\n\n{skills_text}"
+            if skills_text
+            else DEFAULT_GRAPH_AGENT_SYSTEM
+        )
+        if retry_directive:
+            return f"{base}\n\n{retry_directive}"
+        return base
 
     def get_responses_tool_definitions(self) -> list[dict[str, Any]]:
         """Return OpenAI tool schemas conforming to flat Responses API format."""
@@ -418,6 +427,8 @@ class GraphAgent:
         model: str | None = None,
         reasoning_effort: str | None = None,
         db: Any = None,
+        retry_directive: str | None = None,
+        feedback_context: FeedbackContextPayload | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute ReAct synthesis turns yielding SSE events for canvas navigation."""
         client = self.openai_client
@@ -443,7 +454,10 @@ class GraphAgent:
 
         canonical_model = resolve_openai_model(model or self.model)
         effective_reasoning = reasoning_effort or self.reasoning_effort
-        instructions = self.build_system_instructions()
+        effective_retry_directive = retry_directive or build_retry_system_directive(
+            feedback_context
+        )
+        instructions = self.build_system_instructions(retry_directive=effective_retry_directive)
 
         use_responses = bool(
             client is not None

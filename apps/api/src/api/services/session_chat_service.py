@@ -36,8 +36,10 @@ from api.services.ai_tracing_service import (
     AITracingService,
     build_reasoning_trace_metadata,
     format_ragflow_retrieval_io,
+    resolve_active_trace_id,
 )
 from api.services.embedding_service import EmbeddingService
+from api.services.feedback_service import FeedbackService, build_retry_system_directive
 from api.services.semantic_reranker_service import SemanticRerankerService
 from api.services.visual_inspection_service import (
     execute_vision_extraction,
@@ -265,6 +267,18 @@ class SessionChatService:
         res = await self.db.execute(stmt)
         turns = list(res.scalars().all())
 
+        turn_ids = [t.id for t in turns]
+        feedback_map = (
+            await FeedbackService.get_feedback_map(
+                self.db,
+                user_id,
+                "session_turn",
+                turn_ids,
+            )
+            if turn_ids
+            else {}
+        )
+
         items = [
             SessionTurnItem(
                 id=t.id,
@@ -280,6 +294,7 @@ class SessionChatService:
                 latency_ms=t.latency_ms,
                 finish_reason=t.finish_reason,
                 created_at=t.created_at,
+                feedback=feedback_map.get(t.id),
             )
             for t in turns
         ]
@@ -3737,6 +3752,8 @@ class SessionChatService:
             input=request.question,
         )
         trace_span.__enter__()
+        active_trace_id = resolve_active_trace_id(ai_tracing=self.ai_tracing, span=trace_span)
+        retry_directive = build_retry_system_directive(getattr(request, "feedback_context", None))
         try:
             evt_start = emit("start", start_payload)
             if evt_start:
@@ -3817,6 +3834,7 @@ class SessionChatService:
 
                     turn_model = SessionTurnModel(
                         id=turn_id,
+                        user_id=user_id,
                         session_id=session_id,
                         question=request.question,
                         answer=refusal_text,
@@ -3825,6 +3843,8 @@ class SessionChatService:
                         completion_tokens=completion_tokens,
                         latency_ms=int(latency_ms),
                         finish_reason="blocked_by_guardrail",
+                        trace_id=active_trace_id
+                        or resolve_active_trace_id(ai_tracing=self.ai_tracing, span=trace_span),
                         created_at=datetime.now(UTC),
                     )
                     await self._safe_db_add(turn_model)
@@ -4343,6 +4363,8 @@ class SessionChatService:
                                         )
                                         if doc_anchor:
                                             system_prompt += f"\n\n{doc_anchor}"
+                                        if retry_directive:
+                                            system_prompt += f"\n\n{retry_directive}"
 
                                         clean_question = (
                                             input_guard.sanitized_input or request.question
@@ -4879,6 +4901,8 @@ class SessionChatService:
                         completion_tokens=done_payload["completion_tokens"],
                         latency_ms=int(done_payload["latency_ms"]),
                         finish_reason=finish_reason,
+                        trace_id=active_trace_id
+                        or resolve_active_trace_id(ai_tracing=self.ai_tracing, span=trace_span),
                         created_at=datetime.now(UTC),
                     )
                     await self._safe_db_add(turn_model)

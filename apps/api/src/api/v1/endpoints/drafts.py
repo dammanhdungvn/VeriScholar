@@ -51,6 +51,7 @@ from api.schemas.envelope import (
 )
 from api.schemas.error import ErrorResponse
 from api.services.draft_service import DraftService
+from api.services.feedback_service import FeedbackService
 from api.services.writing_workspace_manager import WritingWorkspaceManager
 from core.domain.entities.draft import can_call_costly_ai
 from core.domain.exceptions import (
@@ -1216,7 +1217,24 @@ async def list_draft_thread_messages(
                 "message": str(exc),
             },
         )
-    return SingleResponseEnvelope(data=[DraftMessageItem.model_validate(m) for m in messages])
+    assistant_ids = [m.id for m in messages if m.role == "assistant"]
+    feedback_map = (
+        await FeedbackService.get_feedback_map(
+            draft_service.db,
+            current_user.id,
+            "draft_message",
+            assistant_ids,
+        )
+        if assistant_ids
+        else {}
+    )
+    items = [
+        DraftMessageItem.model_validate(m).model_copy(
+            update={"feedback": feedback_map.get(m.id) if m.role == "assistant" else None}
+        )
+        for m in messages
+    ]
+    return SingleResponseEnvelope(data=items)
 
 
 # ==============================================================================
