@@ -524,4 +524,154 @@ describe("DashboardWorkspace URL Synchronization (?view=references)", () => {
     fireEvent.pointerUp(window);
     expect(readerPane.className).toContain("transition-[width]");
   });
+
+  it("fetches paper-scoped recent chats in empty state, navigates on click, and creates a pre-attached reading session from header switcher", async () => {
+    const { sessionsApi } = await import("@/features/sessions/api/sessionsApi");
+    const listSpy = vi.spyOn(sessionsApi, "listSessions").mockResolvedValue({
+      data: [
+        {
+          id: "session-1",
+          title: "Current Session",
+          document_count: 1,
+          active_tab: "chat",
+          is_archived: false,
+          workspace_type: "reading",
+          message_count: 2,
+          created_at: "2026-11-21T08:00:00Z",
+          updated_at: "2026-11-21T11:50:00Z",
+        },
+        {
+          id: "session-prev-1",
+          title: "Deep Dive: Self-Attention",
+          document_count: 1,
+          active_tab: "chat",
+          is_archived: false,
+          workspace_type: "reading",
+          message_count: 4,
+          created_at: "2026-11-21T07:00:00Z",
+          updated_at: "2026-11-21T11:00:00Z",
+        },
+        {
+          id: "session-empty-unnamed",
+          title: "New Conversation",
+          document_count: 1,
+          active_tab: "chat",
+          is_archived: false,
+          workspace_type: "reading",
+          message_count: 0,
+          created_at: "2026-11-21T06:00:00Z",
+          updated_at: "2026-11-21T10:30:00Z",
+        },
+        {
+          id: "session-prev-2",
+          title: "Positional Encoding Check",
+          document_count: 1,
+          active_tab: "chat",
+          is_archived: false,
+          workspace_type: "reading",
+          message_count: 3,
+          created_at: "2026-11-21T05:00:00Z",
+          updated_at: "2026-11-21T09:00:00Z",
+        },
+        {
+          id: "session-prev-3",
+          title: "Decoder Masking Notes",
+          document_count: 1,
+          active_tab: "chat",
+          is_archived: false,
+          workspace_type: "reading",
+          message_count: 1,
+          created_at: "2026-11-21T04:00:00Z",
+          updated_at: "2026-11-21T08:00:00Z",
+        },
+        {
+          id: "session-prev-4",
+          title: "Overflow Older Thread",
+          document_count: 1,
+          active_tab: "chat",
+          is_archived: false,
+          workspace_type: "reading",
+          message_count: 5,
+          created_at: "2026-11-21T03:00:00Z",
+          updated_at: "2026-11-21T07:00:00Z",
+        },
+      ],
+      meta: { total: 6, page: 1, per_page: 5, total_pages: 2, request_id: "req-1", timestamp: "2026-11-21T12:00:00Z" },
+      links: { first: "", prev: null, self: "", next: null, last: "" },
+    });
+    const createSpy = vi.spyOn(sessionsApi, "createSession").mockResolvedValue({
+      data: {
+        id: "session-fresh-99",
+        title: "Nghiên cứu: Sample Paper",
+        document_ids: ["doc-1"],
+        active_document_id: "doc-1",
+        viewport_state: { page: 1, zoom_ratio: 1, scroll_top: 0 },
+        active_tab: "chat",
+        is_archived: false,
+        version: 1,
+        workspace_type: "reading",
+        created_at: "2026-11-21T12:00:00Z",
+        updated_at: "2026-11-21T12:00:00Z",
+      },
+      headers: new Headers(),
+      etag: '"v1"',
+    });
+
+    function LocationWatcher() {
+      const location = useLocation();
+      return <div data-testid="test-location">{location.pathname}</div>;
+    }
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/reading/session-1"]}>
+          <DashboardWorkspace
+            messages={[]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={vi.fn()}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-1"
+            initialAssistantOpen={true}
+          />
+          <LocationWatcher />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledWith({ document_id: "doc-1", per_page: 5 });
+    });
+
+    expect(await screen.findByText("Continue a recent chat")).toBeInTheDocument();
+    const recentItems = screen.getAllByTestId("recent-chat-item");
+    expect(recentItems).toHaveLength(3);
+    expect(recentItems[0]).toHaveTextContent("Deep Dive: Self-Attention");
+    expect(recentItems[1]).toHaveTextContent("Positional Encoding Check");
+    expect(recentItems[2]).toHaveTextContent("Decoder Masking Notes");
+    expect(screen.queryByText("Overflow Older Thread")).toBeNull();
+    expect(screen.queryByText("New Conversation")).toBeNull();
+
+    // Clicking a recent chat navigates to /reading/{id}
+    fireEvent.click(recentItems[0]);
+    expect(screen.getByTestId("test-location")).toHaveTextContent("/reading/session-prev-1");
+
+    // Header switcher is icon-only (no New Chat text) and creates session pre-attached with open document
+    expect(screen.queryByText("New Chat")).toBeNull();
+    fireEvent.click(screen.getByTestId("thread-switcher-trigger"));
+    fireEvent.click(screen.getByTestId("new-thread-btn"));
+
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledWith({
+        workspace_type: "reading",
+        initial_document_ids: ["doc-1"],
+      });
+      expect(screen.getByTestId("test-location")).toHaveTextContent("/reading/session-fresh-99");
+    });
+
+    listSpy.mockRestore();
+    createSpy.mockRestore();
+  });
 });

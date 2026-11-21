@@ -41,7 +41,7 @@ from core.services.citation_parser import (
 )
 from core.services.exa_resolver import InMemoryAcademicResolverAdapter
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
@@ -310,6 +310,7 @@ class SessionService:
         workspace_type: str = "all",
         draft_id: UUID | None = None,
         folder_id: UUID | None = None,
+        document_id: UUID | None = None,
     ) -> tuple[list[SessionHistoryItem], int]:
         """List sessions belonging to user with pagination, search, and workspace filters."""
         stmt = select(ResearchSessionModel).where(ResearchSessionModel.user_id == user_id)
@@ -325,6 +326,15 @@ class SessionService:
             stmt = stmt.where(ResearchSessionModel.draft_id == draft_id)
         if folder_id is not None:
             stmt = stmt.where(ResearchSessionModel.folder_id == folder_id)
+        if document_id is not None:
+            stmt = stmt.where(
+                exists(
+                    select(SessionDocumentModel.session_id).where(
+                        SessionDocumentModel.session_id == ResearchSessionModel.id,
+                        SessionDocumentModel.document_id == document_id,
+                    )
+                )
+            )
 
         count_stmt = select(func.count()).select_from(stmt.subquery())
         total_result = await self.db.execute(count_stmt)

@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { WritingAssistantPane } from "../components/WritingAssistantPane";
 import { draftsApi } from "../api/draftsApi";
@@ -8,6 +8,7 @@ vi.mock("../api/draftsApi", () => ({
   draftsApi: {
     undoDraft: vi.fn(),
     streamDraftChat: vi.fn(),
+    listDraftThreads: vi.fn().mockResolvedValue([]),
   },
 }));
 
@@ -131,5 +132,64 @@ describe("WritingAssistantPane", () => {
     fireEvent.click(undoBtn);
 
     expect(draftsApi.undoDraft).toHaveBeenCalledWith("draft-123");
+  });
+
+  it("renders up to 2 eligible draft-scoped recent chats in empty state and selects thread on click", async () => {
+    const onSelectThread = vi.fn();
+    vi.mocked(draftsApi.listDraftThreads).mockResolvedValue([
+      {
+        id: "w-empty",
+        title: "Paper Draft — New Thread",
+        workspace_type: "writing",
+        draft_id: "draft-123",
+        created_at: "2026-11-21T08:00:00Z",
+        updated_at: "2026-11-21T11:55:00Z",
+        message_count: 0,
+      },
+      {
+        id: "w-1",
+        title: "Related Work Section Polish",
+        workspace_type: "writing",
+        draft_id: "draft-123",
+        created_at: "2026-11-21T08:00:00Z",
+        updated_at: "2026-11-21T11:45:00Z",
+        message_count: 6,
+      },
+      {
+        id: "w-2",
+        title: "BibTeX Citation Audit",
+        workspace_type: "writing",
+        draft_id: "draft-123",
+        created_at: "2026-11-21T08:00:00Z",
+        updated_at: "2026-11-21T11:30:00Z",
+        message_count: 2,
+      },
+      {
+        id: "w-3",
+        title: "Third Writing Thread",
+        workspace_type: "writing",
+        draft_id: "draft-123",
+        created_at: "2026-11-21T08:00:00Z",
+        updated_at: "2026-11-21T11:15:00Z",
+        message_count: 4,
+      },
+    ]);
+
+    render(<WritingAssistantPane onSelectThread={onSelectThread} />);
+
+    await waitFor(() => {
+      expect(draftsApi.listDraftThreads).toHaveBeenCalledWith("draft-123");
+    });
+
+    expect(await screen.findByText("Continue a recent chat")).toBeInTheDocument();
+    const items = screen.getAllByTestId("recent-chat-item");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("Related Work Section Polish");
+    expect(items[1]).toHaveTextContent("BibTeX Citation Audit");
+    expect(screen.queryByText("Third Writing Thread")).toBeNull();
+    expect(screen.queryByText("Paper Draft — New Thread")).toBeNull();
+
+    fireEvent.click(items[0]);
+    expect(onSelectThread).toHaveBeenCalledWith("w-1");
   });
 });

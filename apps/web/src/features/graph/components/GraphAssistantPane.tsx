@@ -825,6 +825,18 @@ export function GraphAssistantPane({
           subtitle: "Explore knowledge graph lineages, detect research gaps, and discover arXiv papers.",
           prompts: GRAPH_ASSISTANT_PROMPTS,
           onSelectPrompt: (prompt) => setInputPrompt(prompt),
+          recentChats: threads.map((t) => ({
+            id: t.id,
+            title: t.title,
+            updatedAt: t.updated_at,
+            messageCount: t.message_count,
+          })),
+          activeChatId: activeThreadIdState,
+          maxRecentChats: 3,
+          onSelectRecentChat: (tId) => {
+            setStoreThreadId(tId);
+            onSelectThread?.(tId);
+          },
           testId: "chat-empty-state",
         }}
         renderMessageExtras={renderMessageExtras}

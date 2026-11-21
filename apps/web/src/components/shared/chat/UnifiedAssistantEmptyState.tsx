@@ -1,6 +1,7 @@
 import React from "react";
 import { Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ContextualRecentChats, type RecentChatItem } from "./ContextualRecentChats";
 
 export interface PromptHint {
   label: string;
@@ -31,6 +32,10 @@ export interface UnifiedAssistantEmptyStateProps {
   subtitle?: string;
   prompts?: PromptHint[];
   onSelectPrompt: (prompt: string) => void;
+  recentChats?: RecentChatItem[];
+  activeChatId?: string | null;
+  maxRecentChats?: number;
+  onSelectRecentChat?: (id: string) => void;
   icon?: React.ReactNode;
   className?: string;
   testId?: string;
@@ -41,6 +46,10 @@ export function UnifiedAssistantEmptyState({
   subtitle = "Đặt câu hỏi nghiên cứu hoặc chọn gợi ý để đối thoại phản biện.",
   prompts = DEFAULT_ASSISTANT_PROMPTS,
   onSelectPrompt,
+  recentChats,
+  activeChatId,
+  maxRecentChats = 3,
+  onSelectRecentChat,
   icon,
   className,
   testId = "chat-empty-state",
@@ -85,6 +94,15 @@ export function UnifiedAssistantEmptyState({
             </button>
           ))}
         </div>
+      )}
+
+      {recentChats && onSelectRecentChat && (
+        <ContextualRecentChats
+          items={recentChats}
+          activeChatId={activeChatId}
+          maxItems={maxRecentChats}
+          onSelect={onSelectRecentChat}
+        />
       )}
     </div>
   );

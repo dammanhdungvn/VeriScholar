@@ -930,6 +930,18 @@ export function WritingAssistantPane({
       },
     ],
     onSelectPrompt: (p: string) => setPromptInput(p),
+    recentChats: threads.map((t) => ({
+      id: t.id,
+      title: t.title,
+      updatedAt: t.updated_at,
+      messageCount: t.message_count,
+    })),
+    activeChatId: activeThreadIdState,
+    maxRecentChats: 2,
+    onSelectRecentChat: (tId: string) => {
+      onSelectThread?.(tId);
+      setStoreThreadId(tId);
+    },
   };
 
   return (

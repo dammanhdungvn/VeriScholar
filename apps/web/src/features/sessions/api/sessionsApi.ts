@@ -32,6 +32,7 @@ export interface ListSessionsParams {
   workspace_type?: "all" | "reading" | "writing" | "graph";
   draft_id?: string;
   folder_id?: string;
+  document_id?: string;
 }
 
 export interface ListSessionMessagesParams {
@@ -93,6 +94,7 @@ export const sessionsApi = {
     if (params.workspace_type !== undefined) query.set("workspace_type", params.workspace_type);
     if (params.draft_id !== undefined) query.set("draft_id", params.draft_id);
     if (params.folder_id !== undefined) query.set("folder_id", params.folder_id);
+    if (params.document_id) query.set("document_id", params.document_id);
 
     const queryString = query.toString();
     const endpoint = queryString ? `/sessions?${queryString}` : "/sessions";

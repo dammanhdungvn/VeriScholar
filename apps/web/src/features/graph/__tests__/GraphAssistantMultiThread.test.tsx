@@ -455,4 +455,70 @@ describe("GraphAssistantMultiThread", () => {
     );
     expect(hydratedLikeBtn).toHaveAttribute("aria-pressed", "true");
   });
+
+  it("11. renders up to 3 eligible recent chats in empty state and selects thread on click", async () => {
+    const onSelectThreadSpy = vi.fn();
+    vi.spyOn(libraryApi, "listGraphThreads").mockResolvedValue([
+      {
+        id: "g-1",
+        title: "Attention Lineage",
+        workspace_type: "graph",
+        created_at: "2026-11-21T08:00:00Z",
+        updated_at: "2026-11-21T11:50:00Z",
+        message_count: 3,
+      },
+      {
+        id: "g-empty",
+        title: "Knowledge Graph Inquiry",
+        workspace_type: "graph",
+        created_at: "2026-11-21T08:00:00Z",
+        updated_at: "2026-11-21T11:40:00Z",
+        message_count: 0,
+      },
+      {
+        id: "g-2",
+        title: "Sparse Transformers Gap",
+        workspace_type: "graph",
+        created_at: "2026-11-21T08:00:00Z",
+        updated_at: "2026-11-21T11:30:00Z",
+        message_count: 2,
+      },
+      {
+        id: "g-3",
+        title: "RoPE Extrapolation",
+        workspace_type: "graph",
+        created_at: "2026-11-21T08:00:00Z",
+        updated_at: "2026-11-21T11:20:00Z",
+        message_count: 4,
+      },
+      {
+        id: "g-4",
+        title: "Fourth Older Thread",
+        workspace_type: "graph",
+        created_at: "2026-11-21T08:00:00Z",
+        updated_at: "2026-11-21T11:10:00Z",
+        message_count: 1,
+      },
+    ]);
+
+    renderWithProviders(
+      <GraphAssistantPane
+        isOpen={true}
+        onToggleOpen={vi.fn()}
+        onSelectThread={onSelectThreadSpy}
+      />
+    );
+
+    expect(await screen.findByText("Continue a recent chat")).toBeInTheDocument();
+    const items = screen.getAllByTestId("recent-chat-item");
+    expect(items).toHaveLength(3);
+    expect(items[0]).toHaveTextContent("Attention Lineage");
+    expect(items[1]).toHaveTextContent("Sparse Transformers Gap");
+    expect(items[2]).toHaveTextContent("RoPE Extrapolation");
+    expect(screen.queryByText("Fourth Older Thread")).toBeNull();
+    expect(screen.queryByText("Knowledge Graph Inquiry")).toBeNull();
+
+    fireEvent.click(items[1]);
+    expect(onSelectThreadSpy).toHaveBeenCalledWith("g-2");
+  });
 });

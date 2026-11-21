@@ -496,6 +496,7 @@ async def list_sessions(
     ),
     draft_id: UUID | None = Query(None, description="Lọc theo UUID bản thảo liên kết"),
     folder_id: UUID | None = Query(None, description="Lọc theo UUID thư mục liên kết"),
+    document_id: UUID | None = Query(None, description="Filter sessions containing this document"),
     current_user: UserModel = Depends(get_current_user),
     session_service: SessionService = Depends(get_session_service),
 ) -> SessionHistoryEnvelope:
@@ -510,6 +511,7 @@ async def list_sessions(
         workspace_type=workspace_type,
         draft_id=draft_id,
         folder_id=folder_id,
+        document_id=document_id,
     )
     total_pages = (total + per_page - 1) // per_page if total > 0 else 0
 

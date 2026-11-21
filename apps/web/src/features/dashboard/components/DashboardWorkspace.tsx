@@ -24,7 +24,14 @@ import {
 } from "lucide-react";
 import type { ChatMessage } from "@/types/dashboard";
 import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
-import { findPrecedingUserPrompt, MessageActionBar } from "@/components/shared/chat";
+import {
+  ContextualRecentChats,
+  findPrecedingUserPrompt,
+  MessageActionBar,
+  WorkspaceThreadSwitcher,
+  type RecentChatItem,
+  type WorkspaceThread,
+} from "@/components/shared/chat";
 import type { BoundingBox } from "@/types/api";
 import { useTheme } from "@/hooks/useTheme";
 import { useDashboardStore } from "../stores/useDashboardStore";
@@ -56,7 +63,7 @@ import { SessionSettingsModal } from "@/features/sessions/components/SessionSett
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
 import { ParseConfigModal } from "@/features/documents/components/ParseConfigModal";
 import { StarDocumentModal } from "@/features/documents/components/StarDocumentModal";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useDocumentsList,
   useDocumentDetail,
@@ -836,6 +843,96 @@ export function DashboardWorkspace({
   const updateViewportMutation = useUpdateSessionViewportMutation();
   const sessionVersion = sessionDetailQuery.data?.data.version ?? initialSessionVersion;
 
+  const canFetchPaperSessions = Boolean(
+    isAssistantOpen &&
+      isRealDocument &&
+      activeDocumentId &&
+      typeof sessionsApi?.listSessions === "function"
+  );
+
+  const { data: paperSessionsResult, isLoading: isLoadingPaperSessions } = useQuery({
+    queryKey: ["sessions", "list", { document_id: activeDocumentId, per_page: 5 }],
+    queryFn: () =>
+      sessionsApi.listSessions({
+        document_id: activeDocumentId!,
+        per_page: 5,
+      }),
+    enabled: canFetchPaperSessions,
+    staleTime: 1000 * 30,
+  });
+
+  const recentPaperChats: RecentChatItem[] = useMemo(
+    () =>
+      (paperSessionsResult?.data || []).map((s) => ({
+        id: s.id,
+        title: s.title,
+        updatedAt: s.updated_at,
+        messageCount: s.message_count,
+      })),
+    [paperSessionsResult?.data]
+  );
+
+  const paperThreads: WorkspaceThread[] = useMemo(
+    () =>
+      (paperSessionsResult?.data || []).map((s) => ({
+        id: s.id,
+        title: s.title,
+        updatedAt: s.updated_at,
+        messageCount: s.message_count,
+        workspaceType: s.workspace_type,
+      })),
+    [paperSessionsResult?.data]
+  );
+
+  const handleStartFreshThread = useCallback(async () => {
+    const docIdsToAttach =
+      isRealDocument && activeDocumentId
+        ? [
+            activeDocumentId,
+            ...effectiveOpenIds.filter(
+              (id) => id && id !== "doc-default" && id !== activeDocumentId
+            ),
+          ]
+        : effectiveOpenIds.filter((id) => id && id !== "doc-default");
+
+    if (docIdsToAttach.length === 0 && (!effectiveSessionId || messages.length === 0)) {
+      onResetChat();
+      return;
+    }
+
+    if (typeof sessionsApi?.createSession !== "function") {
+      onResetChat();
+      return;
+    }
+
+    try {
+      const created = await sessionsApi.createSession({
+        workspace_type: "reading",
+        initial_document_ids: docIdsToAttach.length > 0 ? docIdsToAttach : undefined,
+      });
+      const newSessionId = created?.data?.id;
+      if (newSessionId) {
+        useWorkspaceStore.getState().setSession(newSessionId);
+        queryClient.invalidateQueries({ queryKey: ["sessions"] });
+        queryClient.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+        navigate(`/reading/${newSessionId}`);
+      }
+    } catch (err) {
+      console.error("Failed to create fresh reading thread:", err);
+      showToast("error", "Không thể tạo cuộc trò chuyện mới. Vui lòng thử lại.");
+    }
+  }, [
+    isRealDocument,
+    activeDocumentId,
+    effectiveOpenIds,
+    effectiveSessionId,
+    messages.length,
+    onResetChat,
+    queryClient,
+    navigate,
+    showToast,
+  ]);
+
   const isResolvingDocument = Boolean(
     isLoadingDocs ||
     isLoadingDocDetail ||
@@ -1419,20 +1516,38 @@ export function DashboardWorkspace({
             </h2>
           </div>
 
-          {/* Close Assistant Button (✕) */}
-          <button
-            type="button"
-            data-testid="close-assistant-btn"
-            onClick={() => {
-              setIsAssistantOpen(false);
-              setMobileActiveView("reader");
-            }}
-            aria-label="Đóng Assistant"
-            title="Đóng Assistant (✕)"
-            className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white/80 dark:bg-[#252320] hover:bg-[#f5f1ea] dark:hover:bg-[#2e2b26] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors cursor-pointer shadow-2xs"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <WorkspaceThreadSwitcher
+              threads={paperThreads}
+              activeThreadId={effectiveSessionId || null}
+              onSelectThread={(threadId) => {
+                if (threadId && threadId !== effectiveSessionId) {
+                  navigate(`/reading/${threadId}`);
+                }
+              }}
+              onNewThread={handleStartFreshThread}
+              isLoading={isLoadingPaperSessions}
+              newThreadLabel="New Conversation"
+              placeholder="Chat History"
+              triggerVariant="icon"
+              popoverAlign="right"
+            />
+
+            {/* Close Assistant Button (✕) */}
+            <button
+              type="button"
+              data-testid="close-assistant-btn"
+              onClick={() => {
+                setIsAssistantOpen(false);
+                setMobileActiveView("reader");
+              }}
+              aria-label="Đóng Assistant"
+              title="Đóng Assistant (✕)"
+              className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white/80 dark:bg-[#252320] hover:bg-[#f5f1ea] dark:hover:bg-[#2e2b26] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors cursor-pointer shadow-2xs"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </header>
 
         {/* TAB 1: SOCRATIC COPILOT CHAT STREAM */}
@@ -1512,6 +1627,13 @@ export function DashboardWorkspace({
                       </button>
                     ))}
                   </div>
+
+                  <ContextualRecentChats
+                    items={recentPaperChats}
+                    activeChatId={effectiveSessionId || null}
+                    maxItems={3}
+                    onSelect={(id) => navigate(`/reading/${id}`)}
+                  />
                 </div>
               )}
 

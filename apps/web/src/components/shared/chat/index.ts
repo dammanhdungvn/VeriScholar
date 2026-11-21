@@ -1,4 +1,10 @@
 export {
+  ContextualRecentChats,
+  type RecentChatItem,
+  type ContextualRecentChatsProps,
+} from "./ContextualRecentChats";
+
+export {
   UnifiedAssistantEmptyState,
   DEFAULT_ASSISTANT_PROMPTS,
   type PromptHint,
