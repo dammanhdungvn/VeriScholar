@@ -868,3 +868,135 @@ async def test_graph_sse_omits_message_id_when_persistence_fails() -> None:
         app.dependency_overrides.clear()
         sync_session.close()
         engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_list_graph_threads_aggregates_message_counts_with_batch_query_and_tenant_isolation() -> (
+    None
+):
+    """GET /api/v1/library/graph/threads returns accurate message_count via one GROUP BY query isolated by user_id."""
+    engine, sync_session, async_db, executed_sql = _create_sqlite_test_env()
+    owner = _seed_user(sync_session, "graph.threads.count@verischolar.org")
+    other_user = _seed_user(sync_session, "other.threads.count@verischolar.org")
+    now = datetime.now(UTC)
+
+    t0 = ResearchSessionModel(
+        id=uuid4(),
+        user_id=owner.id,
+        title="Empty Graph Thread",
+        workspace_type="graph",
+        created_at=now,
+        updated_at=now,
+    )
+    t2 = ResearchSessionModel(
+        id=uuid4(),
+        user_id=owner.id,
+        title="Two-Message Graph Thread",
+        workspace_type="graph",
+        created_at=now,
+        updated_at=now,
+    )
+    t4 = ResearchSessionModel(
+        id=uuid4(),
+        user_id=owner.id,
+        title="Four-Message Graph Thread",
+        workspace_type="graph",
+        created_at=now,
+        updated_at=now,
+    )
+    other_thread = ResearchSessionModel(
+        id=uuid4(),
+        user_id=other_user.id,
+        title="Other User Thread",
+        workspace_type="graph",
+        created_at=now,
+        updated_at=now,
+    )
+    sync_session.add_all([t0, t2, t4, other_thread])
+    sync_session.flush()
+
+    msgs: list[GraphMessageModel] = [
+        # t2 has 2 messages for owner
+        GraphMessageModel(
+            id=uuid4(), user_id=owner.id, thread_id=t2.id, role="user", content="Q1", created_at=now
+        ),
+        GraphMessageModel(
+            id=uuid4(),
+            user_id=owner.id,
+            thread_id=t2.id,
+            role="assistant",
+            content="A1",
+            created_at=now,
+        ),
+        # t4 has 4 messages for owner
+        GraphMessageModel(
+            id=uuid4(), user_id=owner.id, thread_id=t4.id, role="user", content="Q1", created_at=now
+        ),
+        GraphMessageModel(
+            id=uuid4(),
+            user_id=owner.id,
+            thread_id=t4.id,
+            role="assistant",
+            content="A1",
+            created_at=now,
+        ),
+        GraphMessageModel(
+            id=uuid4(), user_id=owner.id, thread_id=t4.id, role="user", content="Q2", created_at=now
+        ),
+        GraphMessageModel(
+            id=uuid4(),
+            user_id=owner.id,
+            thread_id=t4.id,
+            role="assistant",
+            content="A2",
+            created_at=now,
+        ),
+        # Foreign-user message linked to t0 must NOT inflate owner's count
+        GraphMessageModel(
+            id=uuid4(),
+            user_id=other_user.id,
+            thread_id=t0.id,
+            role="user",
+            content="Foreign leak",
+            created_at=now,
+        ),
+        # Foreign thread message
+        GraphMessageModel(
+            id=uuid4(),
+            user_id=other_user.id,
+            thread_id=other_thread.id,
+            role="user",
+            content="Other Q",
+            created_at=now,
+        ),
+    ]
+    sync_session.add_all(msgs)
+    sync_session.commit()
+
+    async def _override_db() -> AsyncGenerator[Any, None]:
+        yield async_db
+
+    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_current_user] = lambda: owner
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            executed_sql.clear()
+            res = await client.get("/api/v1/library/graph/threads")
+
+        assert res.status_code == 200, res.text
+        items = res.json()["data"]
+        counts_by_id = {item["id"]: item["message_count"] for item in items}
+        assert set(counts_by_id.keys()) == {str(t0.id), str(t2.id), str(t4.id)}
+        assert counts_by_id[str(t0.id)] == 0
+        assert counts_by_id[str(t2.id)] == 2
+        assert counts_by_id[str(t4.id)] == 4
+
+        msg_queries = [q for q in executed_sql if "graph_messages" in q.lower()]
+        assert len(msg_queries) == 1
+        assert "group by" in msg_queries[0].lower()
+    finally:
+        app.dependency_overrides.clear()
+        sync_session.close()
+        engine.dispose()

@@ -1,10 +1,10 @@
 const PROTECTED_BLOCK_REGEX =
-  /(```[\s\S]*?```|~~~[\s\S]*?~~~|\$\$[\s\S]*?\$\$|\$(?:\\.|[^$\n])+\$|`[^`\n]+`)/g;
+  /(```[\s\S]*?```|~~~[\s\S]*?~~~|\$\$[\s\S]*?\$\$|\$(?:\\.|[^$\n])+\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|`[^`\n]+`)/g;
 
 /**
  * Strips VeriScholar inline citation markup ([Cite:N|Label], legacy [Cite:N], [ ↪ Label ])
  * when copying an assistant response as clean Markdown, while preserving headings, lists,
- * fenced code blocks, and LaTeX math brackets inside $...$ / $$...$$.
+ * fenced code blocks, and LaTeX math brackets inside $...$, $$...$$, \(...\), and \[...\].
  */
 export function stripCitationMarkupForCopy(markdown: string): string {
   if (!markdown) return "";

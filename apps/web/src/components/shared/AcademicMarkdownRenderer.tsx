@@ -77,7 +77,7 @@ export function formatConceptTitle(raw: string, maxLength = 28): string {
 }
 
 function normalizeKey(str: string): string {
-  return str.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return str.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
 function getCitationPageNumber(citation?: CitationBadgeData | null): number | undefined {
@@ -149,8 +149,9 @@ function resolveCitationLabelAndPrefix(
   if (!concept) {
     const matchedConcept = matched?.concept_name?.trim();
     const matchedTitle = matched?.paper_title?.trim() || matched?.document_title?.trim();
-    const isTitleLeak =
-      !showPaperPrefix && matchedConcept && matchedTitle && matchedConcept === matchedTitle;
+    const isTitleLeak = Boolean(
+      matchedConcept && matchedTitle && matchedConcept === matchedTitle
+    );
     concept = (!isTitleLeak && matchedConcept) || pageFallback;
   }
 
@@ -388,6 +389,7 @@ function parseInlineCitationsAndMath(
 
   type LastPillMeta = {
     citId: string;
+    docKey: string;
     pageNum?: number;
     normalizedLabel: string;
   };
@@ -412,12 +414,16 @@ function parseInlineCitationsAndMath(
   ) => {
     const normalizedLabel = normalizeKey(formatConceptTitle(concept));
     const pageNum = getCitationPageNumber(matched);
+    const docKey = matched?.document_id || matched?.paper_id || paperPrefix || "";
     const dedupeCitId = matched?.citation_id || (matched ? citId : "");
 
     const isDuplicate =
       lastPill !== null &&
-      ((Boolean(dedupeCitId) && lastPill.citId === dedupeCitId) ||
-        ((lastPill.pageNum ?? "") === (pageNum ?? "") &&
+      ((Boolean(dedupeCitId) &&
+        lastPill.docKey === docKey &&
+        lastPill.citId === dedupeCitId) ||
+        (lastPill.docKey === docKey &&
+          (lastPill.pageNum ?? "") === (pageNum ?? "") &&
           lastPill.normalizedLabel === normalizedLabel));
 
     if (isDuplicate) {
@@ -437,7 +443,7 @@ function parseInlineCitationsAndMath(
         onClick={onCitationClick}
       />
     );
-    lastPill = { citId: dedupeCitId, pageNum, normalizedLabel };
+    lastPill = { citId: dedupeCitId, docKey, pageNum, normalizedLabel };
   };
 
   for (let index = 0; index < parts.length; index++) {

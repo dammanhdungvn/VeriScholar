@@ -72,6 +72,7 @@ export {
 
 export {
   MessageActionBar,
+  isUnpersistedClientMessageId,
   type MessageActionBarProps,
 } from "./MessageActionBar";
 

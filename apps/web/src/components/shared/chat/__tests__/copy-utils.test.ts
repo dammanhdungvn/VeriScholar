@@ -11,4 +11,12 @@ describe("stripCitationMarkupForCopy", () => {
     const input = "## Formula\n- Attention uses $A[i,j] = \\text{softmax}(QK^T)$ [Cite:1|Attention].\n\n$$M[0,1] = 1$$";
     expect(stripCitationMarkupForCopy(input)).toBe("## Formula\n- Attention uses $A[i,j] = \\text{softmax}(QK^T)$.\n\n$$M[0,1] = 1$$");
   });
+
+  it("preserves backslash-delimited LaTeX math \\[...\\] and \\(...\\) identically to $...$ and $$...$$", () => {
+    const input =
+      "Inline \\( A[i, j]  =  n ! \\) and block:\n\\[ M[0, 1]  =  1 , \\quad \\text{[Cite:1|Keep]} \\]\nAfter [Cite:1|Matrix] [ ↪ Note ].";
+    expect(stripCitationMarkupForCopy(input)).toBe(
+      "Inline \\( A[i, j]  =  n ! \\) and block:\n\\[ M[0, 1]  =  1 , \\quad \\text{[Cite:1|Keep]} \\]\nAfter."
+    );
+  });
 });

@@ -49,7 +49,7 @@ from api.services.graph_rag_service import GraphRAGService
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = structlog.get_logger("api.endpoints.library")
@@ -764,7 +764,29 @@ async def list_graph_threads(
     stmt = stmt.order_by(ResearchSessionModel.updated_at.desc())
     result = await db.execute(stmt)
     threads = list(result.scalars().all())
-    return SingleResponseEnvelope(data=[GraphThreadResponse.model_validate(t) for t in threads])
+
+    counts_map: dict[UUID, int] = {}
+    if threads and not is_mock:
+        thread_ids = [t.id for t in threads]
+        counts_stmt = (
+            select(GraphMessageModel.thread_id, func.count(GraphMessageModel.id))
+            .where(
+                GraphMessageModel.user_id == current_user.id,
+                GraphMessageModel.thread_id.in_(thread_ids),
+            )
+            .group_by(GraphMessageModel.thread_id)
+        )
+        counts_res = await db.execute(counts_stmt)
+        counts_map = {row[0]: int(row[1]) for row in counts_res.all() if row[0] is not None}
+
+    return SingleResponseEnvelope(
+        data=[
+            GraphThreadResponse.model_validate(t).model_copy(
+                update={"message_count": counts_map.get(t.id, 0)}
+            )
+            for t in threads
+        ]
+    )
 
 
 @router.post(

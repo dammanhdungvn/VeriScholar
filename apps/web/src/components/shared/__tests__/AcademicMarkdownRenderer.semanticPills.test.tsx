@@ -60,4 +60,102 @@ describe("AcademicMarkdownRenderer semantic citation pills", () => {
     expect(screen.getByRole("button", { name: /Attention.*Core Idea/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /BERT.*Masked LM/i })).toBeTruthy();
   });
+
+  it("does not collapse consecutive pills from different documents even with identical page_number and label", () => {
+    const multiDocSamePageCitations = [
+      {
+        citation_id: "cit_1",
+        document_id: "doc-1",
+        paper_title: "Attention Is All You Need",
+        page_number: 1,
+        concept_name: "Core Idea",
+        snippet: "Transformer drops recurrence...",
+      },
+      {
+        citation_id: "cit_2",
+        document_id: "doc-2",
+        paper_title: "BERT: Pre-training",
+        page_number: 1,
+        concept_name: "Core Idea",
+        snippet: "Bidirectional Transformer encoder...",
+      },
+    ];
+
+    render(
+      <AcademicMarkdownRenderer
+        content="Compare [Cite:1|Core Idea] [Cite:2|Core Idea]."
+        citations={multiDocSamePageCitations}
+      />
+    );
+
+    const pills = screen.getAllByTestId("concept-pill");
+    expect(pills).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Attention · Core Idea" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "BERT · Core Idea" })).toBeTruthy();
+  });
+
+  it("falls back to ShortTitle · Page N in multi-doc mode when historical concept_name equals paper_title", () => {
+    const historicalMultiDocCitations = [
+      {
+        citation_id: "cit_1",
+        document_id: "doc-1",
+        paper_title: "Attention Is All You Need",
+        page_number: 4,
+        concept_name: "Attention Is All You Need",
+        snippet: "Scaled dot-product attention...",
+      },
+      {
+        citation_id: "cit_2",
+        document_id: "doc-2",
+        paper_title: "BERT: Pre-training",
+        page_number: 2,
+        concept_name: "MLM",
+        snippet: "Masked language model...",
+      },
+    ];
+
+    render(
+      <AcademicMarkdownRenderer
+        content="See [Cite:1] and [Cite:2]."
+        citations={historicalMultiDocCitations}
+      />
+    );
+
+    const firstPill = screen.getByRole("button", { name: "Attention · Page 4" });
+    expect(firstPill).toBeTruthy();
+    expect(firstPill.textContent).toContain("Attention");
+    expect(firstPill.textContent).toContain("Page 4");
+    expect(firstPill.textContent).not.toContain("Attention Is All You Need");
+  });
+
+  it("preserves Vietnamese Unicode letters in normalizeKey so distinct labels never collapse while duplicates do", () => {
+    const vnCitations = [
+      {
+        citation_id: "cit_1",
+        document_id: "doc-1",
+        paper_title: "Nghiên cứu Việt ngữ",
+        page_number: 3,
+        concept_name: "Đánh giá",
+        snippet: "Đánh giá thực nghiệm...",
+      },
+      {
+        citation_id: "cit_2",
+        document_id: "doc-1",
+        paper_title: "Nghiên cứu Việt ngữ",
+        page_number: 3,
+        concept_name: "Định giá",
+        snippet: "Định giá tham số...",
+      },
+    ];
+
+    render(
+      <AcademicMarkdownRenderer
+        content="So sánh [Cite:1|Đánh giá] [Cite:2|Định giá] và lặp [Cite:1|Đánh giá] [Cite:1|Đánh giá]."
+        citations={vnCitations}
+      />
+    );
+
+    expect(screen.getAllByRole("button", { name: "Đánh giá" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Định giá" })).toHaveLength(1);
+  });
 });

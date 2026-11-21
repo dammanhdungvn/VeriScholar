@@ -521,4 +521,56 @@ describe("GraphAssistantMultiThread", () => {
     fireEvent.click(items[1]);
     expect(onSelectThreadSpy).toHaveBeenCalledWith("g-2");
   });
+
+  it("12. preserves unsent composer draft when triggering Submit & Retry while clearing composer on normal send", async () => {
+    const serverMsgId = "dddd1111-1111-4111-8111-111111111111";
+    vi.spyOn(feedbackApi, "submitFeedback").mockResolvedValue({
+      rating: "negative",
+      category: "incomplete_answer",
+      details: "Add details",
+      updated_at: "2026-11-21T12:00:00Z",
+    });
+
+    vi.spyOn(libraryApi, "streamGraphChat")
+      .mockImplementationOnce(async (_payload, callbacks) => {
+        callbacks.onThreadCreated?.({
+          thread_id: "graph-draft-preserve-thread",
+          title: "Draft Preserve Thread",
+        });
+        callbacks.onDelta?.("Initial graph answer.");
+        callbacks.onDone?.({
+          status: "completed",
+          message_id: serverMsgId,
+        });
+      })
+      .mockImplementationOnce(async (_payload, callbacks) => {
+        callbacks.onDelta?.("Retried graph answer.");
+        callbacks.onDone?.({
+          status: "completed",
+          message_id: "eeee2222-2222-4222-8222-222222222222",
+        });
+      });
+
+    renderWithProviders(<GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />);
+
+    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up/i);
+    fireEvent.change(input, { target: { value: "Explain sparse attention" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
+
+    expect(await screen.findByText("Initial graph answer.")).toBeInTheDocument();
+    // Normal send clears the composer input
+    expect(input).toHaveValue("");
+
+    // User types an unsent follow-up draft in the composer
+    fireEvent.change(input, { target: { value: "Unsent follow-up draft" } });
+    expect(input).toHaveValue("Unsent follow-up draft");
+
+    // Trigger Dislike -> Submit & Retry on the earlier assistant message
+    fireEvent.click(await screen.findByTestId(`dislike-msg-btn-${serverMsgId}`));
+    fireEvent.click(screen.getByRole("radio", { name: "Incomplete answer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit & Retry" }));
+
+    expect(await screen.findByText("Retried graph answer.")).toBeInTheDocument();
+    expect(input).toHaveValue("Unsent follow-up draft");
+  });
 });

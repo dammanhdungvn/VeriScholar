@@ -10,10 +10,24 @@ import { stripCitationMarkupForCopy } from "./copy-utils";
 import { FeedbackModal, type FeedbackModalSubmitPayload } from "./FeedbackModal";
 import { cn } from "@/lib/utils";
 
+const UNPERSISTED_CLIENT_MESSAGE_ID_RE =
+  /^(?:asst|assistant|user|temp|err|error|local|streaming)-/i;
+
+/**
+ * Returns true when a message ID is empty/whitespace or uses an ephemeral client-side
+ * prefix for an unpersisted/aborted/errored bubble rather than a backend-persisted ID.
+ */
+export function isUnpersistedClientMessageId(messageId: string): boolean {
+  const trimmed = messageId.trim();
+  if (!trimmed) return true;
+  return UNPERSISTED_CLIENT_MESSAGE_ID_RE.test(trimmed);
+}
+
 export interface MessageActionBarProps {
   messageId: string;
   content: string;
   targetType?: FeedbackTargetType;
+  canRate?: boolean;
   initialFeedback?: FeedbackSummary | null;
   enableRetryOnDislike?: boolean;
   onCopyMessage?: (cleanedText: string, messageId: string) => void;
@@ -33,6 +47,7 @@ export function MessageActionBar({
   messageId,
   content,
   targetType,
+  canRate,
   initialFeedback = null,
   enableRetryOnDislike = true,
   onCopyMessage,
@@ -40,6 +55,8 @@ export function MessageActionBar({
   onRetryWithFeedback,
   className,
 }: MessageActionBarProps) {
+  const ratingEnabled =
+    Boolean(targetType) && (canRate ?? !isUnpersistedClientMessageId(messageId));
   const [copied, setCopied] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackSummary | null>(
     initialFeedback ?? null
@@ -85,7 +102,7 @@ export function MessageActionBar({
   };
 
   const handleThumbClick = async (rating: FeedbackRating) => {
-    if (!targetType || isSubmitting) return;
+    if (!targetType || !ratingEnabled || isSubmitting) return;
 
     if (feedback?.rating === rating) {
       setIsSubmitting(true);
@@ -109,8 +126,9 @@ export function MessageActionBar({
   };
 
   const handleModalSubmit = async (payload: FeedbackModalSubmitPayload) => {
-    if (!targetType || isSubmitting) return;
+    if (!targetType || !ratingEnabled || isSubmitting) return;
     setIsSubmitting(true);
+    let submitSucceeded = false;
     try {
       const saved = await feedbackApi.submitFeedback(targetType, messageId, {
         rating: payload.rating,
@@ -120,10 +138,7 @@ export function MessageActionBar({
       setFeedback(saved);
       onFeedbackChange?.(messageId, saved);
       setModalRating(null);
-
-      if (payload.retry && payload.rating === "negative") {
-        await onRetryWithFeedback?.(payload.category, payload.details);
-      }
+      submitSucceeded = true;
     } catch (err) {
       const msg =
         err instanceof Error && err.message
@@ -133,6 +148,23 @@ export function MessageActionBar({
       showErrorToast(msg);
     } finally {
       setIsSubmitting(false);
+    }
+
+    if (
+      submitSucceeded &&
+      payload.retry &&
+      payload.rating === "negative" &&
+      onRetryWithFeedback
+    ) {
+      try {
+        await onRetryWithFeedback(payload.category, payload.details);
+      } catch (err) {
+        const retryMsg =
+          err instanceof Error && err.message
+            ? err.message
+            : "Could not retry response. Please try again.";
+        showErrorToast(retryMsg);
+      }
     }
   };
 
@@ -157,7 +189,7 @@ export function MessageActionBar({
           )}
         </button>
 
-        {targetType && (
+        {ratingEnabled && (
           <>
             <button
               type="button"
@@ -217,7 +249,7 @@ export function MessageActionBar({
         </div>
       )}
 
-      {modalRating !== null && (
+      {ratingEnabled && modalRating !== null && (
         <FeedbackModal
           isOpen={true}
           rating={modalRating}

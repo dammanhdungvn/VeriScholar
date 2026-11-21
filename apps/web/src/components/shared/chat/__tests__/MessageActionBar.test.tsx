@@ -1,6 +1,9 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { MessageActionBar } from "../MessageActionBar";
+import {
+  MessageActionBar,
+  isUnpersistedClientMessageId,
+} from "../MessageActionBar";
 import { feedbackApi } from "@/features/feedback/api/feedbackApi";
 
 vi.mock("@/features/feedback/api/feedbackApi", () => ({
@@ -250,21 +253,137 @@ describe("MessageActionBar", () => {
 
     render(
       <MessageActionBar
-        messageId="err-msg-1"
+        messageId="turn-err-toast-1"
         content="Response content"
         targetType="session_turn"
       />
     );
 
-    fireEvent.click(screen.getByTestId("like-msg-btn-err-msg-1"));
+    fireEvent.click(screen.getByTestId("like-msg-btn-turn-err-toast-1"));
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 
     await waitFor(() => {
       expect(screen.getByTestId("feedback-error-toast")).toBeInTheDocument();
     });
-    expect(screen.getByTestId("like-msg-btn-err-msg-1")).toHaveAttribute(
+    expect(screen.getByTestId("like-msg-btn-turn-err-toast-1")).toHaveAttribute(
       "aria-pressed",
       "false"
+    );
+  });
+
+  it("hides Like/Dislike for unpersisted synthetic message IDs (Copy only) and honors explicit canRate override", () => {
+    expect(isUnpersistedClientMessageId("")).toBe(true);
+    expect(isUnpersistedClientMessageId("   ")).toBe(true);
+    expect(isUnpersistedClientMessageId("asst-1700000000")).toBe(true);
+    expect(isUnpersistedClientMessageId("assistant-1700000000")).toBe(true);
+    expect(isUnpersistedClientMessageId("err-1700000000")).toBe(true);
+    expect(isUnpersistedClientMessageId("user-1700000000")).toBe(true);
+    expect(isUnpersistedClientMessageId("temp-123")).toBe(true);
+    expect(isUnpersistedClientMessageId("error-123")).toBe(true);
+    expect(isUnpersistedClientMessageId("local-123")).toBe(true);
+    expect(isUnpersistedClientMessageId("streaming-123")).toBe(true);
+    expect(isUnpersistedClientMessageId("graph-msg-1")).toBe(false);
+
+    const syntheticIds = [
+      "asst-1700000000",
+      "assistant-1700000000",
+      "err-1700000000",
+    ];
+    for (const id of syntheticIds) {
+      const { unmount } = render(
+        <MessageActionBar
+          messageId={id}
+          content="Aborted partial response"
+          targetType="session_turn"
+        />
+      );
+      expect(screen.getByTestId(`copy-msg-btn-${id}`)).toBeInTheDocument();
+      expect(screen.queryByTestId(`like-msg-btn-${id}`)).toBeNull();
+      expect(screen.queryByTestId(`dislike-msg-btn-${id}`)).toBeNull();
+      unmount();
+    }
+
+    // Explicit canRate={true} enables rating even for synthetic ID
+    const { rerender } = render(
+      <MessageActionBar
+        messageId="asst-1700000000"
+        content="Override enabled"
+        targetType="session_turn"
+        canRate={true}
+      />
+    );
+    expect(screen.getByTestId("like-msg-btn-asst-1700000000")).toBeInTheDocument();
+    expect(screen.getByTestId("dislike-msg-btn-asst-1700000000")).toBeInTheDocument();
+
+    // Explicit canRate={false} disables rating even for persisted UUID ID
+    rerender(
+      <MessageActionBar
+        messageId="11111111-1111-4111-8111-111111111111"
+        content="Override disabled"
+        targetType="session_turn"
+        canRate={false}
+      />
+    );
+    expect(
+      screen.getByTestId("copy-msg-btn-11111111-1111-4111-8111-111111111111")
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("like-msg-btn-11111111-1111-4111-8111-111111111111")
+    ).toBeNull();
+    expect(
+      screen.queryByTestId("dislike-msg-btn-11111111-1111-4111-8111-111111111111")
+    ).toBeNull();
+  });
+
+  it("releases isSubmitting right after submitFeedback resolves while retry is pending and decouples retry rejection from feedback error toast", async () => {
+    vi.mocked(feedbackApi.submitFeedback).mockResolvedValue({
+      rating: "negative",
+      category: "incomplete_answer",
+      details: "Need benchmarks",
+      updated_at: "2026-11-21T13:00:00Z",
+    });
+
+    let rejectRetry!: (err: Error) => void;
+    const retryDeferred = new Promise<void>((_resolve, reject) => {
+      rejectRetry = reject;
+    });
+    const onRetryWithFeedback = vi.fn().mockReturnValue(retryDeferred);
+
+    render(
+      <MessageActionBar
+        messageId="persisted-turn-retry-1"
+        content="Initial answer"
+        targetType="session_turn"
+        enableRetryOnDislike={true}
+        onRetryWithFeedback={onRetryWithFeedback}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("dislike-msg-btn-persisted-turn-retry-1"));
+    fireEvent.click(screen.getByRole("radio", { name: "Incomplete answer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit & Retry" }));
+
+    await waitFor(() => {
+      expect(feedbackApi.submitFeedback).toHaveBeenCalledTimes(1);
+      expect(onRetryWithFeedback).toHaveBeenCalledTimes(1);
+    });
+
+    // Modal should already be closed and Like/Dislike buttons enabled while retry is still pending
+    expect(screen.queryByTestId("feedback-modal")).toBeNull();
+    expect(screen.getByTestId("dislike-msg-btn-persisted-turn-retry-1")).not.toBeDisabled();
+    expect(screen.getByTestId("like-msg-btn-persisted-turn-retry-1")).not.toBeDisabled();
+    expect(screen.getByTestId("dislike-msg-btn-persisted-turn-retry-1")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+
+    // Reject the retry stream without an explicit message -> must NOT display "Could not submit feedback..."
+    rejectRetry(new Error(""));
+    await waitFor(() => {
+      expect(screen.getByTestId("feedback-error-toast")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("feedback-error-toast").textContent).not.toContain(
+      "Could not submit feedback"
     );
   });
 });

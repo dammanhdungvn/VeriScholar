@@ -1,5 +1,19 @@
-import { describe, it, expect } from "vitest";
-import { normalizeCitation } from "../hooks/useStreamingChat";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { renderHook, act } from "@testing-library/react";
+import { fetchEventSource } from "@microsoft/fetch-event-source";
+import { normalizeCitation, useStreamingChat } from "../hooks/useStreamingChat";
+
+vi.mock("@microsoft/fetch-event-source", () => ({
+  fetchEventSource: vi.fn(),
+}));
+
+vi.mock("@/features/sessions/api/sessionsApi", () => ({
+  sessionsApi: {
+    createSession: vi.fn(),
+    listSessionMessages: vi.fn(),
+    clearSessionMessages: vi.fn(),
+  },
+}));
 
 describe("normalizeCitation", () => {
   it("preserves full bounding_boxes array and assigns primary bbox", () => {
@@ -60,5 +74,45 @@ describe("normalizeCitation", () => {
 
     expect(deduplicated).toHaveLength(2);
     expect(deduplicated.map((c) => c.citation_id)).toEqual(["cit_1", "cit_2"]);
+  });
+});
+
+describe("useStreamingChat composer draft preservation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("preserves unsent composer inputText when sendMessage is called with an explicit prompt (e.g. Submit & Retry), and clears it when sending from inputText", async () => {
+    vi.mocked(fetchEventSource).mockImplementation(async (_url, opts: any) => {
+      opts.onmessage?.({
+        event: "done",
+        data: JSON.stringify({ type: "done", turn_id: "turn-retry-1", finish_reason: "stop" }),
+      });
+    });
+
+    const { result } = renderHook(() =>
+      useStreamingChat({ activeSessionId: "session-1" })
+    );
+
+    act(() => {
+      result.current.setInputText("Unsent draft question");
+    });
+    expect(result.current.inputText).toBe("Unsent draft question");
+
+    await act(async () => {
+      await result.current.sendMessage("Preceding prompt to retry", undefined, "session-1", {
+        category: "incomplete_answer",
+        details: "More depth",
+        reference_message_id: "turn-old-1",
+      });
+    });
+
+    expect(result.current.inputText).toBe("Unsent draft question");
+
+    // Sending without explicitPrompt consumes and clears inputText
+    await act(async () => {
+      await result.current.sendMessage();
+    });
+    expect(result.current.inputText).toBe("");
   });
 });

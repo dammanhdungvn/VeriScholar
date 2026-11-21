@@ -129,7 +129,9 @@ export function useStreamingChat({
       const textToSend = (explicitPrompt ?? inputText).trim();
       if (!textToSend || isGenerating) return;
 
-      setInputText("");
+      if (!explicitPrompt) {
+        setInputText("");
+      }
       isCancelledRef.current = false;
 
       let effectiveSessionId = targetSessionId || activeSessionId;
