@@ -696,4 +696,24 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
       });
     }
   });
+
+  it("18. WritingPreviewPane toolbar keeps page counter and zoom controls single-line without wrapping or clipping", () => {
+    renderWithRouter(<WritingWorkspace />);
+
+    const controlsStrip = screen.getByTestId("preview-controls-strip");
+    const pageNav = screen.getByTestId("preview-page-nav");
+    const recompileTrigger = screen.getByTestId("recompile-dropdown-trigger");
+
+    expect(controlsStrip.className).toContain("overflow-x-auto");
+    expect(controlsStrip.className).toContain("min-w-0");
+    expect(controlsStrip.contains(pageNav)).toBe(true);
+    // Keep Recompile split dropdown outside overflow-x-auto so its popup menu is never clipped
+    expect(controlsStrip.contains(recompileTrigger)).toBe(false);
+
+    expect(pageNav.className).toContain("shrink-0");
+    expect(pageNav.className).toContain("whitespace-nowrap");
+
+    const pageCounter = pageNav.querySelector("span") as HTMLElement;
+    expect(pageCounter.className).toContain("whitespace-nowrap");
+  });
 });

@@ -445,9 +445,9 @@ export function WritingPreviewPane({
       className="flex-1 flex flex-col h-full bg-[#ebe7df] dark:bg-[#121110] border-r border-[#e8e4dc] dark:border-[#2e2b26] overflow-hidden relative"
     >
       {/* 1. Sub-header Controls with Overleaf-style green [Recompile] button, Download, Page Nav, Zoom */}
-      <div className="h-10 px-3 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#fbf9f5] dark:bg-[#1e1c19] flex items-center justify-between text-xs text-muted dark:text-zinc-400 select-none shrink-0 gap-2">
+      <div className="h-10 px-2 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#fbf9f5] dark:bg-[#1e1c19] flex items-center justify-between text-xs text-muted dark:text-zinc-400 select-none shrink-0 gap-1.5 min-w-0">
         {/* Left: Prominent Green [Recompile] button & Download */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1 shrink-0">
           {/* Smart Green Recompile Split Button with Dropdown */}
           <div className="relative inline-flex items-center rounded-lg shadow-xs" ref={recompileMenuRef}>
             <button
@@ -455,7 +455,7 @@ export function WritingPreviewPane({
               data-testid="recompile-btn"
               onClick={onRecompile}
               disabled={isCompiling}
-              className="h-7 px-3 rounded-l-lg text-xs font-semibold flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 transition-colors cursor-pointer"
+              className="h-7 px-2 rounded-l-lg text-xs font-semibold flex items-center gap-1 bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
               title="Biên dịch lại bản thảo LaTeX (Recompile)"
             >
               {isCompiling ? (
@@ -470,7 +470,7 @@ export function WritingPreviewPane({
               data-testid="recompile-dropdown-trigger"
               onClick={() => setIsRecompileMenuOpen((prev) => !prev)}
               disabled={isCompiling}
-              className="h-7 px-1.5 rounded-r-lg border-l border-emerald-700 bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 transition-colors cursor-pointer flex items-center justify-center"
+              className="h-7 px-1 rounded-r-lg border-l border-emerald-700 bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 transition-colors cursor-pointer flex items-center justify-center"
               title="Tùy chọn biên dịch"
             >
               <ChevronDown className="w-3 h-3" />
@@ -513,69 +513,75 @@ export function WritingPreviewPane({
             type="button"
             data-testid="preview-download-btn"
             onClick={handleDownload}
-            className="h-7 w-7 rounded-lg flex items-center justify-center hover:bg-[#ece8df] dark:hover:bg-[#282623] text-ink dark:text-zinc-200 transition-colors cursor-pointer"
+            className="h-7 w-6 rounded-lg flex items-center justify-center shrink-0 hover:bg-[#ece8df] dark:hover:bg-[#282623] text-ink dark:text-zinc-200 transition-colors cursor-pointer"
             title="Tải xuống tệp PDF"
           >
             <Download className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        {/* Center: Page Navigation < 1 / 3 > */}
+        {/* Center + Right: Page Navigation & Zoom Controls (kept single-line & safe from clipping the Recompile menu) */}
         <div
-          data-testid="preview-page-nav"
-          className="flex items-center bg-[#eae5db] dark:bg-[#262420] px-1.5 py-0.5 rounded-lg border border-[#ded8cc] dark:border-[#302d28] gap-1 text-[11px] font-mono"
+          data-testid="preview-controls-strip"
+          className="flex-1 flex items-center gap-1 min-w-0 overflow-x-auto scrollbar-none"
         >
-          <button
-            type="button"
-            onClick={() => handlePageChange(currentPage - 1)}
-            disabled={currentPage <= 1}
-            className="p-1 rounded hover:bg-white dark:hover:bg-[#1a1916] disabled:opacity-30 transition-colors cursor-pointer"
-            title="Trang trước"
+          {/* Center: Page Navigation < 1 / 3 > */}
+          <div
+            data-testid="preview-page-nav"
+            className="mx-auto flex items-center shrink-0 whitespace-nowrap bg-[#eae5db] dark:bg-[#262420] px-1 py-0.5 rounded-lg border border-[#ded8cc] dark:border-[#302d28] gap-0.5 text-[11px] font-mono"
           >
-            <ChevronLeft className="w-3 h-3" />
-          </button>
+            <button
+              type="button"
+              onClick={() => handlePageChange(currentPage - 1)}
+              disabled={currentPage <= 1}
+              className="p-0.5 rounded hover:bg-white dark:hover:bg-[#1a1916] disabled:opacity-30 transition-colors cursor-pointer"
+              title="Trang trước"
+            >
+              <ChevronLeft className="w-3 h-3" />
+            </button>
 
-          <span className="px-1 text-ink dark:text-zinc-200 font-semibold">
-            {currentPage} / {totalPages}
-          </span>
+            <span className="px-0.5 text-ink dark:text-zinc-200 font-semibold whitespace-nowrap tabular-nums">
+              {currentPage} / {totalPages}
+            </span>
 
-          <button
-            type="button"
-            onClick={() => handlePageChange(currentPage + 1)}
-            disabled={currentPage >= totalPages}
-            className="p-1 rounded hover:bg-white dark:hover:bg-[#1a1916] disabled:opacity-30 transition-colors cursor-pointer"
-            title="Trang tiếp"
-          >
-            <ChevronRight className="w-3 h-3" />
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => handlePageChange(currentPage + 1)}
+              disabled={currentPage >= totalPages}
+              className="p-0.5 rounded hover:bg-white dark:hover:bg-[#1a1916] disabled:opacity-30 transition-colors cursor-pointer"
+              title="Trang tiếp"
+            >
+              <ChevronRight className="w-3 h-3" />
+            </button>
+          </div>
 
-        {/* Right: Zoom Controls - 100% + */}
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={handleZoomOut}
-            className="p-1 rounded hover:bg-[#ece8df] dark:hover:bg-[#282623] transition-colors cursor-pointer"
-            title="Thu nhỏ"
-          >
-            <ZoomOut className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={handleResetZoom}
-            className="text-[11px] font-mono px-1.5 py-0.5 rounded hover:bg-[#ece8df] dark:hover:bg-[#282623] transition-colors cursor-pointer"
-            title="Đặt lại 100%"
-          >
-            {zoomLevel}%
-          </button>
-          <button
-            type="button"
-            onClick={handleZoomIn}
-            className="p-1 rounded hover:bg-[#ece8df] dark:hover:bg-[#282623] transition-colors cursor-pointer"
-            title="Phóng to"
-          >
-            <ZoomIn className="w-3.5 h-3.5" />
-          </button>
+          {/* Right: Zoom Controls - 100% + */}
+          <div className="flex items-center shrink-0 whitespace-nowrap gap-0.5">
+            <button
+              type="button"
+              onClick={handleZoomOut}
+              className="p-0.5 rounded hover:bg-[#ece8df] dark:hover:bg-[#282623] transition-colors cursor-pointer"
+              title="Thu nhỏ"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleResetZoom}
+              className="text-[11px] font-mono px-1 py-0.5 rounded hover:bg-[#ece8df] dark:hover:bg-[#282623] transition-colors cursor-pointer whitespace-nowrap tabular-nums"
+              title="Đặt lại 100%"
+            >
+              {zoomLevel}%
+            </button>
+            <button
+              type="button"
+              onClick={handleZoomIn}
+              className="p-0.5 rounded hover:bg-[#ece8df] dark:hover:bg-[#282623] transition-colors cursor-pointer"
+              title="Phóng to"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 
