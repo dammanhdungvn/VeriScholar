@@ -7,13 +7,16 @@ import {
   MessageSquare,
   Scissors,
   Copy,
+  CopyPlus,
   Clipboard,
   FolderInput,
   Download,
   Upload,
   Link,
+  Code2,
   Edit2,
   Trash2,
+  ChevronsDownUp,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -34,12 +37,15 @@ export interface ExplorerContextMenuProps {
   onNewFile?: (parentDir: string) => void;
   onNewFolder?: (parentDir: string) => void;
   onUploadHere?: (targetDir: string) => void;
+  onCollapseAll?: () => void;
   onCut?: (path: string, isDir: boolean) => void;
   onCopy?: (path: string, isDir: boolean) => void;
   onPaste?: (targetDir: string) => void;
+  onDuplicate?: (path: string, isDir: boolean) => void;
   onMoveTo?: (path: string, isDir: boolean) => void;
   onDownload?: (path: string) => void;
   onCopyRelativePath?: (path: string) => void;
+  onCopyLatexSnippet?: (path: string) => void;
   onRename?: (path: string, isDir: boolean) => void;
   onDelete?: (path: string, isDir: boolean) => void;
 }
@@ -55,12 +61,15 @@ export function ExplorerContextMenu({
   onNewFile,
   onNewFolder,
   onUploadHere,
+  onCollapseAll,
   onCut,
   onCopy,
   onPaste,
+  onDuplicate,
   onMoveTo,
   onDownload,
   onCopyRelativePath,
+  onCopyLatexSnippet,
   onRename,
   onDelete,
 }: ExplorerContextMenuProps) {
@@ -103,7 +112,7 @@ export function ExplorerContextMenu({
 
   // Viewport clamping
   const menuWidth = 204;
-  const menuHeight = target ? (isDir ? 320 : 365) : 165;
+  const menuHeight = target ? (isDir ? 350 : 415) : 195;
   const winWidth = typeof window !== "undefined" ? window.innerWidth : 1000;
   const winHeight = typeof window !== "undefined" ? window.innerHeight : 800;
 
@@ -232,6 +241,25 @@ export function ExplorerContextMenu({
         </button>
       )}
 
+      {/* Collapse All (empty Explorer background only) */}
+      {!target && (
+        <>
+          <div className="my-1 border-t border-[#e5dfd4]/60 dark:border-[#38342e]/60" />
+          <button
+            type="button"
+            data-testid="ctx-menu-collapse-all"
+            onClick={() => {
+              onCollapseAll?.();
+              onClose();
+            }}
+            className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+          >
+            <ChevronsDownUp className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
+            <span>Collapse All</span>
+          </button>
+        </>
+      )}
+
       {target && (
         <>
           <div className="my-1 border-t border-[#e5dfd4]/60 dark:border-[#38342e]/60" />
@@ -269,6 +297,19 @@ export function ExplorerContextMenu({
           >
             <Copy className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
             <span>Copy</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="ctx-menu-duplicate"
+            onClick={() => {
+              onDuplicate?.(target.path, isDir);
+              onClose();
+            }}
+            className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+          >
+            <CopyPlus className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
+            <span>Duplicate</span>
           </button>
 
           <button
@@ -319,6 +360,21 @@ export function ExplorerContextMenu({
             <Link className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
             <span>Copy Relative Path</span>
           </button>
+
+          {!isDir && (
+            <button
+              type="button"
+              data-testid="ctx-menu-copy-latex"
+              onClick={() => {
+                onCopyLatexSnippet?.(target.path);
+                onClose();
+              }}
+              className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer"
+            >
+              <Code2 className="w-3.5 h-3.5 text-muted dark:text-zinc-400" />
+              <span>Copy LaTeX Snippet</span>
+            </button>
+          )}
 
           <div className="my-1 border-t border-[#e5dfd4]/60 dark:border-[#38342e]/60" />
 

@@ -21,7 +21,7 @@ import {
 import { useWritingStore } from "../stores/useWritingStore";
 import { draftsApi } from "../api/draftsApi";
 import type { DraftAsset, WorkspaceFileNode } from "../types";
-import { buildRepoTree, type RepoTreeNode } from "../lib/assetUtils";
+import { buildRepoTree, generateLatexSnippet, type RepoTreeNode } from "../lib/assetUtils";
 import { collectDroppedEntries, uploadWorkspaceEntries } from "../lib/dropUploadUtils";
 import { normalizeWorkspaceTree } from "../lib/workspaceTreeUtils";
 import { ExplorerContextMenu, type ContextMenuTarget } from "./ExplorerContextMenu";
@@ -77,6 +77,32 @@ function collectAllDirs(nodes: WorkspaceFileNode[]): string[] {
   }
   traverse(nodes);
   return dirs;
+}
+
+function collectAllPaths(nodes: WorkspaceFileNode[]): Set<string> {
+  const paths = new Set<string>();
+  function traverse(items: WorkspaceFileNode[]) {
+    for (const item of items) {
+      paths.add(item.path);
+      if (item.children) traverse(item.children);
+    }
+  }
+  traverse(nodes);
+  return paths;
+}
+
+function getNextSiblingCopyPath(
+  sourcePath: string,
+  existingPaths: Set<string>
+): string {
+  const cleanSource = sourcePath.replace(/\/+$/, "");
+  let candidate = `${cleanSource} copy`;
+  let counter = 2;
+  while (existingPaths.has(candidate)) {
+    candidate = `${cleanSource} copy ${counter}`;
+    counter += 1;
+  }
+  return candidate;
 }
 
 export function WritingSidebar({
@@ -181,6 +207,10 @@ export function WritingSidebar({
   );
   const availableDirs = useMemo(
     () => collectAllDirs(normalizedWorkspaceFiles),
+    [normalizedWorkspaceFiles]
+  );
+  const existingPaths = useMemo(
+    () => collectAllPaths(normalizedWorkspaceFiles),
     [normalizedWorkspaceFiles]
   );
 
@@ -338,8 +368,23 @@ export function WritingSidebar({
 
   const handlePaste = async (targetDir: string) => {
     if (!clipboard || !activeDraftId) return;
+
+    if (
+      clipboard.isDir &&
+      (targetDir === clipboard.path || targetDir.startsWith(`${clipboard.path}/`))
+    ) {
+      setErrorMessage(
+        `Cannot paste folder "${clipboard.path}" into itself or a subfolder.`
+      );
+      return;
+    }
+
     const baseName = clipboard.path.split("/").pop() || clipboard.path;
-    const newPath = targetDir ? `${targetDir}/${baseName}` : baseName;
+    const rawNewPath = targetDir ? `${targetDir}/${baseName}` : baseName;
+    const newPath =
+      clipboard.operation === "copy" && clipboard.isDir && rawNewPath === clipboard.path
+        ? getNextSiblingCopyPath(clipboard.path, existingPaths)
+        : rawNewPath;
 
     try {
       setErrorMessage(null);
@@ -365,6 +410,44 @@ export function WritingSidebar({
     } catch (err) {
       reportExplorerError("Failed to paste workspace entry", err);
     }
+  };
+
+  const handleDuplicate = async (path: string, isDir: boolean) => {
+    if (!activeDraftId) return;
+    const targetPath = isDir ? getNextSiblingCopyPath(path, existingPaths) : path;
+    try {
+      setErrorMessage(null);
+      if (typeof draftsApi.copyWorkspaceEntry === "function") {
+        await draftsApi.copyWorkspaceEntry(activeDraftId, path, targetPath);
+      }
+      const parentDir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+      expandDirectoryChain(parentDir);
+      await fetchWorkspaceFiles(activeDraftId);
+      setFeedbackMessage(`Duplicated ${path}`);
+    } catch (err) {
+      reportExplorerError("Failed to duplicate entry", err);
+    }
+  };
+
+  const handleCopyLatexSnippet = (path: string) => {
+    const leafName = path.split("/").pop() || path;
+    const snippet = generateLatexSnippet({
+      id: path,
+      draft_id: activeDraftId || "",
+      asset_type: "supplementary",
+      filename: path,
+      file_size_bytes: 0,
+      storage_url: "",
+      created_at: "",
+    });
+    if (navigator.clipboard?.writeText) {
+      void Promise.resolve(navigator.clipboard.writeText(snippet)).catch(() => {});
+    }
+    setFeedbackMessage(`Copied LaTeX snippet for ${leafName}`);
+  };
+
+  const handleCollapseAll = () => {
+    setCollapsedDirs(new Set(availableDirs));
   };
 
   const handleDropOnDir = async (e: React.DragEvent, targetDir: string) => {
@@ -1243,6 +1326,7 @@ export function WritingSidebar({
             if (onUploadAsset) onUploadAsset(dir);
             else openAssetModal(dir);
           }}
+          onCollapseAll={() => handleCollapseAll()}
           onCut={(path, isDir) => {
             if (path === "main.tex") return;
             setClipboard({ path, isDir, operation: "cut" });
@@ -1253,6 +1337,7 @@ export function WritingSidebar({
             setFeedbackMessage(`Copied ${path}. Ready to paste.`);
           }}
           onPaste={(targetDir) => void handlePaste(targetDir)}
+          onDuplicate={(path, isDir) => void handleDuplicate(path, isDir)}
           onMoveTo={(path, isDir) => {
             if (path === "main.tex") return;
             setMoveModal({ path, isDir });
@@ -1264,6 +1349,7 @@ export function WritingSidebar({
             }
             setFeedbackMessage(`Copied path: ${path}`);
           }}
+          onCopyLatexSnippet={(path) => handleCopyLatexSnippet(path)}
           onRename={(path, isDir) => {
             if (path === "main.tex") return;
             handleStartRename(path, isDir);

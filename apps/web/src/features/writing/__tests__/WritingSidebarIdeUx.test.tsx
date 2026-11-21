@@ -1266,4 +1266,151 @@ describe("WritingSidebarIdeUx", () => {
     fireEvent.keyDown(mainRow, { key: "F2" });
     expect(screen.queryByTestId("explorer-inline-input")).not.toBeInTheDocument();
   });
+
+  it("Wave 2: Duplicate copies files in-place, computes non-colliding sibling path for folders, and blocks self/descendant paste", async () => {
+    vi.mocked(draftsApi.copyWorkspaceEntry).mockResolvedValue({
+      path: "sections/intro copy.tex",
+      copied: true,
+    } as any);
+
+    useWritingStore.setState({
+      activeDraftId: "draft-ide-123",
+      workspaceFiles: [
+        { name: "main.tex", path: "main.tex", type: "file" },
+        {
+          name: "sections",
+          path: "sections",
+          type: "directory",
+          children: [{ name: "intro.tex", path: "sections/intro.tex", type: "file" }],
+        },
+        {
+          name: "figures",
+          path: "figures",
+          type: "directory",
+          children: [{ name: "sub", path: "figures/sub", type: "directory", children: [] }],
+        },
+        { name: "figures copy", path: "figures copy", type: "directory", children: [] },
+      ],
+    });
+
+    render(<WritingSidebar />);
+
+    // 1. Duplicate file calls copyWorkspaceEntry(id, path, path)
+    fireEvent.contextMenu(screen.getByTestId("file-sections-intro-tex"));
+    fireEvent.click(screen.getByTestId("ctx-menu-duplicate"));
+    await waitFor(() => {
+      expect(draftsApi.copyWorkspaceEntry).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "sections/intro.tex",
+        "sections/intro.tex"
+      );
+    });
+
+    // 2. Duplicate folder skips existing "figures copy" -> "figures copy 2"
+    vi.mocked(draftsApi.copyWorkspaceEntry).mockClear();
+    fireEvent.contextMenu(screen.getByTestId("repo-folder-figures"));
+    fireEvent.click(screen.getByTestId("ctx-menu-duplicate"));
+    await waitFor(() => {
+      expect(draftsApi.copyWorkspaceEntry).toHaveBeenCalledWith(
+        "draft-ide-123",
+        "figures",
+        "figures copy 2"
+      );
+    });
+
+    // 3. Copy folder "figures" and paste into "figures/sub" -> blocked with error banner
+    vi.mocked(draftsApi.copyWorkspaceEntry).mockClear();
+    fireEvent.contextMenu(screen.getByTestId("repo-folder-figures"));
+    fireEvent.click(screen.getByTestId("ctx-menu-copy"));
+    fireEvent.contextMenu(screen.getByTestId("repo-folder-figures-sub"));
+    fireEvent.click(screen.getByTestId("ctx-menu-paste"));
+
+    expect(await screen.findByTestId("explorer-error-banner")).toHaveTextContent(
+      /cannot (paste|copy|move) folder/i
+    );
+    expect(draftsApi.copyWorkspaceEntry).not.toHaveBeenCalled();
+  });
+
+  it("Wave 2: Copy LaTeX Snippet writes snippet for files and hides on folders", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    useWritingStore.setState({
+      activeDraftId: "draft-ide-123",
+      workspaceFiles: [
+        { name: "main.tex", path: "main.tex", type: "file" },
+        {
+          name: "figures",
+          path: "figures",
+          type: "directory",
+          children: [{ name: "plot.png", path: "figures/plot.png", type: "file" }],
+        },
+        {
+          name: "sections",
+          path: "sections",
+          type: "directory",
+          children: [{ name: "intro.tex", path: "sections/intro.tex", type: "file" }],
+        },
+      ],
+    });
+
+    render(<WritingSidebar />);
+
+    // Hidden on folder
+    fireEvent.contextMenu(screen.getByTestId("repo-folder-figures"));
+    expect(screen.queryByTestId("ctx-menu-copy-latex")).not.toBeInTheDocument();
+
+    // Image snippet
+    fireEvent.contextMenu(screen.getByTestId("file-figures-plot-png"));
+    fireEvent.click(screen.getByTestId("ctx-menu-copy-latex"));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("\\includegraphics"));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("figures/plot.png"));
+
+    // .tex snippet
+    fireEvent.contextMenu(screen.getByTestId("file-sections-intro-tex"));
+    fireEvent.click(screen.getByTestId("ctx-menu-copy-latex"));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("\\input{"));
+  });
+
+  it("Wave 2: Collapse All appears only on empty background and collapses all expanded folders", async () => {
+    useWritingStore.setState({
+      activeDraftId: "draft-ide-123",
+      workspaceFiles: [
+        { name: "main.tex", path: "main.tex", type: "file" },
+        {
+          name: "figures",
+          path: "figures",
+          type: "directory",
+          children: [{ name: "plot.png", path: "figures/plot.png", type: "file" }],
+        },
+        {
+          name: "sections",
+          path: "sections",
+          type: "directory",
+          children: [{ name: "intro.tex", path: "sections/intro.tex", type: "file" }],
+        },
+      ],
+    });
+
+    render(<WritingSidebar />);
+
+    // Both folders expanded by default
+    expect(screen.getByTestId("folder-children-figures")).toBeInTheDocument();
+    expect(screen.getByTestId("folder-children-sections")).toBeInTheDocument();
+
+    // Not shown on file or folder context menus
+    fireEvent.contextMenu(screen.getByTestId("file-main-tex"));
+    expect(screen.queryByTestId("ctx-menu-collapse-all")).not.toBeInTheDocument();
+    fireEvent.contextMenu(screen.getByTestId("repo-folder-figures"));
+    expect(screen.queryByTestId("ctx-menu-collapse-all")).not.toBeInTheDocument();
+
+    // Shown on empty Explorer background and collapses all folders
+    fireEvent.contextMenu(screen.getByTestId("explorer-file-tree"));
+    fireEvent.click(screen.getByTestId("ctx-menu-collapse-all"));
+    expect(screen.queryByTestId("folder-children-figures")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("folder-children-sections")).not.toBeInTheDocument();
+  });
 });
