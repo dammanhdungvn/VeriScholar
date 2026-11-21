@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import hashlib
 import io
 import os
 import re
+import shutil
 import zipfile
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
@@ -20,6 +23,7 @@ from api.agents.latex_coauthor_agent import LatexCoauthorAgent
 from api.core.config import settings
 from api.db.models.document import DocumentModel
 from api.db.models.draft import DraftModel
+from api.db.models.draft_asset import DraftAssetModel
 from api.db.models.draft_message import DraftMessageModel
 from api.db.models.session import ResearchSessionModel, SessionDocumentModel
 from api.schemas.draft import (
@@ -30,6 +34,8 @@ from api.schemas.draft import (
 )
 from api.services.ai_tracing_service import AITracingService
 from api.services.clsi_latex_compiler import CLSILatexCompiler
+from api.services.skill_manager import SkillManagerService, SkillMetadata, get_skill_manager
+from api.services.writing_workspace_manager import WritingWorkspaceManager
 from core.domain.entities.draft import (
     DraftRole,
     can_call_costly_ai,
@@ -44,17 +50,137 @@ from core.domain.exceptions import (
     MaliciousAssetContentError,
 )
 from core.services.draft_asset_security import DraftAssetSecurityValidator
-from core.services.draft_skeleton import generate_academic_skeleton
+from core.services.draft_skeleton import (
+    generate_academic_skeleton,
+    sanitize_and_validate_asset_relpath,
+)
 from core.services.latex_compiler import E2BLatexCompiler, SandboxedLatexCompiler
 from core.services.latex_healer import AgenticLatexHealer
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = structlog.get_logger("api.services.draft")
 
 _draft_pdf_cache: dict[UUID, bytes] = {}
+_draft_preview_locks: dict[UUID, asyncio.Lock] = {}
 _draft_assets_cache: dict[UUID, list[dict]] = {}
 _draft_share_cache: dict[UUID, dict] = {}
+
+_EXT_TO_MIME_MAP: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".pdf": "application/pdf",
+    ".eps": "application/postscript",
+    ".tex": "text/x-tex",
+    ".sty": "text/x-tex",
+    ".cls": "text/x-tex",
+    ".bib": "application/x-bibtex",
+    ".bst": "text/plain",
+}
+
+
+def _infer_asset_type(relpath: str, requested_type: str | None = None) -> str:
+    ext = Path(relpath).suffix.lower()
+    if ext in (".png", ".jpg", ".jpeg", ".webp"):
+        return "image"
+    if ext == ".bib":
+        return "bibtex"
+    if ext in (".cls", ".sty", ".bst"):
+        return "style"
+    if requested_type and requested_type != "archive":
+        return requested_type
+    return "supplementary"
+
+
+def _persist_asset_file_to_disk(
+    draft_id: UUID,
+    relpath: str,
+    content_bytes: bytes | None,
+) -> str | None:
+    if content_bytes is None:
+        return None
+    base_dir = (Path(settings.STORAGE_DIR).parent / "draft_assets" / str(draft_id)).resolve()
+    target_path = (base_dir / relpath).resolve()
+    if not target_path.is_relative_to(base_dir):
+        raise MaliciousAssetContentError(f"Asset path '{relpath}' escapes storage root")
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    target_path.write_bytes(content_bytes)
+    return str(target_path)
+
+
+_ASSET_BINARY_EXTENSIONS: frozenset[str] = frozenset(
+    {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".eps"}
+)
+
+
+def _derive_writing_thread_title(message: str, fallback_title: str | None) -> str:
+    """Derive a concise readable thread title from the user prompt."""
+    cleaned = " ".join((message or "").split())
+    if cleaned.startswith("/"):
+        without_cmd = re.sub(r"^/[a-zA-Z0-9_:-]+\s*", "", cleaned).strip()
+        if without_cmd:
+            cleaned = without_cmd
+    if not cleaned:
+        return (fallback_title or "").strip() or "Untitled Research Paper"
+    if len(cleaned) > 48:
+        return cleaned[:48].rstrip() + "..."
+    return cleaned
+
+
+def _move_draft_asset_storage_file(
+    draft_id: UUID,
+    old_storage_path: str,
+    new_rel_path: str,
+) -> str:
+    """Move an asset's backing file under draft_assets/{draft_id} if stored there."""
+    base_dir = (Path(settings.STORAGE_DIR).parent / "draft_assets" / str(draft_id)).resolve()
+    try:
+        old_path = Path(old_storage_path).resolve()
+        new_path = (base_dir / new_rel_path).resolve()
+    except OSError:
+        return old_storage_path
+    if not old_path.is_file() or not old_path.is_relative_to(base_dir):
+        return old_storage_path
+    if not new_path.is_relative_to(base_dir):
+        return old_storage_path
+    if old_path == new_path:
+        return str(old_path)
+    new_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(old_path), str(new_path))
+    return str(new_path)
+
+
+def _unlink_storage_paths(storage_paths: list[str]) -> None:
+    """Safely unlink deleted backing storage files."""
+    for sp in storage_paths:
+        try:
+            p = Path(sp)
+            if p.is_file():
+                p.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning(
+                "draft_asset_storage_unlink_failed",
+                storage_path=sp,
+                error=str(exc),
+            )
+
+
+def _read_asset_bytes(asset: dict[str, Any]) -> bytes | None:
+    content = asset.get("content")
+    if isinstance(content, (bytes, bytearray)):
+        return bytes(content)
+    if isinstance(content, str):
+        return content.encode("utf-8")
+    storage_path = asset.get("storage_path")
+    if isinstance(storage_path, str) and storage_path and os.path.exists(storage_path):
+        try:
+            with open(storage_path, "rb") as f:
+                return f.read()
+        except OSError:
+            return None
+    return None
 
 
 def _load_e2b_config() -> tuple[str | None, str | None]:
@@ -225,6 +351,8 @@ class DraftService:
         clsi_compiler: CLSILatexCompiler | None = None,
         openai_client: Any | None = None,
         graph_rag_service: Any | None = None,
+        workspace_manager: WritingWorkspaceManager | None = None,
+        skill_manager: SkillManagerService | None = None,
     ) -> None:
         self.db = db
         self.ai_tracing = ai_tracing or AITracingService()
@@ -243,6 +371,8 @@ class DraftService:
             latex_compiler = SandboxedLatexCompiler(remote_compiler=remote_compiler)
         self.latex_compiler = latex_compiler
         self.clsi_compiler = clsi_compiler or CLSILatexCompiler(work_dir="/tmp/drafts")
+        self.workspace_manager = workspace_manager or WritingWorkspaceManager()
+        self.skill_manager = skill_manager or get_skill_manager()
 
     @asynccontextmanager
     async def _transaction(self) -> AsyncIterator[None]:
@@ -521,6 +651,7 @@ class DraftService:
 
         self._draft_pdf_cache.pop(draft_id, None)
         await self.db.refresh(draft)
+        await self.workspace_manager.ensure_workspace(draft, sync_root_tex=True)
         logger.info("draft_updated", draft_id=str(draft_id), new_version=draft.version)
         return draft
 
@@ -544,6 +675,8 @@ class DraftService:
 
         async with self._transaction():
             await self.db.delete(draft)
+
+        shutil.rmtree(self.workspace_manager.get_workspace_dir(draft_id), ignore_errors=True)
 
         logger.info("draft_deleted", draft_id=str(draft_id))
         return True
@@ -570,7 +703,7 @@ class DraftService:
             )
 
         # 1. Tier 1: Fast cached compilation via CLSILatexCompiler with XeLaTeX support
-        assets = _draft_assets_cache.get(draft_id, [])
+        assets = await self._load_draft_assets(draft_id)
         clsi_res = await self.clsi_compiler.compile(
             draft_id=draft_id,
             main_tex=draft.content,
@@ -647,12 +780,16 @@ class DraftService:
         if not can_compile_draft(role):
             return None
 
-        result, _ = await self.compile_draft(
-            user_id=user_id,
-            draft_id=draft_id,
-            user_email=user_email,
-        )
-        return result.pdf_bytes
+        preview_lock = _draft_preview_locks.setdefault(draft_id, asyncio.Lock())
+        async with preview_lock:
+            if draft_id in _draft_pdf_cache:
+                return _draft_pdf_cache[draft_id]
+            result, _ = await self.compile_draft(
+                user_id=user_id,
+                draft_id=draft_id,
+                user_email=user_email,
+            )
+            return result.pdf_bytes
 
     async def export_submission_bundle(
         self,
@@ -784,12 +921,45 @@ class DraftService:
             zf.writestr("README.txt", readme_content)
             zf.writestr("figures/.gitkeep", "")
 
-            # Include any registered assets
-            assets = _draft_assets_cache.get(draft_id, [])
-            for asset in assets:
-                fname = asset.get("filename")
+            # Include registered DB assets and workspace source assets
+            db_assets = await self._load_draft_assets(draft_id)
+            await self.workspace_manager.ensure_workspace(draft, assets=db_assets)
+            ws_assets = self.workspace_manager.collect_workspace_assets(draft_id)
+
+            asset_map: dict[str, dict[str, Any]] = {}
+            for a in db_assets:
+                fname = a.get("filename") or a.get("file_name")
                 if fname:
-                    zf.writestr(f"figures/{fname}", b"")
+                    asset_map[fname] = a
+            for wa in ws_assets:
+                fname = wa.get("filename") or wa.get("file_name")
+                if fname:
+                    asset_map[fname] = wa
+
+            written_arcnames: set[str] = {
+                main_filename,
+                "references.bib",
+                "preview.pdf",
+                "README.txt",
+                "figures/.gitkeep",
+            }
+            for fname, asset in asset_map.items():
+                if fname in ("main.tex", "references.bib"):
+                    continue
+                arcname = fname if "/" in fname or fname.startswith(".") else f"figures/{fname}"
+                if arcname in written_arcnames:
+                    continue
+                written_arcnames.add(arcname)
+                asset_bytes = _read_asset_bytes(asset)
+                if asset_bytes is None:
+                    storage_path = asset.get("storage_path")
+                    if storage_path and os.path.isfile(storage_path):
+                        try:
+                            with open(storage_path, "rb") as f:
+                                asset_bytes = f.read()
+                        except OSError:
+                            asset_bytes = b""
+                zf.writestr(arcname, asset_bytes if asset_bytes is not None else b"")
 
         zip_bytes = buf.getvalue()
         logger.info(
@@ -800,13 +970,239 @@ class DraftService:
         )
         return zip_bytes
 
+    def _snapshot_workspace_binary_files(
+        self,
+        work_dir: Path | str,
+        tracked_filenames: set[str] | None = None,
+    ) -> dict[str, str]:
+        """Snapshot sha256 hex digests of non-build workspace asset/binary files."""
+        hashes: dict[str, str] = {}
+        target_dir = Path(work_dir)
+        if not target_dir.exists():
+            return hashes
+        tracked = tracked_filenames or set()
+        tracked_exts = {Path(name).suffix.lower() for name in tracked if Path(name).suffix}
+        candidate_exts = _ASSET_BINARY_EXTENSIONS | tracked_exts
+        for root, dirs, files in os.walk(target_dir):
+            dirs[:] = [
+                d
+                for d in dirs
+                if not d.startswith(".") and d not in ("cache", "output", "__pycache__")
+            ]
+            for fname in files:
+                if fname.startswith(".tmp_"):
+                    continue
+                p = Path(root) / fname
+                if p.is_symlink() or not p.is_file():
+                    continue
+                rel_posix = p.relative_to(target_dir).as_posix()
+                if rel_posix in ("main.tex", "references.bib", "preview.pdf"):
+                    continue
+                if self.workspace_manager.is_build_artifact(rel_posix):
+                    continue
+                if rel_posix not in tracked and p.suffix.lower() not in candidate_exts:
+                    continue
+                try:
+                    hashes[rel_posix] = hashlib.sha256(p.read_bytes()).hexdigest()
+                except OSError:
+                    continue
+        return hashes
+
+    async def _reconcile_draft_assets_after_turn(
+        self,
+        draft_id: UUID,
+        work_dir: Path | str,
+        pre_turn_binary_hashes: dict[str, str],
+    ) -> list[str]:
+        """Reconcile DraftAssetModel rows and cache against post-turn disk state.
+
+        Must be called inside an active DB transaction. Returns backing storage paths
+        to unlink after commit.
+        """
+        if self.db is None or isinstance(self.db, (Mock, MagicMock)):
+            return []
+
+        stmt = select(DraftAssetModel).where(DraftAssetModel.draft_id == draft_id)
+        rows = list((await self.db.execute(stmt)).scalars().all())
+        if not rows:
+            return []
+
+        target_dir = Path(work_dir)
+        tracked_names = {row.file_name for row in rows if row.file_name}
+        post_hashes = self._snapshot_workspace_binary_files(
+            target_dir, tracked_filenames=tracked_names
+        )
+
+        surviving_paths: set[str] = set()
+        missing_rows: list[DraftAssetModel] = []
+        for row in rows:
+            if (target_dir / row.file_name).is_file():
+                surviving_paths.add(row.file_name)
+            else:
+                missing_rows.append(row)
+
+        if not missing_rows:
+            return []
+
+        claimed_paths = set(surviving_paths)
+        newly_appeared: list[tuple[str, str]] = [
+            (rel, digest)
+            for rel, digest in post_hashes.items()
+            if rel not in pre_turn_binary_hashes and rel not in claimed_paths
+        ]
+
+        storage_paths_to_unlink: list[str] = []
+        deleted_ids: set[UUID] = set()
+        renamed_updates: dict[UUID, tuple[str, str | None]] = {}
+
+        for row in missing_rows:
+            old_name = row.file_name
+            expected_hash = pre_turn_binary_hashes.get(old_name)
+            if expected_hash is None and row.storage_path:
+                sp_path = Path(row.storage_path)
+                if sp_path.is_file():
+                    try:
+                        expected_hash = hashlib.sha256(sp_path.read_bytes()).hexdigest()
+                    except OSError:
+                        expected_hash = None
+
+            matched_rel: str | None = None
+            if expected_hash is not None:
+                for cand_rel, cand_hash in newly_appeared:
+                    if cand_rel not in claimed_paths and cand_hash == expected_hash:
+                        matched_rel = cand_rel
+                        break
+
+            if matched_rel is not None:
+                claimed_paths.add(matched_rel)
+                row.file_name = matched_rel
+                if row.storage_path:
+                    new_sp = _move_draft_asset_storage_file(
+                        draft_id=draft_id,
+                        old_storage_path=row.storage_path,
+                        new_rel_path=matched_rel,
+                    )
+                    if new_sp == row.storage_path and not Path(row.storage_path).is_file():
+                        try:
+                            new_sp = (
+                                _persist_asset_file_to_disk(
+                                    draft_id,
+                                    matched_rel,
+                                    (target_dir / matched_rel).read_bytes(),
+                                )
+                                or row.storage_path
+                            )
+                        except OSError:
+                            pass
+                    row.storage_path = new_sp
+                else:
+                    try:
+                        row.storage_path = _persist_asset_file_to_disk(
+                            draft_id,
+                            matched_rel,
+                            (target_dir / matched_rel).read_bytes(),
+                        )
+                    except OSError:
+                        pass
+                renamed_updates[row.id] = (matched_rel, row.storage_path)
+            else:
+                if row.storage_path:
+                    storage_paths_to_unlink.append(row.storage_path)
+                deleted_ids.add(row.id)
+                await self.db.delete(row)
+
+        cached = _draft_assets_cache.get(draft_id)
+        if cached is not None:
+            updated_cache: list[dict[str, Any]] = []
+            for item in cached:
+                item_id = item.get("id")
+                if item_id in deleted_ids:
+                    sp = item.get("storage_path")
+                    if sp and sp not in storage_paths_to_unlink:
+                        storage_paths_to_unlink.append(sp)
+                    continue
+                if item_id in renamed_updates:
+                    new_name, new_sp = renamed_updates[item_id]
+                    item = dict(item)
+                    item["filename"] = new_name
+                    item["storage_url"] = f"/api/v1/drafts/{draft_id}/assets/{item_id}/{new_name}"
+                    if new_sp is not None:
+                        item["storage_path"] = new_sp
+                updated_cache.append(item)
+            _draft_assets_cache[draft_id] = updated_cache
+
+        return storage_paths_to_unlink
+
+    def _snapshot_workspace_subfiles(self, work_dir: Path | str) -> dict[str, str]:
+        """Snapshot pre-turn workspace text subfiles (<= 200KB/file).
+
+        Excludes root files and build artifacts.
+        """
+        snapshot: dict[str, str] = {}
+        target_dir = Path(work_dir)
+        if not target_dir.exists():
+            return snapshot
+        max_bytes = 200 * 1024
+        for root, dirs, files in os.walk(target_dir):
+            dirs[:] = [
+                d
+                for d in dirs
+                if not d.startswith(".") and d not in ("cache", "output", "__pycache__")
+            ]
+            for fname in files:
+                p = Path(root) / fname
+                if p.is_symlink() or not p.is_file():
+                    continue
+                rel_posix = p.relative_to(target_dir).as_posix()
+                if rel_posix in ("main.tex", "references.bib", "preview.pdf"):
+                    continue
+                if self.workspace_manager.is_build_artifact(rel_posix):
+                    continue
+                if rel_posix.endswith(".pdf"):
+                    continue
+                try:
+                    if p.stat().st_size > max_bytes:
+                        continue
+                except OSError:
+                    continue
+                if not self.workspace_manager.is_text_file(p):
+                    continue
+                try:
+                    snapshot[rel_posix] = p.read_text(encoding="utf-8")
+                except Exception:
+                    continue
+        return snapshot
+
+    def _compute_workspace_subfile_deltas(
+        self,
+        work_dir: Path | str,
+        pre_turn_files: dict[str, str],
+    ) -> dict[str, str | None]:
+        """Compute subfile deltas for previous_snapshot['undo']['files'].
+
+        - Newly created files -> None (Undo removes them)
+        - Modified files -> pre-turn string content (Undo restores)
+        - Deleted files -> pre-turn string content (Undo recreates)
+        """
+        post_turn_files = self._snapshot_workspace_subfiles(work_dir)
+        deltas: dict[str, str | None] = {}
+        for path, post_content in post_turn_files.items():
+            if path not in pre_turn_files:
+                deltas[path] = None
+            elif post_content != pre_turn_files[path]:
+                deltas[path] = pre_turn_files[path]
+        for path, old_content in pre_turn_files.items():
+            if path not in post_turn_files:
+                deltas[path] = old_content
+        return deltas
+
     async def undo_draft_snapshot(
         self,
         user_id: UUID,
         draft_id: UUID,
         user_email: str | None = None,
     ) -> DraftModel:
-        """Revert draft content and bib_content to previous_snapshot and clear the snapshot."""
+        """Revert draft content, bib_content, and subfiles to previous_snapshot."""
         draft, role = await self.get_user_draft_role(
             draft_id=draft_id,
             user_id=user_id,
@@ -833,11 +1229,45 @@ class DraftService:
                 # User executes Undo -> Reverts to undo_data, current goes into redo
                 restored_content = undo_data.get("content", draft.content)
                 restored_bib = undo_data.get("bib_content", draft.bib_content)
+                undo_files = undo_data.get("files") or {}
+                redo_files: dict[str, str | None] = {}
+                for rel_path, pre_content in undo_files.items():
+                    # Record current on-disk state for Redo
+                    current_sub_content: str | None = None
+                    try:
+                        read_res = self.workspace_manager.read_text_file(draft_id, rel_path)
+                        current_sub_content = read_res.get("content")
+                    except Exception:
+                        current_sub_content = None
+                    redo_files[rel_path] = current_sub_content
+
+                    if pre_content is None:
+                        # File was newly created during AI turn -> remove on undo
+                        try:
+                            self.workspace_manager.delete_entry(draft_id, rel_path)
+                        except Exception as del_exc:
+                            logger.warning(
+                                "undo_delete_subfile_failed",
+                                path=rel_path,
+                                error=str(del_exc),
+                            )
+                    else:
+                        # Restore pre-turn text content
+                        try:
+                            self.workspace_manager.write_text_file(draft_id, rel_path, pre_content)
+                        except Exception as write_exc:
+                            logger.warning(
+                                "undo_write_subfile_failed",
+                                path=rel_path,
+                                error=str(write_exc),
+                            )
+
                 new_snapshot = {
                     "undo": None,
                     "redo": {
                         "content": draft.content,
                         "bib_content": draft.bib_content,
+                        "files": redo_files,
                         "version": draft.version,
                         "saved_at": datetime.now(UTC).isoformat(),
                     },
@@ -846,10 +1276,41 @@ class DraftService:
                 # User executes Redo -> Reverts to redo_data, current goes into undo
                 restored_content = redo_data.get("content", draft.content)
                 restored_bib = redo_data.get("bib_content", draft.bib_content)
+                redo_files = redo_data.get("files") or {}
+                undo_files: dict[str, str | None] = {}
+                for rel_path, post_content in redo_files.items():
+                    current_sub_content: str | None = None
+                    try:
+                        read_res = self.workspace_manager.read_text_file(draft_id, rel_path)
+                        current_sub_content = read_res.get("content")
+                    except Exception:
+                        current_sub_content = None
+                    undo_files[rel_path] = current_sub_content
+
+                    if post_content is None:
+                        try:
+                            self.workspace_manager.delete_entry(draft_id, rel_path)
+                        except Exception as del_exc:
+                            logger.warning(
+                                "redo_delete_subfile_failed",
+                                path=rel_path,
+                                error=str(del_exc),
+                            )
+                    else:
+                        try:
+                            self.workspace_manager.write_text_file(draft_id, rel_path, post_content)
+                        except Exception as write_exc:
+                            logger.warning(
+                                "redo_write_subfile_failed",
+                                path=rel_path,
+                                error=str(write_exc),
+                            )
+
                 new_snapshot = {
                     "undo": {
                         "content": draft.content,
                         "bib_content": draft.bib_content,
+                        "files": undo_files,
                         "version": draft.version,
                         "saved_at": datetime.now(UTC).isoformat(),
                     },
@@ -866,6 +1327,7 @@ class DraftService:
                 "redo": {
                     "content": draft.content,
                     "bib_content": draft.bib_content,
+                    "files": {},
                     "version": draft.version,
                     "saved_at": datetime.now(UTC).isoformat(),
                 },
@@ -880,6 +1342,7 @@ class DraftService:
 
         self._draft_pdf_cache.pop(draft_id, None)
         await self.db.refresh(draft)
+        await self.workspace_manager.ensure_workspace(draft, sync_root_tex=True)
         logger.info(
             "draft_undo_applied",
             draft_id=str(draft_id),
@@ -901,6 +1364,9 @@ class DraftService:
         reasoning_effort: str | None = None,
         thread_id: UUID | None = None,
         thread: ResearchSessionModel | None = None,
+        create_new_thread: bool = False,
+        active_skill: str | None = None,
+        mentions: list[str] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Stream unbuffered SSE events from LatexCoauthorAgent.
 
@@ -935,9 +1401,10 @@ class DraftService:
         pre_turn_bib = draft.bib_content
         pre_turn_version = draft.version
 
-        # Resolve or auto-create writing thread
-        if thread is None:
-            if thread_id is not None:
+        # Resolve, reuse active writing thread for draft, or auto-create writing thread
+        created_new_thread = False
+        if thread is None or create_new_thread:
+            if thread_id is not None and not create_new_thread:
                 if isinstance(self.db, (Mock, MagicMock)):
                     thread = ResearchSessionModel(
                         id=thread_id,
@@ -956,8 +1423,24 @@ class DraftService:
                     thread = (await self.db.execute(thread_stmt)).scalar_one_or_none()
                     if not thread:
                         raise KeyError(f"Writing thread {thread_id} not found")
-            else:
-                thread_title = f"{draft.title} — {message[:48]}"
+            elif not create_new_thread:
+                if not isinstance(self.db, (Mock, MagicMock)):
+                    existing_thread_stmt = (
+                        select(ResearchSessionModel)
+                        .where(
+                            ResearchSessionModel.user_id == user_id,
+                            ResearchSessionModel.draft_id == draft_id,
+                            ResearchSessionModel.workspace_type == "writing",
+                            ResearchSessionModel.is_archived.is_(False),
+                        )
+                        .order_by(ResearchSessionModel.updated_at.desc())
+                        .limit(1)
+                    )
+                    thread = (await self.db.execute(existing_thread_stmt)).scalar_one_or_none()
+
+            if thread is None or create_new_thread:
+                created_new_thread = True
+                thread_title = _derive_writing_thread_title(message, draft.title)
                 thread = ResearchSessionModel(
                     id=uuid4(),
                     user_id=user_id,
@@ -982,7 +1465,42 @@ class DraftService:
             },
         }
 
-        assets = _draft_assets_cache.get(draft_id, [])
+        # Hydrate bounded conversation history (last 12 messages) for existing thread
+        conversation_history: list[dict[str, str]] = []
+        if not created_new_thread and not isinstance(self.db, (Mock, MagicMock)):
+            recent_msgs_stmt = (
+                select(DraftMessageModel)
+                .where(
+                    DraftMessageModel.thread_id == thread.id,
+                    DraftMessageModel.role.in_(("user", "assistant")),
+                )
+                .order_by(DraftMessageModel.created_at.desc())
+                .limit(12)
+            )
+            result = await self.db.execute(recent_msgs_stmt)
+            recent_msgs = list(reversed(result.scalars().all()))
+            conversation_history = [{"role": m.role, "content": m.content} for m in recent_msgs]
+
+        assets = await self._load_draft_assets(draft_id)
+        should_sync_root = current_content is not None or current_bib_content is not None
+        work_dir = await self.workspace_manager.ensure_workspace(
+            draft,
+            assets=assets,
+            sync_root_tex=current_content is not None,
+            sync_root_bib=(current_bib_content is not None) if should_sync_root else None,
+        )
+
+        # Snapshot pre-turn workspace text subfiles & binary/asset files
+        work_dir_path = Path(work_dir)
+        pre_turn_had_root_bib = (
+            (work_dir_path / "references.bib").is_file() if work_dir_path.is_dir() else False
+        )
+        pre_turn_subfiles = self._snapshot_workspace_subfiles(work_dir)
+        tracked_asset_names = {a["filename"] for a in assets if isinstance(a.get("filename"), str)}
+        pre_turn_binary_hashes = self._snapshot_workspace_binary_files(
+            work_dir, tracked_filenames=tracked_asset_names
+        )
+
         agent = LatexCoauthorAgent(
             compiler=self.clsi_compiler,
             graph_rag_service=self.graph_rag_service,
@@ -997,48 +1515,155 @@ class DraftService:
         compile_attempts = 0
         final_answer = None
         done_event: dict[str, Any] | None = None
+        reasoning_trace_parts: list[str] = []
+        accumulated_reasoning_trace: str | None = None
+        accumulated_timeline_events: list[dict[str, Any]] = []
+        thought_duration_seconds: float | None = None
+        worked_seconds: float | None = None
+        pdf_cache_updated_from_obs = False
 
         run_method = getattr(agent, "run_stream", agent.run)
-        async for event in run_method(
-            draft_id=draft_id,
-            user_id=user_id,
-            message=message,
-            main_tex=draft.content,
-            bib_content=draft.bib_content,
-            assets=assets,
-            db=self.db,
-            model=model,
-            reasoning_effort=reasoning_effort,
-        ):
-            ev_type = event.get("type") or event.get("event")
-            ev_data = event.get("data", {})
+        try:
+            async for event in run_method(
+                draft_id=draft_id,
+                user_id=user_id,
+                message=message,
+                main_tex=draft.content,
+                bib_content=draft.bib_content,
+                assets=assets,
+                db=self.db,
+                model=model,
+                reasoning_effort=reasoning_effort,
+                workspace_dir=work_dir,
+                conversation_history=conversation_history,
+                active_skill=active_skill,
+                mentions=mentions,
+            ):
+                ev_type = event.get("type") or event.get("event")
+                ev_data = event.get("data", {})
 
-            if ev_type == "content_update":
-                target_file = ev_data.get("target_file", "main.tex")
-                content = ev_data.get("content", "")
-                if target_file == "main.tex":
-                    final_main_tex = content
-                elif target_file == "references.bib":
-                    final_bib_content = content
-            elif ev_type == "compile_attempt":
-                compile_attempts = ev_data.get("attempt", compile_attempts + 1)
-            elif ev_type == "done":
-                if "main_tex" in ev_data and ev_data["main_tex"]:
-                    final_main_tex = ev_data["main_tex"]
-                if "bib_content" in ev_data and ev_data["bib_content"]:
-                    final_bib_content = ev_data["bib_content"]
-                final_answer = ev_data.get("final_answer")
-                done_event = event
-                continue
+                if ev_type == "content_update":
+                    target_file = ev_data.get("target_file", "main.tex")
+                    content = ev_data.get("content", "")
+                    if target_file == "main.tex":
+                        final_main_tex = content
+                    elif target_file == "references.bib":
+                        final_bib_content = content
+                    _draft_pdf_cache.pop(draft_id, None)
+                    pdf_cache_updated_from_obs = False
+                elif ev_type == "workspace_sync":
+                    _draft_pdf_cache.pop(draft_id, None)
+                    pdf_cache_updated_from_obs = False
+                elif ev_type == "observation":
+                    if ev_data.get("name") == "run_latex_compiler":
+                        comp_res = ev_data.get("result")
+                        if isinstance(comp_res, dict) and comp_res.get("success"):
+                            _draft_pdf_cache.pop(draft_id, None)
+                            pdf_cache_updated_from_obs = False
+                            pdf_path = comp_res.get("pdf_path")
+                            if pdf_path and os.path.exists(pdf_path):
+                                try:
+                                    with open(pdf_path, "rb") as f:
+                                        _draft_pdf_cache[draft_id] = f.read()
+                                    pdf_cache_updated_from_obs = True
+                                except OSError:
+                                    pass
+                elif ev_type == "compile_attempt":
+                    compile_attempts = ev_data.get("attempt", compile_attempts + 1)
+                    if ev_data.get("success"):
+                        if pdf_cache_updated_from_obs:
+                            pdf_cache_updated_from_obs = False
+                        else:
+                            _draft_pdf_cache.pop(draft_id, None)
+                elif ev_type == "reasoning":
+                    r_text = ev_data.get("text") or ev_data.get("content") or ""
+                    if r_text:
+                        reasoning_trace_parts.append(r_text)
+                elif ev_type == "reasoning_done":
+                    dur = ev_data.get("duration_seconds")
+                    if isinstance(dur, (int, float)):
+                        thought_duration_seconds = round(
+                            (thought_duration_seconds or 0.0) + float(dur), 2
+                        )
+                elif ev_type == "timeline_item":
+                    if ev_data.get("status") in ("done", "error"):
+                        it_id = ev_data.get("id")
+                        existing_idx = next(
+                            (
+                                i
+                                for i, x in enumerate(accumulated_timeline_events)
+                                if x.get("id") == it_id
+                            ),
+                            None,
+                        )
+                        if existing_idx is not None:
+                            accumulated_timeline_events[existing_idx] = ev_data
+                        else:
+                            accumulated_timeline_events.append(ev_data)
+                elif ev_type == "done":
+                    if "main_tex" in ev_data and ev_data["main_tex"]:
+                        final_main_tex = ev_data["main_tex"]
+                    if "bib_content" in ev_data and ev_data["bib_content"] is not None:
+                        final_bib_content = ev_data["bib_content"]
+                    final_answer = ev_data.get("final_answer")
+                    if "reasoning_trace" in ev_data and ev_data["reasoning_trace"]:
+                        accumulated_reasoning_trace = ev_data["reasoning_trace"]
+                    if "timeline_events" in ev_data and ev_data["timeline_events"]:
+                        accumulated_timeline_events = ev_data["timeline_events"]
+                    if (
+                        "thought_duration_seconds" in ev_data
+                        and ev_data["thought_duration_seconds"] is not None
+                    ):
+                        thought_duration_seconds = float(ev_data["thought_duration_seconds"])
+                    if "worked_seconds" in ev_data and ev_data["worked_seconds"] is not None:
+                        worked_seconds = float(ev_data["worked_seconds"])
+                    done_event = event
+                    continue
 
-            yield event
+                yield event
+        except Exception:
+            if created_new_thread and not isinstance(self.db, (Mock, MagicMock)):
+                try:
+                    async with self._transaction():
+                        await self.db.delete(thread)
+                except Exception as cleanup_exc:
+                    logger.warning("writing_orphan_thread_cleanup_failed", error=str(cleanup_exc))
+            raise
 
-        # Post-execution persistence
+        if not accumulated_reasoning_trace and reasoning_trace_parts:
+            accumulated_reasoning_trace = "".join(reasoning_trace_parts).strip()
+
+        # Reconcile root references.bib state against disk if moved, deleted, or created during turn
+        root_bib_absent_after_turn = False
+        if work_dir_path.is_dir():
+            post_bib_path = work_dir_path / "references.bib"
+            if not post_bib_path.exists():
+                root_bib_absent_after_turn = True
+                final_bib_content = ""
+            elif post_bib_path.is_file():
+                try:
+                    disk_bib = post_bib_path.read_text(encoding="utf-8", errors="replace")
+                    if not pre_turn_had_root_bib or disk_bib != pre_turn_bib:
+                        final_bib_content = disk_bib
+                except OSError:
+                    pass
+
+        # Compute subfile deltas for undo snapshot
+        subfile_deltas = self._compute_workspace_subfile_deltas(work_dir, pre_turn_subfiles)
+
+        # Post-execution persistence & asset reconciliation
+        storage_paths_to_unlink: list[str] = []
         async with self._transaction():
+            storage_paths_to_unlink = await self._reconcile_draft_assets_after_turn(
+                draft_id=draft_id,
+                work_dir=work_dir,
+                pre_turn_binary_hashes=pre_turn_binary_hashes,
+            )
             draft.previous_snapshot = {
                 "undo": {
                     "content": pre_turn_content,
                     "bib_content": pre_turn_bib,
+                    "files": subfile_deltas,
                     "version": pre_turn_version,
                     "saved_at": datetime.now(UTC).isoformat(),
                 },
@@ -1067,11 +1692,32 @@ class DraftService:
                 role="assistant",
                 content=final_answer or "Hoàn thành.",
                 compile_attempts=compile_attempts,
+                reasoning_trace=accumulated_reasoning_trace or None,
+                timeline_events=accumulated_timeline_events or None,
+                thought_duration_seconds=(
+                    thought_duration_seconds
+                    if thought_duration_seconds is not None
+                    and (thought_duration_seconds > 0 or accumulated_reasoning_trace)
+                    else None
+                ),
+                worked_seconds=worked_seconds,
             )
             self.db.add(assistant_msg)
             thread.updated_at = datetime.now(UTC)
 
+        if storage_paths_to_unlink:
+            _unlink_storage_paths(storage_paths_to_unlink)
+
         await self.db.refresh(draft)
+
+        # Sync root files on disk under workspace lock via atomic write so disk stays
+        # in sync with committed DB content without resurrecting references.bib if it
+        # was moved or deleted during the turn.
+        await self.workspace_manager.ensure_workspace(
+            draft,
+            sync_root_tex=True,
+            sync_root_bib=not root_bib_absent_after_turn,
+        )
 
         if done_event is None:
             done_event = {
@@ -1089,6 +1735,12 @@ class DraftService:
         done_data["previous_snapshot"] = draft.previous_snapshot
         done_data["main_tex"] = final_main_tex
         done_data["bib_content"] = final_bib_content
+        done_data["reasoning_trace"] = accumulated_reasoning_trace
+        done_data["timeline_events"] = accumulated_timeline_events
+        done_data["thought_duration_seconds"] = (
+            thought_duration_seconds if thought_duration_seconds is not None else 0.0
+        )
+        done_data["worked_seconds"] = worked_seconds if worked_seconds is not None else 0.0
         yield done_event
         logger.info(
             "draft_stream_completed",
@@ -1118,12 +1770,26 @@ class DraftService:
                 f"Role '{role.value}' is strictly forbidden from compiling LaTeX"
             )
 
-        assets = _draft_assets_cache.get(draft_id, [])
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        ws_assets = self.workspace_manager.collect_workspace_assets(draft_id)
+
+        asset_map: dict[str, dict[str, Any]] = {}
+        for a in assets:
+            fname = a.get("filename") or a.get("file_name")
+            if fname:
+                asset_map[fname] = a
+        for wa in ws_assets:
+            fname = wa.get("filename") or wa.get("file_name")
+            if fname:
+                asset_map[fname] = wa
+        merged_assets = list(asset_map.values())
+
         result = await self.clsi_compiler.compile(
             draft_id=draft_id,
             main_tex=draft.content,
             bib_content=draft.bib_content,
-            assets=assets,
+            assets=merged_assets,
             clear_cache=clear_cache,
         )
         if result.get("pdf_path") and os.path.exists(result["pdf_path"]):
@@ -1383,6 +2049,92 @@ class DraftService:
         )
         return original_text, suggested_text, explanation, confidence_score, citations
 
+    def _upsert_cache_asset(self, draft_id: UUID, asset_data: dict[str, Any]) -> None:
+        bucket = _draft_assets_cache.setdefault(draft_id, [])
+        fname = asset_data.get("filename")
+        for idx, existing in enumerate(bucket):
+            if existing.get("filename") == fname:
+                bucket[idx] = asset_data
+                return
+        bucket.append(asset_data)
+
+    async def _upsert_draft_asset_db(
+        self,
+        *,
+        asset_id: UUID,
+        draft_id: UUID,
+        user_id: UUID,
+        file_name: str,
+        mime_type: str,
+        byte_size: int,
+        storage_path: str | None,
+    ) -> UUID:
+        if self.db is None or isinstance(self.db, (Mock, MagicMock)):
+            return asset_id
+        stmt = select(DraftAssetModel).where(
+            DraftAssetModel.draft_id == draft_id,
+            DraftAssetModel.file_name == file_name,
+        )
+        existing = (await self.db.execute(stmt)).scalar_one_or_none()
+        if existing is not None:
+            existing.user_id = user_id
+            existing.mime_type = mime_type
+            existing.byte_size = byte_size
+            if storage_path is not None:
+                existing.storage_path = storage_path
+            await self.db.flush()
+            return existing.id
+
+        row = DraftAssetModel(
+            id=asset_id,
+            user_id=user_id,
+            draft_id=draft_id,
+            file_name=file_name,
+            mime_type=mime_type,
+            byte_size=byte_size,
+            storage_path=storage_path,
+        )
+        self.db.add(row)
+        await self.db.flush()
+        return row.id
+
+    async def _load_draft_assets(self, draft_id: UUID) -> list[dict[str, Any]]:
+        cached = list(_draft_assets_cache.get(draft_id, []))
+        if self.db is None or isinstance(self.db, (Mock, MagicMock)):
+            return cached
+
+        stmt = (
+            select(DraftAssetModel)
+            .where(DraftAssetModel.draft_id == draft_id)
+            .order_by(DraftAssetModel.created_at.asc())
+        )
+        rows = (await self.db.execute(stmt)).scalars().all()
+        if not rows:
+            _draft_assets_cache[draft_id] = []
+            return []
+
+        cached_by_name = {item.get("filename"): item for item in cached if item.get("filename")}
+        merged: list[dict[str, Any]] = []
+        for row in rows:
+            prev = cached_by_name.get(row.file_name, {})
+            item_dict: dict[str, Any] = {
+                "id": row.id,
+                "draft_id": row.draft_id,
+                "asset_type": prev.get("asset_type") or _infer_asset_type(row.file_name),
+                "filename": row.file_name,
+                "file_size_bytes": row.byte_size,
+                "storage_url": f"/api/v1/drafts/{draft_id}/assets/{row.id}/{row.file_name}",
+                "storage_path": row.storage_path or prev.get("storage_path"),
+                "content": prev.get("content"),
+                "caption": prev.get("caption"),
+                "latex_label": prev.get("latex_label"),
+                "created_at": row.created_at,
+            }
+            merged.append(item_dict)
+
+        _draft_assets_cache[draft_id] = merged
+        return merged
+
     async def create_asset(
         self,
         user_id: UUID,
@@ -1390,7 +2142,7 @@ class DraftService:
         request: CreateDraftAssetRequest,
         user_email: str | None = None,
     ) -> DraftAssetResponse:
-        """Register an asset for a draft with security verification and Zip-Slip defense."""
+        """Register an asset (or zip archive) with security verification & DB persistence."""
         draft, role = await self.get_user_draft_role(
             draft_id=draft_id,
             user_id=user_id,
@@ -1410,6 +2162,7 @@ class DraftService:
         now = datetime.now(UTC)
 
         # Base64 decode and validate if provided
+        content_bytes: bytes | None = None
         if request.content_base64:
             try:
                 content_bytes = base64.b64decode(request.content_base64)
@@ -1421,45 +2174,56 @@ class DraftService:
             # Check if this is an archive (.zip)
             if request.filename.lower().endswith(".zip") or request.asset_type == "archive":
                 extracted = validator.safe_extract_zip_assets(content_bytes)
-                if draft_id not in _draft_assets_cache:
-                    _draft_assets_cache[draft_id] = []
+                if not extracted:
+                    raise MaliciousAssetContentError(
+                        "Archive does not contain any supported LaTeX assets"
+                    )
 
                 registered_responses: list[DraftAssetResponse] = []
-                for leaf_name, leaf_bytes in extracted:
+                for relpath, member_bytes in extracted:
                     sub_id = uuid4()
-                    ext = Path(leaf_name).suffix.lower()
-                    sub_type = (
-                        "image"
-                        if ext in (".png", ".jpg", ".jpeg", ".webp")
-                        else "bibtex"
-                        if ext == ".bib"
-                        else "style"
-                        if ext in (".cls", ".sty")
-                        else "supplementary"
+                    ext = Path(relpath).suffix.lower()
+                    sub_type = _infer_asset_type(relpath)
+                    mime_type = _EXT_TO_MIME_MAP.get(ext, "text/plain")
+                    storage_path = _persist_asset_file_to_disk(draft_id, relpath, member_bytes)
+                    persisted_id = await self._upsert_draft_asset_db(
+                        asset_id=sub_id,
+                        draft_id=draft_id,
+                        user_id=user_id,
+                        file_name=relpath,
+                        mime_type=mime_type,
+                        byte_size=len(member_bytes),
+                        storage_path=storage_path,
                     )
-                    sub_url = f"/api/v1/drafts/{draft_id}/assets/{sub_id}/{leaf_name}"
+                    sub_url = f"/api/v1/drafts/{draft_id}/assets/{persisted_id}/{relpath}"
                     sub_data = {
-                        "id": sub_id,
+                        "id": persisted_id,
                         "draft_id": draft_id,
                         "asset_type": sub_type,
-                        "filename": leaf_name,
-                        "file_size_bytes": len(leaf_bytes),
+                        "filename": relpath,
+                        "file_size_bytes": len(member_bytes),
                         "storage_url": sub_url,
-                        "caption": f"Extracted from {request.filename}",
+                        "storage_path": storage_path,
+                        "content": member_bytes,
+                        "caption": None,
                         "latex_label": None,
                         "created_at": now,
                     }
-                    _draft_assets_cache[draft_id].append(sub_data)
+                    self._upsert_cache_asset(draft_id, sub_data)
                     registered_responses.append(DraftAssetResponse(**sub_data))
 
-                if registered_responses:
-                    return registered_responses[0]
+                if self.db is not None and not isinstance(self.db, (Mock, MagicMock)):
+                    await self.db.commit()
 
-            # Single file validation
+                primary = registered_responses[0].model_copy(
+                    update={"created_items": registered_responses}
+                )
+                return primary
+
+            # Single file (or relative repo file) validation
             validator.validate_single_asset(request.filename, content_bytes)
             file_size = len(content_bytes)
         else:
-            # Validate filename extension
             ext = Path(request.filename).suffix.lower()
             if ext not in validator.ALLOWED_EXTENSIONS:
                 raise MaliciousAssetContentError(
@@ -1468,30 +2232,51 @@ class DraftService:
                 )
             file_size = 2048
 
-        storage_url = f"/api/v1/drafts/{draft_id}/assets/{asset_id}/{request.filename}"
+        try:
+            safe_relpath = sanitize_and_validate_asset_relpath(request.filename, file_size)
+        except ValueError as exc:
+            raise MaliciousAssetContentError(str(exc)) from exc
+
+        ext = Path(safe_relpath).suffix.lower()
+        mime_type = _EXT_TO_MIME_MAP.get(ext, "text/plain")
+        resolved_type = _infer_asset_type(safe_relpath, request.asset_type)
+        storage_path = _persist_asset_file_to_disk(draft_id, safe_relpath, content_bytes)
+        persisted_id = await self._upsert_draft_asset_db(
+            asset_id=asset_id,
+            draft_id=draft_id,
+            user_id=user_id,
+            file_name=safe_relpath,
+            mime_type=mime_type,
+            byte_size=file_size,
+            storage_path=storage_path,
+        )
+        if self.db is not None and not isinstance(self.db, (Mock, MagicMock)):
+            await self.db.commit()
+
+        storage_url = f"/api/v1/drafts/{draft_id}/assets/{persisted_id}/{safe_relpath}"
         asset_data = {
-            "id": asset_id,
+            "id": persisted_id,
             "draft_id": draft_id,
-            "asset_type": request.asset_type,
-            "filename": request.filename,
+            "asset_type": resolved_type,
+            "filename": safe_relpath,
             "file_size_bytes": file_size,
             "storage_url": storage_url,
+            "storage_path": storage_path,
+            "content": content_bytes,
             "caption": request.caption,
             "latex_label": request.latex_label,
             "created_at": now,
         }
-
-        if draft_id not in _draft_assets_cache:
-            _draft_assets_cache[draft_id] = []
-        _draft_assets_cache[draft_id].append(asset_data)
+        self._upsert_cache_asset(draft_id, asset_data)
 
         logger.info(
             "draft_asset_registered",
             draft_id=str(draft_id),
-            asset_id=str(asset_id),
-            filename=request.filename,
+            asset_id=str(persisted_id),
+            filename=safe_relpath,
         )
-        return DraftAssetResponse(**asset_data)
+        resp = DraftAssetResponse(**asset_data)
+        return resp.model_copy(update={"created_items": [resp]})
 
     async def list_assets(
         self,
@@ -1508,11 +2293,11 @@ class DraftService:
         if not draft or not role:
             raise KeyError(f"Draft {draft_id} not found")
 
-        cached = _draft_assets_cache.get(draft_id, [])
+        assets = await self._load_draft_assets(draft_id)
         items: list[DraftAssetResponse] = []
         is_restricted_role = role in (DraftRole.VIEWER, DraftRole.COMMENTER)
 
-        for item in cached:
+        for item in assets:
             item_copy = dict(item)
             if is_restricted_role:
                 # Privacy Isolation: Mask raw storage / download URLs for viewers & commenters
@@ -1527,7 +2312,7 @@ class DraftService:
         draft_id: UUID,
         user_email: str | None = None,
     ) -> list[ResearchSessionModel]:
-        """List writing workspace threads for a draft."""
+        """List active writing workspace threads for a draft."""
         draft, role = await self.get_user_draft_role(
             draft_id=draft_id,
             user_id=user_id,
@@ -1542,11 +2327,83 @@ class DraftService:
                 ResearchSessionModel.draft_id == draft_id,
                 ResearchSessionModel.user_id == user_id,
                 ResearchSessionModel.workspace_type == "writing",
+                ResearchSessionModel.is_archived.is_(False),
             )
             .order_by(ResearchSessionModel.updated_at.desc())
         )
         result = await self.db.execute(stmt)
-        return list(result.scalars().all())
+        threads = list(result.scalars().all())
+        if not threads:
+            return []
+
+        thread_ids = [t.id for t in threads]
+        msg_counts_stmt = (
+            select(DraftMessageModel.thread_id, func.count(DraftMessageModel.id))
+            .where(DraftMessageModel.thread_id.in_(thread_ids))
+            .group_by(DraftMessageModel.thread_id)
+        )
+        msg_counts_res = await self.db.execute(msg_counts_stmt)
+        msg_counts_map = dict(msg_counts_res.all())
+
+        for t in threads:
+            setattr(t, "message_count", msg_counts_map.get(t.id, 0))
+
+        return threads
+
+    async def update_draft_thread(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        thread_id: UUID,
+        title: str,
+        user_email: str | None = None,
+    ) -> ResearchSessionModel:
+        """Update/rename a writing workspace chat thread."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        stmt = select(ResearchSessionModel).where(
+            ResearchSessionModel.id == thread_id,
+            ResearchSessionModel.draft_id == draft_id,
+            ResearchSessionModel.user_id == user_id,
+            ResearchSessionModel.workspace_type == "writing",
+        )
+        result = await self.db.execute(stmt)
+        thread = result.scalar_one_or_none()
+        if not thread:
+            raise KeyError(f"Writing thread {thread_id} not found")
+
+        clean_title = title.strip()
+        if not clean_title:
+            raise ValueError("Thread title cannot be empty")
+
+        thread.title = clean_title
+        thread.updated_at = datetime.now(UTC)
+        async with self._transaction():
+            pass
+        if self.db and not isinstance(self.db, (Mock, MagicMock)):
+            await self.db.refresh(thread)
+
+        count_stmt = select(func.count(DraftMessageModel.id)).where(
+            DraftMessageModel.thread_id == thread.id
+        )
+        count_res = await self.db.execute(count_stmt)
+        msg_count = count_res.scalar() or 0
+        setattr(thread, "message_count", msg_count)
+
+        logger.info(
+            "draft_thread_updated",
+            draft_id=str(draft_id),
+            thread_id=str(thread.id),
+            user_id=str(user_id),
+            title=clean_title,
+        )
+        return thread
 
     async def create_draft_thread(
         self,
@@ -1621,3 +2478,603 @@ class DraftService:
         )
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
+
+    async def list_workspace_files(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        user_email: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """List all entries in the draft workspace directory tree."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        return self.workspace_manager.list_files_tree(draft_id)
+
+    async def list_draft_skills(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        user_email: str | None = None,
+    ) -> list[SkillMetadata]:
+        """List available built-in and workspace-specific skills for a draft."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        assets = await self._load_draft_assets(draft_id)
+        workspace_dir = await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        return self.skill_manager.list_skills(workspace_dir=workspace_dir, task_type="writing")
+
+    async def read_workspace_file(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        rel_path: str,
+        user_email: str | None = None,
+    ) -> dict[str, Any]:
+        """Read text file contents from the draft workspace."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        data = self.workspace_manager.read_text_file(draft_id, rel_path)
+        data["version"] = draft.version
+        return data
+
+    async def write_workspace_file(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        rel_path: str,
+        content: str,
+        user_email: str | None = None,
+    ) -> dict[str, Any]:
+        """Write content to a file in the draft workspace.
+
+        If main.tex or references.bib is modified, mirrors back to DraftModel with OCC
+        version bump and undo snapshot.
+        """
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        if not can_edit_draft_source(role):
+            raise DraftRoleForbiddenError(
+                f"Role '{role.value}' is strictly forbidden from editing draft source"
+            )
+
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        res = self.workspace_manager.write_text_file(draft_id, rel_path, content)
+
+        clean_path = PurePosixPath(rel_path.strip()).as_posix()
+        if clean_path in ("main.tex", "./main.tex"):
+            async with self._transaction():
+                draft.previous_snapshot = {
+                    "undo": {
+                        "content": draft.content,
+                        "bib_content": draft.bib_content,
+                        "version": draft.version,
+                        "saved_at": datetime.now(UTC).isoformat(),
+                    },
+                    "redo": None,
+                }
+                draft.content = content
+                draft.version += 1
+                draft.updated_at = datetime.now(UTC)
+            self._draft_pdf_cache.pop(draft_id, None)
+            if self.db and not isinstance(self.db, (Mock, MagicMock)):
+                await self.db.refresh(draft)
+        elif clean_path in ("references.bib", "./references.bib"):
+            async with self._transaction():
+                draft.previous_snapshot = {
+                    "undo": {
+                        "content": draft.content,
+                        "bib_content": draft.bib_content,
+                        "version": draft.version,
+                        "saved_at": datetime.now(UTC).isoformat(),
+                    },
+                    "redo": None,
+                }
+                draft.bib_content = content
+                draft.version += 1
+                draft.updated_at = datetime.now(UTC)
+            self._draft_pdf_cache.pop(draft_id, None)
+            if self.db and not isinstance(self.db, (Mock, MagicMock)):
+                await self.db.refresh(draft)
+
+        res["version"] = draft.version
+        return res
+
+    async def create_workspace_folder(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        rel_path: str,
+        user_email: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a folder in the draft workspace."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        if not can_edit_draft_source(role):
+            raise DraftRoleForbiddenError(
+                f"Role '{role.value}' is strictly forbidden from editing draft workspace"
+            )
+
+        await self.workspace_manager.ensure_workspace(draft)
+        return self.workspace_manager.create_folder(draft_id, rel_path)
+
+    async def rename_workspace_entry(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        old_path: str,
+        new_path: str,
+        user_email: str | None = None,
+    ) -> dict[str, Any]:
+        """Rename or move a file or folder in the draft workspace."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        if not can_edit_draft_source(role):
+            raise DraftRoleForbiddenError(
+                f"Role '{role.value}' is strictly forbidden from editing draft workspace"
+            )
+
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        res = self.workspace_manager.rename_entry(draft_id, old_path, new_path)
+
+        old_clean = PurePosixPath(old_path.strip()).as_posix()
+        new_clean = PurePosixPath(new_path.strip()).as_posix()
+
+        # Update matching DraftAssetModel rows in DB
+        moved_storage_paths: dict[str, str] = {}
+        if self.db is not None and not isinstance(self.db, (Mock, MagicMock)):
+            stmt = select(DraftAssetModel).where(
+                DraftAssetModel.draft_id == draft_id,
+                or_(
+                    DraftAssetModel.file_name == old_clean,
+                    DraftAssetModel.file_name.startswith(f"{old_clean}/"),
+                ),
+            )
+            rows = (await self.db.execute(stmt)).scalars().all()
+            if rows:
+                async with self._transaction():
+                    for row in rows:
+                        if row.file_name == old_clean:
+                            updated_rel = new_clean
+                        elif row.file_name.startswith(f"{old_clean}/"):
+                            suffix = row.file_name[len(old_clean) + 1 :]
+                            updated_rel = f"{new_clean}/{suffix}"
+                        else:
+                            continue
+                        row.file_name = updated_rel
+                        if row.storage_path:
+                            new_sp = _move_draft_asset_storage_file(
+                                draft_id=draft_id,
+                                old_storage_path=row.storage_path,
+                                new_rel_path=updated_rel,
+                            )
+                            if new_sp != row.storage_path:
+                                row.storage_path = new_sp
+                                moved_storage_paths[updated_rel] = new_sp
+
+        # Update cache
+        cached = _draft_assets_cache.get(draft_id)
+        if cached:
+            for item in cached:
+                fname = item.get("filename")
+                if not fname:
+                    continue
+                if fname == old_clean:
+                    item["filename"] = new_clean
+                    item_id = item.get("id")
+                    item["storage_url"] = f"/api/v1/drafts/{draft_id}/assets/{item_id}/{new_clean}"
+                    if new_clean in moved_storage_paths:
+                        item["storage_path"] = moved_storage_paths[new_clean]
+                elif fname.startswith(f"{old_clean}/"):
+                    suffix = fname[len(old_clean) + 1 :]
+                    updated_name = f"{new_clean}/{suffix}"
+                    item["filename"] = updated_name
+                    item_id = item.get("id")
+                    item["storage_url"] = (
+                        f"/api/v1/drafts/{draft_id}/assets/{item_id}/{updated_name}"
+                    )
+                    if updated_name in moved_storage_paths:
+                        item["storage_path"] = moved_storage_paths[updated_name]
+
+        if (old_clean == "references.bib" and new_clean != "references.bib") or (
+            new_clean == "references.bib" and old_clean != "references.bib"
+        ):
+            next_bib_content = ""
+            if new_clean == "references.bib":
+                try:
+                    moved_bib = self.workspace_manager.read_text_file(draft_id, "references.bib")
+                    next_bib_content = moved_bib.get("content", "")
+                except Exception:
+                    next_bib_content = ""
+            async with self._transaction():
+                draft.previous_snapshot = {
+                    "undo": {
+                        "content": draft.content,
+                        "bib_content": draft.bib_content,
+                        "version": draft.version,
+                        "saved_at": datetime.now(UTC).isoformat(),
+                    },
+                    "redo": None,
+                }
+                draft.bib_content = next_bib_content
+                draft.version += 1
+                draft.updated_at = datetime.now(UTC)
+            self._draft_pdf_cache.pop(draft_id, None)
+            if self.db and not isinstance(self.db, (Mock, MagicMock)):
+                await self.db.refresh(draft)
+
+        res["version"] = draft.version
+        return res
+
+    async def delete_workspace_entry(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        rel_path: str,
+        user_email: str | None = None,
+    ) -> dict[str, Any]:
+        """Delete a file or folder in the draft workspace."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        if not can_edit_draft_source(role):
+            raise DraftRoleForbiddenError(
+                f"Role '{role.value}' is strictly forbidden from editing draft workspace"
+            )
+
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        res = self.workspace_manager.delete_entry(draft_id, rel_path)
+
+        clean_path = PurePosixPath(rel_path.strip()).as_posix()
+
+        # Delete matching DraftAssetModel rows from DB and unlink storage_path files
+        storage_paths_to_unlink: list[str] = []
+        if self.db is not None and not isinstance(self.db, (Mock, MagicMock)):
+            stmt = select(DraftAssetModel).where(
+                DraftAssetModel.draft_id == draft_id,
+                or_(
+                    DraftAssetModel.file_name == clean_path,
+                    DraftAssetModel.file_name.startswith(f"{clean_path}/"),
+                ),
+            )
+            rows = (await self.db.execute(stmt)).scalars().all()
+            if rows:
+                async with self._transaction():
+                    for row in rows:
+                        if row.storage_path:
+                            storage_paths_to_unlink.append(row.storage_path)
+                        await self.db.delete(row)
+
+        # Remove from cache and collect any cached storage paths
+        cached = _draft_assets_cache.get(draft_id)
+        if cached:
+            kept_cache = []
+            for item in cached:
+                fname = item.get("filename")
+                if fname == clean_path or (fname and fname.startswith(f"{clean_path}/")):
+                    sp = item.get("storage_path")
+                    if sp:
+                        storage_paths_to_unlink.append(sp)
+                else:
+                    kept_cache.append(item)
+            _draft_assets_cache[draft_id] = kept_cache
+
+        # Safely unlink storage_path files
+        _unlink_storage_paths(storage_paths_to_unlink)
+
+        if clean_path == "references.bib":
+            async with self._transaction():
+                draft.previous_snapshot = {
+                    "undo": {
+                        "content": draft.content,
+                        "bib_content": draft.bib_content,
+                        "version": draft.version,
+                        "saved_at": datetime.now(UTC).isoformat(),
+                    },
+                    "redo": None,
+                }
+                draft.bib_content = ""
+                draft.version += 1
+                draft.updated_at = datetime.now(UTC)
+            self._draft_pdf_cache.pop(draft_id, None)
+            if self.db and not isinstance(self.db, (Mock, MagicMock)):
+                await self.db.refresh(draft)
+
+        res["version"] = draft.version
+        return res
+
+    async def get_workspace_raw_file(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        rel_path: str,
+        user_email: str | None = None,
+    ) -> tuple[bytes, str]:
+        """Read raw binary/image content from workspace with safe bounds and MIME allowlist."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        # Resolve safe path and validate boundary
+        target = self.workspace_manager._resolve_safe_path(draft_id, rel_path)
+
+        clean_path = PurePosixPath(rel_path.strip()).as_posix()
+        ext = PurePosixPath(clean_path).suffix.lower()
+
+        allowed_mime_types = {
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
+            ".gif": "image/gif",
+            ".svg": "image/svg+xml",
+            ".pdf": "application/pdf",
+        }
+        if ext not in allowed_mime_types:
+            raise ValueError(f"File type '{ext}' is not supported for raw preview")
+
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+
+        if not target.exists():
+            raise FileNotFoundError(f"File '{rel_path}' not found")
+        if target.is_dir():
+            raise ValueError(f"Path '{rel_path}' is a directory, not a file")
+
+        content_bytes = target.read_bytes()
+        mime_type = allowed_mime_types[ext]
+        return content_bytes, mime_type
+
+    async def copy_workspace_entry(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        source_path: str,
+        target_path: str,
+        user_email: str | None = None,
+    ) -> dict[str, Any]:
+        """Copy a file or directory in the draft workspace."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        if not can_edit_draft_source(role):
+            raise DraftRoleForbiddenError(
+                f"Role '{role.value}' is strictly forbidden from editing draft workspace"
+            )
+
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        res = self.workspace_manager.copy_entry(draft_id, source_path, target_path)
+
+        clean_target = res.get("path", "")
+        if clean_target in ("main.tex", "./main.tex"):
+            main_path = self.workspace_manager.get_workspace_dir(draft_id) / "main.tex"
+            if main_path.exists():
+                main_content = main_path.read_text(encoding="utf-8")
+                async with self._transaction():
+                    draft.previous_snapshot = {
+                        "undo": {
+                            "content": draft.content,
+                            "bib_content": draft.bib_content,
+                            "version": draft.version,
+                            "saved_at": datetime.now(UTC).isoformat(),
+                        },
+                        "redo": None,
+                    }
+                    draft.content = main_content
+                    draft.version += 1
+                    draft.updated_at = datetime.now(UTC)
+                self._draft_pdf_cache.pop(draft_id, None)
+                if self.db and not isinstance(self.db, (Mock, MagicMock)):
+                    await self.db.refresh(draft)
+        elif clean_target in ("references.bib", "./references.bib"):
+            bib_path = self.workspace_manager.get_workspace_dir(draft_id) / "references.bib"
+            if bib_path.exists():
+                bib_content = bib_path.read_text(encoding="utf-8")
+                async with self._transaction():
+                    draft.previous_snapshot = {
+                        "undo": {
+                            "content": draft.content,
+                            "bib_content": draft.bib_content,
+                            "version": draft.version,
+                            "saved_at": datetime.now(UTC).isoformat(),
+                        },
+                        "redo": None,
+                    }
+                    draft.bib_content = bib_content
+                    draft.version += 1
+                    draft.updated_at = datetime.now(UTC)
+                self._draft_pdf_cache.pop(draft_id, None)
+                if self.db and not isinstance(self.db, (Mock, MagicMock)):
+                    await self.db.refresh(draft)
+
+        self._draft_pdf_cache.pop(draft_id, None)
+        res["version"] = draft.version
+        return res
+
+    async def upload_workspace_file(
+        self,
+        user_id: UUID,
+        draft_id: UUID,
+        target_dir: str,
+        filename: str,
+        content_bytes: bytes,
+        user_email: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Upload a file or extract a zip archive into the draft workspace."""
+        draft, role = await self.get_user_draft_role(
+            draft_id=draft_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+        if not draft or not role:
+            raise KeyError(f"Draft {draft_id} not found")
+
+        if not can_edit_draft_source(role):
+            raise DraftRoleForbiddenError(
+                f"Role '{role.value}' is strictly forbidden from editing draft workspace"
+            )
+
+        assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=assets)
+        res_list = self.workspace_manager.write_uploaded_file(
+            draft_id=draft_id,
+            target_dir=target_dir,
+            filename=filename,
+            content_bytes=content_bytes,
+        )
+
+        ws_dir = self.workspace_manager.get_workspace_dir(draft_id)
+        uploaded_paths = {
+            PurePosixPath(item["path"].strip()).as_posix().lstrip("/")
+            for item in res_list
+            if isinstance(item.get("path"), str) and item["path"].strip()
+        }
+        if uploaded_paths:
+            storage_paths_to_unlink: list[str] = []
+            ws_dir_resolved = ws_dir.resolve()
+            if self.db is not None and not isinstance(self.db, (Mock, MagicMock)):
+                stmt = select(DraftAssetModel).where(
+                    DraftAssetModel.draft_id == draft_id,
+                    DraftAssetModel.file_name.in_(uploaded_paths),
+                )
+                stale_rows = (await self.db.execute(stmt)).scalars().all()
+                if stale_rows:
+                    async with self._transaction():
+                        for row in stale_rows:
+                            if row.storage_path:
+                                try:
+                                    sp_resolved = Path(row.storage_path).resolve()
+                                    if not sp_resolved.is_relative_to(ws_dir_resolved):
+                                        storage_paths_to_unlink.append(row.storage_path)
+                                except OSError:
+                                    pass
+                            await self.db.delete(row)
+
+            cached = _draft_assets_cache.get(draft_id)
+            if cached:
+                kept_cache = []
+                for entry in cached:
+                    raw_fname = entry.get("filename")
+                    norm_fname = (
+                        PurePosixPath(raw_fname.strip()).as_posix().lstrip("/")
+                        if isinstance(raw_fname, str) and raw_fname.strip()
+                        else ""
+                    )
+                    if norm_fname and norm_fname in uploaded_paths:
+                        sp = entry.get("storage_path")
+                        if isinstance(sp, str) and sp:
+                            try:
+                                sp_resolved = Path(sp).resolve()
+                                if not sp_resolved.is_relative_to(ws_dir_resolved):
+                                    storage_paths_to_unlink.append(sp)
+                            except OSError:
+                                pass
+                    else:
+                        kept_cache.append(entry)
+                _draft_assets_cache[draft_id] = kept_cache
+
+            if storage_paths_to_unlink:
+                _unlink_storage_paths(storage_paths_to_unlink)
+
+        for item in res_list:
+            clean_path = item.get("path", "")
+            if clean_path in ("main.tex", "./main.tex"):
+                main_path = ws_dir / "main.tex"
+                if main_path.exists():
+                    main_content = main_path.read_text(encoding="utf-8")
+                    async with self._transaction():
+                        draft.previous_snapshot = {
+                            "undo": {
+                                "content": draft.content,
+                                "bib_content": draft.bib_content,
+                                "version": draft.version,
+                                "saved_at": datetime.now(UTC).isoformat(),
+                            },
+                            "redo": None,
+                        }
+                        draft.content = main_content
+                        draft.version += 1
+                        draft.updated_at = datetime.now(UTC)
+                    self._draft_pdf_cache.pop(draft_id, None)
+                    if self.db and not isinstance(self.db, (Mock, MagicMock)):
+                        await self.db.refresh(draft)
+            elif clean_path in ("references.bib", "./references.bib"):
+                bib_path = ws_dir / "references.bib"
+                if bib_path.exists():
+                    bib_content = bib_path.read_text(encoding="utf-8")
+                    async with self._transaction():
+                        draft.previous_snapshot = {
+                            "undo": {
+                                "content": draft.content,
+                                "bib_content": draft.bib_content,
+                                "version": draft.version,
+                                "saved_at": datetime.now(UTC).isoformat(),
+                            },
+                            "redo": None,
+                        }
+                        draft.bib_content = bib_content
+                        draft.version += 1
+                        draft.updated_at = datetime.now(UTC)
+                    self._draft_pdf_cache.pop(draft_id, None)
+                    if self.db and not isinstance(self.db, (Mock, MagicMock)):
+                        await self.db.refresh(draft)
+
+        self._draft_pdf_cache.pop(draft_id, None)
+        return res_list

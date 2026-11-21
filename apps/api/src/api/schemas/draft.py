@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from core.domain.value_objects.reasoning_effort import ReasoningEffortLevel
@@ -259,6 +259,7 @@ class DraftAssetResponse(BaseModel):
     caption: str | None = None
     latex_label: str | None = None
     created_at: datetime
+    created_items: list[DraftAssetResponse] = Field(default_factory=list)
 
 
 class DraftAssetListResponse(BaseModel):
@@ -314,6 +315,20 @@ class DraftChatStreamRequest(BaseModel):
         default=None,
         description="Optional ID of existing writing session/thread.",
     )
+    create_new_thread: bool = Field(
+        default=False,
+        description="Force creating a fresh writing thread even if an active thread exists.",
+    )
+    active_skill: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Active skill identifier to execute or load.",
+    )
+    mentions: list[str] = Field(
+        default_factory=list,
+        max_length=32,
+        description="Referenced relative file/folder paths.",
+    )
 
 
 class DraftThreadCreateRequest(BaseModel):
@@ -324,6 +339,18 @@ class DraftThreadCreateRequest(BaseModel):
     title: str | None = Field(
         default=None,
         description="Optional title for the writing thread.",
+    )
+
+
+class DraftThreadUpdateRequest(BaseModel):
+    """Payload to update an explicit writing workspace chat thread."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(
+        min_length=1,
+        max_length=255,
+        description="Updated title for the writing thread.",
     )
 
 
@@ -352,6 +379,10 @@ class DraftMessageItem(BaseModel):
     content: str
     tool_calls: dict | list | None = None
     compile_attempts: int = 0
+    reasoning_trace: str | None = None
+    timeline_events: list[dict[str, Any]] | None = None
+    thought_duration_seconds: float | None = None
+    worked_seconds: float | None = None
     created_at: datetime
 
 
@@ -425,3 +456,90 @@ class DraftCompileClearCacheResponse(BaseModel):
     pdf_preview_url: str | None = None
     logs: str = ""
     diagnostics: list[dict] = Field(default_factory=list)
+
+
+class WorkspaceFileNodeSchema(BaseModel):
+    """File or folder node in the draft workspace directory tree."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    path: str = Field(description="Relative path of file or folder within workspace.")
+    name: str = Field(description="Name of the file or folder.")
+    type: Literal["file", "directory"] = Field(description="Node type.")
+    size: int = Field(default=0, ge=0, description="Size in bytes (0 for directories).")
+    is_text: bool = Field(default=True, description="Whether file is editable text.")
+    is_build_artifact: bool = Field(
+        default=False,
+        description="Whether file is a compiler build/cache artifact.",
+    )
+    updated_at: str | datetime = Field(description="ISO 8601 timestamp of last modification.")
+    children: list[WorkspaceFileNodeSchema] | None = Field(
+        default=None,
+        description="Optional nested children.",
+    )
+
+
+class WorkspaceFileContentResponse(BaseModel):
+    """Content and metadata for a workspace file."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    path: str = Field(description="Relative path of the file.")
+    content: str = Field(description="Text content of the file.")
+    total_lines: int = Field(ge=0, description="Total line count in the file.")
+    size: int = Field(ge=0, description="Size in bytes.")
+    version: int | None = Field(default=None, description="Draft OCC version if mirrored.")
+
+
+class WorkspaceFileWriteRequest(BaseModel):
+    """Payload to write or overwrite a text file in the draft workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(description="Relative path of the target file.")
+    content: str = Field(description="Full text content to write.")
+
+
+class WorkspaceMkdirRequest(BaseModel):
+    """Payload to create a directory in the draft workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(description="Relative path of the directory to create.")
+
+
+class WorkspaceRenameRequest(BaseModel):
+    """Payload to rename or move a file or folder in the draft workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    old_path: str = Field(description="Current relative path of the file or directory.")
+    new_path: str = Field(description="New relative path of the file or directory.")
+
+
+class WorkspaceCopyRequest(BaseModel):
+    """Payload to copy a file or folder in the draft workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_path: str = Field(description="Source relative path of the file or directory.")
+    target_path: str = Field(description="Target relative path of the file or directory.")
+
+
+class SkillMetadataResponse(BaseModel):
+    """Public representation of an available writing or workflow skill."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str = Field(description="Skill identifier name.")
+    command: str = Field(description="Slash command triggering skill (e.g. /brainstorming).")
+    description: str = Field(description="Summary of skill purpose and guidance.")
+    category: str = Field(description="Skill category (e.g. workflow, typography, workspace).")
+    always_on: bool = Field(
+        default=False,
+        description="Whether skill is permanently active in system prompt.",
+    )
+    source: Literal["builtin", "workspace"] = Field(
+        default="builtin",
+        description="Origin of skill definition.",
+    )

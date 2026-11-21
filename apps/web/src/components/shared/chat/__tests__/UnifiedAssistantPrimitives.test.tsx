@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
@@ -152,6 +153,7 @@ describe("UnifiedAssistantMessageList", () => {
         role: "assistant",
         content: "Đây là câu trả lời cuối cùng.",
         thought: "Bước 1: Kiểm tra cấu trúc phân rã ma trận Attention.",
+        thought_duration_seconds: 4,
       },
     ];
 
@@ -159,13 +161,21 @@ describe("UnifiedAssistantMessageList", () => {
 
     const accordion = screen.getByTestId("reasoning-accordion");
     expect(accordion).toBeInTheDocument();
-    expect(accordion).toHaveTextContent("Suy luận");
+
+    // In collapsed finished state, displays single-line pill "Thought for 4s"
+    const toggle = screen.getByRole("button", { name: /Thought for 4s/i });
+    expect(toggle).toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    // Click to expand reasoning monologue
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(accordion).toHaveTextContent(
       "Bước 1: Kiểm tra cấu trúc phân rã ma trận Attention."
     );
   });
 
-  it("renders ReAct tool call badges when toolCalls are present", () => {
+  it("renders ReAct tool call badges when toolCalls are present without timelineEvents", () => {
     const messages: UnifiedChatMessage[] = [
       {
         id: "msg-asst-3",
@@ -186,6 +196,35 @@ describe("UnifiedAssistantMessageList", () => {
     expect(pills).toHaveLength(2);
     expect(pills[0]).toHaveTextContent("search_arxiv");
     expect(pills[1]).toHaveTextContent("highlight_graph_nodes");
+  });
+
+  it("suppresses redundant react-tool-calls pills when timelineEvents or timeline_events are present", () => {
+    const messages: UnifiedChatMessage[] = [
+      {
+        id: "msg-asst-3b",
+        role: "assistant",
+        content: "Đã cập nhật bài báo.",
+        timelineEvents: [
+          {
+            id: "tl-1",
+            group: "explore",
+            kind: "read",
+            title: "Read main.tex",
+            status: "done",
+          },
+        ],
+        toolCalls: [{ name: "read_file", status: "done" }],
+      },
+    ];
+
+    const { container } = render(<UnifiedAssistantMessageList messages={messages} />);
+    expect(screen.getByTestId("execution-timeline")).toBeInTheDocument();
+    expect(screen.queryByTestId("react-tool-calls")).toBeNull();
+    expect(screen.queryByTestId("react-tool-pill")).toBeNull();
+
+    const scrollContainer = container.firstElementChild as HTMLElement;
+    expect(scrollContainer.className).toContain("overflow-y-auto");
+    expect(scrollContainer.className).toContain("pb-4");
   });
 
   it("renders extra slot via renderMessageExtras callback", () => {
@@ -453,7 +492,7 @@ describe("UnifiedAssistantComposer", () => {
       />
     );
 
-    const sendBtn = screen.getByRole("button", { name: "Đang xử lý..." });
+    const sendBtn = screen.getByRole("button", { name: "Processing..." });
     expect(sendBtn).toBeInTheDocument();
   });
 
@@ -470,6 +509,96 @@ describe("UnifiedAssistantComposer", () => {
 
     expect(screen.getByTestId("quick-chips")).toBeInTheDocument();
     expect(screen.getByTestId("attach-btn")).toBeInTheDocument();
+  });
+
+  it("resets internalActiveSkill and internalMentions on send in uncontrolled mode", () => {
+    const onSend = vi.fn();
+    const TestHost = () => {
+      const [val, setVal] = useState("");
+      return (
+        <UnifiedAssistantComposer
+          value={val}
+          onChange={setVal}
+          onSend={onSend}
+          skills={[
+            {
+              name: "brainstorming",
+              command: "/brainstorming",
+              description: "Explore ideas and angles",
+              category: "workflow",
+            },
+          ]}
+          workspacePaths={[
+            {
+              path: "chapters/ch1.tex",
+              isDir: false,
+            },
+          ]}
+        />
+      );
+    };
+
+    render(<TestHost />);
+
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+
+    // 1. Activate skill via slash menu
+    fireEvent.change(textarea, { target: { value: "/" } });
+    fireEvent.keyDown(textarea, { key: "ArrowDown" });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+
+    expect(screen.getByTestId("active-skill-chip")).toBeInTheDocument();
+
+    // 2. Select mention from @ menu
+    fireEvent.change(textarea, { target: { value: "@" } });
+    fireEvent.click(screen.getByText("chapters/ch1.tex"));
+
+    expect(screen.getByTestId("mention-pill-chapters/ch1.tex")).toBeInTheDocument();
+
+    // 3. Submit prompt
+    fireEvent.change(textarea, { target: { value: "Review chapter" } });
+    const sendBtn = screen.getByTestId("send-msg-btn");
+    fireEvent.click(sendBtn);
+
+    expect(onSend).toHaveBeenCalledWith(
+      "Review chapter",
+      expect.objectContaining({
+        activeSkill: "brainstorming",
+        mentions: expect.arrayContaining(["chapters/ch1.tex"]),
+      })
+    );
+
+    // Verify uncontrolled chips are cleared after send
+    expect(screen.queryByTestId("active-skill-chip")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("mention-pill-chapters/ch1.tex")).not.toBeInTheDocument();
+  });
+
+  it("positions ComposerCommandMenu at z-50 and pill container at relative z-30 above quickActionsSlot relative z-10", async () => {
+    render(
+      <UnifiedAssistantComposer
+        value="/"
+        onChange={vi.fn()}
+        onSend={vi.fn()}
+        quickActionsSlot={<div data-testid="test-quick-slot">Slot</div>}
+        skills={[
+          {
+            name: "brainstorming",
+            command: "/brainstorming",
+            description: "Explore ideas",
+            category: "workflow",
+          },
+        ]}
+      />
+    );
+
+    const menu = await screen.findByTestId("composer-command-menu");
+    expect(menu.className).toContain("z-50");
+
+    const pillContainer = screen.getByTestId("chat-input-pill-container");
+    expect(pillContainer.className).toContain("z-30");
+
+    const quickSlotWrapper = screen.getByTestId("test-quick-slot").parentElement;
+    expect(quickSlotWrapper?.className).toContain("z-10");
   });
 });
 
@@ -489,7 +618,7 @@ describe("WorkspaceThreadSwitcher", () => {
     },
   ];
 
-  it("renders trigger button displaying current active thread title and message count", () => {
+  it("defaults to compact icon-only trigger with aria-label='Chat History' and active dot when activeThreadId is set", () => {
     render(
       <WorkspaceThreadSwitcher
         threads={mockThreads}
@@ -501,11 +630,30 @@ describe("WorkspaceThreadSwitcher", () => {
 
     const triggerBtn = screen.getByTestId("thread-switcher-trigger");
     expect(triggerBtn).toBeInTheDocument();
+    expect(triggerBtn).toHaveAttribute("aria-label", "Chat History");
+    expect(triggerBtn).not.toHaveAttribute("title");
+    expect(triggerBtn).not.toHaveTextContent("Phân tích Attention Mechanism");
+    expect(screen.getByTestId("thread-switcher-active-dot")).toBeInTheDocument();
+  });
+
+  it("supports triggerVariant='pill' displaying current active thread title and message count", () => {
+    render(
+      <WorkspaceThreadSwitcher
+        threads={mockThreads}
+        activeThreadId="thread-1"
+        triggerVariant="pill"
+        onSelectThread={vi.fn()}
+        onNewThread={vi.fn()}
+      />
+    );
+
+    const triggerBtn = screen.getByTestId("thread-switcher-trigger");
+    expect(triggerBtn).toBeInTheDocument();
     expect(triggerBtn).toHaveTextContent("Phân tích Attention Mechanism");
     expect(triggerBtn).toHaveTextContent("5");
   });
 
-  it("opens popover list of threads when trigger is clicked and selects another thread", () => {
+  it("opens popover list of threads with message count and relative time metadata, and selects another thread", () => {
     const onSelectThread = vi.fn();
     render(
       <WorkspaceThreadSwitcher
@@ -522,9 +670,13 @@ describe("WorkspaceThreadSwitcher", () => {
     const popover = screen.getByTestId("thread-switcher-popover");
     expect(popover).toBeInTheDocument();
 
+    const thread1Item = screen.getByTestId("thread-item-thread-1");
+    expect(thread1Item).toHaveTextContent("5 msgs");
+
     const thread2Item = screen.getByTestId("thread-item-thread-2");
     expect(thread2Item).toBeInTheDocument();
     expect(thread2Item).toHaveTextContent("Hiệu chỉnh BibTeX & Trích dẫn");
+    expect(thread2Item).toHaveTextContent("2 msgs");
 
     fireEvent.click(thread2Item);
     expect(onSelectThread).toHaveBeenCalledWith("thread-2");
@@ -532,7 +684,7 @@ describe("WorkspaceThreadSwitcher", () => {
     expect(screen.queryByTestId("thread-switcher-popover")).toBeNull();
   });
 
-  it("renders + Cuộc hội thoại mới CTA and calls onNewThread when clicked", () => {
+  it("renders clean 'New Conversation' CTA (never double '+ + New Thread') and calls onNewThread when clicked", () => {
     const onNewThread = vi.fn();
     render(
       <WorkspaceThreadSwitcher
@@ -548,7 +700,8 @@ describe("WorkspaceThreadSwitcher", () => {
 
     const newThreadBtn = screen.getByTestId("new-thread-btn");
     expect(newThreadBtn).toBeInTheDocument();
-    expect(newThreadBtn).toHaveTextContent("Cuộc hội thoại mới");
+    expect(newThreadBtn).toHaveTextContent("New Conversation");
+    expect(newThreadBtn.textContent).not.toContain("+");
 
     fireEvent.click(newThreadBtn);
     expect(onNewThread).toHaveBeenCalledTimes(1);

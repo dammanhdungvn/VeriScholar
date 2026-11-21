@@ -579,7 +579,7 @@ async def test_socratic_agent_executes_responses_api_with_native_reasoning_and_t
     )
     # Verify responses.create was called with reasoning effort
     first_call_kwargs = mock_openai.responses.create.call_args_list[0].kwargs
-    assert first_call_kwargs.get("reasoning") == {"effort": "low"}
+    assert first_call_kwargs.get("reasoning", {}).get("effort") == "low"
     assert first_call_kwargs.get("tools") == RESPONSES_SCHOLARLY_TOOLS
 
 

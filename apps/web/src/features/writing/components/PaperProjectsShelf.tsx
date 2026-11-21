@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   FileText,
@@ -46,6 +46,8 @@ export function PaperProjectsShelf() {
   const { data: listResponse, isLoading, isError } = useQuery({
     queryKey: ["drafts", "shelf"],
     queryFn: () => draftsApi.listDrafts(1, 100),
+    staleTime: 60_000,
+    placeholderData: (prev) => prev,
   });
 
   const drafts: Draft[] = useMemo(() => {
@@ -219,10 +221,26 @@ export function PaperProjectsShelf() {
                 <div
                   key={draft.id}
                   data-testid={`paper-card-${draft.id}`}
-                  onClick={() => navigate(`/writing/${draft.id}`)}
+                  onClick={(e) => {
+                    if (window.getSelection?.()?.toString().trim().length) {
+                      return;
+                    }
+                    if ((e.target as HTMLElement).closest("button, a")) {
+                      return;
+                    }
+                    navigate(`/writing/${draft.id}`);
+                  }}
                   className="group relative p-5 rounded-2xl backdrop-blur-md bg-white/95 dark:bg-[#1c1b18]/90 border border-[#e8e4dc] dark:border-[#2e2b26] hover:border-coral-500/50 hover:shadow-md transition-all duration-200 cursor-pointer flex flex-col justify-between"
                 >
-                  <div className="space-y-2.5">
+                  <Link
+                    to={`/writing/${draft.id}`}
+                    onClick={(e) => {
+                      if (window.getSelection?.()?.toString().trim().length) {
+                        e.preventDefault();
+                      }
+                    }}
+                    className="space-y-2.5 block focus:outline-none"
+                  >
                     {/* Top Row: Format & Relative Modified Time */}
                     <div className="flex items-center justify-between text-xs text-muted dark:text-zinc-400 font-sans font-normal">
                       <span className="px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/5 font-mono uppercase tracking-wider text-[10px] text-coral-600 dark:text-coral-400 font-medium">
@@ -238,7 +256,7 @@ export function PaperProjectsShelf() {
                     <h3 className="font-serif font-bold text-sm text-ink dark:text-zinc-100 group-hover:text-coral-600 dark:group-hover:text-coral-400 transition-colors line-clamp-2 leading-snug">
                       {draft.title || "Untitled Paper"}
                     </h3>
-                  </div>
+                  </Link>
 
                   {/* Bottom Stats & Actions */}
                   <div className="pt-4 mt-3 border-t border-[#f0ece3] dark:border-[#282622] flex items-center justify-end text-xs">
@@ -248,7 +266,7 @@ export function PaperProjectsShelf() {
                         type="button"
                         data-testid={`export-paper-${draft.id}`}
                         onClick={(e) => handleExportTex(draft, e)}
-                        title="Download .tex source"
+                        title="Tải mã nguồn .tex"
                         className="p-1.5 rounded-lg text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
@@ -262,7 +280,7 @@ export function PaperProjectsShelf() {
                           e.stopPropagation();
                           setDeletingDraftId(draft.id);
                         }}
-                        title="Delete paper"
+                        title="Xóa bản thảo"
                         className="p-1.5 rounded-lg text-muted hover:text-rose-600 hover:bg-rose-500/10 transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

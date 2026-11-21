@@ -1,3 +1,11 @@
+---
+name: academic_typography
+command: /typography
+description: Academic typography, page budget, and micro-typography standards for LaTeX publications.
+category: typography
+always_on: true
+---
+
 # Academic Typography and Page Budget Guidelines
 
 This skill provides strict typographical standards for academic publication across major venues (IEEE, ACM, ACL, NeurIPS, ICML).

@@ -22,42 +22,42 @@ const STATUS_CONFIGS: Record<AccessStatus, StatusConfig> = {
     containerClass:
       "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20",
     dotClass: "bg-emerald-500",
-    defaultTitle: "Open Access full-text PDF available",
+    defaultTitle: "Có sẵn PDF Open Access toàn văn",
   },
   abstract_only: {
     label: "ABSTRACT ONLY",
     containerClass:
       "bg-zinc-500/10 text-zinc-700 dark:text-zinc-400 border-zinc-500/20",
     dotClass: "bg-zinc-400",
-    defaultTitle: "Abstract only available",
+    defaultTitle: "Chỉ có tóm tắt (Abstract)",
   },
   in_session: {
     label: "IN SESSION",
     containerClass:
       "bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 border-indigo-500/20",
     dotClass: "bg-indigo-500",
-    defaultTitle: "Document currently included in active reading session",
+    defaultTitle: "Đang mở trong phiên đọc hiện tại",
   },
   unverified: {
     label: "UNVERIFIED",
     containerClass:
       "bg-slate-500/10 text-slate-700 dark:text-slate-400 border-slate-500/20",
     dotClass: "bg-slate-400",
-    defaultTitle: "Unverified access status",
+    defaultTitle: "Chưa xác minh trạng thái truy cập",
   },
   paywalled: {
     label: "PAYWALLED",
     containerClass:
       "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20",
     dotClass: "bg-amber-500",
-    defaultTitle: "Publisher paywalled publication",
+    defaultTitle: "Tài liệu có bản quyền / yêu cầu trả phí",
   },
   peer_reviewed: {
     label: "PEER REVIEWED",
     containerClass:
       "bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-500/20",
     dotClass: "bg-purple-500",
-    defaultTitle: "Peer-reviewed research publication",
+    defaultTitle: "Công trình đã qua phản biện học thuật",
   },
 };
 

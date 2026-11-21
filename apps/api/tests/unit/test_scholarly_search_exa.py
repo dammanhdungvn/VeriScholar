@@ -460,3 +460,80 @@ async def test_search_papers_hits_ttl_cache_on_repeated_queries(
     assert second[0].title == "Cached State Space Models Paper"
     assert exa_calls == 1
     assert arxiv_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_scholarly_search_integrates_openalex_and_enriches_acl_doi(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Verify OpenAlex parsing and ACL DOI enrichment during search."""
+    adapter = ScholarlySearchAdapter(timeout_seconds=5.0, exa_api_key="test-key")
+
+    acl_exa_item = {
+        "title": "Learning Source Phrase Representations for Neural Machine Translation",
+        "url": "https://doi.org/10.18653/v1/2020.acl-main.37",
+        "author": "Hongfei Xu, Josef van Genabith",
+        "publishedDate": "2020-07-01",
+        "text": "Neural machine translation phrase study.",
+    }
+    parsed_acl = ScholarlySearchAdapter._parse_exa_item(acl_exa_item)
+    assert parsed_acl is not None
+    assert parsed_acl.doi == "10.18653/v1/2020.acl-main.37"
+    assert parsed_acl.pdf_url == "https://aclanthology.org/2020.acl-main.37.pdf"
+    assert parsed_acl.access_status == "open_access_pdf"
+
+    sample_openalex_payload = {
+        "results": [
+            {
+                "title": "Empirical Evaluation of Gated Recurrent Neural Networks on Sequence Modeling",
+                "publication_year": 2014,
+                "doi": "https://doi.org/10.48550/arxiv.1412.3555",
+                "cited_by_count": 4500,
+                "ids": {"arxiv": "https://arxiv.org/abs/1412.3555"},
+                "open_access": {"is_oa": True, "oa_url": "https://arxiv.org/pdf/1412.3555.pdf"},
+                "best_oa_location": {
+                    "pdf_url": "https://arxiv.org/pdf/1412.3555.pdf",
+                    "source": {"display_name": "arXiv"},
+                },
+                "authorships": [
+                    {"author": {"display_name": "Junyoung Chung"}},
+                    {"author": {"display_name": "Caglar Gulcehre"}},
+                ],
+                "abstract_inverted_index": {
+                    "We": [0],
+                    "compare": [1],
+                    "gated": [2],
+                    "recurrent": [3],
+                    "units.": [4],
+                },
+            }
+        ]
+    }
+
+    async def mock_get(self, url, *args, **kwargs):
+        if "api.openalex.org/works" in str(url):
+            return httpx.Response(200, json=sample_openalex_payload)
+        return httpx.Response(404)
+
+    async def mock_search_exa(*args, **kwargs):
+        return []
+
+    async def mock_search_arxiv(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", mock_get)
+    monkeypatch.setattr(adapter, "_search_exa", mock_search_exa)
+    monkeypatch.setattr(adapter, "_search_arxiv_api", mock_search_arxiv, raising=False)
+
+    results = await adapter.search(
+        "Empirical Evaluation of Gated Recurrent Neural Networks", limit=5
+    )
+    assert len(results) >= 1
+    top = results[0]
+    assert (
+        top.title == "Empirical Evaluation of Gated Recurrent Neural Networks on Sequence Modeling"
+    )
+    assert top.pdf_url == "https://arxiv.org/pdf/1412.3555.pdf"
+    assert top.access_status == "open_access_pdf"
+    assert top.citation_count == 4500
+    assert top.abstract == "We compare gated recurrent units."

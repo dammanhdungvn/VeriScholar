@@ -401,7 +401,7 @@ export function UnifiedHeroWorkspace({
                   type="button"
                   onClick={() => setViewMode("cards")}
                   data-testid="view-cards-btn"
-                  title="Cards view"
+                  title="Chế độ xem thẻ"
                   className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium transition-all cursor-pointer ${
                     viewMode === "cards"
                       ? "bg-white dark:bg-[#1a1916] text-ink dark:text-[#f3f2ef] shadow-xs"
@@ -415,7 +415,7 @@ export function UnifiedHeroWorkspace({
                   type="button"
                   onClick={() => setViewMode("list")}
                   data-testid="view-list-btn"
-                  title="List view"
+                  title="Chế độ xem danh sách"
                   className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium transition-all cursor-pointer ${
                     viewMode === "list"
                       ? "bg-white dark:bg-[#1a1916] text-ink dark:text-[#f3f2ef] shadow-xs"

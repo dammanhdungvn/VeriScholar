@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { AlertCircle, RefreshCw, Eye, ChevronLeft, ChevronRight } from "lucide-react";
 import { getCachedPdfDocument, clearCachedPdfDocument } from "../lib/pdfRenderQueue";
@@ -18,6 +18,7 @@ interface PdfCanvasViewerProps {
   documentDetail?: DocumentDetailResponseData | null;
   fileUrl: string;
   currentPage: number;
+  navigationNonce?: number;
   zoomRatio: number;
   rotationDeg: 0 | 90 | 180 | 270;
   activeBbox: BoundingBox | null;
@@ -37,6 +38,7 @@ export function PdfCanvasViewer({
   documentDetail,
   fileUrl,
   currentPage,
+  navigationNonce,
   zoomRatio,
   rotationDeg,
   activeBbox,
@@ -80,6 +82,11 @@ export function PdfCanvasViewer({
   const isThumbnailsOpen = useReaderStore((s) => s.isThumbnailsOpen);
   const setIsThumbnailsOpen = useReaderStore((s) => s.setIsThumbnailsOpen);
   const setCurrentPage = useReaderStore((s) => s.setCurrentPage);
+  const navigateToPage = useReaderStore((s) => s.navigateToPage);
+  const storeNavigationNonce = useReaderStore((s) => s.pageNavigationNonce);
+  const effectiveNavigationNonce =
+    navigationNonce !== undefined ? navigationNonce : storeNavigationNonce;
+  const prevNavigationNonceRef = useRef<number>(effectiveNavigationNonce);
   const storeActiveBboxes = useReaderStore((s) => s.activeBboxes);
   const effectiveBboxes = activeBboxes !== undefined ? activeBboxes : storeActiveBboxes;
 
@@ -378,34 +385,27 @@ export function PdfCanvasViewer({
       lastScrolledBboxKeyRef.current = null;
     }
 
-    // B. User is actively scrolling: DO NOT hijack scroll!
-    if (isUserScrollingRef.current) {
+    const navTriggered = prevNavigationNonceRef.current !== effectiveNavigationNonce;
+    prevNavigationNonceRef.current = effectiveNavigationNonce;
+
+    // B. User is actively scrolling (unless explicit navigation button/thumbnail was clicked): DO NOT hijack scroll!
+    if (isUserScrollingRef.current && !navTriggered) {
       lastScrolledByObserverRef.current = currentPage;
       return;
     }
 
-    // C. Page updated naturally by scroll observer: DO NOT hijack scroll
-    if (lastScrolledByObserverRef.current === currentPage) {
+    // C. In continuous mode, passive currentPage changes (scroll observer or late sync) MUST NOT hijack scroll!
+    if (readingMode === "continuous" && !navTriggered) {
+      lastScrolledByObserverRef.current = currentPage;
       return;
     }
 
-    // D. In continuous reading mode: If page is already substantially visible in viewport, do NOT scroll!
-    if (readingMode === "continuous") {
-      const pageEl = document.getElementById(`pdf-page-${currentPage}`);
-      if (pageEl && scrollContainer) {
-        const containerRect = scrollContainer.getBoundingClientRect();
-        const pageRect = pageEl.getBoundingClientRect();
-        const visibleTop = Math.max(pageRect.top, containerRect.top);
-        const visibleBottom = Math.min(pageRect.bottom, containerRect.bottom);
-        const visibleHeight = visibleBottom - visibleTop;
-        if (visibleHeight > 100) {
-          lastScrolledByObserverRef.current = currentPage;
-          return;
-        }
-      }
+    // D. Page updated naturally without explicit navigation: DO NOT hijack scroll
+    if (!navTriggered && lastScrolledByObserverRef.current === currentPage) {
+      return;
     }
 
-    // E. Explicit programmatic jump (e.g. clicked thumbnail, pagination controls, or single/two-page switch)
+    // E. Explicit programmatic jump (e.g. clicked thumbnail, pagination controls, outline, or single/two-page switch)
     const pageEl = document.getElementById(`pdf-page-${currentPage}`);
     if (pageEl && scrollContainer) {
       lastScrolledByObserverRef.current = currentPage;
@@ -420,14 +420,14 @@ export function PdfCanvasViewer({
       const containerRect = scrollContainer.getBoundingClientRect();
       const pageRect = pageEl.getBoundingClientRect();
       const relativeTop = pageRect.top - containerRect.top + scrollContainer.scrollTop;
-      const targetTop = relativeTop - 16;
+      const targetTop = Math.max(0, relativeTop - 16);
       if (typeof scrollContainer.scrollTo === "function") {
         scrollContainer.scrollTo({ top: targetTop, behavior: "smooth" });
       } else {
         scrollContainer.scrollTop = targetTop;
       }
     }
-  }, [currentPage, activeBbox, readingMode, pdfDoc, scrollContainer]);
+  }, [currentPage, effectiveNavigationNonce, activeBbox, readingMode, pdfDoc, scrollContainer]);
 
   // Listen for global scholar:focus-bbox event for cross-component Visual Grounding
   useEffect(() => {
@@ -442,7 +442,7 @@ export function PdfCanvasViewer({
         useReaderStore.getState().setActiveDocumentId(targetDocId);
       }
       if (pageNumber && pageNumber !== currentPage) {
-        setCurrentPage(pageNumber);
+        navigateToPage(pageNumber);
       }
       if (boundingBoxes && boundingBoxes.length > 0) {
         useDashboardStore.getState().setActiveBbox(boundingBoxes[0]);
@@ -453,7 +453,7 @@ export function PdfCanvasViewer({
     return () => {
       window.removeEventListener("scholar:focus-bbox", handleFocusBbox);
     };
-  }, [documentId, currentPage, setCurrentPage]);
+  }, [documentId, currentPage, navigateToPage]);
 
   // Metadata dimensions lookup map
   const pageDimensionsMap = useMemo(() => {
@@ -496,12 +496,12 @@ export function PdfCanvasViewer({
       if (debounceTimer) clearTimeout(debounceTimer);
       if (rafId) cancelAnimationFrame(rafId);
 
-      // Debounce slightly (16ms) combined with requestAnimationFrame for smooth 60fps responsive scaling
+      // Debounce slightly (60ms) combined with requestAnimationFrame to avoid canvas thrash while dragging split-panes
       debounceTimer = setTimeout(() => {
         rafId = requestAnimationFrame(() => {
           setContainerWidth((prev) => (Math.abs(prev - newWidth) >= 1 ? newWidth : prev));
         });
-      }, 16);
+      }, 60);
     });
 
     ro.observe(scrollContainer);
@@ -516,7 +516,11 @@ export function PdfCanvasViewer({
   // Dynamically computes the exact scale ensuring the PDF page fills available panel width
   // Edge-to-Edge without huge empty bars on sides, and without right-edge clipping.
   const fitWidthBaseScale = useMemo(() => {
-    const standardWidth = pageDimensionsMap.get(currentPage)?.[0] || 595.32;
+    // Use fixed reference width (page 1 or first available page) so fitWidthBaseScale never shifts while scrolling
+    const standardWidth =
+      pageDimensionsMap.get(1)?.[0] ||
+      pageDimensionsMap.values().next().value?.[0] ||
+      595.32;
     // Measured width of the PDF container; fallback to scrollContainer clientWidth or standard fallback
     const effectiveWidth =
       containerWidth > 0
@@ -528,7 +532,7 @@ export function PdfCanvasViewer({
     const padding = effectiveWidth < 640 ? 0 : 20;
     const available = Math.max(220, effectiveWidth - padding);
     return Number((available / standardWidth).toFixed(3));
-  }, [containerWidth, currentPage, pageDimensionsMap, scrollContainer]);
+  }, [containerWidth, pageDimensionsMap, scrollContainer]);
 
   // Responsive Effective Zoom:
   // - Default is always fitWidthBaseScale (page auto-scales 100% to fit container width)
@@ -536,6 +540,22 @@ export function PdfCanvasViewer({
   const effectiveZoom = useMemo(() => {
     return Number((zoomRatio * fitWidthBaseScale).toFixed(3));
   }, [fitWidthBaseScale, zoomRatio]);
+
+  // Preserve scroll focal point smoothly when zoom changes so viewport doesn't drift
+  const prevZoomRef = useRef<number>(effectiveZoom);
+  useLayoutEffect(() => {
+    const prevZoom = prevZoomRef.current;
+    prevZoomRef.current = effectiveZoom;
+    if (!scrollContainer || prevZoom <= 0 || Math.abs(prevZoom - effectiveZoom) < 0.001) {
+      return;
+    }
+    if (scrollContainer.scrollTop > 0 && scrollContainer.clientHeight > 0) {
+      const ratio = effectiveZoom / prevZoom;
+      const focalY = scrollContainer.scrollTop + scrollContainer.clientHeight / 2;
+      const nextTop = Math.max(0, focalY * ratio - scrollContainer.clientHeight / 2);
+      scrollContainer.scrollTop = nextTop;
+    }
+  }, [effectiveZoom, scrollContainer]);
 
   // Two-page spread zoom: fits both pages comfortably side by side without clipping
   const twoPageZoom = useMemo(() => {
@@ -629,7 +649,7 @@ export function PdfCanvasViewer({
         currentPage={currentPage}
         onSelectPage={(pageNum) => {
           lastScrolledByObserverRef.current = null; // Programmatic jump
-          setCurrentPage(pageNum);
+          navigateToPage(pageNum);
           if (readingMode === "continuous") {
             const el = document.getElementById(`pdf-page-${pageNum}`);
             el?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -647,7 +667,7 @@ export function PdfCanvasViewer({
         onMouseUp={handleMouseUp}
         onMouseMove={resetHudTimer}
         className={cn(
-          "flex-1 relative overflow-y-auto overflow-x-auto px-0 sm:px-2.5 py-0 sm:py-4 transition-colors duration-200 [contain:layout_style]",
+          "flex-1 relative overflow-y-auto overflow-x-auto px-0 sm:px-2.5 py-0 sm:py-4 transition-colors duration-200 [contain:layout_style] [overflow-anchor:none]",
           effectiveZoom > 1.0
             ? "paper-scrollbar"
             : "scrollbar-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
@@ -694,11 +714,12 @@ export function PdfCanvasViewer({
                   onClearHighlight={onClearHighlight}
                   colorTheme={colorTheme}
                   isCurrentPage={pageNum === currentPage}
-                  onPageVisible={handlePageVisible}
+                  onPageVisible={undefined}
                   fallbackDimensions={pageDimensionsMap.get(pageNum)}
                   readingMode="two-page"
                   positionInSpread={idx === 0 ? "left" : "right"}
                   currentPageNumber={currentPage}
+                  scrollRoot={scrollContainer}
                 />
               ))}
             </div>
@@ -716,10 +737,11 @@ export function PdfCanvasViewer({
                 colorTheme={colorTheme}
                 isCurrentPage={pageNum === currentPage}
                 currentPageNumber={currentPage}
-                onPageVisible={handlePageVisible}
+                onPageVisible={readingMode === "continuous" ? undefined : handlePageVisible}
                 fallbackDimensions={pageDimensionsMap.get(pageNum)}
                 readingMode={readingMode}
                 positionInSpread="single"
+                scrollRoot={scrollContainer}
               />
             ))
           )}
@@ -739,7 +761,7 @@ export function PdfCanvasViewer({
             >
               <button
                 type="button"
-                onClick={() => setCurrentPage(currentPage - 1)}
+                onClick={() => navigateToPage(currentPage - 1)}
                 disabled={currentPage <= 1}
                 title="Trang trước (Page Up)"
                 className="p-1 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer text-ink dark:text-zinc-200"
@@ -751,7 +773,7 @@ export function PdfCanvasViewer({
               </span>
               <button
                 type="button"
-                onClick={() => setCurrentPage(currentPage + 1)}
+                onClick={() => navigateToPage(currentPage + 1)}
                 disabled={currentPage >= totalPages}
                 title="Trang tiếp theo (Page Down)"
                 className="p-1 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer text-ink dark:text-zinc-200"
@@ -776,7 +798,7 @@ export function PdfCanvasViewer({
             >
               <button
                 type="button"
-                onClick={() => setCurrentPage(Math.max(1, currentPage - 2))}
+                onClick={() => navigateToPage(Math.max(1, currentPage - 2))}
                 disabled={currentPage <= 1}
                 title="Hai trang trước"
                 className="p-1 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer text-ink dark:text-zinc-200"
@@ -788,7 +810,7 @@ export function PdfCanvasViewer({
               </span>
               <button
                 type="button"
-                onClick={() => setCurrentPage(Math.min(totalPages, currentPage + 2))}
+                onClick={() => navigateToPage(Math.min(totalPages, currentPage + 2))}
                 disabled={currentPage >= totalPages - 1}
                 title="Hai trang tiếp theo"
                 className="p-1 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer text-ink dark:text-zinc-200"

@@ -63,6 +63,8 @@ export interface SessionHistoryItem {
   folder_id?: string | null;
   target_route?: string;
   message_count?: number;
+  draft_title?: string | null;
+  folder_name?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -94,10 +96,11 @@ export interface SessionUpdateViewportRequest {
 }
 
 export interface SessionAddDocumentRequest {
-  source_type: "document_id" | "url";
+  source_type: "document_id" | "url" | "paper";
   document_id?: string | null;
   url?: string | null;
   title?: string | null;
+  paper_metadata?: Record<string, unknown> | null;
 }
 
 export interface CitationItemSchema {

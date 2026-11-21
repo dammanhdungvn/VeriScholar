@@ -224,7 +224,7 @@ export function KnowledgeSubgraphViewer({
             type="button"
             onClick={() => setZoom((z) => Math.min(z + 0.15, 2.0))}
             className="p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink dark:hover:text-zinc-200 transition-colors"
-            title="Zoom In"
+            title="Phóng to"
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
@@ -235,7 +235,7 @@ export function KnowledgeSubgraphViewer({
             type="button"
             onClick={() => setZoom((z) => Math.max(z - 0.15, 0.5))}
             className="p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink dark:hover:text-zinc-200 transition-colors"
-            title="Zoom Out"
+            title="Thu nhỏ"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
@@ -247,7 +247,7 @@ export function KnowledgeSubgraphViewer({
               setSelectedEdgeKey(null);
             }}
             className="p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink dark:hover:text-zinc-200 transition-colors ml-1"
-            title="Reset"
+            title="Đặt lại góc nhìn"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>

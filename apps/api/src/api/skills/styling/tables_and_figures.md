@@ -1,3 +1,11 @@
+---
+name: tables_and_figures
+command: /tables
+description: Professional booktabs rules, column alignment, captions, and figure placement.
+category: styling
+always_on: true
+---
+
 # Academic Tables and Figures Styling Guidelines
 
 This skill defines presentation standards for scientific tables, charts, and diagrams conforming to IEEE, ACM, Springer, and ACL formatting standards.

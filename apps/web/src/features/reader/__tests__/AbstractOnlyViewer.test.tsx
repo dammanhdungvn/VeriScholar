@@ -7,6 +7,7 @@ import type { DocumentDetailResponseData } from "@/types/document";
 vi.mock("@/features/documents/api/documentsApi", () => ({
   documentsApi: {
     attachPdf: vi.fn(),
+    resolveDocumentPdf: vi.fn(),
   },
 }));
 
@@ -162,5 +163,75 @@ describe("AbstractOnlyViewer Component", () => {
     await waitFor(() => {
       expect(screen.getByText(/Không thể tải lên tệp PDF/i)).toBeInTheDocument();
     });
+  });
+
+  it("auto-resolves OA PDF when clicking 'Tự động tìm bản PDF miễn phí', notifies success, and triggers onPdfAttached", async () => {
+    const onPdfAttached = vi.fn();
+    vi.mocked(documentsApi.resolveDocumentPdf).mockResolvedValueOnce({
+      document_id: "doc-12345",
+      resolved: true,
+      status: "processing",
+      access_status: "open_access_pdf",
+      pdf_url: "https://arxiv.org/pdf/1706.03762.pdf",
+      message: "Đã tìm thấy và tải xuống bản PDF miễn phí.",
+    });
+
+    render(<AbstractOnlyViewer document={mockDocument} onPdfAttached={onPdfAttached} />);
+
+    const autoResolveBtn = screen.getByRole("button", {
+      name: /Tự động tìm bản PDF miễn phí/i,
+    });
+    expect(autoResolveBtn).toHaveAttribute(
+      "title",
+      expect.stringMatching(/arXiv|OpenAlex|Exa/i)
+    );
+    fireEvent.click(autoResolveBtn);
+
+    await waitFor(() => {
+      expect(documentsApi.resolveDocumentPdf).toHaveBeenCalledWith("doc-12345");
+      expect(onPdfAttached).toHaveBeenCalledTimes(1);
+      expect(
+        screen.getByText(/Đã tìm thấy và tải xuống bản PDF miễn phí/i)
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("displays warning feedback when auto-resolve finds no free PDF", async () => {
+    const onPdfAttached = vi.fn();
+    vi.mocked(documentsApi.resolveDocumentPdf).mockResolvedValueOnce({
+      document_id: "doc-12345",
+      resolved: false,
+      status: "abstract_only",
+      access_status: "paywalled",
+      pdf_url: null,
+      message: "Không tìm thấy bản PDF Open Access miễn phí.",
+    });
+
+    render(<AbstractOnlyViewer document={mockDocument} onPdfAttached={onPdfAttached} />);
+
+    const autoResolveBtn = screen.getByRole("button", {
+      name: /Tự động tìm bản PDF miễn phí/i,
+    });
+    fireEvent.click(autoResolveBtn);
+
+    await waitFor(() => {
+      expect(documentsApi.resolveDocumentPdf).toHaveBeenCalledWith("doc-12345");
+      expect(onPdfAttached).not.toHaveBeenCalled();
+      expect(
+        screen.getByText(/Không tìm thấy bản PDF Open Access miễn phí/i)
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("shows background downloading notice when document status is 'downloading'", () => {
+    render(
+      <AbstractOnlyViewer
+        document={{ ...mockDocument, status: "downloading", file_size_bytes: 0 }}
+      />
+    );
+
+    expect(
+      screen.getByText(/Đang tự động tìm và tải bản PDF từ nguồn mở/i)
+    ).toBeInTheDocument();
   });
 });

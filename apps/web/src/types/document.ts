@@ -151,10 +151,20 @@ export interface DocumentReferenceItem {
   parsed_year?: number | null;
   doi?: string | null;
   arxiv_id?: string | null;
-  access_status: "open_access_pdf" | "paywalled" | "abstract_only" | string;
+  access_status:
+    | "unverified"
+    | "open_access_pdf"
+    | "paywalled"
+    | "no_public_pdf"
+    | "abstract_only"
+    | string;
   pdf_url?: string | null;
+  open_access_pdf_url?: string | null;
   landing_url?: string | null;
+  sources?: string[];
+  resolved_at?: string | null;
   is_in_session: boolean;
+  is_starred?: boolean;
   resolved_document_id?: string | null;
 }
 
@@ -234,6 +244,23 @@ export interface DocumentStarResponseData {
   updated_at: string;
 }
 
+export interface DocumentToggleStarResponseData {
+  document_id: string;
+  is_starred: boolean;
+  starred_at?: string | null;
+  folder_id?: string | null;
+  graph_extraction_status?: string;
+}
+
+export interface DocumentResolvePdfResponseData {
+  document_id: string;
+  resolved: boolean;
+  status: string;
+  access_status: string;
+  pdf_url?: string | null;
+  message: string;
+}
+
 /**
  * Backward compatibility aliases for existing components
  */
@@ -255,5 +282,7 @@ export interface DocumentResponse {
 
 export type {
   ResolvedReferenceCard,
+  ResolvedAcademicReferenceResponse,
+  DocumentResolveReferencesResponse,
   SessionIngestResponse,
 } from "@/features/reader/types/reference";

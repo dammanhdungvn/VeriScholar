@@ -106,8 +106,8 @@ describe("DashboardContainer handleNewSession", () => {
       </QueryClientProvider>
     );
 
-    // Verify taskbar new session button is present
-    const newChatButton = screen.getByTitle("New Session");
+    // Verify taskbar new session link is present
+    const newChatButton = screen.getByRole("link", { name: "New Session" });
     expect(newChatButton).toBeInTheDocument();
 
     // Click "New Session"

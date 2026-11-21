@@ -18,9 +18,14 @@ from unittest.mock import AsyncMock, MagicMock
 
 import openai
 
+from api.agents.openai_reasoning import (
+    build_responses_reasoning_param,
+    extract_chat_completion_delta_parts,
+    iter_responses_reasoning_and_text_deltas,
+    requires_responses_api_for_tools,
+)
 from api.core.config import (
     get_openai_dispatch_params,
-    is_reasoning_first_model,
     resolve_openai_model,
 )
 from api.services.prompt_manager import get_prompt_manager
@@ -709,29 +714,7 @@ class SocraticAgent:
         """Execute a conversational research turn using native OpenAI Responses API."""
         canonical_model = resolve_openai_model(model)
         effective_system = system_prompt or _resolve_default_socratic_system_prompt()
-
-        effort_raw = ""
-        if reasoning_effort is not None:
-            if hasattr(reasoning_effort, "value"):
-                effort_raw = str(reasoning_effort.value).strip().lower()
-            else:
-                effort_raw = str(reasoning_effort).strip().lower()
-
-        effort_norm: str | None = None
-        if effort_raw in ("extra_high", "xhigh", "max", "high"):
-            effort_norm = "high"
-        elif effort_raw in ("low", "light"):
-            effort_norm = "low"
-        elif effort_raw == "medium":
-            effort_norm = "medium"
-        elif effort_raw in ("off", "none"):
-            effort_norm = "off"
-
-        reasoning_param: dict[str, Any] | None = None
-        if effort_norm in ("low", "medium", "high"):
-            reasoning_param = {"effort": effort_norm}
-        elif is_reasoning_first_model(canonical_model):
-            reasoning_param = {"effort": "medium"}
+        reasoning_param = build_responses_reasoning_param(canonical_model, reasoning_effort)
 
         if conversation_history:
             current_input: Any = [
@@ -773,6 +756,7 @@ class SocraticAgent:
             turn_tokens: list[str] = []
             tool_calls: list[dict[str, Any]] = []
             active_tool_call: dict[str, Any] | None = None
+            has_prior_summary = False
 
             async for chunk in _resolve_stream(stream_resp):
                 chunk_type = getattr(chunk, "type", None) or (
@@ -814,16 +798,18 @@ class SocraticAgent:
                     if merged is not None:
                         current_usage = merged
 
-                # Reasoning delta
-                if chunk_type in ("response.reasoning_text.delta", "response.reasoning.delta"):
-                    delta = getattr(chunk, "delta", None) or (
-                        chunk.get("delta") if isinstance(chunk, dict) else None
-                    )
-                    if delta:
-                        yield {"type": "reasoning", "content": delta}
+                # Reasoning & text deltas
+                deltas = iter_responses_reasoning_and_text_deltas(chunk, has_prior_summary)
+                for d in deltas:
+                    if d["type"] == "reasoning":
+                        has_prior_summary = True
+                        yield {"type": "reasoning", "content": d["text"]}
+                    elif d["type"] == "delta":
+                        turn_tokens.append(d["text"])
+                        yield {"type": "token", "content": d["text"]}
 
                 # Tool calling events
-                elif chunk_type == "response.output_item.added":
+                if chunk_type == "response.output_item.added":
                     item = (
                         getattr(chunk, "item", None)
                         or (chunk.get("item") if isinstance(chunk, dict) else None)
@@ -948,14 +934,6 @@ class SocraticAgent:
                                         "arguments": args,
                                     }
                                 )
-
-                elif chunk_type in ("response.output_text.delta", "response.text.delta"):
-                    delta = getattr(chunk, "delta", None) or (
-                        chunk.get("delta") if isinstance(chunk, dict) else None
-                    )
-                    if delta:
-                        turn_tokens.append(delta)
-                        yield {"type": "token", "content": delta}
 
             turn_text = "".join(turn_tokens)
             full_synthesized_content += turn_text
@@ -1085,17 +1063,18 @@ class SocraticAgent:
                     synth_kwargs["reasoning"] = reasoning_param
 
                 synth_stream = self.openai_client.responses.create(**synth_kwargs)
+                has_prior_synth_summary = False
                 async for chunk in _resolve_stream(synth_stream):
-                    c_type = getattr(chunk, "type", None) or (
-                        chunk.get("type") if isinstance(chunk, dict) else None
+                    deltas = iter_responses_reasoning_and_text_deltas(
+                        chunk, has_prior_synth_summary
                     )
-                    if c_type in ("response.output_text.delta", "response.text.delta"):
-                        delta = getattr(chunk, "delta", None) or (
-                            chunk.get("delta") if isinstance(chunk, dict) else None
-                        )
-                        if delta:
-                            full_synthesized_content += delta
-                            yield {"type": "token", "content": delta}
+                    for d in deltas:
+                        if d["type"] == "reasoning":
+                            has_prior_synth_summary = True
+                            yield {"type": "reasoning", "content": d["text"]}
+                        elif d["type"] == "delta":
+                            full_synthesized_content += d["text"]
+                            yield {"type": "token", "content": d["text"]}
             except Exception as synth_exc:
                 logger.warning("SocraticAgent direct synthesis fallback error: %s", synth_exc)
 
@@ -1203,18 +1182,12 @@ class SocraticAgent:
                 if not delta:
                     continue
 
-                reasoning_content = getattr(delta, "reasoning_content", None) or (
-                    delta.get("reasoning_content") if isinstance(delta, dict) else None
-                )
-                if reasoning_content:
-                    yield {"type": "reasoning", "content": reasoning_content}
-
-                content_piece = getattr(delta, "content", None) or (
-                    delta.get("content") if isinstance(delta, dict) else None
-                )
-                if content_piece:
-                    turn_tokens.append(content_piece)
-                    yield {"type": "token", "content": content_piece}
+                for part in extract_chat_completion_delta_parts(delta):
+                    if part["type"] == "reasoning":
+                        yield {"type": "reasoning", "content": part["text"]}
+                    elif part["type"] == "delta":
+                        turn_tokens.append(part["text"])
+                        yield {"type": "token", "content": part["text"]}
 
                 tool_calls_raw = getattr(delta, "tool_calls", None) or (
                     delta.get("tool_calls") if isinstance(delta, dict) else None
@@ -1513,6 +1486,8 @@ class SocraticAgent:
                         or "NotFoundError" in exc.__class__.__name__
                     )
                     if is_404:
+                        if requires_responses_api_for_tools(model):
+                            raise exc
                         logger.warning(
                             "Responses API endpoint not found (404). "
                             "Falling back transparently to Chat Completions."

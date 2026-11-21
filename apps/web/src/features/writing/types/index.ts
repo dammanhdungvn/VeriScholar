@@ -19,17 +19,20 @@ export interface Draft {
     bib_content?: string;
     version?: number;
     saved_at?: string;
+    files?: Record<string, string | null>;
     undo?: {
       content?: string;
       bib_content?: string;
       version?: number;
       saved_at?: string;
+      files?: Record<string, string | null>;
     } | null;
     redo?: {
       content?: string;
       bib_content?: string;
       version?: number;
       saved_at?: string;
+      files?: Record<string, string | null>;
     } | null;
   } | null;
   version: number;
@@ -117,7 +120,9 @@ export type DraftAssetType =
   | "bibtex"
   | "table"
   | "dataset"
-  | "supplementary";
+  | "supplementary"
+  | "style"
+  | "archive";
 
 export interface CreateDraftAssetRequest {
   asset_type?: DraftAssetType;
@@ -133,16 +138,53 @@ export interface DraftAsset {
   asset_type: string;
   filename: string;
   file_size_bytes: number;
-  storage_url: string;
+  storage_url?: string | null;
   caption?: string | null;
   latex_label?: string | null;
   created_at: string;
+  created_items?: DraftAsset[];
 }
 
 export interface DraftAssetListResponse {
   draft_id: string;
   items: DraftAsset[];
   total: number;
+}
+
+// =============================================================================
+// Execution Timeline & Agent Workspace Types
+// =============================================================================
+
+export type TimelineGroup = "explore" | "execute";
+
+export type TimelineKind =
+  | "read"
+  | "search"
+  | "list"
+  | "create"
+  | "edit"
+  | "delete"
+  | "command"
+  | "compile"
+  | "inspect_log"
+  | "search_bib"
+  | "library";
+
+export interface TimelineEventItem {
+  id: string;
+  seq?: number;
+  group?: TimelineGroup;
+  kind: TimelineKind;
+  status: "running" | "done" | "error";
+  title: string;
+  file_path?: string;
+  start_line?: number;
+  end_line?: number;
+  command?: string;
+  output?: string;
+  exit_code?: number;
+  matches_count?: number;
+  duration_ms?: number;
 }
 
 // =============================================================================
@@ -166,7 +208,54 @@ export interface DraftMessageItem {
   content: string;
   tool_calls?: any;
   compile_attempts?: number;
+  reasoning_trace?: string | null;
+  timeline_events?: TimelineEventItem[] | null;
+  thought_duration_seconds?: number | null;
+  thoughtDurationSeconds?: number;
+  worked_seconds?: number | null;
+  workedSeconds?: number;
   created_at: string;
 }
+
+// =============================================================================
+// Workspace Multi-File IDE Types (/drafts/{id}/files...)
+// =============================================================================
+
+export interface WorkspaceFileNode {
+  path: string;
+  name: string;
+  type: "file" | "directory";
+  size?: number;
+  is_text?: boolean;
+  is_build_artifact?: boolean;
+  updated_at?: string;
+  children?: WorkspaceFileNode[] | null;
+}
+
+export interface WorkspaceFileContent {
+  path: string;
+  content: string;
+  total_lines: number;
+  size?: number;
+  version?: number | null;
+}
+
+export interface WorkspaceSyncEvent {
+  created_files?: string[];
+  updated_files?: string[];
+  deleted_files?: string[];
+}
+
+export interface WorkspaceSkillMetadata {
+  name: string;
+  command: string;
+  description: string;
+  category: string;
+  always_on?: boolean;
+  source?: "builtin" | "workspace";
+}
+
+
+
 
 

@@ -50,6 +50,11 @@ HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
   scale: vi.fn(),
 }) as any;
 
+// Polyfill PointerEvent in jsdom so pointer drag events preserve clientX/clientY
+if (typeof window !== "undefined" && !window.PointerEvent) {
+  window.PointerEvent = window.MouseEvent as any;
+}
+
 // Mock IntersectionObserver in jsdom
 class MockIntersectionObserver {
   callback: any;
@@ -405,5 +410,310 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
     expect(screen.getByTestId("editor-tab-main")).toBeInTheDocument();
     expect(screen.getByTestId("recompile-dropdown-trigger")).toBeInTheDocument();
     expect(screen.queryByTestId("writing-assistant-drawer")).toBeNull();
+  });
+
+  it("11. Renders Overleaf-style repo folder hierarchy in sidebar and refreshes when assetsVersion bumps", async () => {
+    vi.mocked(draftsApi.listAssets)
+      .mockResolvedValueOnce({
+        draft_id: "draft-456",
+        items: [
+          {
+            id: "a1",
+            draft_id: "draft-456",
+            asset_type: "image",
+            filename: "figures/pipeline_arch.png",
+            file_size_bytes: 1024,
+            created_at: "2026-10-25T10:00:00Z",
+          },
+        ],
+        total: 1,
+      })
+      .mockResolvedValue({
+        draft_id: "draft-456",
+        items: [
+          {
+            id: "a1",
+            draft_id: "draft-456",
+            asset_type: "image",
+            filename: "figures/pipeline_arch.png",
+            file_size_bytes: 1024,
+            created_at: "2026-10-25T10:00:00Z",
+          },
+          {
+            id: "a2",
+            draft_id: "draft-456",
+            asset_type: "supplementary",
+            filename: "sections/intro.tex",
+            file_size_bytes: 512,
+            created_at: "2026-10-25T10:01:00Z",
+          },
+        ],
+        total: 2,
+      });
+
+    renderWithRouter(<WritingWorkspace />);
+
+    expect(await screen.findByTestId("repo-folder-figures")).toBeInTheDocument();
+    expect(await screen.findByText("pipeline_arch.png")).toBeInTheDocument();
+
+    act(() => {
+      (useWritingStore.getState() as any).bumpAssetsVersion();
+    });
+
+    expect(await screen.findByTestId("repo-folder-sections")).toBeInTheDocument();
+    expect(await screen.findByText("intro.tex")).toBeInTheDocument();
+  });
+
+  it("12. Does not prefetch raw preview.pdf URL while blob loads and clears compile/load errors on Recompile", async () => {
+    const { pdfjsLib } = await import("@/features/reader/lib/pdfjs-init");
+
+    // 1. Simulate initial preview fetch failing and initial auto-compile failing, then succeeding on manual Recompile
+    vi.mocked(draftsApi.getPreviewPdfBlob)
+      .mockRejectedValueOnce(new Error("Chưa có bản xem trước PDF"))
+      .mockResolvedValueOnce(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
+    vi.mocked(draftsApi.compileDraft)
+      .mockResolvedValueOnce({
+        draft_id: "draft-456",
+        success: false,
+        errors: [{ line: 5, column: 0, rule: "latex", message: "Undefined control sequence" }],
+        logs: "Compile error",
+        retries_attempted: 0,
+      })
+      .mockResolvedValueOnce({
+        draft_id: "draft-456",
+        success: true,
+        errors: [],
+        logs: "ok",
+        retries_attempted: 0,
+      });
+
+    const urlCreateSpy = vi.fn(() => "blob:http://localhost/compiled-preview");
+    const origCreate = URL.createObjectURL;
+    URL.createObjectURL = urlCreateSpy as any;
+
+    try {
+      renderWithRouter(<WritingWorkspace />);
+
+      // Must show real compile/load error and MUST NOT have fired pdfjs getDocument against raw /preview.pdf URL
+      expect(
+        await screen.findByText(/Lỗi biên dịch \(dòng 5\): Undefined control sequence/i)
+      ).toBeInTheDocument();
+      const calledRawPreview = vi
+        .mocked(pdfjsLib.getDocument)
+        .mock.calls.some((args) => String(args[0]).includes("/drafts/draft-456/preview.pdf"));
+      expect(calledRawPreview).toBe(false);
+
+      // Click Recompile -> error clears and PDF page renders with numPages = 2
+      fireEvent.click(screen.getByTestId("recompile-btn"));
+      expect(await screen.findByTestId("preview-page-1")).toBeInTheDocument();
+      expect(screen.queryByText(/Lỗi biên dịch \(dòng 5\): Undefined control sequence/i)).toBeNull();
+    } finally {
+      URL.createObjectURL = origCreate;
+    }
+  });
+
+  it("13. Renders framed rounded-xl cards with w-2 gutters and docks AI Assistant inline inside writing-panes-canvas on desktop", async () => {
+    const origInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 1600,
+    });
+
+    try {
+      renderWithRouter(<WritingWorkspace />);
+
+      const canvas = screen.getByTestId("writing-panes-canvas");
+      expect(canvas).toBeInTheDocument();
+      expect(canvas.className).toContain("bg-[#ebe6dd]");
+      expect(canvas.className).toContain("dark:bg-[#0c0b0a]");
+      expect(canvas.className).toContain("md:p-1.5");
+
+      const sidebarCard = screen.getByTestId("sidebar-container");
+      const editorCard = screen.getByTestId("editor-pane-card");
+      const previewCard = screen.getByTestId("preview-pane-card");
+      expect(canvas).toContainElement(sidebarCard);
+      expect(canvas).toContainElement(editorCard);
+      expect(canvas).toContainElement(previewCard);
+      expect(sidebarCard.className).toContain("rounded-xl");
+      expect(editorCard.className).toContain("rounded-xl");
+      expect(previewCard.className).toContain("rounded-xl");
+
+      const sidebarSplitter = screen.getByTestId("sidebar-resizable-splitter");
+      const editorPreviewSplitter = screen.getByTestId("editor-preview-splitter");
+      expect(sidebarSplitter.className).toContain("w-2");
+      expect(editorPreviewSplitter.className).toContain("w-2");
+
+      // Open AI Assistant and verify desktop inline docking inside writing-panes-canvas
+      fireEvent.click(screen.getByTestId("writing-assistant-fab"));
+
+      const drawer = screen.getByTestId("writing-assistant-drawer");
+      const backdrop = screen.getByTestId("writing-assistant-backdrop");
+      const assistantHandle = screen.getByTestId("assistant-resize-handle");
+
+      expect(canvas).toContainElement(drawer);
+      expect(canvas).toContainElement(assistantHandle);
+      expect(drawer.className).toContain("md:relative");
+      expect(drawer.className).toContain("md:rounded-xl");
+      expect(drawer.className).toContain("fixed");
+      expect(backdrop.className).toContain("md:hidden");
+      expect(assistantHandle.className).toContain("w-2");
+
+      // Verify assistant resize handle clamps width against [320, min(640, floor(containerWidth * 0.48))]
+      vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+        left: 0,
+        right: 1200,
+        top: 0,
+        bottom: 800,
+        width: 1200,
+        height: 800,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+
+      fireEvent.pointerDown(assistantHandle, { clientX: 780 });
+      // Attempt huge width (1100px) -> clamped to floor(1200 * 0.48) = 576px
+      fireEvent.pointerMove(window, { clientX: 100 });
+      await waitFor(() => {
+        expect(drawer).toHaveStyle({ width: "576px" });
+      });
+      // Attempt tiny width (100px) -> clamped to 320px floor
+      fireEvent.pointerMove(window, { clientX: 1100 });
+      await waitFor(() => {
+        expect(drawer).toHaveStyle({ width: "320px" });
+      });
+      fireEvent.pointerUp(window);
+      expect(drawer).toHaveStyle({ width: "320px" });
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origInnerWidth,
+      });
+    }
+  });
+
+  it("14. On medium desktop (1280px), opening AI Assistant auto-collapses Files and closing restores Files", () => {
+    const origInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 1280,
+    });
+
+    try {
+      renderWithRouter(<WritingWorkspace />);
+
+      expect(useWritingStore.getState().isFileTreeOpen).toBe(true);
+      expect(screen.getByTestId("sidebar-container")).toBeInTheDocument();
+
+      // Open AI Assistant -> Files auto-collapses
+      fireEvent.click(screen.getByTestId("writing-assistant-fab"));
+      expect(screen.getByTestId("writing-assistant-drawer")).toBeInTheDocument();
+      expect(useWritingStore.getState().isFileTreeOpen).toBe(false);
+      expect(screen.queryByTestId("sidebar-container")).toBeNull();
+
+      // Close AI Assistant -> Files automatically restores
+      fireEvent.click(screen.getByTestId("close-assistant-pane-btn"));
+      expect(screen.queryByTestId("writing-assistant-drawer")).toBeNull();
+      expect(useWritingStore.getState().isFileTreeOpen).toBe(true);
+      expect(screen.getByTestId("sidebar-container")).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origInnerWidth,
+      });
+    }
+  });
+
+  it("15. Respects manual File Tree re-open on 1280px and keeps all 4 panes open on wide desktop (1600px)", () => {
+    const origInnerWidth = window.innerWidth;
+
+    try {
+      // Part 1: Medium desktop (1280px) manual re-open should not be overridden on assistant close
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: 1280,
+      });
+
+      const { unmount } = renderWithRouter(<WritingWorkspace />);
+
+      // Open AI Assistant -> auto-collapses Files
+      fireEvent.click(screen.getByTestId("writing-assistant-fab"));
+      expect(useWritingStore.getState().isFileTreeOpen).toBe(false);
+
+      // User manually re-opens Files while AI Assistant is open
+      fireEvent.click(screen.getByTestId("unhide-sidebar-btn"));
+      expect(useWritingStore.getState().isFileTreeOpen).toBe(true);
+      expect(screen.getByTestId("sidebar-container")).toBeInTheDocument();
+      expect(screen.getByTestId("writing-assistant-drawer")).toBeInTheDocument();
+
+      // Closing AI Assistant keeps Files open (does not override manual user state)
+      fireEvent.click(screen.getByTestId("close-assistant-pane-btn"));
+      expect(useWritingStore.getState().isFileTreeOpen).toBe(true);
+      expect(screen.getByTestId("sidebar-container")).toBeInTheDocument();
+
+      // Verify auto-collapse flag is cleared on manual re-open: manually collapsing afterwards stays closed on assistant close
+      fireEvent.click(screen.getByTestId("writing-assistant-fab"));
+      expect(useWritingStore.getState().isFileTreeOpen).toBe(false);
+      fireEvent.click(screen.getByTestId("unhide-sidebar-btn"));
+      expect(useWritingStore.getState().isFileTreeOpen).toBe(true);
+      fireEvent.click(screen.getByTestId("sidebar-collapse-btn"));
+      expect(useWritingStore.getState().isFileTreeOpen).toBe(false);
+      fireEvent.click(screen.getByTestId("close-assistant-pane-btn"));
+      expect(useWritingStore.getState().isFileTreeOpen).toBe(false);
+
+      unmount();
+
+      // Part 2: Wide desktop (1600px) keeps Files open so all 4 panes coexist
+      act(() => {
+        useWritingStore.getState().reset();
+        useWritingStore.getState().setDraft(mockDraft);
+      });
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: 1600,
+      });
+
+      renderWithRouter(<WritingWorkspace />);
+      expect(useWritingStore.getState().isFileTreeOpen).toBe(true);
+
+      fireEvent.click(screen.getByTestId("writing-assistant-fab"));
+      expect(useWritingStore.getState().isFileTreeOpen).toBe(true);
+      expect(screen.getByTestId("sidebar-container")).toBeInTheDocument();
+      expect(screen.getByTestId("editor-pane-card")).toBeInTheDocument();
+      expect(screen.getByTestId("preview-pane-card")).toBeInTheDocument();
+      expect(screen.getByTestId("writing-assistant-drawer")).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origInnerWidth,
+      });
+    }
+  });
+
+  it("18. WritingPreviewPane toolbar keeps page counter and zoom controls single-line without wrapping or clipping", () => {
+    renderWithRouter(<WritingWorkspace />);
+
+    const controlsStrip = screen.getByTestId("preview-controls-strip");
+    const pageNav = screen.getByTestId("preview-page-nav");
+    const recompileTrigger = screen.getByTestId("recompile-dropdown-trigger");
+
+    expect(controlsStrip.className).toContain("overflow-x-auto");
+    expect(controlsStrip.className).toContain("min-w-0");
+    expect(controlsStrip.contains(pageNav)).toBe(true);
+    // Keep Recompile split dropdown outside overflow-x-auto so its popup menu is never clipped
+    expect(controlsStrip.contains(recompileTrigger)).toBe(false);
+
+    expect(pageNav.className).toContain("shrink-0");
+    expect(pageNav.className).toContain("whitespace-nowrap");
+
+    const pageCounter = pageNav.querySelector("span") as HTMLElement;
+    expect(pageCounter.className).toContain("whitespace-nowrap");
   });
 });

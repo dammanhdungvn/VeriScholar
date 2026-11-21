@@ -1,14 +1,17 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { SmartReferenceDrawer } from "../components/SmartReferenceDrawer";
+import { ReferenceListModal } from "../components/ReferenceListModal";
 import { BridgeHintCard } from "../components/BridgeHintCard";
 import { documentsApi } from "@/features/documents/api/documentsApi";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
+import { useReaderStore } from "../stores/useReaderStore";
 
 vi.mock("@/features/documents/api/documentsApi", () => ({
   documentsApi: {
     getReferences: vi.fn(),
     resolveReferences: vi.fn(),
+    toggleReferenceStar: vi.fn(),
   },
 }));
 
@@ -396,5 +399,259 @@ describe("SmartReferenceDrawer 5-Column Paginated Table", () => {
     await waitFor(() => {
       expect(screen.getByText(/Attention Is All You Need/i)).toBeInTheDocument();
     });
+  });
+
+  it("maintains fixed table alignment and uniform action slot spacing for rows without external links", () => {
+    const mixedReferences = [
+      ...mockReferences,
+      {
+        ref_index: 4,
+        raw_text: "Le (2017).",
+        parsed_title: "Le",
+        parsed_authors: ["Denny Britz", "Anna Goldie", "Minh-Thang Luong"],
+        parsed_year: 2017,
+        doi: null,
+        arxiv_id: null,
+        access_status: "unverified",
+        pdf_url: null,
+        landing_url: null,
+        is_in_session: false,
+        resolved_document_id: null,
+      },
+    ];
+
+    render(
+      <SmartReferenceDrawer
+        isOpen={true}
+        onClose={vi.fn()}
+        documentId="source-doc-id"
+        sessionId="active-session-id"
+        references={mixedReferences as any}
+      />
+    );
+
+    const table = screen.getByRole("table", { name: /Academic references data table/i });
+    expect(table).toHaveClass("table-fixed");
+
+    // Row 4 has no external URL, so its Actions cell must still reserve a w-7 spacer slot
+    // keeping Ingest buttons aligned with rows that have an external link icon.
+    const row4 = screen.getByTestId("ref-row-4");
+    const spacer = row4.querySelector("[data-testid='external-link-spacer']");
+    expect(spacer).toBeInTheDocument();
+    expect(spacer).toHaveClass("w-7");
+
+    // Index badge uses fixed-width tabular-nums so [10] doesn't shift titles
+    expect(row4.querySelector("[data-testid='ref-index-4']")).toHaveClass("tabular-nums");
+
+    // Library-style document icon badge exists on each row
+    expect(row4.querySelector("[data-testid='ref-doc-icon-4']")).toBeInTheDocument();
+  });
+
+  it("renders My Library-style Star column, saves paper to My Library when starred, and shows Vietnamese hover tooltips", async () => {
+    vi.mocked(documentsApi.toggleReferenceStar).mockResolvedValueOnce({
+      document_id: "saved-lib-doc-1",
+      is_starred: true,
+      starred_at: "2026-11-14T13:00:00Z",
+      folder_id: null,
+      graph_extraction_status: "queued",
+    });
+
+    render(
+      <SmartReferenceDrawer
+        isOpen={true}
+        onClose={vi.fn()}
+        documentId="source-doc-id"
+        sessionId="active-session-id"
+        currentDocCount={5}
+        references={mockReferences as any}
+      />
+    );
+
+    // 6th column header for Star matching My Library
+    expect(screen.getByRole("columnheader", { name: "★" })).toBeInTheDocument();
+
+    // Star button exists even when session is at 5/5 capacity and uses Vietnamese tooltip
+    const starBtn = screen.getByTestId("ref-star-btn-1");
+    expect(starBtn).toHaveAttribute("title", "Lưu vào My Library");
+    expect(starBtn).not.toBeDisabled();
+
+    fireEvent.click(starBtn);
+
+    await waitFor(() => {
+      expect(documentsApi.toggleReferenceStar).toHaveBeenCalledWith("source-doc-id", 1);
+    });
+
+    await waitFor(() => {
+      expect(starBtn).toHaveAttribute("title", "Bỏ đánh dấu sao");
+      const starSvg = starBtn.querySelector("svg");
+      expect(starSvg?.getAttribute("class") || "").toContain("fill-amber-400");
+    });
+
+    // External link & action buttons show Vietnamese hover tooltips
+    const row1 = screen.getByTestId("ref-row-1");
+    const extLink = row1.querySelector("a[target='_blank']");
+    expect(extLink).toHaveAttribute("title", "Mở liên kết ngoài trong tab mới");
+  });
+
+  it("never gets stuck loading or refetches in a loop when prop references arrive or parent rerenders", async () => {
+    let resolveRefs!: (value: unknown) => void;
+    vi.mocked(documentsApi.getReferences).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRefs = resolve;
+        }) as any
+    );
+
+    const apiRefItems = [
+      {
+        ref_index: 1,
+        raw_text: "Layer normalization",
+        parsed: {
+          title: "Layer normalization",
+          authors: ["Jimmy Lei Ba"],
+          year: 2016,
+          arxiv_id: "1607.06450",
+          doi: null,
+        },
+      },
+    ];
+
+    const { rerender } = render(
+      <ReferenceListModal
+        isOpen={true}
+        onClose={vi.fn()}
+        documentId="doc-e4b1"
+        sessionId="sess-2c9c"
+        references={[]}
+      />
+    );
+
+    expect(screen.getByText(/Resolving academic references/i)).toBeInTheDocument();
+
+    // Parent React Query delivers 1 reference while getReferences hydration is still in flight
+    rerender(
+      <ReferenceListModal
+        isOpen={true}
+        onClose={vi.fn()}
+        documentId="doc-e4b1"
+        sessionId="sess-2c9c"
+        references={apiRefItems as any}
+      />
+    );
+
+    // Table MUST render immediately instead of staying stuck on spinner
+    expect(screen.queryByText(/Resolving academic references/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId("ref-row-1")).toBeInTheDocument();
+
+    // Another parent rerender must NOT re-trigger getReferences
+    rerender(
+      <ReferenceListModal
+        isOpen={true}
+        onClose={vi.fn()}
+        documentId="doc-e4b1"
+        sessionId="sess-2c9c"
+        references={[...apiRefItems] as any}
+      />
+    );
+
+    expect(documentsApi.getReferences).toHaveBeenCalledTimes(1);
+
+    resolveRefs({
+      document_id: "doc-e4b1",
+      total_references: 1,
+      references: [
+        {
+          ref_index: 1,
+          raw_text: "Layer normalization",
+          parsed_title: "Layer normalization",
+          parsed_authors: ["Jimmy Lei Ba"],
+          parsed_year: 2016,
+          arxiv_id: "1607.06450",
+          access_status: "open_access_pdf",
+          is_in_session: false,
+          is_starred: true,
+        },
+      ],
+    });
+
+    await waitFor(() => {
+      const starBtn = screen.getByTestId("ref-star-btn-1");
+      expect(starBtn).toHaveAttribute("title", "Bỏ đánh dấu sao");
+    });
+
+    // Re-extract button must NOT remain stuck disabled
+    expect(screen.getByRole("button", { name: "Bóc tách lại danh mục tham khảo" })).not.toBeDisabled();
+  });
+
+  it("preserves source paper context when ingesting multiple references sequentially and lets user explicitly switch tab via Mở tab", async () => {
+    useReaderStore.setState({
+      activeDocumentId: "source-doc-id",
+      openDocumentIds: ["source-doc-id"],
+    });
+
+    vi.mocked(sessionsApi.ingestReference).mockResolvedValueOnce({
+      session_id: "active-session-id",
+      document_id: "doc-ref-paywalled",
+      title: "Le",
+      status: "abstract_only",
+      access_status: "paywalled",
+      ref_index: 1,
+      total_documents_in_session: 2,
+      ingested_documents: [
+        { id: "doc-ref-paywalled", title: "Le", filename: "reference_1.pdf" },
+      ],
+    } as any);
+
+    const onClose = vi.fn();
+    const onIngestSuccess = vi.fn();
+
+    render(
+      <SmartReferenceDrawer
+        isOpen={true}
+        onClose={onClose}
+        documentId="source-doc-id"
+        sessionId="active-session-id"
+        currentDocCount={1}
+        onIngestSuccess={onIngestSuccess}
+        references={
+          [
+            {
+              ref_index: 1,
+              raw_text: "Denny Britz et al. Massive Exploration...",
+              parsed_title: "Le",
+              parsed_authors: ["Denny Britz"],
+              parsed_year: 2017,
+              access_status: "open_access_pdf",
+              pdf_url: "https://arxiv.org/pdf/1703.03906.pdf",
+              is_in_session: false,
+            },
+          ] as any
+        }
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("ingest-ref-btn-1"));
+
+    await waitFor(() => {
+      expect(onIngestSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    // Must keep drawer open and activeDocumentId untouched on source paper so user can continue browsing/ingesting
+    expect(onClose).not.toHaveBeenCalled();
+    expect(useReaderStore.getState().activeDocumentId).toBe("source-doc-id");
+    expect(useReaderStore.getState().openDocumentIds).toContain("doc-ref-paywalled");
+
+    // Ingest success must stay silent (no noisy "Đã thêm ... vào phiên đọc" feedback banner)
+    expect(
+      screen.queryByText(/Đã thêm "Le" vào phiên đọc/i)
+    ).not.toBeInTheDocument();
+
+    // User can explicitly click "Mở tab" to jump to the newly ingested document and close the drawer
+    const openTabBtn = screen.getByTestId("open-ref-tab-btn-1");
+    expect(openTabBtn).toHaveAttribute("title", "Mở tab bài báo này để đọc");
+    fireEvent.click(openTabBtn);
+
+    expect(useReaderStore.getState().activeDocumentId).toBe("doc-ref-paywalled");
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

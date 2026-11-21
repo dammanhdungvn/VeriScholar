@@ -20,7 +20,7 @@ export const useKnowledgeGraphStore = create<KnowledgeGraphState>((set) => ({
   activeThreadId: null,
   pendingAssistantPrompt: null,
   selectedFolderId: null,
-  includeSubfolders: true,
+  includeSubfolders: false,
   selectedNodeId: null,
 
   setActiveThreadId: (activeThreadId) => set({ activeThreadId }),
@@ -37,7 +37,7 @@ export const useKnowledgeGraphStore = create<KnowledgeGraphState>((set) => ({
       activeThreadId: null,
       pendingAssistantPrompt: null,
       selectedFolderId: null,
-      includeSubfolders: true,
+      includeSubfolders: false,
       selectedNodeId: null,
     }),
 }));

@@ -1,6 +1,7 @@
 """Reference domain entity and parsing logic for scientific documents."""
 
 import re
+import unicodedata
 from typing import Self
 from uuid import UUID
 
@@ -58,13 +59,20 @@ class ResolvedAcademicReference(BaseModel):
     )
     access_status: str = Field(
         default="abstract_only",
-        description="Access status ('open_access_pdf' or 'abstract_only')",
+        description=(
+            "Access status ('open_access_pdf', 'paywalled', 'no_public_pdf', or 'abstract_only')"
+        ),
     )
 
     @model_validator(mode="after")
     def _sync_access_status(self) -> Self:
-        if self.open_access_pdf_url and self.access_status == "abstract_only":
+        if self.open_access_pdf_url:
             self.access_status = "open_access_pdf"
+        elif self.doi or self.landing_url:
+            if self.access_status in ("abstract_only", "unverified"):
+                self.access_status = "paywalled"
+        elif self.access_status in ("abstract_only", "unverified"):
+            self.access_status = "no_public_pdf"
         return self
 
 
@@ -79,7 +87,7 @@ def has_public_academic_identifier(reference: ResolvedAcademicReference) -> bool
 
 
 _ARXIV_PATTERN = re.compile(
-    r"(?i)(?:\barxiv(?:\.org/abs/|/abs/|[:\s]+|\s+preprint\s+(?:arxiv:)?|\.)|doi\.org/10\.\d+/arxiv\.)\s*"
+    r"(?i)(?:\barxiv(?:\.org/abs/|/abs/|[:\s]+|\s+preprint\s+(?:arxiv:)?|\.)|doi\.org/10\.\d+/arxiv\.|\bCoRR,?\s*abs/)\s*"
     r"([0-9]{4}\.[0-9]{4,5}(?:v[0-9]+)?|[a-z\-]+(?:\.[a-z\-]+)?/[0-9]{7})"
 )
 _DOI_PATTERN = re.compile(r"\b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)")
@@ -114,17 +122,116 @@ def _parse_authors(author_segment: str) -> list[str]:
     return _pair_authors(raw_tokens)
 
 
+_ENTRY_START_RE = re.compile(
+    r"^(?:(?:van|von|de|del|di|le|la|den|der)\s+)*"
+    r"[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’-]+(?:[\s-][A-Za-zÀ-ÖØ-öø-ÿ'’-]+){0,2},\s*"
+    r"(?:[A-Z]\.|et\s+al\b|&\b|and\b|[A-Z][a-z]+,)"
+)
+
+_VENUE_LOOKAHEAD = (
+    r"(?:In\b|Advances\b|Proceedings\b|arXiv|doi|https?|vol\.|pp\.|pages|\(?\b(?:19|20)\d{2}\b)"
+    r"|[A-Z][A-Za-z0-9'-]*"
+)
+_TITLE_REST_PATTERN = re.compile(
+    rf"^(.+?)(?:(?<=[?!])\s+(?={_VENUE_LOOKAHEAD})|\.\s+(?={_VENUE_LOOKAHEAD})|\.\s*$|$)"
+)
+
+_INLINE_HYPHEN_EXCEPTIONS = {
+    "and",
+    "or",
+    "to",
+    "of",
+    "in",
+    "for",
+    "with",
+    "based",
+    "free",
+    "like",
+    "wise",
+    "level",
+    "term",
+    "step",
+}
+
+
+def _dehyphenate_broken_hyphen(match: re.Match[str]) -> str:
+    right = match.group(2)
+    if right.lower() in _INLINE_HYPHEN_EXCEPTIONS:
+        return match.group(0)
+    return f"{match.group(1)}{right}"
+
+
+def _extract_title_from_rest(rest: str) -> str:
+    """Extract paper title from citation remainder after authors/(year)."""
+    stripped = rest.strip()
+    m_title = _TITLE_REST_PATTERN.match(stripped)
+    if m_title:
+        title = m_title.group(1).strip()
+    else:
+        title = re.split(r"(?<=[?!])\s+|\.\s+", stripped)[0].strip()
+    title = re.sub(r",\s*(?:19|20)\d{2}[a-z]?\.?$", "", title).strip()
+    title = re.sub(r"\.+$", "", title).strip()
+    return title
+
+
+def _looks_like_complete_entry(buffer: str) -> bool:
+    """Return True when accumulated citation text has year + terminal punctuation."""
+    tail = buffer.rstrip()
+    if not tail:
+        return False
+    has_year = bool(re.search(r"(?:19|20)\d{2}", tail))
+    ends_cleanly = tail.endswith((".", ")", "?", "]", '"', "”")) and not tail.endswith(",")
+    not_trailing_conjunction = not re.search(r"\b(?:and|or|in)\s*$", tail, re.IGNORECASE)
+    return has_year and ends_cleanly and not_trailing_conjunction
+
+
+def _split_author_year_entries(block: str) -> list[str]:
+    """Split an unnumbered bibliography block into individual Author-Year entries."""
+    lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+    if not lines:
+        return []
+
+    entries: list[str] = []
+    current_lines: list[str] = []
+    for line in lines:
+        if (
+            current_lines
+            and _ENTRY_START_RE.match(line)
+            and _looks_like_complete_entry(" ".join(current_lines))
+        ):
+            entries.append("\n".join(current_lines))
+            current_lines = [line]
+        else:
+            current_lines.append(line)
+
+    if current_lines:
+        entries.append("\n".join(current_lines))
+
+    return [entry for entry in entries if len(entry) >= 12 and len(entry.split()) >= 2]
+
+
 def parse_reference_item(raw_item: str, ref_index: int) -> ExtractedReference:
     """Parse a single raw reference string into structured academic fields."""
+    # Normalize Unicode ligatures (e.g. ﬁ -> fi, ﬂ -> fl) and strip soft hyphens / line-wrap hyphens
+    normalized = (
+        unicodedata.normalize("NFKC", raw_item.strip()).replace("\xad", "").replace("\u00ad", "")
+    )
+    normalized = re.sub(r"([A-Za-z]{2,})-\s*\n\s*([a-z]{2,})", r"\1\2", normalized)
+    normalized = re.sub(r"([A-Za-z]{2,})-\s+([a-z]{2,})", _dehyphenate_broken_hyphen, normalized)
     # Clean marker like [1], 1., etc.
-    cleaned = re.sub(r"^\s*\[\d+\]\s*", "", raw_item.strip())
+    cleaned = re.sub(r"^\s*\[\d+\]\s*", "", normalized)
     cleaned = re.sub(r"^\s*\d+\.\s*", "", cleaned).strip()
     # Normalize whitespace/newlines inside the reference
     cleaned = re.sub(r"\s+", " ", cleaned)
 
-    # Strip PDF running headers / footers at page boundaries (e.g. "Reconstructing Context 15")
+    # Strip PDF running headers / footers at page boundaries
     cleaned = re.sub(r"\s+Reconstructing Context\s+\d+\b", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+\d{1,3}\s*$", "", cleaned)
+    cleaned = re.sub(
+        r"\s*Published as a conference paper at\s+[A-Z]+\s+\d{4}\b",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    ).strip()
 
     # Normalize broken URLs/identifiers caused by PDF line-wrapping
     cleaned = re.sub(r"https?:\s*//\s*", "https://", cleaned, flags=re.IGNORECASE)
@@ -140,11 +247,10 @@ def parse_reference_item(raw_item: str, ref_index: int) -> ExtractedReference:
     arxiv_match = _ARXIV_PATTERN.search(cleaned)
     arxiv_id = arxiv_match.group(1) if arxiv_match else None
 
-    # 3. Extract Year with priority to academic citation dates
-    # First: check date in parentheses: (2020), (03 2016), (Oct 2024), (10 2024)
+    # 3. Extract Year with priority to academic citation dates (supports (2014a))
     year: int | None = None
     paren_year_match = re.search(
-        r"\((?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d{1,2})\s+)?((?:19|20)\d{2})\)",
+        r"\((?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d{1,2})\s+)?((?:19|20)\d{2})[a-z]?\)",
         cleaned,
         re.IGNORECASE,
     )
@@ -170,6 +276,20 @@ def parse_reference_item(raw_item: str, ref_index: int) -> ExtractedReference:
         author_segment = cleaned[: quoted_match.start()].rstrip(", ")
         authors = _parse_authors(author_segment)
 
+    # Format 3: APA style e.g. "Cho, K., ... (2014a). Title. Venue..."
+    # Checked BEFORE colon-separated authors so titles like "ADADELTA: An adaptive..." stay intact.
+    if not title:
+        apa_match = re.search(
+            r"\((?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d{1,2})\s+)?(?:19|20)\d{2}[a-z]?\)\.\s+(.+)$",
+            cleaned,
+            re.IGNORECASE,
+        )
+        if apa_match:
+            author_cand = cleaned[: apa_match.start()].rstrip(", ")
+            if ": " not in author_cand:
+                authors = _parse_authors(author_cand)
+                title = _extract_title_from_rest(apa_match.group(1))
+
     # Format 2: Colon-separated authors (Springer LNCS, NeurIPS, ICML, arXiv)
     # e.g., "Abdin, M., ..., Zhou, X.: Phi-3 technical report..."
     colon_idx = cleaned.find(": ")
@@ -180,7 +300,14 @@ def parse_reference_item(raw_item: str, ref_index: int) -> ExtractedReference:
         has_author_sep = (
             "," in candidate or " and " in candidate or "&" in candidate or ".ai" in lower_cand
         )
-        if not any(p in lower_cand for p in ignored_prefixes) and has_author_sep:
+        colon_cand_valid = candidate.endswith(".") or not re.search(
+            r"(?<!\bet\s)(?<!\bal)[A-Za-zÀ-ÖØ-öø-ÿ]{2,}\.\s+[A-Z]", candidate
+        )
+        if (
+            not any(p in lower_cand for p in ignored_prefixes)
+            and has_author_sep
+            and colon_cand_valid
+        ):
             authors = _parse_authors(candidate)
             rest = cleaned[colon_idx + 2 :].strip()
             m_title = re.match(
@@ -191,44 +318,43 @@ def parse_reference_item(raw_item: str, ref_index: int) -> ExtractedReference:
             if m_title:
                 title = m_title.group(1).strip().rstrip(".")
             else:
-                title = rest.split(". ")[0].strip().rstrip(".")
+                title = _extract_title_from_rest(rest)
 
-    # Format 3: APA style e.g. "Vaswani, A., ... (2017). Attention is all you need. Advances..."
+    # Format 4: Period-separated fallback (never split on middle initials like "Quoc V.")
     if not title:
-        apa_match = re.search(r"\((19\d{2}|20\d{2})\)\.\s+([^.]+)\.", cleaned)
-        if apa_match:
-            authors = _parse_authors(cleaned[: apa_match.start()].rstrip(", "))
-            title = apa_match.group(2).strip().rstrip(".")
-
-    # Format 4: Period-separated fallback
-    if not title:
-        m_authors_title = re.search(
-            r"^(.+?(?:&|and|et al\.?)[^.]+?\.)\s+([A-Z0-9][^.]+\.)",
+        m_et_al = re.match(r"^(.+?\bet\s+al\.)\s+([A-Z0-9\"“].+)$", cleaned)
+        m_surname_initials = re.match(
+            r"^((?:[^.]|\b[A-Z]\.)*?,\s*(?:[A-Z]\.\s*)+)\s+([A-Z0-9\"“].+)$",
             cleaned,
         )
-        if m_authors_title:
-            authors = _parse_authors(m_authors_title.group(1).rstrip("."))
-            title = m_authors_title.group(2).strip().rstrip(".")
+        m_first_middle_last = re.match(
+            r"^((?:[^.]|\b[A-Z]\.)*?[A-Za-zÀ-ÖØ-öø-ÿ'’-]{2,}(?:,\s*(?:Jr|Sr|II|III|IV))?\.)\s+([A-Z0-9\"“].+)$",
+            cleaned,
+        )
+        split_match = m_et_al or m_surname_initials or m_first_middle_last
+        if split_match:
+            author_part = split_match.group(1).strip().rstrip(".")
+            rest_part = split_match.group(2).strip()
+            authors = _parse_authors(author_part)
+            title = _extract_title_from_rest(rest_part)
         else:
-            parts = cleaned.split(". ")
+            parts = re.split(r"(?<!\b[A-Z])\.\s+", cleaned)
             if len(parts) >= 2:
                 authors = _parse_authors(parts[0].strip())
-                title = parts[1].strip().rstrip(".")
+                title = _extract_title_from_rest(parts[1].strip())
             else:
                 title = cleaned
 
-    # Post-process title: strip any remaining trailing date in parentheses
+    # Post-process title: strip any remaining trailing date in parentheses or comma year
     if title:
-        title = (
-            re.sub(
-                r"\s*\((?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d{1,2})\s+)?(?:19|20)\d{2}\)$",
-                "",
-                title,
-                flags=re.IGNORECASE,
-            )
-            .strip()
-            .rstrip(".")
-        )
+        title = re.sub(
+            r"\s*\((?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d{1,2})\s+)?(?:19|20)\d{2}[a-z]?\)$",
+            "",
+            title,
+            flags=re.IGNORECASE,
+        ).strip()
+        title = re.sub(r",\s*(?:19|20)\d{2}[a-z]?\.?$", "", title).strip()
+        title = re.sub(r"\.+$", "", title).strip()
 
     parsed_info = ParsedReferenceInfo(
         title=title,
@@ -249,35 +375,48 @@ def extract_references_from_text(references_text: str) -> list[ExtractedReferenc
     if not references_text or not references_text.strip():
         return []
 
-    # Try bracketed numbering: [1] ... [2] ...
-    bracket_blocks = re.findall(
-        r"(\[\d{1,4}\]\s*.+?)(?=(?:\[\d{1,4}\]|\Z))", references_text, re.DOTALL
-    )
-    if bracket_blocks:
-        extracted: list[ExtractedReference] = []
-        for i, block in enumerate(bracket_blocks, start=1):
-            ref = parse_reference_item(block, i)
-            extracted.append(ref)
-        return extracted
+    normalized_text = unicodedata.normalize("NFKC", references_text.replace("\r\n", "\n"))
 
-    # Try numbered lines: 1. ... 2. ... (require 1-3 digits + dot + space)
-    # Using lookahead to ensure clean split across entries even if text wraps
+    # Try bracketed numbering anchored to line starts first, then inline fallback
+    bracket_line_matches = re.findall(r"(?m)^\s*\[(\d{1,4})\]\s+", normalized_text)
+    if bracket_line_matches:
+        bracket_blocks = re.findall(
+            r"(?ms)^\s*(\[\d{1,4}\]\s*.+?)(?=(?:^\s*\[\d{1,4}\]\s+|\Z))",
+            normalized_text,
+        )
+        return [
+            parse_reference_item(block, idx) for idx, block in enumerate(bracket_blocks, start=1)
+        ]
+
+    bracket_blocks = re.findall(
+        r"(\[\d{1,4}\]\s*.+?)(?=(?:\[\d{1,4}\]|\Z))", normalized_text, re.DOTALL
+    )
+    if len(bracket_blocks) >= 2:
+        return [
+            parse_reference_item(block, idx) for idx, block in enumerate(bracket_blocks, start=1)
+        ]
+
+    # Try numbered lines: 1. ... 2. ... (require 1-3 digits + dot + space at line start)
     numbered_blocks = re.findall(
         r"(?:^|\n)\s*(\d{1,3})\.\s+(.+?)(?=(?:\n\s*\d{1,3}\.\s+|\Z))",
-        references_text,
+        normalized_text,
         re.DOTALL,
     )
-    if numbered_blocks:
-        extracted = []
+    if numbered_blocks and int(numbered_blocks[0][0]) <= 5:
+        extracted: list[ExtractedReference] = []
         for num_str, block in numbered_blocks:
             idx = int(num_str) if num_str.isdigit() else len(extracted) + 1
-            ref = parse_reference_item(block, idx)
-            extracted.append(ref)
+            extracted.append(parse_reference_item(block, idx))
         return extracted
 
-    # Fallback to paragraph splitting by double newlines
-    paragraphs = [p.strip() for p in references_text.split("\n\n") if p.strip()]
-    if paragraphs:
-        return [parse_reference_item(p, idx) for idx, p in enumerate(paragraphs, start=1)]
+    # Split paragraph blocks (\n\n) and also split unnumbered Author-Year citations inside them
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", normalized_text) if p.strip()]
+    entries: list[str] = []
+    for paragraph in paragraphs:
+        split_items = _split_author_year_entries(paragraph)
+        if split_items:
+            entries.extend(split_items)
+        elif len(paragraph) >= 12:
+            entries.append(paragraph)
 
-    return []
+    return [parse_reference_item(entry, idx) for idx, entry in enumerate(entries, start=1)]

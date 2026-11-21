@@ -700,6 +700,9 @@ class GraphMessageItem(BaseModel):
     tool_calls: dict | list | None = None
     spotlight_data: dict | list | None = None
     arxiv_candidates: dict | list | None = None
+    timeline_events: list[dict[str, Any]] | None = None
+    thought_duration_seconds: float | None = None
+    worked_seconds: float | None = None
     created_at: datetime
 
 
@@ -982,6 +985,9 @@ async def stream_graph_chat(
         tool_calls: list[dict[str, Any]] = []
         spotlight_events: list[dict[str, Any]] = []
         arxiv_candidates: list[dict[str, Any]] = []
+        timeline_events: list[dict[str, Any]] = []
+        thought_duration_seconds: float | None = None
+        worked_seconds: float | None = None
 
         try:
             async for ev in agent.stream_chat(
@@ -999,18 +1005,44 @@ async def stream_graph_chat(
                     rc = ev_data.get("content") or ""
                     if rc:
                         reasoning_tokens.append(str(rc))
+                elif ev_name == "reasoning_done":
+                    dur = ev_data.get("duration_seconds")
+                    if isinstance(dur, (int, float)):
+                        thought_duration_seconds = round(
+                            (thought_duration_seconds or 0.0) + float(dur), 2
+                        )
+                elif ev_name == "timeline_item":
+                    if ev_data.get("status") in ("done", "error"):
+                        it_id = ev_data.get("id")
+                        existing_idx = next(
+                            (i for i, x in enumerate(timeline_events) if x.get("id") == it_id),
+                            None,
+                        )
+                        if existing_idx is not None:
+                            timeline_events[existing_idx] = ev_data
+                        else:
+                            timeline_events.append(ev_data)
                 elif ev_name == "delta":
                     dc = ev_data.get("content") or ""
                     if dc:
                         content_tokens.append(str(dc))
                 elif ev_name == "done":
                     final_answer = ev_data.get("answer")
+                    if ev_data.get("reasoning_trace") and not reasoning_tokens:
+                        reasoning_tokens.append(str(ev_data["reasoning_trace"]))
+                    tl_done = ev_data.get("timeline_events")
+                    if isinstance(tl_done, list) and tl_done:
+                        timeline_events = list(tl_done)
+                    if isinstance(ev_data.get("thought_duration_seconds"), (int, float)):
+                        thought_duration_seconds = float(ev_data["thought_duration_seconds"])
+                    if isinstance(ev_data.get("worked_seconds"), (int, float)):
+                        worked_seconds = float(ev_data["worked_seconds"])
                 elif ev_name == "tool_call":
                     tool_calls.append(ev_data)
                 elif ev_name == "graph_spotlight":
                     spotlight_events.append(ev_data)
                 elif ev_name == "observation":
-                    if ev_data.get("name") == "search_academic_web_arxiv":
+                    if ev_data.get("name") in ("search_academic_web_arxiv", "search_arxiv"):
                         res = ev_data.get("result")
                         if (
                             isinstance(res, dict)
@@ -1054,6 +1086,14 @@ async def stream_graph_chat(
                 tool_calls=tool_calls if tool_calls else None,
                 spotlight_data=spotlight_data,
                 arxiv_candidates=arxiv_candidates if arxiv_candidates else None,
+                timeline_events=timeline_events if timeline_events else None,
+                thought_duration_seconds=(
+                    thought_duration_seconds
+                    if thought_duration_seconds is not None
+                    and (thought_duration_seconds > 0 or buffered_reasoning)
+                    else None
+                ),
+                worked_seconds=worked_seconds,
             )
             thread.updated_at = datetime.now(UTC)
 

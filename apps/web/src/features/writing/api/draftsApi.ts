@@ -21,6 +21,10 @@ import type {
   SyncTexInverseResult,
   DraftThreadResponse,
   DraftMessageItem,
+  TimelineEventItem,
+  WorkspaceFileNode,
+  WorkspaceFileContent,
+  WorkspaceSkillMetadata,
 } from "../types";
 
 export const draftsApi = {
@@ -273,6 +277,24 @@ export const draftsApi = {
   },
 
   /**
+   * PATCH /api/v1/drafts/{id}/threads/{thread_id}
+   * Rename a conversation thread for a writing draft.
+   */
+  async renameDraftThread(
+    draftId: string,
+    threadId: string,
+    title: string
+  ): Promise<DraftThreadResponse> {
+    return apiClient<DraftThreadResponse>(
+      `/drafts/${draftId}/threads/${threadId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ title }),
+      }
+    );
+  },
+
+  /**
    * GET /api/v1/drafts/{id}/threads/{thread_id}/messages
    * List persisted messages for a specific draft conversation thread.
    */
@@ -299,6 +321,14 @@ export const draftsApi = {
       onToken?: (token: string) => void;
       onBadge?: (badge: string) => void;
       onReasoning?: (text: string) => void;
+      onReasoningDone?: (payload: { duration_seconds?: number }) => void;
+      onTimelineItem?: (item: TimelineEventItem) => void;
+      onWorkspaceSync?: (sync: {
+        created_files?: string[];
+        updated_files?: string[];
+        deleted_files?: string[];
+      }) => void;
+      onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onComplete?: (data: any) => void;
       onError?: (err: any) => void;
       onThreadCreated?: (payload: {
@@ -311,12 +341,19 @@ export const draftsApi = {
       reasoningEffort?: string;
       threadId?: string | null;
       thread_id?: string | null;
+      create_new_thread?: boolean;
+      active_skill?: string | null;
+      mentions?: string[];
     },
     options?: {
       model?: string;
       reasoningEffort?: string;
       threadId?: string | null;
       thread_id?: string | null;
+      create_new_thread?: boolean;
+      active_skill?: string | null;
+      mentions?: string[];
+      onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onThreadCreated?: (payload: {
         thread_id: string;
         title: string;
@@ -348,6 +385,12 @@ export const draftsApi = {
       options?.threadId ??
       callbacks.thread_id ??
       callbacks.threadId;
+    const effectiveCreateNewThread =
+      options?.create_new_thread ?? callbacks.create_new_thread;
+    const effectiveActiveSkill =
+      options?.active_skill ?? callbacks.active_skill;
+    const effectiveMentions =
+      options?.mentions ?? callbacks.mentions;
 
     const bodyPayload: Record<string, any> = {
       prompt,
@@ -362,14 +405,25 @@ export const draftsApi = {
     if (effectiveThreadId) {
       bodyPayload.thread_id = effectiveThreadId;
     }
+    if (effectiveCreateNewThread !== undefined) {
+      bodyPayload.create_new_thread = effectiveCreateNewThread;
+    }
+    if (effectiveActiveSkill) {
+      bodyPayload.active_skill = effectiveActiveSkill;
+    }
+    if (Array.isArray(effectiveMentions) && effectiveMentions.length > 0) {
+      bodyPayload.mentions = effectiveMentions;
+    }
 
     let hasStreamedTokens = false;
+    let streamTerminatedCleanly = false;
 
     await fetchEventSource(url, {
       method: "POST",
       headers,
       body: JSON.stringify(bodyPayload),
       signal: callbacks.signal,
+      openWhenHidden: true,
       async onopen(response) {
         if (!response.ok) {
           throw new Error(`SSE Connection failed with HTTP ${response.status}`);
@@ -399,15 +453,65 @@ export const draftsApi = {
 
           // Reasoning trace detection
           if (evName === "reasoning" || evName === "thought") {
-            const reasoningText =
-              parsed.text ||
-              parsed.data?.text ||
-              parsed.message ||
-              parsed.data?.message ||
-              "";
-            if (reasoningText) {
+            const rawReasoning =
+              typeof parsed === "string"
+                ? parsed
+                : (parsed.content ??
+                  parsed.text ??
+                  parsed.delta ??
+                  parsed.thought ??
+                  parsed.reasoning ??
+                  parsed.message ??
+                  parsed.data?.content ??
+                  parsed.data?.text ??
+                  parsed.data?.thought ??
+                  parsed.data?.reasoning ??
+                  parsed.data?.delta);
+            const reasoningText = typeof rawReasoning === "string" ? rawReasoning : "";
+            if (reasoningText !== "") {
               callbacks.onReasoning?.(reasoningText);
             }
+          }
+
+          // Reasoning completion detection
+          if (evName === "reasoning_done") {
+            const durationSeconds =
+              parsed.duration_seconds ??
+              parsed.data?.duration_seconds ??
+              parsed.duration ??
+              parsed.data?.duration;
+            callbacks.onReasoningDone?.({
+              duration_seconds:
+                typeof durationSeconds === "number" ? durationSeconds : undefined,
+            });
+          }
+
+          // Timeline items (agent explorer & actuator steps)
+          if (evName === "timeline_item") {
+            const itemData = parsed.data || parsed;
+            if (itemData && itemData.id) {
+              callbacks.onTimelineItem?.(itemData as TimelineEventItem);
+            }
+          }
+
+          // Workspace file mutations synchronization
+          if (evName === "workspace_sync") {
+            const syncData = parsed.data || parsed;
+            callbacks.onWorkspaceSync?.(syncData);
+          }
+
+          // Compilation attempt notification
+          if (evName === "compile_attempt") {
+            const compileData = parsed.data || parsed;
+            const compilePayload = {
+              attempt:
+                typeof compileData.attempt === "number"
+                  ? compileData.attempt
+                  : Number(compileData.attempt ?? 1),
+              success: Boolean(compileData.success),
+            };
+            callbacks.onCompileAttempt?.(compilePayload);
+            options?.onCompileAttempt?.(compilePayload);
           }
 
           // Badge detection
@@ -431,11 +535,20 @@ export const draftsApi = {
 
           // Token emission
           if (evName === "token" || evName === "delta") {
-            const tokenStr =
+            const rawDelta =
               typeof parsed === "string"
                 ? parsed
-                : parsed.token || parsed.delta || parsed.text || "";
-            if (tokenStr) {
+                : parsed.content ??
+                  parsed.text ??
+                  parsed.delta ??
+                  parsed.token ??
+                  parsed.message ??
+                  parsed.data?.content ??
+                  parsed.data?.text ??
+                  parsed.data?.delta ??
+                  parsed.data?.token;
+            const tokenStr = typeof rawDelta === "string" ? rawDelta : "";
+            if (tokenStr !== "") {
               hasStreamedTokens = true;
               callbacks.onToken?.(tokenStr);
             }
@@ -446,19 +559,22 @@ export const draftsApi = {
 
           // Completion
           if (evName === "done") {
+            streamTerminatedCleanly = true;
+            const payload = parsed.data || parsed;
             const answer =
-              parsed.final_answer ||
-              parsed.data?.final_answer ||
-              parsed.answer ||
-              parsed.data?.answer;
+              payload.final_answer ??
+              payload.answer ??
+              parsed.final_answer ??
+              parsed.answer;
             if (!hasStreamedTokens && answer) {
               callbacks.onToken?.(answer);
             }
-            callbacks.onComplete?.(parsed.data || parsed);
+            callbacks.onComplete?.(payload);
           }
 
           // Error
           if (evName === "error") {
+            streamTerminatedCleanly = true;
             callbacks.onError?.(parsed);
           }
         } catch {
@@ -466,6 +582,11 @@ export const draftsApi = {
             hasStreamedTokens = true;
             callbacks.onToken?.(event.data);
           }
+        }
+      },
+      onclose() {
+        if (!streamTerminatedCleanly) {
+          throw new Error("SSE stream closed unexpectedly before completion.");
         }
       },
       onerror(err) {
@@ -486,6 +607,14 @@ export const draftsApi = {
       onToken?: (token: string) => void;
       onBadge?: (badge: string) => void;
       onReasoning?: (text: string) => void;
+      onReasoningDone?: (payload: { duration_seconds?: number }) => void;
+      onTimelineItem?: (item: TimelineEventItem) => void;
+      onWorkspaceSync?: (sync: {
+        created_files?: string[];
+        updated_files?: string[];
+        deleted_files?: string[];
+      }) => void;
+      onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onComplete?: (data: any) => void;
       onError?: (err: any) => void;
       onThreadCreated?: (payload: {
@@ -498,12 +627,19 @@ export const draftsApi = {
       reasoningEffort?: string;
       threadId?: string | null;
       thread_id?: string | null;
+      create_new_thread?: boolean;
+      active_skill?: string | null;
+      mentions?: string[];
     },
     options?: {
       model?: string;
       reasoningEffort?: string;
       threadId?: string | null;
       thread_id?: string | null;
+      create_new_thread?: boolean;
+      active_skill?: string | null;
+      mentions?: string[];
+      onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onThreadCreated?: (payload: {
         thread_id: string;
         title: string;
@@ -514,6 +650,142 @@ export const draftsApi = {
     return options !== undefined
       ? this.streamDraftChat(id, prompt, callbacks, options)
       : this.streamDraftChat(id, prompt, callbacks);
+  },
+
+  /**
+   * GET /api/v1/drafts/{id}/files
+   * List files and folders in workspace.
+   */
+  async listWorkspaceFiles(id: string): Promise<WorkspaceFileNode[]> {
+    return apiClient<WorkspaceFileNode[]>(`/drafts/${id}/files`, {
+      method: "GET",
+    });
+  },
+
+  /**
+   * GET /api/v1/drafts/{id}/files/content?path={path}
+   * Get text content of a workspace file.
+   */
+  async getWorkspaceFileContent(
+    id: string,
+    path: string
+  ): Promise<WorkspaceFileContent> {
+    const searchParams = new URLSearchParams({ path });
+    return apiClient<WorkspaceFileContent>(
+      `/drafts/${id}/files/content?${searchParams.toString()}`,
+      {
+        method: "GET",
+      }
+    );
+  },
+
+  /**
+   * GET /api/v1/drafts/{id}/files/raw?path={path}
+   * Retrieve binary/raw file content as a Blob.
+   */
+  async getWorkspaceRawBlob(id: string, path: string): Promise<Blob> {
+    const searchParams = new URLSearchParams({ path });
+    return apiClientBlob(`/drafts/${id}/files/raw?${searchParams.toString()}`, {
+      method: "GET",
+    });
+  },
+
+  /**
+   * PUT /api/v1/drafts/{id}/files/content
+   * Save or overwrite content of a workspace file.
+   */
+  async saveWorkspaceFileContent(
+    id: string,
+    path: string,
+    content: string
+  ): Promise<WorkspaceFileContent> {
+    return apiClient<WorkspaceFileContent>(`/drafts/${id}/files/content`, {
+      method: "PUT",
+      body: JSON.stringify({ path, content }),
+    });
+  },
+
+  /**
+   * POST /api/v1/drafts/{id}/files/mkdir
+   * Create a directory in workspace.
+   */
+  async createWorkspaceFolder(
+    id: string,
+    path: string
+  ): Promise<WorkspaceFileNode> {
+    return apiClient<WorkspaceFileNode>(`/drafts/${id}/files/mkdir`, {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    });
+  },
+
+  /**
+   * POST /api/v1/drafts/{id}/files/rename
+   * Rename or move a workspace file or directory.
+   */
+  async renameWorkspaceEntry(
+    id: string,
+    oldPath: string,
+    newPath: string
+  ): Promise<WorkspaceFileNode> {
+    return apiClient<WorkspaceFileNode>(`/drafts/${id}/files/rename`, {
+      method: "POST",
+      body: JSON.stringify({ old_path: oldPath, new_path: newPath }),
+    });
+  },
+
+  /**
+   * DELETE /api/v1/drafts/{id}/files?path={path}
+   * Delete a file or directory in workspace.
+   */
+  async deleteWorkspaceEntry(id: string, path: string): Promise<void> {
+    const searchParams = new URLSearchParams({ path });
+    return apiClient<void>(`/drafts/${id}/files?${searchParams.toString()}`, {
+      method: "DELETE",
+    });
+  },
+
+  /**
+   * POST /api/v1/drafts/{id}/files:copy
+   * Copy a file or directory in workspace.
+   */
+  async copyWorkspaceEntry(
+    id: string,
+    sourcePath: string,
+    targetPath: string
+  ): Promise<WorkspaceFileNode> {
+    return apiClient<WorkspaceFileNode>(`/drafts/${id}/files:copy`, {
+      method: "POST",
+      body: JSON.stringify({ source_path: sourcePath, target_path: targetPath }),
+    });
+  },
+
+  /**
+   * POST /api/v1/drafts/{id}/workspace/upload
+   * Upload external file or zip archive to workspace directory via multipart form.
+   */
+  async uploadWorkspaceFile(
+    id: string,
+    file: File,
+    targetDir: string = ""
+  ): Promise<WorkspaceFileNode[]> {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("target_dir", targetDir);
+    return apiClient<WorkspaceFileNode[]>(`/drafts/${id}/workspace/upload`, {
+      method: "POST",
+      body: formData,
+    });
+  },
+
+  /**
+   * GET /api/v1/drafts/{id}/skills
+   * List available built-in and workspace skills for the draft.
+   */
+  async listWorkspaceSkills(id: string): Promise<WorkspaceSkillMetadata[]> {
+    return apiClient<WorkspaceSkillMetadata[]>(`/drafts/${id}/skills`, {
+      method: "GET",
+    });
   },
 };
 

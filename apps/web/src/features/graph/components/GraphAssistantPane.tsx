@@ -8,13 +8,18 @@ import {
 } from "lucide-react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
+import { ActionTooltip } from "@/components/ui/tooltip";
 import { documentsApi } from "@/features/documents/api/documentsApi";
 import { libraryApi } from "@/features/library/api/libraryApi";
+import type { GraphThreadResponse } from "@/features/library/types";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 import { useKnowledgeGraphStore } from "../stores/useKnowledgeGraphStore";
 import {
   UnifiedAssistantMessageList,
   UnifiedAssistantComposer,
+  WorkspaceThreadSwitcher,
+  useRafStreamBuffer,
+  type TimelineEventItem,
   type UnifiedChatMessage,
   type UnifiedChatMessageToolCall,
   type PromptHint,
@@ -115,6 +120,7 @@ export function GraphAssistantPane({
   const queryClient = useContext(QueryClientContext);
 
   const storeSelectedModel = useDashboardStore((s) => s.selectedModel);
+  const setStoreSelectedModel = useDashboardStore((s) => s.setSelectedModel);
   const reasoningEffort = useDashboardStore((s) => s.reasoningEffort);
 
   const storeThreadId = useKnowledgeGraphStore((s) => s.activeThreadId);
@@ -126,15 +132,67 @@ export function GraphAssistantPane({
     controlledThreadId !== undefined ? controlledThreadId : storeThreadId;
 
   const [model, setModel] = useState(storeSelectedModel || "gpt-6-luna");
+  useEffect(() => {
+    if (storeSelectedModel) {
+      setModel(storeSelectedModel);
+    }
+  }, [storeSelectedModel]);
   const [inputPrompt, setInputPrompt] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [importingState, setImportingState] = useState<Record<string, "idle" | "loading" | "done" | "error">>({});
 
   const [messages, setMessages] = useState<UnifiedChatMessage[]>([]);
+  const [threads, setThreads] = useState<GraphThreadResponse[]>([]);
+  const [isLoadingThreads, setIsLoadingThreads] = useState(false);
+  const currentAssistantMessageIdRef = useRef<string | null>(null);
+
+  const rafBuffer = useRafStreamBuffer<"thought" | "content">((key, delta) => {
+    setMessages((prev) =>
+      prev.map((msg) => {
+        if (msg.id !== currentAssistantMessageIdRef.current) return msg;
+        if (key === "thought") {
+          return { ...msg, thought: (msg.thought || "") + delta };
+        }
+        return { ...msg, content: (msg.content || "") + delta };
+      })
+    );
+  });
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const createdThreadDuringStreamRef = useRef<string | null>(null);
   const handleSendPromptRef = useRef<(promptToSend?: string) => Promise<void>>(() => Promise.resolve());
+
+  const fetchThreads = useCallback(async () => {
+    if (!isOpen || typeof libraryApi.listGraphThreads !== "function") return;
+    try {
+      setIsLoadingThreads(true);
+      const res = await libraryApi.listGraphThreads(folderId);
+      if (Array.isArray(res)) {
+        setThreads(res);
+      }
+    } catch (err) {
+      console.warn("Failed to list graph threads", err);
+    } finally {
+      setIsLoadingThreads(false);
+    }
+  }, [isOpen, folderId]);
+
+  useEffect(() => {
+    fetchThreads();
+  }, [fetchThreads]);
+
+  const handleNewConversation = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    rafBuffer.flushAll();
+    setIsStreaming(false);
+    setStoreThreadId(null);
+    onSelectThread?.(null);
+    setMessages([]);
+    setInputPrompt("");
+  };
 
   // Sync external/pending prompt from store and auto-send
   useEffect(() => {
@@ -164,8 +222,12 @@ export function GraphAssistantPane({
           if (Array.isArray(msgs)) {
             setMessages(
               msgs.map((m) => {
+                const timelineEvents =
+                  Array.isArray(m.timeline_events) && m.timeline_events.length > 0
+                    ? m.timeline_events
+                    : undefined;
                 let parsedTools: UnifiedChatMessageToolCall[] | undefined = undefined;
-                if (Array.isArray(m.tool_calls)) {
+                if (!timelineEvents && Array.isArray(m.tool_calls)) {
                   parsedTools = m.tool_calls.map((t: any) => ({
                     name: getToolDisplayInfo(t.name || t),
                     status: "done" as const,
@@ -176,6 +238,11 @@ export function GraphAssistantPane({
                   role: m.role as "user" | "assistant" | "system",
                   content: m.content,
                   thought: m.reasoning_trace || undefined,
+                  thought_duration_seconds:
+                    m.thought_duration_seconds ?? m.thoughtDurationSeconds ?? undefined,
+                  workedSeconds: m.worked_seconds ?? m.workedSeconds ?? undefined,
+                  timelineEvents,
+                  isThinkingActive: false,
                   toolCalls: parsedTools,
                   spotlightData: m.spotlight_data || undefined,
                   arxivPapers: Array.isArray(m.arxiv_candidates) ? m.arxiv_candidates : undefined,
@@ -192,7 +259,7 @@ export function GraphAssistantPane({
       };
 
       loadThreadMessages();
-    } else {
+    } else if (!abortControllerRef.current) {
       setMessages([]);
     }
 
@@ -212,6 +279,17 @@ export function GraphAssistantPane({
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
+    }
+    rafBuffer.flushAll();
+    const activeId = currentAssistantMessageIdRef.current;
+    if (activeId) {
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === activeId
+            ? { ...msg, isStreaming: false, is_streaming: false, isThinkingActive: false }
+            : msg
+        )
+      );
     }
     setIsStreaming(false);
   };
@@ -266,6 +344,7 @@ export function GraphAssistantPane({
     };
 
     setMessages((prev) => [...prev, newUserMsg, newAssistantMsg]);
+    currentAssistantMessageIdRef.current = assistantMessageId;
     setInputPrompt("");
     setIsStreaming(true);
 
@@ -290,6 +369,7 @@ export function GraphAssistantPane({
             createdThreadDuringStreamRef.current = threadPayload.thread_id;
             setStoreThreadId(threadPayload.thread_id);
             onSelectThread?.(threadPayload.thread_id);
+            fetchThreads();
             if (queryClient) {
               queryClient.invalidateQueries({ queryKey: ["graph-threads"] });
               queryClient.invalidateQueries({ queryKey: ["sessions"] });
@@ -298,15 +378,58 @@ export function GraphAssistantPane({
             }
           },
           onReasoning: (content) => {
+            setMessages((prev) => {
+              const target = prev.find((m) => m.id === assistantMessageId);
+              if (!target || target.isThinkingActive) return prev;
+              return prev.map((msg) =>
+                msg.id === assistantMessageId ? { ...msg, isThinkingActive: true } : msg
+              );
+            });
+            rafBuffer.enqueue("thought", content);
+          },
+          onReasoningDone: (data) => {
+            rafBuffer.flushAll();
             setMessages((prev) =>
               prev.map((msg) =>
                 msg.id === assistantMessageId
-                  ? { ...msg, thought: (msg.thought || "") + content }
+                  ? {
+                      ...msg,
+                      isThinkingActive: false,
+                      thought_duration_seconds:
+                        data?.duration_seconds ?? msg.thought_duration_seconds,
+                    }
                   : msg
               )
             );
           },
+          onTimelineItem: (item: TimelineEventItem) => {
+            rafBuffer.flushAll();
+            setMessages((prev) =>
+              prev.map((msg) => {
+                if (msg.id !== assistantMessageId) return msg;
+                const currentEvents = msg.timelineEvents ? [...msg.timelineEvents] : [];
+                const existingIdx = currentEvents.findIndex((e) =>
+                  item.id ? e.id === item.id : e.seq !== undefined && e.seq === item.seq
+                );
+                if (existingIdx >= 0) {
+                  currentEvents[existingIdx] = {
+                    ...currentEvents[existingIdx],
+                    ...item,
+                  };
+                } else {
+                  currentEvents.push(item);
+                }
+                currentEvents.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+                return {
+                  ...msg,
+                  isThinkingActive: false,
+                  timelineEvents: currentEvents,
+                };
+              })
+            );
+          },
           onToolCall: (data) => {
+            rafBuffer.flushAll();
             const toolName = data.name || "tool";
             const toolBadge: UnifiedChatMessageToolCall = {
               id: `tool-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -317,12 +440,17 @@ export function GraphAssistantPane({
             setMessages((prev) =>
               prev.map((msg) =>
                 msg.id === assistantMessageId
-                  ? { ...msg, toolCalls: [...(msg.toolCalls || []), toolBadge] }
+                  ? {
+                      ...msg,
+                      isThinkingActive: false,
+                      toolCalls: [...(msg.toolCalls || []), toolBadge],
+                    }
                   : msg
               )
             );
           },
           onObservation: (data) => {
+            rafBuffer.flushAll();
             const toolName = data.name;
             const result = data.result;
 
@@ -349,6 +477,7 @@ export function GraphAssistantPane({
             );
           },
           onSpotlight: (payload) => {
+            rafBuffer.flushAll();
             onSpotlight?.(payload);
             setMessages((prev) =>
               prev.map((msg) =>
@@ -362,25 +491,45 @@ export function GraphAssistantPane({
             onOpenWiki?.(payload);
           },
           onDelta: (content) => {
-            setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === assistantMessageId
-                  ? { ...msg, content: (msg.content || "") + content }
-                  : msg
-              )
-            );
+            setMessages((prev) => {
+              const target = prev.find((m) => m.id === assistantMessageId);
+              if (!target || !target.isThinkingActive) return prev;
+              return prev.map((msg) =>
+                msg.id === assistantMessageId ? { ...msg, isThinkingActive: false } : msg
+              );
+            });
+            rafBuffer.enqueue("content", content);
           },
-          onDone: () => {
+          onDone: (data) => {
+            rafBuffer.flushAll();
             setIsStreaming(false);
             setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === assistantMessageId
-                  ? { ...msg, isStreaming: false, is_streaming: false }
-                  : msg
-              )
+              prev.map((msg) => {
+                if (msg.id !== assistantMessageId) return msg;
+                const finalAnswer = data?.final_answer ?? data?.answer ?? data?.content;
+                return {
+                  ...msg,
+                  content:
+                    !msg.content && typeof finalAnswer === "string" && finalAnswer
+                      ? finalAnswer
+                      : msg.content,
+                  thought: data?.reasoning_trace ?? msg.thought,
+                  isStreaming: false,
+                  is_streaming: false,
+                  isThinkingActive: false,
+                  thought_duration_seconds:
+                    data?.thought_duration_seconds ?? msg.thought_duration_seconds,
+                  workedSeconds: data?.worked_seconds ?? msg.workedSeconds,
+                  timelineEvents:
+                    Array.isArray(data?.timeline_events) && data.timeline_events.length > 0
+                      ? data.timeline_events
+                      : msg.timelineEvents,
+                };
+              })
             );
           },
           onError: (errText) => {
+            rafBuffer.flushAll();
             setMessages((prev) =>
               prev.map((msg) =>
                 msg.id === assistantMessageId
@@ -391,6 +540,7 @@ export function GraphAssistantPane({
                         `\n\n*(Error: ${errText || "Unable to complete request"})*`,
                       isStreaming: false,
                       is_streaming: false,
+                      isThinkingActive: false,
                     }
                   : msg
               )
@@ -402,6 +552,7 @@ export function GraphAssistantPane({
     } catch (err: any) {
       if (err.name !== "AbortError") {
         console.error("Graph chat streaming error:", err);
+        rafBuffer.flushAll();
         setMessages((prev) =>
           prev.map((msg) =>
             msg.id === assistantMessageId
@@ -412,12 +563,27 @@ export function GraphAssistantPane({
                     "An error occurred while connecting to the AI Research Assistant. Please try again later.",
                   isStreaming: false,
                   is_streaming: false,
+                  isThinkingActive: false,
                 }
               : msg
           )
         );
       }
     } finally {
+      rafBuffer.flushAll();
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === assistantMessageId &&
+          (msg.isStreaming || msg.is_streaming || msg.isThinkingActive)
+            ? {
+                ...msg,
+                isStreaming: false,
+                is_streaming: false,
+                isThinkingActive: false,
+              }
+            : msg
+        )
+      );
       setIsStreaming(false);
       abortControllerRef.current = null;
     }
@@ -442,11 +608,11 @@ export function GraphAssistantPane({
 
         {/* ArXiv Paper Candidates Cards */}
         {msg.arxivPapers && msg.arxivPapers.length > 0 && (
-          <div className="mt-3 pt-3 border-t border-[#e2dcd2] dark:border-[#322f2a] space-y-2">
+          <div className="mt-2.5 pt-2.5 border-t border-[#e2dcd2] dark:border-[#322f2a] space-y-1.5">
             <span className="text-[10px] font-semibold text-muted uppercase tracking-wider block">
               Suggested Papers from arXiv ({msg.arxivPapers.length})
             </span>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               {msg.arxivPapers.map((paper, idx) => {
                 const paperKey = paper.arxiv_id || paper.doi || paper.title;
                 const importStatus = importingState[paperKey] || "idle";
@@ -524,7 +690,7 @@ export function GraphAssistantPane({
     <aside
       data-testid="graph-assistant-pane"
       className={cn(
-        "h-full flex flex-col bg-white dark:bg-[#1c1b18] border-l border-[#e8e4dc] dark:border-[#2e2b26] shrink-0 z-20 shadow-xs",
+        "h-full min-h-0 overflow-hidden flex flex-col bg-white dark:bg-[#1c1b18] border-l border-[#e8e4dc] dark:border-[#2e2b26] shrink-0 z-20 shadow-xs",
         className || "w-80 sm:w-96"
       )}
     >
@@ -539,18 +705,48 @@ export function GraphAssistantPane({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {onToggleOpen && (
+        <div className="flex items-center gap-1 shrink-0">
+          <WorkspaceThreadSwitcher
+            threads={threads}
+            activeThreadId={activeThreadIdState}
+            onSelectThread={(tId) => {
+              setStoreThreadId(tId);
+              onSelectThread?.(tId);
+            }}
+            onNewThread={handleNewConversation}
+            isLoading={isLoadingThreads}
+            newThreadLabel="New Conversation"
+            placeholder="Chat History"
+            triggerVariant="icon"
+            popoverAlign="right"
+          />
+
+          <ActionTooltip label="New Conversation" side="bottom">
             <button
               type="button"
-              data-testid="close-assistant-pane-btn"
-              onClick={onToggleOpen}
-              className="p-1.5 rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer"
-              title="Close AI Assistant (X)"
-              aria-label="Close AI Assistant"
+              data-testid="new-conversation-btn"
+              onClick={handleNewConversation}
+              className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-coral-600 dark:text-zinc-400 dark:hover:text-coral-400 transition-colors cursor-pointer shrink-0"
+              title="New Conversation"
+              aria-label="New Conversation"
             >
-              <X className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
             </button>
+          </ActionTooltip>
+
+          {onToggleOpen && (
+            <ActionTooltip label="Close AI Assistant" side="bottom">
+              <button
+                type="button"
+                data-testid="close-assistant-pane-btn"
+                onClick={onToggleOpen}
+                className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer shrink-0"
+                title="Đóng AI Assistant (X)"
+                aria-label="Close AI Assistant"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </ActionTooltip>
           )}
         </div>
       </div>
@@ -570,7 +766,7 @@ export function GraphAssistantPane({
           testId: "chat-empty-state",
         }}
         renderMessageExtras={renderMessageExtras}
-        className="px-3 sm:px-4 py-4"
+        className="px-3 sm:px-4 py-4 pb-6"
       />
 
       {/* 3. Bottom Composer */}
@@ -587,7 +783,10 @@ export function GraphAssistantPane({
           showModelSelector={true}
           showReasoning={true}
           selectedModel={model}
-          onSelectModel={setModel}
+          onSelectModel={(nextModel) => {
+            setModel(nextModel);
+            setStoreSelectedModel?.(nextModel);
+          }}
           popoverAlign="right"
         />
       </div>

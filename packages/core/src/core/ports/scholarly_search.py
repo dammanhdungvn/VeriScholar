@@ -30,6 +30,10 @@ class ScholarlyPaperSearchResult(BaseModel):
         default=False,
         description="Whether paper is published in peer-reviewed venue or non-preprint DOI",
     )
+    citation_count: int | None = Field(
+        default=None,
+        description="Estimated or authoritative citation count",
+    )
 
 
 class IScholarlySearchPort(ABC):

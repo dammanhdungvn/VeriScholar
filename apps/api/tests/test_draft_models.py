@@ -92,3 +92,22 @@ def test_draft_message_model():
     assert "role IN ('user', 'assistant', 'tool')" in str(
         check_constraints["ck_draft_messages_role"].sqltext
     )
+
+
+def test_draft_asset_model_allows_latex_text_mime_types():
+    """Verify ck_draft_assets_mime_type supports LaTeX text, bibtex, style, eps, and image MIME types."""
+    table = DraftAssetModel.__table__
+    check_constraints = {c.name: str(c.sqltext) for c in table.constraints if hasattr(c, "sqltext")}
+    assert "ck_draft_assets_mime_type" in check_constraints
+    ck_sql = check_constraints["ck_draft_assets_mime_type"]
+    for mime in (
+        "image/png",
+        "image/jpeg",
+        "image/webp",
+        "application/pdf",
+        "application/postscript",
+        "text/plain",
+        "text/x-tex",
+        "application/x-bibtex",
+    ):
+        assert mime in ck_sql

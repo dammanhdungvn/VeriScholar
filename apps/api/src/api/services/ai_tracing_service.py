@@ -1376,6 +1376,45 @@ async def traced_post(
                     )
             raise
 
+    @staticmethod
+    def build_reasoning_trace_metadata(
+        model: str,
+        reasoning_effort: str | None,
+        thought_duration_seconds: float | None,
+        worked_seconds: float | None = None,
+        **extra: Any,
+    ) -> dict[str, Any]:
+        """Build normalized reasoning trace metadata for Langfuse spans and generations."""
+        return build_reasoning_trace_metadata(
+            model=model,
+            reasoning_effort=reasoning_effort,
+            thought_duration_seconds=thought_duration_seconds,
+            worked_seconds=worked_seconds,
+            **extra,
+        )
+
+
+def build_reasoning_trace_metadata(
+    model: str,
+    reasoning_effort: str | None,
+    thought_duration_seconds: float | None,
+    worked_seconds: float | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    """Build normalized reasoning trace metadata for Langfuse spans and generations."""
+    meta: dict[str, Any] = {
+        "model": model,
+        "reasoning_effort": reasoning_effort,
+        "thought_duration_seconds": round(thought_duration_seconds, 3)
+        if thought_duration_seconds is not None
+        else None,
+        "worked_seconds": round(worked_seconds, 3) if worked_seconds is not None else None,
+    }
+    for k, v in extra.items():
+        if v is not None:
+            meta[k] = v
+    return meta
+
 
 # Alias for case-insensitive import conventions
 AiTracingService = AITracingService

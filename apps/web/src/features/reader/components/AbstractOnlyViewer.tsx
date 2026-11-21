@@ -1,5 +1,5 @@
 import React, { useState, useRef } from "react";
-import { Upload, ExternalLink, Loader2, AlertCircle } from "lucide-react";
+import { Upload, ExternalLink, Loader2, AlertCircle, Search, CheckCircle2 } from "lucide-react";
 import { documentsApi } from "@/features/documents/api/documentsApi";
 import type { DocumentDetailResponseData } from "@/types/document";
 import { cn } from "@/lib/utils";
@@ -7,13 +7,28 @@ import { cn } from "@/lib/utils";
 interface AbstractOnlyViewerProps {
   document: DocumentDetailResponseData;
   onPdfAttached?: () => void;
+  onNotify?: (type: "success" | "warning" | "error" | "info", message: string) => void;
 }
 
-export function AbstractOnlyViewer({ document, onPdfAttached }: AbstractOnlyViewerProps) {
+export function AbstractOnlyViewer({
+  document,
+  onPdfAttached,
+  onNotify,
+}: AbstractOnlyViewerProps) {
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isResolvingPdf, setIsResolvingPdf] = useState(false);
+  const [resolveFeedback, setResolveFeedback] = useState<{
+    type: "success" | "warning" | "error";
+    text: string;
+  } | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isBackgroundDownloading =
+    document.status === "downloading" ||
+    ((document.status === "processing" || document.status === "parsing") &&
+      document.file_size_bytes === 0);
 
   const title = document.title || document.filename;
   const authorsText = document.authors && document.authors.length > 0 ? document.authors.join(", ") : null;
@@ -41,10 +56,14 @@ export function AbstractOnlyViewer({ document, onPdfAttached }: AbstractOnlyView
     }
 
     setUploadError(null);
+    setResolveFeedback(null);
     setIsUploading(true);
 
     try {
       await documentsApi.attachPdf(document.id, file);
+      const okMsg = "Đã đính kèm bản PDF đầy đủ và bắt đầu xử lý tài liệu.";
+      setResolveFeedback({ type: "success", text: okMsg });
+      onNotify?.("success", okMsg);
       onPdfAttached?.();
     } catch (err: unknown) {
       const message =
@@ -52,8 +71,42 @@ export function AbstractOnlyViewer({ document, onPdfAttached }: AbstractOnlyView
           ? err.message
           : "Không thể tải lên tệp PDF. Vui lòng thử lại.";
       setUploadError(message);
+      onNotify?.("error", message);
     } finally {
       setIsUploading(false);
+    }
+  };
+
+  const handleAutoResolvePdf = async () => {
+    if (isResolvingPdf || isUploading) return;
+    setIsResolvingPdf(true);
+    setUploadError(null);
+    setResolveFeedback(null);
+
+    try {
+      const res = await documentsApi.resolveDocumentPdf(document.id);
+      if (res.resolved) {
+        const msg =
+          res.message || "Đã tìm thấy và tải xuống bản PDF miễn phí. Hệ thống đang xử lý tài liệu.";
+        setResolveFeedback({ type: "success", text: msg });
+        onNotify?.("success", msg);
+        onPdfAttached?.();
+      } else {
+        const msg =
+          res.message ||
+          "Không tìm thấy bản PDF Open Access miễn phí. Bạn có thể tải tệp PDF thủ công.";
+        setResolveFeedback({ type: "warning", text: msg });
+        onNotify?.("warning", msg);
+      }
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Không thể tự động tìm bản PDF miễn phí lúc này.";
+      setResolveFeedback({ type: "error", text: message });
+      onNotify?.("error", message);
+    } finally {
+      setIsResolvingPdf(false);
     }
   };
 
@@ -146,9 +199,62 @@ export function AbstractOnlyViewer({ document, onPdfAttached }: AbstractOnlyView
 
         {/* Abstract Content Block */}
         <section className="space-y-3">
-          <h3 className="text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-            Tóm tắt bài báo
-          </h3>
+          {isBackgroundDownloading && (
+            <div
+              role="status"
+              className="flex items-center gap-2.5 p-3.5 rounded-lg border border-amber-300/70 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-xs"
+            >
+              <Loader2 className="w-4 h-4 animate-spin shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                Đang tự động tìm và tải bản PDF từ nguồn mở (OA / Exa)... Hệ thống sẽ tự mở trình đọc ngay khi hoàn tất.
+              </span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Tóm tắt bài báo
+            </h3>
+            <button
+              type="button"
+              onClick={handleAutoResolvePdf}
+              disabled={isResolvingPdf || isUploading}
+              title="Tự động tra cứu bản PDF miễn phí từ arXiv, OpenAlex hoặc Exa"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#c15f3e] hover:bg-[#a94f32] text-white shadow-2xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isResolvingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Search className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {isResolvingPdf ? "Đang tìm bản PDF..." : "Tự động tìm bản PDF miễn phí"}
+              </span>
+            </button>
+          </div>
+
+          {resolveFeedback && (
+            <div
+              role="status"
+              className={cn(
+                "flex items-center gap-2 p-3 rounded-lg border text-xs",
+                resolveFeedback.type === "success" &&
+                  "bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200",
+                resolveFeedback.type === "warning" &&
+                  "bg-amber-50/80 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-200",
+                resolveFeedback.type === "error" &&
+                  "bg-red-50/80 dark:bg-red-950/30 border-red-300 dark:border-red-800 text-red-800 dark:text-red-200"
+              )}
+            >
+              {resolveFeedback.type === "success" ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" />
+              )}
+              <span>{resolveFeedback.text}</span>
+            </div>
+          )}
+
           <div className="text-ink/80 dark:text-zinc-300 leading-relaxed font-sans text-sm bg-white dark:bg-[#1a1917] p-6 rounded-lg border border-zinc-200/60 dark:border-zinc-800/80 shadow-sm whitespace-pre-line">
             {abstractText}
           </div>

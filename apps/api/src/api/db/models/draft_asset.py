@@ -38,7 +38,11 @@ class DraftAssetModel(IdentifiableTimestampedModel):
     __table_args__ = (
         UniqueConstraint("draft_id", "file_name", name="uq_draft_assets_draft_filename"),
         CheckConstraint(
-            "mime_type IN ('image/png', 'image/jpeg', 'image/webp', 'application/pdf')",
+            "mime_type IN ("
+            "'image/png', 'image/jpeg', 'image/webp', 'application/pdf', "
+            "'application/postscript', 'text/plain', 'text/x-tex', "
+            "'application/x-tex', 'application/x-bibtex'"
+            ")",
             name="ck_draft_assets_mime_type",
         ),
         Index("idx_draft_assets_user_draft", "user_id", "draft_id"),

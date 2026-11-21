@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams, useNavigate } from "react-router-dom";
 import {
   RotateCcw,
   Sparkles,
@@ -21,6 +21,9 @@ import {
   FileText,
   Minimize2,
   X,
+  AlertCircle,
+  CheckCircle2,
+  Info,
 } from "lucide-react";
 import type { ChatMessage } from "@/types/dashboard";
 import type { BoundingBox } from "@/types/api";
@@ -58,6 +61,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   useDocumentsList,
   useDocumentDetail,
+  useDocumentStatusQuery,
   useDocumentStructure,
   useDocumentReferences,
   useDocumentSummary,
@@ -73,6 +77,7 @@ import {
 } from "@/features/sessions/hooks/useSessionsQuery";
 import { useCreateNoteMutation } from "@/features/notes/hooks/useNotesQuery";
 import { documentsApi, type DocumentSummaryResponse } from "@/features/documents/api/documentsApi";
+import { discoveryApi, type ScholarlyPaper } from "@/features/discovery/api/discoveryApi";
 import { computeBoundingBoxStyle } from "@/lib/bounding-box-scaler";
 import type { DocumentListItem } from "@/types/document";
 import { cn } from "@/lib/utils";
@@ -116,6 +121,7 @@ export function DashboardWorkspace({
   onDeletedSession,
   initialAssistantOpen = true,
 }: Partial<DashboardWorkspaceProps> = {}) {
+  const navigate = useNavigate();
   const [isAssistantOpen, setIsAssistantOpen] = useState(initialAssistantOpen);
   // Store States
   const activeBboxStore = useDashboardStore((s) => s.activeBbox);
@@ -137,16 +143,43 @@ export function DashboardWorkspace({
   const setActiveContextChip = useWorkspaceStore((s) => s.setActiveContextChip);
 
   const workspaceContainerRef = useRef<HTMLDivElement>(null);
+  const paperReaderSectionRef = useRef<HTMLElement>(null);
+  const assistantPaneSectionRef = useRef<HTMLElement>(null);
+  const liveSplitRatioRef = useRef<number>(splitRatio);
+  const rafSplitIdRef = useRef<number | null>(null);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
 
-  // Drag handlers for Resizable Split-Pane
+  useEffect(() => {
+    if (!isDraggingSplit) {
+      liveSplitRatioRef.current = splitRatio;
+    }
+  }, [splitRatio, isDraggingSplit]);
+
+  // Drag handlers for Resizable Split-Pane (60fps direct CSS var mutation via rAF)
   const handleDividerPointerDown = (e: React.PointerEvent) => {
     e.preventDefault();
+    liveSplitRatioRef.current = splitRatio;
     setIsDraggingSplit(true);
   };
 
   useEffect(() => {
     if (!isDraggingSplit) return;
+
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    if (paperReaderSectionRef.current) {
+      paperReaderSectionRef.current.style.pointerEvents = "none";
+    }
+    if (assistantPaneSectionRef.current) {
+      assistantPaneSectionRef.current.style.pointerEvents = "none";
+    }
+
+    const applyRatioToDom = (ratio: number) => {
+      paperReaderSectionRef.current?.style.setProperty("--split-ratio", `${ratio}%`);
+      assistantPaneSectionRef.current?.style.setProperty("--split-ratio-right", `${100 - ratio}%`);
+    };
 
     const handlePointerMove = (e: PointerEvent) => {
       if (!workspaceContainerRef.current) return;
@@ -168,18 +201,50 @@ export function DashboardWorkspace({
       const effectiveMax = Math.max(DEFAULT_SPLIT_RATIO, maxPdfRatio);
 
       const clampedRatio = Math.max(effectiveMin, Math.min(effectiveMax, rawRatio));
-      setSplitRatio(Math.round(clampedRatio * 10) / 10);
+      const nextRatio = Math.round(clampedRatio * 10) / 10;
+      liveSplitRatioRef.current = nextRatio;
+
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        if (rafSplitIdRef.current !== null) {
+          window.cancelAnimationFrame(rafSplitIdRef.current);
+        }
+        rafSplitIdRef.current = window.requestAnimationFrame(() => {
+          applyRatioToDom(liveSplitRatioRef.current);
+          rafSplitIdRef.current = null;
+        });
+      } else {
+        applyRatioToDom(nextRatio);
+      }
     };
 
     const handlePointerUp = () => {
+      if (rafSplitIdRef.current !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(rafSplitIdRef.current);
+        rafSplitIdRef.current = null;
+      }
+      setSplitRatio(liveSplitRatioRef.current);
       setIsDraggingSplit(false);
     };
 
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
     return () => {
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+      if (rafSplitIdRef.current !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(rafSplitIdRef.current);
+        rafSplitIdRef.current = null;
+      }
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      if (paperReaderSectionRef.current) {
+        paperReaderSectionRef.current.style.pointerEvents = "";
+      }
+      if (assistantPaneSectionRef.current) {
+        assistantPaneSectionRef.current.style.pointerEvents = "";
+      }
     };
   }, [isDraggingSplit, setSplitRatio]);
 
@@ -238,8 +303,10 @@ export function DashboardWorkspace({
   const zoomOut = useReaderStore((s) => s.zoomOut);
   const resetZoom = useReaderStore((s) => s.resetZoom);
   const currentPage = useReaderStore((s) => s.currentPage);
+  const pageNavigationNonce = useReaderStore((s) => s.pageNavigationNonce);
   const totalPages = useReaderStore((s) => s.totalPages);
   const setCurrentPage = useReaderStore((s) => s.setCurrentPage);
+  const navigateToPage = useReaderStore((s) => s.navigateToPage);
   const setTotalPages = useReaderStore((s) => s.setTotalPages);
   const rotationDeg = useReaderStore((s) => s.rotationDeg);
   const rotateClockwise = useReaderStore((s) => s.rotateClockwise);
@@ -368,6 +435,32 @@ export function DashboardWorkspace({
   // Real-Time Grounded Summary Stream State
   const [isStreamingSummary, setIsStreamingSummary] = useState(false);
   const [streamedSummary, setStreamedSummary] = useState<DocumentSummaryResponse | null>(null);
+  const [workspaceToast, setWorkspaceToast] = useState<{
+    type: "success" | "warning" | "error" | "info";
+    message: string;
+  } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = useCallback(
+    (type: "success" | "warning" | "error" | "info", message: string) => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+      setWorkspaceToast({ type, message });
+      toastTimerRef.current = setTimeout(() => {
+        setWorkspaceToast(null);
+      }, 5000);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const bboxRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
@@ -401,9 +494,47 @@ export function DashboardWorkspace({
 
   const effectiveDocuments: DocumentListItem[] = useMemo(() => {
     if (effectiveOpenIds.length === 0) return [];
-    if (documentsData?.data && documentsData.data.length > 0) {
-      return documentsData.data;
+    const docMap = new Map<string, DocumentListItem>();
+
+    for (const doc of documentsData?.data || []) {
+      docMap.set(doc.id, doc);
     }
+
+    for (const sDoc of sessionDetail?.data?.documents || []) {
+      const existing = docMap.get(sDoc.id);
+      docMap.set(sDoc.id, {
+        ...(existing || {}),
+        id: sDoc.id,
+        filename: sDoc.filename || existing?.filename || "paper.pdf",
+        title: sDoc.title ?? existing?.title ?? null,
+        status: sDoc.status || existing?.status || "completed",
+        file_size_bytes: sDoc.file_size_bytes ?? existing?.file_size_bytes,
+        is_persistent: existing?.is_persistent ?? false,
+        created_at: sDoc.added_at || existing?.created_at || new Date().toISOString(),
+      });
+    }
+
+    if (documentDetail?.id) {
+      const existing = docMap.get(documentDetail.id);
+      docMap.set(documentDetail.id, {
+        ...(existing || {}),
+        id: documentDetail.id,
+        filename: documentDetail.filename || existing?.filename || "paper.pdf",
+        title: documentDetail.title ?? existing?.title ?? null,
+        authors: documentDetail.authors ?? existing?.authors ?? null,
+        publication_year: documentDetail.publication_year ?? existing?.publication_year ?? null,
+        status: documentDetail.status || existing?.status || "completed",
+        file_size_bytes: documentDetail.file_size_bytes ?? existing?.file_size_bytes,
+        page_count: documentDetail.page_count ?? existing?.page_count,
+        is_persistent: documentDetail.is_persistent ?? existing?.is_persistent ?? false,
+        created_at: documentDetail.created_at || existing?.created_at || new Date().toISOString(),
+      });
+    }
+
+    if (docMap.size > 0) {
+      return Array.from(docMap.values());
+    }
+
     if (workspaceDocId && workspaceDocId !== "doc-default") {
       return [
         {
@@ -417,7 +548,7 @@ export function DashboardWorkspace({
       ];
     }
     return [];
-  }, [effectiveOpenIds.length, documentsData, workspaceDocId, currentDocTitle]);
+  }, [effectiveOpenIds.length, documentsData, sessionDetail?.data?.documents, documentDetail, workspaceDocId, currentDocTitle]);
 
   // Page Sync when activeBbox changes
   useEffect(() => {
@@ -447,12 +578,29 @@ export function DashboardWorkspace({
     }
   }, [messages, isGenerating]);
 
-  // Sync page count from document detail
+  // Sync page count from document detail (and reset stale page counts for abstract_only docs)
   useEffect(() => {
-    if (documentDetail?.page_count) {
+    if (documentDetail?.page_count && documentDetail.page_count > 0) {
       setTotalPages(documentDetail.page_count);
+    } else if (
+      documentDetail &&
+      (documentDetail.status === "abstract_only" ||
+        documentDetail.access_status === "abstract_only" ||
+        documentDetail.access_status === "paywalled" ||
+        documentDetail.file_size_bytes === 0)
+    ) {
+      setCurrentPage(1);
+      setTotalPages(0);
     }
-  }, [documentDetail?.page_count, setTotalPages]);
+  }, [
+    documentDetail?.id,
+    documentDetail?.page_count,
+    documentDetail?.status,
+    documentDetail?.access_status,
+    documentDetail?.file_size_bytes,
+    setCurrentPage,
+    setTotalPages,
+  ]);
 
   const handleCopy = (msgId: string, text: string) => {
     navigator.clipboard.writeText(text);
@@ -461,6 +609,8 @@ export function DashboardWorkspace({
   };
 
   const handleSelectDoc = (docId: string) => {
+    setCurrentPage(1);
+    setTotalPages(0);
     setActiveDocumentId(docId);
   };
 
@@ -527,10 +677,20 @@ export function DashboardWorkspace({
   const handleReextractReferences = async () => {
     if (!activeDocumentId || activeDocumentId === "doc-default") return;
     try {
-      await documentsApi.extractReferences(activeDocumentId, true);
+      if (typeof documentsApi.resolveReferences === "function") {
+        await documentsApi.resolveReferences(activeDocumentId, { forceRefresh: true });
+      } else {
+        await documentsApi.extractReferences(activeDocumentId, true);
+      }
       queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.references(activeDocumentId) });
+      showToast("success", "Đã phân giải lại danh sách tài liệu tham khảo.");
     } catch (err) {
-      console.warn("Failed to re-extract references:", err);
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Không thể phân giải lại tài liệu tham khảo.";
+      showToast("error", msg);
+      throw err;
     }
   };
 
@@ -547,10 +707,51 @@ export function DashboardWorkspace({
 
   const handleAddByUrl = async (url: string, title?: string) => {
     if (activeSessionId) {
-      await addSessionDocMutation.mutateAsync({
+      const res = await addSessionDocMutation.mutateAsync({
         sessionId: activeSessionId,
         data: { source_type: "url", url, title },
       });
+      const docs = res?.documents || [];
+      const addedDoc = docs[docs.length - 1];
+      if (addedDoc?.id) {
+        addOpenDocument(addedDoc.id);
+        setActiveDocumentId(addedDoc.id);
+      }
+      queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.lists() });
+    }
+  };
+
+  const handleAddByPaper = async (paper: ScholarlyPaper) => {
+    const resolvedUrl =
+      paper.pdf_url ||
+      (paper.arxiv_id ? `https://arxiv.org/pdf/${paper.arxiv_id}.pdf` : undefined) ||
+      (paper.doi ? `https://doi.org/${paper.doi}` : undefined);
+
+    if (activeSessionId) {
+      const res = await addSessionDocMutation.mutateAsync({
+        sessionId: activeSessionId,
+        data: {
+          source_type: "paper",
+          url: resolvedUrl,
+          title: paper.title,
+          paper_metadata: paper as unknown as Record<string, unknown>,
+        },
+      });
+      const docs = res?.documents || [];
+      const targetTitle = paper.title.trim().toLowerCase();
+      const addedDoc =
+        docs.find((d) => (d.title || "").trim().toLowerCase() === targetTitle) ||
+        docs[docs.length - 1];
+      if (addedDoc?.id) {
+        addOpenDocument(addedDoc.id);
+        setActiveDocumentId(addedDoc.id);
+      }
+      queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.lists() });
+    } else {
+      const res = await discoveryApi.openReading(paper);
+      if (res?.session_id) {
+        navigate(`/reading/${res.session_id}`);
+      }
     }
   };
 
@@ -640,6 +841,64 @@ export function DashboardWorkspace({
     isLoadingDocDetail ||
     sessionDetailQuery.isLoading
   );
+
+  const isDocumentBusy = Boolean(
+    isRealDocument &&
+      documentDetail?.status &&
+      ["downloading", "parsing", "processing", "uploaded", "pending"].includes(
+        documentDetail.status
+      )
+  );
+  const { data: polledDocStatus } = useDocumentStatusQuery(
+    isRealDocument ? activeDocumentId : null,
+    isDocumentBusy
+  );
+  const lastNotifiedStatusRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    lastNotifiedStatusRef.current = null;
+  }, [activeDocumentId]);
+
+  useEffect(() => {
+    const status = polledDocStatus?.status;
+    if (!activeDocumentId || !status) return;
+    if (
+      status === "completed" ||
+      status === "ready" ||
+      status === "abstract_only" ||
+      status === "failed"
+    ) {
+      const transitionKey = `${activeDocumentId}:${status}`;
+      if (lastNotifiedStatusRef.current !== transitionKey) {
+        lastNotifiedStatusRef.current = transitionKey;
+        queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.detail(activeDocumentId) });
+        queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.list() });
+        if (activeSessionId) {
+          queryClient.invalidateQueries({ queryKey: ["sessions", activeSessionId] });
+        }
+        if (status === "completed" || status === "ready") {
+          showToast("success", "Đã xử lý xong bản PDF và sẵn sàng để đọc.");
+        } else if (status === "abstract_only") {
+          showToast(
+            "warning",
+            "Không tìm thấy bản PDF miễn phí. Tài liệu được chuyển sang chế độ Tóm tắt."
+          );
+        } else if (status === "failed") {
+          showToast(
+            "error",
+            polledDocStatus?.error_message || "Xử lý PDF thất bại. Vui lòng thử tải tệp PDF thủ công."
+          );
+        }
+      }
+    }
+  }, [
+    polledDocStatus?.status,
+    polledDocStatus?.error_message,
+    activeDocumentId,
+    activeSessionId,
+    queryClient,
+    showToast,
+  ]);
 
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
 
@@ -769,6 +1028,47 @@ export function DashboardWorkspace({
         isDraggingSplit && "select-none cursor-col-resize"
       )}
     >
+      {/* Floating workspace notification banner */}
+      {workspaceToast && (
+        <div
+          data-testid="workspace-toast-banner"
+          role="status"
+          className={cn(
+            "fixed top-4 right-4 z-[80] max-w-md px-3.5 py-2.5 rounded-xl border shadow-lg text-xs flex items-center gap-2.5 backdrop-blur-md transition-all",
+            workspaceToast.type === "success" &&
+              "bg-emerald-50/95 dark:bg-emerald-950/90 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100",
+            workspaceToast.type === "warning" &&
+              "bg-amber-50/95 dark:bg-amber-950/90 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-100",
+            workspaceToast.type === "error" &&
+              "bg-red-50/95 dark:bg-red-950/90 border-red-300 dark:border-red-800 text-red-900 dark:text-red-100",
+            workspaceToast.type === "info" &&
+              "bg-white/95 dark:bg-[#23201c]/95 border-[#e2dcd2] dark:border-[#38332c] text-ink dark:text-zinc-100"
+          )}
+        >
+          {workspaceToast.type === "success" ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          ) : workspaceToast.type === "info" ? (
+            <Info className="w-4 h-4 shrink-0 text-primary" />
+          ) : (
+            <AlertCircle
+              className={cn(
+                "w-4 h-4 shrink-0",
+                workspaceToast.type === "error" ? "text-red-600" : "text-amber-600"
+              )}
+            />
+          )}
+          <span className="flex-1 leading-snug">{workspaceToast.message}</span>
+          <button
+            type="button"
+            onClick={() => setWorkspaceToast(null)}
+            aria-label="Đóng thông báo"
+            title="Đóng thông báo"
+            className="p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10 text-muted hover:text-ink cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
       {/* Mobile Top Navigation & Segmented View Switcher (Visible only on < md screens) */}
       <div className="md:hidden h-12 px-3 border-b border-[#e6dfd8] dark:border-[#2a2824] bg-white/80 dark:bg-[#181715]/80 backdrop-blur-md flex items-center justify-between shrink-0 select-none z-10">
         {/* Left: Mobile Sidebar Menu Toggle & Title */}
@@ -824,6 +1124,7 @@ export function DashboardWorkspace({
       {/* 1. LEFT PANE: MULTI-PAPER DEEP READER CANVAS (1 - 5 PAPERS)              */}
       {/* ========================================================================= */}
       <section
+        ref={paperReaderSectionRef}
         data-testid="paper-reader-container"
         style={
           !isAssistantOpen || zenMode === "pdf"
@@ -835,7 +1136,8 @@ export function DashboardWorkspace({
               } as React.CSSProperties)
         }
         className={cn(
-          "flex flex-col h-full overflow-hidden transition-[width] duration-75",
+          "flex flex-col h-full overflow-hidden",
+          !isDraggingSplit && "transition-[width] duration-75",
           isAssistantOpen && zenMode === "none" && "w-full md:w-[var(--split-ratio)] md:min-w-[320px] border-b-0 md:border-r border-[#e6dfd8] dark:border-[#2a2824] bg-[#faf8f4] dark:bg-[#1c1b18]",
           (!isAssistantOpen || zenMode === "pdf") && "w-full md:w-full border-r-0 bg-[#faf8f4] dark:bg-[#1c1b18]",
           zenMode === "workspace" && "hidden md:hidden",
@@ -862,7 +1164,7 @@ export function DashboardWorkspace({
           currentPage={currentPage}
           totalPages={totalPages}
           zoomRatio={zoomRatio}
-          onPageChange={setCurrentPage}
+          onPageChange={navigateToPage}
           onZoomIn={zoomIn}
           onZoomOut={zoomOut}
           onResetZoom={resetZoom}
@@ -880,12 +1182,28 @@ export function DashboardWorkspace({
         />
 
         {/* Dynamic PDF Canvas Viewport Area */}
-        {isRealDocument && activeDocumentId && (documentDetail?.access_status === "abstract_only" || documentDetail?.status === "abstract_only") ? (
+        {isRealDocument && activeDocumentId && !documentDetail && isLoadingDocDetail ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-muted text-xs space-y-2 bg-[#faf8f4] dark:bg-[#141311]">
+            <div className="w-6 h-6 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
+            <span>Đang tải thông tin bài báo...</span>
+          </div>
+        ) : isRealDocument &&
+          activeDocumentId &&
+          documentDetail &&
+          (documentDetail.access_status === "abstract_only" ||
+            documentDetail.access_status === "paywalled" ||
+            documentDetail.status === "abstract_only" ||
+            documentDetail.status === "downloading" ||
+            documentDetail.file_size_bytes === 0) ? (
           <AbstractOnlyViewer
             document={documentDetail}
+            onNotify={(type, msg) => showToast(type, msg)}
             onPdfAttached={() => {
               queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.detail(activeDocumentId) });
               queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.list() });
+              if (activeSessionId) {
+                queryClient.invalidateQueries({ queryKey: ["sessions", activeSessionId] });
+              }
             }}
           />
         ) : isRealDocument && activeDocumentId ? (
@@ -894,6 +1212,7 @@ export function DashboardWorkspace({
             documentDetail={documentDetail}
             fileUrl={documentsApi.getDocumentFileUrl(activeDocumentId)}
             currentPage={currentPage}
+            navigationNonce={pageNavigationNonce}
             zoomRatio={zoomRatio}
             rotationDeg={rotationDeg}
             activeBbox={activeBbox}
@@ -1049,6 +1368,7 @@ export function DashboardWorkspace({
       {/* 2. RIGHT PANE: SOCRATIC COPILOT, SMART NOTES, SUMMARY & KNOWLEDGE DIGEST */}
       {/* ========================================================================= */}
       <section
+        ref={assistantPaneSectionRef}
         data-testid="assistant-pane-container"
         onContextMenu={handleContextMenu}
         style={
@@ -1061,7 +1381,8 @@ export function DashboardWorkspace({
               } as React.CSSProperties)
         }
         className={cn(
-          "flex flex-col h-full bg-[#faf9f5] dark:bg-[#181715] overflow-hidden relative transition-[width] duration-75",
+          "flex flex-col h-full bg-[#faf9f5] dark:bg-[#181715] overflow-hidden relative",
+          !isDraggingSplit && "transition-[width] duration-75",
           (!isAssistantOpen || zenMode === "pdf") && "hidden md:hidden",
           isAssistantOpen && zenMode === "none" && "w-full md:w-[var(--split-ratio-right)] md:min-w-[320px]",
           zenMode === "workspace" && "w-full",
@@ -1410,9 +1731,9 @@ export function DashboardWorkspace({
                 onContextChipClick={(chip) => {
                   if (chip.bbox) {
                     setActiveBboxStore(chip.bbox);
-                    setCurrentPage(chip.bbox[4]);
+                    navigateToPage(chip.bbox[4]);
                   } else if (chip.pageNumber) {
-                    setCurrentPage(chip.pageNumber);
+                    navigateToPage(chip.pageNumber);
                   }
                   setMobileActiveView("reader");
                 }}
@@ -1520,7 +1841,7 @@ export function DashboardWorkspace({
                     <button
                       key={idx}
                       type="button"
-                      onClick={() => setCurrentPage(sec.page_number)}
+                      onClick={() => navigateToPage(sec.page_number)}
                       className="w-full text-left p-2.5 rounded-md hover:bg-surface-cream-strong dark:hover:bg-[#24221f] border border-hairline dark:border-[#2b2722] flex items-center justify-between group transition-colors"
                     >
                       <span className="font-sans text-xs text-ink dark:text-zinc-200 group-hover:text-primary transition-colors font-medium truncate pr-2">
@@ -1554,10 +1875,15 @@ export function DashboardWorkspace({
                 Chưa có tài liệu tham khảo nào được trích xuất.
               </div>
             ) : (
-              documentReferences.references.map((ref) => {
-                const parsed = ref.parsed;
-                const arxivUrl = parsed.arxiv_id ? `https://arxiv.org/abs/${parsed.arxiv_id}` : null;
-                const doiUrl = parsed.doi ? `https://doi.org/${parsed.doi}` : null;
+              documentReferences.references.map((ref: any) => {
+                const parsed = ref.parsed || {};
+                const parsedTitle = ref.parsed_title || parsed.title;
+                const arxivId = ref.arxiv_id || parsed.arxiv_id;
+                const doi = ref.doi || parsed.doi;
+                const authors = ref.parsed_authors || parsed.authors;
+                const year = ref.parsed_year || parsed.year;
+                const arxivUrl = arxivId ? `https://arxiv.org/abs/${arxivId}` : null;
+                const doiUrl = doi ? `https://doi.org/${doi}` : null;
 
                 return (
                   <div
@@ -1569,13 +1895,13 @@ export function DashboardWorkspace({
                         [{ref.ref_index}]
                       </span>
                       <h5 className="flex-1 font-serif font-medium text-ink dark:text-zinc-100 text-xs leading-snug">
-                        {parsed.title || ref.raw_text}
+                        {parsedTitle || ref.raw_text}
                       </h5>
                     </div>
 
-                    {parsed.authors && parsed.authors.length > 0 && (
+                    {authors && authors.length > 0 && (
                       <p className="text-[11px] text-muted font-sans pl-7">
-                        {parsed.authors.join(", ")} {parsed.year ? `(${parsed.year})` : ""}
+                        {authors.join(", ")} {year ? `(${year})` : ""}
                       </p>
                     )}
 
@@ -1587,7 +1913,7 @@ export function DashboardWorkspace({
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-mono"
                         >
-                          <span>arXiv:{parsed.arxiv_id}</span>
+                          <span>arXiv:{arxivId}</span>
                           <ExternalLink className="w-2.5 h-2.5" />
                         </a>
                       )}
@@ -1598,7 +1924,7 @@ export function DashboardWorkspace({
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 text-[11px] text-teal-600 dark:text-teal-400 hover:underline font-mono"
                         >
-                          <span>DOI:{parsed.doi}</span>
+                          <span>DOI:{doi}</span>
                           <ExternalLink className="w-2.5 h-2.5" />
                         </a>
                       )}
@@ -1622,6 +1948,7 @@ export function DashboardWorkspace({
         onAddByDocumentId={handleAddByDocumentId}
         onAddByUrl={handleAddByUrl}
         onAddByFile={handleAddByFile}
+        onAddByPaper={handleAddByPaper}
       />
 
       <CreateNoteDialog
@@ -1642,6 +1969,15 @@ export function DashboardWorkspace({
         onClose={handleCloseReferences}
         references={documentReferences?.references || []}
         onReextract={handleReextractReferences}
+        onIngestSuccess={() => {
+          queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.lists() });
+          if (activeDocumentId && activeDocumentId !== "doc-default") {
+            queryClient.invalidateQueries({ queryKey: DOCUMENT_QUERY_KEYS.references(activeDocumentId) });
+          }
+          if (activeSessionId) {
+            queryClient.invalidateQueries({ queryKey: ["sessions", activeSessionId] });
+          }
+        }}
         documentId={activeDocumentId && activeDocumentId !== "doc-default" ? activeDocumentId : ""}
         sessionId={activeSessionId}
       />

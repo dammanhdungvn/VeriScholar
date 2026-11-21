@@ -49,7 +49,7 @@ describe("AppLayout Navigation & Persistence", () => {
       </MemoryRouter>
     );
 
-    const newSessionBtn = screen.getByTitle("New Session");
+    const newSessionBtn = screen.getByRole("link", { name: "New Session" });
     fireEvent.click(newSessionBtn);
 
     // BẤT BIẾN 1: Never create session in DB before first action

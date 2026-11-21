@@ -260,7 +260,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
                 onClick={handleClearSearch}
                 aria-label="Reset search"
                 className="h-8 px-2.5 rounded-lg text-xs font-medium border border-[#e2dcd2] dark:border-[#322f2a] bg-white dark:bg-[#252320] text-muted hover:text-ink dark:hover:text-zinc-200 flex items-center gap-1.5 transition-colors cursor-pointer"
-                title="Reset search"
+                title="Đặt lại tìm kiếm"
               >
                 <X className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Reset</span>

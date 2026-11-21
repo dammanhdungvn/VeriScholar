@@ -46,10 +46,16 @@ _scholarly_search_port: IScholarlySearchPort | None = None
 
 
 def get_academic_cache() -> GlobalAcademicCache:
-    """Dependency providing GlobalAcademicCache singleton."""
+    """Dependency providing GlobalAcademicCache configured with AcademicCatalogStore."""
     global _academic_cache
     if _academic_cache is None:
-        _academic_cache = GlobalAcademicCache()
+        try:
+            from api.adapters.academic_catalog_store import AcademicCatalogStore
+
+            catalog_store = AcademicCatalogStore()
+            _academic_cache = GlobalAcademicCache(catalog_store=catalog_store)
+        except Exception:
+            _academic_cache = GlobalAcademicCache()
     return _academic_cache
 
 
@@ -101,7 +107,10 @@ def get_scholarly_search_port(
     if _scholarly_search_port is None:
         from api.adapters.scholarly_search_adapter import ScholarlySearchAdapter
 
-        _scholarly_search_port = ScholarlySearchAdapter(ai_tracing=ai_tracing)
+        catalog_store = getattr(get_academic_cache(), "catalog_store", None)
+        _scholarly_search_port = ScholarlySearchAdapter(
+            ai_tracing=ai_tracing, catalog_store=catalog_store
+        )
     elif hasattr(_scholarly_search_port, "ai_tracing"):
         _scholarly_search_port.ai_tracing = ai_tracing
     return _scholarly_search_port
@@ -150,6 +159,7 @@ def get_document_service(
     summarizer: IDocumentSummarizerPort = Depends(get_document_summarizer),
     ai_tracing: AITracingService = Depends(get_ai_tracing_service),
     embedding_service: EmbeddingService | None = Depends(get_embedding_service),
+    academic_cache: GlobalAcademicCache = Depends(get_academic_cache),
 ) -> DocumentService:
     """Dependency providing DocumentService instance."""
     real_storage = get_storage() if _is_unresolved_dependency(storage) else storage
@@ -164,11 +174,15 @@ def get_document_service(
         if _is_unresolved_dependency(embedding_service)
         else embedding_service
     )
+    real_cache = (
+        get_academic_cache() if _is_unresolved_dependency(academic_cache) else academic_cache
+    )
     return DocumentService(
         storage=real_storage,
         summarizer=real_summarizer,
         ai_tracing=real_ai_tracing,
         embedding_service=real_embedding,
+        academic_cache=real_cache,
     )
 
 

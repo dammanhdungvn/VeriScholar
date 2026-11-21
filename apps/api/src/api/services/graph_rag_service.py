@@ -1304,7 +1304,7 @@ class GraphRAGService:
 
         if self.openai_client is not None or has_key:
             try:
-                llm_answer = await self._call_openai_synthesis(
+                synth_res = await self._call_openai_synthesis(
                     query=query,
                     mode=mode,
                     summaries=summaries,
@@ -1315,16 +1315,28 @@ class GraphRAGService:
                     model=effective_model,
                     reasoning_effort=effective_effort,
                 )
+                if isinstance(synth_res, tuple) and len(synth_res) == 2:
+                    llm_answer, llm_reasoning = synth_res
+                elif isinstance(synth_res, str):
+                    llm_answer, llm_reasoning = synth_res, ""
+                else:
+                    llm_answer, llm_reasoning = str(synth_res or ""), ""
+
                 if llm_answer and len(llm_answer.strip()) > 10:
-                    trace = self._build_structured_reasoning_trace(
-                        query=query,
-                        mode=mode,
-                        model=effective_model,
-                        reasoning_effort=effective_effort,
-                        nodes=nodes,
-                        edges=edges,
-                        evidence=evidence,
+                    has_real_reasoning = bool(
+                        llm_reasoning and isinstance(llm_reasoning, str) and llm_reasoning.strip()
                     )
+                    trace = llm_reasoning.strip() if has_real_reasoning else ""
+                    if not trace:
+                        trace = self._build_structured_reasoning_trace(
+                            query=query,
+                            mode=mode,
+                            model=effective_model,
+                            reasoning_effort=effective_effort,
+                            nodes=nodes,
+                            edges=edges,
+                            evidence=evidence,
+                        )
                     return llm_answer.strip(), trace
             except HTTPException:
                 raise
@@ -1384,7 +1396,7 @@ class GraphRAGService:
         api_key: str | None = None,
         model: str | None = None,
         reasoning_effort: str | None = None,
-    ) -> str:
+    ) -> tuple[str, str]:
         """Call OpenAI chat model to generate a cohesive scholarly synthesis."""
         resolved_key = api_key or (
             settings.OPENAI_API_KEY.get_secret_value() if settings.OPENAI_API_KEY else ""
@@ -1459,8 +1471,18 @@ class GraphRAGService:
                     content = getattr(msg, "content", None) or (
                         msg.get("content") if isinstance(msg, dict) else None
                     )
-                    return content or ""
-                return ""
+                    reasoning = getattr(msg, "reasoning_content", None) or (
+                        msg.get("reasoning_content") if isinstance(msg, dict) else None
+                    )
+                    if not reasoning:
+                        reasoning = getattr(msg, "reasoning", None) or (
+                            msg.get("reasoning") if isinstance(msg, dict) else None
+                        )
+                    return (
+                        content if isinstance(content, str) else "",
+                        reasoning if isinstance(reasoning, str) else "",
+                    )
+                return "", ""
             elif hasattr(self.openai_client, "post"):
                 resp = await self.openai_client.post(
                     f"{base_url}/chat/completions",
@@ -1476,7 +1498,10 @@ class GraphRAGService:
                         },
                     )
                 data = resp.json() if callable(resp.json) else resp.json
-                return data["choices"][0]["message"]["content"]
+                msg_dict = data["choices"][0]["message"]
+                content = msg_dict.get("content") or ""
+                reasoning = msg_dict.get("reasoning_content") or msg_dict.get("reasoning") or ""
+                return content, reasoning
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.post(
@@ -1494,7 +1519,10 @@ class GraphRAGService:
                 )
             resp.raise_for_status()
             data = resp.json()
-            return data["choices"][0]["message"]["content"]
+            msg_dict = data["choices"][0]["message"]
+            content = msg_dict.get("content") or ""
+            reasoning = msg_dict.get("reasoning_content") or msg_dict.get("reasoning") or ""
+            return content, reasoning
 
     def _deterministic_template_synthesis(
         self,

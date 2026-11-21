@@ -233,3 +233,42 @@ def generate_academic_skeleton(
 """
 
     return main_tex, references_bib
+
+
+_MAX_ASSET_BYTES = 10 * 1024 * 1024
+_RELPATH_SEGMENT_RE = re.compile(r"^[a-zA-Z0-9_.\-]+$")
+
+
+def sanitize_and_validate_asset_relpath(relpath: str, file_size_bytes: int) -> str:
+    """Validate and normalize a relative asset path (supporting safe subdirectories).
+
+    Allows multi-segment repository paths such as ``figures/arch.png`` or
+    ``sections/intro.tex`` while blocking traversal (``..``), absolute paths,
+    backslashes, drive letters, hidden segments, and empty/missing extensions.
+    """
+    if file_size_bytes <= 0:
+        raise ValueError("Asset file size must be greater than 0 bytes")
+    if file_size_bytes > _MAX_ASSET_BYTES:
+        raise ValueError(f"Asset file exceeds maximum allowed size of {_MAX_ASSET_BYTES} bytes")
+
+    if not relpath or not relpath.strip():
+        raise ValueError("Asset path cannot be empty")
+
+    cleaned = relpath.strip()
+    if "\x00" in cleaned or "\\" in cleaned or ":" in cleaned or cleaned.startswith("/"):
+        raise ValueError(f"Unsafe characters or absolute path in '{relpath}'")
+
+    parts = cleaned.split("/")
+    normalized_parts: list[str] = []
+    for part in parts:
+        if not part or part in (".", "..") or part.startswith("."):
+            raise ValueError(f"Invalid or hidden path segment in '{relpath}'")
+        if not _RELPATH_SEGMENT_RE.match(part):
+            raise ValueError(f"Unsupported characters in path segment '{part}'")
+        normalized_parts.append(part)
+
+    leaf = normalized_parts[-1]
+    if "." not in leaf or leaf.endswith("."):
+        raise ValueError(f"Asset filename '{leaf}' must include a valid file extension")
+
+    return "/".join(normalized_parts)

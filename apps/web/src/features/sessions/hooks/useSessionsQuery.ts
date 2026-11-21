@@ -24,12 +24,19 @@ export const SESSION_QUERY_KEYS = {
 };
 
 export function useSessionsList(params: ListSessionsParams = {}) {
+  const normalizedParams = {
+    ...params,
+    archived_only: params.archived_only ?? params.archivedOnly,
+  };
   return useQuery({
-    queryKey: SESSION_QUERY_KEYS.list(params),
-    queryFn: () => sessionsApi.listSessions(params),
+    queryKey: SESSION_QUERY_KEYS.list(normalizedParams),
+    queryFn: () => sessionsApi.listSessions(normalizedParams),
     staleTime: 1000 * 60, // 1 min
+    placeholderData: (previousData) => previousData,
   });
 }
+
+export const useSessionsQuery = useSessionsList;
 
 export function useSessionDetail(sessionId: string | null | undefined) {
   return useQuery({
@@ -241,7 +248,9 @@ export function useBatchArchiveSessionsMutation() {
       sessionsApi.batchArchiveSessions(ids, isArchived),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEYS.lists() });
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+      queryClient.invalidateQueries({ queryKey: ["writing", "threads"] });
     },
   });
 }

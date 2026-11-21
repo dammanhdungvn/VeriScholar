@@ -172,7 +172,13 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                     ) THEN
                         ALTER TABLE reference_items
                         ADD COLUMN IF NOT EXISTS user_id UUID
-                            REFERENCES users(id) ON DELETE CASCADE;
+                            REFERENCES users(id) ON DELETE CASCADE,
+                        ADD COLUMN IF NOT EXISTS open_access_pdf_url VARCHAR(2048) NULL,
+                        ADD COLUMN IF NOT EXISTS landing_url VARCHAR(2048) NULL,
+                        ADD COLUMN IF NOT EXISTS access_status VARCHAR(32)
+                            NOT NULL DEFAULT 'unverified',
+                        ADD COLUMN IF NOT EXISTS resolution_sources JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMP WITH TIME ZONE NULL;
                     END IF;
 
                     -- research_sessions upgrades
@@ -221,7 +227,11 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                     ) THEN
                         ALTER TABLE draft_messages
                         ADD COLUMN IF NOT EXISTS thread_id UUID
-                            REFERENCES research_sessions(id) ON DELETE CASCADE;
+                            REFERENCES research_sessions(id) ON DELETE CASCADE,
+                        ADD COLUMN IF NOT EXISTS reasoning_trace TEXT NULL,
+                        ADD COLUMN IF NOT EXISTS timeline_events JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS thought_duration_seconds DOUBLE PRECISION NULL,
+                        ADD COLUMN IF NOT EXISTS worked_seconds DOUBLE PRECISION NULL;
 
                         CREATE INDEX IF NOT EXISTS idx_draft_messages_thread_time
                         ON draft_messages (thread_id, created_at);
@@ -242,7 +252,10 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ADD COLUMN IF NOT EXISTS reasoning_trace TEXT NULL,
                         ADD COLUMN IF NOT EXISTS tool_calls JSONB NULL,
                         ADD COLUMN IF NOT EXISTS spotlight_data JSONB NULL,
-                        ADD COLUMN IF NOT EXISTS arxiv_candidates JSONB NULL;
+                        ADD COLUMN IF NOT EXISTS arxiv_candidates JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS timeline_events JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS thought_duration_seconds DOUBLE PRECISION NULL,
+                        ADD COLUMN IF NOT EXISTS worked_seconds DOUBLE PRECISION NULL;
 
                         IF NOT EXISTS (
                             SELECT 1 FROM pg_constraint
@@ -279,6 +292,21 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
 
                         CREATE INDEX IF NOT EXISTS idx_session_turns_session_created 
                         ON session_turns (session_id, created_at ASC);
+                    END IF;
+
+                    -- draft_assets upgrades
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.tables 
+                        WHERE table_name = 'draft_assets'
+                    ) THEN
+                        ALTER TABLE draft_assets
+                            DROP CONSTRAINT IF EXISTS ck_draft_assets_mime_type;
+                        ALTER TABLE draft_assets ADD CONSTRAINT ck_draft_assets_mime_type
+                            CHECK (mime_type IN (
+                                'image/png', 'image/jpeg', 'image/webp', 'application/pdf',
+                                'application/postscript', 'text/plain', 'text/x-tex',
+                                'application/x-tex', 'application/x-bibtex'
+                            ));
                     END IF;
 
                     -- graph_nodes upgrades

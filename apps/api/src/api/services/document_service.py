@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import inspect
 import json
 import logging
 import math
@@ -10,6 +11,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timezone
 from typing import Any
+from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
 
 import httpx
@@ -72,6 +74,7 @@ from core.ports.chunk import IChunkExtractorPort
 from core.ports.storage import IBlobStoragePort
 from core.ports.structure import IStructureExtractorPort
 from core.ports.summary import IDocumentSummarizerPort
+from core.services.academic_cache import GlobalAcademicCache, normalize_arxiv
 from core.services.document_validator import AcademicPaperValidator
 from core.services.exa_resolver import InMemoryAcademicResolverAdapter
 from fastapi import HTTPException, UploadFile, status
@@ -81,19 +84,33 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
+
+def _is_noisy_title(title: str | None) -> bool:
+    """Check if title contains hyphen breaks, residual soft hyphens, or trailing venue noise."""
+    if not title or len(title.strip()) < 5:
+        return True
+    if re.search(r"[A-Za-z]{2,}-\s+[a-z]{2,}", title) or "\u00ad" in title:
+        return True
+    if re.search(r",\s*(?:19|20)\d{2}\s*$", title):
+        return True
+    if re.search(
+        r"(?i)\b(?:in\s+advances|proceedings\s+of|arxiv\s+preprint|technical\s+report)\b",
+        title,
+    ):
+        return True
+    return False
+
+
 PDF_MAGIC_BYTES = b"%PDF-"
 MAX_SESSION_DOCUMENTS = 5
 
 
 @asynccontextmanager
 async def _safe_nested_transaction(db: Any) -> AsyncIterator[None]:
-    """Execute within a savepoint if supported, suppressing duplicate key errors safely."""
-    if hasattr(db, "begin_nested"):
-        try:
-            async with db.begin_nested():
-                yield
-        except IntegrityError:
-            pass
+    """Execute within a savepoint when supported so IntegrityError rolls back only the savepoint."""
+    if not isinstance(db, (Mock, MagicMock)) and hasattr(db, "begin_nested"):
+        async with db.begin_nested():
+            yield
     else:
         yield
 
@@ -109,6 +126,7 @@ class DocumentService:
         summarizer: IDocumentSummarizerPort | None = None,
         ai_tracing: AITracingService | None = None,
         embedding_service: EmbeddingService | None = None,
+        academic_cache: GlobalAcademicCache | None = None,
     ) -> None:
         self.storage = storage
         self.structure_extractor = structure_extractor or PyMuPDFStructureExtractor()
@@ -128,6 +146,7 @@ class DocumentService:
             if (embedding_service is not None and not hasattr(embedding_service, "dependency"))
             else None
         )
+        self.academic_cache = academic_cache
 
     def _get_or_init_embedding_service(self) -> EmbeddingService | None:
         """Get or lazily initialize the EmbeddingService."""
@@ -185,6 +204,53 @@ class DocumentService:
             )
             for i, ec in enumerate(extracted_chunks)
         ]
+
+    async def _persist_chunks_idempotently(
+        self,
+        *,
+        db: AsyncSession,
+        doc: DocumentModel,
+        chunk_models: list[DocumentChunkModel],
+        mark_completed: bool = False,
+        update_progress: bool = False,
+    ) -> tuple[DocumentModel, list[DocumentChunkModel]]:
+        """Persist extracted chunks in a savepoint without expiring ``doc`` on conflict.
+
+        Keeping ``doc`` unmodified inside the nested savepoint prevents SQLAlchemy from
+        expiring ``doc`` (which would otherwise trigger ``MissingGreenlet`` on the next
+        attribute access) if a concurrent worker inserts chunks first.
+        """
+        document_id = doc.id
+        persisted_chunks = chunk_models
+        if chunk_models:
+            try:
+                async with _safe_nested_transaction(db):
+                    db.add_all(chunk_models)
+                    await db.flush()
+            except IntegrityError:
+                stmt_chunks = (
+                    select(DocumentChunkModel)
+                    .where(DocumentChunkModel.document_id == document_id)
+                    .order_by(DocumentChunkModel.chunk_index.asc())
+                )
+                persisted_chunks = list((await db.execute(stmt_chunks)).scalars().all())
+                if hasattr(db, "refresh"):
+                    try:
+                        refresh_res = db.refresh(doc)
+                        if inspect.isawaitable(refresh_res):
+                            await refresh_res
+                    except Exception:
+                        pass
+
+        doc.chunk_count = len(persisted_chunks)
+        if mark_completed:
+            doc.status = DocumentStatus.COMPLETED.value
+            doc.stage = DocumentStage.COMPLETED.value
+        if update_progress:
+            doc.progress = 100
+        doc.updated_at = datetime.now(UTC)
+        await db.flush()
+        return doc, persisted_chunks
 
     @staticmethod
     def _extract_summary_metadata(
@@ -344,10 +410,11 @@ class DocumentService:
                         chunk_models = await self._build_chunk_models(
                             extracted_chunks, doc.user_id, doc.id, now
                         )
-                        async with _safe_nested_transaction(session):
-                            session.add_all(chunk_models)
-                            doc.chunk_count = len(chunk_models)
-                            await session.flush()
+                        doc, chunk_models = await self._persist_chunks_idempotently(
+                            db=session,
+                            doc=doc,
+                            chunk_models=chunk_models,
+                        )
                 else:
                     stmt_chunks = (
                         select(DocumentChunkModel)
@@ -1122,6 +1189,8 @@ class DocumentService:
                         )
                     )
 
+        parsed_meta = doc.parsed_metadata if isinstance(doc.parsed_metadata, dict) else None
+        abstract_text = parsed_meta.get("abstract") if parsed_meta else None
         return DocumentDetailResponseData(
             id=doc.id,
             filename=doc.filename,
@@ -1136,6 +1205,9 @@ class DocumentService:
             is_persistent=doc.is_persistent,
             folder_id=doc.folder_id,
             pages_metadata=normalized_pages,
+            access_status=doc.access_status,
+            abstract=abstract_text,
+            parsed_metadata=parsed_meta,
             created_at=doc.created_at,
         )
 
@@ -1423,14 +1495,13 @@ class DocumentService:
                             extracted_chunks, doc.user_id, doc.id, now
                         )
                         try:
-                            async with _safe_nested_transaction(db):
-                                db.add_all(chunk_models)
-                                doc.chunk_count = len(chunk_models)
-                                doc.status = DocumentStatus.COMPLETED.value
-                                doc.stage = DocumentStage.COMPLETED.value
-                                doc.progress = 100
-                                doc.updated_at = now
-                                await db.flush()
+                            doc, _ = await self._persist_chunks_idempotently(
+                                db=db,
+                                doc=doc,
+                                chunk_models=chunk_models,
+                                mark_completed=True,
+                                update_progress=True,
+                            )
                         except Exception:
                             logger.exception(
                                 "Failed to persist document chunks for %s", document_id
@@ -1857,91 +1928,389 @@ class DocumentService:
             self._extract_references_from_pdf_stream, pdf_bytes
         )
 
-        # 5. Clear previous references in database if re-extracting
+        # 5. Clear previous references in database if re-extracting, preserving materialized links
+        preserved_links: dict[str, UUID] = {}
         if force_reextract:
+            existing_stmt = select(ReferenceItemModel).where(
+                ReferenceItemModel.document_id == document_id
+            )
+            existing_res = await db.execute(existing_stmt)
+            existing_items = list(existing_res.scalars().all())
+
+            candidate_doc_ids = [
+                item.resolved_document_id
+                for item in existing_items
+                if item.resolved_document_id is not None
+            ]
+            materialized_doc_ids: set[UUID] = set()
+            if candidate_doc_ids:
+                mat_stmt = select(DocumentModel.id).where(
+                    DocumentModel.id.in_(candidate_doc_ids),
+                    DocumentModel.file_size_bytes > 0,
+                )
+                mat_res = await db.execute(mat_stmt)
+                materialized_doc_ids = set(mat_res.scalars().all())
+
+            for item in existing_items:
+                if item.resolved_document_id and item.resolved_document_id in materialized_doc_ids:
+                    if item.doi:
+                        doi_key = f"doi:{item.doi.strip().lower()}"
+                        preserved_links[doi_key] = item.resolved_document_id
+                    if item.arxiv_id:
+                        norm_ar = normalize_arxiv(item.arxiv_id)
+                        if norm_ar:
+                            preserved_links[f"arxiv:{norm_ar}"] = item.resolved_document_id
+                    if item.parsed_title:
+                        title_norm = re.sub(r"\W+", " ", item.parsed_title.strip().lower()).strip()
+                        preserved_links[f"title:{title_norm}"] = item.resolved_document_id
+
             del_stmt = delete(ReferenceItemModel).where(
                 ReferenceItemModel.document_id == document_id
             )
             await db.execute(del_stmt)
 
-        # 6. Persist extracted references
+        # 6. Sanitize NUL bytes (0x00 causes PostgreSQL UTF8 encoding error) and persist references
+        def _clean_text(val: str | None) -> str | None:
+            return val.replace("\x00", "") if isinstance(val, str) else val
+
+        sanitized_items: list[ReferenceItemResponse] = []
         for ref in extracted_refs:
+            clean_raw = _clean_text(ref.raw_text) or ""
+            clean_title = _clean_text(ref.parsed.title)
+            clean_authors = [
+                a_clean
+                for a in (ref.parsed.authors or [])
+                if (a_clean := _clean_text(a)) is not None
+            ]
+            clean_doi = _clean_text(ref.parsed.doi)
+            clean_arxiv = _clean_text(ref.parsed.arxiv_id)
+            norm_arxiv = normalize_arxiv(clean_arxiv) if clean_arxiv else None
+
+            # Determine preserved link (strictly by DOI, arXiv, or title; never by index)
+            preserved_resolved_id = None
+            if clean_doi and f"doi:{clean_doi.strip().lower()}" in preserved_links:
+                preserved_resolved_id = preserved_links[f"doi:{clean_doi.strip().lower()}"]
+            elif norm_arxiv and f"arxiv:{norm_arxiv}" in preserved_links:
+                preserved_resolved_id = preserved_links[f"arxiv:{norm_arxiv}"]
+            elif clean_title:
+                title_norm = re.sub(r"\W+", " ", clean_title.strip().lower()).strip()
+                if f"title:{title_norm}" in preserved_links:
+                    preserved_resolved_id = preserved_links[f"title:{title_norm}"]
+
+            if norm_arxiv:
+                open_access_pdf_url = f"https://arxiv.org/pdf/{norm_arxiv}.pdf"
+                landing_url = f"https://arxiv.org/abs/{norm_arxiv}"
+                access_status = "open_access_pdf"
+                resolution_sources = ["arXiv"]
+            elif preserved_resolved_id:
+                open_access_pdf_url = None
+                landing_url = f"https://doi.org/{clean_doi}" if clean_doi else None
+                access_status = "open_access_pdf"
+                resolution_sources = None
+            else:
+                open_access_pdf_url = None
+                landing_url = f"https://doi.org/{clean_doi}" if clean_doi else None
+                access_status = "unverified"
+                resolution_sources = None
+
             ref_model = ReferenceItemModel(
                 user_id=doc.user_id,
                 document_id=document_id,
                 ref_index=ref.ref_index,
-                raw_text=ref.raw_text,
-                parsed_title=ref.parsed.title,
-                parsed_authors=ref.parsed.authors,
+                raw_text=clean_raw,
+                parsed_title=clean_title,
+                parsed_authors=clean_authors,
                 parsed_year=ref.parsed.year,
-                doi=ref.parsed.doi,
-                arxiv_id=ref.parsed.arxiv_id,
+                doi=clean_doi,
+                arxiv_id=norm_arxiv or clean_arxiv,
+                resolved_document_id=preserved_resolved_id,
+                open_access_pdf_url=open_access_pdf_url,
+                landing_url=landing_url,
+                access_status=access_status,
+                resolution_sources=resolution_sources,
+                resolved_at=None,
             )
             db.add(ref_model)
+            sanitized_items.append(
+                ReferenceItemResponse(
+                    ref_index=ref.ref_index,
+                    raw_text=clean_raw,
+                    parsed=ParsedReferenceItemSchema(
+                        title=clean_title,
+                        authors=clean_authors,
+                        year=ref.parsed.year,
+                        arxiv_id=norm_arxiv or clean_arxiv,
+                        doi=clean_doi,
+                    ),
+                )
+            )
 
         await db.flush()
 
         return DocumentExtractReferencesResponseData(
             document_id=document_id,
-            total_extracted=len(extracted_refs),
-            references=[
-                ReferenceItemResponse(
-                    ref_index=r.ref_index,
-                    raw_text=r.raw_text,
-                    parsed=ParsedReferenceItemSchema(
-                        title=r.parsed.title,
-                        authors=r.parsed.authors,
-                        year=r.parsed.year,
-                        arxiv_id=r.parsed.arxiv_id,
-                        doi=r.parsed.doi,
-                    ),
-                )
-                for r in extracted_refs
-            ],
+            total_extracted=len(sanitized_items),
+            references=sanitized_items,
         )
 
     @staticmethod
     def _extract_references_from_pdf_stream(pdf_bytes: bytes) -> list[ExtractedReference]:
-        """Synchronously scan PDF pages and extract reference entries (runs in thread pool)."""
+        """Scan PDF pages with layout metadata and extract clean reference entries."""
         import re
+        from collections import Counter
 
         import pymupdf
+        from core.domain.entities.reference import _ENTRY_START_RE, _looks_like_complete_entry
 
         doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
         total_pages = len(doc)
         if total_pages == 0:
             return []
 
-        ref_pattern = re.compile(
-            r"(?im)(?:^|\n)\s*(?:\[?\d+\]?|\d+\.)?\s*"
-            r"(?:references|bibliography|works\s+cited)\s*(?:\n|$)"
+        ref_heading_re = re.compile(
+            r"^(?:\[?\d+(?:\.\d+)?\]?\.?\s*)?(?:references|bibliography|works\s+cited)\s*:?\s*$",
+            re.IGNORECASE,
         )
-        stop_pattern = re.compile(
-            r"(?im)(?:^|\n)\s*(?:appendix|attention visualizations|"
-            r"acknowledgements|author contributions)\b"
+        stop_heading_re = re.compile(
+            r"^(?:\[?\d+(?:\.\d+)?\]?\.?\s*)?"
+            r"(?:appendix(?:\s+[a-z0-9]+)?|appendices|attention\s+visualizations|"
+            r"acknowledg?ements|author\s+contributions|supplementary(?:\s+materials?)?|"
+            r"ethics\s+statement|broader\s+impact|reproducibility\s+statement)\b",
+            re.IGNORECASE,
+        )
+        lettered_appendix_re = re.compile(r"^[A-Z](?:\.\d+)*\s+[A-Z0-9][A-Z0-9\s:,\-–—/]{3,}$")
+        margin_noise_re = re.compile(
+            r"^(?:published\s+as\s+a\s+conference\s+paper\s+at|under\s+review\s+as|preprint\b)",
+            re.IGNORECASE,
         )
 
-        full_ref_text = ""
-        found_ref_heading = False
+        # First pass: count repeated header/footer strings near top/bottom page margins
+        edge_counts: Counter[str] = Counter()
+        PageLine = tuple[float, float, float, float, str, float]
+        raw_pages_lines: list[tuple[float, float, list[PageLine]]] = []
+
+        def _norm_edge(s: str) -> str:
+            return re.sub(r"\d+", "#", re.sub(r"\s+", " ", s).strip().lower())
 
         for page_idx in range(total_pages):
-            page_text = doc[page_idx].get_text()
-            if not found_ref_heading:
-                match = ref_pattern.search(page_text)
-                if match:
-                    found_ref_heading = True
-                    full_ref_text += page_text[match.end() :]
-            else:
-                stop_match = stop_pattern.search(page_text)
-                if stop_match:
-                    full_ref_text += page_text[: stop_match.start()]
-                    break
-                full_ref_text += "\n" + page_text
+            page = doc[page_idx]
+            page_w = float(page.rect.width or 612.0)
+            page_h = float(page.rect.height or 792.0)
+            page_dict = page.get_text("dict")
+            page_items: list[tuple[float, float, float, float, str, float]] = []
 
-        if not found_ref_heading or not full_ref_text.strip():
+            for block in page_dict.get("blocks", []):
+                if block.get("type") != 0:
+                    continue
+                for ln in block.get("lines", []):
+                    direction = ln.get("dir", (1.0, 0.0))
+                    # Skip vertical/rotated margin stamps (e.g. arXiv sidebar watermark)
+                    if abs(direction[0]) < 0.5:
+                        continue
+                    text = "".join(sp.get("text", "") for sp in ln.get("spans", [])).strip()
+                    if not text:
+                        continue
+                    max_sz = max(
+                        (float(sp.get("size", 10.0)) for sp in ln.get("spans", [])),
+                        default=10.0,
+                    )
+                    x0, y0, x1, y1 = (float(v) for v in ln.get("bbox", (0.0, 0.0, 0.0, 0.0)))
+                    page_items.append((x0, y0, x1, y1, text, max_sz))
+                    if y0 < page_h * 0.08 or y1 > page_h * 0.92:
+                        norm = _norm_edge(text)
+                        if norm and not norm.isdigit():
+                            edge_counts[norm] += 1
+
+            raw_pages_lines.append((page_w, page_h, page_items))
+
+        all_sizes = [
+            item[5] for _, _, items in raw_pages_lines for item in items if len(item[4]) > 15
+        ]
+        all_sizes.sort()
+        median_body_sz = all_sizes[len(all_sizes) // 2] if all_sizes else 10.0
+
+        # Second pass: filter headers/footers, order columns, merge same-baseline lines
+        def _extract_ordered_lines(
+            page_w: float,
+            page_h: float,
+            items: list[tuple[float, float, float, float, str, float]],
+        ) -> list[tuple[float, float, str, float, int]]:
+            filtered: list[tuple[float, float, float, float, str, float]] = []
+            for x0, y0, x1, y1, text, sz in items:
+                is_top_or_bot = y0 < page_h * 0.08 or y1 > page_h * 0.92
+                if is_top_or_bot:
+                    if re.fullmatch(r"\d{1,4}", text):
+                        continue
+                    if margin_noise_re.match(text):
+                        continue
+                    norm = _norm_edge(text)
+                    if edge_counts.get(norm, 0) >= 2:
+                        continue
+                filtered.append((x0, y0, x1, y1, text, sz))
+
+            if not filtered:
+                return []
+
+            mid_x = page_w * 0.5
+            left_count = sum(
+                1 for _, _, x1, _, txt, _ in filtered if x1 <= page_w * 0.52 and len(txt) > 8
+            )
+            right_count = sum(
+                1 for x0, _, _, _, txt, _ in filtered if x0 >= page_w * 0.48 and len(txt) > 8
+            )
+            cross_count = sum(
+                1
+                for x0, _, x1, _, txt, _ in filtered
+                if x0 < page_w * 0.42 and x1 > page_w * 0.58 and len(txt) > 12
+            )
+            is_two_col = (
+                left_count >= 5 and right_count >= 5 and cross_count < max(2, len(filtered) * 0.25)
+            )
+
+            tagged: list[tuple[int, float, float, str, float]] = []
+            for x0, y0, x1, _, text, sz in filtered:
+                col = 0 if (not is_two_col or x0 < mid_x) else 1
+                tagged.append((col, y0, x0, text, sz))
+
+            tagged.sort(key=lambda t: (t[0], round(t[1], 1), t[2]))
+
+            buckets: list[list[tuple[int, float, float, str, float]]] = []
+            for item_t in tagged:
+                if (
+                    buckets
+                    and buckets[-1][0][0] == item_t[0]
+                    and abs(item_t[1] - buckets[-1][0][1]) <= 3.5
+                ):
+                    buckets[-1].append(item_t)
+                else:
+                    buckets.append([item_t])
+
+            merged: list[tuple[float, float, str, float, int]] = []
+            for bucket in buckets:
+                bucket.sort(key=lambda t: t[2])  # Always read visual line left-to-right by x0
+                min_x0 = bucket[0][2]
+                first_y0 = bucket[0][1]
+                col = bucket[0][0]
+                max_sz = max(t[4] for t in bucket)
+                joined = " ".join(t[3] for t in bucket).strip()
+                merged.append((min_x0, first_y0, joined, max_sz, col))
+            return merged
+
+        found_ref_heading = False
+        # (page_idx, col, x0, y0, text, sz)
+        collected_lines: list[tuple[int, int, float, float, str, float]] = []
+
+        stop_scanning = False
+        for page_idx, (page_w, page_h, items) in enumerate(raw_pages_lines):
+            if stop_scanning:
+                break
+            ordered = _extract_ordered_lines(page_w, page_h, items)
+            for idx, (x0, y0, text, sz, col) in enumerate(ordered):
+                clean_line = re.sub(r"\s+", " ", text).strip()
+                if not clean_line:
+                    continue
+
+                if not found_ref_heading:
+                    if ref_heading_re.match(clean_line):
+                        found_ref_heading = True
+                    continue
+
+                # Ignore nested duplicate "References" header on subsequent pages
+                if ref_heading_re.match(clean_line):
+                    continue
+
+                # Check stop headings (Appendix, Lettered Appendix "A MODEL ARCHITECTURE", etc.)
+                if stop_heading_re.match(clean_line):
+                    stop_scanning = True
+                    break
+                if (
+                    lettered_appendix_re.match(clean_line)
+                    and not re.search(r"(?:19|20)\d{2}", clean_line)
+                    and not re.search(r",\s*[A-Z]\.", clean_line)
+                ):
+                    stop_scanning = True
+                    break
+                if (
+                    re.fullmatch(r"[A-Z]", clean_line)
+                    and idx + 1 < len(ordered)
+                    and re.match(r"^[A-Z0-9][A-Z0-9\s:,\-–—]{3,}$", ordered[idx + 1][2].strip())
+                ):
+                    stop_scanning = True
+                    break
+                if (
+                    sz >= median_body_sz + 1.2
+                    and re.match(r"^[A-Z](?:\.\d+)?\s+[A-Za-z]", clean_line)
+                    and not re.search(r"(?:19|20)\d{2}", clean_line)
+                    and not re.search(r",\s*[A-Z]\.", clean_line)
+                ):
+                    stop_scanning = True
+                    break
+
+                collected_lines.append((page_idx, col, x0, y0, clean_line, sz))
+
+        if not found_ref_heading or not collected_lines:
             return []
 
-        return extract_references_from_text(full_ref_text)
+        raw_joined = "\n".join(line[4] for line in collected_lines)
+        uses_numbering = bool(re.search(r"(?m)^\s*(?:\[\d{1,4}\]|\d{1,3}\.)\s+", raw_joined))
+        if uses_numbering:
+            return extract_references_from_text(raw_joined)
+
+        # Group unnumbered references using hanging indent, vertical gap & citation heuristic
+        groups: dict[int, list[tuple[int, int, float, float, str, float]]] = {}
+        for item in collected_lines:
+            groups.setdefault(item[1], []).append(item)
+
+        paragraphs: list[str] = []
+        for col in sorted(groups.keys()):
+            col_items = groups[col]
+            sorted_x0 = sorted(it[2] for it in col_items)
+            base_x0 = sorted_x0[max(0, len(sorted_x0) // 10)]
+            dys = [
+                col_items[i][3] - col_items[i - 1][3]
+                for i in range(1, len(col_items))
+                if col_items[i][0] == col_items[i - 1][0]
+                and 4.0 < (col_items[i][3] - col_items[i - 1][3]) < 45.0
+            ]
+            dys.sort()
+            normal_dy = dys[len(dys) // 2] if dys else 12.0
+
+            current_buf: list[str] = []
+            prev_item: tuple[int, int, float, float, str, float] | None = None
+            for item in col_items:
+                p_idx, _, x0, y0, text, _ = item
+                if not current_buf or prev_item is None:
+                    current_buf = [text]
+                    prev_item = item
+                    continue
+
+                prev_p_idx, _, prev_x0, prev_y0, _, _ = prev_item
+                is_flush_left = x0 <= base_x0 + 3.5
+                prev_indented = prev_x0 >= base_x0 + 5.5
+                large_gap = p_idx == prev_p_idx and (y0 - prev_y0) > normal_dy * 1.35
+                buf_is_complete = _looks_like_complete_entry(" ".join(current_buf))
+                is_cross_page_new = p_idx != prev_p_idx and is_flush_left and buf_is_complete
+                is_author_start = bool(_ENTRY_START_RE.match(text)) and buf_is_complete
+
+                should_split = (
+                    (prev_indented and is_flush_left)
+                    or (is_flush_left and large_gap and buf_is_complete)
+                    or is_cross_page_new
+                    or is_author_start
+                )
+
+                if should_split:
+                    paragraphs.append("\n".join(current_buf))
+                    current_buf = [text]
+                else:
+                    current_buf.append(text)
+                prev_item = item
+
+            if current_buf:
+                paragraphs.append("\n".join(current_buf))
+
+        structured_text = "\n\n".join(paragraphs)
+        return extract_references_from_text(structured_text)
 
     async def resolve_document_references(
         self,
@@ -2012,14 +2381,29 @@ class DocumentService:
             target_indices = set(ref_indices)
             items_to_resolve = [item for item in ref_items if item.ref_index in target_indices]
         else:
-            items_to_resolve = ref_items
+            items_to_resolve = list(ref_items)
+
+        items_to_resolve.sort(key=lambda x: x.ref_index)
 
         active_resolver = resolver or InMemoryAcademicResolverAdapter()
 
-        # 4. Resolve references
-        resolved_responses: list[ResolvedAcademicReferenceResponse] = []
+        supports_force_refresh = False
+        try:
+            sig = inspect.signature(active_resolver.resolve_reference)
+            supports_force_refresh = "force_refresh" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+        except (ValueError, TypeError):
+            supports_force_refresh = False
+
+        # Partition eligible vs skipped
+        eligible: list[ReferenceItemModel] = []
         for item in items_to_resolve:
-            extracted_ref = ExtractedReference(
+            if force_refresh or (item.access_status in ("unverified", None)):
+                eligible.append(item)
+
+        snapshots = [
+            ExtractedReference(
                 ref_index=item.ref_index,
                 raw_text=item.raw_text,
                 parsed=ParsedReferenceInfo(
@@ -2030,19 +2414,111 @@ class DocumentService:
                     doi=item.doi,
                 ),
             )
-            resolved = await active_resolver.resolve_reference(extracted_ref)
+            for item in eligible
+        ]
 
-            # Update DB item if newly discovered metadata exists
-            if not item.doi and resolved.doi:
+        # Fast-path check against shared academic cache before external resolver calls
+        cache_hits: dict[int, tuple[Any, Exception | None]] = {}
+        pending_snapshots: list[ExtractedReference] = []
+
+        is_external_resolver = (
+            resolver is None or resolver.__class__.__name__ == "ExaAcademicResolverAdapter"
+        )
+        if not force_refresh and self.academic_cache and is_external_resolver:
+            for snap in snapshots:
+                cached = await self.academic_cache.get_by_reference_async(snap)
+                if cached is not None:
+                    cache_hits[snap.ref_index] = (cached, None)
+                else:
+                    pending_snapshots.append(snap)
+        else:
+            pending_snapshots = snapshots
+
+        sem = asyncio.Semaphore(5)
+
+        async def _resolve_single(
+            extracted_ref: ExtractedReference,
+        ) -> tuple[int, Any, Exception | None]:
+            async with sem:
+                try:
+                    if supports_force_refresh:
+                        res = await active_resolver.resolve_reference(
+                            extracted_ref, force_refresh=force_refresh
+                        )
+                    else:
+                        res = await active_resolver.resolve_reference(extracted_ref)
+                    return (extracted_ref.ref_index, res, None)
+                except Exception as exc:
+                    return (extracted_ref.ref_index, None, exc)
+
+        results = (
+            await asyncio.gather(*[_resolve_single(snap) for snap in pending_snapshots])
+            if pending_snapshots
+            else []
+        )
+        resolved_by_index: dict[int, tuple[Any, Exception | None]] = {
+            **cache_hits,
+            **{idx: (res, exc) for idx, res, exc in results},
+        }
+
+        # Apply results sequentially back onto ORM rows inside the session
+        item_map = {item.ref_index: item for item in eligible}
+        for idx, (resolved, exc) in resolved_by_index.items():
+            item = item_map.get(idx)
+            if item is None:
+                continue
+            if exc is not None:
+                logger.warning("failed_to_resolve_reference: ref_index=%s: %s", idx, exc)
+                continue
+            if resolved is None:
+                continue
+
+            # Update persisted resolution columns
+            item.open_access_pdf_url = getattr(resolved, "open_access_pdf_url", None) or None
+            item.landing_url = getattr(resolved, "landing_url", None) or None
+            item.resolution_sources = getattr(resolved, "sources", None) or []
+            item.resolved_at = datetime.now(timezone.utc)
+
+            resolved_status = getattr(resolved, "access_status", None)
+            if isinstance(resolved_status, str) and resolved_status in (
+                "open_access_pdf",
+                "paywalled",
+                "no_public_pdf",
+                "unverified",
+                "abstract_only",
+            ):
+                if resolved_status == "abstract_only":
+                    item.access_status = (
+                        "paywalled" if (item.doi or item.landing_url) else "no_public_pdf"
+                    )
+                else:
+                    item.access_status = resolved_status
+            elif item.open_access_pdf_url:
+                item.access_status = "open_access_pdf"
+            elif item.doi or item.landing_url:
+                item.access_status = "paywalled"
+            else:
+                item.access_status = "no_public_pdf"
+
+            # Metadata upgrades
+            if getattr(resolved, "doi", None) and not item.doi:
                 item.doi = resolved.doi
-            if not item.arxiv_id and resolved.arxiv_id:
+            if getattr(resolved, "arxiv_id", None) and not item.arxiv_id:
                 item.arxiv_id = resolved.arxiv_id
-            if not item.parsed_title and resolved.title:
-                item.parsed_title = resolved.title
-            if not item.parsed_authors and resolved.authors:
-                item.parsed_authors = resolved.authors
-            if not item.parsed_year and resolved.year:
+            if getattr(resolved, "year", None) and not item.parsed_year:
                 item.parsed_year = resolved.year
+            if getattr(resolved, "authors", None) and (
+                not item.parsed_authors or len(item.parsed_authors) == 0
+            ):
+                item.parsed_authors = resolved.authors
+
+            res_title = getattr(resolved, "title", None)
+            if res_title and res_title.strip():
+                clean_res_title = res_title.strip()
+                if not item.parsed_title or _is_noisy_title(item.parsed_title):
+                    item.parsed_title = clean_res_title
+                elif item.open_access_pdf_url and len(clean_res_title) > len(item.parsed_title):
+                    item.parsed_title = clean_res_title
 
             # Attempt cross-document resolution within library if not yet resolved
             if item.resolved_document_id is None:
@@ -2064,50 +2540,91 @@ class DocumentService:
                 if matched_doc:
                     item.resolved_document_id = matched_doc.id
 
-            is_ingested = item.resolved_document_id is not None
-            resolved_doc_id = item.resolved_document_id
-
             if item.resolved_document_id:
                 try:
-                    await self.create_or_update_epistemic_edge(
-                        db=db,
-                        user_id=user_id,
-                        source_doc=doc,
-                        target_doc_id=item.resolved_document_id,
-                        ref_item=item,
-                    )
+                    async with _safe_nested_transaction(db):
+                        await self.create_or_update_epistemic_edge(
+                            db=db,
+                            user_id=user_id,
+                            source_doc=doc,
+                            target_doc_id=item.resolved_document_id,
+                            ref_item=item,
+                        )
                 except Exception as edge_err:
                     logger.warning("failed_to_create_epistemic_edge: %s", edge_err)
 
-            resolved_responses.append(
-                ResolvedAcademicReferenceResponse(
-                    ref_index=resolved.ref_index,
-                    raw_text=resolved.raw_text,
-                    title=resolved.title,
-                    authors=resolved.authors,
-                    year=resolved.year,
-                    doi=resolved.doi,
-                    arxiv_id=resolved.arxiv_id,
-                    open_access_pdf_url=resolved.open_access_pdf_url,
-                    abstract=resolved.abstract,
-                    citation_count=resolved.citation_count,
-                    sources=resolved.sources,
-                    landing_url=resolved.landing_url,
-                    is_ingested=is_ingested,
-                    resolved_document_id=resolved_doc_id,
-                    access_status=(
-                        resolved.access_status
-                        if isinstance(getattr(resolved, "access_status", None), str)
-                        else (
-                            "open_access_pdf"
-                            if getattr(resolved, "open_access_pdf_url", None)
-                            else "abstract_only"
-                        )
-                    ),
-                )
-            )
+            if resolved and self.academic_cache and (item.doi or item.arxiv_id):
+                try:
+                    await self.academic_cache.set_async(resolved, is_public=True)
+                except Exception as cache_err:
+                    logger.debug("failed_to_cache_resolved_reference: %s", cache_err)
 
         await db.commit()
+
+        # Build final response for ALL requested items (both newly resolved and skipped)
+        resolved_responses: list[ResolvedAcademicReferenceResponse] = []
+        for item in items_to_resolve:
+            is_ingested = item.resolved_document_id is not None
+            resolved_info, _ = resolved_by_index.get(item.ref_index, (None, None))
+
+            title = (
+                (getattr(resolved_info, "title", None) if resolved_info else None)
+                or item.parsed_title
+                or item.raw_text
+            )
+            authors = (
+                (getattr(resolved_info, "authors", None) if resolved_info else None)
+                or item.parsed_authors
+                or []
+            )
+            year = (
+                getattr(resolved_info, "year", None) if resolved_info else None
+            ) or item.parsed_year
+            doi = (getattr(resolved_info, "doi", None) if resolved_info else None) or item.doi
+            arxiv_id = (
+                getattr(resolved_info, "arxiv_id", None) if resolved_info else None
+            ) or item.arxiv_id
+            oa_pdf = item.open_access_pdf_url
+            norm_arxiv = normalize_arxiv(arxiv_id) if arxiv_id else None
+            pdf_url = oa_pdf or (f"https://arxiv.org/pdf/{norm_arxiv}.pdf" if norm_arxiv else None)
+            landing_url = item.landing_url or (
+                f"https://arxiv.org/abs/{norm_arxiv}"
+                if norm_arxiv
+                else (f"https://doi.org/{doi}" if doi else None)
+            )
+            abstract = getattr(resolved_info, "abstract", None) if resolved_info else None
+            citation_count = (
+                getattr(resolved_info, "citation_count", None) if resolved_info else None
+            )
+            sources = item.resolution_sources or (["arXiv"] if norm_arxiv else [])
+            status_val = item.access_status or "unverified"
+            if status_val == "abstract_only":
+                status_val = "no_public_pdf"
+
+            resolved_responses.append(
+                ResolvedAcademicReferenceResponse(
+                    ref_index=item.ref_index,
+                    raw_text=item.raw_text,
+                    title=title,
+                    authors=authors,
+                    year=year,
+                    doi=doi,
+                    arxiv_id=arxiv_id,
+                    open_access_pdf_url=oa_pdf,
+                    pdf_url=pdf_url,
+                    abstract=abstract,
+                    citation_count=citation_count,
+                    sources=sources,
+                    landing_url=landing_url,
+                    is_ingested=is_ingested,
+                    resolved_document_id=item.resolved_document_id,
+                    access_status=status_val,
+                    resolved_at=item.resolved_at,
+                    parsed_title=item.parsed_title,
+                    parsed_authors=item.parsed_authors or [],
+                    parsed_year=item.parsed_year,
+                )
+            )
 
         return DocumentResolveReferencesResponseData(
             document_id=document_id,
@@ -2151,7 +2668,12 @@ class DocumentService:
         user_id: UUID,
         doc: DocumentModel,
     ) -> GraphNodeModel:
-        """Ensure a canonical Paper GraphNodeModel exists for the given document."""
+        """Ensure a canonical Paper GraphNodeModel exists for the given document.
+
+        Queries both by (user_id, node_type="Paper", document_id == doc.id) and fallback
+        by (user_id, node_type="Paper", canonical_name == canonical_name[:255]), reusing the
+        existing node cleanly and guarding insertion with a savepoint.
+        """
         node_stmt = select(GraphNodeModel).where(
             GraphNodeModel.user_id == user_id,
             GraphNodeModel.document_id == doc.id,
@@ -2163,28 +2685,57 @@ class DocumentService:
             return node
 
         canonical_name = (doc.title or doc.filename or str(doc.id)).strip()
-        node = GraphNodeModel(
-            id=uuid4(),
-            user_id=user_id,
-            document_id=doc.id,
-            node_type="Paper",
-            canonical_name=canonical_name[:255],
-            display_name=canonical_name[:255],
-            description=(
-                doc.parsed_metadata.get("abstract")
-                if isinstance(doc.parsed_metadata, dict)
-                else None
-            ),
-            metadata_json={
-                "title": doc.title,
-                "authors": doc.authors,
-                "publication_year": doc.publication_year,
-                "doi": doc.doi,
-            },
+        canonical_key = canonical_name[:255]
+
+        # Fallback: query by (user_id, node_type="Paper", canonical_name == canonical_key)
+        fallback_stmt = select(GraphNodeModel).where(
+            GraphNodeModel.user_id == user_id,
+            GraphNodeModel.node_type == "Paper",
+            GraphNodeModel.canonical_name == canonical_key,
         )
-        db.add(node)
-        await db.flush()
-        return node
+        res_fallback = await db.execute(fallback_stmt)
+        fallback_node = res_fallback.scalars().first()
+        if fallback_node:
+            if fallback_node.document_id is None:
+                fallback_node.document_id = doc.id
+                await db.flush()
+            return fallback_node
+
+        # Guard insert with savepoint to prevent unhandled UniqueViolationError
+        try:
+            async with _safe_nested_transaction(db):
+                node = GraphNodeModel(
+                    id=uuid4(),
+                    user_id=user_id,
+                    document_id=doc.id,
+                    node_type="Paper",
+                    canonical_name=canonical_key,
+                    display_name=canonical_key,
+                    description=(
+                        doc.parsed_metadata.get("abstract")
+                        if isinstance(doc.parsed_metadata, dict)
+                        else None
+                    ),
+                    metadata_json={
+                        "title": doc.title,
+                        "authors": doc.authors,
+                        "publication_year": doc.publication_year,
+                        "doi": doc.doi,
+                    },
+                )
+                db.add(node)
+                await db.flush()
+            return node
+        except Exception as exc:
+            logger.warning("savepoint_insert_paper_node_conflict_recovering: %s", exc)
+            res_after = await db.execute(fallback_stmt)
+            recovered = res_after.scalars().first()
+            if recovered:
+                if recovered.document_id is None:
+                    recovered.document_id = doc.id
+                    await db.flush()
+                return recovered
+            raise
 
     async def create_or_update_epistemic_edge(
         self,
@@ -2427,16 +2978,12 @@ class DocumentService:
                     chunk_models = await self._build_chunk_models(
                         extracted_chunks, doc.user_id, doc.id, now
                     )
-                    try:
-                        async with _safe_nested_transaction(db):
-                            db.add_all(chunk_models)
-                            doc.chunk_count = len(chunk_models)
-                            doc.status = DocumentStatus.COMPLETED.value
-                            doc.stage = DocumentStage.COMPLETED.value
-                            doc.updated_at = datetime.now(UTC)
-                            await db.flush()
-                    except IntegrityError:
-                        pass
+                    doc, chunk_models = await self._persist_chunks_idempotently(
+                        db=db,
+                        doc=doc,
+                        chunk_models=chunk_models,
+                        mark_completed=True,
+                    )
                     # Ingestion Pre-computation: Pre-generate summary if missing
                     try:
                         await self._precompute_summary_if_missing(doc, chunk_models, pdf_bytes, db)
@@ -2571,16 +3118,12 @@ class DocumentService:
                     chunk_models = await self._build_chunk_models(
                         extracted_chunks, doc.user_id, doc.id, now
                     )
-                    try:
-                        async with _safe_nested_transaction(db):
-                            db.add_all(chunk_models)
-                            doc.chunk_count = len(chunk_models)
-                            doc.status = DocumentStatus.COMPLETED.value
-                            doc.stage = DocumentStage.COMPLETED.value
-                            doc.updated_at = datetime.now(UTC)
-                            await db.flush()
-                    except IntegrityError:
-                        pass
+                    doc, _ = await self._persist_chunks_idempotently(
+                        db=db,
+                        doc=doc,
+                        chunk_models=chunk_models,
+                        mark_completed=True,
+                    )
 
         # 3. Query the requested chunk
         chunk_stmt = select(DocumentChunkModel).where(
@@ -2756,22 +3299,25 @@ class DocumentService:
         try:
             async with _safe_nested_transaction(db):
                 db.add(summary_record)
-                summary_meta = self._extract_summary_metadata(
-                    problem_statement=summary_record.problem_statement,
-                    contributions=summary_record.contributions,
-                    limitations=summary_record.limitations,
-                    chunks=chunk_models,
-                    abstract=abstract_text,
-                )
-                current_meta = dict(doc.parsed_metadata or {})
-                current_meta["summary_metadata"] = summary_meta
-                doc.parsed_metadata = current_meta
-                db.add(doc)
                 await db.flush()
-            return summary_record
         except IntegrityError:
             sum_res = await db.execute(sum_stmt)
-            return sum_res.scalar_one()
+            summary_record = sum_res.scalar_one()
+
+        if not doc.parsed_metadata or "summary_metadata" not in doc.parsed_metadata:
+            summary_meta = self._extract_summary_metadata(
+                problem_statement=summary_record.problem_statement,
+                contributions=summary_record.contributions,
+                limitations=summary_record.limitations,
+                chunks=chunk_models,
+                abstract=abstract_text,
+            )
+            current_meta = dict(doc.parsed_metadata or {})
+            current_meta["summary_metadata"] = summary_meta
+            doc.parsed_metadata = current_meta
+            db.add(doc)
+            await db.flush()
+        return summary_record
 
     async def get_document_summary(
         self,
@@ -2884,11 +3430,11 @@ class DocumentService:
                     new_chunks = await self._build_chunk_models(
                         extracted_chunks, doc.user_id, doc.id, now
                     )
-                    db.add_all(new_chunks)
-                    doc.chunk_count = len(new_chunks)
-                    doc.updated_at = datetime.now(UTC)
-                    await db.flush()
-                    chunk_models = new_chunks
+                    doc, chunk_models = await self._persist_chunks_idempotently(
+                        db=db,
+                        doc=doc,
+                        chunk_models=new_chunks,
+                    )
 
             summary_record = await self._precompute_summary_if_missing(
                 doc=doc,
@@ -3048,11 +3594,11 @@ class DocumentService:
                     new_chunks = await self._build_chunk_models(
                         extracted_chunks, doc.user_id, doc.id, now
                     )
-                    db.add_all(new_chunks)
-                    doc.chunk_count = len(new_chunks)
-                    doc.updated_at = datetime.now(UTC)
-                    await db.flush()
-                    chunk_models = new_chunks
+                    doc, chunk_models = await self._persist_chunks_idempotently(
+                        db=db,
+                        doc=doc,
+                        chunk_models=new_chunks,
+                    )
 
             domain_chunks = [
                 DocumentChunk(

@@ -1,464 +1,463 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
-  FolderArchive,
+  X,
   UploadCloud,
-  FileCode,
   Image as ImageIcon,
-  BookOpen,
   FileText,
+  BookOpen,
+  FolderOpen,
   Copy,
   Check,
-  X,
   Loader2,
-  Plus,
   AlertCircle,
 } from "lucide-react";
+import type { DraftAsset, WorkspaceFileNode } from "../types";
 import { useWritingStore } from "../stores/useWritingStore";
-import { draftsApi } from "../api/draftsApi";
-import { formatBytes, generateLatexSnippet } from "../lib/assetUtils";
-import type { DraftAsset, DraftAssetType, CreateDraftAssetRequest } from "../types";
+import {
+  formatBytes,
+  generateLatexSnippet,
+  validateRepoUploadFiles,
+  type RepoUploadEntry,
+} from "../lib/assetUtils";
+import {
+  collectDroppedEntries,
+  flattenWorkspaceProjectFiles,
+  uploadWorkspaceEntries,
+} from "../lib/dropUploadUtils";
 import { cn } from "@/lib/utils";
 
-export interface DraftAssetManagementModalProps {
+interface DraftAssetManagementModalProps {
   isOpen?: boolean;
   onClose?: () => void;
-  onInsertLatex?: (snippet: string) => void;
   draftId?: string;
+  targetDir?: string;
+  onInsertLatex?: (snippet: string) => void;
+}
+
+type FilterCategory = "all" | "image" | "tex" | "bibtex" | "other";
+
+function toSnippetAsset(node: WorkspaceFileNode, draftId: string): DraftAsset {
+  const ext = node.path.split(".").pop()?.toLowerCase() || "";
+  const isImg = ["png", "jpg", "jpeg", "webp", "eps"].includes(ext);
+  const isBib = ext === "bib";
+  return {
+    id: node.path,
+    draft_id: draftId,
+    asset_type: isImg ? "image" : isBib ? "bibtex" : "supplementary",
+    filename: node.path,
+    file_size_bytes: node.size ?? 0,
+    created_at: node.updated_at || "",
+  };
 }
 
 export function DraftAssetManagementModal({
-  isOpen,
-  onClose,
-  onInsertLatex,
+  isOpen: propIsOpen,
+  onClose: propOnClose,
   draftId: propDraftId,
+  targetDir: propTargetDir,
 }: DraftAssetManagementModalProps) {
-  const storeIsOpen = useWritingStore((s) => s.isAssetModalOpen);
-  const storeClose = useWritingStore((s) => s.closeAssetModal);
   const activeDraftId = useWritingStore((s) => s.activeDraftId);
-  const editorContent = useWritingStore((s) => s.editorContent);
-  const setEditorContent = useWritingStore((s) => s.setEditorContent);
-  const selectionRange = useWritingStore((s) => s.selectionRange);
+  const isAssetModalOpen = useWritingStore((s) => s.isAssetModalOpen);
+  const storeTargetDir = useWritingStore((s) => s.assetModalTargetDir);
+  const closeAssetModal = useWritingStore((s) => s.closeAssetModal);
+  const workspaceFiles = useWritingStore((s) => s.workspaceFiles);
+  const fetchWorkspaceFiles = useWritingStore((s) => s.fetchWorkspaceFiles);
 
-  const effectiveIsOpen = isOpen !== undefined ? isOpen : storeIsOpen;
-  const effectiveClose = onClose || storeClose;
-  const effectiveDraftId = propDraftId || activeDraftId;
+  const isOpen = propIsOpen ?? isAssetModalOpen;
+  const onClose = propOnClose ?? closeAssetModal;
+  const effectiveDraftId = propDraftId ?? activeDraftId;
+  const effectiveTargetDir = (propTargetDir ?? storeTargetDir)
+    .trim()
+    .replace(/^\/+|\/+$/g, "");
 
-  const [assets, setAssets] = useState<DraftAsset[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const [copiedAssetId, setCopiedAssetId] = useState<string | null>(null);
-  const [selectedFilter, setSelectedFilter] = useState<string>("all");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [filterCategory, setFilterCategory] = useState<FilterCategory>("all");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    let ignore = false;
-    if (effectiveIsOpen && effectiveDraftId) {
-      draftsApi
-        .listAssets(effectiveDraftId)
-        .then((res) => {
-          if (!ignore) {
-            setAssets(res.items || []);
-            setIsLoading(false);
-          }
-        })
-        .catch((err) => {
-          if (!ignore) {
-            console.error("Failed to list draft assets:", err);
-            setErrorMessage("Không thể tải danh sách assets. Vui lòng thử lại.");
-            setIsLoading(false);
-          }
-        });
-    }
-    return () => {
-      ignore = true;
-    };
-  }, [effectiveIsOpen, effectiveDraftId]);
+  const projectFiles = useMemo(
+    () => flattenWorkspaceProjectFiles(workspaceFiles),
+    [workspaceFiles]
+  );
 
-  // Keyboard shortcut: ESC to close
   useEffect(() => {
-    if (!effectiveIsOpen) return;
+    if (!isOpen || !effectiveDraftId) return;
+
+    let isMounted = true;
+    async function loadWorkspaceFiles() {
+      setIsLoading(true);
+      setErrorMessage(null);
+      try {
+        await fetchWorkspaceFiles(effectiveDraftId);
+      } catch (err) {
+        if (isMounted) {
+          console.error("Failed to list workspace files:", err);
+          setErrorMessage("Không thể tải danh sách tệp dự án. Vui lòng thử lại.");
+        }
+      } finally {
+        if (isMounted) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    void loadWorkspaceFiles();
+    return () => {
+      isMounted = false;
+    };
+  }, [isOpen, effectiveDraftId, fetchWorkspaceFiles]);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") effectiveClose();
+      if (e.key === "Escape" && isOpen) {
+        onClose();
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [effectiveIsOpen, effectiveClose]);
+  }, [isOpen, onClose]);
 
-  // Determine asset_type from filename
-  const getAssetTypeFromFilename = (filename: string): DraftAssetType => {
-    const ext = filename.split(".").pop()?.toLowerCase();
-    if (["png", "jpg", "jpeg", "webp"].includes(ext || "")) return "image";
-    if (ext === "bib") return "bibtex";
-    return "supplementary";
-  };
+  if (!isOpen) return null;
 
-  // Batch upload handler
-  const handleUploadFiles = async (files: FileList | File[]) => {
-    if (!effectiveDraftId) return;
-    const fileList = Array.from(files);
-    if (fileList.length === 0) return;
-
-    // Validate extension (.png, .pdf, .bib, .cls, .sty, .jpg, .jpeg)
-    const allowed = ["png", "jpg", "jpeg", "webp", "pdf", "bib", "cls", "sty", "tex", "csv"];
-    const invalidFile = fileList.find((f) => {
-      const ext = f.name.split(".").pop()?.toLowerCase() || "";
-      return !allowed.includes(ext);
-    });
-
-    if (invalidFile) {
-      const ext = invalidFile.name.split(".").pop()?.toLowerCase() || "";
-      setErrorMessage(
-        `Định dạng .${ext} (${invalidFile.name}) không được hỗ trợ. Vui lòng tải lên tệp (.png, .pdf, .bib, .cls, .sty).`
-      );
+  const handleUploadEntries = async (rawEntries: RepoUploadEntry[]) => {
+    if (!effectiveDraftId) {
+      setErrorMessage("Vui lòng chọn hoặc lưu bản thảo trước khi tải tài nguyên lên.");
       return;
     }
 
+    const preCheck = validateRepoUploadFiles(rawEntries);
+    if (preCheck.rejected.length > 0) {
+      const preview = preCheck.rejected
+        .slice(0, 3)
+        .map((r) => `${r.relpath} (${r.reason})`)
+        .join("; ");
+      const suffix =
+        preCheck.rejected.length > 3 ? ` và ${preCheck.rejected.length - 3} tệp khác` : "";
+      setErrorMessage(
+        `Từ chối tải lên vì chứa tệp không được LaTeX hỗ trợ: ${preview}${suffix}.`
+      );
+      return;
+    }
+    if (preCheck.accepted.length === 0) {
+      setErrorMessage("Không tìm thấy tệp LaTeX hợp lệ trong lựa chọn của bạn.");
+      return;
+    }
+
+    setIsUploading(true);
+    setErrorMessage(null);
     try {
-      setIsUploading(true);
-      setErrorMessage(null);
-
-      const uploadTasks = fileList.map(async (file) => {
-        const base64 = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => {
-            const res = reader.result as string;
-            const commaIndex = res.indexOf(",");
-            resolve(commaIndex !== -1 ? res.slice(commaIndex + 1) : res);
-          };
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
-        });
-
-        const assetType = getAssetTypeFromFilename(file.name);
-        const nameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
-        const payload: CreateDraftAssetRequest = {
-          asset_type: assetType,
-          filename: file.name,
-          content_base64: base64,
-          caption: assetType === "image" ? `Biểu đồ ${file.name}` : undefined,
-          latex_label: assetType === "image" ? `fig:${nameWithoutExt}` : undefined,
-        };
-
-        return await draftsApi.createAsset(effectiveDraftId, payload);
+      await uploadWorkspaceEntries(effectiveDraftId, preCheck.accepted, effectiveTargetDir, 4, {
+        preValidated: true,
       });
 
-      const uploadedAssets = await Promise.all(uploadTasks);
-      setAssets((prev) => [...uploadedAssets, ...prev]);
+      await fetchWorkspaceFiles(effectiveDraftId);
     } catch (err) {
-      console.error("Failed to upload draft assets:", err);
-      setErrorMessage("Tải lên asset thất bại. Vui lòng kiểm tra lại tệp.");
+      console.error("Failed to upload workspace files:", err);
+      const errDetail =
+        (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error
+          ?.message ||
+        "Tải lên thất bại. Vui lòng kiểm tra định dạng hoặc giới hạn dung lượng (tối đa 25MB).";
+      setErrorMessage(errDetail);
     } finally {
       setIsUploading(false);
     }
   };
 
-  // Drag and drop handlers
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (fileList && fileList.length > 0) {
+      const entries: RepoUploadEntry[] = Array.from(fileList).map((file) => ({
+        file,
+        relpath: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
+      }));
+      void handleUploadEntries(entries);
+    }
+    e.target.value = "";
+  };
+
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
-    e.stopPropagation();
     setIsDragging(true);
   };
 
   const handleDragLeave = (e: React.DragEvent) => {
     e.preventDefault();
-    e.stopPropagation();
     setIsDragging(false);
   };
 
-  const handleDrop = (e: React.DragEvent) => {
+  const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
-    e.stopPropagation();
     setIsDragging(false);
-
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      handleUploadFiles(e.dataTransfer.files);
+    const entries = await collectDroppedEntries(e.dataTransfer);
+    if (entries.length > 0) {
+      await handleUploadEntries(entries);
     }
   };
 
-  // Copy LaTeX code to clipboard
-  const handleCopySnippet = (asset: DraftAsset) => {
-    const snippet = generateLatexSnippet(asset);
-    navigator.clipboard.writeText(snippet);
-    setCopiedAssetId(asset.id);
-    setTimeout(() => setCopiedAssetId(null), 2000);
-  };
-
-  // Insert LaTeX snippet directly into editor
-  const handleInsertIntoEditor = (asset: DraftAsset) => {
-    const snippet = `\n${generateLatexSnippet(asset)}\n`;
-    if (onInsertLatex) {
-      onInsertLatex(snippet);
-    } else {
-      const pos = selectionRange ? selectionRange.start : editorContent.length;
-      const safePos = Math.min(Math.max(0, pos), editorContent.length);
-      const updated =
-        editorContent.slice(0, safePos) + snippet + editorContent.slice(safePos);
-      setEditorContent(updated);
+  const handleCopyText = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Fallback ignored in jsdom
     }
-    effectiveClose();
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1800);
   };
 
-  if (!effectiveIsOpen) return null;
-
-  const filteredAssets = assets.filter((asset) => {
-    if (selectedFilter === "all") return true;
-    if (selectedFilter === "image") return asset.asset_type === "image";
-    if (selectedFilter === "bibtex") return asset.asset_type === "bibtex";
-    if (selectedFilter === "other")
-      return asset.asset_type !== "image" && asset.asset_type !== "bibtex";
+  const filteredFiles = projectFiles.filter((file) => {
+    if (filterCategory === "all") return true;
+    const ext = file.path.split(".").pop()?.toLowerCase() || "";
+    if (filterCategory === "image") {
+      return ["png", "jpg", "jpeg", "webp", "eps"].includes(ext);
+    }
+    if (filterCategory === "tex") {
+      return ext === "tex";
+    }
+    if (filterCategory === "bibtex") {
+      return ext === "bib";
+    }
+    if (filterCategory === "other") {
+      return !["png", "jpg", "jpeg", "webp", "eps", "tex", "bib"].includes(ext);
+    }
     return true;
   });
 
   return (
     <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150"
       role="dialog"
       aria-modal="true"
-      aria-label="Quản lý assets học thuật của bản thảo"
+      aria-label="Quản lý tệp & thư mục dự án LaTeX"
       data-testid="draft-assets-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150 text-xs"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !isUploading) effectiveClose();
+        if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-4xl max-h-[85vh] bg-white dark:bg-[#181715] rounded-xl shadow-2xl border border-[#e2dcd2] dark:border-[#2e2b26] flex flex-col overflow-hidden">
+      <div className="w-full max-w-2xl bg-[#fbfaf8] dark:bg-[#191816] border border-[#dad4c8] dark:border-[#32302c] rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="h-12 px-5 border-b border-[#ece8df] dark:border-[#2a2824] flex items-center justify-between shrink-0 bg-[#fbf9f5] dark:bg-[#1f1d1a]">
-          <div className="flex items-center gap-2">
-            <FolderArchive className="w-4 h-4 text-coral-600 dark:text-coral-400" />
-            <span className="font-semibold text-sm text-ink dark:text-zinc-100 font-anthropic-serif">
-              <span aria-hidden="true">Quản lý Assets</span>
-              <span className="sr-only">Quản lý Assets Học Thuật (.png, .pdf, .bib, .cls, .sty)</span>
-            </span>
+        <div className="px-5 py-3.5 border-b border-[#dad4c8] dark:border-[#32302c] flex items-center justify-between gap-3 bg-[#fbf9f5] dark:bg-[#1f1e1b]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-[#f3eae5] dark:bg-[#2a2320] flex items-center justify-center text-[#c15f3e] shrink-0">
+              <FolderOpen className="w-4 h-4" />
+            </div>
+            <h2 className="text-sm font-semibold font-sans text-ink dark:text-zinc-100 shrink-0">
+              Project Files & Assets
+            </h2>
+            {effectiveTargetDir && (
+              <span
+                data-testid="upload-target-dir-badge"
+                title={`Target: ${effectiveTargetDir}/`}
+                className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#f3eae5] dark:bg-[#2a2320] text-[#c15f3e] dark:text-[#e08b6d] border border-[#e3cfc5] dark:border-[#42322b] truncate"
+              >
+                Target: {effectiveTargetDir}/
+              </span>
+            )}
+            {projectFiles.length > 0 && (
+              <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#ece8df] dark:bg-[#2a2723] text-muted dark:text-zinc-400 shrink-0">
+                {projectFiles.length} tệp
+              </span>
+            )}
           </div>
-
-          <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 rounded-full bg-zinc-200 dark:bg-zinc-800 text-[10px] font-mono text-zinc-700 dark:text-zinc-300">
-              {assets.length} tệp
-            </span>
-
-            <button
-              type="button"
-              onClick={effectiveClose}
-              disabled={isUploading}
-              aria-label="Đóng"
-              className="p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 cursor-pointer disabled:opacity-50"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-[#ece8df] dark:hover:bg-[#2a2723] transition-colors cursor-pointer"
+            title="Đóng"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
-        {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {/* Error Message */}
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {errorMessage && (
-            <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-300 flex items-center justify-between text-xs">
-              <div className="flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{errorMessage}</span>
-              </div>
+            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-700 dark:text-red-300 text-xs font-sans">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="flex-1 leading-relaxed">{errorMessage}</span>
               <button
                 type="button"
                 onClick={() => setErrorMessage(null)}
-                className="text-muted hover:text-ink"
+                className="text-red-500 hover:text-red-700 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
 
-          {/* Drag & Drop Upload Zone */}
+          {/* Unified Upload Dropzone */}
           <div
+            onClick={() => {
+              if (!isUploading) fileInputRef.current?.click();
+            }}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
-            onDrop={handleDrop}
+            onDrop={(e) => void handleDrop(e)}
             data-testid="asset-dropzone"
             className={cn(
-              "p-6 rounded-xl border-2 border-dashed transition-all flex flex-col items-center justify-center text-center cursor-pointer select-none",
+              "relative rounded-xl border-2 border-dashed transition-all p-6 flex flex-col items-center justify-center text-center cursor-pointer",
+              isUploading && "pointer-events-none opacity-75",
               isDragging
-                ? "border-coral-500 bg-coral-500/10 scale-[1.005]"
-                : "border-[#e2dcd2] dark:border-[#2e2b26] hover:border-coral-500/50 bg-[#faf8f5] dark:bg-[#1a1917]"
+                ? "border-[#c15f3e] bg-[#f8f3f0] dark:bg-[#2a201c]"
+                : "border-[#dad4c8] dark:border-[#32302c] hover:border-[#c15f3e]/60 bg-[#fdfcfa] dark:bg-[#1d1c19]"
             )}
-            onClick={() => fileInputRef.current?.click()}
           >
             <input
               ref={fileInputRef}
               type="file"
+              accept=".png,.jpg,.jpeg,.webp,.pdf,.eps,.bib,.cls,.sty,.tex,.bst,.zip"
               multiple
-              accept=".png,.jpg,.jpeg,.webp,.pdf,.bib,.cls,.sty,.tex"
-              onChange={(e) => {
-                if (e.target.files && e.target.files.length > 0) {
-                  handleUploadFiles(e.target.files);
-                  e.target.value = "";
-                }
-              }}
-              className="hidden"
+              onClick={(e) => e.stopPropagation()}
+              onChange={handleFileChange}
+              className="sr-only"
               data-testid="asset-file-input"
+              aria-label="Chọn tệp hoặc gói .zip tải lên"
             />
 
-            {isUploading ? (
-              <div className="flex flex-col items-center space-y-2 py-2">
-                <Loader2 className="w-8 h-8 text-coral-500 animate-spin" />
-                <span className="font-medium text-ink dark:text-zinc-200">
-                  Đang tải lên asset...
-                </span>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center space-y-1.5">
-                <div className="w-10 h-10 rounded-full bg-coral-500/10 flex items-center justify-center text-coral-600 dark:text-coral-400 mb-1">
-                  <UploadCloud className="w-5 h-5" />
-                </div>
-                <div className="font-medium text-ink dark:text-zinc-200">
-                  Kéo thả tệp vào đây, hoặc{" "}
-                  <span className="text-coral-600 dark:text-coral-400 underline">
-                    chọn từ máy tính
-                  </span>
-                </div>
-                <p className="text-[11px] text-muted dark:text-zinc-400">
-                  Hỗ trợ .png, .jpg, .bib, .cls, .sty, .pdf
-                </p>
-              </div>
-            )}
+            <div className="w-10 h-10 rounded-full bg-[#f3eae5] dark:bg-[#2a2320] flex items-center justify-center text-[#c15f3e] mb-2.5">
+              {isUploading ? (
+                <Loader2 className="w-5 h-5 animate-spin" />
+              ) : (
+                <UploadCloud className="w-5 h-5" />
+              )}
+            </div>
+            <p className="text-xs font-medium text-ink dark:text-zinc-200 mb-1.5">
+              {isUploading
+                ? "Đang kiểm tra bảo mật & lưu tài nguyên vào dự án..."
+                : "Drop files, folders, or .zip archives here — or click to browse"}
+            </p>
+            <p className="text-[11px] text-muted dark:text-zinc-500">
+              Chỉ hỗ trợ tệp LaTeX hợp lệ (.tex, .bib, .cls, .sty, .bst, .png, .jpg, .webp, .pdf, .eps) và .zip giải nén tự động.
+            </p>
           </div>
 
-          {/* Filter Bar & Asset List (Only shown when assets exist) */}
-          {assets.length > 0 && (
+          {/* Filter Bar & Workspace Project File List */}
+          {projectFiles.length > 0 && (
             <>
-              <div className="flex items-center justify-between border-b border-[#ece8df] dark:border-[#2a2824] pb-2 text-xs">
-                <div className="flex items-center gap-1.5">
-                  {[
-                    { id: "all", label: "Tất cả" },
-                    { id: "image", label: "Hình ảnh (.png/.jpg)" },
-                    { id: "bibtex", label: "Trích dẫn (.bib)" },
-                    { id: "other", label: "Khác (.cls/.sty/.pdf)" },
-                  ].map((tab) => (
+              <div className="flex items-center justify-between gap-2 border-b border-[#ece8df] dark:border-[#2a2824] pb-2">
+                <div className="flex items-center gap-1 flex-wrap">
+                  {(
+                    [
+                      { id: "all", label: "All" },
+                      { id: "image", label: "Images" },
+                      { id: "tex", label: "LaTeX (.tex)" },
+                      { id: "bibtex", label: "BibTeX" },
+                      { id: "other", label: "Styles & PDF" },
+                    ] as const
+                  ).map((tab) => (
                     <button
                       key={tab.id}
                       type="button"
-                      onClick={() => setSelectedFilter(tab.id)}
+                      onClick={() => setFilterCategory(tab.id)}
                       className={cn(
-                        "px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer text-[11px]",
-                        selectedFilter === tab.id
-                          ? "bg-coral-500/10 text-coral-600 dark:text-coral-400 font-semibold"
-                          : "text-muted hover:text-ink dark:text-zinc-400"
+                        "px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer",
+                        filterCategory === tab.id
+                          ? "bg-[#ece8df] dark:bg-[#2a2723] text-ink dark:text-zinc-100"
+                          : "text-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-200"
                       )}
                     >
                       {tab.label}
                     </button>
                   ))}
                 </div>
-
-                <span className="text-[11px] text-zinc-400">
-                  Hiển thị {filteredAssets.length} / {assets.length} tệp
+                <span className="text-[11px] text-muted dark:text-zinc-500 font-sans">
+                  {filteredFiles.length} / {projectFiles.length} tệp
                 </span>
               </div>
 
               {isLoading ? (
-                <div className="py-12 flex flex-col items-center justify-center text-zinc-400 space-y-2">
-                  <Loader2 className="w-6 h-6 animate-spin text-coral-500" />
-                  <span>Đang tải danh sách assets...</span>
+                <div className="py-10 flex items-center justify-center gap-2 text-xs text-muted dark:text-zinc-400">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#c15f3e]" />
+                  <span>Đang tải danh sách tệp dự án...</span>
                 </div>
-              ) : filteredAssets.length > 0 ? (
-                <div className="space-y-2.5" data-testid="asset-list-container">
-                  {filteredAssets.map((asset) => {
-                    const ext = asset.filename.split(".").pop()?.toLowerCase() || "";
-                    const isImage = ["png", "jpg", "jpeg", "webp"].includes(ext) || asset.asset_type === "image";
-                    const isBib = ext === "bib" || asset.asset_type === "bibtex";
-                    const isCopied = copiedAssetId === asset.id;
+              ) : (
+                <div className="space-y-2" data-testid="asset-list-container">
+                  {filteredFiles.map((file) => {
+                    const ext = file.path.split(".").pop()?.toLowerCase() || "";
+                    const isImg = ["png", "jpg", "jpeg", "webp", "eps"].includes(ext);
+                    const isBib = ext === "bib";
+                    const isCopiedPath = copiedKey === `path:${file.path}`;
+                    const isCopiedSnippet = copiedKey === `latex:${file.path}`;
 
                     return (
                       <div
-                        key={asset.id}
+                        key={file.path}
                         data-testid="asset-item-card"
-                        className="p-3 rounded-lg bg-[#faf8f5] dark:bg-[#1a1917] border border-[#e2dcd2] dark:border-[#2e2b26] flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-coral-500/40 transition-colors"
+                        className="group p-3 rounded-xl bg-white dark:bg-[#21201d] border border-[#e6e1d8] dark:border-[#32302c] hover:border-[#c15f3e]/40 transition-all flex items-center justify-between gap-3"
                       >
-                        {/* Left: Icon & Info */}
-                        <div className="flex items-start sm:items-center gap-3 min-w-0">
-                          <div className="w-9 h-9 rounded-lg bg-white dark:bg-[#252320] border border-[#e2dcd2] dark:border-[#2e2b26] flex items-center justify-center shrink-0">
-                            {isImage ? (
-                              <ImageIcon className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-8 h-8 rounded-lg bg-[#fbf9f5] dark:bg-[#2a2723] border border-[#ece8df] dark:border-[#35322e] flex items-center justify-center shrink-0">
+                            {isImg ? (
+                              <ImageIcon className="w-4 h-4 text-[#c15f3e]" />
                             ) : isBib ? (
-                              <BookOpen className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                            ) : ext === "pdf" ? (
-                              <FileText className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                              <BookOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                             ) : (
-                              <FileCode className="w-4 h-4 text-coral-600 dark:text-coral-400" />
+                              <FileText className="w-4 h-4 text-sky-600 dark:text-sky-400" />
                             )}
                           </div>
-
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
-                              <span className="font-semibold text-ink dark:text-zinc-100 font-mono truncate">
-                                {asset.filename}
+                              <span className="text-xs font-mono font-medium text-ink dark:text-zinc-100 truncate">
+                                {file.path}
                               </span>
-                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-200/60 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 font-mono">
-                                {formatBytes(asset.file_size_bytes)}
+                              <span className="text-[10px] font-mono text-muted dark:text-zinc-500 shrink-0">
+                                {formatBytes(file.size ?? 0)}
                               </span>
-                            </div>
-
-                            <div className="flex items-center gap-2 text-[11px] text-muted dark:text-zinc-400 mt-0.5">
-                              {asset.caption && (
-                                <span className="truncate italic">
-                                  "{asset.caption}"
-                                </span>
-                              )}
-                              {asset.latex_label && (
-                                <span className="font-mono text-[10px] text-coral-600 dark:text-coral-400 bg-coral-500/10 px-1 rounded">
-                                  \\ref&#123;{asset.latex_label}&#125;
-                                </span>
-                              )}
                             </div>
                           </div>
                         </div>
 
-                        {/* Right: Actions */}
-                        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => handleCopySnippet(asset)}
-                            data-testid="copy-latex-btn"
-                            className={cn(
-                              "px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer",
-                              isCopied
-                                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-400"
-                                : "bg-white dark:bg-[#252320] border-[#e2dcd2] dark:border-[#2e2b26] text-ink dark:text-zinc-200 hover:bg-[#ece8df] dark:hover:bg-[#2d2a26]"
-                            )}
-                            title="Sao chép mã chèn LaTeX vào clipboard"
+                            onClick={() => void handleCopyText(`path:${file.path}`, file.path)}
+                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium border border-[#dad4c8] dark:border-[#3a3834] text-ink dark:text-zinc-300 hover:bg-[#f2efe8] dark:hover:bg-[#2a2723] transition-colors flex items-center gap-1.5 cursor-pointer"
+                            title="Sao chép đường dẫn tương đối để tự chèn khi cần"
                           >
-                            {isCopied ? (
+                            {isCopiedPath ? (
                               <>
-                                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                <span>Đã sao chép</span>
+                                <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                                <span className="text-emerald-600 dark:text-emerald-400">Copied</span>
                               </>
                             ) : (
                               <>
-                                <Copy className="w-3.5 h-3.5" />
-                                <span>Sao chép mã LaTeX</span>
+                                <Copy className="w-3 h-3 text-muted dark:text-zinc-400" />
+                                <span>Copy path</span>
                               </>
                             )}
                           </button>
 
                           <button
                             type="button"
-                            onClick={() => handleInsertIntoEditor(asset)}
-                            data-testid="insert-editor-btn"
-                            className="px-2.5 py-1.5 rounded-lg bg-coral-500 hover:bg-coral-600 text-white font-medium text-xs shadow-xs transition-colors flex items-center gap-1 cursor-pointer"
-                            title="Chèn mã LaTeX này trực tiếp vào văn bản soạn thảo"
+                            data-testid="copy-latex-btn"
+                            onClick={() =>
+                              void handleCopyText(
+                                `latex:${file.path}`,
+                                generateLatexSnippet(toSnippetAsset(file, effectiveDraftId || ""))
+                              )
+                            }
+                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium border border-[#dad4c8] dark:border-[#3a3834] text-ink dark:text-zinc-300 hover:bg-[#f2efe8] dark:hover:bg-[#2a2723] transition-colors flex items-center gap-1.5 cursor-pointer"
+                            title="Sao chép đoạn mã gợi ý LaTeX vào clipboard"
                           >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>Chèn vào bài</span>
+                            {isCopiedSnippet ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                                <span className="text-emerald-600 dark:text-emerald-400">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3 text-muted dark:text-zinc-400" />
+                                <span>Copy LaTeX</span>
+                              </>
+                            )}
                           </button>
                         </div>
                       </div>
                     );
                   })}
-                </div>
-              ) : (
-                <div className="py-8 text-center text-xs text-zinc-400">
-                  Không có tệp nào phù hợp với bộ lọc đã chọn.
                 </div>
               )}
             </>
@@ -466,16 +465,14 @@ export function DraftAssetManagementModal({
         </div>
 
         {/* Footer */}
-        <div className="h-12 px-5 border-t border-[#ece8df] dark:border-[#2a2824] bg-[#fbf9f5] dark:bg-[#1f1d1a] flex items-center justify-between shrink-0 text-[11px] text-zinc-400">
-          <span>
-            Hỗ trợ chèn tự động các môi trường figure, bibliography và usepackage
-          </span>
+        <div className="px-5 py-3 border-t border-[#dad4c8] dark:border-[#32302c] bg-[#fbf9f5] dark:bg-[#1f1e1b] flex items-center justify-between text-[11px] text-muted dark:text-zinc-500">
+          <span>Cấu trúc thư mục dự án được bảo toàn để biên dịch LaTeX trực tiếp.</span>
           <button
             type="button"
-            onClick={effectiveClose}
-            className="px-3 py-1.5 rounded-lg border border-[#e2dcd2] dark:border-[#2e2b26] bg-white dark:bg-[#252320] text-ink dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 font-medium cursor-pointer"
+            onClick={onClose}
+            className="px-3 py-1 rounded-md border border-[#dad4c8] dark:border-[#32302c] text-ink dark:text-zinc-300 hover:bg-[#ece8df] dark:hover:bg-[#2a2723] font-medium transition-colors cursor-pointer"
           >
-            Đóng
+            Close
           </button>
         </div>
       </div>

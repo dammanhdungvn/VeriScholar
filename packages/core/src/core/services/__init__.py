@@ -7,6 +7,7 @@ from core.services.draft_skeleton import (
     escape_bibtex_value,
     generate_academic_skeleton,
     sanitize_and_validate_asset_filename,
+    sanitize_and_validate_asset_relpath,
 )
 from core.services.exa_resolver import (
     ExaAcademicResolverAdapter,
@@ -70,4 +71,5 @@ __all__ = [
     "generate_academic_skeleton",
     "normalize_canonical_name",
     "sanitize_and_validate_asset_filename",
+    "sanitize_and_validate_asset_relpath",
 ]

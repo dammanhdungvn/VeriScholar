@@ -14,7 +14,7 @@ from uuid import UUID
 import structlog
 from core.services.draft_skeleton import (
     ZipSlipSecurityError,
-    sanitize_and_validate_asset_filename,
+    sanitize_and_validate_asset_relpath,
 )
 from core.services.latex_log_parser import LatexDiagnostic, LatexLogParser
 
@@ -33,7 +33,16 @@ class CLSILatexCompiler:
         self.work_dir = os.path.abspath(work_dir)
         self.e2b_api_key = e2b_api_key
         self.latexmk_binary = latexmk_binary
+        self._draft_locks: dict[UUID, asyncio.Lock] = {}
         os.makedirs(self.work_dir, exist_ok=True)
+
+    def _get_draft_lock(self, draft_id: UUID) -> asyncio.Lock:
+        """Return an asyncio.Lock serializing concurrent builds on the same draft directory."""
+        lock = self._draft_locks.get(draft_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._draft_locks[draft_id] = lock
+        return lock
 
     @staticmethod
     def detect_engine(main_tex: str) -> tuple[str, str]:
@@ -58,6 +67,65 @@ class CLSILatexCompiler:
 
         return ("pdflatex", "-pdf")
 
+    @staticmethod
+    def _materialize_asset_file(
+        *,
+        target_path: str,
+        allowed_prefix: str,
+        content: bytes | str | None,
+        storage_path: str | None,
+    ) -> None:
+        """Write an individual validated asset safely under the draft workspace root."""
+        real_target = os.path.realpath(target_path)
+        if not real_target.startswith(allowed_prefix):
+            logger.warning(
+                "Skipping asset escaping draft workspace",
+                target=target_path,
+            )
+            return
+
+        if os.path.isdir(real_target):
+            logger.warning(
+                "Skipping asset target because it is an existing directory",
+                target=target_path,
+            )
+            return
+
+        os.makedirs(os.path.dirname(real_target), exist_ok=True)
+        try:
+            if content is not None:
+                if isinstance(content, str):
+                    with open(real_target, "w", encoding="utf-8") as f:
+                        f.write(content)
+                elif isinstance(content, (bytes, bytearray)):
+                    with open(real_target, "wb") as f:
+                        f.write(content)
+            elif storage_path and os.path.isfile(storage_path):
+                if os.path.realpath(storage_path) != real_target:
+                    shutil.copyfile(storage_path, real_target)
+
+            if real_target.lower().endswith(".webp"):
+                try:
+                    import pymupdf
+
+                    png_target = os.path.splitext(real_target)[0] + ".png"
+                    pix = pymupdf.Pixmap(real_target)
+                    if pix.n >= 5:
+                        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+                    pix.save(png_target)
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to auto-convert WebP asset to PNG",
+                        target=real_target,
+                        error=str(exc),
+                    )
+        except OSError as exc:
+            logger.warning(
+                "Failed to write asset file",
+                target=real_target,
+                error=str(exc),
+            )
+
     async def compile(
         self,
         draft_id: UUID,
@@ -67,7 +135,27 @@ class CLSILatexCompiler:
         clear_cache: bool = False,
         timeout_seconds: float = 15.0,
     ) -> dict[str, Any]:
-        """Compile a LaTeX draft into PDF using latexmk with incremental caching."""
+        """Compile a LaTeX draft into PDF using latexmk with per-draft serialization."""
+        async with self._get_draft_lock(draft_id):
+            return await self._compile_locked(
+                draft_id=draft_id,
+                main_tex=main_tex,
+                bib_content=bib_content,
+                assets=assets,
+                clear_cache=clear_cache,
+                timeout_seconds=timeout_seconds,
+            )
+
+    async def _compile_locked(
+        self,
+        draft_id: UUID,
+        main_tex: str,
+        bib_content: str = "",
+        assets: list[dict[str, Any]] | None = None,
+        clear_cache: bool = False,
+        timeout_seconds: float = 15.0,
+    ) -> dict[str, Any]:
+        """Execute serialized latexmk build inside the draft's workspace directory."""
         start_time = time.perf_counter()
         draft_dir = os.path.join(self.work_dir, str(draft_id))
         cache_dir = os.path.join(draft_dir, "cache")
@@ -135,10 +223,10 @@ class CLSILatexCompiler:
         with open(bib_path, "w", encoding="utf-8") as f:
             f.write(bib_content or "")
 
-        # Write assets into figures/ with path traversal & size guard
+        # Write assets preserving repository relative paths while isolating against traversal
         if assets:
-            real_figures_dir = os.path.realpath(figures_dir)
-            figures_prefix = real_figures_dir + os.sep
+            real_draft_dir = os.path.realpath(draft_dir)
+            draft_prefix = real_draft_dir + os.sep
             for item in assets:
                 raw_filename = item.get("filename") or item.get("file_name")
                 if not raw_filename or not isinstance(raw_filename, str):
@@ -158,9 +246,13 @@ class CLSILatexCompiler:
                         byte_size = 1
 
                 try:
-                    safe_name = sanitize_and_validate_asset_filename(
-                        raw_filename, byte_size=max(byte_size, 1)
-                    )
+                    clean_raw = raw_filename.strip()
+                    if clean_raw == ".latexmkrc":
+                        safe_relpath = ".latexmkrc"
+                    else:
+                        safe_relpath = sanitize_and_validate_asset_relpath(
+                            raw_filename, file_size_bytes=max(byte_size, 1)
+                        )
                 except (ZipSlipSecurityError, ValueError) as exc:
                     logger.warning(
                         "Skipping invalid or unsafe asset filename",
@@ -169,55 +261,21 @@ class CLSILatexCompiler:
                     )
                     continue
 
-                target_path = os.path.join(figures_dir, safe_name)
-                real_target = os.path.realpath(target_path)
-                if not real_target.startswith(figures_prefix):
-                    logger.warning(
-                        "Skipping asset escaping figures directory",
-                        target=target_path,
-                    )
+                if safe_relpath.lower() == "main.tex":
                     continue
 
-                if os.path.isdir(real_target):
-                    logger.warning(
-                        "Skipping asset target because it is an existing directory",
-                        target=target_path,
+                targets = [os.path.join(draft_dir, safe_relpath)]
+                if "/" not in safe_relpath and not safe_relpath.startswith("."):
+                    # Also mirror flat root assets into figures/ for includegraphics compatibility
+                    targets.append(os.path.join(figures_dir, safe_relpath))
+
+                for target_path in targets:
+                    self._materialize_asset_file(
+                        target_path=target_path,
+                        allowed_prefix=draft_prefix,
+                        content=content,
+                        storage_path=storage_path,
                     )
-                    continue
-
-                try:
-                    if content is not None:
-                        if isinstance(content, str):
-                            with open(target_path, "w", encoding="utf-8") as f:
-                                f.write(content)
-                        elif isinstance(content, (bytes, bytearray)):
-                            with open(target_path, "wb") as f:
-                                f.write(content)
-                    elif storage_path and os.path.isfile(storage_path):
-                        shutil.copyfile(storage_path, target_path)
-
-                    if target_path.lower().endswith(".webp"):
-                        try:
-                            import pymupdf
-
-                            png_target = os.path.splitext(target_path)[0] + ".png"
-                            pix = pymupdf.Pixmap(target_path)
-                            if pix.n >= 5:
-                                pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
-                            pix.save(png_target)
-                        except Exception as exc:
-                            logger.warning(
-                                "Failed to auto-convert WebP asset to PNG",
-                                target=target_path,
-                                error=str(exc),
-                            )
-                except (OSError, IOError) as exc:
-                    logger.warning(
-                        "Failed to write asset file",
-                        target=target_path,
-                        error=str(exc),
-                    )
-                    continue
 
         engine_name, engine_flag = self.detect_engine(main_tex)
         latexmk_bin = self.latexmk_binary or shutil.which("latexmk") or "/usr/bin/latexmk"

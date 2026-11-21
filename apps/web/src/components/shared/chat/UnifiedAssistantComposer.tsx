@@ -1,17 +1,26 @@
 import React, { useState, useRef, useEffect, type KeyboardEvent } from "react";
-import { ArrowUp, Loader2, ChevronDown, Brain } from "lucide-react";
+import { ArrowUp, Loader2, ChevronDown, Brain, Sparkles, X } from "lucide-react";
 import {
   ModelSelectorPopover,
   getModelDisplayName,
 } from "@/components/shared/ModelSelectorPopover";
 import { ReasoningPopover } from "@/features/dashboard/components/ReasoningPopover";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
+import {
+  ComposerCommandMenu,
+  extractMentionsFromText,
+  type ComposerSkillItem,
+  type ComposerMentionItem,
+} from "./ComposerCommandMenu";
 import { cn } from "@/lib/utils";
 
 export interface UnifiedAssistantComposerProps {
   value: string;
   onChange: (val: string) => void;
-  onSend: (text?: string) => void;
+  onSend: (
+    text?: string,
+    options?: { activeSkill?: string | null; mentions?: string[] }
+  ) => void;
   isGenerating?: boolean;
   onStopGeneration?: () => void;
   placeholder?: string;
@@ -27,6 +36,14 @@ export interface UnifiedAssistantComposerProps {
   disabled?: boolean;
   className?: string;
   inputTestId?: string;
+
+  // Slash commands & mentions (Task 10)
+  skills?: ComposerSkillItem[];
+  workspacePaths?: ComposerMentionItem[];
+  activeSkill?: string | null;
+  onSelectSkill?: (skill: string | null) => void;
+  mentions?: string[];
+  onChangeMentions?: (mentions: string[]) => void;
 }
 
 export function UnifiedAssistantComposer({
@@ -43,15 +60,120 @@ export function UnifiedAssistantComposer({
   selectedModel: controlledModel,
   onSelectModel,
   popoverAlign = "right",
-  sendAriaLabel = "Gửi yêu cầu",
+  sendAriaLabel = "Send prompt",
   sendTitle,
   disabled = false,
   className,
   inputTestId,
+  skills,
+  workspacePaths,
+  activeSkill: controlledActiveSkill,
+  onSelectSkill,
+  mentions: controlledMentions,
+  onChangeMentions,
 }: UnifiedAssistantComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
   const [isReasoningOpen, setIsReasoningOpen] = useState(false);
+
+  // Controlled/uncontrolled skill & mentions state
+  const [internalActiveSkill, setInternalActiveSkill] = useState<string | null>(null);
+  const [internalMentions, setInternalMentions] = useState<string[]>([]);
+
+  const currentActiveSkill =
+    controlledActiveSkill !== undefined ? controlledActiveSkill : internalActiveSkill;
+  const currentMentions =
+    controlledMentions !== undefined ? controlledMentions : internalMentions;
+
+  const handleUpdateActiveSkill = (skill: string | null) => {
+    if (controlledActiveSkill === undefined) {
+      setInternalActiveSkill(skill);
+    }
+    onSelectSkill?.(skill);
+  };
+
+  const handleUpdateMentions = (nextMentions: string[]) => {
+    if (controlledMentions === undefined) {
+      setInternalMentions(nextMentions);
+    }
+    onChangeMentions?.(nextMentions);
+  };
+
+  const [cursorPos, setCursorPos] = useState<number>(value.length);
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const [menuSelectedIndex, setMenuSelectedIndex] = useState<number>(-1);
+
+  // Derive trigger immediately preceding cursor: /(^|\s)(\/|\@)([^\s]*)$/
+  const deriveTrigger = (
+    text: string,
+    currentPos: number,
+    el: HTMLTextAreaElement | null
+  ) => {
+    const hasSkills = Boolean(skills && skills.length > 0);
+    const hasPaths = Boolean(workspacePaths && workspacePaths.length > 0);
+    if (!hasSkills && !hasPaths) return null;
+
+    const isFocused =
+      typeof document !== "undefined" && el
+        ? document.activeElement === el
+        : false;
+
+    // If focused, respect current cursor position; if unfocused (e.g. test or programmatic edit where selectionStart defaults to 0), use text.length
+    const effectivePos = isFocused ? currentPos : text.length;
+    const textBefore = text.slice(0, effectivePos);
+    const match = textBefore.match(/(^|\s)(\/|\@)([^\s]*)$/);
+    if (!match) return null;
+
+    const prefixWhitespace = match[1] || "";
+    const triggerChar = match[2]; // '/' or '@'
+    const query = match[3] || "";
+    const triggerIndex = (match.index ?? 0) + prefixWhitespace.length;
+
+    if (triggerChar === "/" && hasSkills) {
+      return { type: "skill" as const, query, triggerIndex };
+    }
+    if (triggerChar === "@" && hasPaths) {
+      return { type: "mention" as const, query, triggerIndex };
+    }
+    return null;
+  };
+
+  const activeTrigger = deriveTrigger(value, cursorPos, textareaRef.current);
+  const activeTriggerKey = activeTrigger
+    ? `${activeTrigger.type}:${activeTrigger.triggerIndex}:${activeTrigger.query}`
+    : null;
+
+  const isMenuOpen = Boolean(activeTrigger && activeTriggerKey !== dismissedKey);
+
+  // Clear dismissedKey whenever trigger becomes null
+  useEffect(() => {
+    if (!activeTrigger) {
+      setDismissedKey(null);
+    }
+  }, [activeTriggerKey]);
+
+  useEffect(() => {
+    setMenuSelectedIndex(-1);
+  }, [activeTriggerKey]);
+
+  const updateCursorFromEvent = (
+    e: React.SyntheticEvent<HTMLTextAreaElement>
+  ) => {
+    if (typeof e.currentTarget.selectionStart === "number") {
+      setCursorPos(e.currentTarget.selectionStart);
+    }
+  };
+
+  const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const nextVal = e.target.value;
+    const nextPos =
+      typeof e.currentTarget.selectionStart === "number"
+        ? e.currentTarget.selectionStart
+        : nextVal.length;
+    setCursorPos(nextPos);
+    setDismissedKey(null);
+    onChange(nextVal);
+  };
 
   const storeModel = useDashboardStore((s) => s.selectedModel);
   const reasoningEffort = useDashboardStore((s) => s.reasoningEffort);
@@ -67,7 +189,124 @@ export function UnifiedAssistantComposer({
     }
   }, [value]);
 
+  const handleSelectSkillItem = (
+    skill: ComposerSkillItem,
+    trigger: { query: string; triggerIndex: number }
+  ) => {
+    handleUpdateActiveSkill(skill.name);
+    const prefix = value.slice(0, trigger.triggerIndex);
+    const suffix = value.slice(trigger.triggerIndex + 1 + trigger.query.length);
+    const nextVal = (prefix + suffix).replace(/^\s+/, "");
+    onChange(nextVal);
+    setDismissedKey(activeTriggerKey);
+    setMenuSelectedIndex(-1);
+  };
+
+  const handleSelectMentionItem = (
+    mention: ComposerMentionItem,
+    trigger: { query: string; triggerIndex: number }
+  ) => {
+    const cleanPath =
+      mention.isDir && !mention.path.endsWith("/") ? `${mention.path}/` : mention.path;
+    const nextMentions = currentMentions.includes(cleanPath)
+      ? currentMentions
+      : [...currentMentions, cleanPath];
+    handleUpdateMentions(nextMentions);
+
+    const prefix = value.slice(0, trigger.triggerIndex);
+    const suffix = value.slice(trigger.triggerIndex + 1 + trigger.query.length);
+    const insertText = `@${cleanPath} `;
+    const nextVal = prefix + insertText + suffix;
+    onChange(nextVal);
+    setDismissedKey(activeTriggerKey);
+    setMenuSelectedIndex(-1);
+  };
+
+  const handleRemoveSkill = () => {
+    handleUpdateActiveSkill(null);
+  };
+
+  const handleRemoveMention = (path: string) => {
+    const nextMentions = currentMentions.filter((m) => m !== path);
+    handleUpdateMentions(nextMentions);
+    const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const nextVal = value.replace(new RegExp(`@${escaped}\\s*`, "g"), "").trim();
+    onChange(nextVal);
+  };
+
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isMenuOpen && activeTrigger) {
+      const filteredSkills =
+        activeTrigger.type === "skill"
+          ? (skills || []).filter(
+              (s) =>
+                s.command.toLowerCase().includes(activeTrigger.query.toLowerCase()) ||
+                s.name.toLowerCase().includes(activeTrigger.query.toLowerCase()) ||
+                s.description.toLowerCase().includes(activeTrigger.query.toLowerCase())
+            )
+          : [];
+
+      const filteredMentions =
+        activeTrigger.type === "mention"
+          ? (workspacePaths || [])
+              .filter((m) =>
+                m.path.toLowerCase().includes(activeTrigger.query.toLowerCase())
+              )
+              .sort((a, b) => {
+                if (a.isDir && !b.isDir) return -1;
+                if (!a.isDir && b.isDir) return 1;
+                return a.path.localeCompare(b.path);
+              })
+          : [];
+
+      const totalItems =
+        activeTrigger.type === "skill" ? filteredSkills.length : filteredMentions.length;
+
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMenuSelectedIndex((prev) => {
+          if (totalItems === 0) return -1;
+          if (prev === -1) return 0;
+          return (prev + 1) % totalItems;
+        });
+        return;
+      }
+
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMenuSelectedIndex((prev) => {
+          if (totalItems === 0) return -1;
+          if (prev <= 0) return totalItems - 1;
+          return prev - 1;
+        });
+        return;
+      }
+
+      if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+        if (menuSelectedIndex >= 0 && menuSelectedIndex < totalItems) {
+          e.preventDefault();
+          if (activeTrigger.type === "skill") {
+            const chosen = filteredSkills[menuSelectedIndex];
+            if (chosen) {
+              handleSelectSkillItem(chosen, activeTrigger);
+            }
+          } else {
+            const chosen = filteredMentions[menuSelectedIndex];
+            if (chosen) {
+              handleSelectMentionItem(chosen, activeTrigger);
+            }
+          }
+          return;
+        }
+      }
+
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setDismissedKey(activeTriggerKey);
+        return;
+      }
+    }
+
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSend();
@@ -81,7 +320,49 @@ export function UnifiedAssistantComposer({
     }
     const trimmed = value.trim();
     if (!trimmed || disabled) return;
-    onSend(trimmed);
+
+    // Fallback-parse leading /<valid-command> if activeSkill is not already set
+    let effectiveSkill = currentActiveSkill;
+    let textToSend = trimmed;
+
+    if (!effectiveSkill && skills && skills.length > 0) {
+      const slashMatch = trimmed.match(/^\/([a-zA-Z0-9_\-]+)(?:\s+(.*))?$/s);
+      if (slashMatch) {
+        const cmdName = slashMatch[1].toLowerCase();
+        const matchedSkill = skills.find(
+          (s) =>
+            s.name.toLowerCase() === cmdName ||
+            s.command.toLowerCase().replace(/^\//, "") === cmdName
+        );
+        if (matchedSkill) {
+          effectiveSkill = matchedSkill.name;
+          textToSend = trimmed;
+        }
+      }
+    }
+
+    // Extract any @path mentions from text
+    const extractedMentions = extractMentionsFromText(trimmed);
+    const combinedMentions = Array.from(
+      new Set([...currentMentions, ...extractedMentions])
+    );
+
+    const hasOptions = Boolean(effectiveSkill || combinedMentions.length > 0);
+    if (hasOptions) {
+      onSend(textToSend, {
+        activeSkill: effectiveSkill,
+        mentions: combinedMentions,
+      });
+    } else {
+      onSend(textToSend);
+    }
+
+    if (controlledActiveSkill === undefined) {
+      setInternalActiveSkill(null);
+    }
+    if (controlledMentions === undefined) {
+      setInternalMentions([]);
+    }
   };
 
   const handleSelectModel = (modelId: string) => {
@@ -99,20 +380,84 @@ export function UnifiedAssistantComposer({
   return (
     <div className={cn("w-full max-w-3xl md:max-w-4xl mx-auto px-4 select-text relative", className)}>
       {/* Quick Action Chips above pill container */}
-      {quickActionsSlot && <div className="mb-2 relative z-20">{quickActionsSlot}</div>}
+      {quickActionsSlot && <div className="mb-2 relative z-10">{quickActionsSlot}</div>}
 
       {/* Main Rounded-3xl Pill Container */}
       <div
         data-testid="chat-input-pill-container"
-        className="transition-all duration-200 relative rounded-3xl shadow-[0_4px_24px_rgba(0,0,0,0.05)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.45)] border bg-[#fbf9f5] dark:bg-[#212120] border-[#e5dfd4] dark:border-[#38342e] focus-within:border-coral-500/50 dark:focus-within:border-[#cc785c]/60 focus-within:ring-3 focus-within:ring-coral-500/10 dark:focus-within:ring-[#cc785c]/15"
+        className="transition-all duration-200 relative z-30 rounded-3xl shadow-[0_4px_24px_rgba(0,0,0,0.05)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.45)] border bg-[#fbf9f5] dark:bg-[#212120] border-[#e5dfd4] dark:border-[#38342e] focus-within:border-coral-500/50 dark:focus-within:border-[#cc785c]/60 focus-within:ring-3 focus-within:ring-coral-500/10 dark:focus-within:ring-[#cc785c]/15"
       >
+        {/* Floating Command Menu */}
+        {isMenuOpen && activeTrigger && (
+          <ComposerCommandMenu
+            type={activeTrigger.type}
+            skills={skills}
+            workspacePaths={workspacePaths}
+            filterQuery={activeTrigger.query}
+            selectedIndex={menuSelectedIndex}
+            onSelectSkill={(skill) => {
+              handleSelectSkillItem(skill, activeTrigger);
+            }}
+            onSelectMention={(mention) => {
+              handleSelectMentionItem(mention, activeTrigger);
+            }}
+            onHoverIndex={(idx) => setMenuSelectedIndex(idx)}
+          />
+        )}
+
+        {/* Active Pills Bar (Skill and Mentions) */}
+        {(currentActiveSkill || (currentMentions && currentMentions.length > 0)) && (
+          <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3 pb-0.5">
+            {currentActiveSkill && (
+              <span
+                data-testid="active-skill-chip"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-coral-500/15 text-coral-700 dark:text-coral-300 border border-coral-500/30 animate-in fade-in"
+              >
+                <Sparkles className="w-3 h-3 text-coral-600 dark:text-coral-400" />
+                <span>/{currentActiveSkill}</span>
+                <button
+                  type="button"
+                  data-testid="remove-skill-chip"
+                  aria-label="Remove skill"
+                  onClick={handleRemoveSkill}
+                  className="hover:bg-coral-500/20 rounded-full p-0.5 transition-colors cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+
+            {currentMentions.map((path) => (
+              <span
+                key={path}
+                data-testid={`mention-pill-${path}`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30 animate-in fade-in font-mono text-[11px]"
+              >
+                <span>@{path}</span>
+                <button
+                  type="button"
+                  data-testid={`remove-mention-${path}`}
+                  aria-label={`Remove mention ${path}`}
+                  onClick={() => handleRemoveMention(path)}
+                  className="hover:bg-sky-500/20 rounded-full p-0.5 transition-colors cursor-pointer font-sans"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
         {/* Text Area Input */}
         <div className="px-4 pt-3.5 pb-1">
           <textarea
             ref={textareaRef}
             data-testid={inputTestId}
             value={value}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={handleTextChange}
+            onClick={updateCursorFromEvent}
+            onKeyUp={updateCursorFromEvent}
+            onSelect={updateCursorFromEvent}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
             disabled={disabled}
@@ -137,7 +482,7 @@ export function UnifiedAssistantComposer({
                     setIsModelSelectorOpen((prev) => !prev);
                     setIsReasoningOpen(false);
                   }}
-                  aria-label={`Chọn mô hình AI (hiện tại: ${activeModel})`}
+                  aria-label={`Select AI model (current: ${activeModel})`}
                   className="h-8 px-2.5 rounded-full flex items-center gap-1 text-xs font-medium bg-black/[0.04] dark:bg-white/[0.05] text-muted dark:text-zinc-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.08] hover:text-ink dark:hover:text-white transition-colors cursor-pointer"
                 >
                   <span data-testid="model-selector-label" className="max-w-[100px] truncate">
@@ -164,7 +509,7 @@ export function UnifiedAssistantComposer({
                     setIsReasoningOpen((prev) => !prev);
                     setIsModelSelectorOpen(false);
                   }}
-                  aria-label={`Cài đặt mức độ suy luận (${getModelDisplayName(activeModel)})`}
+                  aria-label={`Configure reasoning (${getModelDisplayName(activeModel)})`}
                   className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer relative ${
                     reasoningEffort !== "light" && reasoningEffort !== "off"
                       ? "bg-sky-500/15 dark:bg-sky-400/20 text-sky-600 dark:text-sky-300 ring-1 ring-sky-400/40 shadow-2xs"
@@ -181,7 +526,7 @@ export function UnifiedAssistantComposer({
                   {reasoningEffort !== "light" && reasoningEffort !== "off" && (
                     <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-sky-500 dark:bg-sky-400 ring-2 ring-white dark:ring-[#212120]" />
                   )}
-                  <span className="sr-only">Suy luận Socratic</span>
+                  <span className="sr-only">Socratic reasoning</span>
                 </button>
                 <ReasoningPopover
                   isOpen={isReasoningOpen}
@@ -197,14 +542,14 @@ export function UnifiedAssistantComposer({
               data-testid="send-msg-btn"
               onClick={handleSend}
               disabled={!canSend && !isGenerating}
-              aria-label={isGenerating ? "Đang xử lý..." : (sendAriaLabel || "Gửi yêu cầu")}
+              aria-label={isGenerating ? "Processing..." : (sendAriaLabel || "Send prompt")}
               title={
                 sendTitle ||
                 (isGenerating
-                  ? "Đang xử lý..."
+                  ? "Processing..."
                   : canSend
-                  ? `${sendAriaLabel} (Enter)`
-                  : "Nhập nội dung để gửi")
+                  ? `${sendAriaLabel || "Send prompt"} (Enter)`
+                  : "Type a prompt to send")
               }
               className={cn(
                 "w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200",

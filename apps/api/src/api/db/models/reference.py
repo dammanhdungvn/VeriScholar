@@ -1,10 +1,12 @@
 """Database model for extracted scholarly references."""
 
+from datetime import datetime
 from uuid import UUID
 
 from api.db.models.base import IdentifiableTimestampedModel
 from api.db.models.document import JSONType
 from sqlalchemy import (
+    DateTime,
     ForeignKey,
     Integer,
     String,
@@ -38,6 +40,13 @@ class ReferenceItemModel(IdentifiableTimestampedModel):
     resolved_document_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("documents.id", ondelete="SET NULL"), nullable=True
     )
+    open_access_pdf_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    landing_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    access_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="unverified", server_default="unverified"
+    )
+    resolution_sources: Mapped[list[str] | None] = mapped_column(JSONType, nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("document_id", "ref_index", name="uq_reference_items_document_ref_index"),

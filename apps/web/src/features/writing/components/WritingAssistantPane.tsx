@@ -1,35 +1,87 @@
-import { useState, useEffect, useContext } from "react";
+import { useState, useEffect, useContext, useRef, useCallback } from "react";
 import {
   Sparkles,
   X,
   RotateCcw,
   RotateCw,
+  Plus,
 } from "lucide-react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { useWritingStore } from "../stores/useWritingStore";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 import { draftsApi } from "../api/draftsApi";
+import { sessionsApi } from "@/features/sessions/api/sessionsApi";
 import {
   UnifiedAssistantMessageList,
   UnifiedAssistantComposer,
+  WorkspaceThreadSwitcher,
+  useRafStreamBuffer,
   type UnifiedChatMessage,
+  DEFAULT_COMPOSER_SKILLS,
+  extractMentionsFromText,
+  type ComposerSkillItem,
+  type ComposerMentionItem,
 } from "@/components/shared/chat";
+import type { TimelineEventItem, DraftThreadResponse, WorkspaceFileNode } from "../types";
 import { cn } from "@/lib/utils";
+import { ActionTooltip } from "@/components/ui/tooltip";
+import { normalizeWorkspaceTree } from "../lib/workspaceTreeUtils";
+
+function flattenWorkspacePaths(nodes: WorkspaceFileNode[]): ComposerMentionItem[] {
+  const folders: ComposerMentionItem[] = [];
+  const files: ComposerMentionItem[] = [];
+
+  function traverse(list: WorkspaceFileNode[]) {
+    for (const node of list) {
+      if (node.type === "directory") {
+        const folderPath = node.path.endsWith("/") ? node.path : `${node.path}/`;
+        folders.push({ path: folderPath, isDir: true });
+        if (node.children && node.children.length > 0) {
+          traverse(node.children);
+        }
+      } else {
+        files.push({ path: node.path, isDir: false });
+      }
+    }
+  }
+
+  traverse(normalizeWorkspaceTree(nodes || []));
+
+  const known = new Set(files.map((f) => f.path));
+  if (!known.has("main.tex")) {
+    files.push({ path: "main.tex", isDir: false });
+  }
+  if (!known.has("references.bib")) {
+    files.push({ path: "references.bib", isDir: false });
+  }
+
+  return [...folders, ...files];
+}
 
 export interface WritingAssistantPaneProps {
   onSendAssistantPrompt?: (prompt: string) => Promise<void>;
   onClose?: () => void;
   externalPrompt?: string;
+  pendingExternalMention?: { path: string; isDir?: boolean } | null;
   threadId?: string | null;
   onSelectThread?: (threadId: string | null) => void;
+  onOpenWorkspaceFile?: (filePath: string, line?: number) => void;
+  onWorkspaceSync?: (sync: {
+    created_files?: string[];
+    updated_files?: string[];
+    deleted_files?: string[];
+  }) => void;
 }
 
 export function WritingAssistantPane({
   onSendAssistantPrompt,
   onClose,
   externalPrompt,
+  pendingExternalMention,
   threadId: controlledThreadId,
   onSelectThread,
+  onOpenWorkspaceFile,
+  onWorkspaceSync: onWorkspaceSyncProp,
 }: WritingAssistantPaneProps) {
   const queryClient = useContext(QueryClientContext);
 
@@ -40,6 +92,7 @@ export function WritingAssistantPane({
     draft,
     setDraft,
     markSaved,
+    setCompileResult,
     setPreviewPdfBlobUrl,
     setEditorContent,
     setEditorBibContent,
@@ -58,13 +111,216 @@ export function WritingAssistantPane({
 
   const [messages, setMessages] = useState<UnifiedChatMessage[]>([]);
   const [promptInput, setPromptInput] = useState("");
+  const [activeSkill, setActiveSkill] = useState<string | null>(null);
+  const [mentions, setMentions] = useState<string[]>([]);
+  const [skillsList, setSkillsList] = useState<ComposerSkillItem[]>(DEFAULT_COMPOSER_SKILLS);
+
+  const workspaceFiles = useWritingStore((s) => s.workspaceFiles);
+  const workspacePaths = flattenWorkspacePaths(workspaceFiles);
+
   const [undoWarning, setUndoWarning] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [isUndoing, setIsUndoing] = useState(false);
+  const [threads, setThreads] = useState<DraftThreadResponse[]>([]);
+  const [isLoadingThreads, setIsLoadingThreads] = useState(false);
+
+  const currentAssistantMessageIdRef = useRef<string | null>(null);
+  const createdThreadDuringStreamRef = useRef<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const previewRefreshSeqRef = useRef(0);
+
+  const refreshPreviewPdf = useCallback(
+    async (draftId: string): Promise<boolean> => {
+      if (!draftId || typeof draftsApi.getPreviewPdfBlob !== "function") return false;
+      const initialState = useWritingStore.getState();
+      const initialDraftId = initialState.activeDraftId ?? initialState.draft?.id;
+      if (initialDraftId !== draftId) return false;
+      const seq = ++previewRefreshSeqRef.current;
+      try {
+        const blob = await draftsApi.getPreviewPdfBlob(draftId);
+        if (blob && (blob instanceof Blob || typeof (blob as any)?.size === "number")) {
+          const currentState = useWritingStore.getState();
+          const currentDraftId = currentState.activeDraftId ?? currentState.draft?.id;
+          if (seq !== previewRefreshSeqRef.current || currentDraftId !== draftId) {
+            return false;
+          }
+          const url = URL.createObjectURL(blob);
+          const prevUrl = currentState.previewPdfBlobUrl;
+          if (
+            prevUrl &&
+            prevUrl !== url &&
+            prevUrl.startsWith("blob:") &&
+            typeof URL.revokeObjectURL === "function"
+          ) {
+            URL.revokeObjectURL(prevUrl);
+          }
+          setPreviewPdfBlobUrl(url);
+          return true;
+        }
+        return false;
+      } catch (e) {
+        console.error("Failed to refresh PDF preview:", e);
+        return false;
+      }
+    },
+    [setPreviewPdfBlobUrl]
+  );
+
+  // Hydrate available skills from backend
+  useEffect(() => {
+    if (!activeDraftId || typeof draftsApi.listWorkspaceSkills !== "function") return;
+    let isMounted = true;
+    try {
+      const p = draftsApi.listWorkspaceSkills(activeDraftId);
+      if (p && typeof (p as any).then === "function") {
+        (p as Promise<any>)
+          .then((skills) => {
+            if (!isMounted || !Array.isArray(skills)) return;
+            setSkillsList(
+              skills.map((s) => ({
+                name: s.name,
+                command: s.command.startsWith("/") ? s.command : `/${s.command}`,
+                description: s.description,
+                category: s.category,
+                source: s.source,
+              }))
+            );
+          })
+          .catch((err) => {
+            console.warn("Failed to list workspace skills", err);
+          });
+      }
+    } catch (err) {
+      console.warn("Failed to invoke listWorkspaceSkills", err);
+    }
+    return () => {
+      isMounted = false;
+    };
+  }, [activeDraftId]);
+
+  const fetchThreads = useCallback(async () => {
+    if (!activeDraftId || typeof draftsApi.listDraftThreads !== "function") return;
+    try {
+      setIsLoadingThreads(true);
+      const res = await draftsApi.listDraftThreads(activeDraftId);
+      if (Array.isArray(res)) {
+        setThreads(res);
+      }
+    } catch (err) {
+      console.warn("Failed to list draft threads", err);
+    } finally {
+      setIsLoadingThreads(false);
+    }
+  }, [activeDraftId]);
+
+  useEffect(() => {
+    fetchThreads();
+  }, [fetchThreads]);
+
+  const handleNewThread = () => {
+    onSelectThread?.(null);
+    setStoreThreadId(null);
+  };
+
+  const handleRenameThread = async (tId: string, newTitle: string) => {
+    if (!activeDraftId || typeof draftsApi.renameDraftThread !== "function") return;
+    try {
+      await draftsApi.renameDraftThread(activeDraftId, tId, newTitle);
+      await fetchThreads();
+      queryClient?.invalidateQueries({ queryKey: ["sessions"] });
+      queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+      queryClient?.invalidateQueries({ queryKey: ["writing", "threads"] });
+    } catch (err) {
+      console.error("Failed to rename draft thread:", err);
+    }
+  };
+
+  const handleArchiveThread = async (tId: string) => {
+    try {
+      if (typeof sessionsApi.batchArchiveSessions === "function") {
+        await sessionsApi.batchArchiveSessions([tId], true);
+      }
+      await fetchThreads();
+      queryClient?.invalidateQueries({ queryKey: ["sessions"] });
+      queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+      queryClient?.invalidateQueries({ queryKey: ["writing", "threads"] });
+      if (activeThreadIdState === tId) {
+        onSelectThread?.(null);
+        setStoreThreadId(null);
+      }
+    } catch (err) {
+      console.error("Failed to archive thread:", err);
+    }
+  };
+
+  const handleDeleteThread = async (tId: string) => {
+    try {
+      if (typeof sessionsApi.deleteSession === "function") {
+        await sessionsApi.deleteSession(tId);
+      }
+      await fetchThreads();
+      queryClient?.invalidateQueries({ queryKey: ["sessions"] });
+      queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+      queryClient?.invalidateQueries({ queryKey: ["writing", "threads"] });
+      if (activeThreadIdState === tId) {
+        onSelectThread?.(null);
+        setStoreThreadId(null);
+      }
+    } catch (err) {
+      console.error("Failed to delete thread:", err);
+    }
+  };
+
+  useEffect(() => {
+    if (pendingExternalMention?.path) {
+      const isDir = Boolean(pendingExternalMention.isDir);
+      const cleanPath =
+        isDir && !pendingExternalMention.path.endsWith("/")
+          ? `${pendingExternalMention.path}/`
+          : pendingExternalMention.path;
+      setMentions((prev) => (prev.includes(cleanPath) ? prev : [...prev, cleanPath]));
+      const mention = isDir
+        ? `@${pendingExternalMention.path}/`
+        : `@${pendingExternalMention.path}`;
+      setPromptInput((prev) => (prev ? `${prev} ${mention}` : mention));
+    }
+  }, [pendingExternalMention]);
+
+  const rafBuffer = useRafStreamBuffer<"thought" | "content">((key, delta) => {
+    setMessages((prev) =>
+      prev.map((msg) => {
+        if (msg.id !== currentAssistantMessageIdRef.current) return msg;
+        if (key === "thought") {
+          return {
+            ...msg,
+            thought: (msg.thought || "") + delta,
+          };
+        }
+        return {
+          ...msg,
+          isThinkingActive: false,
+          content: (msg.content || "") + delta,
+        };
+      })
+    );
+  });
 
   // 1. Hydrate messages from thread if activeThreadIdState is present, otherwise reset to Standby
   useEffect(() => {
-    if (!activeDraftId || !activeThreadIdState) {
+    if (!activeDraftId) {
       setMessages([]);
+      return;
+    }
+
+    if (!activeThreadIdState) {
+      if (!abortControllerRef.current) {
+        setMessages([]);
+      }
+      return;
+    }
+
+    if (createdThreadDuringStreamRef.current === activeThreadIdState) {
+      createdThreadDuringStreamRef.current = null;
       return;
     }
 
@@ -84,6 +340,16 @@ export function WritingAssistantPane({
               id: m.id,
               role: (m.role as "user" | "assistant" | "system") || "assistant",
               content: m.content || "",
+              thought: m.reasoning_trace || (m as any).thought || undefined,
+              thought_duration_seconds:
+                m.thought_duration_seconds ?? m.thoughtDurationSeconds ?? (m as any).durationSeconds ?? undefined,
+              workedSeconds: m.worked_seconds ?? m.workedSeconds ?? undefined,
+              worked_seconds: m.worked_seconds ?? m.workedSeconds ?? undefined,
+              timelineEvents: Array.isArray(m.timeline_events)
+                ? m.timeline_events
+                : Array.isArray((m as any).timelineEvents)
+                ? (m as any).timelineEvents
+                : undefined,
               toolCalls: Array.isArray(m.tool_calls) ? m.tool_calls : undefined,
               created_at: m.created_at,
             }))
@@ -118,6 +384,10 @@ export function WritingAssistantPane({
     try {
       setIsUndoing(true);
       setUndoWarning(null);
+
+      const store = useWritingStore.getState();
+      const preUndoSnapshot = store.draft?.previous_snapshot;
+
       const restored = await draftsApi.undoDraft(activeDraftId);
       if (restored) {
         setEditorContent(restored.content);
@@ -126,25 +396,148 @@ export function WritingAssistantPane({
           setDraft(restored);
         }
       }
+
+      // Refresh workspace file tree
+      if (typeof store.fetchWorkspaceFiles === "function") {
+        await store.fetchWorkspaceFiles(activeDraftId);
+      }
+
+      // Reload/close affected open subfile tabs
+      const snapshotFiles =
+        preUndoSnapshot?.files ||
+        preUndoSnapshot?.undo?.files ||
+        preUndoSnapshot?.redo?.files;
+      if (snapshotFiles && typeof snapshotFiles === "object") {
+        for (const [subfilePath, expectedContent] of Object.entries(snapshotFiles)) {
+          if (expectedContent === null) {
+            store.closeWorkspaceTab?.(subfilePath);
+          } else if (store.openFiles?.includes(subfilePath)) {
+            store.reloadWorkspaceFileFromDisk?.(activeDraftId, subfilePath);
+          }
+        }
+      }
     } catch (err: any) {
       const msg =
         err?.message ||
-        "Không có bản sao lưu trước đó để thực hiện thao tác hoàn tác.";
+        "No previous backup snapshot available to undo.";
       setUndoWarning(msg);
     } finally {
       setIsUndoing(false);
     }
   };
 
-  const handleSendPrompt = async (textToSend?: string) => {
+  const handleOpenFile = (filePath: string, line?: number) => {
+    if (onOpenWorkspaceFile) {
+      onOpenWorkspaceFile(filePath, line);
+      return;
+    }
+    const storeState = useWritingStore.getState() as any;
+    if (typeof storeState.openWorkspaceFile === "function") {
+      storeState.openWorkspaceFile(filePath, line);
+    } else if (filePath === "main.tex" || filePath === "references.bib") {
+      storeState.setActiveFile?.(filePath);
+    }
+  };
+
+  const handleSendPrompt = async (
+    textToSend?: string,
+    options?: { activeSkill?: string | null; mentions?: string[] }
+  ) => {
     const rawText = typeof textToSend === "string" && textToSend.trim() ? textToSend : promptInput;
     if (!rawText.trim() || !activeDraftId || isAssisting) return;
     const p = rawText.trim();
+
+    // 1. Auto-save all dirty buffers before chat, aborting cleanly if save fails
+    const store = useWritingStore.getState();
+    const dirtyFilesMap = store.dirtyFiles || {};
+    const isMainDirty = Boolean(dirtyFilesMap["main.tex"]);
+    const isBibDirty = Boolean(dirtyFilesMap["references.bib"]);
+    const dirtySubfiles = Object.keys(dirtyFilesMap).filter(
+      (f) => dirtyFilesMap[f] && f !== "main.tex" && f !== "references.bib"
+    );
+
+    if (isMainDirty || isBibDirty || dirtySubfiles.length > 0) {
+      try {
+        if (isMainDirty || isBibDirty) {
+          if (typeof draftsApi.updateDraft === "function" && activeDraftId) {
+            const updated = await draftsApi.updateDraft(activeDraftId, {
+              content: store.editorContent,
+              bib_content: store.editorBibContent,
+              version: store.draft?.version,
+            });
+            if (updated) {
+              store.markSaved(updated);
+            }
+          }
+        }
+
+        for (const subfilePath of dirtySubfiles) {
+          const fileContent = store.fileContents[subfilePath] ?? "";
+          if (typeof draftsApi.saveWorkspaceFileContent === "function" && activeDraftId) {
+            await draftsApi.saveWorkspaceFileContent(
+              activeDraftId,
+              subfilePath,
+              fileContent
+            );
+          }
+        }
+
+        useWritingStore.setState((s) => {
+          const nextDirty = { ...s.dirtyFiles };
+          delete nextDirty["main.tex"];
+          delete nextDirty["references.bib"];
+          for (const f of dirtySubfiles) {
+            delete nextDirty[f];
+          }
+          return {
+            dirtyFiles: nextDirty,
+            isDirty: Object.values(nextDirty).some(Boolean),
+          };
+        });
+        setSaveError(null);
+      } catch (saveErr: any) {
+        console.error("Auto-save failed before sending prompt:", saveErr);
+        const errMsg = saveErr?.message || "Failed to auto-save files before sending prompt.";
+        setSaveError(errMsg);
+        return; // Abort prompt send cleanly
+      }
+    }
+
     setPromptInput("");
     setAssistantPrompt("");
 
+    const parsedSkillFromPrompt = (() => {
+      const slashMatch = p.match(/^\/([a-zA-Z0-9_\-]+)/);
+      if (slashMatch) {
+        const cmdName = slashMatch[1].toLowerCase();
+        const found = skillsList.find(
+          (s) =>
+            s.name.toLowerCase() === cmdName ||
+            s.command.toLowerCase().replace(/^\//, "") === cmdName
+        );
+        return found ? found.name : cmdName;
+      }
+      return null;
+    })();
+
+    const effectiveActiveSkill =
+      options?.activeSkill ?? activeSkill ?? parsedSkillFromPrompt ?? null;
+
+    const extractedMentions = extractMentionsFromText(p);
+    const combinedMentions = Array.from(
+      new Set([
+        ...(options?.mentions ?? []),
+        ...mentions,
+        ...extractedMentions,
+      ])
+    );
+
+    setActiveSkill(null);
+    setMentions([]);
+
     const userMsgId = `user-${Date.now()}`;
     const assistantMsgId = `assistant-${Date.now()}`;
+    currentAssistantMessageIdRef.current = assistantMsgId;
 
     setMessages((prev) => [
       ...prev,
@@ -154,6 +547,7 @@ export function WritingAssistantPane({
         role: "assistant",
         content: "",
         thought: "",
+        isThinkingActive: true,
         is_streaming: true,
         isStreaming: true,
         created_at: new Date().toISOString(),
@@ -161,6 +555,13 @@ export function WritingAssistantPane({
     ]);
 
     setAssisting(true);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    let compiledDuringTurn = false;
+    let workspaceMutatedDuringTurn = false;
+    let refreshedPdfSinceLastEdit = false;
+    let compileRefreshPromise: Promise<boolean> | null = null;
+    let rootBibRemovedDuringTurn = false;
 
     try {
       const streamAssistantChat =
@@ -170,30 +571,106 @@ export function WritingAssistantPane({
         activeDraftId,
         p,
         {
+          signal: controller.signal,
           model: selectedModel,
           reasoningEffort,
-          thread_id: activeThreadIdState,
+          thread_id: activeThreadIdState ?? null,
+          create_new_thread: !activeThreadIdState,
+          active_skill: effectiveActiveSkill,
+          mentions: combinedMentions,
           onThreadCreated: (payload) => {
             if (payload?.thread_id) {
+              createdThreadDuringStreamRef.current = payload.thread_id;
               setStoreThreadId(payload.thread_id);
               onSelectThread?.(payload.thread_id);
+              void fetchThreads();
               queryClient?.invalidateQueries({ queryKey: ["sessions"] });
               queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
               queryClient?.invalidateQueries({ queryKey: ["sessions", "list"] });
+              queryClient?.invalidateQueries({ queryKey: ["writing", "threads"] });
             }
           },
           onReasoning: (reasoningText) => {
+            rafBuffer.enqueue("thought", reasoningText);
+          },
+          onReasoningDone: (payload) => {
+            rafBuffer.flushKey("thought");
             setMessages((prev) =>
               prev.map((msg) => {
-                if (msg.id === assistantMsgId) {
-                  const updatedThought = msg.thought
-                    ? `${msg.thought}\n${reasoningText}`
-                    : reasoningText;
-                  return { ...msg, thought: updatedThought, is_streaming: true, isStreaming: true };
-                }
-                return msg;
+                if (msg.id !== assistantMsgId) return msg;
+                return {
+                  ...msg,
+                  isThinkingActive: false,
+                  thought_duration_seconds:
+                    payload?.duration_seconds ?? msg.thought_duration_seconds,
+                };
               })
             );
+          },
+          onTimelineItem: (item: TimelineEventItem) => {
+            rafBuffer.flushKey("thought");
+            setMessages((prev) =>
+              prev.map((msg) => {
+                if (msg.id !== assistantMsgId) return msg;
+                const currentEvents = msg.timelineEvents ? [...msg.timelineEvents] : [];
+                const existingIdx = currentEvents.findIndex((e) => e.id === item.id);
+                if (existingIdx >= 0) {
+                  currentEvents[existingIdx] = {
+                    ...currentEvents[existingIdx],
+                    ...item,
+                  };
+                } else {
+                  currentEvents.push(item);
+                }
+                currentEvents.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+                return {
+                  ...msg,
+                  isThinkingActive: false,
+                  timelineEvents: currentEvents,
+                };
+              })
+            );
+          },
+          onWorkspaceSync: (sync) => {
+            if (
+              (sync?.created_files?.length ?? 0) > 0 ||
+              (sync?.updated_files?.length ?? 0) > 0 ||
+              (sync?.deleted_files?.length ?? 0) > 0
+            ) {
+              workspaceMutatedDuringTurn = true;
+              refreshedPdfSinceLastEdit = false;
+              compileRefreshPromise = null;
+            }
+            if (sync?.deleted_files?.includes("references.bib")) {
+              rootBibRemovedDuringTurn = true;
+            }
+            if (
+              sync?.created_files?.includes("references.bib") ||
+              sync?.updated_files?.includes("references.bib")
+            ) {
+              rootBibRemovedDuringTurn = false;
+            }
+            if (onWorkspaceSyncProp) {
+              onWorkspaceSyncProp(sync);
+            } else {
+              const storeState = useWritingStore.getState() as any;
+              if (typeof storeState.applyWorkspaceSync === "function") {
+                storeState.applyWorkspaceSync(sync);
+              }
+            }
+          },
+          onCompileAttempt: (payload) => {
+            if (payload?.success) {
+              compiledDuringTurn = true;
+              const liveState = useWritingStore.getState();
+              const targetId = activeDraftId || liveState.draft?.id;
+              const liveDraftId = liveState.activeDraftId ?? liveState.draft?.id;
+              if (targetId && liveDraftId === targetId) {
+                setCompileResult(null);
+                refreshedPdfSinceLastEdit = true;
+                compileRefreshPromise = refreshPreviewPdf(targetId);
+              }
+            }
           },
           onBadge: (badge) => {
             addExecutionBadge(badge);
@@ -210,27 +687,49 @@ export function WritingAssistantPane({
             );
           },
           onToken: (token) => {
-            setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === assistantMsgId
-                  ? { ...msg, content: msg.content + token }
-                  : msg
-              )
-            );
+            rafBuffer.enqueue("content", token);
           },
           onComplete: async (data) => {
+            rafBuffer.flushAll();
             setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === assistantMsgId
-                  ? { ...msg, is_streaming: false, isStreaming: false }
-                  : msg
-              )
+              prev.map((msg) => {
+                if (msg.id !== assistantMsgId) return msg;
+                return {
+                  ...msg,
+                  is_streaming: false,
+                  isStreaming: false,
+                  isThinkingActive: false,
+                  thought: data?.reasoning_trace ?? msg.thought,
+                  thought_duration_seconds:
+                    data?.thought_duration_seconds ?? msg.thought_duration_seconds,
+                  workedSeconds: data?.worked_seconds ?? msg.workedSeconds,
+                  timelineEvents: data?.timeline_events ?? msg.timelineEvents,
+                };
+              })
             );
             if (data?.main_tex) {
               setEditorContent(data.main_tex);
             }
-            if (data?.bib_content) {
-              setEditorBibContent(data.bib_content);
+            if (typeof data?.bib_content === "string") {
+              const currentStore = useWritingStore.getState();
+              const rootBibAbsent =
+                !("references.bib" in currentStore.fileContents) &&
+                !currentStore.openFiles.includes("references.bib");
+              if (data.bib_content === "" && (rootBibAbsent || rootBibRemovedDuringTurn)) {
+                useWritingStore.setState((s) => {
+                  const nextFileContents = { ...s.fileContents };
+                  const nextDirtyFiles = { ...s.dirtyFiles };
+                  delete nextFileContents["references.bib"];
+                  delete nextDirtyFiles["references.bib"];
+                  return {
+                    editorBibContent: "",
+                    fileContents: nextFileContents,
+                    dirtyFiles: nextDirtyFiles,
+                  };
+                });
+              } else {
+                setEditorBibContent(data.bib_content);
+              }
             }
 
             const currentDraft = useWritingStore.getState().draft;
@@ -244,7 +743,7 @@ export function WritingAssistantPane({
                     : currentDraft.previous_snapshot,
                 content: data?.main_tex ?? currentDraft.content,
                 bib_content:
-                  data?.bib_content !== undefined
+                  typeof data?.bib_content === "string"
                     ? data.bib_content
                     : currentDraft.bib_content,
               };
@@ -252,35 +751,36 @@ export function WritingAssistantPane({
             }
             useWritingStore.setState({ isDirty: false });
 
+            void fetchThreads();
             queryClient?.invalidateQueries({ queryKey: ["sessions"] });
             queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+            queryClient?.invalidateQueries({ queryKey: ["writing", "threads"] });
 
-            // Refresh PDF preview if compilation succeeded or main_tex was updated
-            if (data?.compilation_status === "success" || data?.main_tex) {
-              const targetId = activeDraftId || currentDraft?.id;
-              if (targetId) {
-                try {
-                  const blob = await draftsApi.getPreviewPdfBlob(targetId);
-                  if (blob && (blob instanceof Blob || typeof (blob as any)?.size === "number")) {
-                    const url = URL.createObjectURL(blob);
-                    const prevUrl = useWritingStore.getState().previewPdfBlobUrl;
-                    if (
-                      prevUrl &&
-                      prevUrl !== url &&
-                      prevUrl.startsWith("blob:") &&
-                      typeof URL.revokeObjectURL === "function"
-                    ) {
-                      URL.revokeObjectURL(prevUrl);
-                    }
-                    setPreviewPdfBlobUrl(url);
-                  }
-                } catch (e) {
-                  console.error("Failed to refresh PDF preview:", e);
-                }
+            const targetId = activeDraftId || currentDraft?.id;
+            if (workspaceMutatedDuringTurn && targetId) {
+              const storeState = useWritingStore.getState();
+              if (typeof storeState.fetchWorkspaceFiles === "function") {
+                void storeState.fetchWorkspaceFiles(targetId);
+              }
+            }
+
+            // Refresh PDF preview if compilation succeeded, main_tex updated, or compile succeeded during turn
+            const didTurnCompile = compiledDuringTurn || data?.compilation_status === "success";
+            if ((didTurnCompile || data?.main_tex) && targetId) {
+              let refreshed = false;
+              if (refreshedPdfSinceLastEdit && compileRefreshPromise) {
+                refreshed = await compileRefreshPromise;
+              }
+              if (!refreshed) {
+                refreshed = await refreshPreviewPdf(targetId);
+              }
+              if (refreshed && didTurnCompile) {
+                setCompileResult(null);
               }
             }
           },
           onError: (err) => {
+            rafBuffer.flushAll();
             console.error("Stream draft chat error:", err);
             const errorMsg =
               typeof err === "string"
@@ -293,6 +793,7 @@ export function WritingAssistantPane({
                       ...msg,
                       is_streaming: false,
                       isStreaming: false,
+                      isThinkingActive: false,
                       content: msg.content
                         ? `${msg.content}\n\n❌ ${errorMsg}`
                         : `❌ ${errorMsg}`,
@@ -304,9 +805,38 @@ export function WritingAssistantPane({
         }
       );
     } catch (err: any) {
-      console.error("Failed to stream chat:", err);
+      rafBuffer.flushAll();
+      if (err?.name !== "AbortError") {
+        console.error("Failed to stream chat:", err);
+        const errMsg =
+          typeof err === "string"
+            ? err
+            : err?.message || "Không thể kết nối tới AI Writing Assistant. Vui lòng thử lại.";
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === assistantMsgId
+              ? {
+                  ...msg,
+                  is_streaming: false,
+                  isStreaming: false,
+                  isThinkingActive: false,
+                  content: msg.content ? `${msg.content}\n\n❌ ${errMsg}` : `❌ ${errMsg}`,
+                }
+              : msg
+          )
+        );
+      }
     } finally {
+      rafBuffer.flushAll();
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === assistantMsgId && (msg.is_streaming || msg.isStreaming)
+            ? { ...msg, is_streaming: false, isStreaming: false, isThinkingActive: false }
+            : msg
+        )
+      );
       setAssisting(false);
+      abortControllerRef.current = null;
     }
 
     if (onSendAssistantPrompt) {
@@ -321,7 +851,7 @@ export function WritingAssistantPane({
   ];
 
   const latexQuickChips = (
-    <div className="flex flex-wrap gap-1.5 px-1">
+    <div className="flex items-center gap-1.5 px-1 overflow-x-auto min-w-0 py-0.5 no-scrollbar">
       {promptPresets.map((preset, i) => (
         <button
           key={i}
@@ -329,7 +859,7 @@ export function WritingAssistantPane({
           onClick={() => {
             setPromptInput(preset);
           }}
-          className="text-xs px-2.5 py-1 rounded-full bg-white dark:bg-[#252320] border border-[#e2dcd2] dark:border-[#2e2b26] text-muted hover:text-ink dark:text-zinc-300 hover:border-coral-500/40 transition-all cursor-pointer shadow-2xs whitespace-nowrap"
+          className="text-xs px-2.5 py-1 rounded-full bg-white dark:bg-[#252320] border border-[#e2dcd2] dark:border-[#2e2b26] text-muted hover:text-ink dark:text-zinc-300 hover:border-coral-500/40 transition-all cursor-pointer shadow-2xs whitespace-nowrap shrink-0"
         >
           {preset}
         </button>
@@ -384,61 +914,130 @@ export function WritingAssistantPane({
   };
 
   return (
-    <div className="w-full h-full flex flex-col bg-[#faf9f5] dark:bg-[#181715] overflow-hidden select-none shrink-0 font-anthropic-sans">
-      {/* 1. Header with Title, Undo & Close Button */}
-      <div className="h-11 px-3.5 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f5f1e8] dark:bg-[#1e1c19] flex items-center justify-between text-xs font-semibold text-ink dark:text-zinc-200 shrink-0 gap-2">
+    <div
+      data-testid="writing-assistant-pane-root"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("application/x-verischolar-path")) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }
+      }}
+      onDrop={(e) => {
+        const data = e.dataTransfer.getData("application/x-verischolar-path");
+        if (data) {
+          e.preventDefault();
+          try {
+            const { path, isDir } = JSON.parse(data);
+            if (path) {
+              const cleanPath = isDir && !path.endsWith("/") ? `${path}/` : path;
+              setMentions((prev) => (prev.includes(cleanPath) ? prev : [...prev, cleanPath]));
+              const mention = isDir ? `@${path}/` : `@${path}`;
+              setPromptInput((prev) => (prev ? `${prev} ${mention}` : mention));
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }}
+      className="w-full h-full flex flex-col bg-[#faf9f5] dark:bg-[#181715] overflow-hidden select-text shrink-0 font-anthropic-sans"
+    >
+      {/* 1. Header with Title, Thread Switcher, Undo & Close Button (Icon-only actions) */}
+      <div className="h-11 px-3 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f5f1e8] dark:bg-[#1e1c19] flex items-center justify-between text-xs font-semibold text-ink dark:text-zinc-200 shrink-0 gap-2">
         <div className="flex items-center gap-2 min-w-0 font-sans">
           <div className="w-5 h-5 rounded-lg bg-coral-500/10 flex items-center justify-center text-coral-600 dark:text-coral-400 shrink-0">
             <Sparkles className="w-3.5 h-3.5" />
           </div>
-          <span className="font-semibold text-ink dark:text-zinc-100 tracking-tight shrink-0 font-sans">
+          <span className="font-semibold text-ink dark:text-zinc-100 tracking-tight truncate font-sans">
             AI Writing Assistant
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {/* Symmetrical Undo / Redo Button */}
-          <button
-            type="button"
-            data-testid="undo-draft-btn"
-            onClick={handleUndo}
-            disabled={isUndoing || isAssisting || !hasSnapshot}
-            className={cn(
-              "px-2.5 py-1 rounded-lg bg-white dark:bg-[#282622] hover:bg-[#eae4d9] dark:hover:bg-[#302d28] border border-[#e2dcd2] dark:border-[#38332c] text-ink dark:text-zinc-200 text-xs font-sans flex items-center gap-1.5 cursor-pointer disabled:opacity-40 transition-colors shadow-2xs",
-              isRedoAvailable && "text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
-            )}
-            title={
-              isRedoAvailable
-                ? "Redo AI changes"
-                : "Undo AI changes to previous snapshot"
-            }
-          >
-            {isRedoAvailable ? (
-              <>
-                <RotateCw className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>Redo</span>
-              </>
-            ) : (
-              <>
-                <RotateCcw className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                <span>Undo</span>
-              </>
-            )}
-          </button>
+        <div className="flex items-center gap-1 shrink-0">
+          {activeDraftId && (
+            <>
+              <WorkspaceThreadSwitcher
+                threads={threads}
+                activeThreadId={activeThreadIdState}
+                triggerVariant="icon"
+                popoverAlign="right"
+                newThreadLabel="New Conversation"
+                onSelectThread={(tId) => {
+                  onSelectThread?.(tId);
+                  setStoreThreadId(tId);
+                }}
+                onNewThread={handleNewThread}
+                onRenameThread={handleRenameThread}
+                onArchiveThread={handleArchiveThread}
+                onDeleteThread={handleDeleteThread}
+                isLoading={isLoadingThreads}
+              />
+              <ActionTooltip label="New Conversation" side="bottom">
+                <button
+                  type="button"
+                  data-testid="standby-new-thread-btn"
+                  onClick={handleNewThread}
+                  aria-label="New Conversation"
+                  className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-coral-600 dark:hover:text-coral-400 transition-colors cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </ActionTooltip>
+            </>
+          )}
 
-          {onClose && (
+          {/* Symmetrical Icon-only Undo / Redo Button */}
+          <ActionTooltip
+            label={isRedoAvailable ? "Redo AI changes" : "Undo AI changes"}
+            side="bottom"
+          >
             <button
               type="button"
-              data-testid="close-assistant-pane-btn"
-              onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer"
-              title="Close AI Assistant (X)"
+              data-testid="undo-draft-btn"
+              onClick={handleUndo}
+              disabled={isUndoing || isAssisting || !hasSnapshot}
+              aria-label={isRedoAvailable ? "Redo AI changes" : "Undo AI changes"}
+              className={cn(
+                "h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-ink dark:text-zinc-200 cursor-pointer disabled:opacity-40 transition-colors shrink-0",
+                isRedoAvailable && "text-emerald-700 dark:text-emerald-400"
+              )}
             >
-              <X className="w-4 h-4" />
+              {isRedoAvailable ? (
+                <RotateCw className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <RotateCcw className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              )}
             </button>
+          </ActionTooltip>
+
+          {onClose && (
+            <ActionTooltip label="Close AI Assistant" side="bottom">
+              <button
+                type="button"
+                data-testid="close-assistant-pane-btn"
+                onClick={onClose}
+                aria-label="Close AI Assistant"
+                className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </ActionTooltip>
           )}
         </div>
       </div>
+
+      {/* Save Error Banner */}
+      {saveError && (
+        <div className="mx-3 mt-2 p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-800 dark:text-rose-200 text-xs flex items-center justify-between animate-in fade-in">
+          <span className="truncate pr-2">⚠️ {saveError}</span>
+          <button
+            type="button"
+            onClick={() => setSaveError(null)}
+            className="p-0.5 hover:bg-rose-500/20 rounded cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Undo Warning Banner */}
       {undoWarning && (
@@ -461,7 +1060,8 @@ export function WritingAssistantPane({
         assistantName="Co-Author AI"
         emptyStateProps={emptyStateProps}
         renderMessageExtras={renderMessageExtras}
-        className="px-3 sm:px-4 py-4"
+        onOpenFile={handleOpenFile}
+        className="px-3 sm:px-4 pt-4 pb-4"
       />
 
       {/* 3. Bottom Composer Strip */}
@@ -471,13 +1071,19 @@ export function WritingAssistantPane({
           onChange={setPromptInput}
           onSend={handleSendPrompt}
           isGenerating={isAssisting}
+          onStopGeneration={() => {
+            rafBuffer.flushAll();
+            abortControllerRef.current?.abort();
+            abortControllerRef.current = null;
+            setAssisting(false);
+          }}
           disabled={!activeDraftId}
           placeholder={
             isAssisting
               ? "AI is generating..."
               : (messages.length > 0 ? "Ask a follow-up..." : "How can I help you?")
           }
-          quickActionsSlot={latexQuickChips}
+          quickActionsSlot={messages.length > 0 ? latexQuickChips : undefined}
           showModelSelector={true}
           showReasoning={true}
           popoverAlign="right"
@@ -485,6 +1091,12 @@ export function WritingAssistantPane({
           sendAriaLabel="Send prompt"
           selectedModel={selectedModel}
           onSelectModel={(model) => useDashboardStore.getState().setSelectedModel(model)}
+          skills={skillsList}
+          workspacePaths={workspacePaths}
+          activeSkill={activeSkill}
+          onSelectSkill={setActiveSkill}
+          mentions={mentions}
+          onChangeMentions={setMentions}
         />
       </div>
     </div>

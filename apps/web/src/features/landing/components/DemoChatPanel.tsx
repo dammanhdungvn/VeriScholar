@@ -372,7 +372,7 @@ export function DemoChatPanel() {
                   type="button"
                   tabIndex={-1}
                   aria-label="Dictate"
-                  title="Dictate"
+                  title="Nhập bằng giọng nói"
                   className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 transition-colors cursor-default pointer-events-none"
                 >
                   <Mic className="w-4 h-4" />
@@ -381,7 +381,7 @@ export function DemoChatPanel() {
                   type="button"
                   tabIndex={-1}
                   aria-label="Use voice mode"
-                  title="Use voice mode"
+                  title="Dùng chế độ thoại"
                   className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 transition-colors cursor-default pointer-events-none"
                 >
                   <Headphones className="w-4 h-4" />

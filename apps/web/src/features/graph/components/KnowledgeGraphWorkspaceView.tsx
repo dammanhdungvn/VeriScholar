@@ -84,9 +84,9 @@ export function KnowledgeGraphWorkspaceView({
   const setActiveThreadId = useKnowledgeGraphStore((s) => s.setActiveThreadId);
   const setSelectedFolderId = useKnowledgeGraphStore((s) => s.setSelectedFolderId);
   const includeSubfolders = useKnowledgeGraphStore((s) => s.includeSubfolders);
-  const setIncludeSubfolders = useKnowledgeGraphStore((s) => s.setIncludeSubfolders);
 
-  const folderParam = searchParams.get("folder")?.trim() || null;
+  const rawFolder = searchParams.get("folder");
+  const folderParam = rawFolder && rawFolder.trim().toLowerCase() !== "all" ? rawFolder.trim() : null;
   const selectedFolderId = folderParam;
 
   useEffect(() => {
@@ -95,13 +95,17 @@ export function KnowledgeGraphWorkspaceView({
     }
   }, [folderParam, setSelectedFolderId]);
 
+  const prevUrlThreadIdRef = useRef<string | null | undefined>(undefined);
+
   useEffect(() => {
-    if (urlThreadId !== activeThreadId) {
+    if (urlThreadId !== prevUrlThreadIdRef.current) {
+      prevUrlThreadIdRef.current = urlThreadId;
       setActiveThreadId(urlThreadId ?? null);
     }
-  }, [urlThreadId, activeThreadId, setActiveThreadId]);
+  }, [urlThreadId, setActiveThreadId]);
 
   const handleSelectThread = (threadId: string | null) => {
+    prevUrlThreadIdRef.current = threadId;
     setActiveThreadId(threadId);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
@@ -117,9 +121,18 @@ export function KnowledgeGraphWorkspaceView({
   const navigate = useNavigate();
   const [selectedNode, setSelectedNode] = useState<LibraryGraphNode | null>(null);
   const [selectedCommunityId, setSelectedCommunityId] = useState<number | null>(null);
-  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
+  const [isAssistantOpen, setIsAssistantOpen] = useState(Boolean(urlThreadId));
+
+  useEffect(() => {
+    if (urlThreadId) {
+      setIsAssistantOpen(true);
+    }
+  }, [urlThreadId]);
   const [assistantWidth, setAssistantWidth] = useState<number>(380);
   const [isDraggingAssistant, setIsDraggingAssistant] = useState<boolean>(false);
+  const assistantContainerRef = useRef<HTMLDivElement | null>(null);
+  const liveAssistantWidthRef = useRef<number>(assistantWidth);
+  const rafAssistantIdRef = useRef<number | null>(null);
   const [isFolderDropdownOpen, setIsFolderDropdownOpen] = useState(false);
   const folderDropdownRef = useRef<HTMLDivElement | null>(null);
   const [spotlightState, setSpotlightState] = useState<{
@@ -150,29 +163,56 @@ export function KnowledgeGraphWorkspaceView({
     }
   }, [pendingAssistantPrompt, isAssistantOpen]);
 
-  // Drag handler for Assistant Drawer Width (from right edge)
+  // Drag handler for Assistant Drawer Width (60fps DOM update via rAF)
   useEffect(() => {
     if (!isDraggingAssistant) return;
+    liveAssistantWidthRef.current = assistantWidth;
     const prevCursor = document.body.style.cursor;
     const prevUserSelect = document.body.style.userSelect;
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
+    if (assistantContainerRef.current) {
+      assistantContainerRef.current.style.pointerEvents = "none";
+    }
 
     const handlePointerMove = (e: PointerEvent) => {
       const currentX = window.innerWidth - e.clientX;
       const maxWidth = Math.min(850, Math.floor(window.innerWidth * 0.7));
       const newWidth = Math.max(320, Math.min(maxWidth, currentX));
-      setAssistantWidth(newWidth);
+      liveAssistantWidthRef.current = newWidth;
+      if (rafAssistantIdRef.current !== null) cancelAnimationFrame(rafAssistantIdRef.current);
+      rafAssistantIdRef.current = requestAnimationFrame(() => {
+        if (assistantContainerRef.current) {
+          assistantContainerRef.current.style.width = `${liveAssistantWidthRef.current}px`;
+        }
+        rafAssistantIdRef.current = null;
+      });
     };
-    const handlePointerUp = () => setIsDraggingAssistant(false);
+    const handlePointerUp = () => {
+      if (rafAssistantIdRef.current !== null) {
+        cancelAnimationFrame(rafAssistantIdRef.current);
+        rafAssistantIdRef.current = null;
+      }
+      setAssistantWidth(liveAssistantWidthRef.current);
+      setIsDraggingAssistant(false);
+    };
 
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
     return () => {
       document.body.style.cursor = prevCursor;
       document.body.style.userSelect = prevUserSelect;
+      if (assistantContainerRef.current) {
+        assistantContainerRef.current.style.pointerEvents = "";
+      }
+      if (rafAssistantIdRef.current !== null) {
+        cancelAnimationFrame(rafAssistantIdRef.current);
+        rafAssistantIdRef.current = null;
+      }
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
     };
   }, [isDraggingAssistant]);
 
@@ -229,6 +269,8 @@ export function KnowledgeGraphWorkspaceView({
   } = useQuery({
     queryKey: ["library", "graph", selectedFolderId, includeSubfolders],
     queryFn: () => libraryApi.getLibraryGraph(selectedFolderId, includeSubfolders, false),
+    staleTime: 60_000,
+    placeholderData: (prev) => prev,
   });
 
   const rawNodes = graphData?.nodes || [];
@@ -270,7 +312,7 @@ export function KnowledgeGraphWorkspaceView({
         className="h-7 px-2.5 rounded-lg border border-[#e2dcd2]/80 dark:border-[#322f2a] bg-[#ede8df]/60 dark:bg-[#252320] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#e4ded4] dark:hover:bg-[#2c2925] flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs font-sans"
         aria-haspopup="listbox"
         aria-expanded={isFolderDropdownOpen}
-        title="Phạm vi Thư viện"
+        title="Phạm vi Thư mục"
       >
         <span
           className="w-2 h-2 rounded-full shrink-0"
@@ -291,7 +333,7 @@ export function KnowledgeGraphWorkspaceView({
           className="absolute left-0 top-full mt-1.5 w-64 max-h-80 overflow-y-auto scrollbar-thin z-50 p-1.5 rounded-2xl bg-white dark:bg-[#212120] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl animate-in fade-in zoom-in-95 duration-150"
         >
           <div className="px-2.5 py-1 text-xs font-medium text-muted dark:text-zinc-400 font-sans">
-            Phạm vi Làm việc
+            Phạm vi Thư mục
           </div>
 
           {/* Option: All Library Papers */}
@@ -311,7 +353,7 @@ export function KnowledgeGraphWorkspaceView({
             {selectedFolderId === null && <Check className="w-3.5 h-3.5 text-[#c15f3e]" />}
           </button>
 
-          {/* Hierarchical Folders */}
+          {/* Flat Folders */}
           {flatFolderHierarchy.map((folderNode) => {
             const isSelected = selectedFolderId === folderNode.id;
             return (
@@ -320,9 +362,8 @@ export function KnowledgeGraphWorkspaceView({
                 type="button"
                 data-testid={`folder-scope-option-${folderNode.id}`}
                 onClick={() => handleSelectFolder(folderNode.id)}
-                style={{ paddingLeft: `${folderNode.depth * 14 + 10}px` }}
                 className={cn(
-                  "w-full flex items-center gap-2 pr-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors text-left font-sans",
+                  "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors text-left font-sans",
                   isSelected
                     ? "bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
                     : "hover:bg-black/5 dark:hover:bg-white/5 text-ink dark:text-zinc-200"
@@ -337,26 +378,6 @@ export function KnowledgeGraphWorkspaceView({
               </button>
             );
           })}
-
-          {/* Divider */}
-          <div className="my-1.5 border-t border-[#e8e4dc] dark:border-[#2e2b26]" />
-
-          {/* Include subfolders toggle */}
-          <label
-            className="flex items-center justify-between px-2.5 py-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer text-xs font-sans"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <span className="text-muted dark:text-zinc-400 select-none">
-              Bao gồm thư mục con
-            </span>
-            <input
-              type="checkbox"
-              data-testid="folder-scope-include-subfolders"
-              checked={includeSubfolders}
-              onChange={(e) => setIncludeSubfolders(e.target.checked)}
-              className="rounded border-[#e2dcd2] text-[#c15f3e] focus:ring-[#c15f3e] cursor-pointer"
-            />
-          </label>
         </div>
       )}
     </div>
@@ -365,7 +386,7 @@ export function KnowledgeGraphWorkspaceView({
   return (
     <div
       data-testid="wiki-graph-workspace"
-      className="flex-1 flex flex-col h-screen w-full bg-[#fbf9f5] dark:bg-[#181715] text-ink dark:text-[#f3f2ef] overflow-hidden"
+      className="flex-1 flex flex-col h-full w-full bg-[#fbf9f5] dark:bg-[#181715] text-ink dark:text-[#f3f2ef] overflow-hidden"
     >
       {/* 1. Header Toolbar */}
       <header className="h-14 px-6 border-b border-[#e8e4dc]/80 dark:border-[#2e2b26]/80 bg-[#fdfcf9]/95 dark:bg-[#1c1b18]/90 backdrop-blur-md flex items-center justify-between shrink-0 gap-4 z-20">
@@ -398,7 +419,7 @@ export function KnowledgeGraphWorkspaceView({
                 ? "bg-[#c15f3e]/10 border-[#c15f3e]/30 text-[#c15f3e]"
                 : "bg-white dark:bg-[#201e1a] border-[#e2dcd2] dark:border-[#322f2a] text-muted hover:text-ink"
             )}
-            title="AI Graph Assistant"
+            title="Mở / đóng AI Graph Assistant"
             aria-label="AI Graph Assistant"
           >
             <Sparkles className="w-3.5 h-3.5 text-[#c15f3e]" />
@@ -408,8 +429,14 @@ export function KnowledgeGraphWorkspaceView({
       </header>
 
       {/* 2. Workspace Body */}
-      <div className="flex-1 flex min-h-0 overflow-hidden relative">
-        <div className="flex-1 flex flex-col min-w-0 relative h-full overflow-hidden">
+      <div
+        data-testid="graph-panes-canvas"
+        className="flex-1 flex min-h-0 overflow-hidden bg-[#ebe6dd] dark:bg-[#0c0b0a] md:p-1.5"
+      >
+        <div
+          data-testid="graph-canvas-card"
+          className="flex-1 min-w-0 relative flex flex-col overflow-hidden md:rounded-xl md:border md:border-[#dfd9ce] md:dark:border-[#2a2824] bg-[#fbf9f5] dark:bg-[#141311]"
+        >
           <div className="h-full w-full relative">
             <KnowledgeGraphCanvas
               graphData={graphData || null}
@@ -423,6 +450,8 @@ export function KnowledgeGraphWorkspaceView({
               onSelectNode={(node) => handleSelectNode(node)}
               onSelectDocument={onSelectDocument}
               folderScopeSlot={folderScopeSlot}
+              isContainerResizing={isDraggingAssistant}
+              autoFitTrigger={`${isAssistantOpen}-${assistantWidth}`}
             />
 
             {/* Paper 3-Second Technical Delta Drawer */}
@@ -517,59 +546,56 @@ export function KnowledgeGraphWorkspaceView({
           </div>
         </div>
 
-        {/* Right AI Assistant Sidebar with Draggable Resize Handle */}
+        {/* Right AI Assistant Sidebar with Draggable Resize Gutter */}
         {isAssistantOpen && (
-          <div
-            data-testid="graph-assistant-container"
-            style={{ width: `${assistantWidth}px` }}
-            className="relative h-full shrink-0 flex flex-col"
-          >
-            {/* Draggable left border resize handle */}
+          <>
             <div
               data-testid="assistant-resize-handle"
               onPointerDown={(e) => {
                 e.preventDefault();
                 setIsDraggingAssistant(true);
               }}
-              className="absolute inset-y-0 -left-1.5 w-3 cursor-col-resize hover:bg-coral-500/25 active:bg-coral-500/40 transition-colors z-30 flex items-center justify-center group touch-none select-none"
-              title="Drag to resize assistant (320px - 850px)"
+              className={cn(
+                "flex w-2 shrink-0 bg-transparent hover:bg-coral-500/15 cursor-col-resize relative items-center justify-center select-none touch-none group transition-colors z-10",
+                isDraggingAssistant && "bg-coral-500/15"
+              )}
+              title="Kéo để thay đổi kích thước khung trợ lý (320px - 850px)"
             >
-              <div className="w-0.5 h-8 rounded-full bg-stone-300 dark:bg-stone-600 group-hover:bg-coral-500 transition-colors" />
+              <div
+                className={cn(
+                  "w-[3px] h-8 group-hover:h-12 rounded-full bg-[#d3cbc0] dark:bg-[#383530] group-hover:bg-coral-500 transition-all",
+                  isDraggingAssistant && "h-12 bg-coral-500"
+                )}
+              />
             </div>
 
-            <GraphAssistantPane
-              key={selectedFolderId ?? "all"}
-              isOpen={true}
-              onToggleOpen={() => setIsAssistantOpen(false)}
-              folderId={selectedFolderId}
-              threadId={activeThreadId}
-              onSelectThread={handleSelectThread}
-              onSpotlight={(payload) => {
-                setSpotlightState({
-                  nodeIds: payload.node_ids,
-                  edgeIds: payload.edge_ids,
-                  pathOrder: payload.path_order,
-                });
-              }}
-              className="w-full flex-1"
-            />
-          </div>
+            <div
+              ref={assistantContainerRef}
+              data-testid="graph-assistant-container"
+              style={{ width: `${assistantWidth}px` }}
+              className="relative h-full min-h-0 shrink-0 flex flex-col md:rounded-xl md:border md:border-[#dfd9ce] md:dark:border-[#2a2824] bg-[#fbf9f5] dark:bg-[#161513] overflow-hidden"
+            >
+              <GraphAssistantPane
+                key={selectedFolderId ?? "all"}
+                isOpen={true}
+                onToggleOpen={() => setIsAssistantOpen(false)}
+                folderId={selectedFolderId}
+                threadId={activeThreadId}
+                onSelectThread={handleSelectThread}
+                onSpotlight={(payload) => {
+                  setSpotlightState({
+                    nodeIds: payload.node_ids,
+                    edgeIds: payload.edge_ids,
+                    pathOrder: payload.path_order,
+                  });
+                }}
+                className="w-full flex-1"
+              />
+            </div>
+          </>
         )}
 
-        {/* Floating FAB to reopen assistant if collapsed (offset to bottom-20 to avoid zoom controls collision) */}
-        {!isAssistantOpen && (
-          <button
-            type="button"
-            data-testid="graph-assistant-fab"
-            onClick={() => setIsAssistantOpen(true)}
-            className="fixed bottom-20 right-6 z-30 px-3.5 py-2.5 rounded-full bg-[#1c1b18] text-[#fdfcf9] dark:bg-[#fdfcf9] dark:text-[#1c1b18] shadow-lg border border-[#e2dcd2]/20 dark:border-[#322f2a] text-xs font-medium flex items-center gap-2 hover:scale-105 active:scale-95 transition-all cursor-pointer"
-            aria-label="AI Graph Assistant"
-            title="AI Graph Assistant"
-          >
-            <Sparkles className="w-4 h-4 text-[#c15f3e]" />
-            <span>AI Graph Assistant</span>
-          </button>
-        )}
+        {/* Assistant sidebar ends */}
       </div>
     </div>
   );

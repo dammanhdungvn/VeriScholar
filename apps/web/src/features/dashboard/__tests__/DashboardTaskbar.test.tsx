@@ -189,8 +189,8 @@ describe("DashboardTaskbar Component", () => {
 
     expect(screen.getByText("Unpin")).toBeInTheDocument();
 
-    // Verify button has no title while menu is open (preventing native tooltip overlay)
-    const sessionBtn = screen.getByText("Beta Session").closest("button");
+    // Verify button/link has no title while menu is open (preventing native tooltip overlay)
+    const sessionBtn = screen.getByText("Beta Session").closest("button, a");
     expect(sessionBtn).not.toHaveAttribute("title");
   });
 

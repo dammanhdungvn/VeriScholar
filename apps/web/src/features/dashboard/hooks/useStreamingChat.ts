@@ -4,6 +4,7 @@ import type { ChatMessage, CitationBadgeData } from "@/types/dashboard";
 import { AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
 import { generateRequestId } from "@/lib/api-client";
+import { useRafStreamBuffer } from "@/components/shared/chat";
 import { useDashboardStore } from "../stores/useDashboardStore";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
@@ -57,9 +58,31 @@ export function useStreamingChat({
 
   const [inputText, setInputText] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
-  const animFrameRef = useRef<number | null>(null);
   const isCancelledRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  const currentAssistantMsgIdRef = useRef<string | null>(null);
+  const latestThoughtDurationRef = useRef<number | undefined>(undefined);
+
+  const streamBuffer = useRafStreamBuffer<"thought" | "content">((key, delta) => {
+    setMessages((prev) =>
+      prev.map((msg) => {
+        if (msg.id !== currentAssistantMsgIdRef.current) return msg;
+        if (key === "thought") {
+          return {
+            ...msg,
+            thought: (msg.thought || "") + delta,
+            thought_duration_seconds:
+              latestThoughtDurationRef.current ?? msg.thought_duration_seconds,
+          };
+        }
+        return {
+          ...msg,
+          content: (msg.content || "") + delta,
+        };
+      })
+    );
+  });
 
   const [prevSessionId, setPrevSessionId] = useState(activeSessionId);
   if (activeSessionId !== prevSessionId) {
@@ -69,12 +92,9 @@ export function useStreamingChat({
     }
   }
 
-  // Clean up animation frames and abort ongoing streams on unmount
+  // Clean up abort controller on unmount
   useEffect(() => {
     return () => {
-      if (animFrameRef.current) {
-        cancelAnimationFrame(animFrameRef.current);
-      }
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
       }
@@ -88,15 +108,12 @@ export function useStreamingChat({
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
-    if (animFrameRef.current) {
-      cancelAnimationFrame(animFrameRef.current);
-      animFrameRef.current = null;
-    }
+    streamBuffer.flushAll();
     setIsGenerating(false);
     setMessages((prev) =>
       prev.map((msg) => (msg.is_streaming ? { ...msg, is_streaming: false } : msg))
     );
-  }, []);
+  }, [streamBuffer]);
 
   const sendMessage = useCallback(
     async (explicitPrompt?: string, customRequestId?: string, targetSessionId?: string) => {
@@ -127,6 +144,9 @@ export function useStreamingChat({
         created_at: new Date().toISOString(),
         is_streaming: true,
       };
+
+      currentAssistantMsgIdRef.current = assistantMsgId;
+      latestThoughtDurationRef.current = undefined;
 
       setMessages((prev) => [...prev, userMessage, initialAssistantMessage]);
       setIsGenerating(true);
@@ -168,46 +188,17 @@ export function useStreamingChat({
       abortControllerRef.current = controller;
 
       const streamStartTime = Date.now();
-      let thoughtDurationSeconds: number | undefined;
-
-      let tokenQueue: string[] = [];
-      let accumulatedContent = "";
-      let isFlushing = false;
       let citationsList: CitationBadgeData[] = [];
 
-      const flushTokens = () => {
-        if (isCancelledRef.current) return;
-        if (tokenQueue.length > 0) {
-          const batch = tokenQueue.splice(0, 4).join("");
-          accumulatedContent += batch;
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === assistantMsgId
-                ? { ...msg, content: accumulatedContent }
-                : msg
-            )
-          );
-        }
-
-        if (tokenQueue.length > 0) {
-          animFrameRef.current = requestAnimationFrame(flushTokens);
-        } else {
-          isFlushing = false;
-        }
-      };
-
-      const queueToken = (token: string) => {
-        if (thoughtDurationSeconds === undefined) {
-          thoughtDurationSeconds = Math.max(
+      const queueToken = (tokenText: string) => {
+        if (!tokenText) return;
+        if (latestThoughtDurationRef.current === undefined) {
+          latestThoughtDurationRef.current = Math.max(
             1,
             Math.round((Date.now() - streamStartTime) / 1000)
           );
         }
-        tokenQueue.push(token);
-        if (!isFlushing) {
-          isFlushing = true;
-          animFrameRef.current = requestAnimationFrame(flushTokens);
-        }
+        streamBuffer.enqueue("content", tokenText);
       };
 
       let streamFinished = false;
@@ -216,18 +207,10 @@ export function useStreamingChat({
         if (streamFinished) return;
         streamFinished = true;
 
-        if (animFrameRef.current) {
-          cancelAnimationFrame(animFrameRef.current);
-          animFrameRef.current = null;
-        }
-        if (tokenQueue.length > 0) {
-          accumulatedContent += tokenQueue.join("");
-          tokenQueue = [];
-        }
-        isFlushing = false;
+        streamBuffer.flushAll();
 
-        if (thoughtDurationSeconds === undefined) {
-          thoughtDurationSeconds = Math.max(
+        if (latestThoughtDurationRef.current === undefined) {
+          latestThoughtDurationRef.current = Math.max(
             1,
             Math.round((Date.now() - streamStartTime) / 1000)
           );
@@ -238,11 +221,10 @@ export function useStreamingChat({
             msg.id === assistantMsgId
               ? {
                   ...msg,
-                  content: accumulatedContent || msg.content,
                   is_streaming: false,
                   citations: citationsList.length > 0 ? citationsList : msg.citations,
                   thought_duration_seconds:
-                    msg.thought_duration_seconds ?? thoughtDurationSeconds,
+                    msg.thought_duration_seconds ?? latestThoughtDurationRef.current,
                 }
               : msg.is_streaming
               ? { ...msg, is_streaming: false }
@@ -314,20 +296,9 @@ export function useStreamingChat({
                 const thoughtToken =
                   parsed.thought || parsed.token || parsed.content || "";
                 if (typeof parsed.thought_duration_seconds === "number") {
-                  thoughtDurationSeconds = parsed.thought_duration_seconds;
+                  latestThoughtDurationRef.current = parsed.thought_duration_seconds;
                 }
-                setMessages((prev) =>
-                  prev.map((msg) =>
-                    msg.id === assistantMsgId
-                      ? {
-                          ...msg,
-                          thought: (msg.thought || "") + thoughtToken,
-                          thought_duration_seconds:
-                            thoughtDurationSeconds ?? msg.thought_duration_seconds,
-                        }
-                      : msg
-                  )
-                );
+                streamBuffer.enqueue("thought", thoughtToken);
               } else if (parsed.type === "token" || parsed.type === "content") {
                 const tokenText = parsed.token || parsed.text || parsed.content || "";
                 queueToken(tokenText);
@@ -384,13 +355,14 @@ export function useStreamingChat({
             }
             console.error("SSE stream error:", err);
             if (!isCancelledRef.current) {
+              streamBuffer.flushAll();
               setMessages((prev) =>
                 prev.map((msg) =>
                   msg.id === assistantMsgId
                     ? {
                         ...msg,
                         content:
-                          accumulatedContent ||
+                          msg.content ||
                           "Không thể kết nối đến máy chủ Socratic Assistant để hoàn tất suy luận. Vui lòng kiểm tra kết nối mạng và thử lại.",
                         is_streaming: false,
                       }
@@ -403,13 +375,14 @@ export function useStreamingChat({
           },
         });
       } catch {
-        if (!controller.signal.aborted && !isCancelledRef.current && !accumulatedContent) {
+        if (!controller.signal.aborted && !isCancelledRef.current) {
+          streamBuffer.flushAll();
           setMessages((prev) =>
             prev.map((msg) =>
               msg.id === assistantMsgId
                 ? {
                     ...msg,
-                    content: "Lỗi kết nối khi gửi câu hỏi tới hệ thống.",
+                    content: msg.content || "Lỗi kết nối khi gửi câu hỏi tới hệ thống.",
                     is_streaming: false,
                   }
                 : msg
@@ -420,27 +393,7 @@ export function useStreamingChat({
       } finally {
         // Enforce state transition to idle regardless of what happened
         finishStream();
-        if (animFrameRef.current) {
-          cancelAnimationFrame(animFrameRef.current);
-          animFrameRef.current = null;
-        }
-        tokenQueue = [];
-        isFlushing = false;
         setIsGenerating(false);
-        setMessages((prev) =>
-          prev.map((msg) =>
-            msg.id === assistantMsgId
-              ? {
-                  ...msg,
-                  content: accumulatedContent || msg.content || (isCancelledRef.current ? "" : "Đã hoàn tất kết nối."),
-                  is_streaming: false,
-                  citations: citationsList.length > 0 ? citationsList : msg.citations,
-                }
-              : msg.is_streaming
-              ? { ...msg, is_streaming: false }
-              : msg
-          )
-        );
         abortControllerRef.current = null;
       }
     },

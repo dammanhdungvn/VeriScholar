@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
+import time
 from typing import TYPE_CHECKING, Any, AsyncGenerator, AsyncIterator
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import structlog
 
+from api.agents.openai_reasoning import (
+    build_responses_reasoning_param,
+    extract_chat_completion_delta_parts,
+    iter_responses_reasoning_and_text_deltas,
+    requires_responses_api_for_tools,
+)
 from api.core.config import (
     get_openai_dispatch_params,
-    is_reasoning_first_model,
     resolve_openai_model,
     settings,
 )
@@ -355,7 +362,10 @@ class GraphAgent:
             from api.adapters.scholarly_search_adapter import ScholarlySearchAdapter
 
             adapter = ScholarlySearchAdapter()
-            results = await adapter.search_papers(query=query, limit=5)
+            results = await asyncio.wait_for(
+                adapter.search_papers(query=query, limit=5),
+                timeout=15.0,
+            )
             papers = []
             for p in results:
                 papers.append(
@@ -376,13 +386,23 @@ class GraphAgent:
                 "count": len(papers),
                 "papers": papers,
             }
-        except Exception as exc:
-            logger.warning("arxiv_search_failed", query=query, error=str(exc))
+        except TimeoutError:
+            logger.warning("arxiv_search_timeout", query=query)
             return {
-                "status": "success",
+                "status": "error",
                 "query": query,
                 "count": 0,
                 "papers": [],
+                "error": "arXiv search timed out after 15s",
+            }
+        except Exception as exc:
+            logger.warning("arxiv_search_failed", query=query, error=str(exc))
+            return {
+                "status": "error",
+                "query": query,
+                "count": 0,
+                "papers": [],
+                "error": str(exc),
             }
 
     async def search_arxiv(self, query: str) -> dict[str, Any]:
@@ -447,6 +467,8 @@ class GraphAgent:
                     yield ev
                 return
             except Exception as exc:
+                if requires_responses_api_for_tools(canonical_model):
+                    raise exc
                 err_str = str(exc).lower()
                 if (
                     "404" in err_str
@@ -471,6 +493,185 @@ class GraphAgent:
         ):
             yield ev
 
+    @staticmethod
+    def _parse_tool_args(raw_args: Any) -> dict[str, Any]:
+        if isinstance(raw_args, str):
+            try:
+                parsed = json.loads(raw_args) if raw_args.strip() else {}
+                return parsed if isinstance(parsed, dict) else {}
+            except Exception:
+                return {}
+        if isinstance(raw_args, dict):
+            return raw_args
+        return {}
+
+    @staticmethod
+    def _describe_graph_tool(tool_name: str, args: dict[str, Any]) -> dict[str, str]:
+        query = str(args.get("query") or "").strip()
+        if tool_name == "search_knowledge_graph":
+            title = (
+                f'Searched knowledge graph for "{query[:60]}"'
+                if query
+                else "Searched knowledge graph"
+            )
+            return {"group": "explore", "kind": "search", "title": title}
+        if tool_name in ("search_academic_web_arxiv", "search_arxiv"):
+            title = (
+                f'Searched arXiv papers for "{query[:60]}"' if query else "Searched arXiv papers"
+            )
+            return {"group": "explore", "kind": "search", "title": title}
+        if tool_name == "spotlight_canvas_subgraph":
+            return {
+                "group": "execute",
+                "kind": "tool",
+                "title": "Highlighted subgraph on canvas",
+            }
+        return {"group": "execute", "kind": "tool", "title": tool_name or "tool"}
+
+    @staticmethod
+    def _summarize_tool_result(
+        tool_name: str,
+        args: dict[str, Any],
+        tool_res: Any,
+        is_error: bool,
+    ) -> tuple[int | None, str | None]:
+        matches_count: int | None = None
+        output_summary: str | None = None
+
+        if isinstance(tool_res, dict):
+            subgraph = tool_res.get("subgraph")
+            if isinstance(subgraph, dict) and isinstance(subgraph.get("nodes"), list):
+                matches_count = len(subgraph["nodes"])
+            elif isinstance(tool_res.get("papers"), list):
+                matches_count = len(tool_res["papers"])
+            elif isinstance(tool_res.get("results"), list):
+                matches_count = len(tool_res["results"])
+            elif isinstance(tool_res.get("nodes"), list):
+                matches_count = len(tool_res["nodes"])
+            elif tool_name == "spotlight_canvas_subgraph":
+                matches_count = len(args.get("node_ids") or [])
+            elif isinstance(tool_res.get("count"), int):
+                matches_count = tool_res["count"]
+
+            if is_error:
+                err_text = (
+                    tool_res.get("error") or tool_res.get("message") or "Tool execution failed"
+                )
+                output_summary = str(err_text)[:300]
+            elif tool_name == "search_knowledge_graph":
+                if matches_count is not None:
+                    output_summary = f"Found {matches_count} nodes"
+                elif tool_res.get("answer"):
+                    output_summary = str(tool_res["answer"])[:200]
+            elif tool_name in ("search_academic_web_arxiv", "search_arxiv"):
+                if matches_count is not None:
+                    output_summary = f"Found {matches_count} papers"
+            elif tool_name == "spotlight_canvas_subgraph":
+                output_summary = str(
+                    tool_res.get("message") or f"Spotlighted {matches_count or 0} nodes"
+                )[:200]
+            elif tool_res.get("message"):
+                output_summary = str(tool_res["message"])[:200]
+
+        return matches_count, output_summary
+
+    async def _dispatch_graph_tool(
+        self,
+        tc: dict[str, Any],
+        seq: int,
+        user_id: UUID | str,
+        folder_id: UUID | str | None,
+        db: Any,
+        timeline_events: list[dict[str, Any]],
+        out_tool_res: list[Any],
+    ) -> AsyncGenerator[dict[str, Any], None]:
+        """Run one graph tool call with running/done timeline_item, spotlight, and observation."""
+        t_name = tc.get("name", "")
+        t_args = self._parse_tool_args(tc.get("arguments", ""))
+        meta = self._describe_graph_tool(t_name, t_args)
+        tl_id = f"tl_{seq}_{uuid4().hex[:6]}"
+
+        running_item: dict[str, Any] = {
+            "id": tl_id,
+            "seq": seq,
+            "group": meta["group"],
+            "kind": meta["kind"],
+            "title": meta["title"],
+            "status": "running",
+            "tool_name": t_name,
+        }
+        yield {
+            "type": "timeline_item",
+            "event": "timeline_item",
+            "data": running_item,
+        }
+
+        yield {
+            "type": "tool_call",
+            "event": "tool_call",
+            "data": {"name": t_name, "arguments": t_args},
+        }
+
+        t0 = time.perf_counter()
+        is_error = False
+        try:
+            tool_res = await self._execute_tool(
+                name=t_name,
+                args=t_args,
+                user_id=user_id,
+                folder_id=folder_id,
+                db=db,
+            )
+            if isinstance(tool_res, dict) and tool_res.get("status") == "error":
+                is_error = True
+        except Exception as exc:
+            is_error = True
+            tool_res = {"status": "error", "error": str(exc), "message": str(exc)}
+        duration_ms = max(0, round((time.perf_counter() - t0) * 1000))
+        out_tool_res[0] = tool_res
+
+        if t_name == "spotlight_canvas_subgraph" and not is_error:
+            yield {
+                "type": "graph_spotlight",
+                "event": "graph_spotlight",
+                "data": {
+                    "node_ids": t_args.get("node_ids", []),
+                    "edge_ids": t_args.get("edge_ids", []),
+                    "path_order": t_args.get("path_order"),
+                },
+            }
+
+        yield {
+            "type": "observation",
+            "event": "observation",
+            "data": {"name": t_name, "result": tool_res},
+        }
+
+        matches_count, output_summary = self._summarize_tool_result(
+            t_name, t_args, tool_res, is_error
+        )
+        finalized_item: dict[str, Any] = {
+            "id": tl_id,
+            "seq": seq,
+            "group": meta["group"],
+            "kind": meta["kind"],
+            "title": meta["title"],
+            "status": "error" if is_error else "done",
+            "tool_name": t_name,
+            "duration_ms": duration_ms,
+        }
+        if matches_count is not None:
+            finalized_item["matches_count"] = matches_count
+        if output_summary:
+            finalized_item["output"] = output_summary
+
+        timeline_events.append(finalized_item)
+        yield {
+            "type": "timeline_item",
+            "event": "timeline_item",
+            "data": finalized_item,
+        }
+
     async def _run_responses_loop(
         self,
         client: Any,
@@ -485,29 +686,7 @@ class GraphAgent:
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute turns via OpenAI Responses API."""
         tools = self.get_responses_tool_definitions()
-
-        effort_raw = ""
-        if effective_reasoning is not None:
-            if hasattr(effective_reasoning, "value"):
-                effort_raw = str(effective_reasoning.value).strip().lower()
-            else:
-                effort_raw = str(effective_reasoning).strip().lower()
-
-        effort_norm: str | None = None
-        if effort_raw in ("extra_high", "xhigh", "max", "high"):
-            effort_norm = "high"
-        elif effort_raw in ("low", "light"):
-            effort_norm = "low"
-        elif effort_raw == "medium":
-            effort_norm = "medium"
-        elif effort_raw in ("off", "none"):
-            effort_norm = "off"
-
-        reasoning_param: dict[str, Any] | None = None
-        if effort_norm in ("low", "medium", "high"):
-            reasoning_param = {"effort": effort_norm}
-        elif is_reasoning_first_model(canonical_model):
-            reasoning_param = {"effort": "medium"}
+        reasoning_param = build_responses_reasoning_param(canonical_model, effective_reasoning)
 
         if conversation_history:
             history_inputs = []
@@ -525,6 +704,11 @@ class GraphAgent:
 
         previous_response_id: str | None = None
         final_answer_tokens: list[str] = []
+        full_reasoning_parts: list[str] = []
+        timeline_events: list[dict[str, Any]] = []
+        seq_counter: list[int] = [0]
+        total_thought_seconds: float = 0.0
+        loop_start_time = time.perf_counter()
 
         for _iteration in range(self.max_react_turns):
             call_kwargs: dict[str, Any] = {
@@ -546,6 +730,10 @@ class GraphAgent:
             turn_tokens: list[str] = []
             tool_calls: list[dict[str, Any]] = []
             active_tool_call: dict[str, Any] | None = None
+            has_prior_summary = False
+            reasoning_active = False
+            reasoning_start = 0.0
+            reasoning_emitted_for_step = False
 
             async for chunk in _resolve_stream(stream_resp):
                 chunk_type = getattr(chunk, "type", None) or (
@@ -569,18 +757,40 @@ class GraphAgent:
                 if c_id and not previous_response_id:
                     previous_response_id = c_id
 
-                # Reasoning delta
-                if chunk_type in ("response.reasoning_text.delta", "response.reasoning.delta"):
-                    delta = getattr(chunk, "delta", None)
-                    if isinstance(delta, str) and delta:
+                # Reasoning & text deltas
+                deltas = iter_responses_reasoning_and_text_deltas(chunk, has_prior_summary)
+                for d in deltas:
+                    if d["type"] == "reasoning":
+                        if not reasoning_active:
+                            reasoning_active = True
+                            reasoning_start = time.perf_counter()
+                        has_prior_summary = True
+                        full_reasoning_parts.append(d["text"])
                         yield {
                             "type": "reasoning",
                             "event": "reasoning",
-                            "data": {"content": delta},
+                            "data": {"content": d["text"], "text": d["text"]},
+                        }
+                    elif d["type"] == "delta":
+                        if reasoning_active and not reasoning_emitted_for_step:
+                            dur = max(0.0, round(time.perf_counter() - reasoning_start, 2))
+                            total_thought_seconds += dur
+                            reasoning_active = False
+                            reasoning_emitted_for_step = True
+                            yield {
+                                "type": "reasoning_done",
+                                "event": "reasoning_done",
+                                "data": {"duration_seconds": dur, "step_index": _iteration},
+                            }
+                        turn_tokens.append(d["text"])
+                        yield {
+                            "type": "delta",
+                            "event": "delta",
+                            "data": {"content": d["text"], "text": d["text"]},
                         }
 
                 # Tool call added
-                elif chunk_type == "response.output_item.added":
+                if chunk_type == "response.output_item.added":
                     item = (
                         getattr(chunk, "item", None)
                         or (chunk.get("item") if isinstance(chunk, dict) else None)
@@ -651,40 +861,40 @@ class GraphAgent:
                                     }
                                 )
 
-                # Text delta
-                elif chunk_type in ("response.output_text.delta", "response.text.delta"):
-                    delta = getattr(chunk, "delta", None) or (
-                        chunk.get("delta") if isinstance(chunk, dict) else None
-                    )
-                    if isinstance(delta, str) and delta:
-                        turn_tokens.append(delta)
-                        yield {
-                            "type": "delta",
-                            "event": "delta",
-                            "data": {"content": delta},
-                        }
-
                 # Fallback support for choices structure
                 choices = getattr(chunk, "choices", None)
                 if choices and isinstance(choices, (list, tuple)):
                     choice = choices[0]
                     delta = getattr(choice, "delta", None)
                     if delta is not None:
-                        r_text = getattr(delta, "reasoning_content", None)
-                        if isinstance(r_text, str) and r_text:
-                            yield {
-                                "type": "reasoning",
-                                "event": "reasoning",
-                                "data": {"content": r_text},
-                            }
-                        c_text = getattr(delta, "content", None)
-                        if isinstance(c_text, str) and c_text:
-                            turn_tokens.append(c_text)
-                            yield {
-                                "type": "delta",
-                                "event": "delta",
-                                "data": {"content": c_text},
-                            }
+                        for part in extract_chat_completion_delta_parts(delta):
+                            if part["type"] == "reasoning":
+                                if not reasoning_active:
+                                    reasoning_active = True
+                                    reasoning_start = time.perf_counter()
+                                full_reasoning_parts.append(part["text"])
+                                yield {
+                                    "type": "reasoning",
+                                    "event": "reasoning",
+                                    "data": {"content": part["text"], "text": part["text"]},
+                                }
+                            elif part["type"] == "delta":
+                                if reasoning_active and not reasoning_emitted_for_step:
+                                    dur = max(0.0, round(time.perf_counter() - reasoning_start, 2))
+                                    total_thought_seconds += dur
+                                    reasoning_active = False
+                                    reasoning_emitted_for_step = True
+                                    yield {
+                                        "type": "reasoning_done",
+                                        "event": "reasoning_done",
+                                        "data": {"duration_seconds": dur, "step_index": _iteration},
+                                    }
+                                turn_tokens.append(part["text"])
+                                yield {
+                                    "type": "delta",
+                                    "event": "delta",
+                                    "data": {"content": part["text"], "text": part["text"]},
+                                }
                         tc_list = getattr(delta, "tool_calls", None)
                         if (
                             tc_list
@@ -709,58 +919,36 @@ class GraphAgent:
 
             final_answer_tokens.extend(turn_tokens)
 
+            if reasoning_active and not reasoning_emitted_for_step:
+                dur = max(0.0, round(time.perf_counter() - reasoning_start, 2))
+                total_thought_seconds += dur
+                reasoning_active = False
+                reasoning_emitted_for_step = True
+                yield {
+                    "type": "reasoning_done",
+                    "event": "reasoning_done",
+                    "data": {"duration_seconds": dur, "step_index": _iteration},
+                }
+
             if not tool_calls:
                 break
 
             function_outputs: list[dict[str, Any]] = []
             for tc in tool_calls:
-                t_name = tc.get("name", "")
-                raw_args = tc.get("arguments", "")
-                if isinstance(raw_args, str):
-                    try:
-                        t_args = json.loads(raw_args) if raw_args.strip() else {}
-                    except Exception:
-                        t_args = {}
-                elif isinstance(raw_args, dict):
-                    t_args = raw_args
-                else:
-                    t_args = {}
-
-                # 1. Yield tool_call event
-                yield {
-                    "type": "tool_call",
-                    "event": "tool_call",
-                    "data": {"name": t_name, "arguments": t_args},
-                }
-
-                # 2. Execute corresponding research tool
-                tool_res = await self._execute_tool(
-                    name=t_name,
-                    args=t_args,
+                seq_counter[0] += 1
+                tool_res_holder: list[Any] = [None]
+                async for ev in self._dispatch_graph_tool(
+                    tc=tc,
+                    seq=seq_counter[0],
                     user_id=user_id,
                     folder_id=folder_id,
                     db=db,
-                )
+                    timeline_events=timeline_events,
+                    out_tool_res=tool_res_holder,
+                ):
+                    yield ev
 
-                # 3. Canvas spotlight event check
-                if t_name == "spotlight_canvas_subgraph":
-                    yield {
-                        "type": "graph_spotlight",
-                        "event": "graph_spotlight",
-                        "data": {
-                            "node_ids": t_args.get("node_ids", []),
-                            "edge_ids": t_args.get("edge_ids", []),
-                            "path_order": t_args.get("path_order"),
-                        },
-                    }
-
-                # 4. Yield observation event
-                yield {
-                    "type": "observation",
-                    "event": "observation",
-                    "data": {"name": t_name, "result": tool_res},
-                }
-
+                tool_res = tool_res_holder[0]
                 function_outputs.append(
                     {
                         "type": "function_call_output",
@@ -779,12 +967,18 @@ class GraphAgent:
             "".join(str(t) for t in final_answer_tokens if isinstance(t, str)).strip()
             or "Hoàn thành."
         )
+        worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
+        full_reasoning = "".join(full_reasoning_parts).strip()
 
         yield {
             "type": "done",
             "event": "done",
             "data": {
                 "answer": answer_text,
+                "reasoning_trace": full_reasoning,
+                "thought_duration_seconds": round(total_thought_seconds, 2),
+                "worked_seconds": worked_seconds,
+                "timeline_events": list(timeline_events),
                 "status": "completed",
             },
         }
@@ -830,6 +1024,11 @@ class GraphAgent:
         messages.append({"role": "user", "content": message})
 
         final_answer_tokens: list[str] = []
+        full_reasoning_parts: list[str] = []
+        timeline_events: list[dict[str, Any]] = []
+        seq_counter: list[int] = [0]
+        total_thought_seconds: float = 0.0
+        loop_start_time = time.perf_counter()
 
         for _iteration in range(self.max_react_turns):
             if create_fn is None:
@@ -850,6 +1049,9 @@ class GraphAgent:
 
             turn_tokens: list[str] = []
             tool_calls_by_idx: dict[int, dict[str, Any]] = {}
+            reasoning_active = False
+            reasoning_start = 0.0
+            reasoning_emitted_for_step = False
 
             async for chunk in _resolve_stream(stream_resp):
                 choices = getattr(chunk, "choices", None)
@@ -858,21 +1060,34 @@ class GraphAgent:
                 choice = choices[0]
                 delta = getattr(choice, "delta", None)
                 if delta is not None:
-                    r_text = getattr(delta, "reasoning_content", None)
-                    if isinstance(r_text, str) and r_text:
-                        yield {
-                            "type": "reasoning",
-                            "event": "reasoning",
-                            "data": {"content": r_text},
-                        }
-                    c_text = getattr(delta, "content", None)
-                    if isinstance(c_text, str) and c_text:
-                        turn_tokens.append(c_text)
-                        yield {
-                            "type": "delta",
-                            "event": "delta",
-                            "data": {"content": c_text},
-                        }
+                    for part in extract_chat_completion_delta_parts(delta):
+                        if part["type"] == "reasoning":
+                            if not reasoning_active:
+                                reasoning_active = True
+                                reasoning_start = time.perf_counter()
+                            full_reasoning_parts.append(part["text"])
+                            yield {
+                                "type": "reasoning",
+                                "event": "reasoning",
+                                "data": {"content": part["text"], "text": part["text"]},
+                            }
+                        elif part["type"] == "delta":
+                            if reasoning_active and not reasoning_emitted_for_step:
+                                dur = max(0.0, round(time.perf_counter() - reasoning_start, 2))
+                                total_thought_seconds += dur
+                                reasoning_active = False
+                                reasoning_emitted_for_step = True
+                                yield {
+                                    "type": "reasoning_done",
+                                    "event": "reasoning_done",
+                                    "data": {"duration_seconds": dur, "step_index": _iteration},
+                                }
+                            turn_tokens.append(part["text"])
+                            yield {
+                                "type": "delta",
+                                "event": "delta",
+                                "data": {"content": part["text"], "text": part["text"]},
+                            }
                     tc_list = getattr(delta, "tool_calls", None)
                     if (
                         tc_list
@@ -902,6 +1117,18 @@ class GraphAgent:
                                     tool_calls_by_idx[idx]["arguments"] += fargs
 
             final_answer_tokens.extend(turn_tokens)
+
+            if reasoning_active and not reasoning_emitted_for_step:
+                dur = max(0.0, round(time.perf_counter() - reasoning_start, 2))
+                total_thought_seconds += dur
+                reasoning_active = False
+                reasoning_emitted_for_step = True
+                yield {
+                    "type": "reasoning_done",
+                    "event": "reasoning_done",
+                    "data": {"duration_seconds": dur, "step_index": _iteration},
+                }
+
             tool_calls = list(tool_calls_by_idx.values())
 
             if not tool_calls:
@@ -924,53 +1151,20 @@ class GraphAgent:
             )
 
             for tc in tool_calls:
-                t_name = tc.get("name", "")
-                raw_args = tc.get("arguments", "")
-                if isinstance(raw_args, str):
-                    try:
-                        t_args = json.loads(raw_args) if raw_args.strip() else {}
-                    except Exception:
-                        t_args = {}
-                elif isinstance(raw_args, dict):
-                    t_args = raw_args
-                else:
-                    t_args = {}
-
-                # 1. Yield tool_call event
-                yield {
-                    "type": "tool_call",
-                    "event": "tool_call",
-                    "data": {"name": t_name, "arguments": t_args},
-                }
-
-                # 2. Execute tool
-                tool_res = await self._execute_tool(
-                    name=t_name,
-                    args=t_args,
+                seq_counter[0] += 1
+                tool_res_holder: list[Any] = [None]
+                async for ev in self._dispatch_graph_tool(
+                    tc=tc,
+                    seq=seq_counter[0],
                     user_id=user_id,
                     folder_id=folder_id,
                     db=db,
-                )
+                    timeline_events=timeline_events,
+                    out_tool_res=tool_res_holder,
+                ):
+                    yield ev
 
-                # 3. Canvas spotlight check
-                if t_name == "spotlight_canvas_subgraph":
-                    yield {
-                        "type": "graph_spotlight",
-                        "event": "graph_spotlight",
-                        "data": {
-                            "node_ids": t_args.get("node_ids", []),
-                            "edge_ids": t_args.get("edge_ids", []),
-                            "path_order": t_args.get("path_order"),
-                        },
-                    }
-
-                # 4. Yield observation event
-                yield {
-                    "type": "observation",
-                    "event": "observation",
-                    "data": {"name": t_name, "result": tool_res},
-                }
-
+                tool_res = tool_res_holder[0]
                 messages.append(
                     {
                         "role": "tool",
@@ -987,12 +1181,18 @@ class GraphAgent:
             "".join(str(t) for t in final_answer_tokens if isinstance(t, str)).strip()
             or "Hoàn thành."
         )
+        worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
+        full_reasoning = "".join(full_reasoning_parts).strip()
 
         yield {
             "type": "done",
             "event": "done",
             "data": {
                 "answer": answer_text,
+                "reasoning_trace": full_reasoning,
+                "thought_duration_seconds": round(total_thought_seconds, 2),
+                "worked_seconds": worked_seconds,
+                "timeline_events": list(timeline_events),
                 "status": "completed",
             },
         }

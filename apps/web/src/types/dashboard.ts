@@ -65,6 +65,8 @@ export interface SessionItem {
   folder_id?: string | null;
   target_route?: string;
   message_count?: number;
+  draft_title?: string | null;
+  folder_name?: string | null;
 }
 
 export interface SessionDetail extends SessionItem {

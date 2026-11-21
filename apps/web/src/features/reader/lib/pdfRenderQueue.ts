@@ -123,10 +123,10 @@ export function clearCachedPdfDocument(url: string): void {
 
 /**
  * Concurrency-Limited Render Queue for PDF.js HTML5 Canvas Rendering.
- * Guarantees that at most MAX_CONCURRENT_RENDERS (2) canvases render simultaneously.
+ * Guarantees that at most MAX_CONCURRENT_RENDERS (3) canvases render simultaneously.
  * Prevents UI thread saturation while ensuring smooth page rendering.
  */
-const MAX_CONCURRENT_RENDERS = 2;
+const MAX_CONCURRENT_RENDERS = 3;
 
 interface QueuedRenderItem {
   id: string; // e.g. "docId-pageNumber-zoomRatio"

@@ -5,7 +5,9 @@ import { BrowserRouter } from "react-router-dom";
 import { KnowledgeGraphWorkspaceView } from "../components/KnowledgeGraphWorkspaceView";
 import { GraphAssistantPane } from "../components/GraphAssistantPane";
 import { libraryApi } from "@/features/library/api/libraryApi";
+import { foldersApi } from "@/features/library/api/foldersApi";
 import { documentsApi } from "@/features/documents/api/documentsApi";
+import { useKnowledgeGraphStore } from "../stores/useKnowledgeGraphStore";
 
 beforeAll(() => {
   if (typeof window !== "undefined") {
@@ -74,6 +76,8 @@ function createSSEStreamResponse(events: Array<{ event?: string; data: any }>) {
 describe("GraphAssistantPane & Spotlight Integration", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useKnowledgeGraphStore.getState().reset();
+    vi.spyOn(libraryApi, "listGraphThreads").mockResolvedValue([]);
 
     vi.spyOn(libraryApi, "getLibraryGraph").mockResolvedValue({
       nodes: [
@@ -120,9 +124,9 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     const assistantToggleBtn = screen.getByTestId("assistant-toggle-btn");
     expect(assistantToggleBtn).toBeInTheDocument();
 
-    // Default: assistant pane is closed, fab is present
+    // Default: assistant pane is closed, floating fab is removed
     expect(screen.queryByTestId("graph-assistant-pane")).not.toBeInTheDocument();
-    expect(screen.getByTestId("graph-assistant-fab")).toBeInTheDocument();
+    expect(screen.queryByTestId("graph-assistant-fab")).not.toBeInTheDocument();
 
     // Click to expand
     fireEvent.click(assistantToggleBtn);
@@ -185,7 +189,9 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
       );
     });
 
-    // Verify reasoning content
+    // Verify reasoning content (expand collapsed thinking block)
+    const reasoningToggle = await screen.findByTestId("reasoning-toggle");
+    fireEvent.click(reasoningToggle);
     await waitFor(() => {
       expect(screen.getByText(/Đang phân tích cấu trúc đồ thị.../i)).toBeInTheDocument();
     });
@@ -334,24 +340,22 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     expect(screen.getByTestId("reasoning-popover")).toBeInTheDocument();
   });
 
-  it("renders floating FAB button when assistant is collapsed and clicking reopens it", async () => {
+  it("does not render floating FAB button and opens/collapses assistant via header toggle button", async () => {
     renderWithProviders(<KnowledgeGraphWorkspaceView />);
 
-    // Default: assistant is collapsed on load, floating FAB is visible with bottom-20 offset
-    const fabBtn = screen.getByTestId("graph-assistant-fab");
-    expect(fabBtn).toBeInTheDocument();
-    expect(fabBtn.className).toContain("bottom-20");
+    // Default: assistant is collapsed on load, floating FAB is absent
+    expect(screen.queryByTestId("graph-assistant-fab")).not.toBeInTheDocument();
 
-    // Clicking FAB reopens assistant
-    fireEvent.click(fabBtn);
+    // Header toggle button opens assistant
+    const assistantToggleBtn = screen.getByTestId("assistant-toggle-btn");
+    fireEvent.click(assistantToggleBtn);
     expect(screen.getByTestId("graph-assistant-pane")).toBeInTheDocument();
     expect(screen.queryByTestId("graph-assistant-fab")).not.toBeInTheDocument();
 
-    // Collapse assistant via header button
-    const assistantToggleBtn = screen.getByTestId("assistant-toggle-btn");
+    // Clicking header toggle button collapses assistant; FAB remains absent
     fireEvent.click(assistantToggleBtn);
     expect(screen.queryByTestId("graph-assistant-pane")).not.toBeInTheDocument();
-    expect(screen.getByTestId("graph-assistant-fab")).toBeInTheDocument();
+    expect(screen.queryByTestId("graph-assistant-fab")).not.toBeInTheDocument();
   });
 
   it("starts in clean Standby Mode without pre-creating sessions or loading stale cache", async () => {
@@ -387,5 +391,111 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     });
 
     fireEvent.pointerUp(window);
+  });
+
+  it("preserves streamed messages when SSE emits event: thread before delta in KnowledgeGraphWorkspaceView", async () => {
+    vi.spyOn(libraryApi, "listGraphThreadMessages").mockResolvedValue([]);
+    vi.spyOn(foldersApi, "listFolders").mockResolvedValue([]);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/library/graph/chat:stream")) {
+        return createSSEStreamResponse([
+          { event: "thread", data: { thread_id: "new-graph-thread-777", title: "New Graph Chat" } },
+          { event: "delta", data: { content: "Đây là phân tích mạng trích dẫn từ Graph Agent." } },
+          { event: "done", data: { finish_reason: "stop" } },
+        ]);
+      }
+      return new Response(JSON.stringify({ success: true, data: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    renderWithProviders(<KnowledgeGraphWorkspaceView />);
+    fireEvent.click(screen.getByTestId("assistant-toggle-btn"));
+
+    const input = await screen.findByPlaceholderText(/How can I help you|Ask a follow-up|Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
+    fireEvent.change(input, { target: { value: "Phân tích graph Transformer" } });
+    fireEvent.click(screen.getByTestId("send-msg-btn"));
+
+    expect(await screen.findByText("Phân tích graph Transformer")).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Đây là phân tích mạng trích dẫn từ Graph Agent/i)
+    ).toBeInTheDocument();
+    expect(libraryApi.listGraphThreadMessages).not.toHaveBeenCalled();
+  });
+
+  it("renders Thought for Xs and Worked for Xs execution timeline from SSE reasoning_done and timeline_item events", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: any) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.includes("/library/graph/chat:stream")) {
+        return createSSEStreamResponse([
+          { event: "reasoning", data: { content: "Checking citation hops in graph..." } },
+          { event: "reasoning_done", data: { duration_seconds: 5, step_index: 0 } },
+          {
+            event: "timeline_item",
+            data: {
+              id: "step-1",
+              seq: 1,
+              group: "explore",
+              kind: "search",
+              status: "done",
+              title: "Searched knowledge graph",
+              matches_count: 4,
+            },
+          },
+          { event: "delta", data: { content: "Found 4 related papers." } },
+          {
+            event: "done",
+            data: {
+              status: "completed",
+              thought_duration_seconds: 5,
+              worked_seconds: 9,
+            },
+          },
+        ]);
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    renderWithProviders(<GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />);
+
+    const pane = screen.getByTestId("graph-assistant-pane");
+    expect(pane.className).toContain("min-h-0");
+    expect(pane.className).toContain("overflow-hidden");
+
+    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up/i);
+    fireEvent.change(input, { target: { value: "Trace graph citations" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
+
+    expect(await screen.findByText(/Thought for 5s/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Worked for 9s/i)).toBeInTheDocument();
+    expect(await screen.findByText("Found 4 related papers.")).toBeInTheDocument();
+    expect(screen.queryByTestId("typing-wave")).not.toBeInTheDocument();
+  });
+
+  it("finalizes streaming state and shows error when SSE stream drops unexpectedly without done event", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: any) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.includes("/library/graph/chat:stream")) {
+        return createSSEStreamResponse([
+          { event: "reasoning", data: { content: "Starting analysis..." } },
+        ]);
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    renderWithProviders(<GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />);
+
+    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up/i);
+    fireEvent.change(input, { target: { value: "Drop stream test" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
+
+    expect(
+      await screen.findByText(/Kết nối trợ lý bị gián đoạn trước khi hoàn tất/i)
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("typing-wave")).not.toBeInTheDocument();
+    // Send button should be back to idle (not stop generation button)
+    expect(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i })).toBeInTheDocument();
   });
 });

@@ -30,6 +30,8 @@ from api.schemas.document import (
     DocumentReferenceItemResponse,
     DocumentReferencesEnvelope,
     DocumentReferencesResponseData,
+    DocumentResolvePdfEnvelope,
+    DocumentResolvePdfResponseData,
     DocumentResolveReferencesEnvelope,
     DocumentResolveReferencesRequest,
     DocumentStarEnvelope,
@@ -47,9 +49,16 @@ from api.schemas.envelope import ResponseMeta, SingleResponseEnvelope
 from api.schemas.error import ErrorResponse
 from api.services.document_service import DocumentService
 from api.services.graph_extraction_service import GraphExtractionService
+from api.services.reference_materializer import (
+    ensure_reference_has_public_pdf,
+    get_or_create_reference_document,
+    ingest_reference_tier2_background,
+    resolve_and_attach_pdf_for_document,
+)
 from core.domain.entities.document import DocumentStage, DocumentStatus
 from core.ports.academic_resolver import IAcademicSearchResolverPort
 from core.ports.idempotency import IIdempotencyPort
+from core.services.academic_cache import normalize_arxiv
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -1142,23 +1151,60 @@ async def get_document_references(
     ref_res = await db.execute(ref_stmt)
     ref_items = list(ref_res.scalars().all())
 
+    # Batch-fetch starred status and PDF availability for already materialized reference documents
+    resolved_ids = [item.resolved_document_id for item in ref_items if item.resolved_document_id]
+    starred_doc_ids: set[UUID] = set()
+    materialized_has_pdf_ids: set[UUID] = set()
+    if resolved_ids:
+        doc_meta_stmt = select(
+            DocumentModel.id,
+            DocumentModel.is_starred,
+            DocumentModel.file_size_bytes,
+            DocumentModel.access_status,
+        ).where(
+            DocumentModel.id.in_(resolved_ids),
+            DocumentModel.user_id == current_user.id,
+        )
+        doc_meta_res = await db.execute(doc_meta_stmt)
+        for doc_id_row, is_starred_row, file_size_row, _doc_access_row in doc_meta_res.all():
+            if is_starred_row:
+                starred_doc_ids.add(doc_id_row)
+            if file_size_row and file_size_row > 0:
+                materialized_has_pdf_ids.add(doc_id_row)
+
     # 4. Resolve presence and pdf_urls
     items_out: list[DocumentReferenceItemResponse] = []
     for item in ref_items:
         is_in_sess = bool(
             item.resolved_document_id and item.resolved_document_id in session_doc_ids
         )
-        pdf_url = None
-        access_status = "open_access_pdf"
-        if item.arxiv_id:
-            pdf_url = f"https://arxiv.org/pdf/{item.arxiv_id}.pdf"
+        is_item_starred = bool(
+            item.resolved_document_id and item.resolved_document_id in starred_doc_ids
+        )
+        has_local_pdf = bool(
+            item.resolved_document_id and item.resolved_document_id in materialized_has_pdf_ids
+        )
+        norm_arxiv = normalize_arxiv(item.arxiv_id) if item.arxiv_id else None
+
+        if has_local_pdf or item.open_access_pdf_url or norm_arxiv:
+            pdf_url = item.open_access_pdf_url or (
+                f"https://arxiv.org/pdf/{norm_arxiv}.pdf" if norm_arxiv else None
+            )
             access_status = "open_access_pdf"
-        elif item.doi and not item.arxiv_id:
-            # Paywalled fallback if closed DOI and no open link
-            access_status = "paywalled"
-            pdf_url = None
         else:
-            access_status = "open_access_pdf"
+            pdf_url = None
+            persisted_status = item.access_status or "unverified"
+            if persisted_status == "abstract_only":
+                access_status = "no_public_pdf"
+            else:
+                access_status = persisted_status
+
+        landing_url = item.landing_url or (
+            f"https://arxiv.org/abs/{norm_arxiv}"
+            if norm_arxiv
+            else (f"https://doi.org/{item.doi}" if item.doi else None)
+        )
+        sources = item.resolution_sources or (["arXiv"] if norm_arxiv else [])
 
         items_out.append(
             DocumentReferenceItemResponse(
@@ -1168,10 +1214,15 @@ async def get_document_references(
                 parsed_authors=item.parsed_authors or [],
                 parsed_year=item.parsed_year,
                 doi=item.doi,
-                arxiv_id=item.arxiv_id,
+                arxiv_id=norm_arxiv or item.arxiv_id,
                 access_status=access_status,
                 pdf_url=pdf_url,
+                open_access_pdf_url=item.open_access_pdf_url,
+                landing_url=landing_url,
+                sources=sources,
+                resolved_at=item.resolved_at,
                 is_in_session=is_in_sess,
+                is_starred=is_item_starred,
                 resolved_document_id=item.resolved_document_id,
             )
         )
@@ -1183,6 +1234,215 @@ async def get_document_references(
             total_references=len(items_out),
             references=items_out,
         ),
+        meta=ResponseMeta(),
+    )
+
+
+@router.post(
+    "/{document_id}:resolve-pdf",
+    status_code=status.HTTP_200_OK,
+    response_model=DocumentResolvePdfEnvelope,
+    summary="Tự động tìm và tải bản PDF miễn phí (OA / Exa) cho tài liệu",
+    description=(
+        "Tìm kiếm URL PDF Open Access qua Multi-Source Resolver & Exa cho tài liệu chỉ có tóm tắt, "
+        "tải xuống vào kho lưu trữ CAS và kích hoạt bóc tách nền nếu thành công."
+    ),
+    responses={
+        200: {
+            "description": (
+                "Hoàn tất tra cứu bản PDF (trả về resolved=true/false và thông báo chi tiết)."
+            )
+        },
+        404: {"model": ErrorResponse, "description": "Không tìm thấy tài liệu."},
+    },
+)
+async def resolve_document_pdf(
+    document_id: UUID = Path(..., description="UUID tài liệu cần tìm PDF"),
+    background_tasks: BackgroundTasks = None,  # type: ignore[assignment]
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    doc_service: DocumentService = Depends(get_document_service),
+    resolver: IAcademicSearchResolverPort = Depends(get_academic_resolver),
+) -> DocumentResolvePdfEnvelope:
+    """Resolve and attach an Open Access PDF for an abstract-only or downloading document."""
+    if background_tasks is None:
+        background_tasks = BackgroundTasks()
+
+    outcome = await resolve_and_attach_pdf_for_document(
+        session=db,
+        document_id=document_id,
+        user_id=current_user.id,
+        doc_service=doc_service,
+        resolver=resolver,
+    )
+    if outcome is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "DOCUMENT_NOT_FOUND",
+                "message": f"Tài liệu '{document_id}' không tồn tại hoặc không thuộc quyền sở hữu.",
+            },
+        )
+
+    if outcome.resolved and outcome.should_parse:
+        background_tasks.add_task(
+            doc_service.parse_document_background,
+            document_id=document_id,
+            user_id=current_user.id,
+        )
+
+    return DocumentResolvePdfEnvelope(
+        success=True,
+        data=DocumentResolvePdfResponseData(
+            document_id=document_id,
+            resolved=outcome.resolved,
+            status=outcome.status,
+            access_status=outcome.access_status,
+            pdf_url=outcome.pdf_url,
+            message=outcome.message,
+        ),
+        meta=ResponseMeta(),
+    )
+
+
+@router.post(
+    "/{document_id}/references/{ref_index}:toggle-star",
+    status_code=status.HTTP_200_OK,
+    response_model=DocumentToggleStarEnvelope,
+    summary="Lưu hoặc bỏ đánh dấu sao bài báo tham khảo vào My Library",
+    description=(
+        "Lưu trực tiếp một bài báo tham khảo vào My Library (is_persistent=True, is_starred=True) "
+        "hoặc đảo ngược trạng thái đánh dấu sao mà không phụ thuộc giới hạn 5 bài của phiên đọc."
+    ),
+    responses={
+        200: {"description": "Cập nhật trạng thái star thành công."},
+        404: {
+            "model": ErrorResponse,
+            "description": "Không tìm thấy bài báo nguồn hoặc mục tham khảo.",
+        },
+    },
+)
+async def toggle_star_reference(
+    document_id: UUID = Path(..., description="UUID bài báo nguồn chứa danh mục tham khảo"),
+    ref_index: int = Path(..., ge=1, description="Chỉ số 1-indexed của tài liệu tham khảo"),
+    background_tasks: BackgroundTasks = None,  # type: ignore[assignment]
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    doc_service: DocumentService = Depends(get_document_service),
+    resolver: IAcademicSearchResolverPort = Depends(get_academic_resolver),
+    graph_extraction_service: GraphExtractionService = Depends(get_graph_extraction_service),
+) -> DocumentToggleStarEnvelope:
+    """Save or toggle star status of a reference item directly into user's My Library."""
+    if background_tasks is None:
+        background_tasks = BackgroundTasks()
+
+    # 1. Enforce source document ownership
+    src_stmt = select(DocumentModel).where(
+        DocumentModel.id == document_id,
+        DocumentModel.user_id == current_user.id,
+    )
+    src_doc = (await db.execute(src_stmt)).scalar_one_or_none()
+    if not src_doc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "DOCUMENT_NOT_FOUND",
+                "message": f"Tài liệu '{document_id}' không tồn tại hoặc không thuộc quyền sở hữu.",
+            },
+        )
+
+    # 2. Fetch reference item
+    ref_stmt = select(ReferenceItemModel).where(
+        ReferenceItemModel.document_id == document_id,
+        ReferenceItemModel.ref_index == ref_index,
+    )
+    ref_item = (await db.execute(ref_stmt)).scalar_one_or_none()
+    if not ref_item:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "REFERENCE_ITEM_NOT_FOUND",
+                "message": f"Không tìm thấy mục tài liệu tham khảo #{ref_index}.",
+            },
+        )
+
+    # 3. Check whether target document already exists and is starred
+    existing_target_doc: DocumentModel | None = None
+    if ref_item.resolved_document_id:
+        existing = await db.get(DocumentModel, ref_item.resolved_document_id)
+        if existing is not None and existing.user_id == current_user.id:
+            existing_target_doc = existing
+
+    now = datetime.now(timezone.utc)
+    if existing_target_doc is not None and bool(existing_target_doc.is_starred):
+        # UNSTAR: MUST succeed unconditionally, even for legacy stubs without PDF
+        existing_target_doc.is_starred = False
+        existing_target_doc.starred_at = None
+        graph_extraction_status = "pruned"
+        await db.commit()
+        await db.refresh(existing_target_doc)
+        target_doc = existing_target_doc
+    else:
+        # STAR ON: MUST have a verifiable public PDF before creating or starring
+        verified_pdf_url = await ensure_reference_has_public_pdf(
+            db,
+            ref_item=ref_item,
+            resolver=resolver,
+            user_id=current_user.id,
+        )
+
+        target_doc, pdf_url, created_new = await get_or_create_reference_document(
+            db,
+            ref_item=ref_item,
+            user_id=current_user.id,
+            is_persistent=True,
+            is_starred=True,
+        )
+        target_doc.is_starred = True
+        target_doc.starred_at = now
+        target_doc.is_persistent = True
+        graph_extraction_status = "queued"
+        await db.commit()
+        await db.refresh(target_doc)
+
+        effective_pdf_url = verified_pdf_url if verified_pdf_url != "__local__" else pdf_url
+        if created_new:
+            background_tasks.add_task(
+                ingest_reference_tier2_background,
+                target_doc.id,
+                current_user.id,
+                effective_pdf_url,
+                doc_service,
+                raw_text=ref_item.raw_text,
+                doi=ref_item.doi,
+                arxiv_id=ref_item.arxiv_id,
+                title=ref_item.parsed_title,
+                resolver=resolver,
+            )
+        else:
+            background_tasks.add_task(
+                run_graph_extraction_background,
+                document_id=target_doc.id,
+                user_id=current_user.id,
+                graph_extraction_service=graph_extraction_service,
+            )
+
+    data_payload = DocumentToggleStarResponseData(
+        document_id=target_doc.id,
+        is_starred=bool(target_doc.is_starred),
+        starred_at=target_doc.starred_at,
+        folder_id=target_doc.folder_id,
+        graph_extraction_status=graph_extraction_status,
+    )
+
+    return DocumentToggleStarEnvelope(
+        success=True,
+        data=data_payload,
+        document_id=target_doc.id,
+        is_starred=bool(target_doc.is_starred),
+        starred_at=target_doc.starred_at,
+        folder_id=target_doc.folder_id,
+        graph_extraction_status=graph_extraction_status,
         meta=ResponseMeta(),
     )
 

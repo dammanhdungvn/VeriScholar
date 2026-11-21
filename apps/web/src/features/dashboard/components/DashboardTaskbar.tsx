@@ -10,6 +10,7 @@ import {
   PanelLeft,
   Search,
   Archive,
+  ArchiveRestore,
   CheckCircle2,
   ChevronDown,
   MoreHorizontal,
@@ -24,6 +25,7 @@ import {
   Filter,
 } from "lucide-react";
 import { AcademicLogo } from "@/components/shared/AcademicLogo";
+import { useDashboardSessions } from "../hooks/useDashboardSessions";
 import { useDashboardStore } from "../stores/useDashboardStore";
 import { useAuthStore } from "@/features/auth/stores/useAuthStore";
 import { AccountSettingsModal } from "@/features/auth/components/AccountSettingsModal";
@@ -31,7 +33,7 @@ import { AvatarDropdownPopover } from "@/features/auth/components/AvatarDropdown
 import { getScholarInitials } from "@/features/auth/utils/avatarUtils";
 import { useTheme } from "@/hooks/useTheme";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
-import { QueryClientContext } from "@tanstack/react-query";
+import { QueryClientContext, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { SessionItem } from "@/types/dashboard";
 import { cn } from "@/lib/utils";
 
@@ -88,7 +90,35 @@ interface DashboardTaskbarProps {
   onDeleteSession?: (sessionId: string) => Promise<void>;
 }
 
-export function DashboardTaskbar({
+const defaultTaskbarQueryClient = new QueryClient({
+  defaultOptions: {
+    queries: { retry: false },
+  },
+});
+
+export function computeTargetRoute(session: {
+  id: string;
+  target_route?: string | null;
+  workspace_type?: string | null;
+  draft_id?: string | null;
+  folder_id?: string | null;
+}): string {
+  if (session.target_route) {
+    return session.target_route;
+  }
+  const wsType = session.workspace_type ?? "reading";
+  if (wsType === "writing") {
+    return session.draft_id
+      ? `/writing/${session.draft_id}?thread=${session.id}`
+      : `/writing?thread=${session.id}`;
+  }
+  if (wsType === "graph") {
+    return `/graph?folder=${session.folder_id ?? "all"}&thread=${session.id}`;
+  }
+  return `/reading/${session.id}`;
+}
+
+function DashboardTaskbarContent({
   sessions: propSessions,
   activeSessionId,
   onSelectSession: propOnSelectSession,
@@ -107,30 +137,27 @@ export function DashboardTaskbar({
 
   const queryClient = useContext(QueryClientContext);
 
-  const sessions = useMemo(() => propSessions ?? [], [propSessions]);
+  const [recentsFilter, setRecentsFilter] = useState<RecentsFilter>("all");
+  const { sessions: fetchedSessions } = useDashboardSessions({
+    includeArchived: recentsFilter === "archived",
+  });
+  const sessions = useMemo(
+    () => propSessions ?? fetchedSessions ?? [],
+    [propSessions, fetchedSessions]
+  );
   const onSelectSession =
     propOnSelectSession ??
     ((id: string) => {
       const session = sessions.find((s) => s.id === id);
-      if (session?.target_route) {
-        navigate(session.target_route);
-      } else if (session?.workspace_type === "writing") {
-        navigate(
-          session.draft_id
-            ? `/writing/${session.draft_id}?thread=${session.id}`
-            : `/writing?thread=${session.id}`
-        );
-      } else if (session?.workspace_type === "graph") {
-        navigate(`/graph?folder=${session.folder_id ?? "all"}&thread=${session.id}`);
+      if (session) {
+        navigate(computeTargetRoute(session));
       } else {
         navigate(`/reading/${id}`);
       }
     });
-  const onNewSession = propOnNewSession ?? (() => navigate("/dashboard"));
 
   const isExpanded = sidebarState === "expanded";
   const [searchQuery, setSearchQuery] = useState("");
-  const [recentsFilter, setRecentsFilter] = useState<RecentsFilter>("all");
   const [isFilterPopoverOpen, setIsFilterPopoverOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAvatarDropdownOpen, setIsAvatarDropdownOpen] = useState(false);
@@ -279,7 +306,38 @@ export function DashboardTaskbar({
   };
 
   const displayedSessions = useMemo(() => {
-    const filtered = sessions.filter((session) => {
+    // Outside "archived" mode, collapse multiple writing threads belonging to the same draft_id into one representative session,
+    // preferring non-empty active threads and most recently updated entries.
+    let baseSessions = sessions;
+    if (recentsFilter !== "archived") {
+      const bestByDraft = new Map<string, SessionItem>();
+      for (const s of sessions) {
+        if ((s.workspace_type ?? "reading") !== "writing" || !s.draft_id) continue;
+        if (s.is_archived) continue;
+        const existing = bestByDraft.get(s.draft_id);
+        if (!existing) {
+          bestByDraft.set(s.draft_id, s);
+          continue;
+        }
+        const existingHasMsgs = (existing.message_count ?? 0) > 0 ? 1 : 0;
+        const currHasMsgs = (s.message_count ?? 0) > 0 ? 1 : 0;
+        if (currHasMsgs > existingHasMsgs) {
+          bestByDraft.set(s.draft_id, s);
+        } else if (
+          currHasMsgs === existingHasMsgs &&
+          new Date(s.updated_at).getTime() > new Date(existing.updated_at).getTime()
+        ) {
+          bestByDraft.set(s.draft_id, s);
+        }
+      }
+
+      baseSessions = sessions.filter((s) => {
+        if ((s.workspace_type ?? "reading") !== "writing" || !s.draft_id) return true;
+        return bestByDraft.get(s.draft_id)?.id === s.id;
+      });
+    }
+
+    const filtered = baseSessions.filter((session) => {
       if (recentsFilter === "archived") {
         if (!session.is_archived) return false;
       } else {
@@ -327,18 +385,20 @@ export function DashboardTaskbar({
       label: "Paper Search",
       title: "Paper Search",
       icon: Search,
+      to: "/search",
+      testId: "nav-search-link",
       isActive: isSearch,
-      onClick: () => navigate("/search"),
     },
     {
       id: "library",
       label: "My Library",
       title: "My Library",
       icon: Library,
+      to: "/library",
+      testId: "nav-library-link",
       isActive: isLibrary,
       onClick: () => {
         onOpenLibrary?.();
-        navigate("/library");
       },
     },
     {
@@ -346,16 +406,18 @@ export function DashboardTaskbar({
       label: "Writing",
       title: "Writing",
       icon: PenTool,
+      to: "/writing",
+      testId: "nav-writing-link",
       isActive: isWriting,
-      onClick: () => navigate("/writing"),
     },
     {
       id: "graph",
       label: "Graph",
       title: "Graph",
       icon: Network,
+      to: "/graph",
+      testId: "nav-graph-link",
       isActive: isGraph,
-      onClick: () => navigate("/graph"),
     },
   ];
 
@@ -397,7 +459,7 @@ export function DashboardTaskbar({
               type="button"
               onClick={toggleSidebar}
               aria-label="Expand sidebar"
-              title="Expand sidebar"
+              title="Mở rộng thanh điều hướng"
               className="group min-h-[44px] min-w-[44px] w-10 h-10 flex items-center justify-center rounded-xl transition-colors cursor-pointer relative text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-[#f2ece1] dark:hover:bg-[#262420] focus:outline-none"
             >
               <span className="flex items-center justify-center transition-transform group-hover:hidden">
@@ -424,7 +486,7 @@ export function DashboardTaskbar({
               type="button"
               onClick={toggleSidebar}
               aria-label="Collapse sidebar"
-              title="Collapse sidebar"
+              title="Thu gọn thanh điều hướng"
               className="min-h-[44px] min-w-[44px] w-9 h-9 flex items-center justify-center text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-surface-cream-strong dark:hover:bg-[#282623] rounded-xl transition-colors cursor-pointer focus:outline-none"
             >
               <PanelLeftClose className="w-4 h-4" />
@@ -435,10 +497,20 @@ export function DashboardTaskbar({
         {/* Action Controls - Fixed Axis Icons, Fluid Animated Text */}
         <div className="p-2 space-y-1 shrink-0">
           {/* 1. New Chat Button */}
-          <button
-            type="button"
-            onClick={() => handleItemClick(onNewSession)}
-            title="New Session"
+          <Link
+            to="/dashboard"
+            data-testid="new-session-btn"
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              if (propOnNewSession) {
+                propOnNewSession();
+              }
+              if (typeof window !== "undefined" && window.innerWidth < 768 && isExpanded) {
+                toggleSidebar();
+              }
+            }}
+            aria-label="New Session"
+            title={!isExpanded ? "New Session" : undefined}
             className={cn(
               "flex items-center text-xs font-anthropic-serif font-semibold text-white bg-coral-500 hover:bg-coral-600 transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] shadow-xs cursor-pointer overflow-hidden focus:outline-none mb-1",
               isExpanded
@@ -460,17 +532,27 @@ export function DashboardTaskbar({
                 New Session
               </span>
             </div>
-          </button>
+          </Link>
 
           {/* Module Nav Items */}
           {navItems.map((item) => {
             const Icon = item.icon;
             return (
-              <button
+              <Link
                 key={item.id}
-                type="button"
-                onClick={() => handleItemClick(item.onClick)}
-                title={item.title}
+                to={item.to}
+                data-testid={item.testId}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  if (item.onClick) {
+                    item.onClick();
+                  }
+                  if (typeof window !== "undefined" && window.innerWidth < 768 && isExpanded) {
+                    toggleSidebar();
+                  }
+                }}
+                aria-label={item.label}
+                title={!isExpanded ? item.title : undefined}
                 className={cn(
                   "w-full min-h-[44px] md:min-h-0 md:h-9 flex items-center rounded-xl text-xs font-anthropic-serif transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] cursor-pointer overflow-hidden focus:outline-none",
                   item.isActive
@@ -492,7 +574,7 @@ export function DashboardTaskbar({
                     {item.label}
                   </span>
                 </div>
-              </button>
+              </Link>
             );
           })}
         </div>
@@ -551,7 +633,7 @@ export function DashboardTaskbar({
                       ? "bg-coral-500/10 text-coral-600 dark:text-coral-400 font-semibold"
                       : "text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-[#eae4d8] dark:hover:bg-[#282622]"
                   )}
-                  title="Filter recents by workspace"
+                  title="Lọc phiên theo không gian làm việc"
                 >
                   <Filter className="w-3 h-3" />
                   <span className="capitalize">{recentsFilter === "all" ? "Filter" : recentsFilter}</span>
@@ -670,9 +752,13 @@ export function DashboardTaskbar({
                         </div>
                       ) : (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => handleSelectSession(session.id)}
+                          <Link
+                            to={computeTargetRoute(session)}
+                            data-testid={`session-item-${session.id}`}
+                            onClick={(e) => {
+                              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                              handleSelectSession(session.id);
+                            }}
                             title={activeMenuSessionId ? undefined : session.title}
                             className={cn(
                               "w-full text-left flex items-center gap-2 px-3 py-2 pr-7 min-h-[44px] md:min-h-0 rounded-xl text-xs font-anthropic-serif font-semibold transition-colors cursor-pointer relative overflow-hidden focus:outline-none",
@@ -694,29 +780,30 @@ export function DashboardTaskbar({
                               {session.title}
                             </span>
                             {isPinned && (
-                              <span title="Pinned">
+                              <span title="Đã ghim">
                                 <Pin className="w-3 h-3 text-coral-500 fill-coral-500/20 shrink-0 rotate-45" />
                               </span>
                             )}
                             {isUnread && (
                               <span
                                 data-testid={`session-unread-dot-${session.id}`}
-                                title="Unread"
+                                title="Chưa đọc"
                                 className="w-2 h-2 rounded-full bg-coral-500 shrink-0 shadow-2xs"
                               />
                             )}
                             {session.is_archived && (
-                              <span title="Archived session">
+                              <span title="Phiên đã lưu trữ">
                                 <Archive className="w-3 h-3 text-amber-500 shrink-0" />
                               </span>
                             )}
-                          </button>
+                          </Link>
 
                           {/* More (...) Button */}
                           <button
                             type="button"
                             data-testid={`session-more-btn-${session.id}`}
                             aria-label={`Options for ${session.title}`}
+                            title="Tùy chọn phiên"
                             onClick={(e) => {
                               e.stopPropagation();
                               setActiveMenuSessionId(isMenuOpen ? null : session.id);
@@ -783,6 +870,31 @@ export function DashboardTaskbar({
                                 <Pencil className="w-3.5 h-3.5 text-zinc-500" />
                                 <span>Rename</span>
                               </button>
+                              <button
+                                type="button"
+                                data-testid={`session-archive-btn-${session.id}`}
+                                onClick={async () => {
+                                  setActiveMenuSessionId(null);
+                                  const willArchive = !session.is_archived;
+                                  await sessionsApi.batchArchiveSessions([session.id], willArchive);
+                                  queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+                                  queryClient?.invalidateQueries({ queryKey: ["sessions"] });
+                                  queryClient?.invalidateQueries({ queryKey: ["writing", "threads"] });
+                                }}
+                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-ink dark:text-zinc-200 hover:bg-[#f4efe6] dark:hover:bg-[#2c2925] transition-colors cursor-pointer"
+                              >
+                                {session.is_archived ? (
+                                  <>
+                                    <ArchiveRestore className="w-3.5 h-3.5 text-zinc-500" />
+                                    <span>Restore</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Archive className="w-3.5 h-3.5 text-zinc-500" />
+                                    <span>Archive</span>
+                                  </>
+                                )}
+                              </button>
                               <div className="my-1 border-t border-hairline dark:border-[#2f2b26]" />
                               <button
                                 type="button"
@@ -826,7 +938,7 @@ export function DashboardTaskbar({
           type="button"
           onClick={() => setIsAvatarDropdownOpen((prev) => !prev)}
           data-testid="taskbar-avatar-btn"
-          title={user?.full_name ? `${user.full_name} — Account Settings` : "Account Settings"}
+          title={!isExpanded ? (user?.full_name ? `${user.full_name} — Cài đặt tài khoản` : "Cài đặt tài khoản") : "Cài đặt tài khoản"}
           aria-label="Account Settings"
           className={cn(
             "w-full min-h-[44px] flex items-center rounded-xl transition-all duration-200 cursor-pointer text-left group",
@@ -922,5 +1034,17 @@ export function DashboardTaskbar({
     )}
   </>
   );
+}
+
+export function DashboardTaskbar(props: DashboardTaskbarProps) {
+  const queryClient = useContext(QueryClientContext);
+  if (!queryClient) {
+    return (
+      <QueryClientProvider client={defaultTaskbarQueryClient}>
+        <DashboardTaskbarContent {...props} />
+      </QueryClientProvider>
+    );
+  }
+  return <DashboardTaskbarContent {...props} />;
 }
 

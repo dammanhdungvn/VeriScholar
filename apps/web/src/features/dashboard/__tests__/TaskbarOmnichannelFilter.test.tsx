@@ -4,6 +4,8 @@ import { MemoryRouter } from "react-router-dom";
 import { DashboardTaskbar } from "../components/DashboardTaskbar";
 import { useAuthStore } from "@/features/auth/stores/useAuthStore";
 import { useDashboardStore } from "../stores/useDashboardStore";
+import { sessionsApi } from "@/features/sessions/api/sessionsApi";
+import * as dashboardSessionsModule from "../hooks/useDashboardSessions";
 import type { SessionItem } from "@/types/dashboard";
 
 const mockNavigate = vi.fn();
@@ -279,5 +281,247 @@ describe("Taskbar Omnichannel Filter & 3-Zone Cabinet Layout", () => {
     expect(viewAllLink).toBeInTheDocument();
     expect(viewAllLink).toHaveAttribute("href", "/sessions");
     expect(viewAllLink).toHaveTextContent(/View all/i);
+  });
+
+  it("collapses multiple writing sessions for the same draft_id into one taskbar entry, preferring active non-empty thread", () => {
+    const writingDupSessions: SessionItem[] = [
+      {
+        id: "w-empty-2",
+        title: "Untitled Research Paper — prompt repeat",
+        document_ids: [],
+        workspace_type: "writing",
+        draft_id: "draft-same-1",
+        message_count: 0,
+        version: 1,
+        is_archived: false,
+        created_at: "2026-11-14T09:19:08Z",
+        updated_at: "2026-11-14T09:19:08Z",
+      },
+      {
+        id: "w-empty-1",
+        title: "Untitled Research Paper — prompt fail",
+        document_ids: [],
+        workspace_type: "writing",
+        draft_id: "draft-same-1",
+        message_count: 0,
+        version: 1,
+        is_archived: false,
+        created_at: "2026-11-14T09:19:04Z",
+        updated_at: "2026-11-14T09:19:04Z",
+      },
+      {
+        id: "w-active-1",
+        title: "Untitled Research Paper — Active Discussion",
+        document_ids: [],
+        workspace_type: "writing",
+        draft_id: "draft-same-1",
+        message_count: 4,
+        version: 1,
+        is_archived: false,
+        created_at: "2026-11-14T09:19:39Z",
+        updated_at: "2026-11-14T09:19:39Z",
+      },
+      {
+        id: "w-other-draft",
+        title: "Another Manuscript",
+        document_ids: [],
+        workspace_type: "writing",
+        draft_id: "draft-other-2",
+        message_count: 2,
+        version: 1,
+        is_archived: false,
+        created_at: "2026-11-14T09:00:00Z",
+        updated_at: "2026-11-14T09:00:00Z",
+      },
+    ];
+
+    render(
+      <MemoryRouter>
+        <DashboardTaskbar sessions={writingDupSessions} />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText("Untitled Research Paper — Active Discussion")).toBeInTheDocument();
+    expect(screen.queryByText("Untitled Research Paper — prompt repeat")).not.toBeInTheDocument();
+    expect(screen.queryByText("Untitled Research Paper — prompt fail")).not.toBeInTheDocument();
+    expect(screen.getByText("Another Manuscript")).toBeInTheDocument();
+  });
+
+  it("collapses multiple active writing threads for the same draft_id to the most recently updated entry", () => {
+    const activeWritingDups: SessionItem[] = [
+      {
+        id: "w-older-active",
+        title: "Older Active Discussion",
+        document_ids: [],
+        workspace_type: "writing",
+        draft_id: "draft-shared",
+        message_count: 5,
+        version: 1,
+        is_archived: false,
+        created_at: "2026-11-14T09:00:00Z",
+        updated_at: "2026-11-14T09:00:00Z",
+      },
+      {
+        id: "w-newer-active",
+        title: "Newer Active Discussion",
+        document_ids: [],
+        workspace_type: "writing",
+        draft_id: "draft-shared",
+        message_count: 3,
+        version: 1,
+        is_archived: false,
+        created_at: "2026-11-14T11:00:00Z",
+        updated_at: "2026-11-14T11:00:00Z",
+      },
+    ];
+
+    render(
+      <MemoryRouter>
+        <DashboardTaskbar sessions={activeWritingDups} />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText("Newer Active Discussion")).toBeInTheDocument();
+    expect(screen.queryByText("Older Active Discussion")).not.toBeInTheDocument();
+  });
+
+  it("does not allow a newer archived writing session to hide an older active writing session in Recents", () => {
+    const mixedSessions: SessionItem[] = [
+      {
+        id: "w-active-older",
+        title: "Active Manuscript Thread",
+        document_ids: [],
+        workspace_type: "writing",
+        draft_id: "draft-mixed-1",
+        message_count: 2,
+        version: 1,
+        is_archived: false,
+        created_at: "2026-11-14T08:00:00Z",
+        updated_at: "2026-11-14T08:00:00Z",
+      },
+      {
+        id: "w-archived-newer",
+        title: "Archived Manuscript Thread",
+        document_ids: [],
+        workspace_type: "writing",
+        draft_id: "draft-mixed-1",
+        message_count: 5,
+        version: 1,
+        is_archived: true,
+        created_at: "2026-11-14T12:00:00Z",
+        updated_at: "2026-11-14T12:00:00Z",
+      },
+    ];
+
+    render(
+      <MemoryRouter>
+        <DashboardTaskbar sessions={mixedSessions} />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText("Active Manuscript Thread")).toBeInTheDocument();
+    expect(screen.queryByText("Archived Manuscript Thread")).not.toBeInTheDocument();
+  });
+
+  it("shows Archive button in context menu and calls batchArchiveSessions([id], true)", async () => {
+    const batchArchiveSpy = vi.spyOn(sessionsApi, "batchArchiveSessions").mockResolvedValue({
+      affected_count: 1,
+      ids: ["session-to-archive"],
+    });
+
+    const sessions: SessionItem[] = [
+      {
+        id: "session-to-archive",
+        title: "Paper Discussion To Archive",
+        document_ids: [],
+        workspace_type: "reading",
+        version: 1,
+        is_archived: false,
+        created_at: "2026-11-14T10:00:00Z",
+        updated_at: "2026-11-14T10:00:00Z",
+      },
+    ];
+
+    render(
+      <MemoryRouter>
+        <DashboardTaskbar sessions={sessions} />
+      </MemoryRouter>
+    );
+
+    const moreBtn = screen.getByTestId("session-more-btn-session-to-archive");
+    fireEvent.click(moreBtn);
+
+    const archiveBtn = screen.getByTestId("session-archive-btn-session-to-archive");
+    expect(archiveBtn).toBeInTheDocument();
+    expect(archiveBtn).toHaveTextContent(/Archive/i);
+
+    fireEvent.click(archiveBtn);
+
+    expect(batchArchiveSpy).toHaveBeenCalledWith(["session-to-archive"], true);
+  });
+
+  it("useDashboardSessions defaults to includeArchived: false and switches to includeArchived: true only when Filter -> Archived is active", () => {
+    const useDashboardSessionsSpy = vi.spyOn(dashboardSessionsModule, "useDashboardSessions").mockReturnValue({
+      sessions: [],
+      activeSession: undefined,
+      activeSessionId: undefined,
+      isLoading: false,
+      error: null,
+      createSession: vi.fn(),
+      deleteSession: vi.fn(),
+      updateTitle: vi.fn(),
+      selectSession: vi.fn(),
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardTaskbar />
+      </MemoryRouter>
+    );
+
+    // Initial render: includeArchived should be false
+    expect(useDashboardSessionsSpy).toHaveBeenCalledWith({ includeArchived: false });
+
+    // Open filter popover and choose Archived
+    const filterBtn = screen.getByTestId("recents-filter-btn");
+    fireEvent.click(filterBtn);
+    const archivedItem = screen.getByRole("menuitem", { name: /archived/i });
+    fireEvent.click(archivedItem);
+
+    // When Filter -> Archived is active: includeArchived should be true
+    expect(useDashboardSessionsSpy).toHaveBeenCalledWith({ includeArchived: true });
+  });
+
+  it("does not call navigate() when clicking nav links or new session button, letting Link component handle routing", () => {
+    render(
+      <MemoryRouter>
+        <DashboardTaskbar sessions={[]} />
+      </MemoryRouter>
+    );
+
+    // Clicking Search link
+    const searchLink = screen.getByTestId("nav-search-link");
+    fireEvent.click(searchLink);
+    expect(mockNavigate).not.toHaveBeenCalledWith("/search");
+
+    // Clicking Library link
+    const libraryLink = screen.getByTestId("nav-library-link");
+    fireEvent.click(libraryLink);
+    expect(mockNavigate).not.toHaveBeenCalledWith("/library");
+
+    // Clicking Writing link
+    const writingLink = screen.getByTestId("nav-writing-link");
+    fireEvent.click(writingLink);
+    expect(mockNavigate).not.toHaveBeenCalledWith("/writing");
+
+    // Clicking Graph link
+    const graphLink = screen.getByTestId("nav-graph-link");
+    fireEvent.click(graphLink);
+    expect(mockNavigate).not.toHaveBeenCalledWith("/graph");
+
+    // Clicking New Session button without explicit propOnNewSession does not call navigate("/dashboard")
+    const newSessionBtn = screen.getByTestId("new-session-btn");
+    fireEvent.click(newSessionBtn);
+    expect(mockNavigate).not.toHaveBeenCalledWith("/dashboard");
   });
 });

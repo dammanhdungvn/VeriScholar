@@ -1,6 +1,7 @@
 """Document request and response schemas."""
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from api.schemas.envelope import PaginatedResponseEnvelope, SingleResponseEnvelope
@@ -130,11 +131,40 @@ class DocumentDetailResponseData(BaseModel):
         default_factory=list,
         description="Spatial page dimensions and rotation for Canvas rendering",
     )
+    access_status: str = Field(
+        default="open_access_pdf",
+        description=(
+            "Document availability status ('open_access_pdf', 'paywalled', or 'abstract_only')"
+        ),
+    )
+    abstract: str | None = Field(
+        default=None,
+        description="Paper abstract or fallback citation snippet when full PDF is unavailable",
+    )
+    parsed_metadata: dict[str, Any] | None = Field(
+        default=None,
+        description="Structured parsed metadata including abstract, arXiv ID, and venue",
+    )
     created_at: datetime = Field(description="Document creation timestamp")
 
 
 class DocumentDetailEnvelope(SingleResponseEnvelope[DocumentDetailResponseData]):
     """Top-level single resource envelope for document detail."""
+
+
+class DocumentResolvePdfResponseData(BaseModel):
+    """Response payload after attempting automatic OA/Exa PDF resolution for a document."""
+
+    document_id: UUID = Field(description="Resolved target document UUID")
+    resolved: bool = Field(description="Whether an open-access PDF was found and downloaded")
+    status: str = Field(description="Updated document status ('processing', 'abstract_only', etc.)")
+    access_status: str = Field(description="Updated document access status")
+    pdf_url: str | None = Field(default=None, description="Resolved open-access PDF URL if found")
+    message: str = Field(description="Human-readable resolution outcome message")
+
+
+class DocumentResolvePdfEnvelope(SingleResponseEnvelope[DocumentResolvePdfResponseData]):
+    """Top-level single resource envelope for document PDF auto-resolution."""
 
 
 class StagesDetail(BaseModel):
@@ -406,6 +436,7 @@ class ResolvedAcademicReferenceResponse(BaseModel):
     open_access_pdf_url: str | None = Field(
         default=None, description="Direct URL to open-access PDF"
     )
+    pdf_url: str | None = Field(default=None, description="Direct URL to open-access PDF")
     abstract: str | None = Field(default=None, description="Abstract summary")
     citation_count: int | None = Field(default=None, description="Citation count")
     sources: list[str] = Field(
@@ -419,9 +450,18 @@ class ResolvedAcademicReferenceResponse(BaseModel):
         default=None, description="ID of ingested document if available"
     )
     access_status: str = Field(
-        default="abstract_only",
-        description="Access status: open_access_pdf | paywalled | abstract_only",
+        default="unverified",
+        description=(
+            "Access status: unverified | open_access_pdf | paywalled | "
+            "no_public_pdf | abstract_only"
+        ),
     )
+    resolved_at: datetime | None = Field(
+        default=None, description="Timestamp of when reference was resolved"
+    )
+    parsed_title: str | None = Field(default=None, description="Extracted scholarly paper title")
+    parsed_authors: list[str] = Field(default_factory=list, description="Extracted author list")
+    parsed_year: int | None = Field(default=None, description="Publication year")
 
 
 class DocumentResolveReferencesResponseData(BaseModel):
@@ -451,13 +491,33 @@ class DocumentReferenceItemResponse(BaseModel):
     doi: str | None = Field(default=None, description="DOI identifier")
     arxiv_id: str | None = Field(default=None, description="arXiv identifier")
     access_status: str = Field(
-        default="open_access_pdf",
-        description="Access status: open_access_pdf | paywalled | abstract_only",
+        default="unverified",
+        description=(
+            "Access status: unverified | open_access_pdf | paywalled | "
+            "no_public_pdf | abstract_only"
+        ),
     )
     pdf_url: str | None = Field(default=None, description="Direct URL to open-access PDF")
+    open_access_pdf_url: str | None = Field(
+        default=None, description="Direct URL to open-access PDF"
+    )
+    landing_url: str | None = Field(
+        default=None, description="Publisher or repository landing page"
+    )
+    sources: list[str] = Field(
+        default_factory=list,
+        description="Resolution sources e.g. OpenAlex, Semantic Scholar, arXiv",
+    )
+    resolved_at: datetime | None = Field(
+        default=None, description="Timestamp of when reference was resolved"
+    )
     is_in_session: bool = Field(
         default=False,
         description="Whether reference is active in the current session",
+    )
+    is_starred: bool = Field(
+        default=False,
+        description="Whether linked reference document is starred in user's My Library",
     )
     resolved_document_id: UUID | None = Field(
         default=None,

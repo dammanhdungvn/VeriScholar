@@ -1,3 +1,11 @@
+---
+name: clsi_self_healing
+command: /clsi
+description: Diagnostic patterns and automated self-healing remediation for LaTeX compiler errors.
+category: compiler
+always_on: true
+---
+
 # CLSI and LaTeX Compiler Self-Healing Heuristics
 
 This skill provides diagnostic patterns and automated remediation strategies for pdflatex, xelatex, and tectonic engine compilation failures.

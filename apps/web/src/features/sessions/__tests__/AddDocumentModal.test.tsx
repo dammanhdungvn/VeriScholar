@@ -100,4 +100,67 @@ describe("AddDocumentModal", () => {
       expect(handleAddByFile).toHaveBeenCalledWith(pdfFile);
     });
   });
+
+  it("provides search filtering in 'Thư viện' tab and online paper discovery in 'Tìm bài báo' tab", async () => {
+    const { discoveryApi } = await import("@/features/discovery/api/discoveryApi");
+    const searchSpy = vi.spyOn(discoveryApi, "search").mockResolvedValue([
+      {
+        title: "Learning Phrase Representations using RNN Encoder-Decoder",
+        authors: ["Kyunghyun Cho", "Yoshua Bengio"],
+        publication_year: 2014,
+        venue: "EMNLP 2014",
+        doi: "10.3115/v1/d14-1179",
+        arxiv_id: "1406.1078",
+        abstract: "RNN encoder-decoder model.",
+        access_status: "open_access_pdf",
+        pdf_url: "https://aclanthology.org/D14-1179.pdf",
+      },
+    ]);
+    const handleAddByPaper = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <AddDocumentModal
+        isOpen={true}
+        onClose={vi.fn()}
+        availableLibraryDocs={mockLibraryDocs as DocumentListItem[]}
+        currentDocumentIds={[]}
+        onAddByDocumentId={vi.fn()}
+        onAddByUrl={vi.fn()}
+        onAddByPaper={handleAddByPaper}
+      />
+    );
+
+    // 1. Library tab search input filters docs immediately
+    const libSearchInput = screen.getByTestId("library-modal-search-input");
+    fireEvent.change(libSearchInput, { target: { value: "Selective" } });
+    expect(screen.getByText("Selective Attention Improves Transformer")).toBeInTheDocument();
+    expect(screen.queryByText(/Attention Is All You Need/i)).not.toBeInTheDocument();
+
+    // 2. Switch to 'Tìm bài báo' tab and run discovery search
+    const searchTabBtn = screen.getByRole("button", { name: /Tìm bài báo/i });
+    fireEvent.click(searchTabBtn);
+
+    const paperSearchInput = screen.getByTestId("paper-modal-search-input");
+    fireEvent.change(paperSearchInput, { target: { value: "RNN Encoder-Decoder" } });
+    fireEvent.submit(paperSearchInput.closest("form")!);
+
+    await waitFor(() => {
+      expect(searchSpy).toHaveBeenCalledWith("RNN Encoder-Decoder", 15);
+      expect(
+        screen.getByText("Learning Phrase Representations using RNN Encoder-Decoder")
+      ).toBeInTheDocument();
+    });
+
+    const addPaperBtn = screen.getByRole("button", { name: /Thêm vào phiên/i });
+    fireEvent.click(addPaperBtn);
+
+    await waitFor(() => {
+      expect(handleAddByPaper).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Learning Phrase Representations using RNN Encoder-Decoder",
+          pdf_url: "https://aclanthology.org/D14-1179.pdf",
+        })
+      );
+    });
+  });
 });

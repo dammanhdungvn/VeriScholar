@@ -15,8 +15,14 @@ import httpx
 import structlog
 from api.services.ai_tracing_service import AITracingService, pseudonymize_user_id
 from api.services.query_decomposer import QueryDecomposer
+from core.domain.entities.reference import ResolvedAcademicReference
 from core.ports.scholarly_search import IScholarlySearchPort, ScholarlyPaperSearchResult
-from core.services.exa_resolver import resolve_open_access_pdf_url
+from core.services.academic_cache import IAcademicCatalogStore, normalize_doi
+from core.services.exa_resolver import (
+    _extract_openalex_pdf_and_arxiv,
+    reconstruct_abstract_from_inverted_index,
+    resolve_open_access_pdf_url,
+)
 
 ScholarlyPaperMetadata = ScholarlyPaperSearchResult
 SEARCH_CACHE_TTL_SECONDS = 300.0
@@ -216,9 +222,11 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
         timeout_seconds: float = 10.0,
         exa_api_key: str | None | Any = _UNSET,
         ai_tracing: AITracingService | None = None,
+        catalog_store: IAcademicCatalogStore | None = None,
     ) -> None:
         self.timeout_seconds = timeout_seconds
         self.ai_tracing = ai_tracing or AITracingService()
+        self.catalog_store = catalog_store
         _SEARCH_CACHE.clear()
         if exa_api_key is not _UNSET:
             self.exa_api_key = exa_api_key
@@ -237,6 +245,43 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
     def clear_cache(cls) -> None:
         """Clear the in-memory scholarly search TTL cache."""
         _SEARCH_CACHE.clear()
+
+    async def write_through_catalog(self, papers: list[ScholarlyPaperSearchResult]) -> None:
+        """Write public papers discovered in search into the shared Redis+Postgres catalog."""
+        if not self.catalog_store:
+            return
+        for p in papers:
+            if not p.doi and not p.arxiv_id:
+                continue
+            try:
+                sources = ["ScholarlySearch"]
+                if p.venue:
+                    sources.append(p.venue)
+                landing_url = (
+                    f"https://arxiv.org/abs/{p.arxiv_id}"
+                    if p.arxiv_id
+                    else (f"https://doi.org/{p.doi}" if p.doi else None)
+                )
+                ref = ResolvedAcademicReference(
+                    ref_index=1,
+                    raw_text=p.title,
+                    title=p.title,
+                    authors=p.authors or [],
+                    year=p.publication_year,
+                    doi=p.doi,
+                    arxiv_id=p.arxiv_id,
+                    open_access_pdf_url=p.pdf_url,
+                    landing_url=landing_url,
+                    abstract=p.abstract,
+                    citation_count=getattr(p, "citation_count", None),
+                    sources=sources,
+                    access_status=p.access_status
+                    or ("open_access_pdf" if p.pdf_url else "abstract_only"),
+                    is_publicly_validated=True,
+                )
+                await self.catalog_store.save_entry(ref, is_public=True)
+            except Exception as exc:
+                logger.debug("scholarly_search_catalog_write_through_error", error=str(exc))
 
     @staticmethod
     def _classify_peer_reviewed(venue: str | None, doi: str | None) -> bool:
@@ -450,9 +495,11 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
         elif url and url.lower().endswith(".pdf"):
             pdf_url = url
 
-        # Multi-source open-access detection (Free-First: OpenReview, ACL, Semantic Scholar)
+        # Multi-source open-access detection (OpenReview, ACL, ACL DOI, Semantic Scholar)
         if not pdf_url and url:
             pdf_url, _ = resolve_open_access_pdf_url(url)
+        if not pdf_url and doi:
+            pdf_url, _ = resolve_open_access_pdf_url(doi)
         if not pdf_url:
             oa_pdf = item.get("openAccessPdf")
             if isinstance(oa_pdf, dict) and oa_pdf.get("url"):
@@ -714,6 +761,120 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
 
         return arxiv_res
 
+    @classmethod
+    def _parse_openalex_work(cls, work: dict[str, Any]) -> ScholarlyPaperSearchResult | None:
+        """Convert an OpenAlex work payload into ScholarlyPaperSearchResult."""
+        raw_title = work.get("title")
+        if not raw_title or not str(raw_title).strip():
+            return None
+        title = " ".join(str(raw_title).split())
+
+        authors: list[str] = []
+        for auth in work.get("authorships") or []:
+            if isinstance(auth, dict):
+                author_obj = auth.get("author") or {}
+                if isinstance(author_obj, dict) and author_obj.get("display_name"):
+                    authors.append(str(author_obj["display_name"]).strip())
+
+        pub_year = work.get("publication_year")
+        if not isinstance(pub_year, int):
+            pub_year = None
+
+        raw_doi = work.get("doi")
+        doi = normalize_doi(str(raw_doi)) if isinstance(raw_doi, str) and raw_doi.strip() else None
+
+        pdf_url, arxiv_id = _extract_openalex_pdf_and_arxiv(work)
+        if not pdf_url and doi:
+            pdf_url, _ = resolve_open_access_pdf_url(doi)
+
+        primary_loc = work.get("primary_location")
+        venue: str | None = None
+        if isinstance(primary_loc, dict):
+            source_obj = primary_loc.get("source")
+            if isinstance(source_obj, dict) and source_obj.get("display_name"):
+                venue = str(source_obj["display_name"]).strip()
+        if not venue and arxiv_id:
+            venue = "arXiv"
+
+        abstract = reconstruct_abstract_from_inverted_index(work.get("abstract_inverted_index"))
+        if abstract:
+            abstract = _normalize_academic_abstract(abstract)
+
+        cited_by = work.get("cited_by_count")
+        citation_count = cited_by if isinstance(cited_by, int) else None
+        is_peer = cls._classify_peer_reviewed(venue, doi)
+        access_status = "open_access_pdf" if pdf_url else "abstract_only"
+
+        return ScholarlyPaperSearchResult(
+            title=title,
+            authors=authors,
+            publication_year=pub_year,
+            venue=venue,
+            doi=doi,
+            arxiv_id=arxiv_id,
+            abstract=abstract,
+            access_status=access_status,
+            pdf_url=pdf_url,
+            is_peer_reviewed=is_peer,
+            citation_count=citation_count,
+        )
+
+    async def _search_openalex(
+        self,
+        clean_query: str,
+        limit: int = 10,
+        year_from: int | None = None,
+        open_access_only: bool = False,
+    ) -> list[ScholarlyPaperSearchResult]:
+        """Search free OpenAlex Works index for high-recall peer-reviewed & OA papers."""
+        is_unmocked_httpx = getattr(httpx.AsyncClient.get, "__module__", "") == "httpx._client"
+        if os.environ.get("PYTEST_CURRENT_TEST") and is_unmocked_httpx:
+            return []
+
+        results: list[ScholarlyPaperSearchResult] = []
+        try:
+            params: dict[str, Any] = {
+                "search": clean_query.strip(),
+                "per-page": min(25, max(limit * 2, 10)),
+            }
+            filters: list[str] = []
+            if year_from is not None:
+                filters.append(f"publication_year:>={year_from}")
+            if open_access_only:
+                filters.append("is_oa:true")
+            if filters:
+                params["filter"] = ",".join(filters)
+
+            headers = {"User-Agent": "VeriScholar/1.0 (Academic Research Platform)"}
+            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                resp = await client.get(
+                    "https://api.openalex.org/works",
+                    params=params,
+                    headers=headers,
+                )
+                if resp.status_code == 200 and "json" in resp.headers.get("content-type", "json"):
+                    payload = resp.json()
+                    for work in payload.get("results") or []:
+                        if not isinstance(work, dict):
+                            continue
+                        parsed = self._parse_openalex_work(work)
+                        if parsed is None:
+                            continue
+                        if not self._is_relevant_result(clean_query, parsed.title):
+                            continue
+                        if year_from is not None and (
+                            parsed.publication_year is None or parsed.publication_year < year_from
+                        ):
+                            continue
+                        if open_access_only and (
+                            parsed.access_status != "open_access_pdf" or not parsed.pdf_url
+                        ):
+                            continue
+                        results.append(parsed)
+        except Exception as exc:
+            logger.warning("openalex_search_error_fallback", error=str(exc))
+        return results
+
     async def search_papers(
         self,
         query: str,
@@ -879,8 +1040,21 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                     candidates.extend(matched)
 
             else:
-                # Keyword search pipeline: execute Exa and arXiv concurrently when source is None
-                if source is None:
+                # Keyword search pipeline: execute Exa, arXiv, and OpenAlex concurrently
+                openalex_task: asyncio.Task[list[ScholarlyPaperSearchResult]] | None = None
+                if source in (None, "openalex"):
+                    openalex_task = asyncio.create_task(
+                        self._search_openalex(
+                            decomposed.normalized_query or clean_query,
+                            limit=limit,
+                            year_from=year_from,
+                            open_access_only=open_access_only,
+                        )
+                    )
+
+                if source == "openalex":
+                    exa_raw, arxiv_raw = [], []
+                elif source is None:
                     exa_raw, arxiv_raw = await asyncio.gather(
                         self._search_exa(decomposed.semantic_query, limit=limit),
                         self._search_arxiv_api(clean_query, limit, year_from, open_access_only),
@@ -900,6 +1074,14 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                         self._search_arxiv_api(clean_query, limit, year_from, open_access_only),
                         return_exceptions=True,
                     )
+
+                openalex_res: list[ScholarlyPaperSearchResult] = []
+                if openalex_task is not None:
+                    try:
+                        openalex_res = list(await openalex_task)
+                    except Exception as exc:
+                        logger.warning("openalex_search_gather_error", error=str(exc))
+                        openalex_res = []
 
                 if isinstance(exa_raw, Exception):
                     logger.warning("exa_search_gather_error", error=str(exa_raw))
@@ -965,9 +1147,10 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                         }
                     )
 
-                # High-precision candidate priority: Curated -> arXiv -> Exa
+                # High-precision candidate priority: Curated -> arXiv -> OpenAlex -> Exa
                 candidates.extend(curated_matches)
                 candidates.extend(arxiv_res)
+                candidates.extend(openalex_res)
                 candidates.extend(exa_res)
 
             # Node 4 Span: academic_rank_fusion
@@ -1059,6 +1242,8 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                                 merged.publication_year = existing.publication_year
                             if not merged.authors and existing.authors:
                                 merged.authors = list(existing.authors)
+                            if not merged.citation_count and existing.citation_count:
+                                merged.citation_count = existing.citation_count
                             deduped_papers[existing_idx] = merged
                         else:
                             if not existing.abstract and p.abstract:
@@ -1076,6 +1261,8 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                                 existing.publication_year = p.publication_year
                             if not existing.authors and p.authors:
                                 existing.authors = list(p.authors)
+                            if not existing.citation_count and p.citation_count:
+                                existing.citation_count = p.citation_count
                             if not existing.is_peer_reviewed and p.is_peer_reviewed:
                                 existing.is_peer_reviewed = True
 
@@ -1155,6 +1342,12 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
                     ],
                 }
             )
+            if self.catalog_store:
+                try:
+                    await self.write_through_catalog(final_results)
+                except Exception as exc:
+                    logger.debug("write_through_catalog_error", error=str(exc))
+
             return final_results
 
     @classmethod

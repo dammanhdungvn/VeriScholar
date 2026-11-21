@@ -23,7 +23,38 @@ export interface ResolvedReferenceCard {
   landing_url?: string | null;
   is_ingested?: boolean;
   is_in_session?: boolean;
+  is_starred?: boolean;
   resolved_document_id?: string | null;
+  resolved_at?: string | null;
+}
+
+export interface ResolvedAcademicReferenceResponse {
+  ref_index: number;
+  raw_text: string;
+  title: string;
+  authors?: string[];
+  year?: number | null;
+  doi?: string | null;
+  arxiv_id?: string | null;
+  open_access_pdf_url?: string | null;
+  pdf_url?: string | null;
+  abstract?: string | null;
+  citation_count?: number | null;
+  sources?: string[];
+  landing_url?: string | null;
+  is_ingested?: boolean;
+  resolved_document_id?: string | null;
+  access_status?: string;
+  resolved_at?: string | null;
+  parsed_title?: string | null;
+  parsed_authors?: string[];
+  parsed_year?: number | null;
+}
+
+export interface DocumentResolveReferencesResponse {
+  document_id: string;
+  total_resolved: number;
+  references: ResolvedAcademicReferenceResponse[];
 }
 
 export interface SessionReferenceIngestResponse {
