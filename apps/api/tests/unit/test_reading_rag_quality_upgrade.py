@@ -462,3 +462,506 @@ def test_chunk_extractor_propagates_section_heading_to_subsequent_body_chunks():
     plain_chunks = extractor.extract_chunks(plain_pdf, uuid4())
     assert len(plain_chunks) == 1
     assert "[Section:" not in plain_chunks[0].content
+
+
+# ---------------------------------------------------------------------------
+# Deep Track 2 Task 3: Single-Call GPT-6 Query Rewrite Bundle,
+# Cross-Lingual Hybrid Reranking & Token-Budgeted Post-CRAG Retention
+# ---------------------------------------------------------------------------
+
+
+class _SpyRewriteSpan:
+    """Minimal spy generation span capturing usage, output, and fallback calls."""
+
+    def __init__(self, name: str, model: str | None = None, metadata: dict | None = None) -> None:
+        self.name = name
+        self.model = model
+        self.metadata = dict(metadata or {})
+        self.normalized_usage = None
+        self.output = None
+        self.fallback_calls: list[dict] = []
+
+    def __enter__(self) -> "_SpyRewriteSpan":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> bool:
+        return False
+
+    def set_normalized_usage(self, usage) -> None:
+        self.normalized_usage = usage
+
+    def set_output(self, output) -> None:
+        self.output = output
+
+    def set_metadata(self, metadata: dict) -> None:
+        self.metadata.update(metadata)
+
+    def mark_fallback(
+        self, reason: str, error_code: str | None = None, level: str = "WARNING"
+    ) -> None:
+        self.fallback_calls.append({"reason": reason, "error_code": error_code, "level": level})
+
+
+class _SpyRewriteTracer:
+    def __init__(self) -> None:
+        self.generations: list[_SpyRewriteSpan] = []
+
+    def generation(self, name: str, model: str | None = None, metadata: dict | None = None, **_kw):
+        span = _SpyRewriteSpan(name=name, model=model, metadata=metadata)
+        self.generations.append(span)
+        return span
+
+
+@pytest.mark.asyncio
+async def test_rewrite_query_bundle_single_gpt6_call_records_usage_without_hardcoded_temperature(
+    monkeypatch,
+):
+    """rewrite_query_bundle must make 1 structured GPT-6 call with factory + dispatch params + usage."""
+    import json
+
+    from api.core.config import get_openai_dispatch_params
+    from api.services.session_chat_service import QueryRewriteBundle
+    from pydantic import SecretStr
+
+    monkeypatch.setattr("api.services.session_chat_service.settings.ENVIRONMENT", "development")
+    monkeypatch.setattr("api.services.session_chat_service.settings.OPENAI_MODEL", "gpt-6-luna")
+    monkeypatch.setattr(
+        "api.services.session_chat_service.settings.OPENAI_API_KEY",
+        SecretStr("sk-test-rewrite-key-123456"),
+    )
+
+    captured_kwargs: list[dict] = []
+
+    async def _fake_create(**kwargs):
+        captured_kwargs.append(kwargs)
+        payload = {
+            "condensed_query": "Công thức Scaled Dot-Product Attention trong Transformer là gì?",
+            "english_query": "Scaled Dot-Product Attention formula in Transformer",
+            "hyde_passage": (
+                "Scaled Dot-Product Attention computes attention weights as "
+                "softmax(Q K^T / sqrt(d_k)) V where Q, K, V denote query, key, and value matrices "
+                "with key dimensionality d_k to prevent large dot-product magnitudes from saturating softmax."
+            ),
+        }
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))],
+            usage=SimpleNamespace(
+                prompt_tokens=120,
+                completion_tokens=85,
+                total_tokens=205,
+            ),
+        )
+
+    fake_client = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=AsyncMock(side_effect=_fake_create))
+        )
+    )
+    factory_spy = MagicMock(return_value=fake_client)
+    monkeypatch.setattr(
+        "api.services.session_chat_service.create_async_openai_client",
+        factory_spy,
+    )
+
+    tracer = _SpyRewriteTracer()
+    service = SessionChatService(db=MagicMock(), ai_tracing=tracer)
+
+    bundle = await service.rewrite_query_bundle(
+        raw_query="Công thức Attention của nó là gì?",
+        chat_history=[{"role": "user", "content": "Tôi đang đọc paper Transformer"}],
+    )
+
+    assert isinstance(bundle, QueryRewriteBundle)
+    assert "Transformer" in bundle.condensed_query
+    assert bundle.english_query == "Scaled Dot-Product Attention formula in Transformer"
+    assert "softmax" in bundle.hyde_passage.lower()
+
+    # Single structured call via centralized OpenAI client factory & model-aware dispatch params
+    factory_spy.assert_called_once()
+    assert len(captured_kwargs) == 1
+    expected_dispatch = get_openai_dispatch_params("gpt-6-luna")
+    for k, v in expected_dispatch.items():
+        assert captured_kwargs[0].get(k) == v
+    assert captured_kwargs[0].get("temperature") not in (0.0, 0.3)
+
+    # Real-time rag.query_rewrite span recorded normalized usage
+    assert len(tracer.generations) == 1
+    gen_span = tracer.generations[0]
+    assert gen_span.name == "rag.query_rewrite"
+    assert gen_span.normalized_usage is not None
+    assert gen_span.normalized_usage.input_tokens == 120
+    assert gen_span.normalized_usage.output_tokens == 85
+    assert gen_span.normalized_usage.total_tokens == 205
+    assert gen_span.fallback_calls == []
+
+
+@pytest.mark.asyncio
+async def test_rewrite_query_bundle_marks_fallback_and_returns_deterministic_bundle_on_llm_error(
+    monkeypatch,
+):
+    """LLM errors inside rewrite_query_bundle must call mark_fallback and return a deterministic bundle."""
+    from api.services.session_chat_service import QueryRewriteBundle
+    from pydantic import SecretStr
+
+    monkeypatch.setattr("api.services.session_chat_service.settings.ENVIRONMENT", "development")
+    monkeypatch.setattr("api.services.session_chat_service.settings.OPENAI_MODEL", "gpt-6-luna")
+    monkeypatch.setattr(
+        "api.services.session_chat_service.settings.OPENAI_API_KEY",
+        SecretStr("sk-test-rewrite-key-123456"),
+    )
+
+    failing_client = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=AsyncMock(side_effect=RuntimeError("API 503")))
+        )
+    )
+    monkeypatch.setattr(
+        "api.services.session_chat_service.create_async_openai_client",
+        MagicMock(return_value=failing_client),
+    )
+
+    tracer = _SpyRewriteTracer()
+    service = SessionChatService(db=MagicMock(), ai_tracing=tracer)
+
+    bundle = await service.rewrite_query_bundle(
+        raw_query="Độ phức tạp của mô hình này là bao nhiêu?",
+        chat_history=[{"role": "user", "content": "Phân tích kiến trúc Mamba-2"}],
+    )
+
+    assert isinstance(bundle, QueryRewriteBundle)
+    assert "Mamba-2" in bundle.condensed_query
+    assert "Mamba-2" in bundle.english_query
+    assert "complexity" in bundle.english_query.lower()
+    assert len(bundle.hyde_passage.split()) >= 15
+
+    assert len(tracer.generations) == 1
+    assert tracer.generations[0].name == "rag.query_rewrite"
+    assert len(tracer.generations[0].fallback_calls) == 1
+    assert tracer.generations[0].fallback_calls[0]["error_code"] == "RuntimeError"
+
+
+@pytest.mark.asyncio
+async def test_rewrite_query_bundle_offline_test_fallback_produces_bilingual_bundle():
+    """In offline/test environment, rewrite_query_bundle deterministically populates all 3 fields."""
+    from api.services.session_chat_service import QueryRewriteBundle
+
+    service = SessionChatService(db=MagicMock())
+    bundle = await service.rewrite_query_bundle(
+        raw_query="Giải thích cơ chế Attention và công thức của nó",
+        chat_history=[{"role": "user", "content": "Bài báo giới thiệu Transformer"}],
+    )
+
+    assert isinstance(bundle, QueryRewriteBundle)
+    assert "Transformer" in bundle.condensed_query
+    assert "attention" in bundle.english_query.lower()
+    assert "transformer" in bundle.english_query.lower()
+    assert "mechanism" in bundle.english_query.lower() or "formula" in bundle.english_query.lower()
+    assert len(bundle.hyde_passage.split()) >= 20
+
+
+def test_semantic_reranker_defaults_to_minilm_l12_and_accepts_override():
+    """Default local FlashRank model must be ms-marco-MiniLM-L-12-v2 while honoring explicit overrides."""
+    from api.services.semantic_reranker_service import SemanticRerankerService
+
+    default_reranker = SemanticRerankerService()
+    assert default_reranker.model_name == "ms-marco-MiniLM-L-12-v2"
+
+    override_reranker = SemanticRerankerService(model_name="ms-marco-TinyBERT-L-2-v2")
+    assert override_reranker.model_name == "ms-marco-TinyBERT-L-2-v2"
+
+
+def test_semantic_reranker_uses_cohere_v35_when_configured_and_falls_back_safely(monkeypatch):
+    """Cohere rerank-v3.5 runs when COHERE_API_KEY is set outside test env and fails over safely."""
+    import httpx
+    from api.services.semantic_reranker_service import SemanticRerankerService
+    from pydantic import SecretStr
+
+    reranker = SemanticRerankerService()
+    candidates = [
+        {"id": "c1", "content": "Unrelated weather forecast for Seattle."},
+        {"id": "c2", "content": "Transformer achieves 28.4 BLEU on WMT 2014 English-to-German."},
+    ]
+
+    # 1. Production + COHERE_API_KEY -> calls Cohere rerank-v3.5
+    monkeypatch.setattr("api.services.semantic_reranker_service.settings.ENVIRONMENT", "production")
+    monkeypatch.setattr(
+        "api.services.semantic_reranker_service.settings.COHERE_API_KEY",
+        SecretStr("cohere-secret-test-key"),
+    )
+
+    captured_req: dict = {}
+
+    class _FakeCohereResponse:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {
+                "results": [
+                    {"index": 1, "relevance_score": 0.96},
+                    {"index": 0, "relevance_score": 0.09},
+                ]
+            }
+
+    def _fake_post(self, url, **kwargs):
+        captured_req["url"] = url
+        captured_req["json"] = kwargs.get("json")
+        return _FakeCohereResponse()
+
+    monkeypatch.setattr(httpx.Client, "post", _fake_post)
+    ranked, abstain = reranker.rerank(
+        query="Transformer BLEU score WMT 2014",
+        candidates=candidates,
+        top_k=2,
+    )
+    assert abstain is False
+    assert captured_req["json"]["model"] == "rerank-v3.5"
+    assert ranked[0]["id"] == "c2"
+    assert ranked[0]["rerank_score"] == pytest.approx(0.96)
+
+    # 2. Cohere raises error -> fails over to FlashRank -> token overlap without crashing
+    def _failing_post(self, url, **kwargs):
+        raise httpx.ConnectTimeout("cohere timeout")
+
+    monkeypatch.setattr(httpx.Client, "post", _failing_post)
+    monkeypatch.setattr(reranker, "_get_ranker", lambda *_a, **_kw: None)
+    ranked_fb, abstain_fb = reranker.rerank(
+        query="Transformer BLEU WMT 2014",
+        candidates=candidates,
+        top_k=2,
+    )
+    assert abstain_fb is False
+    assert ranked_fb[0]["id"] == "c2"
+
+    # 3. Test environment must NEVER call Cohere even if COHERE_API_KEY is set
+    monkeypatch.setattr("api.services.semantic_reranker_service.settings.ENVIRONMENT", "test")
+    post_spy = MagicMock(side_effect=AssertionError("Cohere must not be called in test env"))
+    monkeypatch.setattr(httpx.Client, "post", post_spy)
+    ranked_test, _ = reranker.rerank(
+        query="Transformer BLEU WMT 2014",
+        candidates=candidates,
+        top_k=2,
+    )
+    assert post_spy.call_count == 0
+    assert ranked_test[0]["id"] == "c2"
+
+
+@pytest.mark.asyncio
+async def test_retrieve_and_prepare_context_passes_english_query_and_sorts_by_fused_score():
+    """retrieve_and_prepare_context passes english_query to hybrid FTS + reranker and sorts by fused_score."""
+    from api.services.session_chat_service import QueryRewriteBundle
+
+    doc_id = uuid4()
+    session_id = uuid4()
+    user_id = uuid4()
+
+    service = SessionChatService(db=MagicMock())
+    service.rewrite_query_bundle = AsyncMock(
+        return_value=QueryRewriteBundle(
+            condensed_query="Cơ chế Scaled Dot-Product Attention trong Transformer",
+            english_query="Scaled Dot-Product Attention mechanism in Transformer",
+            hyde_passage="Scaled Dot-Product Attention computes softmax(QK^T / sqrt(d_k))V.",
+        )
+    )
+    service.embedding_service = SimpleNamespace(get_embedding=AsyncMock(return_value=[0.05] * 1536))
+
+    hybrid_candidates = [
+        {
+            "chunk_id": "c_high_rrf",
+            "id": "c_high_rrf",
+            "document_id": str(doc_id),
+            "chunk_index": 2,
+            "page_number": 3,
+            "content": "Scaled Dot-Product Attention computes attention weights over keys and values.",
+            "text_content": "Scaled Dot-Product Attention computes attention weights over keys and values.",
+            "bounding_boxes": [[0.1, 0.2, 0.9, 0.3, 3]],
+            "token_count": 40,
+            "document_title": "Attention Is All You Need",
+            "filename": "attention.pdf",
+            "rrf_score": 0.032,
+            "cosine_sim": 0.80,
+            "max_cosine_sim": 0.80,
+        },
+        {
+            "chunk_id": "c_low_rrf",
+            "id": "c_low_rrf",
+            "document_id": str(doc_id),
+            "chunk_index": 9,
+            "page_number": 6,
+            "content": "General discussion of attention weights in sequence models.",
+            "text_content": "General discussion of attention weights in sequence models.",
+            "bounding_boxes": [[0.1, 0.4, 0.9, 0.5, 6]],
+            "token_count": 35,
+            "document_title": "Attention Is All You Need",
+            "filename": "attention.pdf",
+            "rrf_score": 0.004,
+            "cosine_sim": 0.55,
+            "max_cosine_sim": 0.55,
+        },
+    ]
+
+    hybrid_mock = AsyncMock(return_value=hybrid_candidates)
+    service.retrieve_hybrid_chunks = hybrid_mock
+
+    rerank_queries: list[str] = []
+
+    def _fake_rerank(query: str, candidates: list[dict], top_k: int = 5):
+        rerank_queries.append(query)
+        out = []
+        for c in candidates:
+            copy_c = dict(c)
+            # Deliberately give lower-RRF chunk a higher noisy rerank_score
+            copy_c["rerank_score"] = 0.45 if c["chunk_id"] == "c_high_rrf" else 0.60
+            out.append(copy_c)
+        return out, False
+
+    service.reranker_service = SimpleNamespace(rerank=_fake_rerank)
+
+    selected_chunks, citations, abstain = await service.retrieve_and_prepare_context(
+        session_id=session_id,
+        user_id=user_id,
+        question="Cơ chế Attention trong bài báo hoạt động ra sao?",
+        target_doc_ids=[doc_id],
+        limit=8,
+    )
+
+    assert abstain is False
+    # 1. english_query passed to both retrieve_hybrid_chunks(fts_extra_query=...) and reranker
+    assert (
+        hybrid_mock.await_args.kwargs["fts_extra_query"]
+        == "Scaled Dot-Product Attention mechanism in Transformer"
+    )
+    assert rerank_queries == ["Scaled Dot-Product Attention mechanism in Transformer"]
+
+    # 2. High-RRF hit stays #1 via fused_score = 0.65 * rerank + 0.35 * normalized_rrf
+    assert [c["chunk_id"] for c in selected_chunks] == ["c_high_rrf", "c_low_rrf"]
+    assert selected_chunks[0]["fused_score"] == pytest.approx(0.65 * 0.45 + 0.35 * 1.0, abs=1e-4)
+    assert selected_chunks[1]["fused_score"] == pytest.approx(
+        0.65 * 0.60 + 0.35 * (0.004 / 0.032), abs=1e-4
+    )
+    assert len(citations) == 2
+
+
+@pytest.mark.asyncio
+async def test_post_crag_retention_preserves_expanded_chunks_within_5000_token_budget():
+    """Post-CRAG retention keeps up to 10 (12 full-section/formula) chunks within 5000 tokens,
+    while honoring explicit small limit <= 5 when not expanded."""
+    from api.services.session_chat_service import QueryRewriteBundle
+
+    doc_id = uuid4()
+    session_id = uuid4()
+    user_id = uuid4()
+
+    def _make_chunks(count: int, token_count: int = 300, adjacent_from: int | None = None):
+        items = []
+        for i in range(count):
+            items.append(
+                {
+                    "chunk_id": f"chk_{i}",
+                    "id": f"chk_{i}",
+                    "document_id": str(doc_id),
+                    "chunk_index": i,
+                    "page_number": 1 + i // 3,
+                    "content": f"Detailed Transformer architecture evidence paragraph {i}.",
+                    "text_content": f"Detailed Transformer architecture evidence paragraph {i}.",
+                    "bounding_boxes": [[0.1, 0.1, 0.9, 0.2, 1 + i // 3]],
+                    "token_count": token_count,
+                    "document_title": "Attention Is All You Need",
+                    "filename": "attention.pdf",
+                    "rrf_score": 0.03 - i * 0.001,
+                    "cosine_sim": 0.82,
+                    "max_cosine_sim": 0.82,
+                    **(
+                        {"is_adjacent_formula_context": True}
+                        if adjacent_from is not None and i >= adjacent_from
+                        else {}
+                    ),
+                }
+            )
+        return items
+
+    def _build_service(crag_verdict: str, crag_chunks: list[dict]) -> SessionChatService:
+        svc = SessionChatService(db=MagicMock())
+        svc.rewrite_query_bundle = AsyncMock(
+            return_value=QueryRewriteBundle(
+                condensed_query="Transformer encoder architecture details",
+                english_query="Transformer encoder architecture details",
+                hyde_passage="The Transformer encoder stack consists of six identical layers.",
+            )
+        )
+        svc.embedding_service = SimpleNamespace(get_embedding=AsyncMock(return_value=[0.05] * 1536))
+        svc.retrieve_hybrid_chunks = AsyncMock(return_value=crag_chunks[:8])
+        svc.reranker_service = SimpleNamespace(
+            rerank=lambda query, candidates, top_k=5: (
+                [{**c, "rerank_score": 0.85} for c in candidates],
+                False,
+            )
+        )
+        svc.evaluate_crag_and_expand = AsyncMock(return_value=(crag_verdict, crag_chunks, False))
+        return svc
+
+    # 1. Expanded query retains 9 chunks (not truncated at 5!) within 5000 tokens
+    svc_exp = _build_service(
+        "AMBIGUOUS_EXPANDED", _make_chunks(9, token_count=400, adjacent_from=5)
+    )
+    chunks_exp, cits_exp, abstain_exp = await svc_exp.retrieve_and_prepare_context(
+        session_id=session_id,
+        user_id=user_id,
+        question="Explain encoder layer normalization",
+        target_doc_ids=[doc_id],
+        limit=8,
+    )
+    assert abstain_exp is False
+    assert len(chunks_exp) == 9
+    assert len(cits_exp) == 9
+
+    # 2. Standard query with limit > 5 caps at 10 chunks
+    svc_std = _build_service("CORRECT", _make_chunks(12, token_count=200))
+    chunks_std, cits_std, _ = await svc_std.retrieve_and_prepare_context(
+        session_id=session_id,
+        user_id=user_id,
+        question="Explain encoder layer normalization",
+        target_doc_ids=[doc_id],
+        limit=12,
+    )
+    assert len(chunks_std) == 10
+    assert len(cits_std) == 10
+
+    # 3. Full-section query allows up to 12 chunks within 5000-token budget
+    svc_full = _build_service("CORRECT", _make_chunks(14, token_count=200))
+    chunks_full, cits_full, _ = await svc_full.retrieve_and_prepare_context(
+        session_id=session_id,
+        user_id=user_id,
+        question="Dịch toàn bộ phần 3 Model Architecture",
+        target_doc_ids=[doc_id],
+        limit=12,
+    )
+    assert len(chunks_full) == 12
+    assert len(cits_full) == 12
+
+    # 4. 5000-token budget stops adding chunks before exceeding 5000 tokens (5 * 900 = 4500 <= 5000)
+    svc_budget = _build_service("CORRECT", _make_chunks(10, token_count=900))
+    chunks_budget, cits_budget, _ = await svc_budget.retrieve_and_prepare_context(
+        session_id=session_id,
+        user_id=user_id,
+        question="Explain encoder layer normalization",
+        target_doc_ids=[doc_id],
+        limit=10,
+    )
+    assert len(chunks_budget) == 5
+    assert sum(c["token_count"] for c in chunks_budget) <= 5000
+    assert len(cits_budget) == 5
+
+    # 5. Explicit small limit <= 5 without expansion is still respected
+    svc_small = _build_service("CORRECT", _make_chunks(8, token_count=100))
+    chunks_small, cits_small, _ = await svc_small.retrieve_and_prepare_context(
+        session_id=session_id,
+        user_id=user_id,
+        question="Explain encoder layer normalization",
+        target_doc_ids=[doc_id],
+        limit=5,
+    )
+    assert len(chunks_small) == 5
+    assert len(cits_small) == 5

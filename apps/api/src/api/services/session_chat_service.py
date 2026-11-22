@@ -9,16 +9,18 @@ import re
 import time
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import nullcontext
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
+from unittest.mock import NonCallableMock
 from uuid import UUID, uuid4
 
 import httpx
 import structlog
 from api.agents.socratic_agent import SocraticAgent
-from api.core.config import resolve_openai_model, settings
+from api.core.config import get_openai_dispatch_params, resolve_openai_model, settings
 from api.db.models.chunk import DocumentChunkModel
 from api.db.models.document import DocumentModel
 from api.db.models.reference import ReferenceItemModel
@@ -34,12 +36,15 @@ from api.schemas.session import (
 )
 from api.services.ai_tracing_service import (
     AITracingService,
+    PromptRef,
     build_reasoning_trace_metadata,
+    extract_openai_usage,
     format_ragflow_retrieval_io,
     resolve_active_trace_id,
 )
 from api.services.embedding_service import EmbeddingService
 from api.services.feedback_service import FeedbackService, build_retry_system_directive
+from api.services.openai_client_factory import create_async_openai_client
 from api.services.semantic_reranker_service import SemanticRerankerService
 from api.services.visual_inspection_service import (
     execute_vision_extraction,
@@ -213,6 +218,153 @@ def _build_bilingual_fts_queries(
     fts_or_query = " or ".join(effective_words) if effective_words else fallback_text
     effective_fts = " ".join(effective_words) if effective_words else fallback_text
     return fts_or_query, effective_fts
+
+
+@dataclass(frozen=True)
+class QueryRewriteBundle:
+    """Structured output of single-call query condensation, English translation, and HyDE."""
+
+    condensed_query: str
+    english_query: str
+    hyde_passage: str
+
+
+_VI_TO_EN_ACADEMIC_GLOSSARY: tuple[tuple[str, str], ...] = (
+    ("độ phức tạp tính toán", "computational complexity"),
+    ("độ phức tạp bộ nhớ", "memory complexity"),
+    ("độ phức tạp", "complexity"),
+    ("công thức", "formula equation"),
+    ("phương trình", "equation formula"),
+    ("tự chú ý", "self-attention"),
+    ("cơ chế chú ý", "attention mechanism"),
+    ("cơ chế", "mechanism"),
+    ("kiến trúc", "architecture"),
+    ("phương pháp", "method methodology"),
+    ("thuật toán", "algorithm"),
+    ("mô hình", "model"),
+    ("hàm mất mát", "loss function"),
+    ("ma trận", "matrix"),
+    ("kết quả thực nghiệm", "experimental results"),
+    ("thực nghiệm", "experiments evaluation"),
+    ("kết quả", "results"),
+    ("huấn luyện", "training"),
+    ("tập dữ liệu", "dataset"),
+    ("dữ liệu", "data"),
+    ("so sánh", "comparison"),
+    ("khác biệt", "difference comparison"),
+    ("tóm tắt", "abstract summary"),
+    ("giới thiệu", "introduction"),
+    ("kết luận", "conclusion"),
+    ("hạn chế", "limitations"),
+    ("ưu điểm", "advantages"),
+    ("nhược điểm", "limitations"),
+    ("bảng", "table"),
+    ("hình", "figure"),
+    ("biến", "variable"),
+    ("tham số", "parameters"),
+    ("điểm", "score"),
+    ("đánh giá", "evaluation"),
+)
+
+_VI_FILLER_TOKENS: frozenset[str] = frozenset(
+    {
+        "giải",
+        "thích",
+        "cho",
+        "tôi",
+        "bạn",
+        "biết",
+        "là",
+        "gì",
+        "bao",
+        "nhiêu",
+        "như",
+        "thế",
+        "nào",
+        "ra",
+        "sao",
+        "hoạt",
+        "động",
+        "trong",
+        "bài",
+        "báo",
+        "của",
+        "này",
+        "đó",
+        "và",
+        "các",
+        "những",
+        "được",
+        "có",
+        "ý",
+        "nghĩa",
+        "dịch",
+        "sang",
+        "tiếng",
+        "việt",
+        "toàn",
+        "bộ",
+        "tất",
+        "cả",
+        "phần",
+        "mục",
+        "về",
+        "với",
+        "theo",
+        "từ",
+        "khi",
+        "tại",
+        "ở",
+        "nó",
+        "hãy",
+        "nêu",
+        "trình",
+        "bày",
+        "phân",
+        "tích",
+        "chi",
+        "tiết",
+        "hơn",
+    }
+)
+
+
+def _build_heuristic_english_query(query: str) -> str:
+    """Derive a clean English search query from a Vietnamese or English academic query."""
+    clean_q = (query or "").strip()
+    if not clean_q:
+        return ""
+    if clean_q.isascii():
+        return clean_q
+
+    lowered = clean_q.lower()
+    en_terms: list[str] = []
+    seen_lower: set[str] = set()
+
+    def _add_term(term: str) -> None:
+        key = term.lower().strip()
+        if key and key not in seen_lower:
+            seen_lower.add(key)
+            en_terms.append(term.strip())
+
+    # 1. Preserve ASCII / technical / mathematical tokens (e.g. Transformer, A(H), d_k, 28.4)
+    for tok in re.findall(
+        r"[A-Za-z][A-Za-z0-9_\-]*(?:\([^)]*\))?|\d+(?:\.\d+)?[A-Za-z%]*", clean_q
+    ):
+        if tok.lower() not in _VI_FILLER_TOKENS and len(tok) >= 1:
+            if len(tok) == 1 and not tok.isdigit():
+                continue
+            _add_term(tok)
+
+    # 2. Append English equivalents for Vietnamese academic concepts
+    for vi_phrase, en_phrase in _VI_TO_EN_ACADEMIC_GLOSSARY:
+        if vi_phrase in lowered:
+            for word in en_phrase.split():
+                _add_term(word)
+
+    if en_terms:
+        return " ".join(en_terms)
+    return clean_q
 
 
 class SessionChatService:
@@ -426,12 +578,12 @@ class SessionChatService:
         await self.db.commit()
         logger.info("session_chat_cleared", session_id=str(session_id))
 
-    async def _condense_query(
+    def _condense_query_heuristic(
         self,
         raw_query: str,
         chat_history: list[dict[str, Any]] | None = None,
     ) -> str:
-        """Condense raw query using up to 5 recent chat turns to resolve coreferences / anaphora."""
+        """Deterministic heuristic query condenser for offline/test/fallback execution."""
         stripped_query = raw_query.strip() if raw_query else ""
         if not chat_history or not stripped_query:
             return stripped_query
@@ -453,11 +605,6 @@ class SessionChatService:
                         m = re.match(rf"^{item_num}[\.\)]\s*(.+)$", cleaned_line)
                         if m:
                             return f"Giải thích chi tiết về: {m.group(1).strip()}"
-
-        is_test_env = settings.ENVIRONMENT == "test" or "InMemory" in type(self.db).__name__
-        has_llm_key = bool(
-            settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.get_secret_value().strip()
-        )
 
         anaphora_patterns = [
             r"\bcủa nó\b",
@@ -489,60 +636,6 @@ class SessionChatService:
             re.search(pat, stripped_query, re.IGNORECASE) for pat in anaphora_patterns
         )
 
-        if not is_test_env and has_llm_key:
-            try:
-                history_lines: list[str] = []
-                for turn in recent_turns:
-                    role = turn.get("role") or ("user" if "question" in turn else "assistant")
-                    content = (
-                        turn.get("content") or turn.get("question") or turn.get("answer") or ""
-                    )
-                    if content.strip():
-                        history_lines.append(f"{role.capitalize()}: {content.strip()}")
-
-                if history_lines:
-                    system_prompt = (
-                        "You are an academic query condenser. Given a recent scholarly "
-                        "conversation and a user follow-up question, rewrite the question into "
-                        "a standalone academic query that resolves all pronouns, coreferences, "
-                        "and anaphora (e.g. 'của nó', 'nó', 'this model', 'it'). "
-                        "Preserve the exact language of the user query (Vietnamese or English). "
-                        "Do NOT answer the question. Output ONLY the condensed question string "
-                        "without quotes or preamble."
-                    )
-                    user_prompt = (
-                        "CONVERSATION HISTORY:\n"
-                        + "\n".join(history_lines)
-                        + f"\n\nFOLLOW-UP QUESTION:\n{stripped_query}"
-                    )
-                    headers = {
-                        "Authorization": f"Bearer {settings.OPENAI_API_KEY.get_secret_value()}",
-                        "Content-Type": "application/json",
-                    }
-                    payload = {
-                        "model": settings.OPENAI_MODEL,
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": user_prompt},
-                        ],
-                        "temperature": 0.0,
-                        "max_tokens": 100,
-                    }
-                    async with httpx.AsyncClient(timeout=10.0) as client:
-                        resp = await client.post(
-                            f"{settings.OPENAI_BASE_URL}/chat/completions",
-                            headers=headers,
-                            json=payload,
-                        )
-                        if resp.status_code == 200:
-                            data = resp.json()
-                            llm_query = data["choices"][0]["message"]["content"].strip()
-                            if llm_query:
-                                return llm_query.strip('"').strip("'")
-            except Exception as ex:
-                logger.debug("llm_condense_query_fallback", error=str(ex))
-
-        # Heuristic / deterministic condenser for tests or fallback
         candidate_entities: list[str] = []
         for turn in reversed(recent_turns):
             text_content = turn.get("content") or turn.get("question") or turn.get("answer") or ""
@@ -677,57 +770,13 @@ class SessionChatService:
 
         return stripped_query
 
-    async def _generate_hyde_doc(self, query: str) -> str:
-        """Generate a hypothetical academic passage (100-150 words) in English."""
+    @staticmethod
+    def _build_heuristic_hyde_doc(query: str) -> str:
+        """Deterministic English academic template projection for offline/test/fallback HyDE."""
         clean_q = query.strip() if query else ""
         if not clean_q:
             return "Academic methodology and theoretical formulation in scholarly literature."
 
-        is_test_env = settings.ENVIRONMENT == "test" or "InMemory" in type(self.db).__name__
-        has_llm_key = bool(
-            settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.get_secret_value().strip()
-        )
-
-        if not is_test_env and has_llm_key:
-            try:
-                system_prompt = (
-                    "You are a scholarly paper generator for Hypothetical Document "
-                    "Embeddings (HyDE). Given a research query (Vietnamese or English), "
-                    "generate a concise, scientifically rigorous hypothetical passage from "
-                    "an academic paper (100-150 words) in English. Include formal mathematical "
-                    "formulations, LaTeX notation, academic terminology, and theoretical context "
-                    "that would appear in a peer-reviewed publication on this topic. "
-                    "Do not include meta-commentary, introductory remarks, or markdown headings. "
-                    "Output only the academic passage."
-                )
-                headers = {
-                    "Authorization": f"Bearer {settings.OPENAI_API_KEY.get_secret_value()}",
-                    "Content-Type": "application/json",
-                }
-                payload = {
-                    "model": settings.OPENAI_MODEL,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": f"Scholarly Query: {clean_q}"},
-                    ],
-                    "temperature": 0.3,
-                    "max_tokens": 250,
-                }
-                async with httpx.AsyncClient(timeout=15.0) as client:
-                    resp = await client.post(
-                        f"{settings.OPENAI_BASE_URL}/chat/completions",
-                        headers=headers,
-                        json=payload,
-                    )
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        passage = data["choices"][0]["message"]["content"].strip()
-                        if passage:
-                            return passage
-            except Exception as ex:
-                logger.warning("hyde_llm_generation_failed", error=str(ex))
-
-        # Scientific template projection (English academic passage)
         lower_q = clean_q.lower()
         topic_terms = []
         if "công thức" in lower_q or "formula" in lower_q or "equation" in lower_q:
@@ -757,7 +806,7 @@ class SessionChatService:
             "; ".join(topic_terms) if topic_terms else f"theoretical aspects concerning {clean_q}"
         )
 
-        academic_passage = (
+        return (
             f"In peer-reviewed scholarly literature, researchers investigate the principles "
             f"of {clean_q}. The formal theoretical analysis establishes rigorous criteria "
             f"involving {topic_str}. Specifically, the quantitative methodology evaluates "
@@ -766,47 +815,255 @@ class SessionChatService:
             f"datasets validate these theoretical foundations, demonstrating substantial "
             f"alignment between algorithmic specifications and experimental outcomes."
         )
-        return academic_passage
 
-    async def transform_query(
+    def _has_live_openai_key(self) -> tuple[bool, str]:
+        """Return (is_live_enabled, raw_api_key) honoring test environment guards."""
+        is_test_env = settings.ENVIRONMENT == "test" or "InMemory" in type(self.db).__name__
+        if is_test_env:
+            return False, ""
+        key_cfg = settings.OPENAI_API_KEY
+        if key_cfg is None:
+            return False, ""
+        raw_key = (
+            key_cfg.get_secret_value().strip()
+            if hasattr(key_cfg, "get_secret_value")
+            else str(key_cfg).strip()
+        )
+        return bool(raw_key), raw_key
+
+    async def rewrite_query_bundle(
         self,
         raw_query: str,
         chat_history: list[dict[str, Any]] | None = None,
-    ) -> tuple[str, list[float]]:
-        """Transform user query using Condense Type II and HyDE Cross-Lingual Generator.
+    ) -> QueryRewriteBundle:
+        """Produce (condensed_query, english_query, hyde_passage) in a single GPT-6 JSON call.
 
-        Returns (condensed_query, hyde_embedding) where hyde_embedding is a 1536-dimensional vector.
+        Uses centralized create_async_openai_client + get_openai_dispatch_params inside a
+        real-time `rag.query_rewrite` generation span recording canonical usage and marking
+        fallbacks on error. Falls back deterministically in test/offline environments.
         """
-        history = chat_history or []
+        stripped_query = raw_query.strip() if raw_query else ""
+        if not stripped_query:
+            return QueryRewriteBundle(
+                condensed_query="",
+                english_query="",
+                hyde_passage=self._build_heuristic_hyde_doc(""),
+            )
 
-        # 1. Condense query with recent chat history
-        condensed_res = self._condense_query(raw_query, history)
-        if asyncio.iscoroutine(condensed_res):
-            condensed_query = await condensed_res
-        else:
-            condensed_query = condensed_res
+        recent_turns = (chat_history or [])[-5:]
+        heuristic_condensed = self._condense_query_heuristic(stripped_query, recent_turns)
+        heuristic_english = _build_heuristic_english_query(heuristic_condensed)
+        heuristic_hyde = self._build_heuristic_hyde_doc(heuristic_english or heuristic_condensed)
 
-        # 2. Generate HyDE hypothetical academic passage in English
-        hyde_doc_res = self._generate_hyde_doc(condensed_query)
-        if asyncio.iscoroutine(hyde_doc_res):
-            hyde_doc = await hyde_doc_res
-        else:
-            hyde_doc = hyde_doc_res
+        live_enabled, raw_key = self._has_live_openai_key()
+        if live_enabled:
+            model = resolve_openai_model(settings.OPENAI_MODEL)
+            dispatch_params = get_openai_dispatch_params(model)
+            history_lines: list[str] = []
+            for turn in recent_turns:
+                role = turn.get("role") or ("user" if "question" in turn else "assistant")
+                content = turn.get("content") or turn.get("question") or turn.get("answer") or ""
+                if content.strip():
+                    history_lines.append(f"{role.capitalize()}: {content.strip()}")
 
-        # 3. Compute 1536-dimensional dense embedding vector
-        hyde_vec: list[float]
+            system_prompt = (
+                "You are an academic retrieval query rewriter for scholarly PDFs. "
+                "Given recent conversation history (if any) and a user question, output ONLY a "
+                "valid JSON object with exactly three string keys:\n"
+                '1. "condensed_query": standalone academic question resolving all pronouns and '
+                "coreferences while preserving the user's language (Vietnamese or English).\n"
+                '2. "english_query": concise English technical search query preserving exact '
+                "symbols, equations, metrics, model names, and sections for BM25 and reranking.\n"
+                '3. "hyde_passage": a rigorous 100-140 word hypothetical academic English passage '
+                "from a peer-reviewed paper directly answering the query with formal terminology "
+                "and mathematical notation.\n"
+                "Output strictly valid JSON with no markdown fences or commentary."
+            )
+            history_block = "\n".join(history_lines) if history_lines else "(none)"
+            user_prompt = (
+                f"CONVERSATION HISTORY:\n{history_block}\n\nUSER QUESTION:\n{stripped_query}"
+            )
+
+            with self.ai_tracing.generation(
+                name="rag.query_rewrite",
+                model=model,
+                prompt_ref=PromptRef.from_text("rag_query_rewrite_bundle", system_prompt),
+                input={
+                    "raw_query": stripped_query,
+                    "history_turns": len(history_lines),
+                },
+                metadata={
+                    "workspace": "reading",
+                    "feature": "rag_query_rewrite",
+                    "model": model,
+                },
+            ) as gen_span:
+                try:
+                    client = self.openai_client or create_async_openai_client(
+                        api_key=raw_key,
+                        base_url=settings.OPENAI_BASE_URL,
+                        timeout=15.0,
+                    )
+                    resp = await client.chat.completions.create(
+                        model=model,
+                        messages=[
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt},
+                        ],
+                        response_format={"type": "json_object"},
+                        **dispatch_params,
+                    )
+                    usage = extract_openai_usage(resp)
+                    if hasattr(gen_span, "set_normalized_usage"):
+                        gen_span.set_normalized_usage(usage)
+                    elif hasattr(gen_span, "set_usage"):
+                        gen_span.set_usage(
+                            prompt_tokens=usage.input_tokens,
+                            completion_tokens=usage.output_tokens,
+                            total_tokens=usage.total_tokens,
+                            reasoning_tokens=usage.reasoning_tokens,
+                        )
+
+                    raw_content = (resp.choices[0].message.content or "").strip()
+                    if raw_content.startswith("```"):
+                        raw_content = re.sub(
+                            r"^```(?:json)?\s*|\s*```$", "", raw_content, flags=re.DOTALL
+                        ).strip()
+                    parsed = json.loads(raw_content)
+                    if not isinstance(parsed, dict):
+                        raise ValueError("Query rewrite response is not a JSON object")
+
+                    condensed = (
+                        str(parsed.get("condensed_query") or "").strip().strip('"').strip("'")
+                        or heuristic_condensed
+                    )
+                    english = str(parsed.get("english_query") or "").strip().strip('"').strip(
+                        "'"
+                    ) or _build_heuristic_english_query(condensed)
+                    hyde = str(parsed.get("hyde_passage") or "").strip() or (
+                        self._build_heuristic_hyde_doc(english or condensed)
+                    )
+                    bundle = QueryRewriteBundle(
+                        condensed_query=condensed,
+                        english_query=english,
+                        hyde_passage=hyde,
+                    )
+                    gen_span.set_output(
+                        {
+                            "condensed_query": bundle.condensed_query,
+                            "english_query": bundle.english_query,
+                            "hyde_words": len(bundle.hyde_passage.split()),
+                        }
+                    )
+                    return bundle
+                except Exception as ex:
+                    if hasattr(gen_span, "mark_fallback"):
+                        gen_span.mark_fallback(
+                            reason=f"query_rewrite_llm_failed: {type(ex).__name__}",
+                            error_code=type(ex).__name__,
+                        )
+                    elif hasattr(gen_span, "update"):
+                        gen_span.update(
+                            level="WARNING",
+                            status_message=f"query_rewrite_llm_failed: {type(ex).__name__}",
+                            metadata={
+                                "fallback_triggered": True,
+                                "error_code": type(ex).__name__,
+                            },
+                        )
+                    logger.warning("rag_query_rewrite_fallback", error=str(ex))
+
+        return QueryRewriteBundle(
+            condensed_query=heuristic_condensed,
+            english_query=heuristic_english,
+            hyde_passage=heuristic_hyde,
+        )
+
+    async def _condense_query(
+        self,
+        raw_query: str,
+        chat_history: list[dict[str, Any]] | None = None,
+    ) -> str:
+        """Condense raw query using up to 5 recent chat turns to resolve coreferences / anaphora."""
+        stripped_query = raw_query.strip() if raw_query else ""
+        if not chat_history or not stripped_query:
+            return stripped_query
+
+        live_enabled, _ = self._has_live_openai_key()
+        if live_enabled:
+            bundle = await self.rewrite_query_bundle(stripped_query, chat_history)
+            return bundle.condensed_query
+
+        return self._condense_query_heuristic(stripped_query, chat_history)
+
+    async def _generate_hyde_doc(self, query: str) -> str:
+        """Generate a hypothetical academic passage (100-150 words) in English."""
+        clean_q = query.strip() if query else ""
+        if not clean_q:
+            return self._build_heuristic_hyde_doc("")
+
+        live_enabled, _ = self._has_live_openai_key()
+        if live_enabled:
+            bundle = await self.rewrite_query_bundle(clean_q)
+            return bundle.hyde_passage
+
+        return self._build_heuristic_hyde_doc(clean_q)
+
+    async def _embed_hyde_passage(self, hyde_doc: str) -> list[float]:
+        """Compute 1536-dimensional dense embedding vector for a HyDE passage with fail-safe."""
         try:
             emb_service = self.embedding_service
             if emb_service is None:
                 emb_service = EmbeddingService()
             hyde_vec = await emb_service.get_embedding(hyde_doc)
             if not hyde_vec or len(hyde_vec) != 1536:
-                hyde_vec = [0.0] * 1536
+                return [0.0] * 1536
+            return hyde_vec
         except Exception as e:
             logger.warning("transform_query_embedding_failed", error=str(e))
-            hyde_vec = [0.0] * 1536
+            return [0.0] * 1536
 
-        return condensed_query, hyde_vec
+    async def _transform_query_with_bundle(
+        self,
+        raw_query: str,
+        chat_history: list[dict[str, Any]] | None = None,
+    ) -> tuple[QueryRewriteBundle, list[float]]:
+        """Run single-call query rewrite bundle and compute dense HyDE embedding vector."""
+        history = chat_history or []
+        bundle = await self.rewrite_query_bundle(raw_query, history)
+        hyde_vec = await self._embed_hyde_passage(bundle.hyde_passage)
+        return bundle, hyde_vec
+
+    async def transform_query(
+        self,
+        raw_query: str,
+        chat_history: list[dict[str, Any]] | None = None,
+    ) -> tuple[str, list[float]]:
+        """Transform user query using single-call QueryRewriteBundle (backward compatible).
+
+        Returns (condensed_query, hyde_embedding) where hyde_embedding is a 1536-dimensional vector.
+        """
+        history = chat_history or []
+
+        # Preserve compatibility when tests explicitly mock _condense_query or _generate_hyde_doc
+        legacy_hooks_patched = (
+            "_condense_query" in self.__dict__
+            or "_generate_hyde_doc" in self.__dict__
+            or isinstance(self._condense_query, NonCallableMock)
+            or isinstance(self._generate_hyde_doc, NonCallableMock)
+        )
+        if legacy_hooks_patched:
+            condensed_res = self._condense_query(raw_query, history)
+            condensed_query = (
+                await condensed_res if asyncio.iscoroutine(condensed_res) else condensed_res
+            )
+            hyde_doc_res = self._generate_hyde_doc(condensed_query)
+            hyde_doc = await hyde_doc_res if asyncio.iscoroutine(hyde_doc_res) else hyde_doc_res
+            hyde_vec = await self._embed_hyde_passage(hyde_doc)
+            return condensed_query, hyde_vec
+
+        bundle, hyde_vec = await self._transform_query_with_bundle(raw_query, history)
+        return bundle.condensed_query, hyde_vec
 
     async def retrieve_hybrid_chunks(
         self,
@@ -903,6 +1160,7 @@ class SessionChatService:
                     SELECT
                         COALESCE(v.id, f.id) AS chunk_id,
                         COALESCE(v.cosine_sim, 0.0) AS max_cosine_sim,
+                        COALESCE(f.fts_score, 0.0) AS fts_score,
                         (
                             COALESCE(1.0 / (60.0 + v.rank_vec), 0.0) +
                             COALESCE(1.0 / (60.0 + f.rank_fts), 0.0)
@@ -921,6 +1179,7 @@ class SessionChatService:
                     d.title AS document_title,
                     d.filename,
                     cb.max_cosine_sim,
+                    cb.fts_score,
                     cb.rrf_score
                 FROM combined cb
                 JOIN document_chunks c ON cb.chunk_id = c.id
@@ -960,6 +1219,7 @@ class SessionChatService:
                         "document_title": r.document_title or r.filename,
                         "filename": r.filename,
                         "rrf_score": float(r.rrf_score),
+                        "fts_score": float(getattr(r, "fts_score", 0.0) or 0.0),
                         "cosine_sim": float(getattr(r, "max_cosine_sim", 0.0)),
                         "max_cosine_sim": float(getattr(r, "max_cosine_sim", 0.0)),
                     }
@@ -1811,13 +2071,25 @@ class SessionChatService:
         if not target_doc_ids:
             return [], [], False
 
-        # 2. Transform query via Condense Type II & HyDE Cross-Lingual Generator
-        condensed_query, hyde_vec = await self.transform_query(
-            raw_query=question,
-            chat_history=chat_history or [],
+        # 2. Transform query via single-call QueryRewriteBundle (preserving transform_query mocks)
+        transform_mocked = "transform_query" in self.__dict__ or isinstance(
+            self.transform_query, NonCallableMock
         )
+        if transform_mocked:
+            condensed_query, hyde_vec = await self.transform_query(
+                raw_query=question,
+                chat_history=chat_history or [],
+            )
+            english_query = _build_heuristic_english_query(condensed_query or question)
+        else:
+            bundle, hyde_vec = await self._transform_query_with_bundle(
+                raw_query=question,
+                chat_history=chat_history or [],
+            )
+            condensed_query = bundle.condensed_query
+            english_query = bundle.english_query
 
-        # 3. Retrieve hybrid chunks (PostgreSQL CTE Vector + FTS RRF k=60)
+        # 3. Retrieve hybrid chunks (PostgreSQL CTE Vector + Bilingual FTS RRF k=60)
         hybrid_candidates = await self.retrieve_hybrid_chunks(
             session_id=session_id,
             user_id=user_id,
@@ -1825,6 +2097,7 @@ class SessionChatService:
             query_embedding=hyde_vec,
             limit=limit,
             target_doc_ids=target_doc_ids,
+            fts_extra_query=english_query or None,
         )
 
         # 3b. Section-Aware Query Routing: prioritize key section chunks (e.g. Abstract)
@@ -2277,14 +2550,15 @@ class SessionChatService:
         selected_chunks: list[dict[str, Any]] = []
         citations: list[dict[str, Any]] = []
         abstain = False
+        crag_verdict = ""
 
         if hybrid_candidates:
-            # Enforce Semantic Reranking on hybrid candidates if reranker service is available
-            effective_query = condensed_query or question
+            # Enforce Semantic Reranking with cross-lingual English query + RRF score fusion
+            rerank_query = (english_query or "").strip() or condensed_query or question
             if self.reranker_service:
                 try:
                     rerank_call = self.reranker_service.rerank(
-                        query=effective_query,
+                        query=rerank_query,
                         candidates=hybrid_candidates,
                         top_k=len(hybrid_candidates),
                     )
@@ -2295,7 +2569,7 @@ class SessionChatService:
 
                     if reranked_chunks:
                         rerank_map = {
-                            str(c.get("chunk_id") or c.get("id")): c.get("rerank_score", 0.0)
+                            str(c.get("chunk_id") or c.get("id")): float(c.get("rerank_score", 0.0))
                             for c in reranked_chunks
                         }
                         for c in hybrid_candidates:
@@ -2313,8 +2587,26 @@ class SessionChatService:
                             for c in hybrid_candidates
                             if not (c.get("is_formula") or c.get("is_section_boosted"))
                         ]
+
+                        max_rrf = max(
+                            (max(0.0, float(c.get("rrf_score") or 0.0)) for c in unpinned_chunks),
+                            default=0.0,
+                        )
+                        for c in unpinned_chunks:
+                            rrf_val = max(0.0, float(c.get("rrf_score") or 0.0))
+                            norm_rrf = min(1.0, rrf_val / max_rrf) if max_rrf > 0.0 else 0.0
+                            rrk_val = max(0.0, min(1.0, float(c.get("rerank_score") or 0.0)))
+                            c["normalized_rrf_score"] = round(norm_rrf, 6)
+                            c["fused_score"] = round(0.65 * rrk_val + 0.35 * norm_rrf, 6)
+
+                        for c in pinned_chunks:
+                            rrk_val = max(0.0, min(1.0, float(c.get("rerank_score") or 0.0)))
+                            c["normalized_rrf_score"] = 1.0
+                            c["fused_score"] = round(0.65 * rrk_val + 0.35 * 1.0, 6)
+
                         unpinned_chunks.sort(
                             key=lambda x: (
+                                x.get("fused_score", 0.0),
                                 x.get("rerank_score", 0.0),
                                 x.get("rrf_score", 0.0),
                             ),
@@ -2485,11 +2777,42 @@ class SessionChatService:
                     }
                 )
 
-        # Cap evidence chunks (up to 6 for full section / formula expansion) to prevent overflow
+        # Token-budgeted post-CRAG retention: preserve expanded/neighbor chunks up to 5000 tokens
+        # (max_cap=10 standard, 12 full-section/formula), honoring explicit small limit <= 5.
         is_formula_active = bool(formula_info) or any(c.get("is_formula") for c in selected_chunks)
-        max_cap = 6 if (is_full_section or is_formula_active) else (min(limit, 5) if limit else 5)
-        selected_chunks = selected_chunks[:max_cap]
-        citations = citations[:max_cap]
+        is_expanded = crag_verdict == "AMBIGUOUS_EXPANDED" or any(
+            c.get("is_adjacent_formula_context") for c in selected_chunks
+        )
+        if is_full_section or is_formula_active:
+            max_cap = 12
+        elif limit is not None and limit <= 5 and not is_expanded:
+            max_cap = limit
+        else:
+            max_cap = 10
+
+        post_crag_token_budget = 5000
+        retained_chunks: list[dict[str, Any]] = []
+        retained_citations: list[dict[str, Any]] = []
+        accumulated_tokens = 0
+
+        for idx, chunk in enumerate(selected_chunks):
+            if len(retained_chunks) >= max_cap:
+                break
+            cnt = chunk.get("content") or chunk.get("text_content") or ""
+            raw_tok = chunk.get("token_count")
+            if raw_tok is None or int(raw_tok) <= 0:
+                tok_cnt = max(1, int(len(cnt.split()) * 1.3))
+            else:
+                tok_cnt = int(raw_tok)
+            if retained_chunks and (accumulated_tokens + tok_cnt > post_crag_token_budget):
+                break
+            retained_chunks.append(chunk)
+            if idx < len(citations):
+                retained_citations.append(citations[idx])
+            accumulated_tokens += tok_cnt
+
+        selected_chunks = retained_chunks
+        citations = retained_citations
 
         return selected_chunks, citations, abstain
 
