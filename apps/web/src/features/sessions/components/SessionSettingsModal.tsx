@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { X, Settings, Trash2, Check } from "lucide-react";
+import { ConfirmModal } from "@/components/shared/ConfirmModal";
 
 interface SessionSettingsModalProps {
   isOpen: boolean;
@@ -27,6 +28,7 @@ export function SessionSettingsModal({
   const [title, setTitle] = useState(currentTitle);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
 
   if (!isOpen) return null;
 
@@ -46,12 +48,10 @@ export function SessionSettingsModal({
   };
 
   const handleDelete = async () => {
-    if (!window.confirm("Bạn có chắc chắn muốn xóa phiên nghiên cứu này? Thao tác này không thể hoàn tác.")) {
-      return;
-    }
     setIsDeleting(true);
     try {
       await onDeleteSession();
+      setIsDeleteConfirmOpen(false);
       onClose();
     } finally {
       setIsDeleting(false);
@@ -119,7 +119,7 @@ export function SessionSettingsModal({
           <div className="flex items-center justify-between pt-2 border-t border-hairline dark:border-[#2f2b26]">
             <button
               type="button"
-              onClick={handleDelete}
+              onClick={() => setIsDeleteConfirmOpen(true)}
               disabled={isDeleting}
               className="flex items-center gap-1 text-rose-500 hover:text-rose-600 font-medium disabled:opacity-50"
             >
@@ -147,6 +147,17 @@ export function SessionSettingsModal({
           </div>
         </form>
       </div>
+
+      <ConfirmModal
+        isOpen={isDeleteConfirmOpen}
+        title="Xóa phiên nghiên cứu"
+        description={`Bạn có chắc chắn muốn xóa phiên "${currentTitle}"? Thao tác này không thể hoàn tác.`}
+        confirmLabel="Xóa phiên"
+        cancelLabel="Hủy"
+        isLoading={isDeleting}
+        onConfirm={handleDelete}
+        onCancel={() => setIsDeleteConfirmOpen(false)}
+      />
     </div>
   );
 }

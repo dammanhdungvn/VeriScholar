@@ -622,6 +622,10 @@ export function DashboardWorkspace({
   };
 
   const handleCloseDoc = async (docId: string) => {
+    if (effectiveOpenIds.length <= 1) {
+      showToast("info", "Phiên đọc cần giữ lại ít nhất 1 bài báo.");
+      return;
+    }
     removeOpenDocument(docId);
     if (activeDocumentId === docId) {
       const remaining = openDocumentIds.filter((id) => id !== docId);
@@ -643,6 +647,10 @@ export function DashboardWorkspace({
   };
 
   const handleDeleteDoc = async (docId: string) => {
+    if (effectiveOpenIds.length <= 1) {
+      showToast("info", "Phiên đọc cần giữ lại ít nhất 1 bài báo.");
+      return;
+    }
     if (docId === "doc-default") {
       removeOpenDocument(docId);
       return;

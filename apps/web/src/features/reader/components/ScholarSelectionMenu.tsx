@@ -5,6 +5,7 @@ import type { BoundingBox } from "@/types/api";
 export interface ScholarSelectionMenuProps {
   selectedText: string;
   coord: { x: number; y: number } | null;
+  placement?: "top" | "bottom";
   pageNumber: number;
   bbox?: BoundingBox | null;
   documentTitle?: string;
@@ -17,6 +18,7 @@ export interface ScholarSelectionMenuProps {
 export function ScholarSelectionMenu({
   selectedText,
   coord,
+  placement = "top",
   pageNumber,
   bbox,
   documentTitle,
@@ -111,7 +113,9 @@ export function ScholarSelectionMenu({
     <div
       data-testid="scholar-selection-menu"
       style={{ left: coord.x, top: coord.y }}
-      className="absolute z-40 -translate-x-1/2 -translate-y-full mb-2 flex items-center shadow-xl rounded-lg bg-[#1a1917] text-zinc-100 p-1 gap-1 text-xs border border-white/10 backdrop-blur-md animate-in fade-in zoom-in-95 duration-150 select-none"
+      className={`absolute z-40 -translate-x-1/2 ${
+        placement === "bottom" ? "" : "-translate-y-full mb-2"
+      } flex items-center shadow-xl rounded-lg bg-[#1a1917] text-zinc-100 p-1 gap-1 text-xs border border-white/10 backdrop-blur-md animate-in fade-in zoom-in-95 duration-150 select-none`}
     >
       {/* 1. Add to Chat (Zero-Click Context Chip) */}
       {(onAddToChat || onAskChat) && (

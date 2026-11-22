@@ -93,6 +93,7 @@ export function PdfCanvasViewer({
   // Text selection state
   const [selectedText, setSelectedText] = useState("");
   const [selectionCoord, setSelectionCoord] = useState<{ x: number; y: number } | null>(null);
+  const [selectionPlacement, setSelectionPlacement] = useState<"top" | "bottom">("top");
   const [selectionPage, setSelectionPage] = useState<number>(currentPage);
   const [selectionBbox, setSelectionBbox] = useState<BoundingBox | null>(null);
 
@@ -279,54 +280,126 @@ export function PdfCanvasViewer({
   }, [onClearHighlight]);
 
   // 2. Handle Text Selection in PDF Text Layer with Normalized BoundingBox Calculation
-  const handleMouseUp = () => {
-    const selection = window.getSelection();
-    const text = selection?.toString().trim();
-
-    if (text && text.length > 2) {
-      const range = selection?.getRangeAt(0);
-      const rect = range?.getBoundingClientRect();
-      const containerRect = containerRef.current?.getBoundingClientRect();
-
-      if (rect && containerRect) {
-        // Find which page the selection is on by traversing up
-        let node: Node | null = range?.startContainer ?? null;
-        let detectedPage = currentPage;
-        let matchedPageEl: HTMLElement | null = null;
-
-        while (node && node !== containerRef.current) {
-          if (node instanceof HTMLElement && node.dataset?.pageNumber) {
-            detectedPage = Number(node.dataset.pageNumber);
-            matchedPageEl = node;
-            break;
-          }
-          node = node.parentNode;
-        }
-
-        const targetPageEl =
-          matchedPageEl || document.getElementById(`pdf-page-${detectedPage}`);
-
-        // Calculate normalized BoundingBox: [x0, y0, x1, y1, page] using multi-rect column clamping
-        let calculatedBbox: BoundingBox | null = null;
-        if (targetPageEl && range) {
-          calculatedBbox = calculateSelectionBoundingBox(range, targetPageEl, detectedPage);
-        }
-
-        setSelectedText(text);
-        setSelectionPage(detectedPage);
-        setSelectionBbox(calculatedBbox);
-        setSelectionCoord({
-          x: rect.left - containerRect.left + rect.width / 2,
-          y: rect.top - containerRect.top - 8,
-        });
+  const handleMouseUp = useCallback(
+    (event?: MouseEvent | React.MouseEvent) => {
+      if (
+        event?.target instanceof Element &&
+        event.target.closest('[data-testid="scholar-selection-menu"]')
+      ) {
         return;
       }
-    }
 
-    setSelectedText("");
-    setSelectionCoord(null);
-    setSelectionBbox(null);
-  };
+      const container = containerRef.current;
+      const selection = window.getSelection();
+      const text = selection?.toString().trim();
+
+      if (text && text.length > 2 && selection && selection.rangeCount > 0 && container) {
+        const anchorInside = selection.anchorNode
+          ? container.contains(selection.anchorNode)
+          : false;
+        const focusInside = selection.focusNode
+          ? container.contains(selection.focusNode)
+          : false;
+
+        if (!anchorInside && !focusInside) {
+          setSelectedText("");
+          setSelectionCoord(null);
+          setSelectionBbox(null);
+          setSelectionPlacement("top");
+          return;
+        }
+
+        const range = selection.getRangeAt(0);
+        const rect = range?.getBoundingClientRect();
+        const containerRect = container.getBoundingClientRect();
+
+        if (rect && containerRect && (rect.width > 0 || rect.height > 0)) {
+          // Find which page the selection is on by traversing up
+          let node: Node | null = range?.startContainer ?? null;
+          let detectedPage = currentPage;
+          let matchedPageEl: HTMLElement | null = null;
+
+          while (node && node !== container) {
+            if (node instanceof HTMLElement && node.dataset?.pageNumber) {
+              detectedPage = Number(node.dataset.pageNumber);
+              matchedPageEl = node;
+              break;
+            }
+            node = node.parentNode;
+          }
+
+          const targetPageEl =
+            matchedPageEl || document.getElementById(`pdf-page-${detectedPage}`);
+
+          // Calculate normalized BoundingBox: [x0, y0, x1, y1, page] using multi-rect column clamping
+          let calculatedBbox: BoundingBox | null = null;
+          if (targetPageEl && range) {
+            calculatedBbox = calculateSelectionBoundingBox(range, targetPageEl, detectedPage);
+          }
+
+          const scrollLeft = container.scrollLeft || 0;
+          const scrollTop = container.scrollTop || 0;
+          const rawX = rect.left - containerRect.left + scrollLeft + rect.width / 2;
+          const maxScrollWidth = container.scrollWidth || containerRect.width;
+          const minPadding = Math.min(120, maxScrollWidth / 2);
+          const clampedX = Math.min(
+            Math.max(rawX, minPadding),
+            Math.max(minPadding, maxScrollWidth - minPadding)
+          );
+          const placeBelow = rect.top - containerRect.top < 56;
+          const y = placeBelow
+            ? rect.bottom - containerRect.top + scrollTop + 8
+            : rect.top - containerRect.top + scrollTop - 8;
+
+          setSelectedText(text);
+          setSelectionPage(detectedPage);
+          setSelectionBbox(calculatedBbox);
+          setSelectionPlacement(placeBelow ? "bottom" : "top");
+          setSelectionCoord({
+            x: clampedX,
+            y,
+          });
+          return;
+        }
+      }
+
+      setSelectedText("");
+      setSelectionCoord(null);
+      setSelectionBbox(null);
+      setSelectionPlacement("top");
+    },
+    [currentPage]
+  );
+
+  useEffect(() => {
+    const onDocumentMouseUp = (event: MouseEvent) => {
+      const container = containerRef.current;
+      if (!container) return;
+      if (event.target instanceof Node && container.contains(event.target)) {
+        return;
+      }
+
+      const selection = window.getSelection();
+      const text = selection?.toString().trim();
+      const insidePdf = Boolean(
+        selection &&
+          ((selection.anchorNode && container.contains(selection.anchorNode)) ||
+            (selection.focusNode && container.contains(selection.focusNode)))
+      );
+
+      if (text && text.length > 2 && insidePdf) {
+        handleMouseUp(event);
+      } else {
+        setSelectedText("");
+        setSelectionCoord(null);
+        setSelectionBbox(null);
+        setSelectionPlacement("top");
+      }
+    };
+
+    document.addEventListener("mouseup", onDocumentMouseUp);
+    return () => document.removeEventListener("mouseup", onDocumentMouseUp);
+  }, [handleMouseUp]);
 
   const handleClearSelection = () => {
     setSelectedText("");
@@ -679,6 +752,7 @@ export function PdfCanvasViewer({
           <ScholarSelectionMenu
             selectedText={selectedText}
             coord={selectionCoord}
+            placement={selectionPlacement}
             pageNumber={selectionPage}
             bbox={selectionBbox}
             documentTitle={documentDetail?.title || documentDetail?.filename}

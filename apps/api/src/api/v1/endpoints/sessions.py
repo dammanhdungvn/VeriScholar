@@ -842,6 +842,10 @@ async def add_document_to_session(
             "model": ErrorResponse,
             "description": "Phiên hoặc tài liệu không tồn tại trong phiên.",
         },
+        409: {
+            "model": ErrorResponse,
+            "description": "Không thể gỡ bài báo cuối cùng còn lại trong phiên đọc.",
+        },
     },
 )
 async def remove_document_from_session(

@@ -15,7 +15,19 @@ import {
   useCreateFolderMutation,
   useDeleteFolderMutation,
 } from "../hooks/useFolderQueries";
+import { ConfirmModal } from "@/components/shared/ConfirmModal";
 import type { FolderTreeItem } from "../types";
+
+function findFolderName(nodes: FolderTreeItem[], targetId: string): string | null {
+  for (const node of nodes) {
+    if (node.id === targetId) return node.name;
+    if (node.subfolders?.length) {
+      const found = findFolderName(node.subfolders, targetId);
+      if (found) return found;
+    }
+  }
+  return null;
+}
 
 export interface FolderTreeViewProps {
   selectedFolderId: string | null;
@@ -145,6 +157,7 @@ export function FolderTreeView({
   const [isCreating, setIsCreating] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [newFolderColor, setNewFolderColor] = useState(PRESET_COLORS[0]);
+  const [pendingDeleteFolderId, setPendingDeleteFolderId] = useState<string | null>(null);
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -163,16 +176,20 @@ export function FolderTreeView({
     }
   };
 
-  const handleDeleteFolder = async (id: string) => {
-    if (confirm("Bạn có chắc chắn muốn xóa thư mục này? Các bài báo sẽ được đưa về thư viện gốc.")) {
-      try {
-        await deleteMutation.mutateAsync(id);
-        if (selectedFolderId === id) {
-          onSelectFolder(null);
-        }
-      } catch (err) {
-        console.warn("Failed to delete folder:", err);
+  const handleDeleteFolder = (id: string) => {
+    setPendingDeleteFolderId(id);
+  };
+
+  const confirmDeleteFolder = async () => {
+    if (!pendingDeleteFolderId) return;
+    try {
+      await deleteMutation.mutateAsync(pendingDeleteFolderId);
+      if (selectedFolderId === pendingDeleteFolderId) {
+        onSelectFolder(null);
       }
+      setPendingDeleteFolderId(null);
+    } catch (err) {
+      console.warn("Failed to delete folder:", err);
     }
   };
 
@@ -296,6 +313,21 @@ export function FolderTreeView({
           ))
         )}
       </div>
+
+      <ConfirmModal
+        isOpen={Boolean(pendingDeleteFolderId)}
+        title="Xóa thư mục"
+        description={
+          pendingDeleteFolderId && findFolderName(tree, pendingDeleteFolderId)
+            ? `Bạn có chắc chắn muốn xóa thư mục "${findFolderName(tree, pendingDeleteFolderId)}"? Các bài báo sẽ được đưa về thư viện gốc.`
+            : "Bạn có chắc chắn muốn xóa thư mục này? Các bài báo sẽ được đưa về thư viện gốc."
+        }
+        confirmLabel="Xóa thư mục"
+        cancelLabel="Hủy"
+        isLoading={deleteMutation.isPending}
+        onConfirm={confirmDeleteFolder}
+        onCancel={() => setPendingDeleteFolderId(null)}
+      />
     </div>
   );
 }

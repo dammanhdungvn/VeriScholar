@@ -1007,6 +1007,32 @@ class SessionService:
                 },
             )
 
+        attached_stmt = select(SessionDocumentModel.document_id).where(
+            SessionDocumentModel.session_id == session_id
+        )
+        attached_doc_ids = [row[0] for row in (await self.db.execute(attached_stmt)).all()]
+        if document_id not in attached_doc_ids:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "code": "DOCUMENT_NOT_IN_SESSION",
+                    "message": "Bài báo không thuộc phiên nghiên cứu này.",
+                    "action": "Verify document ID in current session.",
+                },
+            )
+
+        if session.workspace_type == "reading" and len(attached_doc_ids) <= 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "LAST_DOCUMENT_CANNOT_BE_REMOVED",
+                    "message": "Phiên đọc cần giữ lại ít nhất 1 bài báo.",
+                    "action": (
+                        "Add another paper before removing this one, or delete the session instead."
+                    ),
+                },
+            )
+
         del_stmt = delete(SessionDocumentModel).where(
             SessionDocumentModel.session_id == session_id,
             SessionDocumentModel.document_id == document_id,

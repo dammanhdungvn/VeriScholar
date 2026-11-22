@@ -37,6 +37,7 @@ import {
 import type { FolderItem } from "../types";
 import { useDocumentIngestion } from "@/features/dashboard/hooks/useDocumentIngestion";
 import { DashboardAmbientBackground } from "@/features/dashboard/components/DashboardAmbientBackground";
+import { ConfirmModal } from "@/components/shared/ConfirmModal";
 import { cn } from "@/lib/utils";
 
 interface LibraryWorkspaceViewProps {
@@ -71,6 +72,8 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
   const [renameFolderTarget, setRenameFolderTarget] = useState<FolderItem | null>(null);
   const [moveDocTarget, setMoveDocTarget] = useState<DocumentListItem | null>(null);
+  const [pendingDeleteDoc, setPendingDeleteDoc] = useState<DocumentListItem | null>(null);
+  const [pendingDeleteFolder, setPendingDeleteFolder] = useState<FolderItem | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { ingest } = useDocumentIngestion();
@@ -136,20 +139,20 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
     }
   };
 
-  const handleDeleteFolder = async (folder: FolderItem) => {
-    if (
-      window.confirm(
-        `Are you sure you want to delete folder "${folder.name}"? Papers inside will remain in All Papers.`
-      )
-    ) {
-      try {
-        await deleteFolderMutation.mutateAsync(folder.id);
-        if (selectedFolderId === folder.id) {
-          setSelectedFolderId(null);
-        }
-      } catch (err) {
-        console.warn("Failed to delete folder:", err);
+  const handleDeleteFolder = (folder: FolderItem) => {
+    setPendingDeleteFolder(folder);
+  };
+
+  const confirmDeleteFolder = async () => {
+    if (!pendingDeleteFolder) return;
+    try {
+      await deleteFolderMutation.mutateAsync(pendingDeleteFolder.id);
+      if (selectedFolderId === pendingDeleteFolder.id) {
+        setSelectedFolderId(null);
       }
+      setPendingDeleteFolder(null);
+    } catch (err) {
+      console.warn("Failed to delete folder:", err);
     }
   };
 
@@ -178,14 +181,21 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
     }
   };
 
-  const handleDelete = async (docId: string, e: React.MouseEvent) => {
+  const handleDelete = (docId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (window.confirm("Are you sure you want to delete this document from your library?")) {
-      try {
-        await deleteMutation.mutateAsync(docId);
-      } catch (err) {
-        console.warn("Failed to delete document:", err);
-      }
+    const targetDoc = rawDocuments.find((doc) => doc.id === docId);
+    setPendingDeleteDoc(
+      targetDoc ?? ({ id: docId, title: "", filename: "" } as DocumentListItem)
+    );
+  };
+
+  const confirmDeleteDoc = async () => {
+    if (!pendingDeleteDoc) return;
+    try {
+      await deleteMutation.mutateAsync(pendingDeleteDoc.id);
+      setPendingDeleteDoc(null);
+    } catch (err) {
+      console.warn("Failed to delete document:", err);
     }
   };
 
@@ -676,6 +686,38 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
           }}
         />
       )}
+
+      {/* Confirm Delete Document Modal */}
+      <ConfirmModal
+        isOpen={Boolean(pendingDeleteDoc)}
+        title="Delete Document"
+        description={
+          pendingDeleteDoc?.title || pendingDeleteDoc?.filename
+            ? `Are you sure you want to delete "${pendingDeleteDoc.title || pendingDeleteDoc.filename}" from your library? This action cannot be undone.`
+            : "Are you sure you want to delete this document from your library? This action cannot be undone."
+        }
+        confirmLabel="Delete Document"
+        cancelLabel="Cancel"
+        isLoading={deleteMutation.isPending}
+        onConfirm={confirmDeleteDoc}
+        onCancel={() => setPendingDeleteDoc(null)}
+      />
+
+      {/* Confirm Delete Folder Modal */}
+      <ConfirmModal
+        isOpen={Boolean(pendingDeleteFolder)}
+        title="Delete Folder"
+        description={
+          pendingDeleteFolder
+            ? `Are you sure you want to delete folder "${pendingDeleteFolder.name}"? Papers inside will remain in All Papers.`
+            : ""
+        }
+        confirmLabel="Delete Folder"
+        cancelLabel="Cancel"
+        isLoading={deleteFolderMutation.isPending}
+        onConfirm={confirmDeleteFolder}
+        onCancel={() => setPendingDeleteFolder(null)}
+      />
     </div>
   );
 }

@@ -292,3 +292,47 @@ async def test_get_sessions_endpoint_forwards_document_id_query_param() -> None:
         app.dependency_overrides.clear()
         sync_session.close()
         engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_remove_last_document_from_reading_session_returns_409() -> None:
+    """Deleting the sole remaining paper from a reading session must be rejected with 409."""
+    engine, sync_session, async_db = _create_sqlite_test_env()
+    try:
+        user = _seed_user(sync_session, "last-doc-guard@verischolar.test")
+        d1 = _seed_document(sync_session, user.id, "Paper One")
+        d2 = _seed_document(sync_session, user.id, "Paper Two")
+        session_model = _seed_session(
+            sync_session,
+            user.id,
+            "Two Paper Reading Session",
+            [d1, d2],
+        )
+        sync_session.commit()
+
+        async def _override_get_db() -> AsyncGenerator[Any, None]:
+            yield async_db
+
+        async def _override_current_user() -> UserModel:
+            return user
+
+        app.dependency_overrides[get_db] = _override_get_db
+        app.dependency_overrides[get_current_user] = _override_current_user
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            first_res = await client.delete(
+                f"/api/v1/sessions/{session_model.id}/documents/{d1.id}"
+            )
+            assert first_res.status_code == 204
+
+            second_res = await client.delete(
+                f"/api/v1/sessions/{session_model.id}/documents/{d2.id}"
+            )
+            assert second_res.status_code == 409
+            error = second_res.json()["error"]
+            assert error["code"] == "LAST_DOCUMENT_CANNOT_BE_REMOVED"
+    finally:
+        app.dependency_overrides.clear()
+        sync_session.close()
+        engine.dispose()
