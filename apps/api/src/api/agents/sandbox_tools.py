@@ -1466,7 +1466,9 @@ class SandboxWorkspace:
                     "logs": str(compile_result),
                 }
 
-            logs = compile_result.get("logs") or ""
+            logs = compile_result.get("logs") or compile_result.get("log") or ""
+            if "logs" not in compile_result and logs:
+                compile_result["logs"] = logs
             self.last_compiler_log = logs
             self.last_compiler_result = compile_result
 
@@ -1474,7 +1476,7 @@ class SandboxWorkspace:
         except Exception as exc:
             error_msg = f"LaTeX compilation failed: {str(exc)}"
             self.last_compiler_log = error_msg
-            return {"success": False, "error": error_msg, "logs": error_msg}
+            return {"success": False, "error": error_msg, "logs": error_msg, "log": error_msg}
 
     def inspect_compiler_log(self, filter: str = "all") -> dict[str, Any]:
         """Inspect and filter compiler logs by 'all', 'errors_only', or 'warnings'."""
@@ -1523,11 +1525,18 @@ class SandboxWorkspace:
                 "filter": filter,
                 "diagnostics": filtered_diags,
                 "log": filtered_log_text,
+                "logs": filtered_log_text,
                 "total_errors": total_errors,
                 "total_warnings": total_warnings,
             }
         except Exception as exc:
-            return {"success": False, "error": str(exc), "diagnostics": [], "log": ""}
+            return {
+                "success": False,
+                "error": str(exc),
+                "diagnostics": [],
+                "log": "",
+                "logs": "",
+            }
 
     def search_bibtex_keys(self, query: str = "") -> dict[str, Any]:
         """Search and list citation keys defined in references.bib."""
@@ -1543,10 +1552,12 @@ class SandboxWorkspace:
                 }
 
             bib_content = bib_file.read_text(encoding="utf-8")
-            raw_keys = re.findall(r"@\w+\s*\{\s*([^,\s]+)", bib_content)
+            raw_entries = re.findall(r"@(\w+)\s*\{\s*([^,\s}]+)", bib_content)
             unique_keys: list[str] = []
-            for k in raw_keys:
-                cleaned = k.strip()
+            for entry_type, raw_key in raw_entries:
+                if entry_type.lower() in {"string", "preamble", "comment"}:
+                    continue
+                cleaned = raw_key.strip()
                 if cleaned and cleaned not in unique_keys:
                     unique_keys.append(cleaned)
 
@@ -1564,6 +1575,54 @@ class SandboxWorkspace:
             }
         except Exception as exc:
             return {"success": False, "error": str(exc), "keys": [], "count": 0}
+
+    def build_initial_context_summary(self, max_chars: int = 2500) -> str:
+        """Build a compact turn-1 workspace snapshot (files, main.tex outline, BibTeX keys)."""
+        snap = self._snapshot_workspace_files()
+        files = sorted(
+            path
+            for path in snap.keys()
+            if not any(part in {".env", ".ssh"} for part in Path(path).parts)
+        )
+
+        lines: list[str] = ["## WORKSPACE SNAPSHOT"]
+        if files:
+            shown_files = files[:35]
+            file_list = ", ".join(shown_files)
+            if len(files) > len(shown_files):
+                file_list += f" (+{len(files) - len(shown_files)} more)"
+            lines.append(f"Files: {file_list}")
+        else:
+            lines.append("Files: (empty workspace)")
+
+        main_tex_file = self.workspace_dir / "main.tex"
+        if main_tex_file.is_file():
+            try:
+                main_content = main_tex_file.read_text(encoding="utf-8", errors="replace")
+                outline_pattern = re.compile(r"\\(?:sub)*section\*?\s*\{|\\(?:input|include)\s*\{")
+                outline_entries: list[str] = []
+                for idx, raw_line in enumerate(main_content.splitlines(), start=1):
+                    stripped = raw_line.strip()
+                    if outline_pattern.search(stripped):
+                        outline_entries.append(f"  - L{idx}: {stripped[:120]}")
+                        if len(outline_entries) >= 30:
+                            break
+                if outline_entries:
+                    lines.append("main.tex outline:")
+                    lines.extend(outline_entries)
+            except Exception:
+                pass
+
+        bib_keys = self.search_bibtex_keys("").get("keys", [])[:30]
+        if bib_keys:
+            lines.append(f"BibTeX keys (references.bib): {', '.join(bib_keys)}")
+
+        summary = "\n".join(lines)
+        if len(summary) > max_chars:
+            suffix = "\n... [truncated]"
+            budget = max(0, max_chars - len(suffix))
+            summary = summary[:budget].rstrip() + suffix
+        return summary
 
     async def query_library_evidence(self, query: str) -> dict[str, Any]:
         """Query evidence from the scholarly research library via callback."""

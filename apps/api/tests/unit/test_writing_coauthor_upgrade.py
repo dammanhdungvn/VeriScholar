@@ -402,3 +402,240 @@ async def test_retrieve_writing_evidence_unicode_tokens_and_empty_query_guard(mo
     )
     assert empty_evidence == []
     assert mock_db.execute.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_latex_coauthor_parallel_tool_calls_and_failed_compile_gate(tmp_path):
+    """Parallel tool calls preserve distinct call_ids/args, failed compile keeps gate armed, and GPT-6 caching is set."""
+    from api.agents.sandbox_tools import SandboxWorkspace
+
+    (tmp_path / "main.tex").write_text(
+        "\\documentclass{article}\n\\section{Introduction}\nHello\n\\end{document}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "references.bib").write_text(
+        "@article{dao2022flashattention, title={FlashAttention}, year={2022}}\n",
+        encoding="utf-8",
+    )
+
+    ws = SandboxWorkspace(workspace_dir=tmp_path)
+    summary = ws.build_initial_context_summary()
+    assert "main.tex" in summary
+    assert "Introduction" in summary
+    assert "dao2022flashattention" in summary
+
+    # inspect_compiler_log exposes both log and logs
+    ws.last_compiler_log = "! Undefined control sequence.\nl.4 \\badcmd"
+    log_res = ws.inspect_compiler_log("errors_only")
+    assert log_res["log"] == log_res["logs"]
+    assert "Undefined control sequence" in log_res["logs"]
+
+    compile_outcomes = [
+        {"success": False, "logs": "! Undefined control sequence."},
+        {"success": True, "logs": "Output written on main.pdf"},
+    ]
+    compiler = MagicMock()
+    compiler.compile = AsyncMock(side_effect=compile_outcomes)
+
+    # Turn 1: two interleaved parallel calls (write_file + run_latex_compiler which fails)
+    # Turn 2: model tries to finish with text only -> Verification Gate must force recompile because fail didn't clear dirty flag!
+    # Turn 3: model compiles cleanly -> Gate satisfied -> done
+    def _item(iid: str, cid: str, name: str):
+        return SimpleNamespace(type="function_call", id=iid, call_id=cid, name=name, arguments="")
+
+    turn1 = [
+        SimpleNamespace(
+            type="response.output_item.added", item=_item("item_1", "call_w", "write_file")
+        ),
+        SimpleNamespace(
+            type="response.output_item.added",
+            item=_item("item_2", "call_c", "run_latex_compiler"),
+        ),
+        SimpleNamespace(
+            type="response.function_call_arguments.delta",
+            item_id="item_1",
+            delta='{"path": "main.tex", "content": "\\\\documentclass{article}\\\\begin{document}Hi\\\\end{document}"}',
+        ),
+        SimpleNamespace(
+            type="response.function_call_arguments.delta",
+            item_id="item_2",
+            delta="{}",
+        ),
+        SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(
+                id="resp_t1", usage={"input_tokens": 100, "output_tokens": 20}
+            ),
+        ),
+    ]
+    turn2_premature = [
+        SimpleNamespace(type="response.output_text.delta", delta="Done!"),
+        SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(id="resp_t2", usage={"input_tokens": 90, "output_tokens": 5}),
+        ),
+    ]
+    turn3_recompile = [
+        SimpleNamespace(
+            type="response.output_item.added",
+            item=_item("item_3", "call_c2", "run_latex_compiler"),
+        ),
+        SimpleNamespace(
+            type="response.function_call_arguments.done", item_id="item_3", arguments="{}"
+        ),
+        SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(id="resp_t3", usage={"input_tokens": 80, "output_tokens": 10}),
+        ),
+    ]
+    turn4_final = [
+        SimpleNamespace(type="response.output_text.delta", delta="Compiled cleanly."),
+        SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(id="resp_t4", usage={"input_tokens": 70, "output_tokens": 10}),
+        ),
+    ]
+
+    recorded_calls: list[dict] = []
+
+    async def _gen(chunks):
+        for c in chunks:
+            yield c
+
+    def _create(**kwargs):
+        recorded_calls.append(kwargs)
+        idx = len(recorded_calls) - 1
+        return _gen([turn1, turn2_premature, turn3_recompile, turn4_final][idx])
+
+    fake_client = MagicMock()
+    fake_client.responses = MagicMock()
+    fake_client.responses.create = MagicMock(side_effect=_create)
+
+    agent = LatexCoauthorAgent(compiler=compiler, openai_client=fake_client, max_react_turns=8)
+    events = [
+        ev
+        async for ev in agent.run_stream(
+            draft_id=uuid4(),
+            user_id=uuid4(),
+            message="Update main.tex",
+            main_tex="orig",
+            workspace_dir=tmp_path,
+        )
+    ]
+
+    assert len(recorded_calls) == 4
+    assert compiler.compile.await_count == 2
+    assert recorded_calls[0]["input"][0]["role"] == "developer"
+    assert "WORKFLOW RULES" in recorded_calls[0]["input"][0]["content"]
+    assert "dao2022flashattention" in recorded_calls[0]["input"][-1]["content"]
+    # Turn 1 must pass both distinct call_ids in function_call_output
+    turn1_call_ids = [item["call_id"] for item in recorded_calls[1]["input"]]
+    assert turn1_call_ids == ["call_w", "call_c"]
+    done_ev = next(e for e in events if e["event"] == "done")
+    assert "Compiled cleanly." in done_ev["data"]["final_answer"]
+
+
+@pytest.mark.asyncio
+async def test_latex_coauthor_gpt6_prompt_cache_key_and_bibtex_skip_directives(tmp_path):
+    """Real AsyncOpenAI clients set prompt_cache_key, omit top-level instructions, and skip @string/@preamble/@comment."""
+    import openai
+    from api.agents.sandbox_tools import SandboxWorkspace
+
+    (tmp_path / "main.tex").write_text(
+        "\\documentclass{article}\n\\section{Method}\n\\input{sections/impl}\n\\end{document}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "references.bib").write_text(
+        "@string{neurips = {NeurIPS}}\n"
+        "@preamble{{\\newcommand{\\noopsort}[1]{}}}\n"
+        "@comment{ignore_me_entry, title={Ignored}}\n"
+        "@article{vaswani2017attention, title={Attention Is All You Need}, year={2017}}\n",
+        encoding="utf-8",
+    )
+
+    ws = SandboxWorkspace(workspace_dir=tmp_path)
+    bib_res = ws.search_bibtex_keys("")
+    assert bib_res["keys"] == ["vaswani2017attention"]
+
+    summary = ws.build_initial_context_summary()
+    assert "vaswani2017attention" in summary
+    assert "neurips" not in summary
+    assert "ignore_me_entry" not in summary
+    assert "L2:" in summary
+    assert "\\section{Method}" in summary
+
+    recorded_calls: list[dict] = []
+
+    async def _gen(chunks):
+        for c in chunks:
+            yield c
+
+    class _FakeRealAsyncOpenAI(openai.AsyncOpenAI):
+        def __init__(self):
+            pass
+
+    fake_real_client = _FakeRealAsyncOpenAI()
+    turn1 = [
+        SimpleNamespace(
+            type="response.output_item.added",
+            output_index=0,
+            item=SimpleNamespace(
+                type="function_call",
+                id="item_r",
+                call_id="call_r",
+                name="read_file",
+                arguments="",
+            ),
+        ),
+        SimpleNamespace(
+            type="response.function_call_arguments.delta",
+            output_index=0,
+            delta='{"path": "main.tex"}',
+        ),
+        SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(id="resp_c1", usage={"input_tokens": 50, "output_tokens": 10}),
+        ),
+    ]
+    turn2 = [
+        SimpleNamespace(type="response.output_text.delta", delta="Read complete."),
+        SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(id="resp_c2", usage={"input_tokens": 30, "output_tokens": 5}),
+        ),
+    ]
+
+    def _create(**kwargs):
+        recorded_calls.append(kwargs)
+        return _gen([turn1, turn2][len(recorded_calls) - 1])
+
+    fake_real_client._responses = MagicMock()
+    fake_real_client._responses.create = MagicMock(side_effect=_create)
+    # Bypass property descriptor on AsyncOpenAI if needed via instance __dict__ or monkeypatch
+    object.__setattr__(fake_real_client, "responses", fake_real_client._responses)
+
+    draft_id = uuid4()
+    agent = LatexCoauthorAgent(openai_client=fake_real_client)
+    events = [
+        ev
+        async for ev in agent.run_stream(
+            draft_id=draft_id,
+            user_id=uuid4(),
+            message="Inspect main.tex",
+            main_tex="orig",
+            workspace_dir=tmp_path,
+        )
+    ]
+
+    assert len(recorded_calls) == 2
+    assert recorded_calls[0]["prompt_cache_key"] == f"verischolar:writing:{draft_id}"
+    assert "instructions" not in recorded_calls[0]
+    assert recorded_calls[0]["input"][0]["role"] == "developer"
+    assert "WORKSPACE SNAPSHOT" in recorded_calls[0]["input"][-1]["content"]
+
+    assert recorded_calls[1]["prompt_cache_key"] == f"verischolar:writing:{draft_id}"
+    assert "instructions" not in recorded_calls[1]
+    assert recorded_calls[1]["previous_response_id"] == "resp_c1"
+    assert recorded_calls[1]["input"][0]["type"] == "function_call_output"
+    assert recorded_calls[1]["input"][0]["call_id"] == "call_r"
+    assert any(e.get("event") == "done" for e in events)

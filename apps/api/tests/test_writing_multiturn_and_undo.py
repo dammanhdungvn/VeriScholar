@@ -364,11 +364,13 @@ async def test_latex_coauthor_agent_bounds_history_to_12_turns(tmp_path: Path):
     assert len(recorded_call_kwargs) >= 1
     first_call_input = recorded_call_kwargs[0]["input"]
     assert isinstance(first_call_input, list)
-    # 12 history messages + 1 current message = 13 messages
-    assert len(first_call_input) == 13
-    assert first_call_input[0] == {"role": "user", "content": "Message 4"}  # 16 - 12 = index 4
+    # 1 developer prefix + 12 history messages + 1 current message = 14 messages
+    assert len(first_call_input) == 14
+    assert first_call_input[0]["role"] == "developer"
+    assert first_call_input[1] == {"role": "user", "content": "Message 4"}  # 16 - 12 = index 4
     assert first_call_input[-2] == {"role": "assistant", "content": "Message 15"}
-    assert first_call_input[-1] == {"role": "user", "content": "Turn 17 prompt"}
+    assert first_call_input[-1]["role"] == "user"
+    assert first_call_input[-1]["content"].startswith("Turn 17 prompt")
 
 
 @pytest.mark.asyncio

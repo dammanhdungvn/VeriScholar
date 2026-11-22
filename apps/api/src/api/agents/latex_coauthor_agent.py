@@ -153,6 +153,16 @@ LOAD_SKILL_CHAT_TOOL: dict[str, Any] = {
 }
 
 
+def _is_real_openai_client(client: Any) -> bool:
+    """Return True when client is an openai.AsyncOpenAI instance (or subclass)."""
+    try:
+        import openai
+
+        return isinstance(client, openai.AsyncOpenAI)
+    except Exception:
+        return False
+
+
 def _bound_tool_output(
     tool_name: str, result: dict[str, Any], max_chars: int = 12000
 ) -> dict[str, Any]:
@@ -161,7 +171,7 @@ def _bound_tool_output(
         return result
 
     if tool_name in ("inspect_compiler_log", "run_latex_compiler"):
-        raw_logs = result.get("logs")
+        raw_logs = result.get("logs") or result.get("log")
         if isinstance(raw_logs, str) and len(raw_logs) > max_chars:
             lines = raw_logs.splitlines()
             error_lines = [
@@ -173,8 +183,11 @@ def _bound_tool_output(
                 + error_lines[:25]
                 + ["--- COMPILER LOG TAIL ---"]
                 + tail_lines
-            )
-            result["logs"] = bounded_text[:max_chars]
+            )[:max_chars]
+            if isinstance(result.get("logs"), str):
+                result["logs"] = bounded_text
+            if isinstance(result.get("log"), str):
+                result["log"] = bounded_text
 
     elif tool_name == "run_sandbox_command":
         for out_key in ("combined_output", "stdout", "stderr"):
@@ -778,6 +791,7 @@ class LatexCoauthorAgent:
                         conversation_history=conversation_history,
                         active_skill=effective_active_skill,
                         mentions=mentions,
+                        draft_id=draft_id,
                     ):
                         yield ev
                     return
@@ -1096,8 +1110,10 @@ class LatexCoauthorAgent:
                             if dirty_latex_files is not None:
                                 dirty_latex_files.add(str(f))
                             mutation_state["dirty_after_compile"] = True
-            if t_name == "run_latex_compiler":
+            if t_name == "run_latex_compiler" and is_success:
                 mutation_state["dirty_after_compile"] = False
+                if dirty_latex_files is not None:
+                    dirty_latex_files.clear()
 
         out_tool_res[0] = tool_res
 
@@ -1271,24 +1287,36 @@ class LatexCoauthorAgent:
         conversation_history: list[dict[str, Any]] | None = None,
         active_skill: str | None = None,
         mentions: list[str] | None = None,
+        draft_id: UUID | str | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute ReAct turns with OpenAI Responses API."""
         tools = [*workspace.get_responses_tool_definitions(), LOAD_SKILL_RESPONSES_TOOL]
         reasoning_param = build_responses_reasoning_param(canonical_model, effective_reasoning)
 
         mentions_block = self._build_grounded_mentions_block(work_dir, mentions)
+        workspace_snapshot = workspace.build_initial_context_summary()
+        user_parts = [message]
+        if mentions_block:
+            user_parts.append(mentions_block)
+        if workspace_snapshot:
+            user_parts.append(workspace_snapshot)
+        effective_user_msg = "\n\n".join(user_parts)
+
+        # GPT-6+ Prompt Caching layout: place static system instructions in a leading
+        # `developer` message on turn 0 (omitting uncached top-level `instructions`) and
+        # append per-turn dynamic context to the trailing `user` message.
+        initial_inputs: list[dict[str, str]] = [
+            {"role": "developer", "content": instructions},
+        ]
         if conversation_history:
-            history_inputs: list[dict[str, str]] = []
             for item in conversation_history[-12:]:
                 r = item.get("role")
                 c = item.get("content")
                 if r in ("user", "assistant") and c is not None:
-                    history_inputs.append({"role": r, "content": str(c)})
-            effective_user_msg = f"{message}\n\n{mentions_block}" if mentions_block else message
-            history_inputs.append({"role": "user", "content": effective_user_msg})
-            current_input: Any = history_inputs
-        else:
-            current_input = f"{message}\n\n{mentions_block}" if mentions_block else message
+                    initial_inputs.append({"role": r, "content": str(c)})
+        initial_inputs.append({"role": "user", "content": effective_user_msg})
+        current_input: Any = initial_inputs
+
         previous_response_id: str | None = None
         compile_state: list[int] = [0]
         final_answer_tokens: list[str] = []
@@ -1313,15 +1341,21 @@ class LatexCoauthorAgent:
         tracer = self.ai_tracing or get_ai_tracing_service()
         usage_acc = UsageAccumulator()
         prompt_ref = PromptRef.from_text("latex_coauthor_system", instructions)
+        cache_key = (
+            f"verischolar:writing:{draft_id}"
+            if (_is_real_openai_client(client) and draft_id)
+            else None
+        )
 
         for _iteration in range(self.max_react_turns):
             call_kwargs: dict[str, Any] = {
                 "model": canonical_model,
-                "instructions": instructions,
                 "input": current_input,
                 "tools": tools,
                 "stream": True,
             }
+            if cache_key:
+                call_kwargs["prompt_cache_key"] = cache_key
             if previous_response_id:
                 call_kwargs["previous_response_id"] = previous_response_id
             if reasoning_param:
@@ -1332,11 +1366,38 @@ class LatexCoauthorAgent:
             step_usage_meta: dict[str, Any] = {}
             turn_tokens: list[str] = []
             tool_calls: list[dict[str, Any]] = []
-            active_tool_call: dict[str, Any] | None = None
+            tool_calls_by_item_id: dict[str, dict[str, Any]] = {}
             has_prior_summary = False
             reasoning_active = False
             reasoning_start = 0.0
             reasoning_emitted_for_step = False
+
+            def _resolve_chunk_tool_call(
+                chunk_obj: Any, item_obj: Any = None
+            ) -> dict[str, Any] | None:
+                cand_item_id = getattr(chunk_obj, "item_id", None) or (
+                    chunk_obj.get("item_id") if isinstance(chunk_obj, dict) else None
+                )
+                if isinstance(cand_item_id, str) and cand_item_id in tool_calls_by_item_id:
+                    return tool_calls_by_item_id[cand_item_id]
+                if item_obj is not None:
+                    raw_id = getattr(item_obj, "id", None) or (
+                        item_obj.get("id") if isinstance(item_obj, dict) else None
+                    )
+                    if isinstance(raw_id, str) and raw_id in tool_calls_by_item_id:
+                        return tool_calls_by_item_id[raw_id]
+                    cid_val = _extract_call_id(item_obj)
+                    if cid_val and cid_val in tool_calls_by_item_id:
+                        return tool_calls_by_item_id[cid_val]
+                cand_out_idx = getattr(chunk_obj, "output_index", None)
+                if cand_out_idx is None and isinstance(chunk_obj, dict):
+                    cand_out_idx = chunk_obj.get("output_index")
+                if isinstance(cand_out_idx, int) and not isinstance(cand_out_idx, bool):
+                    idx_key = f"idx:{cand_out_idx}"
+                    if idx_key in tool_calls_by_item_id:
+                        return tool_calls_by_item_id[idx_key]
+                return tool_calls[-1] if tool_calls else None
+
             with tracer.generation(
                 name=f"agent.latex_coauthor.step_{_iteration + 1}",
                 model=canonical_model,
@@ -1431,31 +1492,44 @@ class LatexCoauthorAgent:
                                 item.get("type") if isinstance(item, dict) else None
                             )
                             if item_type == "function_call":
+                                raw_item_id = getattr(item, "id", None) or (
+                                    item.get("id") if isinstance(item, dict) else None
+                                )
+                                out_idx = getattr(chunk, "output_index", None)
+                                if out_idx is None and isinstance(chunk, dict):
+                                    out_idx = chunk.get("output_index")
                                 call_id = _extract_call_id(item) or f"call_{uuid4().hex[:8]}"
                                 name = _extract_name(item)
                                 args = _extract_args(item)
-                                active_tool_call = {
+                                tc_entry = {
                                     "call_id": call_id,
                                     "name": name,
                                     "arguments": args,
                                 }
-                                tool_calls.append(active_tool_call)
+                                if isinstance(raw_item_id, str) and raw_item_id:
+                                    tool_calls_by_item_id[raw_item_id] = tc_entry
+                                if isinstance(out_idx, int) and not isinstance(out_idx, bool):
+                                    tool_calls_by_item_id[f"idx:{out_idx}"] = tc_entry
+                                tool_calls_by_item_id[call_id] = tc_entry
+                                tool_calls.append(tc_entry)
 
                     # Function call argument delta
                     elif chunk_type == "response.function_call_arguments.delta":
                         raw_delta = getattr(chunk, "delta", None) or (
                             chunk.get("delta") if isinstance(chunk, dict) else ""
                         )
-                        if isinstance(raw_delta, str) and raw_delta and active_tool_call:
-                            active_tool_call["arguments"] += raw_delta
+                        target_tc = _resolve_chunk_tool_call(chunk)
+                        if isinstance(raw_delta, str) and raw_delta and target_tc:
+                            target_tc["arguments"] += raw_delta
 
                     # Function call arguments done
                     elif chunk_type == "response.function_call_arguments.done":
                         raw_args = getattr(chunk, "arguments", None) or (
                             chunk.get("arguments") if isinstance(chunk, dict) else None
                         )
-                        if isinstance(raw_args, str) and raw_args and active_tool_call:
-                            active_tool_call["arguments"] = raw_args
+                        target_tc = _resolve_chunk_tool_call(chunk)
+                        if isinstance(raw_args, str) and raw_args and target_tc:
+                            target_tc["arguments"] = raw_args
 
                     # Output item done
                     elif chunk_type == "response.output_item.done":
@@ -1469,27 +1543,37 @@ class LatexCoauthorAgent:
                                 item.get("type") if isinstance(item, dict) else None
                             )
                             if item_type == "function_call":
+                                raw_item_id = getattr(item, "id", None) or (
+                                    item.get("id") if isinstance(item, dict) else None
+                                )
+                                out_idx = getattr(chunk, "output_index", None)
+                                if out_idx is None and isinstance(chunk, dict):
+                                    out_idx = chunk.get("output_index")
                                 cid = _extract_call_id(item)
                                 name = _extract_name(item)
                                 args = _extract_args(item)
-                                existing = (
-                                    next((t for t in tool_calls if t["call_id"] == cid), None)
-                                    if cid
-                                    else None
-                                )
+                                existing = _resolve_chunk_tool_call(chunk, item)
+                                # Skip fallback match when item carries a distinct call_id
+                                if existing and cid and existing["call_id"] != cid:
+                                    existing = tool_calls_by_item_id.get(cid)
                                 if existing:
                                     if name:
                                         existing["name"] = name
                                     if args:
                                         existing["arguments"] = args
                                 elif name:
-                                    tool_calls.append(
-                                        {
-                                            "call_id": cid or f"call_{uuid4().hex[:8]}",
-                                            "name": name,
-                                            "arguments": args,
-                                        }
-                                    )
+                                    new_cid = cid or f"call_{uuid4().hex[:8]}"
+                                    new_tc = {
+                                        "call_id": new_cid,
+                                        "name": name,
+                                        "arguments": args,
+                                    }
+                                    if isinstance(raw_item_id, str) and raw_item_id:
+                                        tool_calls_by_item_id[raw_item_id] = new_tc
+                                    if isinstance(out_idx, int) and not isinstance(out_idx, bool):
+                                        tool_calls_by_item_id[f"idx:{out_idx}"] = new_tc
+                                    tool_calls_by_item_id[new_cid] = new_tc
+                                    tool_calls.append(new_tc)
 
                     # Choices support (in case mock or completion format chunk is passed)
                     choices = getattr(chunk, "choices", None)
