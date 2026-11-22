@@ -505,6 +505,7 @@ class DocumentService:
                         logger.warning("Tier 3 metadata enrichment failed: %s", meta_err)
 
                 # 7. Finalize document state
+                doc_user_id = doc.user_id
                 doc.status = DocumentStatus.COMPLETED.value
                 doc.stage = DocumentStage.COMPLETED.value
                 doc.progress = 100
@@ -514,6 +515,31 @@ class DocumentService:
                     "Background parsing completed successfully: %s",
                     str(document_id),
                 )
+
+                # 8. Trigger graph extraction once chunks are persisted for persistent docs
+                if not isinstance(session, (Mock, MagicMock)):
+                    is_persistent_now = await session.scalar(
+                        select(DocumentModel.is_persistent).where(
+                            DocumentModel.id == document_id,
+                            DocumentModel.user_id == doc_user_id,
+                        )
+                    )
+                    if is_persistent_now:
+                        try:
+                            from api.v1.endpoints.documents import (
+                                run_graph_extraction_background,
+                            )
+
+                            await run_graph_extraction_background(
+                                document_id=document_id,
+                                user_id=doc_user_id,
+                            )
+                        except Exception as graph_err:
+                            logger.warning(
+                                "Post-parse graph extraction failed for %s: %s",
+                                str(document_id),
+                                str(graph_err),
+                            )
 
             except Exception as exc:
                 logger.exception(

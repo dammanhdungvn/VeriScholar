@@ -101,6 +101,7 @@ async def paper_vaswani(
         page_count=15,
         chunk_count=10,
         is_starred=True,
+        is_persistent=True,
     )
     db_session.add(doc)
     await db_session.flush()
@@ -123,6 +124,7 @@ async def paper_vit(
         page_count=22,
         chunk_count=14,
         is_starred=True,
+        is_persistent=True,
     )
     db_session.add(doc)
     await db_session.flush()
@@ -529,6 +531,7 @@ async def test_global_scan_strict_folder_scoping_no_method_dataset_leak(
         status="ready",
         content_hash=f"hash_resnet_{uuid4().hex[:6]}",
         file_size_bytes=1024,
+        is_persistent=True,
     )
     # Node in folder_2 (Method)
     node_method_cv = GraphNodeModel(
@@ -556,6 +559,7 @@ async def test_global_scan_strict_folder_scoping_no_method_dataset_leak(
         status="ready",
         content_hash=f"hash_trans_{uuid4().hex[:6]}",
         file_size_bytes=1024,
+        is_persistent=True,
     )
     node_method_nlp.document_id = doc_nlp.id
 

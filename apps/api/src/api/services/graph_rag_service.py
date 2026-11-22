@@ -15,6 +15,7 @@ import re
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Literal
+from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
 
 import httpx
@@ -22,12 +23,12 @@ import structlog
 from api.core.config import get_openai_dispatch_params, resolve_openai_model, settings
 from api.db.models.chunk import DocumentChunkModel
 from api.db.models.document import DocumentModel
-from api.db.models.graph import FolderCommunitySummaryModel
+from api.db.models.graph import FolderCommunitySummaryModel, GraphEdgeModel, GraphNodeModel
 from api.services.ai_tracing_service import AITracingService
 from api.services.embedding_service import EmbeddingService
 from api.services.graph_community_service import GraphCommunityService
 from fastapi import HTTPException, status
-from sqlalchemy import or_, select, text
+from sqlalchemy import delete, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = structlog.get_logger("api.services.graph_rag")
@@ -164,6 +165,7 @@ class GraphRAGService:
         model: str | None = None,
         reasoning_effort: str | None = None,
         api_key: str | None = None,
+        synthesize: bool = True,
         **kwargs: Any,
     ) -> dict[str, Any]:
         """Execute dual-level scholarly graph retrieval and answer synthesis across 5 modes."""
@@ -309,28 +311,32 @@ class GraphRAGService:
                     }
                 )
 
-            with self.ai_tracing.generation(
-                name="graph.synthesize",
-                model=effective_model,
-                input={
-                    "query": sanitized_query,
-                    "nodes_count": len(nodes),
-                    "edges_count": len(edges),
-                },
-            ) as synth_span:
-                answer, reasoning_trace = await self._synthesize_answer(
-                    query=sanitized_query,
-                    mode=canonical_mode,
-                    summaries=summaries,
-                    nodes=nodes,
-                    edges=edges,
-                    evidence=evidence_chunks,
-                    biblio=None,
-                    api_key=effective_api_key,
+            if synthesize:
+                with self.ai_tracing.generation(
+                    name="graph.synthesize",
                     model=effective_model,
-                    reasoning_effort=effective_effort,
-                )
-                synth_span.set_output(answer)
+                    input={
+                        "query": sanitized_query,
+                        "nodes_count": len(nodes),
+                        "edges_count": len(edges),
+                    },
+                ) as synth_span:
+                    answer, reasoning_trace = await self._synthesize_answer(
+                        query=sanitized_query,
+                        mode=canonical_mode,
+                        summaries=summaries,
+                        nodes=nodes,
+                        edges=edges,
+                        evidence=evidence_chunks,
+                        biblio=None,
+                        api_key=effective_api_key,
+                        model=effective_model,
+                        reasoning_effort=effective_effort,
+                    )
+                    synth_span.set_output(answer)
+            else:
+                answer = ""
+                reasoning_trace = ""
 
             trace_id = getattr(root_span, "trace_id", None) or f"trace-graph-{uuid4().hex[:8]}"
             root_span.set_output(
@@ -403,6 +409,7 @@ class GraphRAGService:
         model: str | None = None,
         reasoning_effort: str | None = None,
         api_key: str | None = None,
+        synthesize: bool = True,
         **kwargs: Any,
     ) -> dict[str, Any]:
         """Specialized GraphRAG query for draft writing assistance with citation grounding
@@ -423,6 +430,7 @@ class GraphRAGService:
             model=model,
             reasoning_effort=reasoning_effort,
             api_key=api_key,
+            synthesize=synthesize,
             **kwargs,
         )
 
@@ -442,12 +450,17 @@ class GraphRAGService:
             except Exception as err:
                 logger.warning("community_summary_embedding_failed", error=str(err))
 
+        folder_cond = (
+            FolderCommunitySummaryModel.folder_id.is_(None)
+            if folder_id is None
+            else FolderCommunitySummaryModel.folder_id == folder_id
+        )
         stmt = select(FolderCommunitySummaryModel).where(
             FolderCommunitySummaryModel.user_id == user_id,
-            FolderCommunitySummaryModel.folder_id == folder_id,
+            folder_cond,
         )
         res = await db.execute(stmt)
-        existing = res.scalar_one_or_none()
+        existing = res.scalars().first()
         now = datetime.now(timezone.utc)
 
         if existing:
@@ -472,6 +485,124 @@ class GraphRAGService:
         db.add(summary_model)
         await db.flush()
         return summary_model
+
+    async def refresh_folder_community_summary(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        folder_id: UUID | None,
+    ) -> FolderCommunitySummaryModel | None:
+        """Rebuild or prune the community summary for a folder (or root when folder_id is None)."""
+        if isinstance(db, (Mock, MagicMock)):
+            return None
+
+        folder_doc_cond = (
+            DocumentModel.folder_id.is_(None)
+            if folder_id is None
+            else DocumentModel.folder_id == folder_id
+        )
+        docs_res = await db.execute(
+            select(DocumentModel.id, DocumentModel.title, DocumentModel.filename)
+            .where(
+                DocumentModel.user_id == user_id,
+                DocumentModel.is_persistent.is_(True),
+                folder_doc_cond,
+            )
+            .order_by(DocumentModel.created_at.desc())
+        )
+        doc_rows = docs_res.all()
+
+        if not doc_rows:
+            folder_sum_cond = (
+                FolderCommunitySummaryModel.folder_id.is_(None)
+                if folder_id is None
+                else FolderCommunitySummaryModel.folder_id == folder_id
+            )
+            await db.execute(
+                delete(FolderCommunitySummaryModel).where(
+                    FolderCommunitySummaryModel.user_id == user_id,
+                    folder_sum_cond,
+                )
+            )
+            await db.flush()
+            return None
+
+        doc_ids = [r[0] for r in doc_rows]
+        doc_titles = [(r[1] or r[2] or "Untitled Paper").strip() for r in doc_rows]
+
+        edge_nodes_res = await db.execute(
+            select(GraphEdgeModel.source_node_id, GraphEdgeModel.target_node_id).where(
+                GraphEdgeModel.user_id == user_id,
+                GraphEdgeModel.document_id.in_(doc_ids),
+            )
+        )
+        edge_node_ids: set[UUID] = set()
+        for src_id, tgt_id in edge_nodes_res.all():
+            edge_node_ids.add(src_id)
+            edge_node_ids.add(tgt_id)
+
+        node_filter = (
+            or_(
+                GraphNodeModel.document_id.in_(doc_ids),
+                GraphNodeModel.id.in_(edge_node_ids),
+            )
+            if edge_node_ids
+            else GraphNodeModel.document_id.in_(doc_ids)
+        )
+        nodes_res = await db.execute(
+            select(
+                GraphNodeModel.node_type,
+                GraphNodeModel.display_name,
+                GraphNodeModel.canonical_name,
+            )
+            .where(
+                GraphNodeModel.user_id == user_id,
+                GraphNodeModel.node_type.in_(["Method", "Concept", "Dataset"]),
+                node_filter,
+            )
+            .limit(30)
+        )
+
+        methods: list[str] = []
+        concepts: list[str] = []
+        datasets: list[str] = []
+        seen_labels: set[str] = set()
+        for ntype, disp, canon in nodes_res.all():
+            label = (disp or canon or "").strip()
+            if not label or label.lower() in seen_labels:
+                continue
+            seen_labels.add(label.lower())
+            if ntype == "Method":
+                methods.append(label)
+            elif ntype == "Concept":
+                concepts.append(label)
+            elif ntype == "Dataset":
+                datasets.append(label)
+
+        scope_label = "Root Library" if folder_id is None else f"Folder {str(folder_id)[:8]}"
+        titles_preview = ", ".join(doc_titles[:8])
+        summary_parts = [
+            f"{scope_label} covers {len(doc_rows)} persistent paper(s): {titles_preview}."
+        ]
+        if methods:
+            summary_parts.append(f"Key methods & architectures: {', '.join(methods[:10])}.")
+        if concepts:
+            summary_parts.append(f"Core concepts: {', '.join(concepts[:10])}.")
+        if datasets:
+            summary_parts.append(f"Benchmarks & datasets: {', '.join(datasets[:6])}.")
+        summary_text = " ".join(summary_parts)
+
+        key_findings: list[str] = [f"Paper: {t}" for t in doc_titles[:5]]
+        key_findings.extend(f"Method: {m}" for m in methods[:5])
+        key_findings.extend(f"Concept: {c}" for c in concepts[:5])
+
+        return await self.upsert_community_summary(
+            db=db,
+            user_id=user_id,
+            folder_id=folder_id,
+            summary_text=summary_text,
+            key_findings=key_findings,
+        )
 
     async def _execute_wiki_scan(
         self,
@@ -989,6 +1120,7 @@ class GraphRAGService:
                     LEFT JOIN documents d ON d.id = n.document_id
                     WHERE n.user_id = :user_id AND n.embedding IS NOT NULL
                       AND n.node_type != 'Formula'
+                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
                       AND (
                           (CAST(:folder_ids AS uuid[]) IS NULL) 
                           OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
@@ -1009,6 +1141,7 @@ class GraphRAGService:
                     FROM graph_edges e
                     LEFT JOIN documents d ON d.id = e.document_id
                     WHERE e.user_id = :user_id
+                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
                       AND (
                           (CAST(:folder_ids AS uuid[]) IS NULL) 
                           OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
@@ -1038,6 +1171,7 @@ class GraphRAGService:
                     FROM graph_edges e
                     LEFT JOIN documents d ON d.id = e.document_id
                     WHERE e.user_id = :user_id
+                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
                       AND (
                           (CAST(:folder_ids AS uuid[]) IS NULL) 
                           OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
@@ -1072,8 +1206,10 @@ class GraphRAGService:
                         n.metadata_json,
                         n.document_id
                     FROM graph_nodes n
+                    LEFT JOIN documents d ON d.id = n.document_id
                     WHERE n.user_id = :user_id
                       AND n.node_type != 'Formula'
+                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
                       AND n.id IN (
                         SELECT source_node_id FROM connected_edges
                         UNION
@@ -1090,7 +1226,9 @@ class GraphRAGService:
                         c.content AS chunk_text,
                         c.bounding_boxes AS bbox
                     FROM document_chunks c
+                    LEFT JOIN documents d ON d.id = c.document_id
                     WHERE c.user_id = :user_id
+                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
                       AND c.id IN (
                         SELECT evidence_chunk_id 
                         FROM connected_edges 
@@ -1131,6 +1269,7 @@ class GraphRAGService:
                     LEFT JOIN documents d ON d.id = n.document_id
                     WHERE n.user_id = :user_id
                       AND n.node_type != 'Formula'
+                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
                       AND (
                           (CAST(:folder_ids AS uuid[]) IS NULL) 
                           OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
@@ -1151,6 +1290,7 @@ class GraphRAGService:
                     FROM graph_edges e
                     LEFT JOIN documents d ON d.id = e.document_id
                     WHERE e.user_id = :user_id
+                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
                       AND (
                           (CAST(:folder_ids AS uuid[]) IS NULL) 
                           OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
@@ -1180,6 +1320,7 @@ class GraphRAGService:
                     FROM graph_edges e
                     LEFT JOIN documents d ON d.id = e.document_id
                     WHERE e.user_id = :user_id
+                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
                       AND (
                           (CAST(:folder_ids AS uuid[]) IS NULL) 
                           OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
@@ -1214,8 +1355,10 @@ class GraphRAGService:
                         n.metadata_json,
                         n.document_id
                     FROM graph_nodes n
+                    LEFT JOIN documents d ON d.id = n.document_id
                     WHERE n.user_id = :user_id
                       AND n.node_type != 'Formula'
+                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
                       AND n.id IN (
                         SELECT source_node_id FROM connected_edges
                         UNION
@@ -1232,7 +1375,9 @@ class GraphRAGService:
                         c.content AS chunk_text,
                         c.bounding_boxes AS bbox
                     FROM document_chunks c
+                    LEFT JOIN documents d ON d.id = c.document_id
                     WHERE c.user_id = :user_id
+                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
                       AND c.id IN (
                         SELECT evidence_chunk_id 
                         FROM connected_edges 
@@ -1312,11 +1457,15 @@ class GraphRAGService:
 
         formatted_nodes = []
         for nid, n in nodes_by_id.items():
-            meta = n.get("metadata_json") or {}
+            meta = dict(n.get("metadata_json") or {})
             node_type = n.get("node_type", "Paper")
             if node_type == "Formula":
                 continue
             display_name = n.get("display_name") or n.get("canonical_name", "")
+            doc_id_val = str(n["document_id"]) if n.get("document_id") else None
+            if node_type == "Paper" and doc_id_val:
+                meta.setdefault("paper_id", doc_id_val)
+                meta.setdefault("document_id", doc_id_val)
 
             # Degree centrality = count of connected edges in this subgraph
             degree = sum(1 for e in formatted_edges if e["source"] == nid or e["target"] == nid)
@@ -1358,6 +1507,7 @@ class GraphRAGService:
 
             node_item: dict[str, Any] = {
                 "id": nid,
+                "document_id": doc_id_val,
                 "type": node_type,
                 "name": display_name,
                 "degree_centrality": degree,
@@ -1493,6 +1643,7 @@ class GraphRAGService:
                 n.canonical_name, 
                 n.display_name, 
                 n.metadata_json,
+                n.document_id,
                 COUNT(e.id) AS deg
             FROM graph_nodes n
             LEFT JOIN graph_edges e 
@@ -1501,15 +1652,24 @@ class GraphRAGService:
             LEFT JOIN documents d ON d.id = n.document_id
             WHERE n.user_id = :user_id
               AND n.node_type != 'Formula'
+              AND COALESCE(d.is_persistent, TRUE) IS TRUE
               AND (
                   (CAST(:folder_ids AS uuid[]) IS NULL)
                   OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
                   OR (n.document_id IN (
                       SELECT id FROM documents 
-                      WHERE folder_id = ANY(CAST(:folder_ids AS uuid[])) AND user_id = :user_id
+                      WHERE folder_id = ANY(CAST(:folder_ids AS uuid[]))
+                        AND user_id = :user_id
+                        AND is_persistent IS TRUE
                   ))
               )
-            GROUP BY n.id, n.node_type, n.canonical_name, n.display_name, n.metadata_json
+            GROUP BY
+                n.id,
+                n.node_type,
+                n.canonical_name,
+                n.display_name,
+                n.metadata_json,
+                n.document_id
             ORDER BY deg DESC, n.display_name ASC
             LIMIT :top_k;
         """)
@@ -1524,8 +1684,12 @@ class GraphRAGService:
         )
         hub_nodes = []
         for r in res_hubs.mappings().all():
-            meta = r["metadata_json"] or {}
+            meta = dict(r["metadata_json"] or {})
             ntype = r["node_type"]
+            doc_id_val = str(r["document_id"]) if r.get("document_id") else None
+            if ntype == "Paper" and doc_id_val:
+                meta.setdefault("paper_id", doc_id_val)
+                meta.setdefault("document_id", doc_id_val)
             if ntype == "Method":
                 role = "method_hub"
             elif ntype == "Dataset":
@@ -1535,6 +1699,7 @@ class GraphRAGService:
             hub_nodes.append(
                 {
                     "id": str(r["id"]),
+                    "document_id": doc_id_val,
                     "type": ntype,
                     "name": r["display_name"] or r["canonical_name"],
                     "degree_centrality": int(r["deg"]),

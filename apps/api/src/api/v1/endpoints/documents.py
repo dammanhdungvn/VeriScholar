@@ -1,5 +1,6 @@
 """Document endpoints implementing Module 1 Deep Reading & Ingestion API."""
 
+import asyncio
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
@@ -535,21 +536,38 @@ async def run_graph_extraction_background(
 ) -> None:
     from api.db.models.chunk import DocumentChunkModel
     from api.db.session import AsyncSessionLocal
-    from api.deps import get_graph_extraction_service
-    from api.services.ai_tracing_service import AITracingService
+    from api.deps import get_graph_extraction_service, get_storage
+    from api.services.ai_tracing_service import build_trace_tags, get_ai_tracing_service
+    from api.services.graph_rag_service import GraphRAGService
 
     if graph_extraction_service is None:
         graph_extraction_service = get_graph_extraction_service()
 
-    ai_tracing = AITracingService()
+    ai_tracing = get_ai_tracing_service()
 
     try:
         with ai_tracing.trace(
             name="library_graph_ingestion",
             user_id=user_id,
             document_id=document_id,
+            tags=build_trace_tags(workspace="graph"),
+            metadata={
+                "workspace": "graph",
+                "feature": "graph_extraction",
+                "document_id": str(document_id),
+            },
         ):
             async with AsyncSessionLocal() as session:
+                doc_res = await session.execute(
+                    select(DocumentModel).where(
+                        DocumentModel.id == document_id,
+                        DocumentModel.user_id == user_id,
+                    )
+                )
+                doc = doc_res.scalar_one_or_none()
+                if doc is None or not getattr(doc, "is_persistent", False):
+                    return
+
                 stmt = (
                     select(DocumentChunkModel.content)
                     .where(
@@ -559,17 +577,36 @@ async def run_graph_extraction_background(
                     .order_by(DocumentChunkModel.chunk_index)
                 )
                 chunks_res = await session.execute(stmt)
-                chunk_texts = chunks_res.scalars().all()
-                text_content = "\n\n".join(chunk_texts)
-                doc_res = await session.execute(
-                    select(DocumentModel).where(
-                        DocumentModel.id == document_id,
-                        DocumentModel.user_id == user_id,
-                    )
-                )
-                doc = doc_res.scalar_one_or_none()
-                if not text_content and doc:
-                    text_content = f"Paper: {doc.title or doc.filename}"
+                chunk_texts = list(chunks_res.scalars().all())
+                text_content = "\n\n".join(t for t in chunk_texts if t and t.strip()).strip()
+
+                if not text_content and getattr(doc, "content_hash", None):
+                    try:
+                        from api.adapters.chunk_extractor import PyMuPDFChunkExtractor
+
+                        storage = get_storage()
+                        if await storage.blob_exists(doc.content_hash):
+                            pdf_bytes = await storage.read_blob(doc.content_hash)
+                            if pdf_bytes:
+                                extracted = await asyncio.to_thread(
+                                    PyMuPDFChunkExtractor().extract_chunks,
+                                    pdf_bytes,
+                                    document_id,
+                                )
+                                text_content = "\n\n".join(
+                                    c.content
+                                    for c in extracted
+                                    if getattr(c, "content", "").strip()
+                                ).strip()
+                    except Exception as pdf_err:
+                        logger.debug(
+                            "graph_extraction_blob_fallback_skipped",
+                            document_id=str(document_id),
+                            error=str(pdf_err),
+                        )
+
+                if not text_content:
+                    return
 
                 with ai_tracing.span(
                     name="graph_entity_extraction",
@@ -596,6 +633,19 @@ async def run_graph_extraction_background(
                     )
 
                 await session.commit()
+
+                doc_folder_id = getattr(doc, "folder_id", None)
+                with ai_tracing.span(
+                    name="graph.community_summary.refresh",
+                    input={"folder_id": str(doc_folder_id) if doc_folder_id else None},
+                ) as comm_span:
+                    await GraphRAGService().refresh_folder_community_summary(
+                        db=session,
+                        user_id=user_id,
+                        folder_id=doc_folder_id,
+                    )
+                    await session.commit()
+                    comm_span.set_output({"status": "refreshed"})
     except Exception as err:
         logger.warning(
             "graph_extraction_background_failed",
@@ -611,16 +661,29 @@ async def run_graph_prune_background(
 ) -> None:
     from api.db.session import AsyncSessionLocal
     from api.deps import get_graph_extraction_service
+    from api.services.graph_rag_service import GraphRAGService
 
     if graph_extraction_service is None:
         graph_extraction_service = get_graph_extraction_service()
 
     try:
         async with AsyncSessionLocal() as session:
+            raw_folder_id = await session.scalar(
+                select(DocumentModel.folder_id).where(
+                    DocumentModel.id == document_id,
+                    DocumentModel.user_id == user_id,
+                )
+            )
+            doc_folder_id = raw_folder_id if isinstance(raw_folder_id, UUID) else None
             await graph_extraction_service.prune_document_graph(
                 db=session,
                 user_id=user_id,
                 document_id=document_id,
+            )
+            await GraphRAGService().refresh_folder_community_summary(
+                db=session,
+                user_id=user_id,
+                folder_id=doc_folder_id,
             )
             await session.commit()
     except Exception as err:

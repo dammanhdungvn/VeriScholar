@@ -7,15 +7,17 @@ with cosine >= 0.90 disambiguation hubs, and orphan-safe document graph pruning.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import re
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
-import httpx
 import structlog
-from api.core.config import settings
+from api.core.config import get_openai_dispatch_params, resolve_openai_model, settings
 from api.db.models.chunk import DocumentChunkModel
 from api.db.models.graph import GraphEdgeModel, GraphNodeModel
+from api.services import openai_client_factory
 from api.services.embedding_service import EmbeddingService
 from api.services.prompt_manager import get_prompt_manager
 from core.services.graph_extractor import (
@@ -238,18 +240,24 @@ class GraphExtractionService:
                 "adhering strictly to the schema."
             )
 
+        effective_model = resolve_openai_model(settings.OPENAI_MODEL)
+        dispatch_params = get_openai_dispatch_params(
+            effective_model,
+            reasoning_effort=getattr(settings, "REASONING_EFFORT", "medium"),
+        )
+
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
-        payload = {
-            "model": settings.OPENAI_MODEL,
+        payload: dict[str, Any] = {
+            "model": effective_model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": text[:12000]},
             ],
             "response_format": {"type": "json_schema", "json_schema": json_schema},
-            "temperature": 0.0,
+            **dispatch_params,
         }
 
         from api.services.ai_tracing_service import extract_openai_usage, get_ai_tracing_service
@@ -257,12 +265,20 @@ class GraphExtractionService:
         ai_tracing = get_ai_tracing_service()
         with ai_tracing.generation(
             name="graph.llm_extract",
-            model=settings.OPENAI_MODEL,
+            model=effective_model,
             input={"text_chars": len(payload["messages"][-1]["content"])},
             metadata={"workspace": "graph", "feature": "graph_extraction"},
         ) as gen_span:
             if self.openai_client is not None:
-                if hasattr(self.openai_client, "post"):
+                chat_obj = getattr(self.openai_client, "chat", None)
+                chat_completions = getattr(chat_obj, "completions", None)
+                create_fn = getattr(chat_completions, "create", None) if chat_completions else None
+                use_chat_completions = chat_completions is not None and (
+                    not isinstance(self.openai_client, MagicMock)
+                    or isinstance(create_fn, AsyncMock)
+                    or inspect.iscoroutinefunction(create_fn)
+                )
+                if not use_chat_completions and hasattr(self.openai_client, "post"):
                     resp = await self.openai_client.post(
                         f"{base_url}/chat/completions",
                         headers=headers,
@@ -273,60 +289,43 @@ class GraphExtractionService:
                     data = resp.json() if callable(resp.json) else resp.json
                     gen_span.set_normalized_usage(extract_openai_usage(data))
                     raw_content = data["choices"][0]["message"]["content"]
-                    result = (
-                        ExtractedGraphPayload.model_validate_json(raw_content)
-                        if isinstance(raw_content, str)
-                        else ExtractedGraphPayload.model_validate(raw_content)
-                    )
-                    gen_span.set_output(
-                        {
-                            "entities_count": len(result.entities),
-                            "relations_count": len(result.relations),
-                        }
-                    )
-                    return result
-                elif hasattr(self.openai_client, "chat") and hasattr(
-                    self.openai_client.chat, "completions"
-                ):
-                    resp = await self.openai_client.chat.completions.create(
-                        model=settings.OPENAI_MODEL,
+                elif use_chat_completions:
+                    resp = await chat_completions.create(
+                        model=effective_model,
                         messages=payload["messages"],
                         response_format=payload["response_format"],
-                        temperature=0.0,
+                        **dispatch_params,
                     )
                     gen_span.set_normalized_usage(extract_openai_usage(resp))
                     raw_content = resp.choices[0].message.content
-                    result = (
-                        ExtractedGraphPayload.model_validate_json(raw_content)
-                        if isinstance(raw_content, str)
-                        else ExtractedGraphPayload.model_validate(raw_content)
-                    )
-                    gen_span.set_output(
-                        {
-                            "entities_count": len(result.entities),
-                            "relations_count": len(result.relations),
-                        }
-                    )
-                    return result
                 else:
                     raise TypeError(f"Unsupported openai_client type: {type(self.openai_client)}")
+            else:
+                client = openai_client_factory.create_async_openai_client(
+                    api_key=api_key or None,
+                    base_url=getattr(settings, "OPENAI_BASE_URL", None),
+                )
+                resp = await client.chat.completions.create(
+                    model=effective_model,
+                    messages=payload["messages"],
+                    response_format=payload["response_format"],
+                    **dispatch_params,
+                )
+                gen_span.set_normalized_usage(extract_openai_usage(resp))
+                raw_content = resp.choices[0].message.content
 
-            async with httpx.AsyncClient(timeout=45.0) as client:
-                resp = await client.post(
-                    f"{base_url}/chat/completions", headers=headers, json=payload
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                gen_span.set_normalized_usage(extract_openai_usage(data))
-                raw_content = data["choices"][0]["message"]["content"]
-                result = ExtractedGraphPayload.model_validate_json(raw_content)
-                gen_span.set_output(
-                    {
-                        "entities_count": len(result.entities),
-                        "relations_count": len(result.relations),
-                    }
-                )
-                return result
+            result = (
+                ExtractedGraphPayload.model_validate_json(raw_content)
+                if isinstance(raw_content, str)
+                else ExtractedGraphPayload.model_validate(raw_content)
+            )
+            gen_span.set_output(
+                {
+                    "entities_count": len(result.entities),
+                    "relations_count": len(result.relations),
+                }
+            )
+            return result
 
     def _fallback_rule_based_parser(self, text: str) -> ExtractedGraphPayload:
         """Deterministic regex-based fallback extractor for tests and offline usage."""

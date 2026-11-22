@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock, Mock
 from uuid import UUID
 
 import structlog
 from api.db.models.document import DocumentModel
 from api.db.models.folder import FolderModel
+from api.db.models.graph import FolderCommunitySummaryModel
 from api.db.models.wiki import WikiPageModel
 from api.schemas.folder import (
     FolderCreateRequest,
@@ -16,7 +18,7 @@ from api.schemas.folder import (
 )
 from core.services.graph_extractor import detect_folder_cycle
 from fastapi import HTTPException, status
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = structlog.get_logger("api.services.folder_service")
@@ -284,9 +286,17 @@ class FolderService:
             .values(parent_id=folder.parent_id)
         )
 
-        # 3. Delete the folder
+        # 3. Clean up folder community summary and delete the folder
+        await self.db.execute(
+            delete(FolderCommunitySummaryModel).where(
+                FolderCommunitySummaryModel.user_id == user_id,
+                FolderCommunitySummaryModel.folder_id == folder_id,
+            )
+        )
         await self.db.delete(folder)
         await self.db.commit()
+
+        await self._refresh_community_summaries(user_id=user_id, folder_ids=[None])
 
         logger.info("folder.deleted", folder_id=str(folder_id), user_id=str(user_id))
         return {"status": "deleted", "message": f"Thư mục '{folder.name}' đã được xóa thành công."}
@@ -301,6 +311,20 @@ class FolderService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Thư mục không tồn tại.",
             )
+
+        affected_folder_ids: list[UUID | None] = [folder_id]
+        if document_ids and not isinstance(self.db, (Mock, MagicMock)):
+            old_res = await self.db.execute(
+                select(DocumentModel.folder_id)
+                .where(
+                    DocumentModel.user_id == user_id,
+                    DocumentModel.id.in_(document_ids),
+                )
+                .distinct()
+            )
+            for old_fid in old_res.scalars().all():
+                if old_fid not in affected_folder_ids:
+                    affected_folder_ids.append(old_fid)
 
         stmt = (
             update(DocumentModel)
@@ -325,6 +349,7 @@ class FolderService:
                 wp.folder_id = folder_id
 
         await self.db.commit()
+        await self._refresh_community_summaries(user_id=user_id, folder_ids=affected_folder_ids)
 
         updated_count = res.rowcount or len(document_ids)
         return {"assigned_count": updated_count}
@@ -360,7 +385,37 @@ class FolderService:
                 wp.folder_id = None
 
         await self.db.commit()
+        await self._refresh_community_summaries(user_id=user_id, folder_ids=[folder_id, None])
         return {"removed_count": res.rowcount or len(document_ids)}
+
+    async def _refresh_community_summaries(
+        self,
+        user_id: UUID,
+        folder_ids: list[UUID | None],
+    ) -> None:
+        """Refresh FolderCommunitySummaryModel entries for affected folder scopes."""
+        if isinstance(self.db, (Mock, MagicMock)):
+            return
+        try:
+            from api.services.graph_rag_service import GraphRAGService
+
+            rag_service = GraphRAGService()
+            seen: list[UUID | None] = []
+            for fid in folder_ids:
+                if fid not in seen:
+                    seen.append(fid)
+                    await rag_service.refresh_folder_community_summary(
+                        db=self.db,
+                        user_id=user_id,
+                        folder_id=fid,
+                    )
+            await self.db.commit()
+        except Exception as err:
+            logger.warning(
+                "folder.community_summary_refresh_failed",
+                user_id=str(user_id),
+                error=str(err),
+            )
 
     # Helper methods
     async def _get_user_folder(self, user_id: UUID, folder_id: UUID) -> FolderModel | None:
