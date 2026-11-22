@@ -1566,3 +1566,582 @@ async def test_get_structure_for_agent_reads_nested_flat_and_chunk_heading_fallb
     assert "3.1 Encoder and Decoder Stacks" in titles
     assert "3.2 Attention" in titles
     assert titles.count("3.1 Encoder and Decoder Stacks") == 1
+
+
+# ---------------------------------------------------------------------------
+# Deep Track 2 Task 5: Quantitative 5-Class /reading RAG Accuracy Benchmark
+# ---------------------------------------------------------------------------
+
+
+def _build_multipage_pdf(
+    pages: list[list[tuple[tuple[float, float, float, float], str]]],
+) -> bytes:
+    """Create an in-memory multi-page academic PDF with explicit text bounding rectangles."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    for blocks in pages:
+        page = doc.new_page(width=595, height=842)
+        for rect, text in blocks:
+            x0, y0, x1, y1 = rect
+            page.insert_textbox(pymupdf.Rect(x0, y0, x1, y1), text, fontsize=10)
+    pdf_bytes = doc.tobytes()
+    doc.close()
+    return pdf_bytes
+
+
+@pytest.mark.asyncio
+async def test_five_class_reading_rag_accuracy_benchmark_exceeds_90_percent(monkeypatch):
+    """End-to-end 5-class quantitative /reading RAG benchmark exercising the real upgraded pipeline.
+
+    Covers:
+      - Class 1: Table numeric lookup (28.4 BLEU & 41.8 BLEU + valid 2D bounding boxes)
+      - Class 2: Math formula grounding (Equation (1) softmax / sqrt(d_k))
+      - Class 3: Cross-lingual Vietnamese -> English paper + score fusion preventing reranker sabotage
+      - Class 4: Multi-turn anaphora follow-up coreference resolution ("của nó" -> Self-Attention)
+      - Class 5: Out-of-paper CRAG abstention (abstain=True, zero hallucinated citations)
+      - Approach A prefetched turn: 1 LLM call, 0 duplicate RAG calls
+    """
+    import json
+    import math
+
+    from api.adapters.chunk_extractor import PyMuPDFChunkExtractor
+    from api.agents.socratic_agent import SocraticAgent
+    from api.services.semantic_reranker_service import SemanticRerankerService
+    from pydantic import SecretStr
+
+    doc_id = uuid4()
+    session_id = uuid4()
+    user_id = uuid4()
+
+    # 1. Build a realistic 5-page multi-section academic PDF & extract chunks with real extractor
+    pdf_bytes = _build_multipage_pdf(
+        [
+            # Page 1: Introduction — recurrence vs parallelization & self-attention
+            [
+                ((72, 70, 520, 95), "1 Introduction"),
+                (
+                    (72, 110, 520, 210),
+                    "Recurrent neural networks, long short-term memory and gated recurrent neural "
+                    "networks factor computation along the symbol positions of the input and output "
+                    "sequences. This inherently sequential nature precludes parallelization within "
+                    "training examples, which becomes critical at longer sequence lengths as memory "
+                    "constraints limit batching across examples.",
+                ),
+                (
+                    (72, 230, 520, 330),
+                    "In this work we propose the Transformer, a model architecture eschewing "
+                    "recurrence entirely and instead relying on a self-attention mechanism to draw "
+                    "global dependencies between input and output. The Transformer allows for "
+                    "significantly more parallelization and reaches a new state of the art in "
+                    "translation quality after twelve hours of training on eight GPUs.",
+                ),
+            ],
+            # Page 2: Scaled Dot-Product Attention & Equation (1)
+            [
+                ((72, 70, 520, 95), "3.2.1 Scaled Dot-Product Attention"),
+                (
+                    (72, 110, 520, 190),
+                    "We call our particular attention mechanism Scaled Dot-Product Attention. "
+                    "The input consists of queries and keys of dimension d_k, and values of "
+                    "dimension d_v. We compute the dot products of the query with all keys, "
+                    "divide each by sqrt(d_k), and apply a softmax function to obtain weights.",
+                ),
+                (
+                    (72, 210, 520, 245),
+                    "Equation (1): Attention(Q, K, V) = softmax(QK^T / sqrt(d_k))V",
+                ),
+                (
+                    (72, 265, 520, 345),
+                    "For large values of d_k, the dot products grow large in magnitude, pushing "
+                    "the softmax function into regions where it has extremely small gradients. "
+                    "To counteract this effect, we scale the dot products by 1 / sqrt(d_k).",
+                ),
+            ],
+            # Page 3: Why Self-Attention — Complexity comparison vs RNN
+            [
+                ((72, 70, 520, 95), "4 Why Self-Attention"),
+                (
+                    (72, 110, 520, 200),
+                    "In this section we compare various aspects of Self-Attention layers to the "
+                    "Recurrent (RNN) and Convolutional layers commonly used for mapping one "
+                    "variable-length sequence of symbol representations to another sequence.",
+                ),
+                (
+                    (72, 220, 520, 330),
+                    "Regarding computational complexity per layer, a Self-Attention layer has "
+                    "complexity O(n^2 * d) with O(1) sequential operations and O(1) maximum path "
+                    "length, whereas a Recurrent (RNN) layer requires O(n * d^2) complexity, "
+                    "O(n) sequential operations, and O(n) maximum path length. Self-Attention "
+                    "layers are faster than RNN layers when sequence length n is smaller than d.",
+                ),
+            ],
+            # Page 4: Machine Translation — Table 2 numeric BLEU metrics (28.4 & 41.8)
+            [
+                ((72, 70, 520, 95), "6.1 Machine Translation"),
+                (
+                    (72, 110, 520, 190),
+                    "Experimental benchmark Table 2 summarizes translation accuracy on the WMT "
+                    "2014 English-to-German (EN-DE) and WMT 2014 English-to-French (EN-FR) "
+                    "tasks measured by BLEU scores against prior state-of-the-art architectures.",
+                ),
+                # Narrow (<60px) numeric table cells preserved by PyMuPDFChunkExtractor
+                ((80, 210, 125, 230), "28.4"),
+                (
+                    (140, 210, 520, 250),
+                    "BLEU on WMT 2014 English-to-German (EN-DE) achieved by Transformer (big), "
+                    "outperforming all previously reported models including ensembles.",
+                ),
+                ((80, 270, 125, 290), "41.8"),
+                (
+                    (140, 270, 520, 310),
+                    "BLEU on WMT 2014 English-to-French (EN-FR) achieved by Transformer (big) "
+                    "at less than one quarter the training cost of previous models.",
+                ),
+            ],
+            # Page 5: Conclusion
+            [
+                ((72, 70, 520, 95), "7 Conclusion"),
+                (
+                    (72, 110, 520, 210),
+                    "In this work we presented the Transformer, the first sequence transduction "
+                    "model based entirely on attention, replacing recurrent layers most commonly "
+                    "used in encoder-decoder architectures with multi-headed self-attention.",
+                ),
+                (
+                    (72, 230, 520, 310),
+                    "We plan to extend attention-based models to problems involving input and "
+                    "output modalities other than text, including images, audio, and video.",
+                ),
+            ],
+        ]
+    )
+
+    extractor = PyMuPDFChunkExtractor()
+    extracted_chunks = extractor.extract_chunks(pdf_bytes, doc_id, chunk_size=140, chunk_overlap=25)
+    assert len(extracted_chunks) >= 5
+    all_extracted_text = "\n".join(c.content for c in extracted_chunks)
+    assert "28.4" in all_extracted_text
+    assert "41.8" in all_extracted_text
+    assert "softmax" in all_extracted_text.lower()
+    assert "sqrt(d_k)" in all_extracted_text
+
+    # 2. Deterministic offline semantic concept embedder (fast, zero network, unit-normalized)
+    concept_axes: list[tuple[str, ...]] = [
+        (
+            "table",
+            "bleu",
+            "28.4",
+            "41.8",
+            "wmt",
+            "german",
+            "french",
+            "en-de",
+            "en-fr",
+            "translation",
+        ),
+        ("softmax", "sqrt", "d_k", "equation", "formula", "dot-product", "scaled", "attention(q"),
+        ("parallelization", "recurrence", "eschewing", "sequential", "precludes", "batching"),
+        (
+            "complexity",
+            "o(n^2",
+            "o(n",
+            "rnn",
+            "recurrent",
+            "path",
+            "length",
+            "faster",
+            "desiderata",
+        ),
+        ("conclusion", "modalities", "images", "audio", "video", "transduction"),
+        ("tesla", "stock", "share", "price", "2029", "financial", "valuation", "nasdaq"),
+    ]
+
+    def _deterministic_embed(text: str) -> list[float]:
+        low = (text or "").lower()
+        vec = [0.0] * 1536
+        for axis_idx, keywords in enumerate(concept_axes):
+            hits = sum(1.0 for kw in keywords if kw in low)
+            vec[axis_idx] = hits
+        # Light academic domain baseline on axis 6 for transformer/attention vocabulary
+        if any(k in low for k in ("transformer", "attention", "sequence", "layer", "encoder")):
+            vec[6] = 0.25
+        # Distinct out-of-domain finance baseline on axis 7
+        if any(k in low for k in ("tesla", "stock", "share", "2029", "finance", "financial")):
+            vec[7] = 1.5
+        # Small deterministic lexical buckets on axes 8..11
+        for tok in re.findall(r"[a-z0-9_\-\.]+", low):
+            if len(tok) >= 3:
+                vec[8 + (sum(ord(ch) for ch in tok) % 4)] += 0.03
+        norm = math.sqrt(sum(v * v for v in vec)) or 1.0
+        return [round(v / norm, 6) for v in vec]
+
+    def _cosine(a: list[float], b: list[float]) -> float:
+        dot = sum(x * y for x, y in zip(a, b, strict=False))
+        na = math.sqrt(sum(x * x for x in a)) or 1.0
+        nb = math.sqrt(sum(y * y for y in b)) or 1.0
+        return max(0.0, min(1.0, dot / (na * nb)))
+
+    chunk_records = [
+        {
+            "chunk": c,
+            "embedding": _deterministic_embed(c.content),
+            "bboxes": [[b.x0, b.y0, b.x1, b.y1, b.page] for b in c.bounding_boxes],
+            "tokens": set(re.findall(r"[a-z0-9_\.\-]+", c.content.lower())),
+        }
+        for c in extracted_chunks
+    ]
+
+    # 3. In-memory PostgreSQL hybrid search simulator exercising real retrieve_hybrid_chunks SQL params
+    async def _mock_db_execute(stmt, params=None):
+        if params and "hyde_vector" in params:
+            q_vec = json.loads(params["hyde_vector"])
+            fts_or_terms = [
+                t.strip().lower()
+                for t in str(params.get("fts_or_query") or "").split(" OR ")
+                if t.strip()
+            ]
+            scored_rows = []
+            for rec in chunk_records:
+                cos_sim = _cosine(q_vec, rec["embedding"])
+                fts_hits = sum(
+                    1
+                    for term in fts_or_terms
+                    if term in rec["tokens"] or term in rec["chunk"].content.lower()
+                )
+                fts_score = (fts_hits / max(1, len(fts_or_terms))) if fts_or_terms else 0.0
+                scored_rows.append((rec, cos_sim, fts_score))
+
+            vec_sorted = sorted(scored_rows, key=lambda item: item[1], reverse=True)
+            fts_sorted = sorted(scored_rows, key=lambda item: item[2], reverse=True)
+            vec_rank_map = {
+                str(item[0]["chunk"].id): rank for rank, item in enumerate(vec_sorted, start=1)
+            }
+            fts_rank_map = {
+                str(item[0]["chunk"].id): rank
+                for rank, item in enumerate(fts_sorted, start=1)
+                if item[2] > 0.0
+            }
+
+            rrf_rows = []
+            for rec, cos_sim, fts_score in scored_rows:
+                cid = str(rec["chunk"].id)
+                v_rank = vec_rank_map[cid]
+                f_rank = fts_rank_map.get(cid)
+                rrf = (1.0 / (60.0 + v_rank)) + ((1.0 / (60.0 + f_rank)) if f_rank else 0.0)
+                rrf_rows.append(
+                    SimpleNamespace(
+                        id=rec["chunk"].id,
+                        chunk_id=rec["chunk"].id,
+                        document_id=doc_id,
+                        chunk_index=rec["chunk"].chunk_index,
+                        page_number=rec["chunk"].page_number,
+                        content=rec["chunk"].content,
+                        text_content=rec["chunk"].content,
+                        bounding_boxes=rec["bboxes"],
+                        token_count=rec["chunk"].token_count,
+                        document_title="Attention Is All You Need",
+                        filename="attention_is_all_you_need.pdf",
+                        rrf_score=round(rrf, 6),
+                        fts_score=round(fts_score, 6),
+                        max_cosine_sim=round(cos_sim, 6),
+                    )
+                )
+
+            rrf_rows.sort(
+                key=lambda r: (r.rrf_score, r.max_cosine_sim, -r.chunk_index),
+                reverse=True,
+            )
+            limit_val = int(params.get("limit") or 8)
+            res = MagicMock()
+            res.fetchall.return_value = rrf_rows[:limit_val]
+            return res
+
+        # Auxiliary section/formula/adjacent ORM queries return empty cleanly
+        res = MagicMock()
+        res.all.return_value = []
+        res.fetchall.return_value = []
+        res.scalar_one_or_none.return_value = None
+        res.scalars.return_value = MagicMock(all=MagicMock(return_value=[]))
+        return res
+
+    # 4. Configure real SessionChatService with offline GPT-6 query rewrite mock & real reranker
+    monkeypatch.setattr("api.services.session_chat_service.settings.ENVIRONMENT", "development")
+    monkeypatch.setattr("api.services.session_chat_service.settings.OPENAI_MODEL", "gpt-6-luna")
+    monkeypatch.setattr(
+        "api.services.session_chat_service.settings.OPENAI_API_KEY",
+        SecretStr("sk-test-five-class-bench-key"),
+    )
+    monkeypatch.setattr("api.services.semantic_reranker_service.settings.COHERE_API_KEY", None)
+
+    rewrite_table = {
+        "Bảng Table 2 đạt bao nhiêu điểm BLEU cho dịch Anh-Đức và Anh-Pháp?": {
+            "condensed_query": "Bảng Table 2 đạt bao nhiêu điểm BLEU cho dịch Anh-Đức và Anh-Pháp?",
+            "english_query": "Table 2 BLEU score WMT 2014 English-to-German English-to-French 28.4 41.8",
+            "hyde_passage": (
+                "Table 2 reports WMT 2014 English-to-German and English-to-French translation "
+                "BLEU scores achieved by the Transformer big model, including 28.4 BLEU and 41.8 BLEU."
+            ),
+        },
+        "Công thức Scaled Dot-Product Attention tính như thế nào?": {
+            "condensed_query": "Công thức Scaled Dot-Product Attention tính như thế nào?",
+            "english_query": "Scaled Dot-Product Attention Equation formula softmax sqrt d_k",
+            "hyde_passage": (
+                "Scaled Dot-Product Attention computes Equation (1) as "
+                "Attention(Q, K, V) = softmax(QK^T / sqrt(d_k))V by scaling dot products by sqrt(d_k)."
+            ),
+        },
+        "Cơ chế bỏ hồi quy và xử lý song song hoạt động ra sao?": {
+            "condensed_query": "Cơ chế bỏ hồi quy và xử lý song song hoạt động ra sao?",
+            "english_query": "parallelization recurrence self-attention",
+            "hyde_passage": (
+                "The Transformer eschews recurrence entirely and relies on self-attention to "
+                "enable significantly more parallelization instead of sequential computation."
+            ),
+        },
+        "Độ phức tạp của nó so với RNN như thế nào?": {
+            "condensed_query": "Độ phức tạp của Self-Attention so với RNN như thế nào?",
+            "english_query": "Self-Attention computational complexity per layer compared to Recurrent RNN O(n^2 * d)",
+            "hyde_passage": (
+                "Self-Attention layers have computational complexity O(n^2 * d) and O(1) sequential "
+                "operations compared to Recurrent RNN layers requiring O(n * d^2) and O(n) path length."
+            ),
+        },
+        "Giá cổ phiếu Tesla năm 2029 là bao nhiêu?": {
+            "condensed_query": "Giá cổ phiếu Tesla năm 2029 là bao nhiêu?",
+            "english_query": "Tesla stock share price 2029 financial valuation",
+            "hyde_passage": (
+                "Financial equity forecast of Tesla stock share price valuation on Nasdaq in 2029."
+            ),
+        },
+    }
+
+    async def _mock_rewrite_create(**kwargs):
+        user_msg = kwargs["messages"][-1]["content"]
+        # Verify Class 4 passes conversation history containing Self-Attention into rewriter
+        if "Độ phức tạp của nó so với RNN như thế nào?" in user_msg:
+            assert "Self-Attention" in user_msg
+        matched = None
+        for q_key, payload in rewrite_table.items():
+            if q_key in user_msg:
+                matched = payload
+                break
+        assert matched is not None, f"Unexpected query in rewrite mock: {user_msg}"
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(matched)))],
+            usage=SimpleNamespace(prompt_tokens=90, completion_tokens=60, total_tokens=150),
+        )
+
+    fake_rewrite_client = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=AsyncMock(side_effect=_mock_rewrite_create))
+        )
+    )
+    monkeypatch.setattr(
+        "api.services.session_chat_service.create_async_openai_client",
+        MagicMock(return_value=fake_rewrite_client),
+    )
+
+    real_reranker = SemanticRerankerService()
+    monkeypatch.setattr(real_reranker, "_get_ranker", lambda *_a, **_kw: None)
+
+    # Wrap real reranker ONLY for Class 3 to simulate noisy cross-encoder sabotage and verify
+    # that fused_score = 0.65 * rerank + 0.35 * normalized_rrf preserves the true English hit!
+    orig_rerank = real_reranker.rerank
+
+    def _rerank_with_class3_sabotage(query: str, candidates: list[dict], top_k: int = 5):
+        ranked, abstain_flag = orig_rerank(query=query, candidates=candidates, top_k=top_k)
+        if query == "parallelization recurrence self-attention":
+            sabotaged = []
+            for c in ranked:
+                item = dict(c)
+                content_low = str(item.get("content") or "").lower()
+                if "parallelization" in content_low and "recurrence" in content_low:
+                    # Sabotage true methodology chunk below distractor rerank_score
+                    item["rerank_score"] = 0.42
+                elif "modalities" in content_low or "conclusion" in content_low:
+                    # Inflate unrelated conclusion distractor
+                    item["rerank_score"] = 0.56
+                else:
+                    item["rerank_score"] = min(0.40, float(item.get("rerank_score") or 0.0))
+                sabotaged.append(item)
+            sabotaged.sort(key=lambda x: x["rerank_score"], reverse=True)
+            return sabotaged, False
+        return ranked, abstain_flag
+
+    mock_db = MagicMock()
+    mock_db.execute = AsyncMock(side_effect=_mock_db_execute)
+    service = SessionChatService(db=mock_db)
+    service.embedding_service = SimpleNamespace(
+        get_embedding=AsyncMock(side_effect=lambda txt: _deterministic_embed(txt))
+    )
+    service.reranker_service = SimpleNamespace(rerank=_rerank_with_class3_sabotage)
+
+    # 5. Execute all 5 benchmark classes end-to-end
+    class_passed: dict[str, bool] = {}
+
+    # --- Class 1: Table numeric lookup ---
+    q1 = "Bảng Table 2 đạt bao nhiêu điểm BLEU cho dịch Anh-Đức và Anh-Pháp?"
+    chunks_1, citations_1, abstain_1 = await service.retrieve_and_prepare_context(
+        session_id=session_id,
+        user_id=user_id,
+        question=q1,
+        target_doc_ids=[doc_id],
+        limit=8,
+    )
+    top3_text_1 = "\n".join(c["content"] for c in chunks_1[:3])
+    valid_bboxes_1 = bool(citations_1) and all(
+        bool(cit.get("bounding_boxes"))
+        and all(
+            len(b) == 5
+            and 0.0 <= float(b[0]) < float(b[2]) <= 1.0
+            and 0.0 <= float(b[1]) < float(b[3]) <= 1.0
+            and int(b[4]) >= 1
+            for b in cit["bounding_boxes"]
+        )
+        for cit in citations_1[:3]
+    )
+    class_passed["class_1_table_numeric_lookup"] = (
+        abstain_1 is False and "28.4" in top3_text_1 and "41.8" in top3_text_1 and valid_bboxes_1
+    )
+
+    # --- Class 2: Math formula grounding ---
+    q2 = "Công thức Scaled Dot-Product Attention tính như thế nào?"
+    chunks_2, citations_2, abstain_2 = await service.retrieve_and_prepare_context(
+        session_id=session_id,
+        user_id=user_id,
+        question=q2,
+        target_doc_ids=[doc_id],
+        limit=8,
+    )
+    top3_text_2 = "\n".join(c["content"] for c in chunks_2[:3])
+    class_passed["class_2_math_formula_grounding"] = (
+        abstain_2 is False
+        and "softmax" in top3_text_2.lower()
+        and "sqrt(d_k)" in top3_text_2
+        and len(citations_2) >= 1
+    )
+
+    # --- Class 3: Cross-lingual Vietnamese -> English paper (score fusion defeats sabotage) ---
+    q3 = "Cơ chế bỏ hồi quy và xử lý song song hoạt động ra sao?"
+    chunks_3, citations_3, abstain_3 = await service.retrieve_and_prepare_context(
+        session_id=session_id,
+        user_id=user_id,
+        question=q3,
+        target_doc_ids=[doc_id],
+        limit=8,
+    )
+    top3_text_3 = "\n".join(c["content"] for c in chunks_3[:3]).lower()
+    class_passed["class_3_cross_lingual_score_fusion"] = (
+        abstain_3 is False
+        and "parallelization" in top3_text_3
+        and "recurrence" in top3_text_3
+        and "fused_score" in chunks_3[0]
+        and len(citations_3) >= 1
+    )
+
+    # --- Class 4: Multi-turn anaphora follow-up ---
+    q4_history = [
+        {"role": "user", "content": "Self-Attention hoạt động ra sao trong Transformer?"},
+        {
+            "role": "assistant",
+            "content": "Self-Attention liên kết trực tiếp mọi vị trí trong chuỗi.",
+        },
+    ]
+    q4 = "Độ phức tạp của nó so với RNN như thế nào?"
+    # Also verify offline heuristic condenser resolves "của nó" -> "của Self-Attention"
+    assert "Self-Attention" in service._condense_query_heuristic(q4, q4_history)
+    chunks_4, citations_4, abstain_4 = await service.retrieve_and_prepare_context(
+        session_id=session_id,
+        user_id=user_id,
+        question=q4,
+        target_doc_ids=[doc_id],
+        chat_history=q4_history,
+        limit=8,
+    )
+    top3_text_4 = "\n".join(c["content"] for c in chunks_4[:3])
+    class_passed["class_4_multiturn_anaphora_followup"] = (
+        abstain_4 is False
+        and "O(n^2 * d)" in top3_text_4
+        and "RNN" in top3_text_4
+        and len(citations_4) >= 1
+    )
+
+    # --- Class 5: Out-of-paper CRAG abstention ---
+    q5 = "Giá cổ phiếu Tesla năm 2029 là bao nhiêu?"
+    _chunks_5, citations_5, abstain_5 = await service.retrieve_and_prepare_context(
+        session_id=session_id,
+        user_id=user_id,
+        question=q5,
+        target_doc_ids=[doc_id],
+        limit=8,
+    )
+    class_passed["class_5_out_of_paper_crag_abstention"] = (
+        abstain_5 is True and len(citations_5) == 0
+    )
+
+    # 6. Quantitative recall/accuracy score across all 5 classes must exceed 90% (5/5 = 1.00)
+    passed_count = sum(1 for ok in class_passed.values() if ok)
+    accuracy_score = passed_count / len(class_passed)
+    assert accuracy_score >= 0.90, (
+        f"5-class RAG accuracy {accuracy_score:.2f} < 0.90: {class_passed}"
+    )
+    assert accuracy_score == pytest.approx(1.0)
+
+    # 7. Verify Approach A prefetched turn executes in 1 LLM call with 0 duplicate RAG calls
+    prefetched_evidence = service._enrich_chunks_for_agent(chunks_1, citations_1)
+    assert prefetched_evidence
+    assert any(
+        "28.4" in item["content"] and "41.8" in item["content"] for item in prefetched_evidence
+    )
+
+    agent_llm_calls: list[dict] = []
+
+    async def _fake_agent_stream():
+        yield SimpleNamespace(
+            type="response.output_text.delta",
+            delta="Theo Table 2, Transformer (big) đạt 28.4 BLEU (EN-DE) và 41.8 BLEU (EN-FR) [Cite:1|Table 2 BLEU].",
+        )
+        yield SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(
+                id="resp_bench_approach_a",
+                usage={"input_tokens": 640, "output_tokens": 38, "total_tokens": 678},
+            ),
+        )
+
+    def _fake_agent_create(**kwargs):
+        agent_llm_calls.append(kwargs)
+        return _fake_agent_stream()
+
+    mock_agent_openai = MagicMock()
+    mock_agent_openai.responses = MagicMock()
+    mock_agent_openai.responses.create = AsyncMock(side_effect=_fake_agent_create)
+    duplicate_rag_spy = AsyncMock(return_value=[])
+
+    agent = SocraticAgent(
+        openai_client=mock_agent_openai,
+        retrieve_evidence_fn=duplicate_rag_spy,
+    )
+    events = [
+        ev
+        async for ev in agent.execute_turn(
+            user_query=q1,
+            session_id=str(session_id),
+            model="gpt-6-luna",
+            system_prompt="STABLE_BENCHMARK_SYSTEM_PROMPT",
+            prefetched_evidence=prefetched_evidence,
+        )
+    ]
+
+    assert len(agent_llm_calls) == 1
+    assert duplicate_rag_spy.await_count == 0
+    assert agent_llm_calls[0]["input"][0] == {
+        "role": "developer",
+        "content": "STABLE_BENCHMARK_SYSTEM_PROMPT",
+    }
+    assert "28.4" in agent_llm_calls[0]["input"][-1]["content"]
+    assert "41.8" in agent_llm_calls[0]["input"][-1]["content"]
+    done_evt = next(ev for ev in events if ev["type"] == "done")
+    assert len(done_evt["citations"]) == len(prefetched_evidence)
+    assert any(c["page_number"] == 4 for c in done_evt["citations"])
