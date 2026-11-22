@@ -8,6 +8,7 @@ from api.db.models.user import UserModel
 from api.deps import (
     get_current_user,
     get_note_service,
+    get_note_synthesis_service,
 )
 from api.schemas.envelope import (
     PaginatedResponseEnvelope,
@@ -21,9 +22,12 @@ from api.schemas.note import (
     CreateNoteRequest,
     NoteListItemResponse,
     NoteResponse,
+    NoteSynthesisResponse,
+    SynthesizeNotesRequest,
     UpdateNoteRequest,
 )
 from api.services.note_service import NoteService
+from api.services.note_synthesis_service import NoteSynthesisService
 from core.domain.exceptions import (
     ConcurrencyConflictError,
     EntityNotFoundError,
@@ -345,6 +349,49 @@ async def list_notes(
     )
 
     return PaginatedResponseEnvelope(data=items, meta=meta, links=links)
+
+
+# ==============================================================================
+# 17b. POST /api/v1/notes:synthesize (Tổng hợp tri thức liên bài báo)
+# ==============================================================================
+@router.post(
+    ":synthesize",
+    response_model=SingleResponseEnvelope[NoteSynthesisResponse],
+    summary="# 17b. Tổng hợp tri thức từ các ghi chú nghiên cứu",
+    responses={
+        200: {"description": "Tổng hợp bài học / tổng quan / active recall thành công."},
+        400: {"model": ErrorResponse, "description": "Dữ liệu yêu cầu không hợp lệ."},
+        404: {"model": ErrorResponse, "description": "Không tìm thấy ghi chú thuộc quyền sở hữu."},
+    },
+)
+async def synthesize_notes(
+    payload: SynthesizeNotesRequest,
+    current_user: UserModel = Depends(get_current_user),
+    synthesis_service: NoteSynthesisService = Depends(get_note_synthesis_service),
+) -> SingleResponseEnvelope[NoteSynthesisResponse]:
+    """Synthesize selected research notes into grounded Markdown with interactive badges."""
+    try:
+        data = await synthesis_service.synthesize_notes(user_id=current_user.id, req=payload)
+    except NoteNotFoundError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "NOTE_NOT_FOUND",
+                "message": str(e),
+                "action": "Verify note_ids belong to your notebook.",
+            },
+        )
+    except InvalidNoteDataError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "INVALID_NOTE_DATA",
+                "message": str(e),
+                "action": "Provide valid note_ids and synthesis options.",
+            },
+        )
+
+    return SingleResponseEnvelope(data=data, meta=ResponseMeta())
 
 
 # ==============================================================================

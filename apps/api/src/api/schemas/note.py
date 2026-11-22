@@ -1,7 +1,7 @@
 """Pydantic v2 schemas for Research Notes."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -92,10 +92,63 @@ class NoteListItemResponse(BaseModel):
     document_id: UUID | None = None
     document_title: str | None = None
     selected_text: str
+    bounding_boxes: list[list[float | int]] = Field(default_factory=list)
     page_number: int
     user_note: str | None = None
     tags: list[str] = Field(default_factory=list)
+    folder_id: UUID | None = None
     is_source_detached: bool = False
     version: int = 1
+    created_at: datetime
+    updated_at: datetime
+
+
+NoteSynthesisMode = Literal[
+    "concept_lesson",
+    "literature_review",
+    "research_gap",
+    "active_recall_quiz",
+    "lab_brief",
+    "study_guide",
+    "active_recall",
+]
+
+
+class SynthesizeNotesRequest(BaseModel):
+    """Payload for synthesizing selected research notes into structured study artifacts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    note_ids: list[UUID] = Field(..., min_length=1, max_length=50)
+    mode: NoteSynthesisMode = Field(default="concept_lesson")
+    language: str = Field(default="vi", min_length=2, max_length=16)
+    target_title: str | None = Field(default=None, max_length=300)
+    model: str | None = Field(default=None, max_length=100)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
+
+
+class InteractiveBadgeResponse(BaseModel):
+    """Interactive citation badge linking synthesized claims to frozen PDF evidence."""
+
+    badge_id: str
+    note_id: UUID
+    document_id: UUID | None = None
+    citation_label: str
+    page_number: int = 1
+    bounding_boxes: list[list[float | int]] = Field(default_factory=list)
+    quote_text: str
+    is_source_detached: bool = False
+
+
+class NoteSynthesisResponse(BaseModel):
+    """Synthesized knowledge digest and interactive citation badges."""
+
+    id: UUID
+    title: str
+    mode: str
+    language: str
+    markdown_content: str
+    interactive_badges: list[InteractiveBadgeResponse] = Field(default_factory=list)
+    source_note_ids: list[UUID] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime

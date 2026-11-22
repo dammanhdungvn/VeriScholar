@@ -13,6 +13,7 @@ from api.schemas.note import (
     NoteResponse,
     UpdateNoteRequest,
 )
+from api.services.folder_service import get_descendant_folder_ids
 from core.domain.exceptions import (
     ConcurrencyConflictError,
     EntityNotFoundError,
@@ -20,7 +21,7 @@ from core.domain.exceptions import (
     NoteNotFoundError,
     PreconditionRequiredError,
 )
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -78,6 +79,7 @@ class NoteService:
                 {
                     "document_id": str(doc.id),
                     "document_title": doc.title or doc.filename,
+                    "folder_id": str(doc.folder_id) if doc.folder_id else None,
                     "authors": doc.authors or [],
                     "year": doc.publication_year,
                     "doi": doc.doi,
@@ -92,6 +94,7 @@ class NoteService:
                 {
                     "document_id": None,
                     "document_title": "Ghi chú tự do (Không đính kèm văn bản)",
+                    "folder_id": None,
                     "authors": [],
                     "year": None,
                     "doi": None,
@@ -168,10 +171,24 @@ class NoteService:
             base_query = base_query.where(ResearchNoteModel.tags.contains([tag]))
 
         if folder_id:
-            # Filter through joined DocumentModel if document belongs to folder
-            base_query = base_query.join(
+            # Resolve folder + recursive descendants and include detached notes via frozen_snapshot
+            scoped_ids = await get_descendant_folder_ids(
+                self.db, user_id, folder_id, include_subfolders=True
+            )
+            scoped_id_strs = [str(fid) for fid in scoped_ids]
+            base_query = base_query.outerjoin(
                 DocumentModel, ResearchNoteModel.document_id == DocumentModel.id
-            ).where(DocumentModel.folder_id == folder_id)
+            ).where(
+                or_(
+                    DocumentModel.folder_id.in_(scoped_ids),
+                    and_(
+                        DocumentModel.id.is_(None),
+                        ResearchNoteModel.frozen_snapshot["folder_id"]
+                        .as_string()
+                        .in_(scoped_id_strs),
+                    ),
+                )
+            )
 
         # Count total items
         count_stmt = select(func.count()).select_from(base_query.subquery())
@@ -189,11 +206,22 @@ class NoteService:
         now = datetime.now(timezone.utc)
         items: list[NoteListItemResponse] = []
         for n in notes:
+            doc = getattr(n, "document", None)
             doc_title = None
-            if getattr(n, "document", None):
-                doc_title = n.document.title or n.document.filename
-            elif n.frozen_snapshot:
+            resolved_folder_id: UUID | None = None
+            if doc is not None:
+                doc_title = doc.title or doc.filename
+                resolved_folder_id = getattr(doc, "folder_id", None)
+            elif isinstance(n.frozen_snapshot, dict) and n.frozen_snapshot:
                 doc_title = n.frozen_snapshot.get("document_title")
+                raw_fid = n.frozen_snapshot.get("folder_id")
+                if isinstance(raw_fid, UUID):
+                    resolved_folder_id = raw_fid
+                elif isinstance(raw_fid, str) and raw_fid.strip():
+                    try:
+                        resolved_folder_id = UUID(raw_fid.strip())
+                    except ValueError:
+                        resolved_folder_id = None
 
             items.append(
                 NoteListItemResponse(
@@ -201,9 +229,11 @@ class NoteService:
                     document_id=n.document_id,
                     document_title=doc_title,
                     selected_text=n.selected_text,
+                    bounding_boxes=list(n.bounding_boxes or []),
                     page_number=n.page_number,
                     user_note=n.user_note,
                     tags=n.tags,
+                    folder_id=resolved_folder_id,
                     is_source_detached=bool(getattr(n, "is_source_detached", False)),
                     version=n.version,
                     created_at=n.created_at or now,
