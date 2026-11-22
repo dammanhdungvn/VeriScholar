@@ -93,9 +93,13 @@ def get_academic_resolver(
 
 def get_ai_tracing_service() -> AITracingService:
     """Dependency providing AITracingService singleton instance."""
+    from api.services.ai_tracing_service import (
+        get_ai_tracing_service as _get_singleton_ai_tracing,
+    )
+
     global _ai_tracing_service
     if _ai_tracing_service is None:
-        _ai_tracing_service = AITracingService()
+        _ai_tracing_service = _get_singleton_ai_tracing()
     return _ai_tracing_service
 
 
@@ -247,15 +251,10 @@ def get_draft_service(
     """Dependency providing DraftService bound to request database session."""
     openai_client = None
     if settings.OPENAI_API_KEY and settings.ENVIRONMENT != "test":
-        from openai import AsyncOpenAI
+        from api.services.openai_client_factory import create_async_openai_client
 
-        raw_api_key = (
-            settings.OPENAI_API_KEY.get_secret_value()
-            if hasattr(settings.OPENAI_API_KEY, "get_secret_value")
-            else str(settings.OPENAI_API_KEY)
-        )
-        openai_client = AsyncOpenAI(
-            api_key=raw_api_key,
+        openai_client = create_async_openai_client(
+            api_key=settings.OPENAI_API_KEY,
             base_url=settings.OPENAI_BASE_URL,
         )
 
@@ -308,15 +307,10 @@ def get_technical_delta_service() -> TechnicalDeltaService:
     """Dependency providing TechnicalDeltaService for 3-Second Technical Delta extraction."""
     openai_client = None
     if settings.OPENAI_API_KEY and settings.ENVIRONMENT != "test":
-        from openai import AsyncOpenAI
+        from api.services.openai_client_factory import create_async_openai_client
 
-        raw_api_key = (
-            settings.OPENAI_API_KEY.get_secret_value()
-            if hasattr(settings.OPENAI_API_KEY, "get_secret_value")
-            else str(settings.OPENAI_API_KEY)
-        )
-        openai_client = AsyncOpenAI(
-            api_key=raw_api_key,
+        openai_client = create_async_openai_client(
+            api_key=settings.OPENAI_API_KEY,
             base_url=settings.OPENAI_BASE_URL,
         )
     return TechnicalDeltaService(openai_client=openai_client)

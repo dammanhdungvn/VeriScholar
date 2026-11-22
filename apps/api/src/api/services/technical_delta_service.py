@@ -238,33 +238,55 @@ class TechnicalDeltaService:
             {"role": "user", "content": prompt.user_prompt or user_content},
         ]
 
+        from api.services.ai_tracing_service import (
+            PromptRef,
+            extract_openai_usage,
+            get_ai_tracing_service,
+        )
+
+        ai_tracing = get_ai_tracing_service()
+        delta_prompt_ref = PromptRef.from_text(
+            "delta/technical_delta", prompt.system_prompt, version=prompt.version
+        )
+
         # 1. Try injected or configured AsyncOpenAI client
         if self.openai_client is not None:
             chat_mod = getattr(self.openai_client, "chat", None)
             comp_mod = getattr(chat_mod, "completions", None) if chat_mod else None
             if comp_mod is not None:
-                try:
-                    dispatch_params = get_openai_dispatch_params("gpt-6-luna")
-                    resp = await comp_mod.create(
-                        model="gpt-6-luna",
-                        messages=messages,
-                        response_format={
-                            "type": "json_schema",
-                            "json_schema": TECHNICAL_DELTA_JSON_SCHEMA,
-                        },
-                        **dispatch_params,
-                    )
-                    content = resp.choices[0].message.content
-                    if not content:
-                        raise ValueError("Empty LLM content")
-                    data = json.loads(content)
-                    return {
-                        "inherited_foundation": str(data["inherited_foundation"]),
-                        "breakthrough_delta": str(data["breakthrough_delta"]),
-                        "unsolved_bottleneck": str(data["unsolved_bottleneck"]),
-                    }
-                except Exception as exc:
-                    logger.warning("openai_client_extraction_failed", error=str(exc))
+                with ai_tracing.generation(
+                    name="graph.delta.compute",
+                    model="gpt-6-luna",
+                    prompt_ref=delta_prompt_ref,
+                    input={"title": doc_title},
+                    metadata={"workspace": "graph", "feature": "technical_delta"},
+                ) as delta_span:
+                    try:
+                        dispatch_params = get_openai_dispatch_params("gpt-6-luna")
+                        resp = await comp_mod.create(
+                            model="gpt-6-luna",
+                            messages=messages,
+                            response_format={
+                                "type": "json_schema",
+                                "json_schema": TECHNICAL_DELTA_JSON_SCHEMA,
+                            },
+                            **dispatch_params,
+                        )
+                        delta_span.set_normalized_usage(extract_openai_usage(resp))
+                        content = resp.choices[0].message.content
+                        if not content:
+                            raise ValueError("Empty LLM content")
+                        data = json.loads(content)
+                        delta_res = {
+                            "inherited_foundation": str(data["inherited_foundation"]),
+                            "breakthrough_delta": str(data["breakthrough_delta"]),
+                            "unsolved_bottleneck": str(data["unsolved_bottleneck"]),
+                        }
+                        delta_span.set_output(delta_res)
+                        return delta_res
+                    except Exception as exc:
+                        delta_span.record_exception(exc)
+                        logger.warning("openai_client_extraction_failed", error=str(exc))
 
         # 2. Direct HTTP fallback if OPENAI_API_KEY is present
         api_key = (

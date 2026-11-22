@@ -391,12 +391,26 @@ class MetadataExtractionService:
         if self.openai_client is not None or (
             settings.OPENAI_API_KEY is not None and settings.ENVIRONMENT != "test"
         ):
-            try:
-                res = await self._call_llm_structured_output(truncated_text, filename)
-                if res is not None:
-                    return res
-            except Exception as e:
-                logger.warning("Tier 3 LLM extraction failed: %s", e)
+            from api.services.ai_tracing_service import get_ai_tracing_service
+
+            ai_tracing = get_ai_tracing_service()
+            with ai_tracing.generation(
+                name="ingestion.metadata_extract",
+                model=settings.OPENAI_MODEL,
+                input={"filename": filename, "text_chars": len(truncated_text)},
+                metadata={"workspace": "ingestion", "feature": "metadata_tier3"},
+            ) as meta_span:
+                try:
+                    res = await self._call_llm_structured_output(truncated_text, filename)
+                    if res is not None:
+                        meta_span.set_output(res.model_dump())
+                        return res
+                except Exception as e:
+                    meta_span.mark_fallback(
+                        reason=f"Tier 3 LLM metadata extraction failed: {e}",
+                        error_code="METADATA_TIER3_FALLBACK",
+                    )
+                    logger.warning("Tier 3 LLM extraction failed: %s", e)
 
         # Rule-based fallback if no client or call failed
         return self._heuristic_fallback(truncated_text, filename)

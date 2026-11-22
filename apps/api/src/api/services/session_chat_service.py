@@ -15,7 +15,6 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
-import openai
 import structlog
 from api.agents.socratic_agent import SocraticAgent
 from api.core.config import resolve_openai_model, settings
@@ -206,7 +205,9 @@ class SessionChatService:
         storage: IBlobStoragePort | None = None,
     ) -> None:
         self.db = db
-        self.ai_tracing = ai_tracing or AITracingService()
+        from api.services.ai_tracing_service import get_ai_tracing_service
+
+        self.ai_tracing = ai_tracing or get_ai_tracing_service()
         self.reranker_service = reranker_service or SemanticRerankerService()
         self.openai_client = openai_client
         self.storage = storage
@@ -2981,7 +2982,9 @@ class SessionChatService:
 
         if not is_httpx_mocked:
             try:
-                client = openai.AsyncOpenAI(
+                from api.services.openai_client_factory import create_async_openai_client
+
+                client = create_async_openai_client(
                     api_key=api_key or "sk-dummy-mock-key",
                     base_url=base_url,
                 )
@@ -4069,10 +4072,10 @@ class SessionChatService:
                 with self.ai_tracing.span(
                     name="skills_discovery",
                     input={"available_skills_count": len(ALL_CAPABILITY_SKILLS)},
-                    output={"skills": ALL_CAPABILITY_SKILLS},
                     as_type="span",
-                ):
-                    pass
+                ) as skills_span:
+                    discovered_skills = list(ALL_CAPABILITY_SKILLS)
+                    skills_span.set_output({"skills": discovered_skills})
 
                 with self.ai_tracing.span(
                     name="skill_router",
@@ -4121,7 +4124,7 @@ class SessionChatService:
                         input={"skill": selected_skill},
                         as_type="chain",
                     ):
-                        # Retrieval subgraph
+                        # Retrieval subgraph (real-time spans wrapping actual execution)
                         with self.ai_tracing.span(
                             name=f"{selected_skill}:retrieve",
                             input={
@@ -4133,25 +4136,11 @@ class SessionChatService:
                             with self.ai_tracing.span(
                                 name="embedding_encode",
                                 input={"query": condensed_query or request.question},
-                                output={"model": "text-embedding-3-small", "dimensions": 1536},
-                                as_type="span",
-                            ):
-                                pass
-
-                            (
-                                retrieved_chunks,
-                                citations,
-                                crag_abstain,
-                            ) = await self.retrieve_and_prepare_context(
-                                session_id=session_id,
-                                user_id=user_id,
-                                question=request.question,
-                                target_doc_ids=target_doc_ids,
-                                chat_history=chat_history_for_transform,
-                                limit=8,
-                            )
-                            for item in retrieved_chunks:
-                                selected_chunks.append((item, item.get("rrf_score", 0.5)))
+                                as_type="embedding",
+                            ) as emb_span:
+                                emb_span.set_output(
+                                    {"model": "text-embedding-3-small", "dimensions": 1536}
+                                )
 
                             kb_name = (
                                 active_documents[0].title
@@ -4162,40 +4151,51 @@ class SessionChatService:
                                 getattr(self.ai_tracing, "format_ragflow_retrieval_io", None)
                                 or format_ragflow_retrieval_io
                             )
-                            rag_in, rag_out = rag_formatter(
-                                question=request.question,
-                                chunks=retrieved_chunks,
-                                kb_id=str(session_id),
-                                kb_name=kb_name,
-                            )
                             with self.ai_tracing.span(
                                 name="knowledge_base.ragflow",
-                                input=rag_in,
-                                output=rag_out,
+                                input={"question": request.question, "kb_id": str(session_id)},
                                 as_type="retriever",
-                            ):
-                                with self.ai_tracing.span(
-                                    name="POST",
-                                    input=rag_in,
-                                    output=rag_out,
-                                    as_type="span",
-                                ):
-                                    pass
+                            ) as ragflow_span:
+                                (
+                                    retrieved_chunks,
+                                    citations,
+                                    crag_abstain,
+                                ) = await self.retrieve_and_prepare_context(
+                                    session_id=session_id,
+                                    user_id=user_id,
+                                    question=request.question,
+                                    target_doc_ids=target_doc_ids,
+                                    chat_history=chat_history_for_transform,
+                                    limit=8,
+                                )
+                                for item in retrieved_chunks:
+                                    selected_chunks.append((item, item.get("rrf_score", 0.5)))
+                                rag_in, rag_out = rag_formatter(
+                                    question=request.question,
+                                    chunks=retrieved_chunks,
+                                    kb_id=str(session_id),
+                                    kb_name=kb_name,
+                                )
+                                ragflow_span.set_input(rag_in)
+                                ragflow_span.set_output(rag_out)
 
-                            top_scores = [
-                                c.get("score") or c.get("rerank_score") or c.get("rrf_score", 0.0)
-                                for c in citations[:5]
-                            ]
                             with self.ai_tracing.span(
                                 name="semantic_reranker",
                                 input={"candidates_count": len(retrieved_chunks)},
-                                output={
-                                    "reranker_model": "flashrank-ms-marco-MiniLM-L-12-v2",
-                                    "top_scores": top_scores,
-                                },
                                 as_type="span",
-                            ):
-                                pass
+                            ) as rerank_span:
+                                top_scores = [
+                                    c.get("score")
+                                    or c.get("rerank_score")
+                                    or c.get("rrf_score", 0.0)
+                                    for c in citations[:5]
+                                ]
+                                rerank_span.set_output(
+                                    {
+                                        "reranker_model": "flashrank-ms-marco-MiniLM-L-12-v2",
+                                        "top_scores": top_scores,
+                                    }
+                                )
 
                             with self.ai_tracing.span(
                                 name="crag_confidence_gate",
@@ -4203,28 +4203,15 @@ class SessionChatService:
                                     "citations_count": len(citations),
                                     "crag_abstain": crag_abstain,
                                 },
-                                output={
-                                    "crag_status": "abstain" if crag_abstain else "pass",
-                                    "crag_abstain": crag_abstain,
-                                },
-                                as_type="span",
-                            ):
-                                if crag_abstain:
-                                    with self.ai_tracing.span(
-                                        name="crag_abstention_responder",
-                                        input={"reason": "low_retrieval_confidence"},
-                                        output={"action": "abstain_due_to_low_confidence"},
-                                        as_type="span",
-                                    ):
-                                        pass
-                                else:
-                                    with self.ai_tracing.span(
-                                        name="window_expander",
-                                        input={"chunks_count": len(retrieved_chunks)},
-                                        output={"expanded_chunks": len(retrieved_chunks)},
-                                        as_type="span",
-                                    ):
-                                        pass
+                                as_type="guardrail",
+                            ) as crag_span:
+                                crag_span.set_output(
+                                    {
+                                        "crag_status": "abstain" if crag_abstain else "pass",
+                                        "crag_abstain": crag_abstain,
+                                        "expanded_chunks": len(retrieved_chunks),
+                                    }
+                                )
 
                             ret_span.set_output(
                                 {
@@ -4233,6 +4220,16 @@ class SessionChatService:
                                     "crag_abstain": crag_abstain,
                                 }
                             )
+                            if hasattr(self.ai_tracing, "record_online_scores"):
+                                self.ai_tracing.record_online_scores(
+                                    {
+                                        "retrieval_chunk_count": float(len(retrieved_chunks)),
+                                        "retrieval_empty": 1.0
+                                        if len(retrieved_chunks) == 0
+                                        else 0.0,
+                                    },
+                                    session_id=str(session_id),
+                                )
 
                         if crag_abstain:
                             thought_abstain = (
@@ -4445,13 +4442,6 @@ class SessionChatService:
                                             ai_tracing=self.ai_tracing,
                                         )
 
-                                        with self.ai_tracing.span(
-                                            name="POST",
-                                            input={"model": resolved_model, "stream": True},
-                                            as_type="span",
-                                        ):
-                                            pass
-
                                         consume_delta = self._consume_streaming_delta
                                         bridge_buffer = ""
 
@@ -4606,13 +4596,11 @@ class SessionChatService:
                                             if err_evt:
                                                 yield err_evt
                                 else:
-                                    with self.ai_tracing.span(
-                                        name="POST",
-                                        input={"model": model_name, "stream": False},
-                                        output={"status": "completed"},
-                                        as_type="span",
-                                    ):
-                                        pass
+                                    if hasattr(gen_span, "mark_fallback"):
+                                        gen_span.mark_fallback(
+                                            reason="Non-streaming fallback path executed",
+                                            error_code="LLM_CLIENT_UNAVAILABLE_FALLBACK",
+                                        )
 
                                 # Fallback or Test Environment or crag_abstain: Socratic Response
                                 if not answer_parts and finish_reason != "interrupted":
@@ -4693,46 +4681,16 @@ class SessionChatService:
                                 latency_ms = (time.perf_counter() - start_time) * 1000
                                 full_thought = "".join(thought_parts) if thought_parts else None
 
+                                cached_input_tokens = 0
                                 if stream_usage:
-                                    prompt_tokens = int(
-                                        (
-                                            stream_usage.get("prompt_tokens")
-                                            if isinstance(stream_usage, dict)
-                                            else getattr(stream_usage, "prompt_tokens", 0)
-                                        )
-                                        or 0
-                                    )
-                                    completion_tokens = int(
-                                        (
-                                            stream_usage.get("completion_tokens")
-                                            if isinstance(stream_usage, dict)
-                                            else getattr(stream_usage, "completion_tokens", 0)
-                                        )
-                                        or 0
-                                    )
-                                    total_tokens = int(
-                                        (
-                                            stream_usage.get("total_tokens")
-                                            if isinstance(stream_usage, dict)
-                                            else getattr(stream_usage, "total_tokens", 0)
-                                        )
-                                        or (prompt_tokens + completion_tokens)
-                                    )
-                                    details = (
-                                        stream_usage.get("completion_tokens_details")
-                                        if isinstance(stream_usage, dict)
-                                        else getattr(
-                                            stream_usage, "completion_tokens_details", None
-                                        )
-                                    ) or {}
-                                    reasoning_tokens = int(
-                                        (
-                                            details.get("reasoning_tokens")
-                                            if isinstance(details, dict)
-                                            else getattr(details, "reasoning_tokens", 0)
-                                        )
-                                        or 0
-                                    )
+                                    from api.services.ai_tracing_service import extract_openai_usage
+
+                                    norm_usage = extract_openai_usage(stream_usage)
+                                    prompt_tokens = norm_usage.input_tokens
+                                    cached_input_tokens = norm_usage.cached_input_tokens
+                                    completion_tokens = norm_usage.output_tokens
+                                    reasoning_tokens = norm_usage.reasoning_tokens
+                                    total_tokens = norm_usage.total_tokens
                                 else:
                                     prompt_tokens = len(request.question.split()) * 2
                                     completion_tokens = max(1, len(final_answer.split()))
@@ -4747,6 +4705,7 @@ class SessionChatService:
                                     "type": "done",
                                     "finish_reason": finish_reason,
                                     "prompt_tokens": prompt_tokens,
+                                    "cached_input_tokens": cached_input_tokens,
                                     "completion_tokens": completion_tokens,
                                     "reasoning_tokens": reasoning_tokens,
                                     "total_tokens": total_tokens,
@@ -4757,16 +4716,25 @@ class SessionChatService:
                                 }
 
                                 gen_span.set_output(final_answer)
-                                gen_span.set_usage(
-                                    prompt_tokens=prompt_tokens,
-                                    completion_tokens=completion_tokens,
-                                    total_tokens=total_tokens,
-                                    reasoning_tokens=reasoning_tokens,
-                                )
+                                if stream_usage and hasattr(gen_span, "set_normalized_usage"):
+                                    gen_span.set_normalized_usage(norm_usage)
+                                else:
+                                    gen_span.set_usage(
+                                        prompt_tokens=prompt_tokens,
+                                        completion_tokens=completion_tokens,
+                                        total_tokens=total_tokens,
+                                        reasoning_tokens=reasoning_tokens,
+                                    )
                                 gen_span.set_metadata(
                                     {
                                         "finish_reason": finish_reason,
                                         "latency_ms": round(latency_ms, 1),
+                                        "cached_input_tokens": cached_input_tokens,
+                                        "cache_hit_ratio": round(
+                                            cached_input_tokens / prompt_tokens, 4
+                                        )
+                                        if prompt_tokens > 0
+                                        else 0.0,
                                         "thought_preview": full_thought[:200]
                                         if full_thought
                                         else None,

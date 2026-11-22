@@ -18,7 +18,8 @@ import re
 import time
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, AbstractContextManager, nullcontext
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 from uuid import UUID
 
 import structlog
@@ -26,10 +27,44 @@ from api.core.config import settings
 
 logger = structlog.get_logger("api.services.ai_tracing")
 
+ContentMode = Literal["full", "redacted", "metadata_only"]
+
 # Active trace context propagation across asynchronous / nested execution
 _active_trace_context: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "_active_trace_context", default=None
 )
+_active_request_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "_active_request_id", default=None
+)
+_active_request_trace_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "_active_request_trace_id", default=None
+)
+
+
+def set_request_tracing_context(
+    request_id: str | None,
+) -> tuple[contextvars.Token[str | None], contextvars.Token[str | None]]:
+    """Bind request_id and reset request-scoped Langfuse trace_id for HTTP correlation."""
+    t_req = _active_request_id.set(request_id)
+    t_tid = _active_request_trace_id.set(None)
+    return t_req, t_tid
+
+
+def reset_request_tracing_context(
+    tokens: tuple[contextvars.Token[str | None], contextvars.Token[str | None]],
+) -> None:
+    """Restore request-scoped correlation contextvars."""
+    t_req, t_tid = tokens
+    _active_request_id.reset(t_req)
+    _active_request_trace_id.reset(t_tid)
+
+
+def get_active_request_id() -> str | None:
+    return _active_request_id.get()
+
+
+def get_active_request_trace_id() -> str | None:
+    return _active_request_trace_id.get() or resolve_active_trace_id()
 
 
 def get_active_trace_context() -> dict[str, Any] | None:
@@ -96,17 +131,59 @@ def resolve_active_trace_id(
     return None
 
 
-# Sensitive text scrubbing patterns
+# Sensitive text & PII scrubbing patterns
 _BEARER_PATTERN = re.compile(r"Bearer\s+[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE)
 _OPENAI_KEY_PATTERN = re.compile(r"sk-[a-zA-Z0-9_\-]{16,}")
 _GEMINI_KEY_PATTERN = re.compile(r"AIzaSy[a-zA-Z0-9_\-]{33}")
 _GITHUB_TOKEN_PATTERN = re.compile(r"gh[pousr][_\-][a-zA-Z0-9]{20,}")
 _JWT_PATTERN = re.compile(r"eyJ[a-zA-Z0-9_\-]+\.eyJ[a-zA-Z0-9_\-]+\.[a-zA-Z0-9_\-]+")
 _PASSWORD_URI_PATTERN = re.compile(r"://([^:]+):([^@]+)@")
+_EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
+_PHONE_PATTERN = re.compile(
+    r"(?<!\w)(?:\+?\d{1,3}[\s.\-]?)?(?:\(?\d{3}\)?[\s.\-]?)\d{3}[\s.\-]?\d{4}(?!\w)"
+)
+_PSEUDONYMIZED_USER_PATTERN = re.compile(r"^usr_[0-9a-f]{64}$")
+
+ALLOWLISTED_TECHNICAL_KEYS: frozenset[str] = frozenset(
+    {
+        "workspace",
+        "feature",
+        "route",
+        "request_id",
+        "session_id",
+        "document_id",
+        "draft_id",
+        "folder_id",
+        "user_id_hash",
+        "model",
+        "reasoning_effort",
+        "status",
+        "error_code",
+        "tool_name",
+        "stage",
+        "language",
+        "fallback_triggered",
+        "prompt_name",
+        "prompt_version",
+        "environment",
+        "tags",
+        "provider",
+        "mode",
+        "cache_status",
+        "rerank_id",
+        "app_id",
+        "dataset_version",
+        "kb_id",
+        "kb_name",
+        "version",
+        "as_type",
+        "category",
+    }
+)
 
 
-def scrub_sensitive_text(text: str | None) -> str:
-    """Scrub tokens, API keys, passwords, and JWTs from arbitrary string."""
+def scrub_sensitive_text(text: str | None, *, scrub_pii: bool = False) -> str:
+    """Scrub tokens, API keys, passwords, JWTs (and optional PII) from arbitrary strings."""
     if not text:
         return ""
     result = _BEARER_PATTERN.sub("Bearer [REDACTED]", text)
@@ -115,44 +192,308 @@ def scrub_sensitive_text(text: str | None) -> str:
     result = _GITHUB_TOKEN_PATTERN.sub("gh-[REDACTED]", result)
     result = _JWT_PATTERN.sub("[REDACTED_JWT]", result)
     result = _PASSWORD_URI_PATTERN.sub(r"://\1:[REDACTED]@", result)
+    if scrub_pii:
+        result = _EMAIL_PATTERN.sub("[REDACTED_EMAIL]", result)
+        result = _PHONE_PATTERN.sub("[REDACTED_PHONE]", result)
     return result
 
 
 def pseudonymize_user_id(user_id: UUID | str | None, secret_key: str | None = None) -> str | None:
-    """Hash user ID using HMAC-SHA256 to ensure zero PII leakage to third-party telemetry."""
+    """Hash user ID once using HMAC-SHA256 (idempotent for already-pseudonymized values)."""
     if not user_id:
         return None
+    user_str = str(user_id).strip()
+    if not user_str:
+        return None
+    if _PSEUDONYMIZED_USER_PATTERN.match(user_str):
+        return user_str
     salt = (secret_key or settings.JWT_SECRET_KEY).encode("utf-8")
-    user_str = str(user_id).strip().encode("utf-8")
-    return hmac.new(salt, user_str, hashlib.sha256).hexdigest()
+    digest = hmac.new(salt, user_str.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"usr_{digest}"
 
 
-def mask_payload(data: Any, mask_enabled: bool = True) -> Any:
-    """Mask text content according to Zero Data Retention policy.
+def sanitize_payload(
+    data: Any,
+    content_mode: ContentMode | str = "redacted",
+    snippet_chars: int = 500,
+    _key: str | None = None,
+) -> Any:
+    """Sanitize trace payloads according to environment-aware LANGFUSE_CONTENT_MODE.
 
-    If mask_enabled is True:
-        Replaces text bodies with length and SHA-256 fingerprint summary.
-    If mask_enabled is False:
-        Applies secret scrubbing to strip sensitive auth tokens and passwords.
+    - `full`: Scrubs secrets only, preserving full prompts/chunks/outputs for dev/staging debugging.
+    - `redacted`: Preserves allowlisted technical keys intact; scrubs secrets + PII and truncates
+      long free-text payloads with SHA-256 fingerprint for safe production diagnostics.
+    - `metadata_only`: Preserves allowlisted technical keys intact; masks all free-text strings
+      to length + SHA-256 fingerprint (strict ZDR).
     """
     if data is None:
         return None
 
+    mode = str(content_mode or "redacted").lower()
+
     if isinstance(data, str):
-        if not mask_enabled:
-            return scrub_sensitive_text(data)
         if len(data) == 0:
             return ""
+        is_allowlisted = _key in ALLOWLISTED_TECHNICAL_KEYS
+        if mode == "full" or is_allowlisted:
+            return scrub_sensitive_text(data, scrub_pii=False)
         digest = hashlib.sha256(data.encode("utf-8", errors="ignore")).hexdigest()[:8]
-        return f"[MASKED_DATA: chars={len(data)}, sha256={digest}]"
+        if mode == "metadata_only":
+            return f"[MASKED_DATA: chars={len(data)}, sha256={digest}]"
+        # mode == "redacted"
+        cleaned = scrub_sensitive_text(data, scrub_pii=True)
+        if snippet_chars > 0 and len(cleaned) > snippet_chars:
+            return f"{cleaned[:snippet_chars]}... [TRUNCATED: chars={len(data)}, sha256={digest}]"
+        return cleaned
 
     if isinstance(data, Mapping):
-        return {k: mask_payload(v, mask_enabled=mask_enabled) for k, v in data.items()}
+        return {
+            k: sanitize_payload(
+                v,
+                content_mode=mode,
+                snippet_chars=snippet_chars,
+                _key=str(k),
+            )
+            for k, v in data.items()
+        }
+
+    if isinstance(data, (bytes, bytearray)):
+        return f"[BINARY_DATA: bytes={len(data)}]"
+
+    if hasattr(data, "model_dump") and callable(data.model_dump):
+        try:
+            return sanitize_payload(
+                data.model_dump(),
+                content_mode=mode,
+                snippet_chars=snippet_chars,
+                _key=_key,
+            )
+        except Exception:
+            pass
 
     if isinstance(data, Sequence) and not isinstance(data, (bytes, bytearray)):
-        return [mask_payload(item, mask_enabled=mask_enabled) for item in data]
+        return [
+            sanitize_payload(
+                item,
+                content_mode=mode,
+                snippet_chars=snippet_chars,
+                _key=_key,
+            )
+            for item in data
+        ]
 
     return data
+
+
+def mask_payload(data: Any, mask_enabled: bool = True) -> Any:
+    """Backward-compatible wrapper around sanitize_payload."""
+    return sanitize_payload(
+        data,
+        content_mode="metadata_only" if mask_enabled else "full",
+    )
+
+
+@dataclass(frozen=True)
+class PromptRef:
+    """Reference linking a generation span to prompt name/version and optional prompt object."""
+
+    name: str
+    version: str
+    prompt_obj: Any = None
+
+    @classmethod
+    def from_text(
+        cls,
+        name: str,
+        template_text: str,
+        *,
+        version: str | None = None,
+        prompt_obj: Any = None,
+    ) -> "PromptRef":
+        computed_ver = (
+            version
+            or f"sha256:{hashlib.sha256((template_text or '').encode('utf-8')).hexdigest()[:12]}"
+        )
+        return cls(name=name, version=computed_ver, prompt_obj=prompt_obj)
+
+
+@dataclass(frozen=True)
+class NormalizedUsage:
+    """Canonical token usage normalized across OpenAI Responses, Chat, and Embeddings APIs."""
+
+    input_tokens: int = 0
+    cached_input_tokens: int = 0
+    output_tokens: int = 0
+    reasoning_tokens: int = 0
+    total_tokens: int = 0
+
+    def to_langfuse_usage_details(self) -> dict[str, int]:
+        """Return canonical Langfuse v3/v5 usage_details without duplicated keys."""
+        non_cached_input = max(0, self.input_tokens - self.cached_input_tokens)
+        total = self.total_tokens or (self.input_tokens + self.output_tokens)
+        details: dict[str, int] = {
+            "input": non_cached_input,
+            "output": self.output_tokens,
+            "total": total,
+        }
+        if self.cached_input_tokens > 0:
+            details["input_cache_read"] = self.cached_input_tokens
+        if self.reasoning_tokens > 0:
+            details["output_reasoning"] = self.reasoning_tokens
+        return details
+
+
+def _get_attr_or_key(obj: Any, key: str, default: Any = None) -> Any:
+    if obj is None:
+        return default
+    if isinstance(obj, Mapping):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+def _to_int(val: Any) -> int:
+    if isinstance(val, bool) or not isinstance(val, (int, float, str)):
+        return 0
+    try:
+        return max(0, int(val or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def extract_openai_usage(response_or_usage: Any) -> NormalizedUsage:
+    """Extract canonical token usage from OpenAI Responses, Chat, or Embeddings payloads."""
+    if response_or_usage is None:
+        return NormalizedUsage()
+
+    usage_obj = _get_attr_or_key(response_or_usage, "usage", None)
+    if usage_obj is None:
+        # Handle Responses streaming event `response.completed` wrapping `.response.usage`
+        nested_resp = _get_attr_or_key(response_or_usage, "response", None)
+        if nested_resp is not None:
+            usage_obj = _get_attr_or_key(nested_resp, "usage", None)
+    if usage_obj is None:
+        usage_obj = response_or_usage
+
+    input_tokens = _to_int(
+        _get_attr_or_key(usage_obj, "input_tokens", None)
+        if _get_attr_or_key(usage_obj, "input_tokens", None) is not None
+        else _get_attr_or_key(usage_obj, "prompt_tokens", 0)
+    )
+    output_tokens = _to_int(
+        _get_attr_or_key(usage_obj, "output_tokens", None)
+        if _get_attr_or_key(usage_obj, "output_tokens", None) is not None
+        else _get_attr_or_key(usage_obj, "completion_tokens", 0)
+    )
+
+    in_details = _get_attr_or_key(usage_obj, "input_tokens_details", None) or _get_attr_or_key(
+        usage_obj, "prompt_tokens_details", None
+    )
+    cached_tokens = _to_int(
+        _get_attr_or_key(in_details, "cached_tokens", None)
+        if _get_attr_or_key(in_details, "cached_tokens", None) is not None
+        else _get_attr_or_key(usage_obj, "cached_tokens", 0)
+    )
+
+    out_details = _get_attr_or_key(usage_obj, "output_tokens_details", None) or _get_attr_or_key(
+        usage_obj, "completion_tokens_details", None
+    )
+    reasoning_tokens = _to_int(
+        _get_attr_or_key(out_details, "reasoning_tokens", None)
+        if _get_attr_or_key(out_details, "reasoning_tokens", None) is not None
+        else _get_attr_or_key(usage_obj, "reasoning_tokens", 0)
+    )
+
+    total_tokens = _to_int(_get_attr_or_key(usage_obj, "total_tokens", 0))
+    if total_tokens == 0 and (input_tokens or output_tokens):
+        total_tokens = input_tokens + output_tokens
+
+    return NormalizedUsage(
+        input_tokens=input_tokens,
+        cached_input_tokens=min(cached_tokens, input_tokens) if input_tokens else cached_tokens,
+        output_tokens=output_tokens,
+        reasoning_tokens=reasoning_tokens,
+        total_tokens=total_tokens,
+    )
+
+
+class UsageAccumulator:
+    """Accumulates token usage across multi-turn agentic ReAct tool loops."""
+
+    def __init__(self) -> None:
+        self.total_input_tokens = 0
+        self.total_cached_tokens = 0
+        self.total_output_tokens = 0
+        self.total_reasoning_tokens = 0
+        self.total_tokens = 0
+        self.llm_steps = 0
+
+    def add(self, usage: NormalizedUsage) -> None:
+        if (
+            usage.input_tokens == 0
+            and usage.output_tokens == 0
+            and usage.total_tokens == 0
+            and usage.reasoning_tokens == 0
+        ):
+            return
+        self.total_input_tokens += usage.input_tokens
+        self.total_cached_tokens += usage.cached_input_tokens
+        self.total_output_tokens += usage.output_tokens
+        self.total_reasoning_tokens += usage.reasoning_tokens
+        self.total_tokens += usage.total_tokens or (usage.input_tokens + usage.output_tokens)
+        self.llm_steps += 1
+
+    @property
+    def cache_hit_ratio(self) -> float:
+        if self.total_input_tokens <= 0:
+            return 0.0
+        return round(self.total_cached_tokens / self.total_input_tokens, 4)
+
+    def to_normalized_usage(self) -> NormalizedUsage:
+        return NormalizedUsage(
+            input_tokens=self.total_input_tokens,
+            cached_input_tokens=self.total_cached_tokens,
+            output_tokens=self.total_output_tokens,
+            reasoning_tokens=self.total_reasoning_tokens,
+            total_tokens=self.total_tokens,
+        )
+
+    def to_metadata(self) -> dict[str, Any]:
+        return {
+            "total_input_tokens": self.total_input_tokens,
+            "total_cached_tokens": self.total_cached_tokens,
+            "total_output_tokens": self.total_output_tokens,
+            "total_reasoning_tokens": self.total_reasoning_tokens,
+            "total_tokens": self.total_tokens,
+            "llm_steps": self.llm_steps,
+            "cache_hit_ratio": self.cache_hit_ratio,
+        }
+
+
+def build_trace_tags(
+    *,
+    workspace: str,
+    model: str | None = None,
+    status: str = "ok",
+    cache_status: str | None = None,
+    environment: str | None = None,
+    extra: Sequence[str] | None = None,
+) -> list[str]:
+    """Build standardized, filterable Langfuse trace tags."""
+    env_label = environment or settings.LANGFUSE_ENVIRONMENT or settings.ENVIRONMENT
+    tags = [
+        f"env:{env_label}",
+        f"workspace:{workspace}",
+        f"status:{status}",
+    ]
+    if model:
+        tags.append(f"model:{model}")
+    if cache_status:
+        tags.append(f"cache:{cache_status}")
+    if extra:
+        for item in extra:
+            if item and item not in tags:
+                tags.append(item)
+    return tags
 
 
 class BaseTraceSpan(AbstractContextManager, AbstractAsyncContextManager):
@@ -186,6 +527,18 @@ class BaseTraceSpan(AbstractContextManager, AbstractAsyncContextManager):
         completion_tokens: int = 0,
         total_tokens: int = 0,
         reasoning_tokens: int = 0,
+        cached_input_tokens: int = 0,
+    ) -> None:
+        pass
+
+    def set_normalized_usage(self, usage: NormalizedUsage) -> None:
+        pass
+
+    def mark_fallback(
+        self,
+        reason: str,
+        error_code: str | None = None,
+        level: str = "WARNING",
     ) -> None:
         pass
 
@@ -319,6 +672,10 @@ class LangfuseTraceSpan(BaseTraceSpan):
         output_data: Any = None,
         metadata: dict[str, Any] | None = None,
         mask_enabled: bool = True,
+        content_mode: ContentMode | str | None = None,
+        snippet_chars: int = 500,
+        is_root: bool = False,
+        prompt_obj: Any = None,
         model: str | None = None,
         model_parameters: dict[str, Any] | None = None,
         usage_details: dict[str, int] | None = None,
@@ -330,7 +687,7 @@ class LangfuseTraceSpan(BaseTraceSpan):
     ) -> None:
         super().__init__(
             session_id=session_id,
-            user_id=user_id,
+            user_id=pseudonymize_user_id(user_id) if user_id else None,
             tags=tags,
             version=version,
         )
@@ -338,13 +695,37 @@ class LangfuseTraceSpan(BaseTraceSpan):
         self.name = name
         self.as_type = as_type
         self.mask_enabled = mask_enabled
+        self.content_mode: str = (
+            str(content_mode)
+            if content_mode is not None
+            else ("metadata_only" if mask_enabled else "full")
+        )
+        self.snippet_chars = snippet_chars
+        self.is_root = is_root
+        self.prompt_obj = prompt_obj
         self.model = model
         self.model_parameters = model_parameters
         self.usage_details = usage_details
         self.context = context
-        self.initial_input = mask_payload(input_data, mask_enabled=mask_enabled)
-        self.initial_output = mask_payload(output_data, mask_enabled=mask_enabled)
-        self.metadata = metadata or {}
+        self.initial_input = sanitize_payload(
+            input_data,
+            content_mode=self.content_mode,
+            snippet_chars=self.snippet_chars,
+        )
+        self.initial_output = sanitize_payload(
+            output_data,
+            content_mode=self.content_mode,
+            snippet_chars=self.snippet_chars,
+        )
+        self.metadata = (
+            sanitize_payload(
+                metadata,
+                content_mode=self.content_mode,
+                snippet_chars=self.snippet_chars,
+            )
+            if metadata
+            else {}
+        )
         self._cm: Any = None
         self._raw_span: Any = None
         self._token: Any = None
@@ -353,17 +734,21 @@ class LangfuseTraceSpan(BaseTraceSpan):
         if self.context is not None:
             self._token = _active_trace_context.set(self.context)
         try:
-            self._cm = self.client.start_as_current_observation(
-                name=self.name,
-                as_type=self.as_type,
-                input=self.initial_input,
-                output=self.initial_output,
-                metadata=self.metadata,
-                model=self.model,
-                model_parameters=self.model_parameters,
-                usage_details=self.usage_details,
-                version=self.version,
-            )
+            obs_kwargs: dict[str, Any] = {
+                "name": self.name,
+                "as_type": self.as_type,
+                "input": self.initial_input,
+                "output": self.initial_output,
+                "metadata": self.metadata,
+                "model": self.model,
+                "model_parameters": self.model_parameters,
+                "usage_details": self.usage_details,
+                "version": self.version,
+            }
+            if self.prompt_obj is not None:
+                obs_kwargs["prompt"] = self.prompt_obj
+
+            self._cm = self.client.start_as_current_observation(**obs_kwargs)
             self._raw_span = self._cm.__enter__()
 
             resolved_tid = _clean_trace_id(getattr(self._raw_span, "trace_id", None))
@@ -378,19 +763,18 @@ class LangfuseTraceSpan(BaseTraceSpan):
                 self.trace_id = resolved_tid
                 if isinstance(self.context, dict):
                     self.context["trace_id"] = resolved_tid
+                if self.is_root or _active_request_trace_id.get() is None:
+                    _active_request_trace_id.set(resolved_tid)
 
             # Propagate first-class OpenTelemetry attributes for Langfuse
-            # users/sessions/tags dashboards
+            # users/sessions/tags dashboards — strictly reserving AS_ROOT & TRACE_NAME for roots.
             if self._raw_span is not None and hasattr(self._raw_span, "_otel_span"):
                 otel_span = self._raw_span._otel_span
                 if otel_span and hasattr(otel_span, "is_recording") and otel_span.is_recording():
                     try:
                         from langfuse import LangfuseOtelSpanAttributes as A
 
-                        is_root = self.as_type == "chain" or bool(
-                            self.context and self.context.get("is_root")
-                        )
-                        if is_root:
+                        if self.is_root:
                             if self.name:
                                 otel_span.set_attribute(A.TRACE_NAME, self.name)
                             otel_span.set_attribute(A.AS_ROOT, True)
@@ -462,19 +846,37 @@ class LangfuseTraceSpan(BaseTraceSpan):
         completion_tokens: int = 0,
         total_tokens: int = 0,
         reasoning_tokens: int = 0,
+        cached_input_tokens: int = 0,
     ) -> None:
-        tot = total_tokens or (prompt_tokens + completion_tokens + reasoning_tokens)
-        usage = {
-            "input": prompt_tokens,
-            "output": completion_tokens,
-            "total": tot,
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
-            "total_tokens": tot,
+        normalized = NormalizedUsage(
+            input_tokens=prompt_tokens,
+            cached_input_tokens=cached_input_tokens,
+            output_tokens=completion_tokens,
+            reasoning_tokens=reasoning_tokens,
+            total_tokens=total_tokens or (prompt_tokens + completion_tokens),
+        )
+        self.set_normalized_usage(normalized)
+
+    def set_normalized_usage(self, usage: NormalizedUsage) -> None:
+        self.update(usage_details=usage.to_langfuse_usage_details())
+
+    def mark_fallback(
+        self,
+        reason: str,
+        error_code: str | None = None,
+        level: str = "WARNING",
+    ) -> None:
+        meta: dict[str, Any] = {
+            "fallback_triggered": True,
+            "fallback_reason": scrub_sensitive_text(reason),
         }
-        if reasoning_tokens:
-            usage["reasoning"] = reasoning_tokens
-        self.update(usage_details=usage)
+        if error_code:
+            meta["error_code"] = error_code
+        self.update(
+            level=level,
+            status_message=scrub_sensitive_text(reason),
+            metadata=meta,
+        )
 
     def score(
         self,
@@ -487,8 +889,17 @@ class LangfuseTraceSpan(BaseTraceSpan):
         if self._raw_span is None:
             return
         try:
-            clean_comment = scrub_sensitive_text(comment) if comment else None
-            clean_meta = mask_payload(metadata, self.mask_enabled) if metadata else None
+            scrub_pii = self.content_mode != "full"
+            clean_comment = scrub_sensitive_text(comment, scrub_pii=scrub_pii) if comment else None
+            clean_meta = (
+                sanitize_payload(
+                    metadata,
+                    content_mode=self.content_mode,
+                    snippet_chars=self.snippet_chars,
+                )
+                if metadata
+                else None
+            )
             if hasattr(self._raw_span, "score"):
                 self._raw_span.score(
                     name=name,
@@ -517,8 +928,17 @@ class LangfuseTraceSpan(BaseTraceSpan):
         if self._raw_span is None:
             return
         try:
-            clean_comment = scrub_sensitive_text(comment) if comment else None
-            clean_meta = mask_payload(metadata, self.mask_enabled) if metadata else None
+            scrub_pii = self.content_mode != "full"
+            clean_comment = scrub_sensitive_text(comment, scrub_pii=scrub_pii) if comment else None
+            clean_meta = (
+                sanitize_payload(
+                    metadata,
+                    content_mode=self.content_mode,
+                    snippet_chars=self.snippet_chars,
+                )
+                if metadata
+                else None
+            )
             if hasattr(self._raw_span, "score_trace"):
                 self._raw_span.score_trace(
                     name=name,
@@ -554,8 +974,33 @@ class LangfuseTraceSpan(BaseTraceSpan):
         if self._raw_span is None:
             return
         try:
-            masked_in = mask_payload(input, self.mask_enabled) if input is not None else None
-            masked_out = mask_payload(output, self.mask_enabled) if output is not None else None
+            masked_in = (
+                sanitize_payload(
+                    input,
+                    content_mode=self.content_mode,
+                    snippet_chars=self.snippet_chars,
+                )
+                if input is not None
+                else None
+            )
+            masked_out = (
+                sanitize_payload(
+                    output,
+                    content_mode=self.content_mode,
+                    snippet_chars=self.snippet_chars,
+                )
+                if output is not None
+                else None
+            )
+            clean_meta = (
+                sanitize_payload(
+                    metadata,
+                    content_mode=self.content_mode,
+                    snippet_chars=self.snippet_chars,
+                )
+                if metadata is not None
+                else None
+            )
             clean_status = scrub_sensitive_text(status_message) if status_message else None
 
             update_kwargs: dict[str, Any] = {}
@@ -565,8 +1010,8 @@ class LangfuseTraceSpan(BaseTraceSpan):
                 update_kwargs["input"] = masked_in
             if masked_out is not None:
                 update_kwargs["output"] = masked_out
-            if metadata is not None:
-                update_kwargs["metadata"] = metadata
+            if clean_meta is not None:
+                update_kwargs["metadata"] = clean_meta
             if level is not None:
                 update_kwargs["level"] = level
             if clean_status is not None:
@@ -642,6 +1087,10 @@ class LangfuseTraceSpan(BaseTraceSpan):
             output_data=output,
             metadata=meta,
             mask_enabled=self.mask_enabled,
+            content_mode=self.content_mode,
+            snippet_chars=self.snippet_chars,
+            is_root=False,
+            prompt_obj=kwargs.get("prompt_obj"),
             user_id=inherited_user,
             session_id=inherited_session,
             tags=inherited_tags,
@@ -650,6 +1099,18 @@ class LangfuseTraceSpan(BaseTraceSpan):
             model_parameters=kwargs.get("model_parameters"),
             usage_details=kwargs.get("usage_details"),
         )
+
+
+_SHARED_LANGFUSE_CLIENTS: dict[tuple[str, str, str, float], Any] = {}
+_DEFAULT_AI_TRACING_SERVICE: "AITracingService | None" = None
+
+
+def get_ai_tracing_service() -> "AITracingService":
+    """Return the process-wide singleton AITracingService instance."""
+    global _DEFAULT_AI_TRACING_SERVICE
+    if _DEFAULT_AI_TRACING_SERVICE is None:
+        _DEFAULT_AI_TRACING_SERVICE = AITracingService()
+    return _DEFAULT_AI_TRACING_SERVICE
 
 
 class AITracingService:
@@ -670,6 +1131,8 @@ class AITracingService:
         host: str | None = None,
         sample_rate: float | None = None,
         mask_input_output: bool | None = None,
+        content_mode: ContentMode | str | None = None,
+        snippet_chars: int | None = None,
         environment: str | None = None,
     ) -> None:
         self.enabled = enabled if enabled is not None else settings.LANGFUSE_ENABLED
@@ -681,10 +1144,19 @@ class AITracingService:
         )
         self.host = host or settings.LANGFUSE_HOST
         self.sample_rate = sample_rate if sample_rate is not None else settings.LANGFUSE_SAMPLE_RATE
+        if content_mode is not None:
+            self.content_mode: str = str(content_mode)
+        elif mask_input_output is not None:
+            self.content_mode = "metadata_only" if mask_input_output else "full"
+        else:
+            self.content_mode = str(settings.LANGFUSE_CONTENT_MODE or "full")
         self.mask_input_output = (
             mask_input_output
             if mask_input_output is not None
-            else settings.LANGFUSE_MASK_INPUT_OUTPUT
+            else (self.content_mode == "metadata_only")
+        )
+        self.snippet_chars = (
+            snippet_chars if snippet_chars is not None else settings.LANGFUSE_REDACTED_SNIPPET_CHARS
         )
         self.environment = environment or settings.LANGFUSE_ENVIRONMENT or settings.ENVIRONMENT
 
@@ -705,11 +1177,22 @@ class AITracingService:
             )
             return
 
+        cache_key = (
+            str(self.public_key),
+            str(self.host),
+            str(self.environment),
+            float(self.sample_rate),
+        )
+        cached_client = _SHARED_LANGFUSE_CLIENTS.get(cache_key)
+        if cached_client is not None:
+            self.client = cached_client
+            return
+
         try:
             from langfuse import Langfuse
 
-            # Initialize Langfuse client with fail-safe configuration
-            self.client = Langfuse(
+            # Initialize shared Langfuse client with fail-safe configuration
+            client = Langfuse(
                 public_key=self.public_key,
                 secret_key=self.secret_key,
                 host=self.host,
@@ -717,11 +1200,14 @@ class AITracingService:
                 sample_rate=self.sample_rate,
                 tracing_enabled=True,
             )
+            _SHARED_LANGFUSE_CLIENTS[cache_key] = client
+            self.client = client
             logger.info(
                 "ai_tracing_initialized",
                 host=self.host,
                 environment=self.environment,
                 sample_rate=self.sample_rate,
+                content_mode=self.content_mode,
                 mask_input_output=self.mask_input_output,
             )
         except Exception as ex:
@@ -769,12 +1255,15 @@ class AITracingService:
         Returns:
             A BaseTraceSpan supporting both `with` and `async with`.
         """
+        pseudonymized_user = pseudonymize_user_id(user_id)
+        req_id = get_active_request_id()
         ctx = {
             "session_id": str(session_id) if session_id else None,
-            "user_id": str(user_id) if user_id else None,
+            "user_id": pseudonymized_user,
             "tags": tags,
             "version": version or getattr(settings, "VERSION", "0.1.0"),
             "trace_name": name,
+            "request_id": req_id,
         }
 
         if not self.client or not self._should_sample(sample_rate):
@@ -787,13 +1276,14 @@ class AITracingService:
             )
 
         meta = dict(metadata or {})
-        pseudonymized_user = pseudonymize_user_id(user_id)
         if pseudonymized_user:
             meta["user_id_hash"] = pseudonymized_user
         if session_id:
             meta["session_id"] = str(session_id)
         if document_id:
             meta["document_id"] = str(document_id)
+        if req_id and "request_id" not in meta:
+            meta["request_id"] = req_id
         if tags:
             meta["tags"] = tags
         meta["environment"] = self.environment
@@ -806,7 +1296,10 @@ class AITracingService:
             output_data=output,
             metadata=meta,
             mask_enabled=self.mask_input_output,
-            user_id=str(user_id) if user_id else None,
+            content_mode=self.content_mode,
+            snippet_chars=self.snippet_chars,
+            is_root=True,
+            user_id=pseudonymized_user,
             session_id=str(session_id) if session_id else None,
             tags=tags,
             version=ctx["version"],
@@ -862,6 +1355,10 @@ class AITracingService:
             output_data=output,
             metadata=meta,
             mask_enabled=self.mask_input_output,
+            content_mode=self.content_mode,
+            snippet_chars=self.snippet_chars,
+            is_root=False,
+            prompt_obj=kwargs.get("prompt_obj"),
             model=model,
             model_parameters=model_parameters,
             usage_details=usage_details,
@@ -956,13 +1453,22 @@ class AITracingService:
         user_id: UUID | str | None = None,
         tags: list[str] | None = None,
         version: str | None = None,
+        prompt_ref: PromptRef | None = None,
+        prompt: Any = None,
     ) -> BaseTraceSpan:
-        """Start a nested generation span for LLM calls."""
+        """Start a nested generation span for LLM calls with optional PromptRef linking."""
+        meta = dict(metadata or {})
+        resolved_prompt_obj = prompt
+        if prompt_ref is not None:
+            meta["prompt_name"] = prompt_ref.name
+            meta["prompt_version"] = prompt_ref.version
+            if resolved_prompt_obj is None:
+                resolved_prompt_obj = prompt_ref.prompt_obj
         return self.span(
             name=name,
             input=input,
             output=output,
-            metadata=metadata,
+            metadata=meta,
             as_type="generation",
             session_id=session_id,
             user_id=user_id,
@@ -971,7 +1477,58 @@ class AITracingService:
             model=model,
             model_parameters=model_parameters,
             usage_details=usage_details,
+            prompt_obj=resolved_prompt_obj,
         )
+
+    def embedding(
+        self,
+        name: str = "embedding",
+        model: str | None = None,
+        input: Any = None,
+        output: Any = None,
+        usage_details: dict[str, int] | None = None,
+        metadata: dict[str, Any] | None = None,
+        session_id: UUID | str | None = None,
+        user_id: UUID | str | None = None,
+        tags: list[str] | None = None,
+        version: str | None = None,
+    ) -> BaseTraceSpan:
+        """Start a specialized embedding observation for dense vector generation."""
+        return self.span(
+            name=name,
+            input=input,
+            output=output,
+            metadata=metadata,
+            as_type="embedding",
+            session_id=session_id,
+            user_id=user_id,
+            tags=tags,
+            version=version,
+            model=model,
+            usage_details=usage_details,
+        )
+
+    def record_online_scores(
+        self,
+        scores: Mapping[str, float],
+        *,
+        trace_id: str | None = None,
+        session_id: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Attach batch online RAG/Agent quality scores safely onto the active trace."""
+        resolved_tid = trace_id or self.get_current_trace_id()
+        for score_name, score_val in scores.items():
+            try:
+                self.record_score(
+                    name=score_name,
+                    value=float(score_val),
+                    trace_id=resolved_tid,
+                    session_id=session_id,
+                    metadata=metadata,
+                )
+            except Exception as ex:
+                logger.debug("online_score_record_failed", name=score_name, error=str(ex))
 
     def get_current_trace_id(self, span: Any = None) -> str | None:
         """Resolve active trace_id from the given span, Langfuse client, or active context."""
@@ -993,22 +1550,42 @@ class AITracingService:
         if not self.client:
             return False
         try:
-            if self.mask_input_output and omit_comment_under_zdr:
+            scrub_pii = self.content_mode != "full"
+            if (
+                self.mask_input_output or self.content_mode == "metadata_only"
+            ) and omit_comment_under_zdr:
                 safe_comment: str | None = None
             else:
-                safe_comment = scrub_sensitive_text(comment) if comment else None
+                safe_comment = (
+                    scrub_sensitive_text(comment, scrub_pii=scrub_pii) if comment else None
+                )
 
             safe_metadata: dict[str, Any] | None = None
             if metadata:
-                if self.mask_input_output and unmask_metadata_keys:
+                if (
+                    self.mask_input_output or self.content_mode == "metadata_only"
+                ) and unmask_metadata_keys:
                     safe_metadata = {
-                        k: (scrub_sensitive_text(v) if isinstance(v, str) else v)
+                        k: (
+                            scrub_sensitive_text(v, scrub_pii=scrub_pii)
+                            if isinstance(v, str)
+                            else v
+                        )
                         if k in unmask_metadata_keys
-                        else mask_payload(v, mask_enabled=True)
+                        else sanitize_payload(
+                            v,
+                            content_mode="metadata_only",
+                            snippet_chars=self.snippet_chars,
+                            _key=str(k),
+                        )
                         for k, v in metadata.items()
                     }
                 else:
-                    safe_metadata = mask_payload(metadata, mask_enabled=self.mask_input_output)
+                    safe_metadata = sanitize_payload(
+                        metadata,
+                        content_mode=self.content_mode,
+                        snippet_chars=self.snippet_chars,
+                    )
 
             create_kwargs: dict[str, Any] = {
                 "name": name,

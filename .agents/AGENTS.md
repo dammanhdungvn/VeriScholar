@@ -45,6 +45,7 @@ Khi User phản hồi sai sót kỹ thuật, review code, **hoặc thay đổi/h
    Sau mỗi bước `git commit` thành công trong Implementation Plan, chạy `bash scripts/deploy_to_vps.sh --fast` (tự động bỏ qua an toàn với exit code 0 nếu VPS đang tắt).
 8. **Bảo mật Đường dẫn:** Tuyệt đối không sử dụng đường dẫn tuyệt đối máy cá nhân trong mã nguồn, cấu hình hay tài liệu.
 9. **Chính Sách Tra Cứu Tài Liệu OpenAI (Docs MCP):** Chủ động tra cứu OpenAI Docs MCP server khi làm việc với OpenAI API, SDKs, models và prompt upgrades để tránh hoàn toàn hallucination về cú pháp hay tham số.
+10. **Cổng Quan Sát Langfuse Bắt Buộc (Mandatory Langfuse Observability Gate):** Mọi tính năng AI mới hoặc nâng cấp (LLM, Embedding, RAG, Tool, Agent, Ingestion, Eval) **chưa được coi là hoàn thành** nếu thiếu Langfuse real-time span chuẩn Taxonomy (`<workspace>.<feature>.<action>`), thiếu chuẩn hóa token/caching (`extract_openai_usage`), hoặc tạo `Langfuse()` / `AsyncOpenAI()` ngoài factory chuẩn. Luôn đọc [`.agents/skills/langfuse-observability/SKILL.md`](./skills/langfuse-observability/SKILL.md) khi chạm vào luồng AI.
 
 ---
 
@@ -54,6 +55,7 @@ Khi User phản hồi sai sót kỹ thuật, review code, **hoặc thay đổi/h
 | **Backend / API / DB** | `verischolar-backend` | [`.agents/skills/verischolar-backend/SKILL.md`](./skills/verischolar-backend/SKILL.md) |
 | **Frontend / PDF / SSE** | `verischolar-frontend` | [`.agents/skills/verischolar-frontend/SKILL.md`](./skills/verischolar-frontend/SKILL.md) |
 | **Unit & Integration Test** | `verischolar-tdd` | [`.agents/skills/verischolar-tdd/SKILL.md`](./skills/verischolar-tdd/SKILL.md) |
+| **AI Observability & Langfuse** | `langfuse-observability` | [`.agents/skills/langfuse-observability/SKILL.md`](./skills/langfuse-observability/SKILL.md) |
 | **OpenAI API & Docs** | `openai-docs` | [`.agents/skills/openai-docs/SKILL.md`](./skills/openai-docs/SKILL.md) |
 | **Bảo trì / Sửa quy tắc / Tự học lỗi (`/learn`)** | `agent-maintenance` | [`.agents/skills/agent-maintenance/SKILL.md`](./skills/agent-maintenance/SKILL.md) |
 | **UI/UX & Design** | `ui-ux-pro-max`, `ui-styling` | [`.agents/skills/ui-ux-pro-max/SKILL.md`](./skills/ui-ux-pro-max/SKILL.md) |

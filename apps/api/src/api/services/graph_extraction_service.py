@@ -252,42 +252,81 @@ class GraphExtractionService:
             "temperature": 0.0,
         }
 
-        if self.openai_client is not None:
-            if hasattr(self.openai_client, "post"):
-                resp = await self.openai_client.post(
-                    f"{base_url}/chat/completions",
-                    headers=headers,
-                    json=payload,
-                )
-                if hasattr(resp, "raise_for_status"):
-                    resp.raise_for_status()
-                data = resp.json() if callable(resp.json) else resp.json
-                raw_content = data["choices"][0]["message"]["content"]
-                if isinstance(raw_content, str):
-                    return ExtractedGraphPayload.model_validate_json(raw_content)
-                return ExtractedGraphPayload.model_validate(raw_content)
-            elif hasattr(self.openai_client, "chat") and hasattr(
-                self.openai_client.chat, "completions"
-            ):
-                resp = await self.openai_client.chat.completions.create(
-                    model=settings.OPENAI_MODEL,
-                    messages=payload["messages"],
-                    response_format=payload["response_format"],
-                    temperature=0.0,
-                )
-                raw_content = resp.choices[0].message.content
-                if isinstance(raw_content, str):
-                    return ExtractedGraphPayload.model_validate_json(raw_content)
-                return ExtractedGraphPayload.model_validate(raw_content)
-            else:
-                raise TypeError(f"Unsupported openai_client type: {type(self.openai_client)}")
+        from api.services.ai_tracing_service import extract_openai_usage, get_ai_tracing_service
 
-        async with httpx.AsyncClient(timeout=45.0) as client:
-            resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-            raw_content = data["choices"][0]["message"]["content"]
-            return ExtractedGraphPayload.model_validate_json(raw_content)
+        ai_tracing = get_ai_tracing_service()
+        with ai_tracing.generation(
+            name="graph.llm_extract",
+            model=settings.OPENAI_MODEL,
+            input={"text_chars": len(payload["messages"][-1]["content"])},
+            metadata={"workspace": "graph", "feature": "graph_extraction"},
+        ) as gen_span:
+            if self.openai_client is not None:
+                if hasattr(self.openai_client, "post"):
+                    resp = await self.openai_client.post(
+                        f"{base_url}/chat/completions",
+                        headers=headers,
+                        json=payload,
+                    )
+                    if hasattr(resp, "raise_for_status"):
+                        resp.raise_for_status()
+                    data = resp.json() if callable(resp.json) else resp.json
+                    gen_span.set_normalized_usage(extract_openai_usage(data))
+                    raw_content = data["choices"][0]["message"]["content"]
+                    result = (
+                        ExtractedGraphPayload.model_validate_json(raw_content)
+                        if isinstance(raw_content, str)
+                        else ExtractedGraphPayload.model_validate(raw_content)
+                    )
+                    gen_span.set_output(
+                        {
+                            "entities_count": len(result.entities),
+                            "relations_count": len(result.relations),
+                        }
+                    )
+                    return result
+                elif hasattr(self.openai_client, "chat") and hasattr(
+                    self.openai_client.chat, "completions"
+                ):
+                    resp = await self.openai_client.chat.completions.create(
+                        model=settings.OPENAI_MODEL,
+                        messages=payload["messages"],
+                        response_format=payload["response_format"],
+                        temperature=0.0,
+                    )
+                    gen_span.set_normalized_usage(extract_openai_usage(resp))
+                    raw_content = resp.choices[0].message.content
+                    result = (
+                        ExtractedGraphPayload.model_validate_json(raw_content)
+                        if isinstance(raw_content, str)
+                        else ExtractedGraphPayload.model_validate(raw_content)
+                    )
+                    gen_span.set_output(
+                        {
+                            "entities_count": len(result.entities),
+                            "relations_count": len(result.relations),
+                        }
+                    )
+                    return result
+                else:
+                    raise TypeError(f"Unsupported openai_client type: {type(self.openai_client)}")
+
+            async with httpx.AsyncClient(timeout=45.0) as client:
+                resp = await client.post(
+                    f"{base_url}/chat/completions", headers=headers, json=payload
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                gen_span.set_normalized_usage(extract_openai_usage(data))
+                raw_content = data["choices"][0]["message"]["content"]
+                result = ExtractedGraphPayload.model_validate_json(raw_content)
+                gen_span.set_output(
+                    {
+                        "entities_count": len(result.entities),
+                        "relations_count": len(result.relations),
+                    }
+                )
+                return result
 
     def _fallback_rule_based_parser(self, text: str) -> ExtractedGraphPayload:
         """Deterministic regex-based fallback extractor for tests and offline usage."""

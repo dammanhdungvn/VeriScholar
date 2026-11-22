@@ -156,6 +156,7 @@ def test_agent_harness_integrity():
         "verischolar-frontend",
         "verischolar-tdd",
         "agent-maintenance",
+        "langfuse-observability",
     ]
     for skill in core_skills:
         skill_doc = ROOT_DIR / ".agents" / "skills" / skill / "SKILL.md"
@@ -497,5 +498,96 @@ def test_no_engineering_brag_or_forbidden_copy_in_frontend():
 
     assert not violations, (
         "Forbidden engineering-centric or verbose UI copy detected in apps/web/src:\n"
+        + "\n".join(violations)
+    )
+
+
+def test_no_unmanaged_langfuse_clients():
+    """Enforces singleton Langfuse initialization exclusively inside ai_tracing_service.py."""
+    api_src = ROOT_DIR / "apps" / "api" / "src"
+    allowed = {Path("apps/api/src/api/services/ai_tracing_service.py")}
+    violations: list[str] = []
+
+    for py_file in api_src.rglob("*.py"):
+        rel = py_file.relative_to(ROOT_DIR)
+        if rel in allowed:
+            continue
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(rel))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                func = node.func
+                call_name = (
+                    func.id
+                    if isinstance(func, ast.Name)
+                    else (func.attr if isinstance(func, ast.Attribute) else None)
+                )
+                if call_name == "Langfuse":
+                    violations.append(
+                        f"{rel}:{node.lineno}: direct Langfuse() instantiation outside ai_tracing_service.py"
+                    )
+
+    assert not violations, (
+        "Unmanaged Langfuse() client instantiation detected (use get_ai_tracing_service()):\n"
+        + "\n".join(violations)
+    )
+
+
+def test_no_unmanaged_openai_clients():
+    """Enforces OpenAI client creation exclusively through openai_client_factory.py."""
+    api_src = ROOT_DIR / "apps" / "api" / "src"
+    allowed_files = {
+        Path("apps/api/src/api/services/openai_client_factory.py"),
+    }
+    violations: list[str] = []
+
+    for py_file in api_src.rglob("*.py"):
+        rel = py_file.relative_to(ROOT_DIR)
+        if rel in allowed_files or "scripts" in rel.parts:
+            continue
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(rel))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                func = node.func
+                call_name = (
+                    func.id
+                    if isinstance(func, ast.Name)
+                    else (func.attr if isinstance(func, ast.Attribute) else None)
+                )
+                if call_name in {"AsyncOpenAI", "OpenAI"}:
+                    violations.append(
+                        f"{rel}:{node.lineno}: direct {call_name}() instantiation outside openai_client_factory.py"
+                    )
+
+    assert not violations, (
+        "Unmanaged OpenAI client instantiation detected (use openai_client_factory):\n"
+        + "\n".join(violations)
+    )
+
+
+def test_no_empty_theater_spans():
+    """Blocks 0ms post-hoc theater spans (`with ai_tracing.span(...): pass`)."""
+    api_src = ROOT_DIR / "apps" / "api" / "src"
+    span_methods = {"trace", "span", "generation", "tool", "retriever", "embedding", "guardrail"}
+    violations: list[str] = []
+
+    for py_file in api_src.rglob("*.py"):
+        rel = py_file.relative_to(ROOT_DIR)
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(rel))
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.With, ast.AsyncWith)):
+                if len(node.body) == 1 and isinstance(node.body[0], ast.Pass):
+                    for item in node.items:
+                        ctx = item.context_expr
+                        if (
+                            isinstance(ctx, ast.Call)
+                            and isinstance(ctx.func, ast.Attribute)
+                            and ctx.func.attr in span_methods
+                        ):
+                            violations.append(
+                                f"{rel}:{node.lineno}: empty 0ms theater span `{ctx.func.attr}(...)`"
+                            )
+
+    assert not violations, (
+        "0ms post-hoc theater span(s) detected (wrap real execution inside span context):\n"
         + "\n".join(violations)
     )

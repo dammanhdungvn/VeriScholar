@@ -5,6 +5,12 @@ import uuid
 import structlog
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from api.services.ai_tracing_service import (
+    get_active_request_trace_id,
+    reset_request_tracing_context,
+    set_request_tracing_context,
+)
+
 logger = structlog.get_logger("api.access")
 
 
@@ -43,6 +49,7 @@ class PureASGITracingMiddleware:
             method=scope.get("method"),
             path=scope.get("path"),
         )
+        req_tokens = set_request_tracing_context(request_id)
 
         start_time = time.perf_counter()
         ttfb_ms: float | None = None
@@ -54,12 +61,16 @@ class PureASGITracingMiddleware:
             if message["type"] == "http.response.start":
                 status_code = message.get("status", 500)
                 ttfb_ms = round((time.perf_counter() - start_time) * 1000, 2)
+                trace_id = get_active_request_trace_id() or request_id
 
-                # Filter out any pre-existing x-request-id to prevent duplicate headers
+                # Filter out any pre-existing x-request-id / x-trace-id to prevent duplicates
                 res_headers = [
-                    (k, v) for k, v in message.get("headers", []) if k.lower() != b"x-request-id"
+                    (k, v)
+                    for k, v in message.get("headers", [])
+                    if k.lower() not in (b"x-request-id", b"x-trace-id")
                 ]
                 res_headers.append((b"x-request-id", request_id.encode("latin1")))
+                res_headers.append((b"x-trace-id", trace_id.encode("latin1")))
                 message = {**message, "headers": res_headers}
 
             await send(message)
@@ -90,4 +101,5 @@ class PureASGITracingMiddleware:
             else:
                 logger.info("http_request_finished", **log_kwargs)
 
+            reset_request_tracing_context(req_tokens)
             structlog.contextvars.clear_contextvars()

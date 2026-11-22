@@ -355,7 +355,9 @@ class DraftService:
         skill_manager: SkillManagerService | None = None,
     ) -> None:
         self.db = db
-        self.ai_tracing = ai_tracing or AITracingService()
+        from api.services.ai_tracing_service import get_ai_tracing_service
+
+        self.ai_tracing = ai_tracing or get_ai_tracing_service()
         self.openai_client = openai_client
         self.graph_rag_service = graph_rag_service
         self._draft_pdf_cache = _draft_pdf_cache

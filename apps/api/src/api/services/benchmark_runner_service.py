@@ -767,6 +767,9 @@ class BenchmarkRunnerService:
 
         # Log metric scores to Langfuse telemetry if tracing_service is provided
         if tracing_service is not None and hasattr(tracing_service, "record_score"):
+            from api.services.ai_tracing_service import pseudonymize_user_id
+
+            hashed_uid = pseudonymize_user_id(user_id)
             try:
                 tracing_service.record_score(
                     name=f"benchmark_{track}_groundedness",
@@ -775,7 +778,7 @@ class BenchmarkRunnerService:
                     metadata={
                         "experiment_name": experiment_name,
                         "track": track,
-                        "user_id": str(user_id),
+                        "user_id_hash": hashed_uid,
                         "total_questions": total_questions,
                     },
                 )
@@ -786,7 +789,7 @@ class BenchmarkRunnerService:
                     metadata={
                         "experiment_name": experiment_name,
                         "track": track,
-                        "user_id": str(user_id),
+                        "user_id_hash": hashed_uid,
                         "total_questions": total_questions,
                     },
                 )
@@ -797,7 +800,7 @@ class BenchmarkRunnerService:
                     metadata={
                         "experiment_name": experiment_name,
                         "track": track,
-                        "user_id": str(user_id),
+                        "user_id_hash": hashed_uid,
                         "total_questions": total_questions,
                     },
                 )
@@ -808,7 +811,7 @@ class BenchmarkRunnerService:
                     metadata={
                         "experiment_name": experiment_name,
                         "track": track,
-                        "user_id": str(user_id),
+                        "user_id_hash": hashed_uid,
                         "total_questions": total_questions,
                     },
                 )
@@ -1039,9 +1042,9 @@ class BenchmarkRunnerService:
         client = self.openai_client
         if client is None and settings.OPENAI_API_KEY and settings.ENVIRONMENT != "test":
             try:
-                from openai import AsyncOpenAI
+                from api.services.openai_client_factory import create_async_openai_client
 
-                client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+                client = create_async_openai_client(api_key=settings.OPENAI_API_KEY)
             except Exception:
                 client = None
 
@@ -1076,39 +1079,53 @@ class BenchmarkRunnerService:
                         ),
                     },
                 ]
-                resp = await create_fn(model=model_name, messages=messages)
-                choices = getattr(resp, "choices", None) or (
-                    resp.get("choices") if isinstance(resp, dict) else []
+                from api.services.ai_tracing_service import (
+                    extract_openai_usage,
+                    get_ai_tracing_service,
                 )
-                if choices:
-                    first = choices[0]
-                    msg = getattr(first, "message", None) or (
-                        first.get("message") if isinstance(first, dict) else None
+
+                ai_tracing = get_ai_tracing_service()
+                with ai_tracing.generation(
+                    name="eval.llm_judge",
+                    model=model_name,
+                    input={"question_id": question.get("question_id")},
+                    metadata={"workspace": "eval", "feature": "benchmark_judge"},
+                ) as judge_span:
+                    resp = await create_fn(model=model_name, messages=messages)
+                    judge_span.set_normalized_usage(extract_openai_usage(resp))
+                    choices = getattr(resp, "choices", None) or (
+                        resp.get("choices") if isinstance(resp, dict) else []
                     )
-                    content = getattr(msg, "content", None) or (
-                        msg.get("content") if isinstance(msg, dict) else None
-                    )
-                    if isinstance(content, str) and content.strip():
-                        cleaned = content.strip()
-                        if cleaned.startswith("```"):
-                            cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
-                            cleaned = re.sub(r"\s*```$", "", cleaned)
-                        parsed = json.loads(cleaned.strip())
-                        if isinstance(parsed, dict) and all(
-                            k in parsed
-                            for k in (
-                                "groundedness",
-                                "relevance",
-                                "bbox_precision",
-                                "multihop_completeness",
-                            )
-                        ):
-                            return BenchmarkScores(
-                                groundedness=float(parsed["groundedness"]),
-                                relevance=float(parsed["relevance"]),
-                                bbox_precision=float(parsed["bbox_precision"]),
-                                multihop_completeness=float(parsed["multihop_completeness"]),
-                            )
+                    if choices:
+                        first = choices[0]
+                        msg = getattr(first, "message", None) or (
+                            first.get("message") if isinstance(first, dict) else None
+                        )
+                        content = getattr(msg, "content", None) or (
+                            msg.get("content") if isinstance(msg, dict) else None
+                        )
+                        if isinstance(content, str) and content.strip():
+                            cleaned = content.strip()
+                            if cleaned.startswith("```"):
+                                cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+                                cleaned = re.sub(r"\s*```$", "", cleaned)
+                            parsed = json.loads(cleaned.strip())
+                            if isinstance(parsed, dict) and all(
+                                k in parsed
+                                for k in (
+                                    "groundedness",
+                                    "relevance",
+                                    "bbox_precision",
+                                    "multihop_completeness",
+                                )
+                            ):
+                                judge_span.set_output(parsed)
+                                return BenchmarkScores(
+                                    groundedness=float(parsed["groundedness"]),
+                                    relevance=float(parsed["relevance"]),
+                                    bbox_precision=float(parsed["bbox_precision"]),
+                                    multihop_completeness=float(parsed["multihop_completeness"]),
+                                )
 
         return self._compute_algorithmic_scores(question)
 

@@ -108,6 +108,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     yield
     logger.info("application_shutdown", log_type="lifecycle")
+    try:
+        from api.services.ai_tracing_service import get_ai_tracing_service
+
+        get_ai_tracing_service().shutdown()
+    except Exception as exc:
+        logger.warning("ai_tracing_lifespan_shutdown_failed", error=str(exc))
+    try:
+        from api.services.openai_client_factory import close_shared_openai_clients
+
+        await close_shared_openai_clients()
+    except Exception as exc:
+        logger.warning("openai_client_pool_shutdown_failed", error=str(exc))
 
 
 app = FastAPI(
@@ -125,7 +137,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["ETag", "Location", "X-Request-ID", "Content-Disposition"],
+    expose_headers=["ETag", "Location", "X-Request-ID", "X-Trace-ID", "Content-Disposition"],
 )
 
 
@@ -380,6 +392,7 @@ async def readiness_check() -> JSONResponse:
                 "storage": {"status": storage_status},
                 "langfuse": {
                     "enabled": settings.LANGFUSE_ENABLED,
+                    "content_mode": settings.LANGFUSE_CONTENT_MODE,
                     "masked": settings.LANGFUSE_MASK_INPUT_OUTPUT,
                     "environment": settings.LANGFUSE_ENVIRONMENT,
                 },

@@ -25,7 +25,7 @@ from api.core.config import (
     resolve_openai_model,
     settings,
 )
-from api.services.ai_tracing_service import mask_payload, scrub_sensitive_text
+from api.services.ai_tracing_service import scrub_sensitive_text
 from api.services.skill_manager import SkillManagerService, get_skill_manager
 
 if TYPE_CHECKING:
@@ -711,10 +711,13 @@ class LatexCoauthorAgent:
                     client = LocalMockOpenAIClient()
                 else:
                     try:
-                        from openai import AsyncOpenAI
+                        from api.services.openai_client_factory import create_async_openai_client
 
                         base_url = getattr(settings, "OPENAI_BASE_URL", None)
-                        client = AsyncOpenAI(api_key=str(effective_key or ""), base_url=base_url)
+                        client = create_async_openai_client(
+                            api_key=str(effective_key or ""),
+                            base_url=base_url,
+                        )
                     except Exception as init_exc:
                         logger.warning("failed_to_initialize_openai_client", error=str(init_exc))
                         client = None
@@ -962,62 +965,63 @@ class LatexCoauthorAgent:
             "data": {"name": t_name, "arguments": t_args},
         }
 
-        # 2. Execute actuator with tracing span
+        # 2. Execute actuator with tracing span (honoring LANGFUSE_CONTENT_MODE)
         t_start = time.perf_counter()
-        clean_input = mask_payload(t_args, mask_enabled=False) if t_args else {}
+        from api.services.ai_tracing_service import get_ai_tracing_service
+
+        tracer = self.ai_tracing or get_ai_tracing_service()
         clean_meta = {
-            "tool": t_name,
+            "workspace": "writing",
+            "feature": "latex_coauthor",
+            "tool_name": t_name,
             "workspace_dir": scrub_sensitive_text(str(work_dir)),
         }
-        span_cm = (
-            self.ai_tracing.span(
-                name=f"tool.{t_name}",
-                input=clean_input,
-                metadata=clean_meta,
-                as_type="tool",
-            )
-            if self.ai_tracing is not None
-            else None
-        )
 
         tool_res: dict[str, Any]
-        if t_name == "load_skill":
-            sname = str(t_args.get("skill_name") or t_args.get("name") or "").strip()
-            skill_body = self.skill_manager.get_skill(sname, workspace_dir=work_dir)
-            if not skill_body and sname.startswith("/"):
-                skill_body = self.skill_manager.get_skill(sname.lstrip("/"), workspace_dir=work_dir)
-            if skill_body:
-                tool_res = {
-                    "success": True,
-                    "skill_name": sname,
-                    "content": skill_body,
-                }
-            else:
-                available = [
-                    s.name
-                    for s in self.skill_manager.list_skills(
-                        workspace_dir=work_dir, task_type="writing"
+        with tracer.span(
+            name=f"tool.{t_name}",
+            input=t_args or {},
+            metadata=clean_meta,
+            as_type="tool",
+        ) as span:
+            if t_name == "load_skill":
+                sname = str(t_args.get("skill_name") or t_args.get("name") or "").strip()
+                skill_body = self.skill_manager.get_skill(sname, workspace_dir=work_dir)
+                if not skill_body and sname.startswith("/"):
+                    skill_body = self.skill_manager.get_skill(
+                        sname.lstrip("/"), workspace_dir=work_dir
                     )
-                ]
-                tool_res = {
-                    "success": False,
-                    "error": f"Skill '{sname}' not found. Available skills: {available}",
-                }
-        elif span_cm is not None:
-            with span_cm as span:
+                if skill_body:
+                    tool_res = {
+                        "success": True,
+                        "skill_name": sname,
+                        "content": skill_body,
+                    }
+                else:
+                    available = [
+                        s.name
+                        for s in self.skill_manager.list_skills(
+                            workspace_dir=work_dir, task_type="writing"
+                        )
+                    ]
+                    tool_res = {
+                        "success": False,
+                        "error": f"Skill '{sname}' not found. Available skills: {available}",
+                    }
+            else:
                 try:
                     tool_res = await workspace.execute_tool_async(t_name, t_args)
-                    if hasattr(span, "set_output"):
-                        span.set_output(mask_payload(tool_res, mask_enabled=False))
                 except Exception as exc:
                     tool_res = {"success": False, "error": str(exc)}
-                    if hasattr(span, "set_output"):
-                        span.set_output(mask_payload(tool_res, mask_enabled=False))
-        else:
-            try:
-                tool_res = await workspace.execute_tool_async(t_name, t_args)
-            except Exception as exc:
-                tool_res = {"success": False, "error": str(exc)}
+                    span.record_exception(exc)
+
+            if isinstance(tool_res, dict) and not tool_res.get("success", False):
+                span.update(
+                    level="ERROR",
+                    status_message=str(tool_res.get("error") or "Tool execution failed"),
+                )
+            if hasattr(span, "set_output"):
+                span.set_output(tool_res)
 
         tool_res = _bound_tool_output(t_name, tool_res)
         duration_ms = max(0, int((time.perf_counter() - t_start) * 1000))
@@ -1278,6 +1282,17 @@ class LatexCoauthorAgent:
         dirty_latex_files: set[str] = set()
         verification_gate_triggered = False
 
+        from api.services.ai_tracing_service import (
+            PromptRef,
+            UsageAccumulator,
+            extract_openai_usage,
+            get_ai_tracing_service,
+        )
+
+        tracer = self.ai_tracing or get_ai_tracing_service()
+        usage_acc = UsageAccumulator()
+        prompt_ref = PromptRef.from_text("latex_coauthor_system", instructions)
+
         for _iteration in range(self.max_react_turns):
             call_kwargs: dict[str, Any] = {
                 "model": canonical_model,
@@ -1293,225 +1308,248 @@ class LatexCoauthorAgent:
             if _iteration == self.max_react_turns - 1:
                 call_kwargs["tool_choice"] = "none"
 
-            stream_resp = client.responses.create(**call_kwargs)
-
+            step_usage_meta: dict[str, Any] = {}
             turn_tokens: list[str] = []
             tool_calls: list[dict[str, Any]] = []
             active_tool_call: dict[str, Any] | None = None
             has_prior_summary = False
-
             reasoning_active = False
             reasoning_start = 0.0
             reasoning_emitted_for_step = False
-
-            async for chunk in _resolve_stream(stream_resp):
-                chunk_type = getattr(chunk, "type", None) or (
-                    chunk.get("type") if isinstance(chunk, dict) else None
-                )
-
-                # Capture response ID
-                if chunk_type in ("response.completed", "response.done"):
-                    resp_obj = getattr(chunk, "response", None) or (
-                        chunk.get("response") if isinstance(chunk, dict) else None
+            with tracer.generation(
+                name=f"agent.latex_coauthor.step_{_iteration + 1}",
+                model=canonical_model,
+                prompt_ref=prompt_ref,
+                input={"iteration": _iteration + 1},
+                metadata={"workspace": "writing", "feature": "latex_coauthor"},
+            ) as gen_span:
+                stream_resp = client.responses.create(**call_kwargs)
+                async for chunk in _resolve_stream(stream_resp):
+                    chunk_type = getattr(chunk, "type", None) or (
+                        chunk.get("type") if isinstance(chunk, dict) else None
                     )
-                    if resp_obj is not None:
-                        resp_id = getattr(resp_obj, "id", None) or (
-                            resp_obj.get("id") if isinstance(resp_obj, dict) else None
+
+                    # Capture response ID & normalized usage
+                    if chunk_type in ("response.completed", "response.done"):
+                        resp_obj = getattr(chunk, "response", None) or (
+                            chunk.get("response") if isinstance(chunk, dict) else None
                         )
-                        if resp_id:
-                            previous_response_id = resp_id
+                        if resp_obj is not None:
+                            resp_id = getattr(resp_obj, "id", None) or (
+                                resp_obj.get("id") if isinstance(resp_obj, dict) else None
+                            )
+                            if resp_id:
+                                previous_response_id = resp_id
+                            step_usage = extract_openai_usage(resp_obj)
+                            usage_acc.add(step_usage)
+                            gen_span.set_normalized_usage(step_usage)
+                            step_usage_meta = {
+                                "step_input_tokens": step_usage.input_tokens,
+                                "step_cached_tokens": step_usage.cached_input_tokens,
+                                "step_output_tokens": step_usage.output_tokens,
+                            }
 
-                c_id = getattr(chunk, "id", None) or (
-                    chunk.get("id") if isinstance(chunk, dict) else None
-                )
-                if c_id and not previous_response_id:
-                    previous_response_id = c_id
+                    c_id = getattr(chunk, "id", None) or (
+                        chunk.get("id") if isinstance(chunk, dict) else None
+                    )
+                    if c_id and not previous_response_id:
+                        previous_response_id = c_id
 
-                # Reasoning & text deltas
-                deltas = iter_responses_reasoning_and_text_deltas(chunk, has_prior_summary)
-                for d in deltas:
-                    if d["type"] == "reasoning":
-                        if not reasoning_active:
-                            reasoning_active = True
-                            reasoning_start = time.perf_counter()
-                        has_prior_summary = True
-                        full_reasoning_parts.append(d["text"])
-                        yield {
-                            "type": "reasoning",
-                            "event": "reasoning",
-                            "data": {
-                                "content": d["text"],
-                                "text": d["text"],
-                                "message": d["text"],
-                            },
-                        }
-                    elif d["type"] == "delta":
-                        if reasoning_active and not reasoning_emitted_for_step:
-                            dur = max(0.0, round(time.perf_counter() - reasoning_start, 2))
-                            total_thought_seconds += dur
-                            reasoning_active = False
-                            reasoning_emitted_for_step = True
+                    # Reasoning & text deltas
+                    deltas = iter_responses_reasoning_and_text_deltas(chunk, has_prior_summary)
+                    for d in deltas:
+                        if d["type"] == "reasoning":
+                            if not reasoning_active:
+                                reasoning_active = True
+                                reasoning_start = time.perf_counter()
+                            has_prior_summary = True
+                            full_reasoning_parts.append(d["text"])
                             yield {
-                                "type": "reasoning_done",
-                                "event": "reasoning_done",
+                                "type": "reasoning",
+                                "event": "reasoning",
                                 "data": {
-                                    "duration_seconds": dur,
-                                    "step_index": _iteration,
+                                    "content": d["text"],
+                                    "text": d["text"],
+                                    "message": d["text"],
                                 },
                             }
-                        turn_tokens.append(d["text"])
-                        yield {
-                            "type": "delta",
-                            "event": "delta",
-                            "data": {
-                                "content": d["text"],
-                                "text": d["text"],
-                                "message": d["text"],
-                            },
-                        }
-
-                # Tool call added
-                if chunk_type == "response.output_item.added":
-                    item = (
-                        getattr(chunk, "item", None)
-                        or (chunk.get("item") if isinstance(chunk, dict) else None)
-                        or getattr(chunk, "output_item", None)
-                    )
-                    if item:
-                        item_type = getattr(item, "type", None) or (
-                            item.get("type") if isinstance(item, dict) else None
-                        )
-                        if item_type == "function_call":
-                            call_id = _extract_call_id(item) or f"call_{uuid4().hex[:8]}"
-                            name = _extract_name(item)
-                            args = _extract_args(item)
-                            active_tool_call = {
-                                "call_id": call_id,
-                                "name": name,
-                                "arguments": args,
+                        elif d["type"] == "delta":
+                            if reasoning_active and not reasoning_emitted_for_step:
+                                dur = max(0.0, round(time.perf_counter() - reasoning_start, 2))
+                                total_thought_seconds += dur
+                                reasoning_active = False
+                                reasoning_emitted_for_step = True
+                                yield {
+                                    "type": "reasoning_done",
+                                    "event": "reasoning_done",
+                                    "data": {
+                                        "duration_seconds": dur,
+                                        "step_index": _iteration,
+                                    },
+                                }
+                            turn_tokens.append(d["text"])
+                            yield {
+                                "type": "delta",
+                                "event": "delta",
+                                "data": {
+                                    "content": d["text"],
+                                    "text": d["text"],
+                                    "message": d["text"],
+                                },
                             }
-                            tool_calls.append(active_tool_call)
 
-                # Function call argument delta
-                elif chunk_type == "response.function_call_arguments.delta":
-                    raw_delta = getattr(chunk, "delta", None) or (
-                        chunk.get("delta") if isinstance(chunk, dict) else ""
-                    )
-                    if isinstance(raw_delta, str) and raw_delta and active_tool_call:
-                        active_tool_call["arguments"] += raw_delta
-
-                # Function call arguments done
-                elif chunk_type == "response.function_call_arguments.done":
-                    raw_args = getattr(chunk, "arguments", None) or (
-                        chunk.get("arguments") if isinstance(chunk, dict) else None
-                    )
-                    if isinstance(raw_args, str) and raw_args and active_tool_call:
-                        active_tool_call["arguments"] = raw_args
-
-                # Output item done
-                elif chunk_type == "response.output_item.done":
-                    item = (
-                        getattr(chunk, "item", None)
-                        or (chunk.get("item") if isinstance(chunk, dict) else None)
-                        or getattr(chunk, "output_item", None)
-                    )
-                    if item:
-                        item_type = getattr(item, "type", None) or (
-                            item.get("type") if isinstance(item, dict) else None
+                    # Tool call added
+                    if chunk_type == "response.output_item.added":
+                        item = (
+                            getattr(chunk, "item", None)
+                            or (chunk.get("item") if isinstance(chunk, dict) else None)
+                            or getattr(chunk, "output_item", None)
                         )
-                        if item_type == "function_call":
-                            cid = _extract_call_id(item)
-                            name = _extract_name(item)
-                            args = _extract_args(item)
-                            existing = (
-                                next((t for t in tool_calls if t["call_id"] == cid), None)
-                                if cid
-                                else None
+                        if item:
+                            item_type = getattr(item, "type", None) or (
+                                item.get("type") if isinstance(item, dict) else None
                             )
-                            if existing:
-                                if name:
-                                    existing["name"] = name
-                                if args:
-                                    existing["arguments"] = args
-                            elif name:
-                                tool_calls.append(
-                                    {
-                                        "call_id": cid or f"call_{uuid4().hex[:8]}",
-                                        "name": name,
-                                        "arguments": args,
-                                    }
-                                )
+                            if item_type == "function_call":
+                                call_id = _extract_call_id(item) or f"call_{uuid4().hex[:8]}"
+                                name = _extract_name(item)
+                                args = _extract_args(item)
+                                active_tool_call = {
+                                    "call_id": call_id,
+                                    "name": name,
+                                    "arguments": args,
+                                }
+                                tool_calls.append(active_tool_call)
 
-                # Choices support (in case mock or completion format chunk is passed)
-                choices = getattr(chunk, "choices", None)
-                if (
-                    choices
-                    and not isinstance(choices, (MagicMock, AsyncMock))
-                    and isinstance(choices, (list, tuple))
-                ):
-                    choice = choices[0]
-                    delta = getattr(choice, "delta", None)
-                    if delta and not isinstance(delta, (MagicMock, AsyncMock)):
-                        for part in extract_chat_completion_delta_parts(delta):
-                            if part["type"] == "reasoning":
-                                if not reasoning_active:
-                                    reasoning_active = True
-                                    reasoning_start = time.perf_counter()
-                                full_reasoning_parts.append(part["text"])
-                                yield {
-                                    "type": "reasoning",
-                                    "event": "reasoning",
-                                    "data": {
-                                        "content": part["text"],
-                                        "text": part["text"],
-                                        "message": part["text"],
-                                    },
-                                }
-                            elif part["type"] == "delta":
-                                if reasoning_active and not reasoning_emitted_for_step:
-                                    dur = max(0.0, round(time.perf_counter() - reasoning_start, 2))
-                                    total_thought_seconds += dur
-                                    reasoning_active = False
-                                    reasoning_emitted_for_step = True
-                                    yield {
-                                        "type": "reasoning_done",
-                                        "event": "reasoning_done",
-                                        "data": {
-                                            "duration_seconds": dur,
-                                            "step_index": _iteration,
-                                        },
-                                    }
-                                turn_tokens.append(part["text"])
-                                yield {
-                                    "type": "delta",
-                                    "event": "delta",
-                                    "data": {
-                                        "content": part["text"],
-                                        "text": part["text"],
-                                        "message": part["text"],
-                                    },
-                                }
-                        tc_list = getattr(delta, "tool_calls", None)
-                        if (
-                            tc_list
-                            and not isinstance(tc_list, (MagicMock, AsyncMock))
-                            and isinstance(tc_list, (list, tuple))
-                        ):
-                            for tc in tc_list:
-                                fn = getattr(tc, "function", None)
-                                cid = getattr(tc, "id", None) or f"call_{uuid4().hex[:8]}"
-                                fn_name = getattr(fn, "name", "") if fn else ""
-                                fn_args = getattr(fn, "arguments", "") if fn else ""
-                                if isinstance(fn_name, str) and fn_name:
+                    # Function call argument delta
+                    elif chunk_type == "response.function_call_arguments.delta":
+                        raw_delta = getattr(chunk, "delta", None) or (
+                            chunk.get("delta") if isinstance(chunk, dict) else ""
+                        )
+                        if isinstance(raw_delta, str) and raw_delta and active_tool_call:
+                            active_tool_call["arguments"] += raw_delta
+
+                    # Function call arguments done
+                    elif chunk_type == "response.function_call_arguments.done":
+                        raw_args = getattr(chunk, "arguments", None) or (
+                            chunk.get("arguments") if isinstance(chunk, dict) else None
+                        )
+                        if isinstance(raw_args, str) and raw_args and active_tool_call:
+                            active_tool_call["arguments"] = raw_args
+
+                    # Output item done
+                    elif chunk_type == "response.output_item.done":
+                        item = (
+                            getattr(chunk, "item", None)
+                            or (chunk.get("item") if isinstance(chunk, dict) else None)
+                            or getattr(chunk, "output_item", None)
+                        )
+                        if item:
+                            item_type = getattr(item, "type", None) or (
+                                item.get("type") if isinstance(item, dict) else None
+                            )
+                            if item_type == "function_call":
+                                cid = _extract_call_id(item)
+                                name = _extract_name(item)
+                                args = _extract_args(item)
+                                existing = (
+                                    next((t for t in tool_calls if t["call_id"] == cid), None)
+                                    if cid
+                                    else None
+                                )
+                                if existing:
+                                    if name:
+                                        existing["name"] = name
+                                    if args:
+                                        existing["arguments"] = args
+                                elif name:
                                     tool_calls.append(
                                         {
-                                            "call_id": str(cid),
-                                            "name": fn_name,
-                                            "arguments": (
-                                                str(fn_args) if isinstance(fn_args, str) else ""
-                                            ),
+                                            "call_id": cid or f"call_{uuid4().hex[:8]}",
+                                            "name": name,
+                                            "arguments": args,
                                         }
                                     )
+
+                    # Choices support (in case mock or completion format chunk is passed)
+                    choices = getattr(chunk, "choices", None)
+                    if (
+                        choices
+                        and not isinstance(choices, (MagicMock, AsyncMock))
+                        and isinstance(choices, (list, tuple))
+                    ):
+                        choice = choices[0]
+                        delta = getattr(choice, "delta", None)
+                        if delta and not isinstance(delta, (MagicMock, AsyncMock)):
+                            for part in extract_chat_completion_delta_parts(delta):
+                                if part["type"] == "reasoning":
+                                    if not reasoning_active:
+                                        reasoning_active = True
+                                        reasoning_start = time.perf_counter()
+                                    full_reasoning_parts.append(part["text"])
+                                    yield {
+                                        "type": "reasoning",
+                                        "event": "reasoning",
+                                        "data": {
+                                            "content": part["text"],
+                                            "text": part["text"],
+                                            "message": part["text"],
+                                        },
+                                    }
+                                elif part["type"] == "delta":
+                                    if reasoning_active and not reasoning_emitted_for_step:
+                                        dur = max(
+                                            0.0, round(time.perf_counter() - reasoning_start, 2)
+                                        )
+                                        total_thought_seconds += dur
+                                        reasoning_active = False
+                                        reasoning_emitted_for_step = True
+                                        yield {
+                                            "type": "reasoning_done",
+                                            "event": "reasoning_done",
+                                            "data": {
+                                                "duration_seconds": dur,
+                                                "step_index": _iteration,
+                                            },
+                                        }
+                                    turn_tokens.append(part["text"])
+                                    yield {
+                                        "type": "delta",
+                                        "event": "delta",
+                                        "data": {
+                                            "content": part["text"],
+                                            "text": part["text"],
+                                            "message": part["text"],
+                                        },
+                                    }
+                            tc_list = getattr(delta, "tool_calls", None)
+                            if (
+                                tc_list
+                                and not isinstance(tc_list, (MagicMock, AsyncMock))
+                                and isinstance(tc_list, (list, tuple))
+                            ):
+                                for tc in tc_list:
+                                    fn = getattr(tc, "function", None)
+                                    cid = getattr(tc, "id", None) or f"call_{uuid4().hex[:8]}"
+                                    fn_name = getattr(fn, "name", "") if fn else ""
+                                    fn_args = getattr(fn, "arguments", "") if fn else ""
+                                    if isinstance(fn_name, str) and fn_name:
+                                        tool_calls.append(
+                                            {
+                                                "call_id": str(cid),
+                                                "name": fn_name,
+                                                "arguments": (
+                                                    str(fn_args) if isinstance(fn_args, str) else ""
+                                                ),
+                                            }
+                                        )
+
+                gen_span.set_output(
+                    {
+                        "text_chars": len("".join(turn_tokens)),
+                        "tool_calls_count": len(tool_calls),
+                        **step_usage_meta,
+                    }
+                )
 
             final_answer_tokens.extend(turn_tokens)
 
@@ -1692,6 +1730,13 @@ class LatexCoauthorAgent:
                 "stream": True,
                 **dispatch_params,
             }
+            try:
+                from openai import AsyncOpenAI as _RealAsyncOpenAI
+
+                if isinstance(client, _RealAsyncOpenAI):
+                    call_kwargs["stream_options"] = {"include_usage": True}
+            except Exception:
+                pass
             if _iteration == self.max_react_turns - 1:
                 call_kwargs["tool_choice"] = "none"
 

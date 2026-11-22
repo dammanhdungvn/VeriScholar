@@ -552,43 +552,35 @@ class SocraticAgent:
         raw_usage: Any,
         accumulated_tool_usage: dict[str, int],
     ) -> dict[str, Any] | None:
-        """Merge LLM chunk usage with accumulated sub-call tool usage."""
+        """Normalize Responses/Chat usage and merge with accumulated sub-call tool usage."""
         if raw_usage is None:
             return None
-        if isinstance(raw_usage, dict):
-            u = dict(raw_usage)
-        elif not isinstance(raw_usage, (MagicMock, AsyncMock)) and hasattr(raw_usage, "model_dump"):
-            dumped = raw_usage.model_dump()
-            u = dumped if isinstance(dumped, dict) else {}
-        else:
-            pt = getattr(raw_usage, "prompt_tokens", None)
-            ct = getattr(raw_usage, "completion_tokens", None)
-            tt = getattr(raw_usage, "total_tokens", None)
-            if isinstance(pt, (int, float)) or isinstance(tt, (int, float)):
-                u = {
-                    "prompt_tokens": pt or 0,
-                    "completion_tokens": ct or 0,
-                    "total_tokens": tt or 0,
-                }
-            elif hasattr(raw_usage, "model_dump"):
-                dumped = raw_usage.model_dump()
-                if isinstance(dumped, dict):
-                    u = dumped
-                else:
-                    return None
-            else:
-                return None
+        from api.services.ai_tracing_service import extract_openai_usage
 
-        u["prompt_tokens"] = (int(u.get("prompt_tokens", 0) or 0)) + accumulated_tool_usage[
-            "prompt_tokens"
-        ]
-        u["completion_tokens"] = (int(u.get("completion_tokens", 0) or 0)) + accumulated_tool_usage[
-            "completion_tokens"
-        ]
-        u["total_tokens"] = (int(u.get("total_tokens", 0) or 0)) + accumulated_tool_usage[
-            "total_tokens"
-        ]
-        return u
+        norm = extract_openai_usage(raw_usage)
+        if (
+            norm.input_tokens == 0
+            and norm.output_tokens == 0
+            and norm.total_tokens == 0
+            and norm.reasoning_tokens == 0
+        ):
+            return None
+
+        prompt_tokens = norm.input_tokens + accumulated_tool_usage.get("prompt_tokens", 0)
+        completion_tokens = norm.output_tokens + accumulated_tool_usage.get("completion_tokens", 0)
+        total_tokens = norm.total_tokens + accumulated_tool_usage.get("total_tokens", 0)
+        return {
+            "prompt_tokens": prompt_tokens,
+            "input_tokens": prompt_tokens,
+            "cached_tokens": norm.cached_input_tokens,
+            "input_tokens_details": {"cached_tokens": norm.cached_input_tokens},
+            "completion_tokens": completion_tokens,
+            "output_tokens": completion_tokens,
+            "reasoning_tokens": norm.reasoning_tokens,
+            "completion_tokens_details": {"reasoning_tokens": norm.reasoning_tokens},
+            "output_tokens_details": {"reasoning_tokens": norm.reasoning_tokens},
+            "total_tokens": total_tokens or (prompt_tokens + completion_tokens),
+        }
 
     def _process_and_register_citations(
         self,
@@ -743,6 +735,14 @@ class SocraticAgent:
             "total_tokens": 0,
         }
         previous_response_id: str | None = None
+        from api.services.ai_tracing_service import (
+            PromptRef,
+            UsageAccumulator,
+            extract_openai_usage,
+        )
+
+        usage_accumulator = UsageAccumulator()
+        prompt_ref = PromptRef.from_text("socratic_system", effective_system)
 
         for _iteration in range(max_tool_iterations):
             call_kwargs: dict[str, Any] = {
@@ -760,189 +760,235 @@ class SocraticAgent:
             if _iteration == max_tool_iterations - 1:
                 call_kwargs["tool_choice"] = "none"
 
-            stream_resp = self.openai_client.responses.create(**call_kwargs)
-
-            turn_tokens: list[str] = []
-            tool_calls: list[dict[str, Any]] = []
-            active_tool_call: dict[str, Any] | None = None
-            has_prior_summary = False
-
-            async for chunk in _resolve_stream(stream_resp):
-                chunk_type = getattr(chunk, "type", None) or (
-                    chunk.get("type") if isinstance(chunk, dict) else None
+            step_span_cm = (
+                self.ai_tracing.generation(
+                    name=f"agent.socratic.step_{_iteration + 1}",
+                    model=canonical_model,
+                    prompt_ref=prompt_ref,
+                    input={
+                        "iteration": _iteration + 1,
+                        "has_previous_response": bool(previous_response_id),
+                    },
+                    metadata={"workspace": "reading", "feature": "socratic_agent"},
                 )
+                if self.ai_tracing is not None
+                else nullcontext()
+            )
+            with step_span_cm as step_span:
+                stream_resp = self.openai_client.responses.create(**call_kwargs)
 
-                # Track response completed & usage
-                if chunk_type in ("response.completed", "response.done"):
-                    resp_obj = getattr(chunk, "response", None) or (
-                        chunk.get("response") if isinstance(chunk, dict) else None
+                turn_tokens: list[str] = []
+                tool_calls: list[dict[str, Any]] = []
+                active_tool_call: dict[str, Any] | None = None
+                has_prior_summary = False
+                step_usage_recorded = False
+
+                async for chunk in _resolve_stream(stream_resp):
+                    chunk_type = getattr(chunk, "type", None) or (
+                        chunk.get("type") if isinstance(chunk, dict) else None
                     )
-                    if resp_obj is not None:
-                        resp_id = getattr(resp_obj, "id", None) or (
-                            resp_obj.get("id") if isinstance(resp_obj, dict) else None
+
+                    # Track response completed & usage
+                    if chunk_type in ("response.completed", "response.done"):
+                        resp_obj = getattr(chunk, "response", None) or (
+                            chunk.get("response") if isinstance(chunk, dict) else None
                         )
-                        if resp_id:
-                            previous_response_id = resp_id
-
-                        usage_cand = getattr(resp_obj, "usage", None) or (
-                            resp_obj.get("usage") if isinstance(resp_obj, dict) else None
-                        )
-                        if usage_cand is not None:
-                            merged = self._merge_llm_usage(usage_cand, accumulated_tool_usage)
-                            if merged is not None:
-                                current_usage = merged
-
-                # Check direct usage or ID on chunk
-                c_id = getattr(chunk, "id", None) or (
-                    chunk.get("id") if isinstance(chunk, dict) else None
-                )
-                if c_id and not previous_response_id:
-                    previous_response_id = c_id
-
-                usage_direct = getattr(chunk, "usage", None) or (
-                    chunk.get("usage") if isinstance(chunk, dict) else None
-                )
-                if usage_direct is not None and current_usage is None:
-                    merged = self._merge_llm_usage(usage_direct, accumulated_tool_usage)
-                    if merged is not None:
-                        current_usage = merged
-
-                # Reasoning & text deltas
-                deltas = iter_responses_reasoning_and_text_deltas(chunk, has_prior_summary)
-                for d in deltas:
-                    if d["type"] == "reasoning":
-                        has_prior_summary = True
-                        yield {"type": "reasoning", "content": d["text"]}
-                    elif d["type"] == "delta":
-                        turn_tokens.append(d["text"])
-                        yield {"type": "token", "content": d["text"]}
-
-                # Tool calling events
-                if chunk_type == "response.output_item.added":
-                    item = (
-                        getattr(chunk, "item", None)
-                        or (chunk.get("item") if isinstance(chunk, dict) else None)
-                        or getattr(chunk, "output_item", None)
-                    )
-                    if item:
-                        item_type = getattr(item, "type", None) or (
-                            item.get("type") if isinstance(item, dict) else None
-                        )
-                        if item_type == "function_call":
-                            raw_cid = getattr(item, "call_id", None) or (
-                                item.get("call_id") if isinstance(item, dict) else None
+                        if resp_obj is not None:
+                            resp_id = getattr(resp_obj, "id", None) or (
+                                resp_obj.get("id") if isinstance(resp_obj, dict) else None
                             )
-                            call_id = (
-                                raw_cid
-                                if isinstance(raw_cid, str) and raw_cid
-                                else f"call_{uuid.uuid4().hex[:8]}"
+                            if resp_id:
+                                previous_response_id = resp_id
+
+                            usage_cand = getattr(resp_obj, "usage", None) or (
+                                resp_obj.get("usage") if isinstance(resp_obj, dict) else None
                             )
-                            raw_name = getattr(item, "name", None) or (
-                                item.get("name") if isinstance(item, dict) else None
-                            )
-                            name = (
-                                raw_name
-                                if isinstance(raw_name, str)
-                                else (
-                                    getattr(item, "_mock_name", "")
-                                    if getattr(item, "_mock_name", None)
-                                    not in ("MagicMock", "mock", None)
-                                    else ""
+                            if usage_cand is not None:
+                                step_norm = extract_openai_usage(usage_cand)
+                                usage_accumulator.add(step_norm)
+                                step_usage_recorded = True
+                                if step_span is not None and hasattr(
+                                    step_span, "set_normalized_usage"
+                                ):
+                                    step_span.set_normalized_usage(step_norm)
+                                merged = self._merge_llm_usage(
+                                    usage_accumulator.to_normalized_usage(),
+                                    accumulated_tool_usage,
                                 )
-                            )
-                            raw_args = getattr(item, "arguments", None) or (
-                                item.get("arguments") if isinstance(item, dict) else None
-                            )
-                            args = raw_args if isinstance(raw_args, str) else ""
-                            active_tool_call = {
-                                "call_id": call_id,
-                                "name": name,
-                                "arguments": args,
-                            }
-                            tool_calls.append(active_tool_call)
+                                if merged is not None:
+                                    current_usage = merged
 
-                elif chunk_type == "response.function_call_arguments.delta":
-                    raw_delta = getattr(chunk, "delta", None) or (
-                        chunk.get("delta") if isinstance(chunk, dict) else None
+                    # Check direct usage or ID on chunk
+                    c_id = getattr(chunk, "id", None) or (
+                        chunk.get("id") if isinstance(chunk, dict) else None
                     )
-                    delta = raw_delta if isinstance(raw_delta, str) else ""
-                    if delta:
-                        target_tc = None
-                        cid = getattr(chunk, "call_id", None) or getattr(chunk, "item_id", None)
-                        if isinstance(cid, str) and cid:
-                            target_tc = next((t for t in tool_calls if t["call_id"] == cid), None)
-                        if not target_tc:
-                            target_tc = active_tool_call
-                        if target_tc:
-                            target_tc["arguments"] += delta
+                    if c_id and not previous_response_id:
+                        previous_response_id = c_id
 
-                elif chunk_type == "response.function_call_arguments.done":
-                    raw_args = getattr(chunk, "arguments", None) or (
-                        chunk.get("arguments") if isinstance(chunk, dict) else None
+                    usage_direct = getattr(chunk, "usage", None) or (
+                        chunk.get("usage") if isinstance(chunk, dict) else None
                     )
-                    if isinstance(raw_args, str) and raw_args:
-                        target_tc = None
-                        cid = getattr(chunk, "call_id", None) or getattr(chunk, "item_id", None)
-                        if isinstance(cid, str) and cid:
-                            target_tc = next((t for t in tool_calls if t["call_id"] == cid), None)
-                        if not target_tc:
-                            target_tc = active_tool_call
-                        if target_tc:
-                            target_tc["arguments"] = raw_args
-
-                elif chunk_type == "response.output_item.done":
-                    item = (
-                        getattr(chunk, "item", None)
-                        or (chunk.get("item") if isinstance(chunk, dict) else None)
-                        or getattr(chunk, "output_item", None)
-                    )
-                    if item:
-                        item_type = getattr(item, "type", None) or (
-                            item.get("type") if isinstance(item, dict) else None
+                    if usage_direct is not None and not step_usage_recorded:
+                        step_norm = extract_openai_usage(usage_direct)
+                        usage_accumulator.add(step_norm)
+                        step_usage_recorded = True
+                        if step_span is not None and hasattr(step_span, "set_normalized_usage"):
+                            step_span.set_normalized_usage(step_norm)
+                        merged = self._merge_llm_usage(
+                            usage_accumulator.to_normalized_usage(),
+                            accumulated_tool_usage,
                         )
-                        if item_type == "function_call":
-                            raw_cid = getattr(item, "call_id", None) or (
-                                item.get("call_id") if isinstance(item, dict) else None
-                            )
-                            cid = raw_cid if isinstance(raw_cid, str) else ""
-                            raw_name = getattr(item, "name", None) or (
-                                item.get("name") if isinstance(item, dict) else None
-                            )
-                            name = (
-                                raw_name
-                                if isinstance(raw_name, str)
-                                else (
-                                    getattr(item, "_mock_name", "")
-                                    if getattr(item, "_mock_name", None)
-                                    not in ("MagicMock", "mock", None)
-                                    else ""
-                                )
-                            )
-                            raw_args = getattr(item, "arguments", None) or (
-                                item.get("arguments") if isinstance(item, dict) else None
-                            )
-                            args = raw_args if isinstance(raw_args, str) else ""
+                        if merged is not None:
+                            current_usage = merged
 
+                    # Reasoning & text deltas
+                    deltas = iter_responses_reasoning_and_text_deltas(chunk, has_prior_summary)
+                    for d in deltas:
+                        if d["type"] == "reasoning":
+                            has_prior_summary = True
+                            yield {"type": "reasoning", "content": d["text"]}
+                        elif d["type"] == "delta":
+                            turn_tokens.append(d["text"])
+                            yield {"type": "token", "content": d["text"]}
+
+                    # Tool calling events
+                    if chunk_type == "response.output_item.added":
+                        item = (
+                            getattr(chunk, "item", None)
+                            or (chunk.get("item") if isinstance(chunk, dict) else None)
+                            or getattr(chunk, "output_item", None)
+                        )
+                        if item:
+                            item_type = getattr(item, "type", None) or (
+                                item.get("type") if isinstance(item, dict) else None
+                            )
+                            if item_type == "function_call":
+                                raw_cid = getattr(item, "call_id", None) or (
+                                    item.get("call_id") if isinstance(item, dict) else None
+                                )
+                                call_id = (
+                                    raw_cid
+                                    if isinstance(raw_cid, str) and raw_cid
+                                    else f"call_{uuid.uuid4().hex[:8]}"
+                                )
+                                raw_name = getattr(item, "name", None) or (
+                                    item.get("name") if isinstance(item, dict) else None
+                                )
+                                name = (
+                                    raw_name
+                                    if isinstance(raw_name, str)
+                                    else (
+                                        getattr(item, "_mock_name", "")
+                                        if getattr(item, "_mock_name", None)
+                                        not in ("MagicMock", "mock", None)
+                                        else ""
+                                    )
+                                )
+                                raw_args = getattr(item, "arguments", None) or (
+                                    item.get("arguments") if isinstance(item, dict) else None
+                                )
+                                args = raw_args if isinstance(raw_args, str) else ""
+                                active_tool_call = {
+                                    "call_id": call_id,
+                                    "name": name,
+                                    "arguments": args,
+                                }
+                                tool_calls.append(active_tool_call)
+
+                    elif chunk_type == "response.function_call_arguments.delta":
+                        raw_delta = getattr(chunk, "delta", None) or (
+                            chunk.get("delta") if isinstance(chunk, dict) else None
+                        )
+                        delta = raw_delta if isinstance(raw_delta, str) else ""
+                        if delta:
                             target_tc = None
-                            if cid:
+                            cid = getattr(chunk, "call_id", None) or getattr(chunk, "item_id", None)
+                            if isinstance(cid, str) and cid:
                                 target_tc = next(
                                     (t for t in tool_calls if t["call_id"] == cid), None
                                 )
-                            if not target_tc and active_tool_call:
+                            if not target_tc:
                                 target_tc = active_tool_call
                             if target_tc:
-                                if name:
-                                    target_tc["name"] = name
-                                if args:
-                                    target_tc["arguments"] = args
-                            elif cid or name:
-                                tool_calls.append(
-                                    {
-                                        "call_id": cid or f"call_{uuid.uuid4().hex[:8]}",
-                                        "name": name or "",
-                                        "arguments": args,
-                                    }
+                                target_tc["arguments"] += delta
+
+                    elif chunk_type == "response.function_call_arguments.done":
+                        raw_args = getattr(chunk, "arguments", None) or (
+                            chunk.get("arguments") if isinstance(chunk, dict) else None
+                        )
+                        if isinstance(raw_args, str) and raw_args:
+                            target_tc = None
+                            cid = getattr(chunk, "call_id", None) or getattr(chunk, "item_id", None)
+                            if isinstance(cid, str) and cid:
+                                target_tc = next(
+                                    (t for t in tool_calls if t["call_id"] == cid), None
                                 )
+                            if not target_tc:
+                                target_tc = active_tool_call
+                            if target_tc:
+                                target_tc["arguments"] = raw_args
+
+                    elif chunk_type == "response.output_item.done":
+                        item = (
+                            getattr(chunk, "item", None)
+                            or (chunk.get("item") if isinstance(chunk, dict) else None)
+                            or getattr(chunk, "output_item", None)
+                        )
+                        if item:
+                            item_type = getattr(item, "type", None) or (
+                                item.get("type") if isinstance(item, dict) else None
+                            )
+                            if item_type == "function_call":
+                                raw_cid = getattr(item, "call_id", None) or (
+                                    item.get("call_id") if isinstance(item, dict) else None
+                                )
+                                cid = raw_cid if isinstance(raw_cid, str) else ""
+                                raw_name = getattr(item, "name", None) or (
+                                    item.get("name") if isinstance(item, dict) else None
+                                )
+                                name = (
+                                    raw_name
+                                    if isinstance(raw_name, str)
+                                    else (
+                                        getattr(item, "_mock_name", "")
+                                        if getattr(item, "_mock_name", None)
+                                        not in ("MagicMock", "mock", None)
+                                        else ""
+                                    )
+                                )
+                                raw_args = getattr(item, "arguments", None) or (
+                                    item.get("arguments") if isinstance(item, dict) else None
+                                )
+                                args = raw_args if isinstance(raw_args, str) else ""
+
+                                target_tc = None
+                                if cid:
+                                    target_tc = next(
+                                        (t for t in tool_calls if t["call_id"] == cid), None
+                                    )
+                                if not target_tc and active_tool_call:
+                                    target_tc = active_tool_call
+                                if target_tc:
+                                    if name:
+                                        target_tc["name"] = name
+                                    if args:
+                                        target_tc["arguments"] = args
+                                elif cid or name:
+                                    tool_calls.append(
+                                        {
+                                            "call_id": cid or f"call_{uuid.uuid4().hex[:8]}",
+                                            "name": name or "",
+                                            "arguments": args,
+                                        }
+                                    )
+
+                if step_span is not None and hasattr(step_span, "set_output"):
+                    step_span.set_output(
+                        {
+                            "text_chars": len("".join(turn_tokens)),
+                            "tool_calls_count": len(tool_calls),
+                        }
+                    )
 
             turn_text = "".join(turn_tokens)
             full_synthesized_content += turn_text
@@ -1155,6 +1201,8 @@ class SocraticAgent:
                 "tools": SCHOLARLY_TOOLS,
                 "stream": True,
             }
+            if isinstance(self.openai_client, openai.AsyncOpenAI):
+                call_kwargs["stream_options"] = {"include_usage": True}
             # On the final iteration, prevent further tool calls and force synthesis
             if _iteration == max_tool_iterations - 1:
                 call_kwargs["tool_choice"] = "none"

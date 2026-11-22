@@ -133,7 +133,9 @@ class GraphRAGService:
     ) -> None:
         self.embedding_service = embedding_service
         self.openai_client = openai_client
-        self.ai_tracing = ai_tracing or AITracingService()
+        from api.services.ai_tracing_service import get_ai_tracing_service
+
+        self.ai_tracing = ai_tracing or get_ai_tracing_service()
 
     async def query_graph(
         self,
@@ -202,93 +204,13 @@ class GraphRAGService:
         evidence_chunks: list[dict[str, Any]] = []
         summaries: list[dict[str, Any]] = []
 
-        scoped_folder_ids: list[UUID] | None = None
-        if folder_id is not None:
-            from api.services.folder_service import get_descendant_folder_ids
-
-            descendants = await get_descendant_folder_ids(
-                db, user_id, folder_id, include_subfolders=True
-            )
-            scoped_folder_ids = list(descendants)
-
-        if canonical_mode in ("local", "hybrid"):
-            local_bundle = await self._execute_2_step_cte(
-                db=db,
-                user_id=user_id,
-                query=sanitized_query,
-                query_vec=query_vec,
-                folder_id=folder_id,
-                top_k=clamped_top_k,
-                folder_ids=scoped_folder_ids,
-            )
-            nodes = local_bundle["nodes"]
-            edges = local_bundle["edges"]
-            evidence_chunks = local_bundle["evidence"]
-
-        if canonical_mode in ("global", "hybrid"):
-            global_bundle = await self._execute_global_scan(
-                db=db,
-                user_id=user_id,
-                query_vec=query_vec,
-                folder_id=folder_id,
-                top_k=clamped_top_k,
-                folder_ids=scoped_folder_ids,
-            )
-            summaries = global_bundle["summaries"]
-            if canonical_mode == "global":
-                nodes = global_bundle["hub_nodes"]
-                edges = []
-                evidence_chunks = []
-            else:
-                # Hybrid: merge global hub nodes into local nodes if not already present
-                existing_ids = {n["id"] for n in nodes}
-                for hub in global_bundle["hub_nodes"]:
-                    if hub["id"] not in existing_ids:
-                        nodes.append(hub)
-                        existing_ids.add(hub["id"])
-
-        if canonical_mode == "wiki":
-            wiki_bundle = await self._execute_wiki_scan(
-                db=db,
-                user_id=user_id,
-                query=sanitized_query,
-                query_vec=query_vec,
-                folder_id=folder_id,
-                top_k=clamped_top_k,
-                folder_ids=scoped_folder_ids,
-            )
-            nodes = wiki_bundle["nodes"]
-            edges = wiki_bundle["edges"]
-            evidence_chunks = wiki_bundle["evidence"]
-
-        # Synthesize scholarly answer with structured reasoning trace
-        answer, reasoning_trace = await self._synthesize_answer(
-            query=sanitized_query,
-            mode=canonical_mode,
-            summaries=summaries,
-            nodes=nodes,
-            edges=edges,
-            evidence=evidence_chunks,
-            biblio=None,
-            api_key=effective_api_key,
-            model=effective_model,
-            reasoning_effort=effective_effort,
-        )
-
-        trace_id = f"trace-graph-{uuid4().hex[:8]}"
-
-        subgraph_payload = {
-            "nodes": nodes,
-            "edges": edges,
-            "evidence": evidence_chunks,
-        }
-
-        # Langfuse Tracing Tree
         trace = self.ai_tracing.trace(
             name=f"graphrag_query_{canonical_mode}",
             user_id=user_id,
             input=sanitized_query,
             metadata={
+                "workspace": "graph",
+                "feature": f"graphrag_{canonical_mode}",
                 "mode": canonical_mode,
                 "folder_id": str(folder_id) if folder_id else None,
                 "model": effective_model,
@@ -296,67 +218,143 @@ class GraphRAGService:
                 "byok_used": byok_resolved,
             },
         )
-        with trace:
-            with self.ai_tracing.span(name="admit_turn", input=sanitized_query) as admit_span:
-                admit_span.set_output({"status": "admitted"})
-
+        with trace as root_span:
+            scoped_folder_ids: list[UUID] | None = None
             with self.ai_tracing.span(
-                name="task_decomposer",
+                name="admit_turn",
                 input={"query": sanitized_query, "mode": mode},
-            ) as decomp_span:
-                decomp_span.set_output({"canonical_mode": canonical_mode})
+            ) as admit_span:
+                if folder_id is not None:
+                    from api.services.folder_service import get_descendant_folder_ids
 
-            with self.ai_tracing.span(name="tool_discoverer") as tool_disc_span:
-                with self.ai_tracing.span(name="skills_discovery") as sd_span:
-                    sd_span.set_output(
-                        {
-                            "available_skills": [
-                                "graph_rag",
-                                "knowledge_base",
-                                "wiki",
-                            ]
-                        }
+                    descendants = await get_descendant_folder_ids(
+                        db, user_id, folder_id, include_subfolders=True
                     )
-                cap_name = f"capability:graph_{canonical_mode}"
-                with self.ai_tracing.span(name="skill_router") as sr_span:
-                    sr_span.set_output({"selected_capability": cap_name})
-                tool_disc_span.set_output({"selected_capability": cap_name})
+                    scoped_folder_ids = list(descendants)
+                admit_span.set_output(
+                    {
+                        "status": "admitted",
+                        "canonical_mode": canonical_mode,
+                        "scoped_folders_count": len(scoped_folder_ids) if scoped_folder_ids else 0,
+                    }
+                )
 
-            with self.ai_tracing.span(name="plan_trigger"):
-                with self.ai_tracing.span(name=f"capability:graph_{canonical_mode}"):
-                    with self.ai_tracing.span(name=f"subgraph:graph_{canonical_mode}"):
-                        with self.ai_tracing.span(name=f"graph_{canonical_mode}:retrieve"):
-                            retrieval_input, retrieval_output = (
-                                AITracingService.format_ragflow_retrieval_io(
-                                    question=sanitized_query,
-                                    chunks=evidence_chunks,
-                                    kb_id=str(folder_id) if folder_id else "default",
-                                    kb_name="KnowledgeGraph",
-                                )
-                            )
-                            with self.ai_tracing.retriever(
-                                name="knowledge_base.ragflow",
-                                input=retrieval_input,
-                                output=retrieval_output,
-                            ):
-                                pass
+            with self.ai_tracing.retriever(
+                name=f"graph_{canonical_mode}:retrieve",
+                input={"query": sanitized_query, "top_k": clamped_top_k, "mode": canonical_mode},
+            ) as ret_span:
+                if canonical_mode in ("local", "hybrid"):
+                    local_bundle = await self._execute_2_step_cte(
+                        db=db,
+                        user_id=user_id,
+                        query=sanitized_query,
+                        query_vec=query_vec,
+                        folder_id=folder_id,
+                        top_k=clamped_top_k,
+                        folder_ids=scoped_folder_ids,
+                    )
+                    nodes = local_bundle["nodes"]
+                    edges = local_bundle["edges"]
+                    evidence_chunks = local_bundle["evidence"]
 
-                        with self.ai_tracing.span(
-                            name="synthesize",
-                            input={"query": sanitized_query, "nodes_count": len(nodes)},
-                            output=answer,
-                        ):
-                            pass
+                if canonical_mode in ("global", "hybrid"):
+                    global_bundle = await self._execute_global_scan(
+                        db=db,
+                        user_id=user_id,
+                        query_vec=query_vec,
+                        folder_id=folder_id,
+                        top_k=clamped_top_k,
+                        folder_ids=scoped_folder_ids,
+                    )
+                    summaries = global_bundle["summaries"]
+                    if canonical_mode == "global":
+                        nodes = global_bundle["hub_nodes"]
+                        edges = []
+                        evidence_chunks = []
+                    else:
+                        existing_ids = {n["id"] for n in nodes}
+                        for hub in global_bundle["hub_nodes"]:
+                            if hub["id"] not in existing_ids:
+                                nodes.append(hub)
+                                existing_ids.add(hub["id"])
 
-            with self.ai_tracing.span(
-                name="turn.closing",
-                output={
-                    "status": "completed",
+                if canonical_mode == "wiki":
+                    wiki_bundle = await self._execute_wiki_scan(
+                        db=db,
+                        user_id=user_id,
+                        query=sanitized_query,
+                        query_vec=query_vec,
+                        folder_id=folder_id,
+                        top_k=clamped_top_k,
+                        folder_ids=scoped_folder_ids,
+                    )
+                    nodes = wiki_bundle["nodes"]
+                    edges = wiki_bundle["edges"]
+                    evidence_chunks = wiki_bundle["evidence"]
+
+                _, retrieval_output = AITracingService.format_ragflow_retrieval_io(
+                    question=sanitized_query,
+                    chunks=evidence_chunks,
+                    kb_id=str(folder_id) if folder_id else "default",
+                    kb_name="KnowledgeGraph",
+                )
+                ret_span.set_output(
+                    {
+                        "nodes_count": len(nodes),
+                        "edges_count": len(edges),
+                        "evidence_count": len(evidence_chunks),
+                        "ragflow": retrieval_output,
+                    }
+                )
+
+            with self.ai_tracing.generation(
+                name="graph.synthesize",
+                model=effective_model,
+                input={
+                    "query": sanitized_query,
                     "nodes_count": len(nodes),
                     "edges_count": len(edges),
                 },
-            ):
-                pass
+            ) as synth_span:
+                answer, reasoning_trace = await self._synthesize_answer(
+                    query=sanitized_query,
+                    mode=canonical_mode,
+                    summaries=summaries,
+                    nodes=nodes,
+                    edges=edges,
+                    evidence=evidence_chunks,
+                    biblio=None,
+                    api_key=effective_api_key,
+                    model=effective_model,
+                    reasoning_effort=effective_effort,
+                )
+                synth_span.set_output(answer)
+
+            trace_id = getattr(root_span, "trace_id", None) or f"trace-graph-{uuid4().hex[:8]}"
+            root_span.set_output(
+                {
+                    "status": "completed",
+                    "nodes_count": len(nodes),
+                    "edges_count": len(edges),
+                    "evidence_count": len(evidence_chunks),
+                }
+            )
+            if hasattr(self.ai_tracing, "record_online_scores"):
+                self.ai_tracing.record_online_scores(
+                    {
+                        "retrieval_chunk_count": float(len(evidence_chunks)),
+                        "retrieval_empty": (
+                            1.0 if (len(nodes) == 0 and len(evidence_chunks) == 0) else 0.0
+                        ),
+                    },
+                    trace_id=trace_id,
+                )
+
+        subgraph_payload = {
+            "nodes": nodes,
+            "edges": edges,
+            "evidence": evidence_chunks,
+        }
 
         res_payload: dict[str, Any] = {
             "mode_used": canonical_mode,

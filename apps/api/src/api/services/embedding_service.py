@@ -97,14 +97,32 @@ class EmbeddingService:
             dimensions=self.dimensions,
         )
 
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            try:
-                response = await client.post(url, headers=headers, json=payload)
-                response.raise_for_status()
-                data = response.json()
-            except httpx.HTTPError as err:
-                logger.error("openai_embedding_failed", error=str(err), url=url)
-                raise
+        from api.services.ai_tracing_service import extract_openai_usage, get_ai_tracing_service
 
-        items = sorted(data.get("data", []), key=lambda x: x.get("index", 0))
-        return [item["embedding"] for item in items]
+        ai_tracing = get_ai_tracing_service()
+        with ai_tracing.embedding(
+            name="ingestion.embed",
+            model=self.model,
+            input={"texts_count": len(texts), "dimensions": self.dimensions},
+            metadata={
+                "workspace": "ingestion",
+                "feature": "embedding",
+                "model": self.model,
+                "dimensions": self.dimensions,
+            },
+        ) as emb_span:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                try:
+                    response = await client.post(url, headers=headers, json=payload)
+                    response.raise_for_status()
+                    data = response.json()
+                except httpx.HTTPError as err:
+                    emb_span.record_exception(err)
+                    logger.error("openai_embedding_failed", error=str(err), url=url)
+                    raise
+
+            norm_usage = extract_openai_usage(data)
+            emb_span.set_normalized_usage(norm_usage)
+            items = sorted(data.get("data", []), key=lambda x: x.get("index", 0))
+            emb_span.set_output({"vectors_count": len(items), "dimensions": self.dimensions})
+            return [item["embedding"] for item in items]

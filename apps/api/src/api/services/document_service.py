@@ -343,8 +343,34 @@ class DocumentService:
         Creates its own isolated AsyncSessionLocal database transaction.
         """
         from api.db.session import AsyncSessionLocal
+        from api.services.ai_tracing_service import build_trace_tags
 
-        async with AsyncSessionLocal() as session:
+        with self.ai_tracing.trace(
+            name="ingestion.document.pipeline",
+            user_id=user_id,
+            document_id=document_id,
+            tags=build_trace_tags(workspace="ingestion"),
+            metadata={
+                "workspace": "ingestion",
+                "feature": "parse_document_background",
+                "document_id": str(document_id),
+            },
+        ) as pipeline_span:
+            async with AsyncSessionLocal() as session:
+                await self._run_parse_document_background(
+                    session=session,
+                    document_id=document_id,
+                    user_id=user_id,
+                )
+                pipeline_span.set_output({"document_id": str(document_id), "status": "finished"})
+
+    async def _run_parse_document_background(
+        self,
+        session: AsyncSession,
+        document_id: UUID,
+        user_id: UUID,
+    ) -> None:
+        if True:
             stmt = select(DocumentModel).where(
                 DocumentModel.id == document_id,
                 DocumentModel.user_id == user_id,
