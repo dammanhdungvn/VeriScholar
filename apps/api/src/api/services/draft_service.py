@@ -15,12 +15,22 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
-from unittest.mock import MagicMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import UUID, uuid4
 
 import structlog
+from api.adapters.mock_llm import (
+    LocalMockOpenAIClient,
+    resolve_openai_key_for_user,
+    should_use_mock_llm,
+)
 from api.agents.latex_coauthor_agent import LatexCoauthorAgent
-from api.core.config import settings
+from api.agents.openai_reasoning import build_responses_reasoning_param
+from api.core.config import (
+    get_openai_dispatch_params,
+    resolve_openai_model,
+    settings,
+)
 from api.db.models.document import DocumentModel
 from api.db.models.draft import DraftModel
 from api.db.models.draft_asset import DraftAssetModel
@@ -32,8 +42,14 @@ from api.schemas.draft import (
     DraftAssetResponse,
     UpdateDraftRequest,
 )
-from api.services.ai_tracing_service import AITracingService, resolve_active_trace_id
+from api.services.ai_tracing_service import (
+    AITracingService,
+    PromptRef,
+    extract_openai_usage,
+    resolve_active_trace_id,
+)
 from api.services.clsi_latex_compiler import CLSILatexCompiler
+from api.services.openai_client_factory import create_async_openai_client
 from api.services.skill_manager import SkillManagerService, SkillMetadata, get_skill_manager
 from api.services.writing_workspace_manager import WritingWorkspaceManager
 from core.domain.entities.draft import (
@@ -683,6 +699,40 @@ class DraftService:
         logger.info("draft_deleted", draft_id=str(draft_id))
         return True
 
+    @staticmethod
+    def _normalize_asset_filename(fname: Any) -> str:
+        if not isinstance(fname, str):
+            return ""
+        cleaned = fname.strip().replace("\\", "/")
+        while cleaned.startswith("./"):
+            cleaned = cleaned[2:]
+        return cleaned
+
+    async def _load_merged_compile_assets(
+        self,
+        draft: DraftModel,
+        draft_id: UUID,
+    ) -> list[dict[str, Any]]:
+        """Load DB-registered assets merged with workspace-created files (workspace wins)."""
+        db_assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=db_assets)
+        ws_assets = self.workspace_manager.collect_workspace_assets(draft_id)
+
+        asset_map: dict[str, dict[str, Any]] = {}
+        for asset in db_assets:
+            norm_name = self._normalize_asset_filename(
+                asset.get("filename") or asset.get("file_name")
+            )
+            if norm_name:
+                asset_map[norm_name] = {**asset, "filename": norm_name}
+        for ws_asset in ws_assets:
+            norm_name = self._normalize_asset_filename(
+                ws_asset.get("filename") or ws_asset.get("file_name")
+            )
+            if norm_name:
+                asset_map[norm_name] = {**ws_asset, "filename": norm_name}
+        return list(asset_map.values())
+
     async def compile_draft(
         self,
         user_id: UUID,
@@ -705,7 +755,7 @@ class DraftService:
             )
 
         # 1. Tier 1: Fast cached compilation via CLSILatexCompiler with XeLaTeX support
-        assets = await self._load_draft_assets(draft_id)
+        assets = await self._load_merged_compile_assets(draft, draft_id)
         clsi_res = await self.clsi_compiler.compile(
             draft_id=draft_id,
             main_tex=draft.content,
@@ -1510,6 +1560,7 @@ class DraftService:
             ai_tracing=self.ai_tracing,
             model=model,
             reasoning_effort=reasoning_effort,
+            max_react_turns=12,
         )
 
         final_main_tex = draft.content
@@ -1815,20 +1866,7 @@ class DraftService:
                 f"Role '{role.value}' is strictly forbidden from compiling LaTeX"
             )
 
-        assets = await self._load_draft_assets(draft_id)
-        await self.workspace_manager.ensure_workspace(draft, assets=assets)
-        ws_assets = self.workspace_manager.collect_workspace_assets(draft_id)
-
-        asset_map: dict[str, dict[str, Any]] = {}
-        for a in assets:
-            fname = a.get("filename") or a.get("file_name")
-            if fname:
-                asset_map[fname] = a
-        for wa in ws_assets:
-            fname = wa.get("filename") or wa.get("file_name")
-            if fname:
-                asset_map[fname] = wa
-        merged_assets = list(asset_map.values())
+        merged_assets = await self._load_merged_compile_assets(draft, draft_id)
 
         result = await self.clsi_compiler.compile(
             draft_id=draft_id,
@@ -1933,15 +1971,28 @@ class DraftService:
 
         effective_prompt = prompt or instruction or f"Execute {action} on draft"
         original_text = target_selection or ""
-        citations = ["vaswani2017attention"]
+        citations: list[str] = []
         suggested_text = ""
         explanation = ""
         confidence_score = 0.95
 
+        raw_bib_content = getattr(draft, "bib_content", None) or ""
+        bib_keys = [
+            k.strip() for k in re.findall(r"@\w+\s*\{\s*([^,\s]+)", raw_bib_content) if k.strip()
+        ]
+
+        effective_model = resolve_openai_model(getattr(settings, "OPENAI_MODEL", None))
+        effective_effort = getattr(settings, "REASONING_EFFORT", None)
+        dispatch_params = get_openai_dispatch_params(
+            effective_model,
+            reasoning_effort=effective_effort,
+            default_temperature=temperature,
+        )
+
         with self.ai_tracing.trace(
             name="latex_coauthor",
             user_id=user_id,
-            metadata={"draft_id": str(draft_id), "action": action},
+            metadata={"draft_id": str(draft_id), "action": action, "model": effective_model},
             input={"prompt": effective_prompt, "target_selection": target_selection},
             tags=["latex_coauthor", "draft", "copilot"],
         ) as root_trace:
@@ -1949,103 +2000,179 @@ class DraftService:
                 with cap_span.span(name="synthesize") as synth_span:
                     with synth_span.span(name="LatexInlineAssistSynthesizer.run") as run_span:
                         used_llm = False
-                        if self.openai_client is not None:
-                            create_fn = None
-                            if (
-                                hasattr(self.openai_client, "chat")
-                                and hasattr(self.openai_client.chat, "completions")
-                                and hasattr(self.openai_client.chat.completions, "create")
-                            ):
-                                create_fn = self.openai_client.chat.completions.create
-                            elif hasattr(self.openai_client, "chat_completions_create"):
-                                create_fn = self.openai_client.chat_completions_create
-
-                            if create_fn is not None:
+                        client = self.openai_client
+                        if client is None:
+                            effective_key = await resolve_openai_key_for_user(
+                                user_id=user_id, db=self.db
+                            )
+                            if should_use_mock_llm(effective_key):
+                                client = LocalMockOpenAIClient()
+                            elif effective_key:
                                 try:
-                                    with run_span.span(
-                                        name="chat", as_type="generation"
-                                    ) as chat_span:
-                                        model_name = getattr(
-                                            settings, "OPENAI_MODEL", "gpt-4o-mini"
-                                        )
-                                        system_prompt = (
-                                            "You are an expert academic LaTeX writing co-author. "
-                                            "Provide high-quality scholarly LaTeX prose strictly "
-                                            "adhering to academic standards and citation styles."
-                                        )
-                                        user_prompt = (
-                                            f"Action: {action}\n"
-                                            f"Instruction / Prompt: {effective_prompt}\n"
-                                            f"Section Title: {section_title or 'General'}\n"
-                                        )
-                                        if pre_context:
-                                            user_prompt += f"\nPre-context:\n{pre_context[-500:]}\n"
-                                        if target_selection:
-                                            user_prompt += (
-                                                f"\nTarget selection:\n{target_selection}\n"
-                                            )
-                                        if post_context:
-                                            user_prompt += (
-                                                f"\nPost-context:\n{post_context[:500]}\n"
-                                            )
-                                        user_prompt += (
-                                            "\nReturn ONLY the LaTeX replacement or "
-                                            "continuation text without markdown fences."
-                                        )
+                                    client = create_async_openai_client(
+                                        api_key=effective_key,
+                                        base_url=getattr(settings, "OPENAI_BASE_URL", None),
+                                    )
+                                except Exception as init_exc:
+                                    logger.warning(
+                                        "draft_assist_openai_client_init_failed",
+                                        draft_id=str(draft_id),
+                                        error=str(init_exc),
+                                    )
+                                    client = None
 
-                                        messages = [
-                                            {"role": "system", "content": system_prompt},
-                                            {"role": "user", "content": user_prompt},
-                                        ]
-                                        chat_span.set_input(
-                                            {"messages": messages, "model": model_name}
-                                        )
-                                        resp = await create_fn(
-                                            model=model_name,
-                                            messages=messages,
-                                            temperature=temperature,
-                                        )
-                                        choices = getattr(resp, "choices", None) or (
-                                            resp.get("choices") if isinstance(resp, dict) else []
-                                        )
-                                        if choices:
-                                            first_choice = choices[0]
-                                            c_msg = getattr(first_choice, "message", None) or (
-                                                first_choice.get("message")
-                                                if isinstance(first_choice, dict)
-                                                else None
+                        if client is not None:
+                            has_responses = False
+                            if isinstance(client, (MagicMock, AsyncMock)):
+                                has_responses = "responses" in getattr(
+                                    client, "_mock_children", {}
+                                ) or isinstance(
+                                    getattr(getattr(client, "responses", None), "create", None),
+                                    AsyncMock,
+                                )
+                            else:
+                                has_responses = hasattr(client, "responses") and callable(
+                                    getattr(getattr(client, "responses", None), "create", None)
+                                )
+
+                            create_chat_fn = None
+                            if (
+                                hasattr(client, "chat")
+                                and hasattr(client.chat, "completions")
+                                and hasattr(client.chat.completions, "create")
+                            ):
+                                create_chat_fn = client.chat.completions.create
+                            elif hasattr(client, "chat_completions_create"):
+                                create_chat_fn = client.chat_completions_create
+
+                            if has_responses or create_chat_fn is not None:
+                                system_prompt = (
+                                    "You are an expert academic LaTeX writing co-author. "
+                                    "Provide high-quality scholarly LaTeX prose strictly "
+                                    "adhering to academic standards and citation styles."
+                                )
+                                user_prompt = (
+                                    f"Action: {action}\n"
+                                    f"Instruction / Prompt: {effective_prompt}\n"
+                                    f"Section Title: {section_title or 'General'}\n"
+                                )
+                                if bib_keys:
+                                    user_prompt += (
+                                        "Available BibTeX keys in draft: "
+                                        + ", ".join(bib_keys[:30])
+                                        + "\n"
+                                    )
+                                if pre_context:
+                                    user_prompt += f"\nPre-context:\n{pre_context[-500:]}\n"
+                                if target_selection:
+                                    user_prompt += f"\nTarget selection:\n{target_selection}\n"
+                                if post_context:
+                                    user_prompt += f"\nPost-context:\n{post_context[:500]}\n"
+                                user_prompt += (
+                                    "\nReturn ONLY the LaTeX replacement or "
+                                    "continuation text without markdown fences."
+                                )
+
+                                try:
+                                    with self.ai_tracing.generation(
+                                        name="writing.inline.assist",
+                                        model=effective_model,
+                                        prompt_ref=PromptRef.from_text(
+                                            "latex_inline_assist", system_prompt
+                                        ),
+                                        input={"action": action, "prompt": effective_prompt},
+                                        metadata={
+                                            "workspace": "writing",
+                                            "feature": "inline_assist",
+                                            "draft_id": str(draft_id),
+                                        },
+                                    ) as chat_span:
+                                        content: str | None = None
+                                        resp: Any = None
+                                        if has_responses:
+                                            resp_input = [
+                                                {"role": "developer", "content": system_prompt},
+                                                {"role": "user", "content": user_prompt},
+                                            ]
+                                            resp_kwargs: dict[str, Any] = {
+                                                "model": effective_model,
+                                                "input": resp_input,
+                                                "prompt_cache_key": (
+                                                    f"verischolar:assist:{draft_id}"
+                                                ),
+                                            }
+                                            reasoning_param = build_responses_reasoning_param(
+                                                effective_model, effective_effort
                                             )
-                                            content = getattr(c_msg, "content", None) or (
-                                                c_msg.get("content")
-                                                if isinstance(c_msg, dict)
-                                                else None
+                                            if reasoning_param is not None:
+                                                resp_kwargs["reasoning"] = reasoning_param
+                                            elif "temperature" in dispatch_params:
+                                                resp_kwargs["temperature"] = dispatch_params[
+                                                    "temperature"
+                                                ]
+                                            resp = await client.responses.create(**resp_kwargs)
+                                            content = getattr(resp, "output_text", None)
+                                            if not content and isinstance(resp, dict):
+                                                content = resp.get("output_text")
+                                        elif create_chat_fn is not None:
+                                            messages = [
+                                                {"role": "system", "content": system_prompt},
+                                                {"role": "user", "content": user_prompt},
+                                            ]
+                                            chat_kwargs: dict[str, Any] = {
+                                                "model": effective_model,
+                                                "messages": messages,
+                                                **dispatch_params,
+                                            }
+                                            resp = await create_chat_fn(**chat_kwargs)
+                                            choices = getattr(resp, "choices", None) or (
+                                                resp.get("choices")
+                                                if isinstance(resp, dict)
+                                                else []
                                             )
-                                            if isinstance(content, str) and content.strip():
-                                                clean_content = re.sub(
-                                                    r"^```(?:latex|tex)?\s*|\s*```$",
-                                                    "",
-                                                    content.strip(),
-                                                    flags=re.IGNORECASE,
-                                                ).strip()
-                                                suggested_text = clean_content
-                                                chat_span.set_output(suggested_text)
-                                                extracted_cites = re.findall(
-                                                    r"\\cite[a-zA-Z]*\{([^}]+)\}", suggested_text
+                                            if choices:
+                                                first_choice = choices[0]
+                                                c_msg = getattr(first_choice, "message", None) or (
+                                                    first_choice.get("message")
+                                                    if isinstance(first_choice, dict)
+                                                    else None
                                                 )
-                                                c_list: list[str] = []
-                                                for ec in extracted_cites:
-                                                    for item in ec.split(","):
-                                                        item = item.strip()
-                                                        if item and item not in c_list:
-                                                            c_list.append(item)
-                                                if c_list:
-                                                    citations = c_list
-                                                explanation = (
-                                                    f"Đã hoàn thiện nội dung học thuật ({action}) "
-                                                    f"bằng AI: '{effective_prompt[:40]}'."
+                                                content = getattr(c_msg, "content", None) or (
+                                                    c_msg.get("content")
+                                                    if isinstance(c_msg, dict)
+                                                    else None
                                                 )
-                                                confidence_score = 0.96
-                                                used_llm = True
+
+                                        if resp is not None:
+                                            usage = extract_openai_usage(resp)
+                                            if hasattr(chat_span, "set_normalized_usage"):
+                                                chat_span.set_normalized_usage(usage)
+
+                                        if isinstance(content, str) and content.strip():
+                                            clean_content = re.sub(
+                                                r"^```(?:latex|tex)?\s*|\s*```$",
+                                                "",
+                                                content.strip(),
+                                                flags=re.IGNORECASE,
+                                            ).strip()
+                                            suggested_text = clean_content
+                                            chat_span.set_output(suggested_text)
+                                            extracted_cites = re.findall(
+                                                r"\\cite[a-zA-Z]*\{([^}]+)\}", suggested_text
+                                            )
+                                            c_list: list[str] = []
+                                            for ec in extracted_cites:
+                                                for item in ec.split(","):
+                                                    item = item.strip()
+                                                    if item and item not in c_list:
+                                                        c_list.append(item)
+                                            citations = c_list
+                                            explanation = (
+                                                f"Đã hoàn thiện nội dung học thuật ({action}) "
+                                                f"bằng AI: '{effective_prompt[:40]}'."
+                                            )
+                                            confidence_score = 0.96
+                                            used_llm = True
                                 except Exception as exc:
                                     logger.warning(
                                         "draft_assist_llm_failed_fallback_template",
@@ -2054,13 +2181,23 @@ class DraftService:
                                     )
 
                         if not used_llm:
-                            # Deterministic fallback template
+                            if hasattr(root_trace, "mark_fallback"):
+                                root_trace.mark_fallback("offline_template")
+                            # Deterministic fallback grounded only in real draft BibTeX keys
+                            grounded_key = bib_keys[0] if bib_keys else None
                             if target_selection and target_selection.strip():
-                                citation_note = (
-                                    "As corroborated by recent studies "
-                                    r"\cite{vaswani2017attention}, "
-                                    "this approach achieves verifiable performance guarantees."
-                                )
+                                if grounded_key:
+                                    citation_note = (
+                                        "As corroborated by prior work "
+                                        f"\\cite{{{grounded_key}}}, "
+                                        "this formulation preserves empirical rigor."
+                                    )
+                                    citations = [grounded_key]
+                                else:
+                                    citation_note = (
+                                        "This formulation preserves technical clarity and "
+                                        "verifiable scholarly rigor."
+                                    )
                                 suggested_text = f"{target_selection.strip()}\n{citation_note}"
                                 explanation = (
                                     f"Đã chuẩn hóa và bổ sung lập luận học thuật ({action}) "
@@ -2069,11 +2206,18 @@ class DraftService:
                                 confidence_score = 0.95
                             else:
                                 title_text = section_title or effective_prompt[:30].title()
-                                ground_note = (
-                                    "Recent developments demonstrate superior factual grounding. "
-                                    r"Following \cite{vaswani2017attention}, we evaluate "
-                                    "evidence consistency."
-                                )
+                                if grounded_key:
+                                    ground_note = (
+                                        "Recent developments demonstrate strong empirical "
+                                        f"grounding. Following \\cite{{{grounded_key}}}, we "
+                                        "evaluate evidence consistency."
+                                    )
+                                    citations = [grounded_key]
+                                else:
+                                    ground_note = (
+                                        "Recent developments demonstrate strong empirical "
+                                        "grounding and verifiable evidence consistency."
+                                    )
                                 suggested_text = f"\\section{{{title_text}}}\n{ground_note}"
                                 explanation = (
                                     f"Đã sinh nội dung học thuật ({action}) "

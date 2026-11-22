@@ -20,12 +20,14 @@ from uuid import UUID, uuid4
 import httpx
 import structlog
 from api.core.config import get_openai_dispatch_params, resolve_openai_model, settings
+from api.db.models.chunk import DocumentChunkModel
+from api.db.models.document import DocumentModel
 from api.db.models.graph import FolderCommunitySummaryModel
 from api.services.ai_tracing_service import AITracingService
 from api.services.embedding_service import EmbeddingService
 from api.services.graph_community_service import GraphCommunityService
 from fastapi import HTTPException, status
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = structlog.get_logger("api.services.graph_rag")
@@ -622,6 +624,309 @@ class GraphRAGService:
             n["community_id"] = node_to_comm.get(n["id"], 0)
 
         return {"nodes": nodes, "edges": edges, "evidence": evidence}
+
+    async def retrieve_writing_evidence(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        query: str,
+        top_k: int = 6,
+        folder_id: UUID | None = None,
+    ) -> list[dict[str, Any]]:
+        """Retrieve grounded library chunks and citation hints without LLM synthesis."""
+        clamped_top_k = max(1, min(20, top_k))
+        sanitized_query = (query or "").strip()
+
+        def _build_citation_hint_and_bibtex(
+            *,
+            title: str | None,
+            authors: Any,
+            year: int | str | None,
+            doc_id_str: str,
+        ) -> tuple[str, str]:
+            first_author_last = "scholar"
+            author_list: list[str] = []
+            if isinstance(authors, list):
+                author_list = [str(a).strip() for a in authors if str(a).strip()]
+            elif isinstance(authors, str) and authors.strip():
+                author_list = [a.strip() for a in re.split(r"\s+and\s+|;", authors) if a.strip()]
+
+            if author_list:
+                first_author = author_list[0]
+                if "," in first_author:
+                    last_raw = first_author.split(",", 1)[0].strip()
+                else:
+                    parts = first_author.split()
+                    last_raw = parts[-1] if parts else first_author
+                cleaned_last = re.sub(r"[^a-zA-Z0-9]", "", last_raw).lower()
+                if cleaned_last:
+                    first_author_last = cleaned_last
+
+            year_str = str(year).strip() if year else ""
+            stop_words = {"a", "an", "the", "of", "on", "in", "for", "to", "and", "with", "by"}
+            title_words = [re.sub(r"[^a-zA-Z0-9]", "", w).lower() for w in (title or "").split()]
+            title_words = [w for w in title_words if w]
+            first_word = next(
+                (w for w in title_words if w not in stop_words),
+                title_words[0] if title_words else f"doc{doc_id_str[:6]}",
+            )
+            citation_key_hint = f"{first_author_last}{year_str}{first_word}"
+
+            if title or author_list or year_str:
+                author_bib = " and ".join(author_list) if author_list else "Unknown"
+                title_bib = (title or "Untitled Paper").replace("{", "").replace("}", "")
+                year_bib = year_str or "n.d."
+                bibtex_entry = (
+                    f"@article{{{citation_key_hint}, "
+                    f"author={{{author_bib}}}, "
+                    f"title={{{title_bib}}}, "
+                    f"year={{{year_bib}}}}}"
+                )
+            else:
+                bibtex_entry = ""
+
+            return citation_key_hint, bibtex_entry
+
+        with self.ai_tracing.retriever(
+            name="writing.library_evidence",
+            input={
+                "query": sanitized_query,
+                "top_k": clamped_top_k,
+                "folder_id": str(folder_id) if folder_id else None,
+            },
+        ) as ret_span:
+            scoped_folder_ids: list[UUID] | None = None
+            if folder_id is not None:
+                try:
+                    from api.services.folder_service import get_descendant_folder_ids
+
+                    descendants = await get_descendant_folder_ids(
+                        db, user_id, folder_id, include_subfolders=True
+                    )
+                    scoped_folder_ids = list(descendants) if descendants else [folder_id]
+                except Exception as err:
+                    logger.warning("writing_evidence_folder_scope_failed", error=str(err))
+                    scoped_folder_ids = [folder_id]
+
+            query_vec: list[float] | None = None
+            if self.embedding_service is not None and sanitized_query:
+                try:
+                    vec = await self.embedding_service.get_embedding(sanitized_query)
+                    if (
+                        isinstance(vec, list)
+                        and vec
+                        and all(isinstance(v, (int, float)) for v in vec)
+                    ):
+                        query_vec = vec
+                except Exception as err:
+                    logger.warning("writing_evidence_embedding_failed", error=str(err))
+
+            base_filters: list[Any] = [
+                DocumentModel.user_id == user_id,
+                DocumentChunkModel.user_id == user_id,
+            ]
+            if scoped_folder_ids is not None:
+                base_filters.append(DocumentModel.folder_id.in_(scoped_folder_ids))
+
+            tokens = [t for t in re.findall(r"[A-Za-z0-9_\-]{2,}", sanitized_query)[:8]]
+            chunk_rows: list[Any] = []
+
+            if query_vec is not None:
+                try:
+                    dist_expr = DocumentChunkModel.embedding.cosine_distance(query_vec)
+                    vec_stmt = (
+                        select(
+                            DocumentChunkModel.id,
+                            DocumentChunkModel.document_id,
+                            DocumentChunkModel.page_number,
+                            DocumentChunkModel.content,
+                            DocumentModel.title,
+                            DocumentModel.authors,
+                            DocumentModel.publication_year,
+                            (1 - dist_expr).label("score"),
+                        )
+                        .join(DocumentModel, DocumentChunkModel.document_id == DocumentModel.id)
+                        .where(*base_filters, DocumentChunkModel.embedding.isnot(None))
+                        .order_by(dist_expr)
+                        .limit(clamped_top_k * 2)
+                    )
+                    vec_res = await db.execute(vec_stmt)
+                    chunk_rows.extend(vec_res.all() if hasattr(vec_res, "all") else [])
+                except Exception as err:
+                    logger.warning("writing_evidence_vector_query_failed", error=str(err))
+
+            if len(chunk_rows) < clamped_top_k:
+                try:
+                    lex_stmt = (
+                        select(
+                            DocumentChunkModel.id,
+                            DocumentChunkModel.document_id,
+                            DocumentChunkModel.page_number,
+                            DocumentChunkModel.content,
+                            DocumentModel.title,
+                            DocumentModel.authors,
+                            DocumentModel.publication_year,
+                        )
+                        .join(DocumentModel, DocumentChunkModel.document_id == DocumentModel.id)
+                        .where(*base_filters)
+                    )
+                    if tokens:
+                        kw_filters = [
+                            DocumentChunkModel.content.ilike(f"%{tok}%") for tok in tokens
+                        ] + [DocumentModel.title.ilike(f"%{tok}%") for tok in tokens]
+                        lex_stmt = lex_stmt.where(or_(*kw_filters))
+                    lex_stmt = lex_stmt.limit(clamped_top_k * 2)
+                    lex_res = await db.execute(lex_stmt)
+                    chunk_rows.extend(lex_res.all() if hasattr(lex_res, "all") else [])
+                except Exception as err:
+                    logger.warning("writing_evidence_lexical_query_failed", error=str(err))
+
+            cte_bundle: dict[str, Any] = {"nodes": [], "edges": [], "evidence": []}
+            try:
+                cte_bundle = await self._execute_2_step_cte(
+                    db=db,
+                    user_id=user_id,
+                    query=sanitized_query,
+                    query_vec=query_vec,
+                    folder_id=folder_id,
+                    top_k=clamped_top_k,
+                    folder_ids=scoped_folder_ids,
+                )
+            except Exception as err:
+                logger.warning("writing_evidence_cte_failed", error=str(err))
+
+            doc_meta_by_id: dict[str, dict[str, Any]] = {}
+            for node in cte_bundle.get("nodes", []):
+                if not isinstance(node, dict):
+                    continue
+                node_doc_id = node.get("document_id") or (
+                    node.get("id") if node.get("type") == "Paper" else None
+                )
+                if not node_doc_id:
+                    continue
+                node_meta = node.get("metadata") or {}
+                doc_meta_by_id.setdefault(
+                    str(node_doc_id),
+                    {
+                        "title": node.get("name") or node_meta.get("title"),
+                        "authors": node_meta.get("authors"),
+                        "year": node_meta.get("year"),
+                    },
+                )
+
+            candidates: dict[tuple[str, str, int], dict[str, Any]] = {}
+
+            def _field(obj: Any, name: str, default: Any = None) -> Any:
+                if isinstance(obj, dict):
+                    return obj.get(name, default)
+                return getattr(obj, name, default)
+
+            for row in chunk_rows:
+                cid = str(_field(row, "id", "") or "")
+                did = str(_field(row, "document_id", "") or "")
+                page_raw = _field(row, "page_number", 1)
+                page_num = int(page_raw) if page_raw is not None else 1
+                content = str(_field(row, "content", "") or "").strip()
+                if not cid or not content:
+                    continue
+
+                title = _field(row, "title")
+                authors = _field(row, "authors")
+                year = _field(row, "publication_year")
+                if did:
+                    existing_meta = doc_meta_by_id.setdefault(did, {})
+                    if title and not existing_meta.get("title"):
+                        existing_meta["title"] = title
+                    if authors and not existing_meta.get("authors"):
+                        existing_meta["authors"] = authors
+                    if year and not existing_meta.get("year"):
+                        existing_meta["year"] = year
+
+                raw_score = _field(row, "score", None)
+                if isinstance(raw_score, (int, float)):
+                    score_val = max(0.0, min(1.0, float(raw_score)))
+                else:
+                    haystack = f"{title or ''} {content}".lower()
+                    hits = sum(1 for tok in tokens if tok.lower() in haystack)
+                    score_val = 0.5 + 0.4 * (hits / max(1, len(tokens))) if tokens else 0.5
+
+                key = (did, cid, page_num)
+                if key not in candidates or score_val > candidates[key]["score"]:
+                    candidates[key] = {
+                        "chunk_id": cid,
+                        "document_id": did,
+                        "document_title": title,
+                        "authors": authors,
+                        "year": year,
+                        "page_number": page_num,
+                        "excerpt": content,
+                        "score": score_val,
+                    }
+
+            for ev in cte_bundle.get("evidence", []):
+                if not isinstance(ev, dict):
+                    continue
+                cid = str(ev.get("chunk_id") or "")
+                did = str(ev.get("document_id") or "")
+                page_raw = ev.get("page_number", 1)
+                page_num = int(page_raw) if page_raw is not None else 1
+                excerpt = str(ev.get("chunk_text") or "").strip()
+                if not cid or not excerpt:
+                    continue
+
+                key = (did, cid, page_num)
+                meta = doc_meta_by_id.get(did, {})
+                if key in candidates:
+                    candidates[key]["score"] = min(1.0, candidates[key]["score"] + 0.05)
+                    if not candidates[key].get("document_title") and meta.get("title"):
+                        candidates[key]["document_title"] = meta.get("title")
+                    if not candidates[key].get("authors") and meta.get("authors"):
+                        candidates[key]["authors"] = meta.get("authors")
+                    if not candidates[key].get("year") and meta.get("year"):
+                        candidates[key]["year"] = meta.get("year")
+                else:
+                    candidates[key] = {
+                        "chunk_id": cid,
+                        "document_id": did,
+                        "document_title": meta.get("title"),
+                        "authors": meta.get("authors"),
+                        "year": meta.get("year"),
+                        "page_number": page_num,
+                        "excerpt": excerpt,
+                        "score": 0.72,
+                    }
+
+            ranked = sorted(candidates.values(), key=lambda c: c["score"], reverse=True)[
+                :clamped_top_k
+            ]
+            results: list[dict[str, Any]] = []
+            for item in ranked:
+                did = item["document_id"]
+                meta = doc_meta_by_id.get(did, {})
+                title = item.get("document_title") or meta.get("title")
+                authors = item.get("authors") or meta.get("authors")
+                year = item.get("year") or meta.get("year")
+                cite_hint, bib_entry = _build_citation_hint_and_bibtex(
+                    title=title,
+                    authors=authors,
+                    year=year,
+                    doc_id_str=did,
+                )
+                results.append(
+                    {
+                        "chunk_id": item["chunk_id"],
+                        "document_id": did,
+                        "document_title": title or "Untitled Paper",
+                        "page_number": item["page_number"],
+                        "citation_key_hint": cite_hint,
+                        "bibtex_entry": bib_entry,
+                        "excerpt": item["excerpt"][:1200],
+                        "score": round(float(item["score"]), 4),
+                    }
+                )
+
+            ret_span.set_output({"evidence_count": len(results)})
+            return results
 
     async def retrieve_subgraph(
         self,

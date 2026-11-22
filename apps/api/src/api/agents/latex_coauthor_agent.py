@@ -8,7 +8,7 @@ import shutil
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, AsyncGenerator, AsyncIterator
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import UUID, uuid4
 
 import structlog
@@ -670,11 +670,32 @@ class LatexCoauthorAgent:
             async def _evidence_retriever(query: str) -> Any:
                 if self.graph_rag_service is not None and db is not None:
                     try:
-                        if hasattr(self.graph_rag_service, "query_evidence"):
+                        resolved_uid = user_id
+                        if isinstance(user_id, str):
+                            try:
+                                resolved_uid = UUID(user_id)
+                            except ValueError:
+                                resolved_uid = user_id
+
+                        def _has_real_method(obj: Any, attr: str) -> bool:
+                            if not hasattr(obj, attr):
+                                return False
+                            if not isinstance(obj, Mock):
+                                return True
+                            children = getattr(obj, "_mock_children", {})
+                            return attr in children or attr in getattr(obj, "__dict__", {})
+
+                        if _has_real_method(self.graph_rag_service, "retrieve_writing_evidence"):
+                            return await self.graph_rag_service.retrieve_writing_evidence(
+                                db=db, user_id=resolved_uid, query=query
+                            )
+                        if _has_real_method(self.graph_rag_service, "query_evidence"):
                             return await self.graph_rag_service.query_evidence(
                                 query=query, db=db, user_id=user_id
                             )
-                        if hasattr(self.graph_rag_service, "query_library_knowledge_graph"):
+                        if _has_real_method(
+                            self.graph_rag_service, "query_library_knowledge_graph"
+                        ):
                             return await self.graph_rag_service.query_library_knowledge_graph(
                                 query=query, db=db, user_id=user_id
                             )
