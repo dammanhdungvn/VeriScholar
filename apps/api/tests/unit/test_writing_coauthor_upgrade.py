@@ -307,3 +307,98 @@ async def test_stream_chat_assist_passes_max_react_turns_12(monkeypatch, tmp_pat
 
     assert captured_turns == [12]
     assert any((e.get("type") or e.get("event")) == "done" for e in events)
+
+
+@pytest.mark.asyncio
+async def test_assist_draft_reused_chat_only_mock_does_not_mutate_responses(monkeypatch):
+    """Reused MagicMock/AsyncMock configured only for chat.completions.create works across repeated calls."""
+    monkeypatch.setattr(settings, "OPENAI_MODEL", "gpt-6-luna")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", SecretStr("sk-test-key"))
+
+    draft = SimpleNamespace(
+        id=uuid4(),
+        user_id=uuid4(),
+        content="Draft",
+        bib_content="@article{dao2022flashattention, title={FlashAttention}, year={2022}}",
+        version=1,
+    )
+
+    for mock_cls in (MagicMock, AsyncMock):
+        mock_client = mock_cls()
+        choice = SimpleNamespace(
+            message=SimpleNamespace(content="Polished prose \\cite{dao2022flashattention}.")
+        )
+        mock_client.chat.completions.create = AsyncMock(
+            return_value=SimpleNamespace(
+                choices=[choice],
+                usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+            )
+        )
+
+        service = DraftService(db=MagicMock(), openai_client=mock_client)
+        service.get_user_draft_role = AsyncMock(return_value=(draft, DraftRole.OWNER))
+
+        for _ in range(2):
+            _orig, suggested, _expl, _conf, citations = await service.assist_draft(
+                user_id=draft.user_id,
+                draft_id=draft.id,
+                action="polish",
+                target_selection="Draft text",
+            )
+            assert "Polished prose" in suggested
+            assert citations == ["dao2022flashattention"]
+            assert "responses" not in getattr(mock_client, "_mock_children", {})
+
+        assert mock_client.chat.completions.create.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_retrieve_writing_evidence_unicode_tokens_and_empty_query_guard(monkeypatch):
+    """Vietnamese Unicode queries preserve diacritics; empty/punctuation queries do not return unfiltered chunks."""
+    user_id = uuid4()
+    doc_id = uuid4()
+    chunk_id = uuid4()
+
+    service = GraphRAGService()
+    monkeypatch.setattr(
+        service,
+        "_execute_2_step_cte",
+        AsyncMock(return_value={"nodes": [], "edges": [], "evidence": []}),
+    )
+
+    vi_row = SimpleNamespace(
+        id=chunk_id,
+        document_id=doc_id,
+        page_number=2,
+        content="Phương pháp tối ưu hóa bộ nhớ GPU cho mô hình ngôn ngữ lớn.",
+        title="Nghiên cứu tối ưu hóa suy luận",
+        authors=["Nguyen An"],
+        publication_year=2025,
+    )
+    mock_db = AsyncMock()
+    exec_res = MagicMock()
+    exec_res.all.return_value = [vi_row]
+    mock_db.execute = AsyncMock(return_value=exec_res)
+
+    # 1. Vietnamese query with diacritics must match and NOT treat tokens as empty
+    vi_evidence = await service.retrieve_writing_evidence(
+        db=mock_db,
+        user_id=user_id,
+        query="tối ưu hóa",
+        top_k=5,
+    )
+    assert len(vi_evidence) == 1
+    assert "tối ưu hóa" in vi_evidence[0]["excerpt"]
+    assert vi_evidence[0]["score"] > 0.5
+    assert mock_db.execute.await_count == 1
+
+    # 2. Empty / punctuation-only query without embeddings must NOT run an unfiltered table scan
+    mock_db.execute.reset_mock()
+    empty_evidence = await service.retrieve_writing_evidence(
+        db=mock_db,
+        user_id=user_id,
+        query="   ... !!!  ",
+        top_k=5,
+    )
+    assert empty_evidence == []
+    assert mock_db.execute.await_count == 0

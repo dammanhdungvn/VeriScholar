@@ -728,8 +728,16 @@ class GraphRAGService:
             if scoped_folder_ids is not None:
                 base_filters.append(DocumentModel.folder_id.in_(scoped_folder_ids))
 
-            tokens = [t for t in re.findall(r"[A-Za-z0-9_\-]{2,}", sanitized_query)[:8]]
+            tokens = [
+                t
+                for t in re.findall(r"[^\W_]+(?:-[^\W_]+)*", sanitized_query, flags=re.UNICODE)
+                if len(t) >= 2
+            ][:8]
             chunk_rows: list[Any] = []
+
+            if query_vec is None and not tokens:
+                ret_span.set_output({"evidence_count": 0})
+                return []
 
             if query_vec is not None:
                 try:
@@ -755,8 +763,11 @@ class GraphRAGService:
                 except Exception as err:
                     logger.warning("writing_evidence_vector_query_failed", error=str(err))
 
-            if len(chunk_rows) < clamped_top_k:
+            if len(chunk_rows) < clamped_top_k and tokens:
                 try:
+                    kw_filters = [
+                        DocumentChunkModel.content.ilike(f"%{tok}%") for tok in tokens
+                    ] + [DocumentModel.title.ilike(f"%{tok}%") for tok in tokens]
                     lex_stmt = (
                         select(
                             DocumentChunkModel.id,
@@ -768,14 +779,9 @@ class GraphRAGService:
                             DocumentModel.publication_year,
                         )
                         .join(DocumentModel, DocumentChunkModel.document_id == DocumentModel.id)
-                        .where(*base_filters)
+                        .where(*base_filters, or_(*kw_filters))
+                        .limit(clamped_top_k * 2)
                     )
-                    if tokens:
-                        kw_filters = [
-                            DocumentChunkModel.content.ilike(f"%{tok}%") for tok in tokens
-                        ] + [DocumentModel.title.ilike(f"%{tok}%") for tok in tokens]
-                        lex_stmt = lex_stmt.where(or_(*kw_filters))
-                    lex_stmt = lex_stmt.limit(clamped_top_k * 2)
                     lex_res = await db.execute(lex_stmt)
                     chunk_rows.extend(lex_res.all() if hasattr(lex_res, "all") else [])
                 except Exception as err:

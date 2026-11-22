@@ -15,7 +15,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
 
 import structlog
@@ -2022,28 +2022,47 @@ class DraftService:
                                     client = None
 
                         if client is not None:
-                            has_responses = False
-                            if isinstance(client, (MagicMock, AsyncMock)):
-                                has_responses = "responses" in getattr(
-                                    client, "_mock_children", {}
-                                ) or isinstance(
-                                    getattr(getattr(client, "responses", None), "create", None),
-                                    AsyncMock,
+
+                            def _get_configured_attr(obj: Any, attr: str) -> Any:
+                                if obj is None:
+                                    return None
+                                if isinstance(obj, Mock):
+                                    children = getattr(obj, "_mock_children", {})
+                                    if attr in children:
+                                        return children[attr]
+                                    obj_dict = getattr(obj, "__dict__", {})
+                                    if attr in obj_dict:
+                                        return obj_dict[attr]
+                                    return None
+                                return getattr(obj, attr, None)
+
+                            resp_obj = _get_configured_attr(client, "responses")
+                            resp_create = _get_configured_attr(resp_obj, "create")
+                            has_responses = bool(
+                                resp_obj is not None
+                                and (
+                                    resp_create is not None
+                                    if isinstance(resp_obj, Mock)
+                                    else callable(resp_create)
                                 )
-                            else:
-                                has_responses = hasattr(client, "responses") and callable(
-                                    getattr(getattr(client, "responses", None), "create", None)
-                                )
+                            )
 
                             create_chat_fn = None
-                            if (
-                                hasattr(client, "chat")
-                                and hasattr(client.chat, "completions")
-                                and hasattr(client.chat.completions, "create")
+                            chat_obj = _get_configured_attr(client, "chat")
+                            comp_obj = _get_configured_attr(chat_obj, "completions")
+                            chat_create = _get_configured_attr(comp_obj, "create")
+                            if chat_create is not None and (
+                                isinstance(comp_obj, Mock) or callable(chat_create)
                             ):
-                                create_chat_fn = client.chat.completions.create
-                            elif hasattr(client, "chat_completions_create"):
-                                create_chat_fn = client.chat_completions_create
+                                create_chat_fn = chat_create
+                            else:
+                                legacy_chat_create = _get_configured_attr(
+                                    client, "chat_completions_create"
+                                )
+                                if legacy_chat_create is not None and (
+                                    isinstance(client, Mock) or callable(legacy_chat_create)
+                                ):
+                                    create_chat_fn = legacy_chat_create
 
                             if has_responses or create_chat_fn is not None:
                                 system_prompt = (
