@@ -157,6 +157,18 @@ function distToSegment(px: number, py: number, x1: number, y1: number, x2: numbe
   return Math.hypot(px - projX, py - projY);
 }
 
+function matchesSpotlightNode(
+  node: { id: string; metadata?: Record<string, unknown> },
+  spotlightSet: Set<string>
+): boolean {
+  if (spotlightSet.has(node.id)) return true;
+  const paperId = node.metadata?.paper_id;
+  if (typeof paperId === "string" && paperId && spotlightSet.has(paperId)) return true;
+  const docId = node.metadata?.document_id;
+  if (typeof docId === "string" && docId && spotlightSet.has(docId)) return true;
+  return false;
+}
+
 export function KnowledgeGraphCanvas({
   graphData,
   nodes,
@@ -537,8 +549,9 @@ export function KnowledgeGraphCanvas({
   // Camera tweening and auto-pan when spotlightNodeIds is provided
   useEffect(() => {
     if (!spotlightNodeIds || spotlightNodeIds.length === 0 || !containerRef.current) return;
+    const spotlightSet = new Set(spotlightNodeIds);
     const targetNodes = simNodesRef.current.filter(
-      (n) => spotlightNodeIds.includes(n.id) && n.x !== undefined && n.y !== undefined
+      (n) => matchesSpotlightNode(n, spotlightSet) && n.x !== undefined && n.y !== undefined
     );
     if (targetNodes.length === 0) return;
 
@@ -705,7 +718,7 @@ export function KnowledgeGraphCanvas({
         const isDimmed = hasEgoSpotlight
           ? !egoSpotlight.connectedNodeIds.includes(n.id)
           : hasSpotlight
-          ? !spotlightNodeSet.has(n.id)
+          ? !matchesSpotlightNode(n, spotlightNodeSet)
           : (selectedCommunityId !== null && n.community_id !== selectedCommunityId) ||
             (activeHoverId && activeHoverId !== n.id && !spotlightNeighbors?.has(n.id));
 
@@ -779,7 +792,8 @@ export function KnowledgeGraphCanvas({
             spotlightEdgeSet.has(`${t.id}-${s.id}`) ||
             spotlightEdgeSet.has(link.label) ||
             spotlightEdgeSet.has(link.relation) ||
-            (spotlightNodeSet.has(s.id) && spotlightNodeSet.has(t.id));
+            (matchesSpotlightNode(s, spotlightNodeSet) &&
+              matchesSpotlightNode(t, spotlightNodeSet));
 
           ctx.save();
           ctx.beginPath();
@@ -983,7 +997,7 @@ export function KnowledgeGraphCanvas({
         }
 
         if (hasSpotlight) {
-          const isSpotlighted = spotlightNodeSet.has(n.id);
+          const isSpotlighted = matchesSpotlightNode(n, spotlightNodeSet);
           const alpha = isSpotlighted ? 1.0 : 0.15;
 
           ctx.save();
@@ -1013,9 +1027,15 @@ export function KnowledgeGraphCanvas({
           ctx.strokeStyle = isSpotlighted ? "#c15f3e" : nodeColor;
           ctx.stroke();
 
-          // Step badge if pathOrder includes n.id
-          if (effectivePathOrder.includes(n.id)) {
-            const stepIdx = effectivePathOrder.indexOf(n.id) + 1;
+          // Step badge if pathOrder includes n.id, paper_id, or document_id
+          const pathStepIdx = effectivePathOrder.findIndex(
+            (pid) =>
+              pid === n.id ||
+              (typeof n.metadata?.paper_id === "string" && pid === n.metadata.paper_id) ||
+              (typeof n.metadata?.document_id === "string" && pid === n.metadata.document_id)
+          );
+          if (pathStepIdx !== -1) {
+            const stepIdx = pathStepIdx + 1;
             const badgeRadius = 9;
             const badgeX = n.x + n.radius + 2;
             const badgeY = n.y - n.radius - 2;

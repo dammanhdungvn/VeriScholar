@@ -791,10 +791,14 @@ async def test_reading_and_graph_accept_feedback_context_without_polluting_store
                 assert resp.status_code == 200, resp.text
 
         assert len(captured_llm_calls) == 1
-        assert captured_llm_calls[0]["input"] == clean_graph_q
-        assert "poor_formatting" in captured_llm_calls[0]["instructions"]
-        assert "Use a chronological timeline." in captured_llm_calls[0]["instructions"]
-        assert "poor_formatting" not in str(captured_llm_calls[0]["input"])
+        assert "instructions" not in captured_llm_calls[0]
+        assert captured_llm_calls[0]["input"][0]["role"] == "developer"
+        assert "poor_formatting" not in captured_llm_calls[0]["input"][0]["content"]
+        assert "Use a chronological timeline." not in captured_llm_calls[0]["input"][0]["content"]
+        assert captured_llm_calls[0]["input"][-1]["role"] == "user"
+        assert clean_graph_q in captured_llm_calls[0]["input"][-1]["content"]
+        assert "poor_formatting" in captured_llm_calls[0]["input"][-1]["content"]
+        assert "Use a chronological timeline." in captured_llm_calls[0]["input"][-1]["content"]
 
         graph_user_msgs = (
             sync_session.execute(

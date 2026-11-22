@@ -1021,10 +1021,31 @@ async def stream_graph_chat(
 
     effective_folder_id = request.folder_id if request.folder_id is not None else thread.folder_id
 
+    hydrated_history: list[dict[str, Any]] = list(request.history or [])
+    if request.thread_id is not None and not hydrated_history and not is_mock:
+        hist_stmt = (
+            select(GraphMessageModel)
+            .where(
+                GraphMessageModel.user_id == current_user.id,
+                GraphMessageModel.thread_id == thread.id,
+                GraphMessageModel.role.in_(("user", "assistant")),
+            )
+            .order_by(GraphMessageModel.created_at.desc(), GraphMessageModel.id.desc())
+            .limit(12)
+        )
+        hist_rows = list((await db.execute(hist_stmt)).scalars().all())
+        hist_rows.reverse()
+        hydrated_history = [
+            {"role": row.role, "content": row.content}
+            for row in hist_rows
+            if row.content is not None
+        ]
+
     agent = GraphAgent(
         graph_rag_service=graph_rag_service,
         model=request.model,
         reasoning_effort=request.reasoning_effort,
+        max_react_turns=8,
     )
     retry_directive = build_retry_system_directive(request.feedback_context)
     active_tracing = ai_tracing or getattr(graph_rag_service, "ai_tracing", None)
@@ -1155,7 +1176,7 @@ async def stream_graph_chat(
             async for ev in agent.stream_chat(
                 user_id=current_user.id,
                 message=request.message,
-                conversation_history=request.history,
+                conversation_history=hydrated_history,
                 folder_id=effective_folder_id,
                 model=request.model,
                 reasoning_effort=request.reasoning_effort,

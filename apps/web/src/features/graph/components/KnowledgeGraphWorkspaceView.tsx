@@ -16,9 +16,206 @@ import { useFoldersListQuery } from "@/features/library/hooks/useFolderQueries";
 import { useKnowledgeGraphStore } from "../stores/useKnowledgeGraphStore";
 import type {
   LibraryGraphNode,
+  LibraryGraphEdge,
   FolderItem,
 } from "@/features/library/types";
 import { cn } from "@/lib/utils";
+
+export interface RawSpotlightPayload {
+  node_ids: string[];
+  edge_ids?: string[];
+  path_order?: string[];
+}
+
+export interface ResolvedCanvasSpotlight {
+  nodeIds: string[];
+  edgeIds: string[];
+  pathOrder?: string[];
+}
+
+function getSpotlightEdgeEndpointId(endpoint: string | { id: string }): string {
+  if (typeof endpoint === "object" && endpoint !== null && "id" in endpoint) {
+    return String(endpoint.id);
+  }
+  return String(endpoint);
+}
+
+function isPaperGraphNode(node: LibraryGraphNode): boolean {
+  return (
+    node.type?.toLowerCase() === "paper" ||
+    node.group?.toLowerCase() === "paper"
+  );
+}
+
+/**
+ * Normalize & project incoming graph_spotlight payloads onto visible Paper nodes.
+ * Non-Paper entities (Method, Concept, Dataset, MetricResult, Formula) are projected
+ * via rawEdges and document_id/paper_id onto their connected visible Paper nodes so
+ * the canvas highlights relevant papers rather than dimming the entire graph.
+ */
+export function resolveCanvasSpotlight(
+  payload: RawSpotlightPayload,
+  rawNodes: LibraryGraphNode[],
+  rawEdges: LibraryGraphEdge[]
+): ResolvedCanvasSpotlight {
+  const inputNodeIds = payload.node_ids || [];
+  const inputEdgeIds = payload.edge_ids || [];
+
+  if (rawNodes.length === 0) {
+    return {
+      nodeIds: [...inputNodeIds],
+      edgeIds: [...inputEdgeIds],
+      pathOrder: payload.path_order ? [...payload.path_order] : undefined,
+    };
+  }
+
+  const paperNodes = rawNodes.filter(isPaperGraphNode);
+  const paperNodeById = new Map<string, LibraryGraphNode>();
+  for (const p of paperNodes) {
+    paperNodeById.set(p.id, p);
+  }
+
+  const resolveTokenToPaperIds = (rawToken: string): string[] => {
+    const token = String(rawToken || "").trim();
+    if (!token) return [];
+    const tokenLower = token.toLowerCase();
+    const resolved: string[] = [];
+    const seen = new Set<string>();
+    const addPaperId = (pid: string) => {
+      if (pid && !seen.has(pid)) {
+        seen.add(pid);
+        resolved.push(pid);
+      }
+    };
+
+    // 1. Direct match against visible Paper nodes via id, paper_id, document_id, or label/name
+    for (const p of paperNodes) {
+      const topDocId = (p as LibraryGraphNode & { document_id?: string }).document_id;
+      const metaPaperId = p.metadata?.paper_id;
+      const metaDocId = p.metadata?.document_id;
+      const labelLower = (p.label || "").trim().toLowerCase();
+      const nameLower = (p.name || "").trim().toLowerCase();
+
+      if (
+        p.id === token ||
+        (typeof topDocId === "string" && topDocId === token) ||
+        (typeof metaPaperId === "string" && metaPaperId === token) ||
+        (typeof metaDocId === "string" && metaDocId === token) ||
+        (labelLower && labelLower === tokenLower) ||
+        (nameLower && nameLower === tokenLower)
+      ) {
+        addPaperId(p.id);
+      }
+    }
+
+    if (resolved.length > 0) {
+      return resolved;
+    }
+
+    // 2. Project non-Paper entities (Method, Concept, Dataset, MetricResult, Formula)
+    const matchedEntities = rawNodes.filter((n) => {
+      if (isPaperGraphNode(n)) return false;
+      const labelLower = (n.label || "").trim().toLowerCase();
+      const nameLower = (n.name || "").trim().toLowerCase();
+      return (
+        n.id === token ||
+        (labelLower && labelLower === tokenLower) ||
+        (nameLower && nameLower === tokenLower)
+      );
+    });
+
+    for (const entity of matchedEntities) {
+      const entityTopDoc = (entity as LibraryGraphNode & { document_id?: string }).document_id;
+      const entityDocId =
+        (typeof entityTopDoc === "string" && entityTopDoc) ||
+        (typeof entity.metadata?.document_id === "string" && entity.metadata.document_id) ||
+        (typeof entity.metadata?.paper_id === "string" && entity.metadata.paper_id) ||
+        null;
+
+      if (entityDocId) {
+        for (const p of paperNodes) {
+          const pTopDoc = (p as LibraryGraphNode & { document_id?: string }).document_id;
+          if (
+            p.id === entityDocId ||
+            pTopDoc === entityDocId ||
+            p.metadata?.document_id === entityDocId ||
+            p.metadata?.paper_id === entityDocId
+          ) {
+            addPaperId(p.id);
+          }
+        }
+      }
+
+      for (const edge of rawEdges) {
+        const sId = getSpotlightEdgeEndpointId(edge.source as string | { id: string });
+        const tId = getSpotlightEdgeEndpointId(edge.target as string | { id: string });
+        if (sId === entity.id && paperNodeById.has(tId)) {
+          addPaperId(tId);
+        } else if (tId === entity.id && paperNodeById.has(sId)) {
+          addPaperId(sId);
+        }
+      }
+    }
+
+    // 3. Fallback when graph contains no Paper nodes at all
+    if (resolved.length === 0 && paperNodes.length === 0) {
+      const directNonPaper = rawNodes.find((n) => n.id === token);
+      if (directNonPaper) {
+        addPaperId(directNonPaper.id);
+      }
+    }
+
+    return resolved;
+  };
+
+  const resolvedNodeIds: string[] = [];
+  const nodeSeen = new Set<string>();
+  for (const id of inputNodeIds) {
+    for (const mapped of resolveTokenToPaperIds(id)) {
+      if (!nodeSeen.has(mapped)) {
+        nodeSeen.add(mapped);
+        resolvedNodeIds.push(mapped);
+      }
+    }
+  }
+
+  let resolvedPathOrder: string[] | undefined = undefined;
+  if (payload.path_order && payload.path_order.length > 0) {
+    const pathSeen = new Set<string>();
+    const mappedPath: string[] = [];
+    for (const id of payload.path_order) {
+      for (const mapped of resolveTokenToPaperIds(id)) {
+        if (!pathSeen.has(mapped)) {
+          pathSeen.add(mapped);
+          mappedPath.push(mapped);
+        }
+      }
+    }
+    resolvedPathOrder = mappedPath;
+  }
+
+  const resolvedEdgeIds = [...inputEdgeIds];
+  if (resolvedEdgeIds.length === 0 && resolvedNodeIds.length >= 2) {
+    const edgeSeen = new Set<string>();
+    for (const edge of rawEdges) {
+      const sId = getSpotlightEdgeEndpointId(edge.source as string | { id: string });
+      const tId = getSpotlightEdgeEndpointId(edge.target as string | { id: string });
+      if (nodeSeen.has(sId) && nodeSeen.has(tId) && sId !== tId) {
+        const edgeKey = (edge as LibraryGraphEdge & { id?: string }).id || `${sId}-${tId}`;
+        if (!edgeSeen.has(edgeKey)) {
+          edgeSeen.add(edgeKey);
+          resolvedEdgeIds.push(edgeKey);
+        }
+      }
+    }
+  }
+
+  return {
+    nodeIds: resolvedNodeIds,
+    edgeIds: resolvedEdgeIds,
+    pathOrder: resolvedPathOrder,
+  };
+}
 
 export interface KnowledgeGraphWorkspaceViewProps {
   onSelectDocument?: (doc: { id: string; title?: string; filename: string }) => void;
@@ -135,11 +332,7 @@ export function KnowledgeGraphWorkspaceView({
   const rafAssistantIdRef = useRef<number | null>(null);
   const [isFolderDropdownOpen, setIsFolderDropdownOpen] = useState(false);
   const folderDropdownRef = useRef<HTMLDivElement | null>(null);
-  const [spotlightState, setSpotlightState] = useState<{
-    nodeIds: string[];
-    edgeIds: string[];
-    pathOrder?: string[];
-  } | null>(null);
+  const [rawSpotlightPayload, setRawSpotlightPayload] = useState<RawSpotlightPayload | null>(null);
 
   const handleSelectNode = (node: LibraryGraphNode | null) => {
     setSelectedNode(node);
@@ -273,8 +466,16 @@ export function KnowledgeGraphWorkspaceView({
     placeholderData: (prev) => prev,
   });
 
-  const rawNodes = graphData?.nodes || [];
-  const rawEdges = graphData?.edges || [];
+  const rawNodes = useMemo(() => graphData?.nodes || [], [graphData?.nodes]);
+  const rawEdges = useMemo(() => graphData?.edges || [], [graphData?.edges]);
+
+  const spotlightState = useMemo(
+    () =>
+      rawSpotlightPayload
+        ? resolveCanvasSpotlight(rawSpotlightPayload, rawNodes, rawEdges)
+        : null,
+    [rawSpotlightPayload, rawNodes, rawEdges]
+  );
 
   const isPaperNode = Boolean(
     selectedNode &&
@@ -583,11 +784,7 @@ export function KnowledgeGraphWorkspaceView({
                 threadId={activeThreadId}
                 onSelectThread={handleSelectThread}
                 onSpotlight={(payload) => {
-                  setSpotlightState({
-                    nodeIds: payload.node_ids,
-                    edgeIds: payload.edge_ids,
-                    pathOrder: payload.path_order,
-                  });
+                  setRawSpotlightPayload(payload);
                 }}
                 className="w-full flex-1"
               />

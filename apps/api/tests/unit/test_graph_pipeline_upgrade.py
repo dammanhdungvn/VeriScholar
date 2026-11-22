@@ -685,3 +685,228 @@ async def test_run_graph_prune_background_refreshes_community_summary(monkeypatc
         folder_id=folder_id,
     )
     assert mock_session.commit.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_graph_agent_parallel_tools_prompt_caching_and_no_double_llm():
+    """GraphAgent disables nested synthesis, uses developer prefix + prompt_cache_key, and tracks parallel calls."""
+    from api.agents.graph_agent import GraphAgent
+
+    mock_rag = MagicMock()
+    mock_rag.query_graph = AsyncMock(
+        return_value={
+            "mode_used": "hybrid",
+            "answer": "",
+            "subgraph": {
+                "nodes": [{"id": "n1", "document_id": "d1", "type": "Paper", "name": "LoRA"}],
+                "edges": [],
+            },
+            "evidence_chunks": [],
+        }
+    )
+
+    def _item(iid, cid, name):
+        return SimpleNamespace(type="function_call", id=iid, call_id=cid, name=name, arguments="")
+
+    turn1 = [
+        SimpleNamespace(
+            type="response.output_item.added",
+            item=_item("gi1", "gc1", "search_knowledge_graph"),
+        ),
+        SimpleNamespace(
+            type="response.output_item.added",
+            item=_item("gi2", "gc2", "search_arxiv"),
+        ),
+        SimpleNamespace(
+            type="response.function_call_arguments.delta",
+            item_id="gi1",
+            delta='{"query":"LoRA"}',
+        ),
+        SimpleNamespace(
+            type="response.function_call_arguments.delta",
+            item_id="gi2",
+            delta='{"query":"QLoRA"}',
+        ),
+        SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(id="gr1", usage={"input_tokens": 50, "output_tokens": 10}),
+        ),
+    ]
+    turn2 = [
+        SimpleNamespace(type="response.output_text.delta", delta="LoRA reduces trainable params."),
+        SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(id="gr2", usage={"input_tokens": 40, "output_tokens": 12}),
+        ),
+    ]
+
+    recorded_calls: list[dict] = []
+
+    async def _gen(chunks):
+        for c in chunks:
+            yield c
+
+    mock_openai = MagicMock()
+    mock_openai.responses = MagicMock()
+    mock_openai.responses.create = MagicMock(
+        side_effect=lambda **kw: (
+            recorded_calls.append(kw),
+            _gen([turn1, turn2][len(recorded_calls) - 1]),
+        )[1]
+    )
+
+    agent = GraphAgent(graph_rag_service=mock_rag, openai_client=mock_openai)
+    agent.search_academic_web_arxiv = AsyncMock(return_value={"status": "success", "papers": []})
+
+    events = [
+        ev
+        async for ev in agent.stream_chat(
+            user_id=uuid4(),
+            message="So sánh LoRA",
+            folder_id=uuid4(),
+            db=MagicMock(),
+            retry_directive="Hãy nêu rõ số tham số.",
+        )
+    ]
+
+    mock_rag.query_graph.assert_awaited_once()
+    assert mock_rag.query_graph.call_args.kwargs.get("synthesize") is False
+    assert "instructions" not in recorded_calls[0]
+    assert recorded_calls[0]["input"][0]["role"] == "developer"
+    assert "Hãy nêu rõ số tham số." not in recorded_calls[0]["input"][0]["content"]
+    assert "Hãy nêu rõ số tham số." in recorded_calls[0]["input"][-1]["content"]
+    tc_events = [e for e in events if e["event"] == "tool_call"]
+    assert {e["data"]["name"] for e in tc_events} == {"search_knowledge_graph", "search_arxiv"}
+    assert {e["data"]["arguments"]["query"] for e in tc_events} == {"LoRA", "QLoRA"}
+
+
+@pytest.mark.asyncio
+async def test_graph_agent_sets_prompt_cache_key_on_real_async_openai():
+    """On real AsyncOpenAI clients, GraphAgent sets prompt_cache_key scoped to folder_id."""
+    import openai
+    from api.agents.graph_agent import GraphAgent
+
+    folder_id = uuid4()
+    recorded_calls: list[dict] = []
+
+    async def _gen():
+        yield SimpleNamespace(type="response.output_text.delta", delta="Cached response.")
+        yield SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(id="gr_cache", usage={"input_tokens": 20, "output_tokens": 5}),
+        )
+
+    class _FakeRealClient(openai.AsyncOpenAI):
+        pass
+
+    client = _FakeRealClient(api_key="sk-test-cache-key")
+    client.responses = MagicMock()
+    client.responses.create = MagicMock(
+        side_effect=lambda **kw: (recorded_calls.append(kw), _gen())[1]
+    )
+
+    agent = GraphAgent(openai_client=client)
+    events = [
+        ev
+        async for ev in agent.stream_chat(
+            user_id=uuid4(),
+            message="Summarize folder",
+            folder_id=folder_id,
+            db=MagicMock(),
+        )
+    ]
+
+    assert any(e["event"] == "done" for e in events)
+    assert recorded_calls[0]["prompt_cache_key"] == f"verischolar:graph:{folder_id}"
+    assert "instructions" not in recorded_calls[0]
+
+
+@pytest.mark.asyncio
+async def test_stream_graph_chat_hydrates_db_history_and_sets_max_react_turns(
+    async_client,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+):
+    """stream_graph_chat hydrates last 12 GraphMessageModel turns when history is empty and passes max_react_turns=8."""
+    from datetime import UTC, datetime, timedelta
+
+    from api.db.models.graph_message import GraphMessageModel
+    from api.db.models.session import ResearchSessionModel
+    from api.services.auth_service import AuthService
+
+    token = auth_headers["Authorization"].split(" ")[1]
+    user_id = AuthService.decode_token(token)["sub"]
+    from uuid import UUID
+
+    uid = UUID(user_id)
+
+    thread = ResearchSessionModel(
+        id=uuid4(),
+        user_id=uid,
+        workspace_type="graph",
+        title="Hydration Thread",
+    )
+    db_session.add(thread)
+    await db_session.flush()
+
+    base_t = datetime.now(UTC) - timedelta(minutes=20)
+    # Seed 14 user/assistant messages + 1 tool message (only last 12 user/assistant should be hydrated)
+    for i in range(14):
+        db_session.add(
+            GraphMessageModel(
+                id=uuid4(),
+                user_id=uid,
+                thread_id=thread.id,
+                role="user" if i % 2 == 0 else "assistant",
+                content=f"msg_{i}",
+                created_at=base_t + timedelta(seconds=i * 10),
+            )
+        )
+    db_session.add(
+        GraphMessageModel(
+            id=uuid4(),
+            user_id=uid,
+            thread_id=thread.id,
+            role="tool",
+            content="tool_noise",
+            created_at=base_t + timedelta(seconds=200),
+        )
+    )
+    await db_session.commit()
+
+    captured_stream_kwargs: list[dict] = []
+    captured_agent_turns: list[int] = []
+
+    from api.agents.graph_agent import GraphAgent
+
+    orig_init = GraphAgent.__init__
+
+    def _spy_init(self, *args, **kwargs):
+        orig_init(self, *args, **kwargs)
+        captured_agent_turns.append(self.max_react_turns)
+
+    async def _fake_stream_chat(self, *args, **kwargs):
+        captured_stream_kwargs.append(kwargs)
+        yield {"event": "delta", "data": {"content": "Follow-up answer."}}
+        yield {"event": "done", "data": {"answer": "Follow-up answer.", "status": "completed"}}
+
+    with (
+        patch.object(GraphAgent, "__init__", _spy_init),
+        patch.object(GraphAgent, "stream_chat", _fake_stream_chat),
+    ):
+        async with async_client.stream(
+            "POST",
+            "/api/v1/library/graph/chat:stream",
+            headers=auth_headers,
+            json={"message": "Current question", "thread_id": str(thread.id), "history": []},
+        ) as resp:
+            assert resp.status_code == 200
+            async for _ in resp.aiter_text():
+                pass
+
+    assert captured_agent_turns == [8]
+    assert len(captured_stream_kwargs) == 1
+    hydrated = captured_stream_kwargs[0]["conversation_history"]
+    assert len(hydrated) == 12
+    assert [m["content"] for m in hydrated] == [f"msg_{i}" for i in range(2, 14)]
+    assert all(m["role"] in ("user", "assistant") for m in hydrated)
