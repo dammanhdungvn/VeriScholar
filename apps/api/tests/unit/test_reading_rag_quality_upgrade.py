@@ -1798,7 +1798,11 @@ async def test_five_class_reading_rag_accuracy_benchmark_exceeds_90_percent(monk
             q_vec = json.loads(params["hyde_vector"])
             fts_or_terms = [
                 t.strip().lower()
-                for t in str(params.get("fts_or_query") or "").split(" OR ")
+                for t in re.split(
+                    r"\s+or\s+",
+                    str(params.get("fts_or_query") or ""),
+                    flags=re.IGNORECASE,
+                )
                 if t.strip()
             ]
             scored_rows = []
@@ -2145,3 +2149,171 @@ async def test_five_class_reading_rag_accuracy_benchmark_exceeds_90_percent(monk
     done_evt = next(ev for ev in events if ev["type"] == "done")
     assert len(done_evt["citations"]) == len(prefetched_evidence)
     assert any(c["page_number"] == 4 for c in done_evt["citations"])
+
+
+@pytest.mark.asyncio
+async def test_retrieve_and_prepare_context_reuses_precomputed_query_bundle(monkeypatch):
+    """P1-1: Passing precomputed_bundle skips duplicate rewrite_query_bundle LLM call."""
+    from api.services.session_chat_service import QueryRewriteBundle
+
+    session_id = uuid4()
+    user_id = uuid4()
+    doc_id = uuid4()
+    chunk_id = uuid4()
+
+    fake_db = AsyncMock()
+    empty_res = MagicMock()
+    empty_res.all.return_value = []
+    empty_res.fetchall.return_value = []
+    empty_res.scalar_one_or_none.return_value = None
+    empty_res.scalars.return_value = MagicMock(all=MagicMock(return_value=[]))
+    fake_db.execute = AsyncMock(return_value=empty_res)
+
+    fake_embedding = MagicMock()
+    fake_embedding.get_embedding = AsyncMock(return_value=[0.25] * 1536)
+
+    service = SessionChatService(db=fake_db, embedding_service=fake_embedding)
+    rewrite_spy = AsyncMock(
+        side_effect=AssertionError("rewrite_query_bundle must not be called when precomputed")
+    )
+    monkeypatch.setattr(service, "rewrite_query_bundle", rewrite_spy)
+
+    captured_hybrid_kwargs: list[dict] = []
+
+    async def _fake_retrieve_hybrid(**kwargs):
+        captured_hybrid_kwargs.append(kwargs)
+        return [
+            {
+                "id": str(chunk_id),
+                "chunk_id": str(chunk_id),
+                "document_id": str(doc_id),
+                "chunk_index": 0,
+                "page_number": 4,
+                "content": "Table 2 reports 28.4 BLEU on WMT 2014 EN-DE.",
+                "text_content": "Table 2 reports 28.4 BLEU on WMT 2014 EN-DE.",
+                "bounding_boxes": [[0.1, 0.2, 0.8, 0.3, 4]],
+                "token_count": 20,
+                "document_title": "Attention Is All You Need",
+                "filename": "attention.pdf",
+                "rrf_score": 0.032,
+                "fts_score": 0.9,
+                "max_cosine_sim": 0.88,
+            }
+        ]
+
+    monkeypatch.setattr(service, "retrieve_hybrid_chunks", _fake_retrieve_hybrid)
+
+    precomputed = QueryRewriteBundle(
+        condensed_query="Bảng Table 2 đạt bao nhiêu điểm BLEU?",
+        english_query="Table 2 BLEU score WMT 2014 EN-DE",
+        hyde_passage="Table 2 reports 28.4 BLEU on WMT 2014 EN-DE.",
+    )
+
+    chunks, citations, abstain = await service.retrieve_and_prepare_context(
+        session_id=session_id,
+        user_id=user_id,
+        question="Bảng Table 2 đạt bao nhiêu điểm BLEU?",
+        target_doc_ids=[doc_id],
+        limit=8,
+        precomputed_bundle=precomputed,
+    )
+
+    assert rewrite_spy.await_count == 0
+    assert fake_embedding.get_embedding.await_count == 1
+    assert captured_hybrid_kwargs[0]["fts_extra_query"] == "Table 2 BLEU score WMT 2014 EN-DE"
+    assert abstain is False
+    assert len(chunks) >= 1
+    assert len(citations) >= 1
+
+
+@pytest.mark.asyncio
+async def test_retrieve_and_prepare_context_offloads_sync_reranker_to_thread(monkeypatch):
+    """P1-2: Synchronous reranker.rerank must run via asyncio.to_thread off the event loop."""
+    import asyncio
+
+    from api.services.session_chat_service import QueryRewriteBundle
+
+    session_id = uuid4()
+    user_id = uuid4()
+    doc_id = uuid4()
+    chunk_id = uuid4()
+
+    fake_db = AsyncMock()
+    empty_res = MagicMock()
+    empty_res.all.return_value = []
+    empty_res.fetchall.return_value = []
+    empty_res.scalar_one_or_none.return_value = None
+    empty_res.scalars.return_value = MagicMock(all=MagicMock(return_value=[]))
+    fake_db.execute = AsyncMock(return_value=empty_res)
+
+    fake_embedding = MagicMock()
+    fake_embedding.get_embedding = AsyncMock(return_value=[0.25] * 1536)
+
+    class _SyncReranker:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def rerank(self, *, query: str, candidates: list[dict], top_k: int = 5):
+            self.calls += 1
+            scored = [{**c, "rerank_score": 0.91} for c in candidates]
+            return scored[:top_k], False
+
+    sync_reranker = _SyncReranker()
+    service = SessionChatService(
+        db=fake_db,
+        embedding_service=fake_embedding,
+        reranker_service=sync_reranker,
+    )
+
+    async def _fake_retrieve_hybrid(**kwargs):
+        return [
+            {
+                "id": str(chunk_id),
+                "chunk_id": str(chunk_id),
+                "document_id": str(doc_id),
+                "chunk_index": 0,
+                "page_number": 3,
+                "content": "Scaled Dot-Product Attention divides by sqrt(d_k).",
+                "text_content": "Scaled Dot-Product Attention divides by sqrt(d_k).",
+                "bounding_boxes": [[0.1, 0.2, 0.8, 0.3, 3]],
+                "token_count": 18,
+                "document_title": "Attention Is All You Need",
+                "filename": "attention.pdf",
+                "rrf_score": 0.032,
+                "fts_score": 0.8,
+                "max_cosine_sim": 0.85,
+            }
+        ]
+
+    monkeypatch.setattr(service, "retrieve_hybrid_chunks", _fake_retrieve_hybrid)
+
+    to_thread_calls: list[object] = []
+    real_to_thread = asyncio.to_thread
+
+    async def _spy_to_thread(func, /, *args, **kwargs):
+        to_thread_calls.append(func)
+        return await real_to_thread(func, *args, **kwargs)
+
+    monkeypatch.setattr("api.services.session_chat_service.asyncio.to_thread", _spy_to_thread)
+
+    precomputed = QueryRewriteBundle(
+        condensed_query="Scaled Dot-Product Attention",
+        english_query="Scaled Dot-Product Attention sqrt(d_k)",
+        hyde_passage="Scaled Dot-Product Attention divides by sqrt(d_k).",
+    )
+
+    chunks, citations, abstain = await service.retrieve_and_prepare_context(
+        session_id=session_id,
+        user_id=user_id,
+        question="Scaled Dot-Product Attention?",
+        target_doc_ids=[doc_id],
+        limit=8,
+        precomputed_bundle=precomputed,
+    )
+
+    assert sync_reranker.calls == 1
+    assert len(to_thread_calls) == 1
+    assert to_thread_calls[0] == sync_reranker.rerank
+    assert abstain is False
+    assert len(chunks) == 1
+    assert len(citations) == 1

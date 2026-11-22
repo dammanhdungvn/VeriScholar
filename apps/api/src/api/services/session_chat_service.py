@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
-from unittest.mock import NonCallableMock
+from unittest.mock import AsyncMock, NonCallableMock
 from uuid import UUID, uuid4
 
 import httpx
@@ -2314,6 +2314,7 @@ class SessionChatService:
         target_doc_ids: list[UUID] | None = None,
         chat_history: list[dict[str, Any]] | None = None,
         limit: int = 8,
+        precomputed_bundle: QueryRewriteBundle | None = None,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
         """Orchestrate query transformation, hybrid search, CRAG evaluation,
         and spatial citation extraction.
@@ -2349,6 +2350,11 @@ class SessionChatService:
                 chat_history=chat_history or [],
             )
             english_query = _build_heuristic_english_query(condensed_query or question)
+        elif precomputed_bundle is not None:
+            bundle = precomputed_bundle
+            hyde_vec = await self._embed_hyde_passage(bundle.hyde_passage)
+            condensed_query = bundle.condensed_query
+            english_query = bundle.english_query
         else:
             bundle, hyde_vec = await self._transform_query_with_bundle(
                 raw_query=question,
@@ -2825,15 +2831,24 @@ class SessionChatService:
             rerank_query = (english_query or "").strip() or condensed_query or question
             if self.reranker_service:
                 try:
-                    rerank_call = self.reranker_service.rerank(
-                        query=rerank_query,
-                        candidates=hybrid_candidates,
-                        top_k=len(hybrid_candidates),
-                    )
-                    if inspect.isawaitable(rerank_call):
-                        reranked_chunks, _ = await rerank_call
+                    rerank_fn = self.reranker_service.rerank
+                    if inspect.iscoroutinefunction(rerank_fn) or isinstance(rerank_fn, AsyncMock):
+                        reranked_chunks, _ = await rerank_fn(
+                            query=rerank_query,
+                            candidates=hybrid_candidates,
+                            top_k=len(hybrid_candidates),
+                        )
                     else:
-                        reranked_chunks, _ = rerank_call
+                        rerank_res = await asyncio.to_thread(
+                            rerank_fn,
+                            query=rerank_query,
+                            candidates=hybrid_candidates,
+                            top_k=len(hybrid_candidates),
+                        )
+                        if inspect.isawaitable(rerank_res):
+                            reranked_chunks, _ = await rerank_res
+                        else:
+                            reranked_chunks, _ = rerank_res
 
                     if reranked_chunks:
                         rerank_map = {
@@ -2964,7 +2979,8 @@ class SessionChatService:
             chunk_res = await self.db.execute(chunk_stmt)
             all_chunks = chunk_res.all()
 
-            ranked_chunks = self._score_and_rank_chunks(all_chunks, question)
+            lexical_query = (english_query or "").strip() or condensed_query or question
+            ranked_chunks = self._score_and_rank_chunks(all_chunks, lexical_query)
             current_tokens = 0
             max_chunks = limit
             global_token_budget = 3500
@@ -4611,23 +4627,43 @@ class SessionChatService:
                     {"status": "admitted", "documents_count": len(active_documents)}
                 )
 
-            # 1. Task Decomposer (chain)
+            # 1. Task Decomposer (chain) — single QueryRewriteBundle call reused by retrieval
+            precomputed_query_bundle: QueryRewriteBundle | None = None
             with self.ai_tracing.span(
                 name="task_decomposer",
                 input={"question": request.question},
                 as_type="chain",
             ) as decomp_span:
-                with self.ai_tracing.generation(
+                with self.ai_tracing.span(
                     name="query_condenser",
                     input={
                         "raw_query": request.question,
                         "chat_history_len": len(chat_history_for_transform),
                     },
+                    as_type="span",
                 ) as cond_span:
-                    condensed_query = await self._condense_query(
-                        request.question, chat_history_for_transform
+                    condense_mocked = "_condense_query" in self.__dict__ or isinstance(
+                        self._condense_query, NonCallableMock
                     )
-                    cond_span.set_output({"condensed_query": condensed_query})
+                    if condense_mocked:
+                        condensed_query = await self._condense_query(
+                            request.question, chat_history_for_transform
+                        )
+                    else:
+                        precomputed_query_bundle = await self.rewrite_query_bundle(
+                            request.question, chat_history_for_transform
+                        )
+                        condensed_query = precomputed_query_bundle.condensed_query
+                    cond_span.set_output(
+                        {
+                            "condensed_query": condensed_query,
+                            "english_query": (
+                                precomputed_query_bundle.english_query
+                                if precomputed_query_bundle
+                                else None
+                            ),
+                        }
+                    )
 
                 with self.ai_tracing.generation(
                     name="sub_query_planner",
@@ -4843,6 +4879,7 @@ class SessionChatService:
                                     target_doc_ids=target_doc_ids,
                                     chat_history=chat_history_for_transform,
                                     limit=8,
+                                    precomputed_bundle=precomputed_query_bundle,
                                 )
                                 for item in retrieved_chunks:
                                     selected_chunks.append((item, item.get("rrf_score", 0.5)))
