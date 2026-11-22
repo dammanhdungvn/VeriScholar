@@ -3,6 +3,7 @@
 import asyncio
 import inspect
 import json
+import math
 import os
 import re
 import time
@@ -114,6 +115,104 @@ class ReasoningTrace(list):
         if isinstance(item, str):
             return item in str(self)
         return False
+
+
+_FTS_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "dung",
+        "sang",
+        "cho",
+        "cac",
+        "nay",
+        "cua",
+        "trong",
+        "tren",
+        "duoc",
+        "khong",
+        "biet",
+        "xem",
+        "doc",
+        "tim",
+        "hoi",
+        "dich",
+        # Vietnamese with diacritics
+        "dùng",
+        "sáng",
+        "các",
+        "này",
+        "của",
+        "được",
+        "không",
+        "biết",
+        "đọc",
+        "tìm",
+        "hỏi",
+        "dịch",
+        "và",
+        "là",
+        "có",
+        "những",
+        "thế",
+        "nào",
+        "gì",
+        "ở",
+        "tại",
+        "theo",
+        "bài",
+        "báo",
+        "với",
+        # PostgreSQL websearch_to_tsquery operators
+        "or",
+        "and",
+        "not",
+    }
+)
+
+
+def _is_valid_embedding(vec: list[float] | tuple[float, ...] | None) -> bool:
+    """Return True iff vec is a non-empty, finite, non-zero numeric embedding vector."""
+    if not vec:
+        return False
+    has_nonzero = False
+    for value in vec:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return False
+        if not math.isfinite(value):
+            return False
+        if value != 0.0:
+            has_nonzero = True
+    return has_nonzero
+
+
+def _build_bilingual_fts_queries(
+    query_text: str, fts_extra_query: str | None = None
+) -> tuple[str, str]:
+    """Merge query_text and optional English fts_extra_query into deduplicated FTS strings."""
+    raw_sources = [query_text]
+    if fts_extra_query and fts_extra_query.strip():
+        raw_sources.append(fts_extra_query)
+
+    all_tokens: list[str] = []
+    seen_lower: set[str] = set()
+    for src in raw_sources:
+        for tok in re.findall(r"\b\w+(?:\.\w+)*\b", src, flags=re.UNICODE):
+            if len(tok) < 2:
+                continue
+            key = tok.lower()
+            if key not in seen_lower:
+                seen_lower.add(key)
+                all_tokens.append(tok)
+
+    meaningful_words = [w for w in all_tokens if w.lower() not in _FTS_STOPWORDS]
+    effective_words = meaningful_words if meaningful_words else all_tokens
+    fallback_text = (
+        f"{query_text} {fts_extra_query}".strip()
+        if fts_extra_query and fts_extra_query.strip()
+        else query_text
+    )
+    fts_or_query = " or ".join(effective_words) if effective_words else fallback_text
+    effective_fts = " ".join(effective_words) if effective_words else fallback_text
+    return fts_or_query, effective_fts
 
 
 class SessionChatService:
@@ -717,6 +816,7 @@ class SessionChatService:
         query_embedding: list[float] | None = None,
         limit: int = 5,
         target_doc_ids: list[UUID] | None = None,
+        fts_extra_query: str | None = None,
     ) -> list[dict[str, Any]]:
         """Retrieve document chunks using PostgreSQL Hybrid Search (Vector + FTS RRF k=60)."""
         if target_doc_ids is None:
@@ -729,8 +829,10 @@ class SessionChatService:
         if not target_doc_ids:
             return []
 
-        # 1. If embedding provided, perform CTE with Vector Distance + FTS RRF k=60
-        if query_embedding:
+        fts_or_query, effective_fts = _build_bilingual_fts_queries(query_text, fts_extra_query)
+
+        # 1. If a valid non-zero finite embedding is provided, perform CTE Vector + FTS RRF k=60
+        if query_embedding is not None and _is_valid_embedding(query_embedding):
             rrf_sql = text("""
                 WITH vector_ranks AS (
                     SELECT id, document_id, chunk_index, page_number, content, bounding_boxes,
@@ -747,22 +849,43 @@ class SessionChatService:
                 ),
                 fts_ranks AS (
                     SELECT id, document_id, chunk_index, page_number, content, bounding_boxes,
-                           COALESCE(
-                               ts_rank_cd(
-                                   content_tsv, websearch_to_tsquery('english', :fts_or_query)
-                               ),
-                               ts_rank_cd(content_tsv, plainto_tsquery('english', :fts_query)),
-                               ts_rank_cd(content_tsv, plainto_tsquery('simple', :fts_query)),
-                               0.0
-                           ) AS fts_score,
-                           ROW_NUMBER() OVER (
-                               ORDER BY COALESCE(
+                           GREATEST(
+                               COALESCE(
                                    ts_rank_cd(
                                        content_tsv, websearch_to_tsquery('english', :fts_or_query)
                                    ),
+                                   0.0
+                               ),
+                               COALESCE(
                                    ts_rank_cd(content_tsv, plainto_tsquery('english', :fts_query)),
+                                   0.0
+                               ),
+                               COALESCE(
                                    ts_rank_cd(content_tsv, plainto_tsquery('simple', :fts_query)),
                                    0.0
+                               )
+                           ) AS fts_score,
+                           ROW_NUMBER() OVER (
+                               ORDER BY GREATEST(
+                                   COALESCE(
+                                       ts_rank_cd(
+                                           content_tsv,
+                                           websearch_to_tsquery('english', :fts_or_query)
+                                       ),
+                                       0.0
+                                   ),
+                                   COALESCE(
+                                       ts_rank_cd(
+                                           content_tsv, plainto_tsquery('english', :fts_query)
+                                       ),
+                                       0.0
+                                   ),
+                                   COALESCE(
+                                       ts_rank_cd(
+                                           content_tsv, plainto_tsquery('simple', :fts_query)
+                                       ),
+                                       0.0
+                                   )
                                ) DESC
                            ) AS rank_fts
                     FROM document_chunks
@@ -805,61 +928,6 @@ class SessionChatService:
                 ORDER BY cb.rrf_score DESC
                 LIMIT :limit;
             """)
-            # For cross-lingual FTS search, extract keywords with length >= 2
-            # with full Vietnamese Unicode support
-            words = re.findall(r"\b\w{2,}\b", query_text, flags=re.UNICODE)
-            vn_ascii_stops = {
-                "dung",
-                "sang",
-                "cho",
-                "cac",
-                "nay",
-                "cua",
-                "trong",
-                "tren",
-                "duoc",
-                "khong",
-                "biet",
-                "xem",
-                "doc",
-                "tim",
-                "hoi",
-                "dich",
-                # Vietnamese with diacritics
-                "dùng",
-                "sáng",
-                "cho",
-                "các",
-                "này",
-                "của",
-                "trong",
-                "trên",
-                "được",
-                "không",
-                "biết",
-                "xem",
-                "đọc",
-                "tìm",
-                "hỏi",
-                "dịch",
-                "và",
-                "là",
-                "có",
-                "những",
-                "thế",
-                "nào",
-                "gì",
-                "ở",
-                "tại",
-                "theo",
-                "bài",
-                "báo",
-                "với",
-            }
-            meaningful_words = [w for w in words if w.lower() not in vn_ascii_stops]
-            effective_words = meaningful_words if meaningful_words else words
-            fts_or_query = " or ".join(effective_words) if effective_words else query_text
-            effective_fts = " ".join(effective_words) if effective_words else query_text
 
             vec_str = "[" + ",".join(str(x) for x in query_embedding) + "]"
             params = {
@@ -898,7 +966,7 @@ class SessionChatService:
                     for r in rows
                 ]
 
-        # 2. Fallback to Full-Text Ranking with simple dictionary
+        # 2. FTS-only PostgreSQL ranking (also used cleanly when dense embedding is zero/invalid)
         fts_fallback_sql = text("""
             SELECT
                 c.id,
@@ -910,20 +978,37 @@ class SessionChatService:
                 c.token_count,
                 d.title AS document_title,
                 d.filename,
-                ts_rank_cd(c.content_tsv, plainto_tsquery('simple', :query_text)) AS fts_score
+                GREATEST(
+                    COALESCE(
+                        ts_rank_cd(c.content_tsv, websearch_to_tsquery('english', :fts_or_query)),
+                        0.0
+                    ),
+                    COALESCE(
+                        ts_rank_cd(c.content_tsv, plainto_tsquery('english', :fts_query)),
+                        0.0
+                    ),
+                    COALESCE(
+                        ts_rank_cd(c.content_tsv, plainto_tsquery('simple', :fts_query)),
+                        0.0
+                    )
+                ) AS fts_score
             FROM document_chunks c
             JOIN documents d ON c.document_id = d.id
             WHERE c.document_id = ANY(:doc_ids)
               AND c.user_id = :user_id
               AND (
-                  c.content_tsv @@ plainto_tsquery('simple', :query_text)
+                  c.content_tsv @@ websearch_to_tsquery('english', :fts_or_query)
+                  OR c.content_tsv @@ plainto_tsquery('english', :fts_query)
+                  OR c.content_tsv @@ plainto_tsquery('simple', :fts_query)
                   OR c.content ILIKE :query_like
               )
             ORDER BY fts_score DESC, c.chunk_index ASC
             LIMIT :limit;
         """)
         params = {
-            "query_text": query_text,
+            "fts_or_query": fts_or_query,
+            "fts_query": effective_fts,
+            "query_text": effective_fts,
             "query_like": f"%{query_text}%",
             "doc_ids": target_doc_ids,
             "user_id": user_id,

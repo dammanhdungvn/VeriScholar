@@ -59,6 +59,20 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
             """)
         )
 
+        await conn.execute(
+            text("""
+                CREATE OR REPLACE FUNCTION document_chunks_tsv_update()
+                RETURNS TRIGGER AS $$
+                BEGIN
+                    NEW.content_tsv :=
+                        to_tsvector('english', COALESCE(NEW.content, '')) ||
+                        to_tsvector('simple', COALESCE(NEW.content, ''));
+                    RETURN NEW;
+                END;
+                $$ LANGUAGE plpgsql;
+            """)
+        )
+
         # 4. Idempotent schema DDL upgrades, triggers, and vector/GIN indexes
         await conn.execute(
             text("""
@@ -153,6 +167,15 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ) THEN
                             ALTER TABLE document_chunks DROP COLUMN embedding;
                             ALTER TABLE document_chunks ADD COLUMN embedding vector(1536) NULL;
+                        END IF;
+
+                        IF NOT EXISTS (
+                            SELECT 1 FROM pg_trigger
+                            WHERE tgname = 'trg_document_chunks_tsv_update'
+                        ) THEN
+                            CREATE TRIGGER trg_document_chunks_tsv_update
+                            BEFORE INSERT OR UPDATE OF content ON document_chunks
+                            FOR EACH ROW EXECUTE FUNCTION document_chunks_tsv_update();
                         END IF;
                     END IF;
 
@@ -397,6 +420,15 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                 "CREATE INDEX IF NOT EXISTS idx_wiki_pages_embedding_hnsw "
                 "ON wiki_pages USING hnsw (embedding vector_cosine_ops);"
             )
+        )
+        await conn.execute(
+            text("""
+                UPDATE document_chunks
+                SET content_tsv =
+                    to_tsvector('english', COALESCE(content, '')) ||
+                    to_tsvector('simple', COALESCE(content, ''))
+                WHERE content_tsv IS NULL;
+            """)
         )
         await conn.execute(
             text(
