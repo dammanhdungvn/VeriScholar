@@ -722,8 +722,11 @@ async def test_reading_and_graph_accept_feedback_context_without_polluting_store
 
     assert captured_socratic.get("user_query") == clean_reading_q
     assert "SYSTEM RETRY DIRECTIVE" not in captured_socratic.get("user_query", "").upper()
-    assert "incorrect_information" in captured_socratic.get("system_prompt", "")
-    assert "Prior answer cited wrong memory bound." in captured_socratic.get("system_prompt", "")
+    assert "incorrect_information" in captured_socratic.get("dynamic_directive", "")
+    assert "Prior answer cited wrong memory bound." in captured_socratic.get(
+        "dynamic_directive", ""
+    )
+    assert "incorrect_information" not in captured_socratic.get("system_prompt", "")
 
     turns = (
         sync_session.execute(

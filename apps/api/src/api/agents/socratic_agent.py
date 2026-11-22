@@ -555,9 +555,11 @@ class SocraticAgent:
         """Normalize Responses/Chat usage and merge with accumulated sub-call tool usage."""
         if raw_usage is None:
             return None
-        from api.services.ai_tracing_service import extract_openai_usage
+        from api.services.ai_tracing_service import NormalizedUsage, extract_openai_usage
 
-        norm = extract_openai_usage(raw_usage)
+        norm = (
+            raw_usage if isinstance(raw_usage, NormalizedUsage) else extract_openai_usage(raw_usage)
+        )
         if (
             norm.input_tokens == 0
             and norm.output_tokens == 0
@@ -586,12 +588,15 @@ class SocraticAgent:
         self,
         raw_chunks: list[Any],
         all_citations: list[dict[str, Any]],
+        *,
+        is_prefetched: bool = False,
     ) -> str:
-        """Process retrieved chunks, deduplicate, update citation registry.
+        """Process retrieved chunks, deduplicate, and update citation registry.
 
-        Returns formatted tool output string.
+        Feeds full chunk ``content`` / ``text_content`` to the LLM while storing
+        a concise ``snippet[:300]`` in ``all_citations`` for UI citation pills.
         """
-        turn_citations: list[dict[str, Any]] = []
+        turn_entries: list[tuple[dict[str, Any], str]] = []
         for item in raw_chunks:
             if isinstance(item, dict):
                 bboxes = (
@@ -605,7 +610,10 @@ class SocraticAgent:
                     or "Tài liệu học thuật"
                 )
                 page_num = item.get("page_number") or item.get("page") or 1
-                snippet = item.get("snippet") or item.get("content") or ""
+                full_text = (
+                    item.get("content") or item.get("text_content") or item.get("snippet") or ""
+                )
+                raw_snippet = item.get("snippet") or full_text
                 score = item.get("score") or item.get("rrf_score") or 1.0
             else:
                 bboxes = (
@@ -620,14 +628,20 @@ class SocraticAgent:
                     or "Tài liệu học thuật"
                 )
                 page_num = getattr(item, "page_number", 1)
-                snippet = getattr(item, "snippet", "") or getattr(item, "content", "")
+                full_text = (
+                    getattr(item, "content", "")
+                    or getattr(item, "text_content", "")
+                    or getattr(item, "snippet", "")
+                )
+                raw_snippet = getattr(item, "snippet", "") or full_text
                 score = getattr(item, "score", 1.0)
 
             doc_id_str = str(doc_id) if doc_id else ""
             page_num_int = int(page_num) if page_num else 1
             concept_name = derive_citation_concept_name(item, page_num_int)
-            snippet_str = str(snippet)
-            snippet_prefix = snippet_str[:100]
+            full_text_str = str(full_text)
+            ui_snippet_str = str(raw_snippet).strip()[:300]
+            snippet_prefix = ui_snippet_str[:100]
 
             # Check if citation with same (document_id, page_number, snippet[:100])
             # already exists in all_citations
@@ -642,7 +656,7 @@ class SocraticAgent:
                     break
 
             if not existing_cit:
-                for existing in turn_citations:
+                for existing, _ in turn_entries:
                     if (
                         existing["document_id"] == doc_id_str
                         and existing["page_number"] == page_num_int
@@ -652,7 +666,7 @@ class SocraticAgent:
                         break
 
             if existing_cit:
-                turn_citations.append(existing_cit)
+                turn_entries.append((existing_cit, full_text_str or existing_cit["snippet"]))
                 continue
 
             idx = len(all_citations) + 1
@@ -665,16 +679,16 @@ class SocraticAgent:
                 "page_number": page_num_int,
                 "bounding_boxes": list(bboxes),
                 "score": float(score) if score is not None else 1.0,
-                "snippet": snippet_str,
+                "snippet": ui_snippet_str,
                 "concept_name": str(concept_name),
             }
             all_citations.append(cit_entry)
-            turn_citations.append(cit_entry)
+            turn_entries.append((cit_entry, full_text_str or ui_snippet_str))
 
-        if turn_citations:
+        if turn_entries:
             lines = []
             seen_cids = set()
-            for cit in turn_citations:
+            for cit, evidence_text in turn_entries:
                 cid = cit["citation_id"]
                 if cid in seen_cids:
                     continue
@@ -682,23 +696,72 @@ class SocraticAgent:
                 num = cid.replace("cit_", "")
                 doc_lbl = cit["document_title"]
                 p_lbl = cit["page_number"]
-                snip_lbl = cit["snippet"]
-                lines.append(f"[Cite:{num}] (Tài liệu: {doc_lbl}, Trang: {p_lbl}):\n{snip_lbl}")
+                lines.append(
+                    f"[Cite:{num}] (Tài liệu: {doc_lbl}, Trang: {p_lbl}):\n{evidence_text}"
+                )
             tool_output_content = "\n\n".join(lines)
-            tool_output_content += (
-                "\n\n[Đã cung cấp đủ bằng chứng từ bài báo. Hãy tổng hợp "
-                "câu trả lời hoàn chỉnh, mạch lạc bằng tiếng Việt, giải thích "
-                "rõ mục tiêu, phương pháp và kết luận nếu câu hỏi yêu cầu, "
-                "kèm trích dẫn ngữ nghĩa [Cite:N|Short Topic Label] với nhãn chủ đề 2–4 từ "
-                "(ví dụ: [Cite:1|Core Idea], [Cite:2|Translation Results], "
-                "[Cite:3|Training Speed], [Cite:4|Limits]; tương thích [Cite:N]), "
-                "tối đa 1–2 thẻ cho mỗi luận điểm, không lặp lại liên tiếp cùng một [Cite:N] "
-                "và không dùng tiêu đề bài báo làm nhãn. Tuyệt đối không lặp lại nguyên văn.]"
-            )
+            if is_prefetched:
+                tool_output_content += (
+                    "\n\n[Đã truy xuất sẵn bằng chứng sơ bộ cho lượt này (Approach A). "
+                    "Nếu các đoạn [Cite:1..N] ở trên đã đủ để trả lời chính xác và đầy đủ, "
+                    "hãy tổng hợp câu trả lời hoàn chỉnh bằng tiếng Việt ngay trong 1 lượt, "
+                    "kèm trích dẫn ngữ nghĩa [Cite:N|Short Topic Label] với nhãn chủ đề 2–4 từ "
+                    "(tối đa 1–2 thẻ mỗi luận điểm, không lặp lại liên tiếp cùng một [Cite:N], "
+                    "không dùng tiêu đề bài báo làm nhãn; tương thích [Cite:N]) mà KHÔNG cần "
+                    "gọi lại `retrieve_paper_evidence`. Chỉ gọi thêm `retrieve_paper_evidence`, "
+                    "`get_paper_structure`, hoặc `inspect_paper_page_visual` khi cần kiểm tra "
+                    "thêm trang khác, bảng biểu, hình vẽ, công thức hoặc thông tin còn thiếu.]"
+                )
+            else:
+                tool_output_content += (
+                    "\n\n[Đã cung cấp đủ bằng chứng từ bài báo. Hãy tổng hợp "
+                    "câu trả lời hoàn chỉnh, mạch lạc bằng tiếng Việt, giải thích "
+                    "rõ mục tiêu, phương pháp và kết luận nếu câu hỏi yêu cầu, "
+                    "kèm trích dẫn ngữ nghĩa [Cite:N|Short Topic Label] với nhãn chủ đề 2–4 từ "
+                    "(ví dụ: [Cite:1|Core Idea], [Cite:2|Translation Results], "
+                    "[Cite:3|Training Speed], [Cite:4|Limits]; tương thích [Cite:N]), "
+                    "tối đa 1–2 thẻ cho mỗi luận điểm, không lặp lại liên tiếp cùng một [Cite:N] "
+                    "và không dùng tiêu đề bài báo làm nhãn. Tuyệt đối không lặp lại nguyên văn.]"
+                )
         else:
             tool_output_content = "Không tìm thấy đoạn trích hoặc bằng chứng phù hợp trong bài báo."
 
         return tool_output_content
+
+    def _compose_turn_user_content(
+        self,
+        *,
+        user_query: str,
+        prefetched_evidence: list[dict[str, Any]] | None,
+        dynamic_directive: str | None,
+        all_citations: list[dict[str, Any]],
+    ) -> tuple[str, bool]:
+        """Pre-register prefetched evidence and attach dynamic per-turn suffix to user message.
+
+        Keeps the leading developer/system prefix completely immutable across turns for
+        GPT-6+ prompt caching.
+        """
+        turn_user_content = user_query
+        has_prefetched_citations = False
+
+        if prefetched_evidence:
+            prefetched_block = self._process_and_register_citations(
+                raw_chunks=prefetched_evidence,
+                all_citations=all_citations,
+                is_prefetched=True,
+            )
+            if all_citations:
+                has_prefetched_citations = True
+                turn_user_content = (
+                    f"{turn_user_content}\n\n"
+                    "[BẰNG CHỨNG ĐÃ TRUY XUẤT SẴN CHO LƯỢT NÀY]:\n"
+                    f"{prefetched_block}"
+                )
+
+        if dynamic_directive and dynamic_directive.strip():
+            turn_user_content = f"{turn_user_content}\n\n{dynamic_directive.strip()}"
+
+        return turn_user_content, has_prefetched_citations
 
     async def _execute_turn_responses_api(
         self,
@@ -710,6 +773,8 @@ class SocraticAgent:
         document_ids: list[str] | None = None,
         system_prompt: str | None = None,
         max_tool_iterations: int = 4,
+        prefetched_evidence: list[dict[str, Any]] | None = None,
+        dynamic_directive: str | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute a conversational research turn using native OpenAI Responses API."""
@@ -717,16 +782,30 @@ class SocraticAgent:
         effective_system = system_prompt or _resolve_default_socratic_system_prompt()
         reasoning_param = build_responses_reasoning_param(canonical_model, reasoning_effort)
 
-        if conversation_history:
-            current_input: Any = [
-                {"role": msg.get("role", "user"), "content": msg.get("content", "")}
-                for msg in conversation_history
-            ]
-            current_input.append({"role": "user", "content": user_query})
-        else:
-            current_input = user_query
-
         all_citations: list[dict[str, Any]] = []
+        turn_user_content, has_prefetched = self._compose_turn_user_content(
+            user_query=user_query,
+            prefetched_evidence=prefetched_evidence,
+            dynamic_directive=dynamic_directive,
+            all_citations=all_citations,
+        )
+        if has_prefetched:
+            yield {
+                "type": "citations",
+                "citations": list(all_citations),
+            }
+
+        # GPT-6+ Prompt Caching layout: place reusable system instructions + doc anchor
+        # in a leading `developer` message inside `input` instead of uncached top-level
+        # `instructions`, and keep per-turn dynamic content at the end of the `user` turn.
+        current_input: Any = [{"role": "developer", "content": effective_system}]
+        if conversation_history:
+            for msg in conversation_history:
+                current_input.append(
+                    {"role": msg.get("role", "user"), "content": msg.get("content", "")}
+                )
+        current_input.append({"role": "user", "content": turn_user_content})
+
         full_synthesized_content = ""
         current_usage: dict[str, Any] | None = None
         accumulated_tool_usage: dict[str, int] = {
@@ -743,15 +822,20 @@ class SocraticAgent:
 
         usage_accumulator = UsageAccumulator()
         prompt_ref = PromptRef.from_text("socratic_system", effective_system)
+        is_real_openai_client = isinstance(self.openai_client, openai.AsyncOpenAI)
+        cache_key = (
+            f"verischolar:reading:{session_id}" if (is_real_openai_client and session_id) else None
+        )
 
         for _iteration in range(max_tool_iterations):
             call_kwargs: dict[str, Any] = {
                 "model": canonical_model,
-                "instructions": effective_system,
                 "input": current_input,
                 "tools": RESPONSES_SCHOLARLY_TOOLS,
                 "stream": True,
             }
+            if cache_key:
+                call_kwargs["prompt_cache_key"] = cache_key
             if previous_response_id:
                 call_kwargs["previous_response_id"] = previous_response_id
             if reasoning_param:
@@ -1102,18 +1186,28 @@ class SocraticAgent:
 
         if not full_synthesized_content and all_citations:
             try:
+                synth_prompt = (
+                    "Dựa trên các bằng chứng tài liệu học thuật đã trích xuất ở trên, "
+                    "hãy tổng hợp câu trả lời mạch lạc, hoàn chỉnh bằng tiếng Việt, "
+                    "kèm các trích dẫn ngữ nghĩa [Cite:N|Short Topic Label] với nhãn 2–4 từ "
+                    "(tối đa 1–2 thẻ mỗi luận điểm, không dùng tiêu đề bài báo; "
+                    "tương thích [Cite:N])."
+                )
+                synth_input: Any = (
+                    synth_prompt
+                    if previous_response_id
+                    else [
+                        {"role": "developer", "content": effective_system},
+                        {"role": "user", "content": synth_prompt},
+                    ]
+                )
                 synth_kwargs: dict[str, Any] = {
                     "model": canonical_model,
-                    "instructions": effective_system,
-                    "input": (
-                        "Dựa trên các bằng chứng tài liệu học thuật đã trích xuất ở trên, "
-                        "hãy tổng hợp câu trả lời mạch lạc, hoàn chỉnh bằng tiếng Việt, "
-                        "kèm các trích dẫn ngữ nghĩa [Cite:N|Short Topic Label] với nhãn 2–4 từ "
-                        "(tối đa 1–2 thẻ mỗi luận điểm, không dùng tiêu đề bài báo; "
-                        "tương thích [Cite:N])."
-                    ),
+                    "input": synth_input,
                     "stream": True,
                 }
+                if cache_key:
+                    synth_kwargs["prompt_cache_key"] = cache_key
                 if previous_response_id:
                     synth_kwargs["previous_response_id"] = previous_response_id
                 if reasoning_param:
@@ -1155,6 +1249,8 @@ class SocraticAgent:
         document_ids: list[str] | None = None,
         system_prompt: str | None = None,
         max_tool_iterations: int = 4,
+        prefetched_evidence: list[dict[str, Any]] | None = None,
+        dynamic_directive: str | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute a conversational research turn using Chat Completions API with tool calling."""
@@ -1164,6 +1260,19 @@ class SocraticAgent:
         )
 
         effective_system = system_prompt or _resolve_default_socratic_system_prompt()
+        all_citations: list[dict[str, Any]] = []
+        turn_user_content, has_prefetched = self._compose_turn_user_content(
+            user_query=user_query,
+            prefetched_evidence=prefetched_evidence,
+            dynamic_directive=dynamic_directive,
+            all_citations=all_citations,
+        )
+        if has_prefetched:
+            yield {
+                "type": "citations",
+                "citations": list(all_citations),
+            }
+
         messages: list[dict[str, Any]] = [{"role": "system", "content": effective_system}]
 
         if conversation_history:
@@ -1172,7 +1281,7 @@ class SocraticAgent:
                 content = msg.get("content", "")
                 messages.append({"role": role, "content": content})
 
-        messages.append({"role": "user", "content": user_query})
+        messages.append({"role": "user", "content": turn_user_content})
 
         create_fn = None
         if hasattr(self.openai_client, "chat") and hasattr(self.openai_client.chat, "completions"):
@@ -1185,7 +1294,6 @@ class SocraticAgent:
         if create_fn is None:
             raise RuntimeError("OpenAI client missing chat.completions.create capability.")
 
-        all_citations: list[dict[str, Any]] = []
         full_synthesized_content = ""
         current_usage: dict[str, Any] | None = None
         accumulated_tool_usage: dict[str, int] = {
@@ -1500,6 +1608,8 @@ class SocraticAgent:
         document_ids: list[str] | None = None,
         system_prompt: str | None = None,
         max_tool_iterations: int = 4,
+        prefetched_evidence: list[dict[str, Any]] | None = None,
+        dynamic_directive: str | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute a conversational research turn with tool calling and SSE streaming."""
@@ -1534,6 +1644,8 @@ class SocraticAgent:
                         document_ids=document_ids,
                         system_prompt=system_prompt,
                         max_tool_iterations=max_tool_iterations,
+                        prefetched_evidence=prefetched_evidence,
+                        dynamic_directive=dynamic_directive,
                         **kwargs,
                     ):
                         yield event
@@ -1562,6 +1674,8 @@ class SocraticAgent:
                             document_ids=document_ids,
                             system_prompt=system_prompt,
                             max_tool_iterations=max_tool_iterations,
+                            prefetched_evidence=prefetched_evidence,
+                            dynamic_directive=dynamic_directive,
                             **kwargs,
                         ):
                             yield event
@@ -1577,6 +1691,8 @@ class SocraticAgent:
                 document_ids=document_ids,
                 system_prompt=system_prompt,
                 max_tool_iterations=max_tool_iterations,
+                prefetched_evidence=prefetched_evidence,
+                dynamic_directive=dynamic_directive,
                 **kwargs,
             ):
                 yield event

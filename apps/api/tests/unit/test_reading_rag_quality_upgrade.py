@@ -965,3 +965,604 @@ async def test_post_crag_retention_preserves_expanded_chunks_within_5000_token_b
     )
     assert len(chunks_small) == 5
     assert len(cits_small) == 5
+
+
+# ---------------------------------------------------------------------------
+# Deep Track 2 Task 4: Approach A Prefetch, Full-Chunk Evidence,
+# get_paper_structure Fallback & GPT-6 Prompt Caching
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_retrieve_evidence_for_agent_returns_full_chunks_not_truncated_snippets():
+    """_retrieve_evidence_for_agent must return full chunks (>300 chars) enriched with normalized bboxes."""
+    doc_id = uuid4()
+    session_id = uuid4()
+    user_id = uuid4()
+
+    long_content = (
+        "3.2.1 Scaled Dot-Product Attention\n"
+        + ("The Transformer computes attention weights over queries, keys, and values. " * 8)
+        + "UNIQUE_FULL_CHUNK_TAIL_28.4_BLEU_FORMULA_SQRT_DK"
+    )
+    assert len(long_content) > 500
+
+    c_res = [
+        {
+            "chunk_id": "chk_full_1",
+            "document_id": str(doc_id),
+            "document_title": "Attention Is All You Need",
+            "page_number": 4,
+            "chunk_index": 7,
+            "content": long_content,
+            "text_content": long_content,
+            "bounding_boxes": [[0.1, 0.2, 0.9, 0.4]],
+            "rrf_score": 0.032,
+        }
+    ]
+    cit_res = [
+        {
+            "citation_id": "cit_1",
+            "document_id": str(doc_id),
+            "document_title": "Attention Is All You Need",
+            "page_number": 4,
+            "chunk_index": 7,
+            "bounding_boxes": [[0.1, 0.2, 0.9, 0.4, 4]],
+            "score": 0.92,
+            "snippet": long_content[:300].strip(),
+            "concept_name": "Scaled Dot-Product Attention",
+        }
+    ]
+
+    service = SessionChatService(db=MagicMock())
+    service.retrieve_and_prepare_context = AsyncMock(return_value=(c_res, cit_res, False))
+
+    evidence = await service._retrieve_evidence_for_agent(
+        session_id=session_id,
+        user_id=user_id,
+        query="Scaled Dot-Product Attention formula",
+        target_doc_ids=[doc_id],
+        chat_history=[],
+    )
+
+    assert len(evidence) == 1
+    assert len(evidence[0]["content"]) > 500
+    assert "UNIQUE_FULL_CHUNK_TAIL_28.4_BLEU_FORMULA_SQRT_DK" in evidence[0]["content"]
+    assert evidence[0]["bounding_boxes"] == [[0.1, 0.2, 0.9, 0.4, 4]]
+    assert evidence[0]["score"] == pytest.approx(0.92)
+    assert evidence[0]["concept_name"] == "Scaled Dot-Product Attention"
+
+
+def test_socratic_agent_process_citations_feeds_full_content_to_llm_and_short_snippet_to_ui():
+    """_process_and_register_citations sends full content/text_content to LLM while keeping UI snippet <= 300."""
+    from api.agents.socratic_agent import SocraticAgent
+
+    long_content_1 = (
+        "Section 3.2 Scaled Dot-Product Attention. "
+        + ("Dot products are scaled by 1/sqrt(d_k) to stabilize gradients. " * 8)
+        + "TAIL_MARKER_CHUNK_ONE_650_CHARS"
+    )
+    long_content_2 = (
+        "Section 5.4 Regularization and Label Smoothing. "
+        + ("We employ residual dropout with P_drop = 0.1 and label smoothing eps = 0.1. " * 7)
+        + "TAIL_MARKER_CHUNK_TWO_TEXT_CONTENT"
+    )
+    assert len(long_content_1) > 450
+    assert len(long_content_2) > 450
+
+    agent = SocraticAgent(openai_client=MagicMock())
+    all_citations: list[dict] = []
+
+    llm_evidence = agent._process_and_register_citations(
+        raw_chunks=[
+            {
+                "document_id": "doc-1",
+                "document_title": "Attention Is All You Need",
+                "page_number": 4,
+                "content": long_content_1,
+                "snippet": long_content_1[:300],
+                "bounding_boxes": [[0.1, 0.2, 0.9, 0.4, 4]],
+                "score": 0.94,
+            },
+            {
+                "document_id": "doc-1",
+                "document_title": "Attention Is All You Need",
+                "page_number": 7,
+                "text_content": long_content_2,
+                "bounding_boxes": [[0.1, 0.3, 0.9, 0.5, 7]],
+                "score": 0.88,
+            },
+        ],
+        all_citations=all_citations,
+    )
+
+    assert "[Cite:1]" in llm_evidence
+    assert "TAIL_MARKER_CHUNK_ONE_650_CHARS" in llm_evidence
+    assert "[Cite:2]" in llm_evidence
+    assert "TAIL_MARKER_CHUNK_TWO_TEXT_CONTENT" in llm_evidence
+
+    assert len(all_citations) == 2
+    assert len(all_citations[0]["snippet"]) <= 300
+    assert len(all_citations[1]["snippet"]) <= 300
+    assert "TAIL_MARKER_CHUNK_ONE_650_CHARS" not in all_citations[0]["snippet"]
+    assert "TAIL_MARKER_CHUNK_TWO_TEXT_CONTENT" not in all_citations[1]["snippet"]
+
+
+@pytest.mark.asyncio
+async def test_socratic_agent_approach_a_prefetch_answers_in_one_turn_with_zero_redundant_retrieval():
+    """Prefetched evidence pre-registers [Cite:1..N], emits initial citations, and answers in 1 turn with 0 tool calls."""
+    from api.agents.socratic_agent import SocraticAgent
+
+    long_chunk_1 = (
+        "The Transformer base model achieves 27.3 BLEU on WMT 2014 English-to-German. "
+        + ("Training took only 12 hours on 8 NVIDIA P100 GPUs. " * 8)
+        + "PREFETCH_FULL_TAIL_ONE"
+    )
+    long_chunk_2 = (
+        "The Transformer big model achieves 28.4 BLEU on WMT 2014 English-to-German. "
+        + ("It establishes a new single-model state-of-the-art score. " * 8)
+        + "PREFETCH_FULL_TAIL_TWO"
+    )
+    prefetched = [
+        {
+            "document_id": "doc-1",
+            "document_title": "Attention Is All You Need",
+            "page_number": 8,
+            "content": long_chunk_1,
+            "bounding_boxes": [[0.1, 0.1, 0.9, 0.3, 8]],
+            "score": 0.95,
+        },
+        {
+            "document_id": "doc-1",
+            "document_title": "Attention Is All You Need",
+            "page_number": 8,
+            "content": long_chunk_2,
+            "bounding_boxes": [[0.1, 0.4, 0.9, 0.6, 8]],
+            "score": 0.93,
+        },
+    ]
+
+    captured_calls: list[dict] = []
+
+    async def _fake_stream():
+        yield SimpleNamespace(
+            type="response.output_text.delta",
+            delta="Mô hình Transformer big đạt 28.4 BLEU [Cite:2|BLEU Score] và base đạt 27.3 [Cite:1|Base Model].",
+        )
+        yield SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(
+                id="resp_prefetch_1",
+                usage={"input_tokens": 500, "output_tokens": 45, "total_tokens": 545},
+            ),
+        )
+
+    def _fake_create(**kwargs):
+        captured_calls.append(kwargs)
+        return _fake_stream()
+
+    mock_openai = MagicMock()
+    mock_openai.responses = MagicMock()
+    mock_openai.responses.create = AsyncMock(side_effect=_fake_create)
+    retrieve_spy = AsyncMock(return_value=[])
+
+    agent = SocraticAgent(openai_client=mock_openai, retrieve_evidence_fn=retrieve_spy)
+    events = [
+        ev
+        async for ev in agent.execute_turn(
+            user_query="Điểm BLEU trên WMT 2014 là bao nhiêu?",
+            session_id="sess-prefetch-1",
+            model="gpt-6-luna",
+            system_prompt="STABLE_SOCRATIC_SYSTEM_PREFIX",
+            prefetched_evidence=prefetched,
+            dynamic_directive="SYSTEM RETRY DIRECTIVE: Cite exact BLEU numbers.",
+        )
+    ]
+
+    # 1. Answered in 1 LLM turn with 0 redundant retrieve_evidence calls
+    assert len(captured_calls) == 1
+    assert retrieve_spy.await_count == 0
+
+    # 2. Initial citations event emitted BEFORE tokens with pre-registered cit_1, cit_2
+    event_types = [e["type"] for e in events]
+    assert "citations" in event_types
+    assert event_types.index("citations") < event_types.index("token")
+    cit_event = next(e for e in events if e["type"] == "citations")
+    assert [c["citation_id"] for c in cit_event["citations"]] == ["cit_1", "cit_2"]
+    assert all(len(c["snippet"]) <= 300 for c in cit_event["citations"])
+
+    # 3. Cacheable developer prefix is untouched; prefetched evidence + directive live in user msg
+    call_kwargs = captured_calls[0]
+    assert "instructions" not in call_kwargs
+    inp = call_kwargs["input"]
+    assert isinstance(inp, list)
+    assert inp[0] == {"role": "developer", "content": "STABLE_SOCRATIC_SYSTEM_PREFIX"}
+    user_msg = inp[-1]
+    assert user_msg["role"] == "user"
+    assert "Điểm BLEU trên WMT 2014 là bao nhiêu?" in user_msg["content"]
+    assert "[Cite:1]" in user_msg["content"]
+    assert "PREFETCH_FULL_TAIL_ONE" in user_msg["content"]
+    assert "[Cite:2]" in user_msg["content"]
+    assert "PREFETCH_FULL_TAIL_TWO" in user_msg["content"]
+    assert "SYSTEM RETRY DIRECTIVE: Cite exact BLEU numbers." in user_msg["content"]
+
+    # 4. Done event preserves registered citations
+    done_evt = next(e for e in events if e["type"] == "done")
+    assert [c["citation_id"] for c in done_evt["citations"]] == ["cit_1", "cit_2"]
+
+
+@pytest.mark.asyncio
+async def test_socratic_agent_prefetch_followup_tool_call_continues_citation_numbering_without_duplicates():
+    """If LLM calls retrieve_paper_evidence after prefetch, citations continue [Cite:N+1...] without duplicates."""
+    from api.agents.socratic_agent import SocraticAgent
+
+    chunk_1 = {
+        "document_id": "doc-1",
+        "document_title": "Attention Is All You Need",
+        "page_number": 3,
+        "content": "Scaled Dot-Product Attention computes softmax(QK^T / sqrt(d_k))V.",
+        "bounding_boxes": [[0.1, 0.1, 0.9, 0.2, 3]],
+    }
+    chunk_2 = {
+        "document_id": "doc-1",
+        "document_title": "Attention Is All You Need",
+        "page_number": 4,
+        "content": "Multi-head attention allows the model to jointly attend to different subspaces.",
+        "bounding_boxes": [[0.1, 0.3, 0.9, 0.4, 4]],
+    }
+    chunk_3 = {
+        "document_id": "doc-1",
+        "document_title": "Attention Is All You Need",
+        "page_number": 5,
+        "content": "Position-wise Feed-Forward Networks apply two linear transformations with ReLU.",
+        "bounding_boxes": [[0.1, 0.5, 0.9, 0.6, 5]],
+    }
+
+    captured_calls: list[dict] = []
+
+    async def _turn1_stream():
+        fc_item = SimpleNamespace(
+            type="function_call",
+            call_id="call_followup_1",
+            name="retrieve_paper_evidence",
+            arguments='{"query": "Feed-Forward Networks"}',
+        )
+        yield SimpleNamespace(type="response.output_item.added", item=fc_item)
+        yield SimpleNamespace(type="response.output_item.done", item=fc_item)
+        yield SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(
+                id="resp_t1", usage={"input_tokens": 300, "output_tokens": 20}
+            ),
+        )
+
+    async def _turn2_stream():
+        yield SimpleNamespace(
+            type="response.output_text.delta",
+            delta="FFN nằm sau Multi-Head Attention [Cite:2|Multi-Head] và dùng ReLU [Cite:3|FFN Layer].",
+        )
+        yield SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(
+                id="resp_t2", usage={"input_tokens": 420, "output_tokens": 30}
+            ),
+        )
+
+    streams = [_turn1_stream(), _turn2_stream()]
+
+    def _fake_create(**kwargs):
+        captured_calls.append(kwargs)
+        return streams.pop(0)
+
+    mock_openai = MagicMock()
+    mock_openai.responses = MagicMock()
+    mock_openai.responses.create = AsyncMock(side_effect=_fake_create)
+
+    # Follow-up retrieval returns chunk_2 (already prefetched!) + new chunk_3
+    retrieve_fn = AsyncMock(return_value=[chunk_2, chunk_3])
+
+    agent = SocraticAgent(openai_client=mock_openai, retrieve_evidence_fn=retrieve_fn)
+    events = [
+        ev
+        async for ev in agent.execute_turn(
+            user_query="Giải thích FFN và Multi-Head Attention",
+            session_id="sess-followup-1",
+            model="gpt-6-luna",
+            prefetched_evidence=[chunk_1, chunk_2],
+        )
+    ]
+
+    assert len(captured_calls) == 2
+    assert retrieve_fn.await_count == 1
+    second_input = captured_calls[1]["input"]
+    assert second_input[0]["type"] == "function_call_output"
+    assert "[Cite:2]" in second_input[0]["output"]
+    assert "[Cite:3]" in second_input[0]["output"]
+    assert "[Cite:1]" not in second_input[0]["output"]
+
+    done_evt = next(e for e in events if e["type"] == "done")
+    assert [c["citation_id"] for c in done_evt["citations"]] == ["cit_1", "cit_2", "cit_3"]
+
+
+@pytest.mark.asyncio
+async def test_socratic_agent_gpt6_prompt_caching_developer_message_and_prompt_cache_key(
+    monkeypatch,
+):
+    """Real openai.AsyncOpenAI Responses API calls must use leading developer message and prompt_cache_key."""
+    import openai
+    from api.agents.socratic_agent import SocraticAgent
+
+    real_client = openai.AsyncOpenAI(api_key="sk-test-cache-key-000")
+    captured_real: list[dict] = []
+
+    async def _fake_stream():
+        yield SimpleNamespace(type="response.output_text.delta", delta="Cached answer.")
+        yield SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(
+                id="resp_cache_1",
+                usage={
+                    "input_tokens": 1200,
+                    "input_tokens_details": {"cached_tokens": 900},
+                    "output_tokens": 25,
+                    "total_tokens": 1225,
+                },
+            ),
+        )
+
+    async def _fake_create(**kwargs):
+        captured_real.append(kwargs)
+        return _fake_stream()
+
+    monkeypatch.setattr(real_client.responses, "create", _fake_create)
+
+    agent = SocraticAgent(openai_client=real_client)
+    events = [
+        ev
+        async for ev in agent.execute_turn(
+            user_query="Explain self-attention",
+            session_id="sess-cache-42",
+            model="gpt-6-luna",
+            system_prompt="STABLE_DEVELOPER_SYSTEM_PROMPT",
+            conversation_history=[
+                {"role": "user", "content": "Prior question"},
+                {"role": "assistant", "content": "Prior answer"},
+            ],
+            dynamic_directive="RETRY_NOTE_DYNAMIC",
+        )
+    ]
+
+    assert len(captured_real) == 1
+    call_kwargs = captured_real[0]
+    assert "instructions" not in call_kwargs
+    assert call_kwargs["prompt_cache_key"] == "verischolar:reading:sess-cache-42"
+    assert call_kwargs["input"][0] == {
+        "role": "developer",
+        "content": "STABLE_DEVELOPER_SYSTEM_PROMPT",
+    }
+    assert call_kwargs["input"][1] == {"role": "user", "content": "Prior question"}
+    assert call_kwargs["input"][2] == {"role": "assistant", "content": "Prior answer"}
+    assert call_kwargs["input"][3]["role"] == "user"
+    assert "Explain self-attention" in call_kwargs["input"][3]["content"]
+    assert "RETRY_NOTE_DYNAMIC" in call_kwargs["input"][3]["content"]
+
+    done_evt = next(e for e in events if e["type"] == "done")
+    assert done_evt["usage"]["cached_tokens"] == 900
+
+    # Strict mock client (not openai.AsyncOpenAI) must NOT receive prompt_cache_key
+    captured_mock: list[dict] = []
+    mock_client = MagicMock()
+    mock_client.responses = MagicMock()
+    mock_client.responses.create = AsyncMock(
+        side_effect=lambda **kw: (captured_mock.append(kw), _fake_stream())[1]
+    )
+    mock_agent = SocraticAgent(openai_client=mock_client)
+    async for _ in mock_agent.execute_turn(
+        user_query="Explain self-attention",
+        session_id="sess-mock-1",
+        model="gpt-6-luna",
+    ):
+        pass
+    assert len(captured_mock) == 1
+    assert "prompt_cache_key" not in captured_mock[0]
+    assert "instructions" not in captured_mock[0]
+    assert captured_mock[0]["input"][0]["role"] == "developer"
+
+
+@pytest.mark.asyncio
+async def test_stream_chat_passes_prefetched_evidence_and_dynamic_directive_keeping_system_prompt_stable():
+    """SessionChatService.stream_chat must pass prefetched_evidence and dynamic_directive without mutating system_prompt."""
+    from unittest.mock import patch
+
+    from api.schemas.session import FeedbackContextPayload, SessionChatMessageRequest
+
+    doc_id = uuid4()
+    session_id = uuid4()
+    user_id = uuid4()
+
+    long_chunk = (
+        "Table 2: The Transformer (big) achieves 28.4 BLEU on WMT 2014 English-to-German. "
+        + ("Additional training details and hyperparameter schedules. " * 7)
+        + "STREAM_CHAT_PREFETCH_FULL_TAIL"
+    )
+    assert len(long_chunk) > 450
+
+    mock_db = MagicMock()
+    mock_db.execute = AsyncMock(
+        return_value=MagicMock(
+            scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))
+        )
+    )
+    mock_db.commit = AsyncMock()
+    mock_db.rollback = AsyncMock()
+
+    service = SessionChatService(db=mock_db)
+    service.retrieve_and_prepare_context = AsyncMock(
+        return_value=(
+            [
+                {
+                    "chunk_id": "chk-stream-1",
+                    "document_id": str(doc_id),
+                    "document_title": "Attention Is All You Need",
+                    "page_number": 8,
+                    "chunk_index": 12,
+                    "content": long_chunk,
+                    "text_content": long_chunk,
+                    "bounding_boxes": [[0.1, 0.2, 0.9, 0.4]],
+                    "rrf_score": 0.031,
+                }
+            ],
+            [
+                {
+                    "citation_id": "cit_1",
+                    "document_id": str(doc_id),
+                    "document_title": "Attention Is All You Need",
+                    "page_number": 8,
+                    "chunk_index": 12,
+                    "bounding_boxes": [[0.1, 0.2, 0.9, 0.4, 8]],
+                    "score": 0.91,
+                    "snippet": long_chunk[:300].strip(),
+                    "concept_name": "Table 2",
+                }
+            ],
+            False,
+        )
+    )
+
+    captured_kwargs: dict = {}
+
+    async def _fake_execute_turn(*args, **kwargs):
+        captured_kwargs.update(kwargs)
+        yield {"type": "token", "content": "Transformer big đạt 28.4 BLEU [Cite:1|BLEU Score]."}
+        yield {"type": "done", "full_content": "Transformer big đạt 28.4 BLEU [Cite:1|BLEU Score]."}
+
+    req = SessionChatMessageRequest(
+        question="Điểm BLEU của Transformer big là bao nhiêu?",
+        feedback_context=FeedbackContextPayload(
+            category="incorrect_information",
+            details="Missing Table 2 BLEU comparison.",
+            reference_message_id=uuid4(),
+        ),
+    )
+
+    with (
+        patch.object(
+            service, "_resolve_active_model_and_client", return_value=("gpt-6-luna", MagicMock())
+        ),
+        patch(
+            "api.agents.socratic_agent.SocraticAgent.execute_turn", side_effect=_fake_execute_turn
+        ),
+    ):
+        async for _ in service.stream_chat(
+            session_id=session_id,
+            user_id=user_id,
+            request=req,
+            is_disconnected=AsyncMock(return_value=False),
+        ):
+            pass
+
+    prefetched = captured_kwargs.get("prefetched_evidence") or []
+    assert len(prefetched) == 1
+    assert "STREAM_CHAT_PREFETCH_FULL_TAIL" in prefetched[0]["content"]
+    assert prefetched[0]["bounding_boxes"] == [[0.1, 0.2, 0.9, 0.4, 8]]
+
+    dynamic_directive = captured_kwargs.get("dynamic_directive") or ""
+    assert "incorrect_information" in dynamic_directive
+    assert "Missing Table 2 BLEU comparison." in dynamic_directive
+    assert "incorrect_information" not in (captured_kwargs.get("system_prompt") or "")
+    assert "Missing Table 2 BLEU comparison." not in (captured_kwargs.get("system_prompt") or "")
+
+
+@pytest.mark.asyncio
+async def test_get_structure_for_agent_reads_nested_flat_and_chunk_heading_fallback():
+    """_get_structure_for_agent must read meta['structure']['sections'], meta['sections'], and fallback to chunk headings."""
+    doc_nested_id = uuid4()
+    doc_flat_id = uuid4()
+    doc_fallback_id = uuid4()
+
+    doc_nested = SimpleNamespace(
+        id=doc_nested_id,
+        title="Nested Meta Paper",
+        filename="nested.pdf",
+        parsed_metadata={
+            "structure": {
+                "abstract": "Nested abstract text.",
+                "sections": [
+                    {"title": "1 Introduction", "page_number": 1},
+                    {"title": "3 Model Architecture", "page_number": 3},
+                ],
+            }
+        },
+    )
+    doc_flat = SimpleNamespace(
+        id=doc_flat_id,
+        title="Flat Meta Paper",
+        filename="flat.pdf",
+        parsed_metadata={
+            "abstract": "Flat abstract text.",
+            "sections": [{"title": "2 Related Work", "page_number": 2}],
+        },
+    )
+    doc_fallback = SimpleNamespace(
+        id=doc_fallback_id,
+        title="Chunk Fallback Paper",
+        filename="fallback.pdf",
+        parsed_metadata={"abstract": "Fallback abstract text.", "sections": []},
+    )
+
+    chunk_rows = [
+        SimpleNamespace(
+            content="1 Introduction\nRecurrent neural networks process tokens sequentially.",
+            page_number=1,
+        ),
+        SimpleNamespace(
+            content="[Section: 3.1 Encoder and Decoder Stacks]\nThe encoder consists of 6 identical layers.",
+            page_number=3,
+        ),
+        SimpleNamespace(
+            content="3.2 Attention\nAn attention function maps a query and key-value pairs to an output.",
+            page_number=3,
+        ),
+        SimpleNamespace(
+            content="[Section: 3.1 Encoder and Decoder Stacks]\nDuplicate section prefix must be deduplicated.",
+            page_number=4,
+        ),
+    ]
+
+    mock_scalars = MagicMock()
+    mock_scalars.all.return_value = chunk_rows
+    mock_result = MagicMock()
+    mock_result.scalars.return_value = mock_scalars
+    mock_db = MagicMock()
+    mock_db.execute = AsyncMock(return_value=mock_result)
+
+    service = SessionChatService(db=mock_db)
+
+    # 1. Nested meta["structure"]["sections"] & meta["structure"]["abstract"]
+    res_nested = await service._get_structure_for_agent(
+        active_documents=[doc_nested],
+        document_id=str(doc_nested_id),
+    )
+    assert res_nested["abstract"] == "Nested abstract text."
+    assert len(res_nested["sections"]) == 2
+    assert res_nested["sections"][0]["title"] == "1 Introduction"
+
+    # 2. Flat meta["sections"] & meta["abstract"]
+    res_flat = await service._get_structure_for_agent(
+        active_documents=[doc_flat],
+        document_id=str(doc_flat_id),
+    )
+    assert res_flat["abstract"] == "Flat abstract text."
+    assert res_flat["sections"] == [{"title": "2 Related Work", "page_number": 2}]
+
+    # 3. Fallback scanning DocumentChunkModel rows when parsed_metadata has empty sections
+    res_fallback = await service._get_structure_for_agent(
+        active_documents=[doc_fallback],
+        document_id=str(doc_fallback_id),
+    )
+    assert res_fallback["abstract"] == "Fallback abstract text."
+    titles = [s["title"] if isinstance(s, dict) else str(s) for s in res_fallback["sections"]]
+    assert "1 Introduction" in titles
+    assert "3.1 Encoder and Decoder Stacks" in titles
+    assert "3.2 Attention" in titles
+    assert titles.count("3.1 Encoder and Decoder Stacks") == 1

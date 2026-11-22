@@ -2018,10 +2018,10 @@ class SessionChatService:
 
             # Extract Table of Contents / Section headings
             raw_sections = (
-                meta.get("structure", {}).get("sections", [])
+                meta.get("structure", {}).get("sections")
                 if isinstance(meta.get("structure"), dict)
-                else meta.get("sections", [])
-            )
+                else None
+            ) or meta.get("sections", [])
             if isinstance(raw_sections, list) and raw_sections:
                 toc_lines = []
                 for s in raw_sections[:25]:
@@ -2029,6 +2029,8 @@ class SessionChatService:
                         p_num = s.get("page_number")
                         page_str = f" (Trang {p_num})" if p_num else ""
                         toc_lines.append(f"  - {s.get('title')}{page_str}")
+                    elif isinstance(s, str) and s.strip():
+                        toc_lines.append(f"  - {s.strip()}")
                 if toc_lines:
                     doc_block.append(
                         "- **Khung cấu trúc bài báo (Table of Contents):**\n" + "\n".join(toc_lines)
@@ -2037,6 +2039,272 @@ class SessionChatService:
             sections_out.append("\n".join(doc_block))
 
         return "\n\n".join(sections_out)
+
+    @staticmethod
+    def _normalize_chunk_bboxes(raw_bboxes: Any, page_num: int) -> list[list[float | int]]:
+        """Normalize bounding boxes into canonical 5-element [x0, y0, x1, y1, page] entries."""
+        norm_bboxes: list[list[float | int]] = []
+        if raw_bboxes:
+            for b in raw_bboxes:
+                if isinstance(b, (list, tuple)):
+                    if len(b) == 4:
+                        norm_bboxes.append(
+                            [float(b[0]), float(b[1]), float(b[2]), float(b[3]), page_num]
+                        )
+                    elif len(b) >= 5:
+                        norm_bboxes.append(
+                            [float(b[0]), float(b[1]), float(b[2]), float(b[3]), int(b[4])]
+                        )
+                    else:
+                        norm_bboxes.append([0.1, 0.1, 0.9, 0.2, page_num])
+                else:
+                    norm_bboxes.append([0.1, 0.1, 0.9, 0.2, page_num])
+        else:
+            norm_bboxes = [[0.1, 0.1, 0.9, 0.2, page_num]]
+        return norm_bboxes
+
+    @classmethod
+    def _enrich_chunks_for_agent(
+        cls,
+        chunks: list[dict[str, Any]],
+        citations: list[dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return full-content chunks enriched with normalized bboxes and citation metadata.
+
+        Preserves full ``content`` / ``text_content`` (never truncating to 300 chars) so the LLM
+        receives complete scholarly evidence while UI citation pills keep concise snippets.
+        """
+        if not chunks:
+            return list(citations or [])
+
+        cit_list = list(citations or [])
+        cit_by_key: dict[tuple[str, int, Any], dict[str, Any]] = {}
+        for cit in cit_list:
+            key = (
+                str(cit.get("document_id") or ""),
+                int(cit.get("page_number") or 1),
+                cit.get("chunk_index"),
+            )
+            cit_by_key.setdefault(key, cit)
+
+        enriched: list[dict[str, Any]] = []
+        for idx, chunk in enumerate(chunks):
+            item = dict(chunk)
+            page_num = int(item.get("page_number") or 1)
+            doc_id_str = str(item.get("document_id") or item.get("doc_id") or "")
+            key = (doc_id_str, page_num, item.get("chunk_index"))
+
+            matched_cit = cit_by_key.get(key)
+            if matched_cit is None and idx < len(cit_list):
+                cand = cit_list[idx]
+                if (
+                    str(cand.get("document_id") or "") == doc_id_str
+                    and int(cand.get("page_number") or 1) == page_num
+                ):
+                    matched_cit = cand
+
+            full_content = str(
+                item.get("content")
+                or item.get("text_content")
+                or (matched_cit.get("snippet") if matched_cit else "")
+                or ""
+            )
+            item["document_id"] = doc_id_str
+            item["page_number"] = page_num
+            item["content"] = full_content
+            item["text_content"] = full_content
+
+            if matched_cit is not None:
+                if matched_cit.get("bounding_boxes"):
+                    item["bounding_boxes"] = list(matched_cit["bounding_boxes"])
+                else:
+                    item["bounding_boxes"] = cls._normalize_chunk_bboxes(
+                        item.get("bounding_boxes"), page_num
+                    )
+                if matched_cit.get("score") is not None:
+                    item["score"] = matched_cit["score"]
+                if matched_cit.get("concept_name"):
+                    item["concept_name"] = matched_cit["concept_name"]
+                if matched_cit.get("document_title") and not item.get("document_title"):
+                    item["document_title"] = matched_cit["document_title"]
+                if matched_cit.get("snippet"):
+                    item["snippet"] = matched_cit["snippet"]
+            else:
+                item["bounding_boxes"] = cls._normalize_chunk_bboxes(
+                    item.get("bounding_boxes"), page_num
+                )
+                if "snippet" not in item:
+                    item["snippet"] = full_content[:300].strip()
+
+            enriched.append(item)
+
+        return enriched
+
+    async def _retrieve_evidence_for_agent(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        query: str,
+        target_doc_ids: list[UUID] | None,
+        chat_history: list[dict[str, Any]] | None = None,
+        target_section: str | None = None,
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        """Retrieve full-chunk scholarly evidence enriched with normalized PDF bounding boxes."""
+        effective_query = (
+            f"{target_section}: {query}" if target_section and target_section.strip() else query
+        )
+        c_res, cit_res, _ = await self.retrieve_and_prepare_context(
+            session_id=session_id,
+            user_id=user_id,
+            question=effective_query,
+            target_doc_ids=target_doc_ids,
+            chat_history=chat_history,
+            limit=limit,
+        )
+        return self._enrich_chunks_for_agent(c_res, cit_res)
+
+    @staticmethod
+    def _extract_sections_from_chunks(chunk_rows: list[Any]) -> list[dict[str, Any]]:
+        """Fallback heading scanner extracting sections from DocumentChunkModel rows."""
+        standalone_headings = {
+            "abstract",
+            "introduction",
+            "background",
+            "related work",
+            "preliminaries",
+            "method",
+            "methods",
+            "methodology",
+            "model architecture",
+            "architecture",
+            "experiments",
+            "experimental setup",
+            "results",
+            "evaluation",
+            "analysis",
+            "ablation study",
+            "discussion",
+            "limitations",
+            "conclusion",
+            "conclusions",
+            "future work",
+            "references",
+            "acknowledgments",
+            "acknowledgements",
+            "appendix",
+        }
+        prefix_re = re.compile(r"^\[Section:\s*(.+?)\]\s*$")
+        numbered_re = re.compile(
+            r"^(?:\d+(?:\.\d+)*\.?|[IVX]+\.|[A-Z]\.\d+)\s+[A-Za-z][^\n]{1,90}$"
+        )
+
+        sections: list[dict[str, Any]] = []
+        seen_lower: set[str] = set()
+
+        for row in chunk_rows:
+            if isinstance(row, tuple) and len(row) >= 2:
+                content = str(row[0] or "")
+                page_num = int(row[1] or 1)
+            elif isinstance(row, dict):
+                content = str(row.get("content") or row.get("text_content") or "")
+                page_num = int(row.get("page_number") or 1)
+            else:
+                content = str(getattr(row, "content", "") or "")
+                page_num = int(getattr(row, "page_number", 1) or 1)
+
+            if not content:
+                continue
+
+            for raw_line in content.splitlines():
+                line = raw_line.strip()
+                if not line:
+                    continue
+
+                heading: str | None = None
+                m_prefix = prefix_re.match(line)
+                if m_prefix:
+                    heading = m_prefix.group(1).strip()
+                elif (
+                    len(line) <= 95
+                    and len(line.split()) <= 14
+                    and not line.endswith((".", "?", "!", ",", ";"))
+                    and numbered_re.match(line)
+                ):
+                    heading = line.rstrip(":").strip()
+                else:
+                    normalized = line.rstrip(":").strip().lower()
+                    if normalized in standalone_headings:
+                        heading = line.rstrip(":").strip()
+
+                if heading:
+                    norm_key = heading.lower()
+                    if norm_key not in seen_lower:
+                        seen_lower.add(norm_key)
+                        sections.append({"title": heading, "page_number": page_num})
+
+        return sections
+
+    async def _get_structure_for_agent(
+        self,
+        *,
+        active_documents: list[Any],
+        document_id: str | None = None,
+    ) -> Any:
+        """Resolve document structure (abstract & sections) from metadata or chunk headings."""
+        docs_to_check = active_documents
+        if document_id:
+            docs_to_check = [d for d in active_documents if str(d.id) == str(document_id)]
+
+        struct_list: list[dict[str, Any]] = []
+        for d in docs_to_check:
+            meta = getattr(d, "parsed_metadata", None) or {}
+            structure_meta = (
+                meta.get("structure") if isinstance(meta.get("structure"), dict) else {}
+            )
+            abstract = structure_meta.get("abstract") or meta.get("abstract") or ""
+            sections = structure_meta.get("sections") or meta.get("sections") or []
+
+            if not sections and getattr(d, "id", None) is not None and self.db is not None:
+                try:
+                    chunk_stmt = (
+                        select(DocumentChunkModel)
+                        .where(DocumentChunkModel.document_id == d.id)
+                        .order_by(DocumentChunkModel.chunk_index.asc())
+                    )
+                    chunk_res = await self._safe_db_execute(chunk_stmt)
+                    rows: list[Any] = []
+                    if chunk_res is not None:
+                        scalars_fn = getattr(chunk_res, "scalars", None)
+                        if callable(scalars_fn):
+                            scalars_obj = scalars_fn()
+                            if hasattr(scalars_obj, "all"):
+                                raw = scalars_obj.all()
+                                if isinstance(raw, list):
+                                    rows = raw
+                        if not rows and hasattr(chunk_res, "all"):
+                            raw = chunk_res.all()
+                            if isinstance(raw, list):
+                                rows = raw
+                    sections = self._extract_sections_from_chunks(rows)
+                except Exception as ex:
+                    logger.debug("structure_chunk_heading_fallback_failed", error=str(ex))
+
+            struct_list.append(
+                {
+                    "document_id": str(d.id),
+                    "title": d.title or d.filename,
+                    "abstract": abstract,
+                    "sections": list(sections) if isinstance(sections, list) else [],
+                }
+            )
+
+        if len(struct_list) > 1:
+            return struct_list
+        if struct_list:
+            return struct_list[0]
+        return "Cấu trúc bài báo không khả dụng."
 
     async def retrieve_and_prepare_context(
         self,
@@ -4768,11 +5036,12 @@ class SessionChatService:
                                         )
                                         if doc_anchor:
                                             system_prompt += f"\n\n{doc_anchor}"
-                                        if retry_directive:
-                                            system_prompt += f"\n\n{retry_directive}"
 
                                         clean_question = (
                                             input_guard.sanitized_input or request.question
+                                        )
+                                        prefetched_evidence = self._enrich_chunks_for_agent(
+                                            retrieved_chunks, citations
                                         )
 
                                         async def _retrieve_evidence_for_agent(
@@ -4780,50 +5049,23 @@ class SessionChatService:
                                             target_section: str | None = None,
                                             **kwargs: Any,
                                         ) -> list[dict[str, Any]]:
-                                            (
-                                                c_res,
-                                                cit_res,
-                                                _,
-                                            ) = await self.retrieve_and_prepare_context(
+                                            return await self._retrieve_evidence_for_agent(
                                                 session_id=session_id,
                                                 user_id=user_id,
-                                                question=query,
+                                                query=query,
                                                 target_doc_ids=target_doc_ids,
                                                 chat_history=chat_history_for_transform,
+                                                target_section=target_section,
                                                 limit=8,
                                             )
-                                            return cit_res or c_res
 
                                         async def _get_structure_for_agent(
                                             document_id: str | None = None,
                                             **kwargs: Any,
                                         ) -> Any:
-                                            docs_to_check = active_documents
-                                            if document_id:
-                                                docs_to_check = [
-                                                    d
-                                                    for d in active_documents
-                                                    if str(d.id) == str(document_id)
-                                                ]
-                                            struct_list = []
-                                            for d in docs_to_check:
-                                                meta = getattr(d, "parsed_metadata", None) or {}
-                                                struct_list.append(
-                                                    {
-                                                        "document_id": str(d.id),
-                                                        "title": d.title or d.filename,
-                                                        "abstract": meta.get("abstract", ""),
-                                                        "sections": meta.get("sections", []),
-                                                    }
-                                                )
-                                            return (
-                                                struct_list
-                                                if len(struct_list) > 1
-                                                else (
-                                                    struct_list[0]
-                                                    if struct_list
-                                                    else "Cấu trúc bài báo không khả dụng."
-                                                )
+                                            return await self._get_structure_for_agent(
+                                                active_documents=active_documents,
+                                                document_id=document_id,
                                             )
 
                                         async def _inspect_page_visual_callback(
@@ -4862,6 +5104,8 @@ class SessionChatService:
                                             document_ids=[str(d) for d in target_doc_ids],
                                             system_prompt=system_prompt,
                                             max_tool_iterations=4,
+                                            prefetched_evidence=prefetched_evidence or None,
+                                            dynamic_directive=retry_directive or None,
                                         ):
                                             if await is_disconnected():
                                                 logger.warning(
