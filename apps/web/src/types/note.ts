@@ -10,7 +10,10 @@ export type NoteSynthesisMode =
   | "concept_lesson"
   | "literature_review"
   | "research_gap"
-  | "active_recall_quiz";
+  | "active_recall_quiz"
+  | "lab_brief"
+  | "study_guide"
+  | "active_recall";
 
 export interface CreateNoteRequest {
   document_id?: string | null;
@@ -48,9 +51,11 @@ export interface NoteListItemResponse {
   document_id?: string | null;
   document_title?: string | null;
   selected_text: string;
+  bounding_boxes?: BoundingBox[];
   page_number: number;
   user_note?: string | null;
   tags: string[];
+  folder_id?: string | null;
   is_source_detached: boolean;
   version: number;
   created_at: string;
@@ -62,6 +67,8 @@ export interface SynthesizeNotesRequest {
   mode?: NoteSynthesisMode;
   language?: string;
   target_title?: string | null;
+  model?: string | null;
+  reasoning_effort?: string | null;
 }
 
 export interface InteractiveBadgeResponse {

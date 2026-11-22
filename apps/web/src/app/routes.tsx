@@ -12,6 +12,7 @@ import { LibraryPage } from "@/features/library/components/LibraryPage";
 import { DiscoveryPage } from "@/features/discovery/components/DiscoveryPage";
 import { KnowledgeGraphPage } from "@/features/graph/components/KnowledgeGraphPage";
 import { SessionsManagerPage } from "@/features/sessions/components/SessionsManagerPage";
+import { NotesHubPage } from "@/features/notes/components/NotesHubPage";
 
 function LegacySessionRedirect() {
   const { sessionId } = useParams<{ sessionId: string }>();
@@ -66,6 +67,10 @@ export const appRoutes: RouteObject[] = [
       {
         path: "/library",
         element: <LibraryPage />,
+      },
+      {
+        path: "/notes",
+        element: <NotesHubPage />,
       },
       {
         path: "/graph",

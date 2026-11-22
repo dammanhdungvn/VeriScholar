@@ -1,5 +1,6 @@
 import { useState, useMemo } from "react";
-import { Search, Plus, BookOpen, AlertCircle, RefreshCw } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Search, Plus, BookOpen, AlertCircle, RefreshCw, Sparkles } from "lucide-react";
 import {
   useNotesList,
   useCreateNoteMutation,
@@ -10,7 +11,6 @@ import { NoteCard } from "./NoteCard";
 import { CreateNoteDialog } from "./CreateNoteDialog";
 import { NoteDetailModal } from "./NoteDetailModal";
 import { useReaderStore } from "@/features/reader/stores/useReaderStore";
-import type { BoundingBox } from "@/types/api";
 
 interface NotesPanelContainerProps {
   documentId?: string | null;
@@ -40,7 +40,7 @@ export function NotesPanelContainer({ documentId }: NotesPanelContainerProps) {
 
   const handleJumpToPage = (page: number, noteId: string) => {
     const note = notes.find((n) => n.id === noteId);
-    const bboxes = (note as unknown as { bounding_boxes?: BoundingBox[] })?.bounding_boxes;
+    const bboxes = note?.bounding_boxes;
     const bbox = bboxes && bboxes.length > 0 ? bboxes[0] : null;
     setActiveCitation(noteId, bbox, page);
   };
@@ -84,6 +84,13 @@ export function NotesPanelContainer({ documentId }: NotesPanelContainerProps) {
 
         {/* Action Buttons */}
         <div className="flex items-center gap-1.5">
+          <Link
+            to={documentId ? `/notes?doc=${encodeURIComponent(documentId)}` : "/notes"}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-surface-card hover:bg-surface-cream-strong dark:bg-[#24221e] dark:hover:bg-[#2d2a25] text-ink dark:text-zinc-200 border border-hairline dark:border-[#38332c] font-medium transition-colors"
+          >
+            <Sparkles className="w-3 h-3 text-coral-600 dark:text-coral-400" />
+            <span>Study Hub</span>
+          </Link>
           <button
             type="button"
             onClick={() => setIsCreateOpen(true)}

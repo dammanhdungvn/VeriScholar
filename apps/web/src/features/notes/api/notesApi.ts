@@ -10,6 +10,8 @@ import type {
   UpdateNoteRequest,
   NoteResponse,
   NoteListItemResponse,
+  SynthesizeNotesRequest,
+  NoteSynthesisResponse,
 } from "@/types/note";
 
 export interface ListNotesParams {
@@ -99,6 +101,17 @@ export const notesApi = {
   async deleteNote(noteId: string): Promise<void> {
     return apiClient<void>(`/notes/${noteId}`, {
       method: "DELETE",
+    });
+  },
+
+  /**
+   * 20b. POST /api/v1/notes:synthesize
+   * Tổng hợp nhiều ghi chú liên bài báo thành tài liệu học tập / Active Recall
+   */
+  async synthesizeNotes(data: SynthesizeNotesRequest): Promise<NoteSynthesisResponse> {
+    return apiClient<NoteSynthesisResponse>("/notes:synthesize", {
+      method: "POST",
+      body: JSON.stringify(data),
     });
   },
 };

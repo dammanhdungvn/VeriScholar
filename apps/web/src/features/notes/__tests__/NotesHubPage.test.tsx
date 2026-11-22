@@ -1,0 +1,376 @@
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { NotesHubPage } from "../components/NotesHubPage";
+import { NotesPanelContainer } from "../components/NotesPanelContainer";
+import { DashboardTaskbar } from "@/features/dashboard/components/DashboardTaskbar";
+import { notesApi } from "../api/notesApi";
+import { foldersApi } from "@/features/library/api/foldersApi";
+import { documentsApi } from "@/features/documents/api/documentsApi";
+import { draftsApi } from "@/features/writing/api/draftsApi";
+import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
+import { useAuthStore } from "@/features/auth/stores/useAuthStore";
+
+function WritingDraftProbe() {
+  const { draftId } = useParams<{ draftId: string }>();
+  return <div data-testid="writing-draft-route">{`/writing/${draftId}`}</div>;
+}
+
+vi.mock("../api/notesApi", () => ({
+  notesApi: {
+    listNotes: vi.fn(),
+    synthesizeNotes: vi.fn(),
+    createNote: vi.fn(),
+    getNoteDetail: vi.fn(),
+    updateNote: vi.fn(),
+    deleteNote: vi.fn(),
+  },
+}));
+
+vi.mock("@/features/library/api/foldersApi", () => ({
+  foldersApi: {
+    listFolders: vi.fn(),
+  },
+}));
+
+vi.mock("@/features/documents/api/documentsApi", () => ({
+  documentsApi: {
+    listDocuments: vi.fn(),
+  },
+}));
+
+vi.mock("@/features/writing/api/draftsApi", () => ({
+  draftsApi: {
+    createDraft: vi.fn(),
+  },
+}));
+
+function renderWithQuery(ui: React.ReactElement, initialEntries: string[] = ["/notes"]) {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={initialEntries}>
+        <Routes>
+          <Route path="/notes" element={ui} />
+          <Route path="/writing/:draftId" element={<WritingDraftProbe />} />
+          <Route path="*" element={ui} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+}
+
+const mockNotes = [
+  {
+    id: "note-1",
+    document_id: "doc-1",
+    document_title: "Attention Is All You Need",
+    folder_id: "folder-1",
+    selected_text: "Scaled dot-product attention computes weights via softmax.",
+    bounding_boxes: [[0.1, 0.2, 0.8, 0.3, 4]] as [number, number, number, number, number][],
+    page_number: 4,
+    user_note: "Core formula intuition",
+    tags: ["attention", "transformer"],
+    is_source_detached: false,
+    version: 1,
+    created_at: "2026-11-20T10:00:00Z",
+    updated_at: "2026-11-20T10:00:00Z",
+  },
+  {
+    id: "note-2",
+    document_id: "doc-2",
+    document_title: "Mamba: Linear-Time Sequence Modeling",
+    folder_id: "folder-2",
+    selected_text: "Selective state spaces filter irrelevant context in linear time.",
+    bounding_boxes: [[0.15, 0.25, 0.85, 0.35, 7]] as [number, number, number, number, number][],
+    page_number: 7,
+    user_note: "Compare O(N) vs O(N^2)",
+    tags: ["ssm", "efficiency"],
+    is_source_detached: false,
+    version: 1,
+    created_at: "2026-11-21T10:00:00Z",
+    updated_at: "2026-11-21T10:00:00Z",
+  },
+];
+
+describe("NotesHubPage & Notes Navigation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useDashboardStore.setState({
+      sidebarState: "expanded",
+      selectedModel: "gpt-6-luna",
+    });
+    useAuthStore.setState({
+      user: {
+        id: "usr-1",
+        email: "scholar@example.com",
+        full_name: "Dr. Ada Lovelace",
+        role: "researcher",
+        is_verified: true,
+        created_at: "2026-11-01T00:00:00Z",
+      },
+    });
+
+    vi.mocked(foldersApi.listFolders).mockResolvedValue([
+      {
+        id: "folder-1",
+        user_id: "usr-1",
+        name: "Transformers",
+        parent_id: null,
+        color: "coral",
+        description: null,
+        document_count: 1,
+        subfolder_count: 0,
+        created_at: "2026-11-01T00:00:00Z",
+        updated_at: "2026-11-01T00:00:00Z",
+      },
+      {
+        id: "folder-2",
+        user_id: "usr-1",
+        name: "State Space Models",
+        parent_id: null,
+        color: "slate",
+        description: null,
+        document_count: 1,
+        subfolder_count: 0,
+        created_at: "2026-11-01T00:00:00Z",
+        updated_at: "2026-11-01T00:00:00Z",
+      },
+    ]);
+
+    vi.mocked(documentsApi.listDocuments).mockResolvedValue({
+      data: [
+        {
+          id: "doc-1",
+          filename: "attention.pdf",
+          title: "Attention Is All You Need",
+          status: "completed",
+          is_persistent: true,
+          created_at: "2026-11-01T00:00:00Z",
+        },
+        {
+          id: "doc-2",
+          filename: "mamba.pdf",
+          title: "Mamba: Linear-Time Sequence Modeling",
+          status: "completed",
+          is_persistent: true,
+          created_at: "2026-11-02T00:00:00Z",
+        },
+      ],
+      meta: { total: 2, page: 1, per_page: 100, total_pages: 1, request_id: "req-1", timestamp: "" },
+      links: { first: "", prev: null, self: "", next: null, last: "" },
+    });
+
+    vi.mocked(notesApi.listNotes).mockResolvedValue({
+      data: mockNotes,
+      meta: { total: 2, page: 1, per_page: 50, total_pages: 1, request_id: "req-2", timestamp: "" },
+      links: { first: "", prev: null, self: "", next: null, last: "" },
+    });
+  });
+
+  it("renders /notes hub with English controls and loads cross-paper notes", async () => {
+    renderWithQuery(<NotesHubPage />);
+
+    expect(screen.getByText("Study & Notes Hub")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Study Guide" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Literature Review" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Research Gaps" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Active Recall" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Lab Brief" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Synthesize/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Send to Writing/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Copy Markdown/i })).toBeInTheDocument();
+
+    // Default GPT-6 Luna model visible
+    expect(screen.getByText("GPT-6 Luna")).toBeInTheDocument();
+
+    expect(
+      await screen.findByText(/Scaled dot-product attention computes weights via softmax\./i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Selective state spaces filter irrelevant context in linear time\./i)
+    ).toBeInTheDocument();
+  });
+
+  it("filters by folder/document/tag, toggles selection, synthesizes, and reveals frozen quote & Open in Reader on badge click", async () => {
+    vi.mocked(notesApi.synthesizeNotes).mockResolvedValue({
+      id: "syn-1",
+      title: "Attention vs State Space Models",
+      mode: "literature_review",
+      language: "en",
+      markdown_content:
+        "# Cross-Paper Synthesis\n\nTransformers use softmax attention [Badge:1], whereas Mamba uses selective scan [Badge:2].",
+      interactive_badges: [
+        {
+          badge_id: "badge_1",
+          note_id: "note-1",
+          document_id: "doc-1",
+          citation_label: "[1]",
+          page_number: 4,
+          bounding_boxes: [[0.1, 0.2, 0.8, 0.3, 4]],
+          quote_text: "Scaled dot-product attention computes weights via softmax.",
+          is_source_detached: false,
+        },
+        {
+          badge_id: "badge_2",
+          note_id: "note-2",
+          document_id: null,
+          citation_label: "[2]",
+          page_number: 7,
+          bounding_boxes: [],
+          quote_text: "Selective state spaces filter irrelevant context in linear time.",
+          is_source_detached: true,
+        },
+      ],
+      source_note_ids: ["note-1", "note-2"],
+      created_at: "2026-11-22T10:00:00Z",
+      updated_at: "2026-11-22T10:00:00Z",
+    });
+
+    renderWithQuery(<NotesHubPage />, ["/notes?folder=folder-1&doc=doc-1&tag=attention"]);
+
+    await waitFor(() => {
+      expect(notesApi.listNotes).toHaveBeenCalledWith(
+        expect.objectContaining({
+          folder_id: "folder-1",
+          document_id: "doc-1",
+          tag: "attention",
+        })
+      );
+    });
+
+    // Wait for folders options to populate, then change folder filter
+    await screen.findByRole("option", { name: "State Space Models" });
+    const folderSelect = screen.getByLabelText("Filter by folder");
+    fireEvent.change(folderSelect, { target: { value: "folder-2" } });
+    await waitFor(() => {
+      expect(notesApi.listNotes).toHaveBeenCalledWith(
+        expect.objectContaining({ folder_id: "folder-2" })
+      );
+    });
+
+    // Select all notes once the filtered query settles
+    const selectAllBtn = screen.getByRole("button", { name: /Select all/i });
+    await waitFor(() => {
+      expect(selectAllBtn).not.toBeDisabled();
+    });
+    fireEvent.click(selectAllBtn);
+
+    // Choose Literature Review mode
+    fireEvent.click(screen.getByRole("button", { name: "Literature Review" }));
+
+    // Trigger synthesis
+    const synthesizeBtn = screen.getByRole("button", { name: /Synthesize/i });
+    expect(synthesizeBtn).not.toBeDisabled();
+    fireEvent.click(synthesizeBtn);
+
+    await waitFor(() => {
+      expect(notesApi.synthesizeNotes).toHaveBeenCalledWith(
+        expect.objectContaining({
+          note_ids: ["note-1", "note-2"],
+          mode: "literature_review",
+          model: "gpt-6-luna",
+        })
+      );
+    });
+
+    // Markdown output rendered
+    expect(await screen.findByText("Cross-Paper Synthesis")).toBeInTheDocument();
+
+    // Interactive source badge chip click reveals frozen quote & Open in Reader link
+    const badge1Btn = screen.getByTestId("interactive-badge-badge_1");
+    fireEvent.click(badge1Btn);
+
+    const inspectionPanel = screen.getByTestId("badge-evidence-panel");
+    expect(inspectionPanel).toHaveTextContent(
+      "Scaled dot-product attention computes weights via softmax."
+    );
+    const openReaderLink = screen.getByRole("link", { name: /Open in Reader/i });
+    expect(openReaderLink).toHaveAttribute("href", "/dashboard?doc=doc-1&page=4");
+
+    // Detached badge without document_id omits Open in Reader link
+    const badge2Btn = screen.getByTestId("interactive-badge-badge_2");
+    fireEvent.click(badge2Btn);
+    expect(screen.getByTestId("badge-evidence-panel")).toHaveTextContent(
+      "Selective state spaces filter irrelevant context in linear time."
+    );
+    expect(screen.queryByRole("link", { name: /Open in Reader/i })).not.toBeInTheDocument();
+  });
+
+  it("creates a LaTeX draft via draftsApi.createDraft and navigates to /writing/<draftId> on Send to Writing", async () => {
+    vi.mocked(notesApi.synthesizeNotes).mockResolvedValue({
+      id: "syn-2",
+      title: "Transformer Study Guide",
+      mode: "concept_lesson",
+      language: "en",
+      markdown_content: "## Key Mechanism\n\nAttention weights scale by sqrt(d_k) [Badge:1].",
+      interactive_badges: [
+        {
+          badge_id: "badge_1",
+          note_id: "note-1",
+          document_id: "doc-1",
+          citation_label: "[1]",
+          page_number: 4,
+          bounding_boxes: [],
+          quote_text: "Scaled dot-product attention computes weights via softmax.",
+          is_source_detached: false,
+        },
+      ],
+      source_note_ids: ["note-1"],
+      created_at: "2026-11-22T10:00:00Z",
+      updated_at: "2026-11-22T10:00:00Z",
+    });
+
+    vi.mocked(draftsApi.createDraft).mockResolvedValue({
+      id: "draft-new-42",
+      user_id: "usr-1",
+      title: "Transformer Study Guide",
+      content: "\\documentclass{article}...",
+      format: "latex",
+      version: 1,
+      created_at: "2026-11-22T10:00:00Z",
+      updated_at: "2026-11-22T10:00:00Z",
+    });
+
+    renderWithQuery(<NotesHubPage />);
+    await screen.findByText(/Scaled dot-product attention/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /Select all/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Synthesize/i }));
+
+    await screen.findByText("Key Mechanism");
+
+    const sendToWritingBtn = screen.getByRole("button", { name: /Send to Writing/i });
+    fireEvent.click(sendToWritingBtn);
+
+    await waitFor(() => {
+      expect(draftsApi.createDraft).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Transformer Study Guide",
+          format: "latex",
+          content: expect.stringContaining("\\documentclass{article}"),
+        })
+      );
+      expect(screen.getByTestId("writing-draft-route")).toHaveTextContent(
+        "/writing/draft-new-42"
+      );
+    });
+  });
+
+  it("renders Notes navigation link in DashboardTaskbar and Study Hub link in NotesPanelContainer", async () => {
+    renderWithQuery(<DashboardTaskbar />);
+    const notesLink = screen.getByTestId("nav-notes-link");
+    expect(notesLink).toHaveAttribute("href", "/notes");
+    expect(notesLink).toHaveTextContent("Notes");
+
+    renderWithQuery(<NotesPanelContainer documentId="doc-99" />);
+    const studyHubLink = await screen.findByRole("link", { name: /Study Hub/i });
+    expect(studyHubLink).toHaveAttribute("href", "/notes?doc=doc-99");
+  });
+});

@@ -4,6 +4,7 @@ import {
   Plus,
   BookOpen,
   Library,
+  StickyNote,
   PenTool,
   Network,
   PanelLeftClose,
@@ -376,6 +377,7 @@ function DashboardTaskbarContent({
   const pathname = location.pathname;
   const isSearch = pathname.startsWith("/search") || pathname.startsWith("/discovery");
   const isLibrary = pathname.startsWith("/library");
+  const isNotes = pathname.startsWith("/notes");
   const isWriting = pathname.startsWith("/writing");
   const isGraph = pathname.startsWith("/graph") || pathname.startsWith("/wiki-graph");
 
@@ -400,6 +402,15 @@ function DashboardTaskbarContent({
       onClick: () => {
         onOpenLibrary?.();
       },
+    },
+    {
+      id: "notes",
+      label: "Notes",
+      title: "Notes",
+      icon: StickyNote,
+      to: "/notes",
+      testId: "nav-notes-link",
+      isActive: isNotes,
     },
     {
       id: "writing",
