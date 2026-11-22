@@ -9,7 +9,6 @@ from uuid import UUID, uuid4
 
 import structlog
 from api.adapters.mock_llm import (
-    LocalMockOpenAIClient,
     resolve_openai_key_for_user,
     should_use_mock_llm,
 )
@@ -353,7 +352,7 @@ class NoteSynthesisService:
 
         effective_key = await resolve_openai_key_for_user(user_id=user_id, db=self.db)
         if should_use_mock_llm(effective_key):
-            return LocalMockOpenAIClient()
+            return None
 
         if effective_key:
             is_test_dummy = getattr(settings, "ENVIRONMENT", "") == "test" and (
@@ -588,8 +587,15 @@ class NoteSynthesisService:
                     fallback_reason = "unsupported_client_interface"
                     fallback_error_code = "NO_LLM_INTERFACE"
             else:
-                fallback_reason = "offline_or_missing_api_key"
-                fallback_error_code = "OFFLINE_FALLBACK"
+                if (
+                    getattr(settings, "ENVIRONMENT", "") != "production"
+                    and str(getattr(settings, "LLM_PROVIDER", "")).lower() == "mock"
+                ):
+                    fallback_reason = "zero_key_mock_mode"
+                    fallback_error_code = "ZERO_KEY_MOCK_MODE"
+                else:
+                    fallback_reason = "offline_or_missing_api_key"
+                    fallback_error_code = "OFFLINE_FALLBACK"
 
             if not used_llm:
                 if hasattr(root_trace, "mark_fallback"):

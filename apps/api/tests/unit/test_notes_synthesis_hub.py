@@ -743,3 +743,70 @@ async def test_list_notes_uses_live_document_folder_after_move(
     b_items = [item for item in resp_b.json()["data"] if item["id"] == str(created.id)]
     assert len(b_items) == 1
     assert b_items[0]["folder_id"] == str(folder_b.id)
+
+
+@pytest.mark.asyncio
+async def test_note_synthesis_zero_key_mock_provider_uses_badge_grounded_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When LLM_PROVIDER=mock and OPENAI_API_KEY is unset, NoteSynthesisService uses deterministic [Badge:N] fallback instead of unrelated LocalMockOpenAIClient boilerplate."""
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "mock")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", None)
+
+    user_id = uuid4()
+    note_id = uuid4()
+    quote = "FlashAttention-2 improves work partitioning across thread blocks to reach 73% of theoretical max FLOPs."
+    note = ResearchNoteModel(
+        id=note_id,
+        user_id=user_id,
+        document_id=uuid4(),
+        selected_text=quote,
+        bounding_boxes=[[0.12, 0.22, 0.55, 0.34, 4]],
+        page_number=4,
+        user_note="Thread-block scheduling reduces non-matmul FLOPs",
+        tags=["flashattention-2", "cuda"],
+        frozen_snapshot={"document_title": "FlashAttention-2", "year": 2023},
+        is_source_detached=False,
+        version=1,
+    )
+
+    for mode in (
+        "lab_brief",
+        "active_recall_quiz",
+        "concept_lesson",
+        "literature_review",
+        "research_gap",
+    ):
+        mock_db = AsyncMock()
+        exec_res = MagicMock()
+        exec_res.scalars.return_value.all.return_value = [note]
+        mock_db.execute = AsyncMock(return_value=exec_res)
+
+        tracing = _RecordingTracing()
+        service = NoteSynthesisService(db=mock_db, openai_client=None, ai_tracing=tracing)
+
+        res = await service.synthesize_notes(
+            user_id=user_id,
+            req=SynthesizeNotesRequest(note_ids=[note_id], mode=mode, language="vi"),
+        )
+
+        assert res.mode == mode
+        assert "[Badge:1]" in res.markdown_content
+        assert "FlashAttention-2 improves work partitioning" in res.markdown_content
+        assert "[Cite: p.1, Abstract]" not in res.markdown_content
+        assert "vaswani" not in res.markdown_content.lower()
+        assert "tab:mock_benchmark" not in res.markdown_content
+        if mode == "active_recall_quiz":
+            assert "<details>" in res.markdown_content
+        if mode == "lab_brief":
+            assert "```latex" in res.markdown_content
+
+        assert len(tracing.traces) == 1
+        assert tracing.traces[0].fallbacks == [
+            {
+                "reason": "zero_key_mock_mode",
+                "error_code": "ZERO_KEY_MOCK_MODE",
+                "level": "WARNING",
+            }
+        ]
