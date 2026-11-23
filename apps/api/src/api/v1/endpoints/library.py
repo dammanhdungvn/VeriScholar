@@ -178,6 +178,30 @@ async def get_library_graph(
             meta=ResponseMeta(),
         )
 
+    # 1b. Fetch user's FolderModel metadata (name, color) once for Paper node enrichment
+    folders_by_id: dict[UUID, tuple[str, str]] = {}
+    doc_folder_ids = {doc.folder_id for doc in docs if getattr(doc, "folder_id", None) is not None}
+    if doc_folder_ids:
+        stmt_folders = select(FolderModel.id, FolderModel.name, FolderModel.color).where(
+            FolderModel.user_id == current_user.id,
+            FolderModel.id.in_(doc_folder_ids),
+        )
+        res_folders = await db.execute(stmt_folders)
+        if res_folders is not None:
+            raw_folders = res_folders.all()
+            if isinstance(raw_folders, (list, tuple)):
+                for f_row in raw_folders:
+                    if hasattr(f_row, "id"):
+                        f_id = f_row.id
+                        f_name = getattr(f_row, "name", None)
+                        f_color = getattr(f_row, "color", None)
+                    elif isinstance(f_row, tuple) and len(f_row) >= 3:
+                        f_id, f_name, f_color = f_row[0], f_row[1], f_row[2]
+                    else:
+                        continue
+                    if f_id is not None and f_name is not None:
+                        folders_by_id[f_id] = (str(f_name), str(f_color or "#6366f1"))
+
     # 2. Fetch GraphNodeModel entries (excluding embedding) and GraphEdgeModel relations
     if folder_id is not None:
         title_candidates = list(docs_by_title.keys()) + [
@@ -283,9 +307,12 @@ async def get_library_graph(
             gn_meta.setdefault("title", matching_doc.title)
             gn_meta.setdefault("status", matching_doc.status)
             gn_meta.setdefault("page_count", matching_doc.page_count)
-            gn_meta.setdefault(
-                "folder_id", str(matching_doc.folder_id) if matching_doc.folder_id else None
+            gn_meta["folder_id"] = str(matching_doc.folder_id) if matching_doc.folder_id else None
+            folder_info = (
+                folders_by_id.get(matching_doc.folder_id) if matching_doc.folder_id else None
             )
+            gn_meta["folder_name"] = folder_info[0] if folder_info else None
+            gn_meta["domain_color"] = folder_info[1] if folder_info else None
             gn_meta.setdefault("paper_id", str(matching_doc.id))
             gn_meta.setdefault("document_id", str(matching_doc.id))
             abstract_val = (
@@ -331,6 +358,7 @@ async def get_library_graph(
         abstract_val = (
             doc.parsed_metadata.get("abstract") if isinstance(doc.parsed_metadata, dict) else None
         )
+        folder_info = folders_by_id.get(doc.folder_id) if doc.folder_id else None
         nodes_map[doc_id_str] = LibraryGraphNode(
             id=doc_id_str,
             label=title,
@@ -344,6 +372,8 @@ async def get_library_graph(
                 "status": doc.status,
                 "page_count": doc.page_count,
                 "folder_id": str(doc.folder_id) if doc.folder_id else None,
+                "folder_name": folder_info[0] if folder_info else None,
+                "domain_color": folder_info[1] if folder_info else None,
                 "paper_id": doc_id_str,
                 "abstract": abstract_val,
                 "publication_year": doc.publication_year,
