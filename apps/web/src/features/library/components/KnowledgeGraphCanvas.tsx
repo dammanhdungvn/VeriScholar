@@ -49,6 +49,7 @@ export interface KnowledgeGraphCanvasProps {
   selectedFolderId?: string | null;
   folders?: FolderItem[];
   onSelectDomainFolder?: (folderId: string | null) => void;
+  onSelectFolder?: (folderId: string | null) => void;
   folderScopeSlot?: React.ReactNode;
   isContainerResizing?: boolean;
   autoFitTrigger?: string | number;
@@ -227,6 +228,7 @@ export function KnowledgeGraphCanvas({
   selectedFolderId = null,
   folders = [],
   onSelectDomainFolder,
+  onSelectFolder,
   folderScopeSlot,
   isContainerResizing = false,
   autoFitTrigger,
@@ -236,11 +238,15 @@ export function KnowledgeGraphCanvas({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const quickSearchRef = useRef<HTMLDivElement | null>(null);
+  const legendRef = useRef<HTMLDivElement | null>(null);
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [quickSearchQuery, setQuickSearchQuery] = useState("");
   const [isQuickSearchOpen, setIsQuickSearchOpen] = useState(false);
+  const [isDomainsPopoverOpen, setIsDomainsPopoverOpen] = useState(false);
+  const [isClustersPopoverOpen, setIsClustersPopoverOpen] = useState(false);
+  const [domainSearchQuery, setDomainSearchQuery] = useState("");
   const [selectedEntityType, setSelectedEntityType] = useState<string>(defaultEntityType);
   const [internalCommunityId, setInternalCommunityId] = useState<number | null>(null);
   const selectedCommunityId =
@@ -357,22 +363,42 @@ export function KnowledgeGraphCanvas({
       .slice(0, 8);
   }, [filteredSubgraph.nodes, quickSearchQuery]);
 
+  const handleSelectDomainFolder = useCallback(
+    (folderId: string | null) => {
+      onSelectDomainFolder?.(folderId);
+      onSelectFolder?.(folderId);
+    },
+    [onSelectDomainFolder, onSelectFolder]
+  );
+
   const { domainLegendItems, uncategorizedPaperCount } = useMemo(() => {
     const folderById = new Map<string, FolderItem>();
     const folderOrderIndex = new Map<string, number>();
-    folders.forEach((f, idx) => {
-      folderById.set(f.id, f);
-      folderOrderIndex.set(f.id, idx);
-    });
-
     const counts = new Map<
       string,
       { folderId: string; name: string; color: string; count: number }
     >();
+
+    folders.forEach((f, idx) => {
+      folderById.set(f.id, f);
+      folderOrderIndex.set(f.id, idx);
+      counts.set(f.id, {
+        folderId: f.id,
+        name: f.name,
+        color:
+          (typeof f.color === "string" && f.color.trim()) ||
+          COMMUNITY_PALETTE[idx % COMMUNITY_PALETTE.length] ||
+          "#64748b",
+        count: 0,
+      });
+    });
+
     let uncategorized = 0;
+    let totalPaperNodes = 0;
 
     for (const n of rawNodes) {
       if (n.type !== "Paper") continue;
+      totalPaperNodes += 1;
       const fId =
         typeof n.metadata?.folder_id === "string" && n.metadata.folder_id.trim()
           ? n.metadata.folder_id.trim()
@@ -384,6 +410,13 @@ export function KnowledgeGraphCanvas({
       const existing = counts.get(fId);
       if (existing) {
         existing.count += 1;
+        if (
+          typeof n.metadata?.domain_color === "string" &&
+          n.metadata.domain_color.trim() &&
+          !folderById.get(fId)?.color
+        ) {
+          existing.color = n.metadata.domain_color.trim();
+        }
       } else {
         const folderMeta = folderById.get(fId);
         const name =
@@ -398,6 +431,18 @@ export function KnowledgeGraphCanvas({
       }
     }
 
+    // When viewing a single folder (or when rawNodes has no papers loaded), fallback to folder.document_count for folders not in rawNodes
+    folders.forEach((f) => {
+      const entry = counts.get(f.id);
+      if (!entry) return;
+      if (
+        entry.count === 0 &&
+        (totalPaperNodes === 0 || (selectedFolderId != null && f.id !== selectedFolderId))
+      ) {
+        entry.count = f.document_count ?? 0;
+      }
+    });
+
     const items = Array.from(counts.values()).sort((a, b) => {
       const idxA = folderOrderIndex.get(a.folderId);
       const idxB = folderOrderIndex.get(b.folderId);
@@ -408,7 +453,40 @@ export function KnowledgeGraphCanvas({
     });
 
     return { domainLegendItems: items, uncategorizedPaperCount: uncategorized };
-  }, [rawNodes, folders]);
+  }, [rawNodes, folders, selectedFolderId]);
+
+  const activeDomainItem = useMemo(() => {
+    if (selectedFolderId == null) return null;
+    return domainLegendItems.find((d) => d.folderId === selectedFolderId) || null;
+  }, [domainLegendItems, selectedFolderId]);
+
+  const filteredDomainLegendItems = useMemo(() => {
+    const q = domainSearchQuery.trim().toLowerCase();
+    if (!q) return domainLegendItems;
+    return domainLegendItems.filter((d) => d.name.toLowerCase().includes(q));
+  }, [domainLegendItems, domainSearchQuery]);
+
+  useEffect(() => {
+    if (!isDomainsPopoverOpen && !isClustersPopoverOpen) return;
+    const handlePointerDownOutside = (e: MouseEvent) => {
+      if (legendRef.current && !legendRef.current.contains(e.target as Node)) {
+        setIsDomainsPopoverOpen(false);
+        setIsClustersPopoverOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsDomainsPopoverOpen(false);
+        setIsClustersPopoverOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDownOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDownOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isDomainsPopoverOpen, isClustersPopoverOpen]);
 
   useEffect(() => {
     if (!isQuickSearchOpen) return;
@@ -1884,119 +1962,289 @@ export function KnowledgeGraphCanvas({
           </div>
         )}
 
-        {/* Floating Interactive Color Legend (Bottom-Left) */}
+        {/* Floating Collapsible Color Legend (Bottom-Left) */}
         <div
+          ref={legendRef}
           data-testid="graph-legend"
-          className="absolute bottom-3 left-3 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-xs border border-border/70 text-[11px] shadow-xs pointer-events-auto z-10 flex-wrap max-w-[calc(100%-8.5rem)] font-sans"
+          className="absolute bottom-3 left-3 flex flex-col items-start gap-2 pointer-events-auto z-10 max-w-[calc(100%-8.5rem)] font-sans"
         >
-          {egoSpotlight.selectedNodeId ? (
-            <>
-              <div className="flex items-center gap-1.5 px-1">
-                <span className="w-2 h-2 rounded-full bg-[#d97706] inline-block shrink-0" />
-                <span className="text-muted">Selected paper</span>
-              </div>
-              <div className="flex items-center gap-1.5 px-1">
-                <span className="w-2 h-2 rounded-full bg-[#38bdf8] inline-block shrink-0" />
-                <span className="text-muted">References</span>
-              </div>
-              <div className="flex items-center gap-1.5 px-1">
-                <span className="w-2 h-2 rounded-full bg-[#2dd4bf] inline-block shrink-0" />
-                <span className="text-muted">Cited by</span>
-              </div>
-            </>
-          ) : selectedFolderId == null ? (
-            domainLegendItems.length > 0 ? (
-              <>
-                {domainLegendItems.map((domain) => (
-                  <button
-                    key={domain.folderId}
-                    type="button"
-                    data-testid={`legend-domain-${domain.folderId}`}
-                    onClick={() => onSelectDomainFolder?.(domain.folderId)}
-                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-[#e2dcd2]/80 dark:border-[#322f2a] bg-white/80 dark:bg-[#252320] hover:bg-[#f2ece1] dark:hover:bg-[#2d2a26] text-ink dark:text-zinc-200 transition-colors cursor-pointer font-sans"
-                    title={`Focus ${domain.name}`}
-                  >
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: domain.color }}
-                    />
-                    <span className="font-medium truncate max-w-[140px]">{domain.name}</span>
-                    <span className="text-2xs text-muted dark:text-zinc-400 font-sans tabular-nums">
-                      {domain.count}
-                    </span>
-                  </button>
-                ))}
-                {uncategorizedPaperCount > 0 && (
-                  <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-[#e2dcd2]/50 dark:border-[#322f2a]/70 text-muted dark:text-zinc-400 font-sans">
-                    <span className="w-2 h-2 rounded-full bg-[#64748b] shrink-0" />
-                    <span>Uncategorized</span>
-                    <span className="text-2xs font-sans tabular-nums">{uncategorizedPaperCount}</span>
-                  </div>
-                )}
-              </>
-            ) : (
-              <>
-                <div className="flex items-center gap-1.5 px-1">
-                  <span className="w-2 h-2 rounded-full bg-[#64748b] inline-block shrink-0" />
-                  <span className="text-muted">Papers</span>
-                </div>
-                <div className="flex items-center gap-1.5 px-1">
-                  <span className="w-2.5 h-0.5 bg-muted/60 inline-block shrink-0" />
-                  <span className="text-muted">Citation link</span>
-                </div>
-              </>
-            )
-          ) : communities.length > 0 ? (
-            communities.map((c) => {
-              const isActive = selectedCommunityId === c.id;
-              const clusterColor = COMMUNITY_PALETTE[Math.abs(c.id) % COMMUNITY_PALETTE.length];
-              return (
+          {/* Anchored Domains Popover */}
+          {isDomainsPopoverOpen && domainLegendItems.length > 0 && (
+            <div
+              data-testid="graph-domains-popover"
+              className="w-[260px] max-h-[320px] flex flex-col rounded-xl bg-surface/95 dark:bg-[#1f1d1a]/95 backdrop-blur-md border border-[#e2dcd2] dark:border-[#322f2a] shadow-xl overflow-hidden font-sans"
+            >
+              <div className="px-3 py-2 border-b border-[#e2dcd2]/70 dark:border-[#322f2a] flex items-center justify-between">
+                <span className="text-xs font-semibold text-ink dark:text-zinc-100">
+                  Domains
+                </span>
                 <button
-                  key={c.id}
                   type="button"
-                  data-testid={`legend-community-${c.id}`}
+                  data-testid="graph-domains-close"
+                  aria-label="Close domains legend"
+                  onClick={() => setIsDomainsPopoverOpen(false)}
+                  className="w-5 h-5 rounded flex items-center justify-center text-muted hover:text-ink dark:hover:text-zinc-100 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer font-sans text-xs leading-none"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {domainLegendItems.length > 6 && (
+                <div className="px-2.5 pt-2 pb-1">
+                  <input
+                    type="text"
+                    value={domainSearchQuery}
+                    onChange={(e) => setDomainSearchQuery(e.target.value)}
+                    placeholder="Search folders..."
+                    data-testid="graph-domains-search"
+                    className="w-full px-2.5 py-1 rounded-md bg-white/80 dark:bg-[#141311] border border-[#e2dcd2] dark:border-[#2e2a25] text-xs text-ink dark:text-zinc-200 placeholder:text-muted outline-none focus:border-[#c15f3e] font-sans"
+                  />
+                </div>
+              )}
+
+              <div className="p-1.5 overflow-y-auto space-y-0.5">
+                <button
+                  type="button"
+                  data-testid="legend-domain-all"
                   onClick={() => {
-                    const nextCommId = isActive ? null : c.id;
-                    setInternalCommunityId(nextCommId);
-                    onSelectCommunityId?.(nextCommId);
-                    if (nextCommId !== null) {
-                      onSelectCommunity?.(c);
-                    }
+                    handleSelectDomainFolder(null);
+                    setIsDomainsPopoverOpen(false);
                   }}
                   className={cn(
-                    "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border transition-colors cursor-pointer font-sans",
-                    isActive
-                      ? "border-[#c15f3e]/50 bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
-                      : "border-[#e2dcd2]/80 dark:border-[#322f2a] bg-white/80 dark:bg-[#252320] hover:bg-[#f2ece1] dark:hover:bg-[#2d2a26] text-ink dark:text-zinc-200"
+                    "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer font-sans",
+                    selectedFolderId == null
+                      ? "bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
+                      : "hover:bg-[#f2ece1]/70 dark:hover:bg-[#2a2723] text-ink dark:text-zinc-200"
                   )}
-                  title={isActive ? "Show all clusters" : `Filter to ${c.label}`}
                 >
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: clusterColor }}
-                  />
-                  <span className="font-medium truncate max-w-[140px]">{c.label}</span>
-                  <span className="text-2xs text-muted dark:text-zinc-400 font-sans tabular-nums">
-                    {c.paper_count}
-                  </span>
+                  <span className="truncate">All Papers</span>
                 </button>
-              );
-            })
-          ) : (
-            <>
-              <div className="flex items-center gap-1.5 px-1">
-                <span
-                  className="w-2 h-2 rounded-full inline-block shrink-0"
-                  style={{ backgroundColor: COMMUNITY_PALETTE[0] }}
-                />
-                <span className="text-muted">Papers</span>
+
+                {filteredDomainLegendItems.map((domain) => {
+                  const isActive = selectedFolderId === domain.folderId;
+                  return (
+                    <button
+                      key={domain.folderId}
+                      type="button"
+                      data-testid={`legend-domain-${domain.folderId}`}
+                      onClick={() => {
+                        handleSelectDomainFolder(domain.folderId);
+                        setIsDomainsPopoverOpen(false);
+                      }}
+                      className={cn(
+                        "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer font-sans",
+                        isActive
+                          ? "bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
+                          : "hover:bg-[#f2ece1]/70 dark:hover:bg-[#2a2723] text-ink dark:text-zinc-200"
+                      )}
+                      title={`Focus ${domain.name}`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: domain.color }}
+                        />
+                        <span className="font-medium truncate">{domain.name}</span>
+                      </span>
+                      <span className="text-[11px] text-muted dark:text-zinc-400 font-sans tabular-nums shrink-0">
+                        {domain.count}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {uncategorizedPaperCount > 0 && (
+                  <div
+                    data-testid="legend-domain-uncategorized"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-muted dark:text-zinc-400 font-sans"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#64748b] shrink-0" />
+                      <span className="truncate">Uncategorized</span>
+                    </span>
+                    <span className="text-[11px] font-sans tabular-nums shrink-0">
+                      {uncategorizedPaperCount}
+                    </span>
+                  </div>
+                )}
               </div>
-              <div className="flex items-center gap-1.5 px-1">
-                <span className="w-2.5 h-0.5 bg-muted/60 inline-block shrink-0" />
-                <span className="text-muted">Citation link</span>
-              </div>
-            </>
+            </div>
           )}
+
+          {/* Anchored Clusters Popover (Single Folder Mode) */}
+          {isClustersPopoverOpen && selectedFolderId != null && communities.length > 0 && (
+            <div
+              data-testid="graph-clusters-popover"
+              className="w-[260px] max-h-[320px] flex flex-col rounded-xl bg-surface/95 dark:bg-[#1f1d1a]/95 backdrop-blur-md border border-[#e2dcd2] dark:border-[#322f2a] shadow-xl overflow-hidden font-sans"
+            >
+              <div className="px-3 py-2 border-b border-[#e2dcd2]/70 dark:border-[#322f2a] flex items-center justify-between">
+                <span className="text-xs font-semibold text-ink dark:text-zinc-100">
+                  Clusters
+                </span>
+                <button
+                  type="button"
+                  data-testid="graph-clusters-close"
+                  aria-label="Close clusters legend"
+                  onClick={() => setIsClustersPopoverOpen(false)}
+                  className="w-5 h-5 rounded flex items-center justify-center text-muted hover:text-ink dark:hover:text-zinc-100 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer font-sans text-xs leading-none"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="p-1.5 overflow-y-auto space-y-0.5">
+                {communities.map((c) => {
+                  const isActive = selectedCommunityId === c.id;
+                  const clusterColor =
+                    COMMUNITY_PALETTE[Math.abs(c.id) % COMMUNITY_PALETTE.length];
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      data-testid={`legend-community-${c.id}`}
+                      onClick={() => {
+                        const nextCommId = isActive ? null : c.id;
+                        setInternalCommunityId(nextCommId);
+                        onSelectCommunityId?.(nextCommId);
+                        if (nextCommId !== null) {
+                          onSelectCommunity?.(c);
+                        }
+                      }}
+                      className={cn(
+                        "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer font-sans",
+                        isActive
+                          ? "bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
+                          : "hover:bg-[#f2ece1]/70 dark:hover:bg-[#2a2723] text-ink dark:text-zinc-200"
+                      )}
+                      title={isActive ? "Show all clusters" : `Filter to ${c.label}`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: clusterColor }}
+                        />
+                        <span className="font-medium truncate">{c.label}</span>
+                      </span>
+                      <span className="text-[11px] text-muted dark:text-zinc-400 font-sans tabular-nums shrink-0">
+                        {c.paper_count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Compact Bottom-Left Trigger Bar */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {domainLegendItems.length > 0 && (
+              <button
+                type="button"
+                data-testid="graph-domains-trigger"
+                onClick={() => {
+                  setIsDomainsPopoverOpen((prev) => !prev);
+                  setIsClustersPopoverOpen(false);
+                }}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-xs border text-[11px] shadow-xs transition-colors cursor-pointer font-sans",
+                  isDomainsPopoverOpen
+                    ? "border-[#c15f3e]/50 text-[#c15f3e] font-semibold"
+                    : "border-border/70 text-ink dark:text-zinc-200 hover:bg-[#f2ece1]/70 dark:hover:bg-[#2a2723]"
+                )}
+              >
+                <span className="inline-flex items-center -space-x-0.5" aria-hidden="true">
+                  {domainLegendItems.slice(0, 4).map((domain) => (
+                    <span
+                      key={domain.folderId}
+                      className="w-2 h-2 rounded-full ring-1 ring-white dark:ring-[#1f1d1a] shrink-0"
+                      style={{ backgroundColor: domain.color }}
+                    />
+                  ))}
+                </span>
+                <span className="font-medium font-sans tabular-nums">
+                  Domains ({domainLegendItems.length})
+                </span>
+                {activeDomainItem && (
+                  <span className="text-muted dark:text-zinc-400 truncate max-w-[120px]">
+                    · {activeDomainItem.name}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {selectedFolderId != null && communities.length > 0 && (
+              <button
+                type="button"
+                data-testid="graph-clusters-trigger"
+                onClick={() => {
+                  setIsClustersPopoverOpen((prev) => !prev);
+                  setIsDomainsPopoverOpen(false);
+                }}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-xs border text-[11px] shadow-xs transition-colors cursor-pointer font-sans",
+                  isClustersPopoverOpen
+                    ? "border-[#c15f3e]/50 text-[#c15f3e] font-semibold"
+                    : "border-border/70 text-ink dark:text-zinc-200 hover:bg-[#f2ece1]/70 dark:hover:bg-[#2a2723]"
+                )}
+              >
+                <span className="inline-flex items-center -space-x-0.5" aria-hidden="true">
+                  {communities.slice(0, 4).map((c) => (
+                    <span
+                      key={c.id}
+                      className="w-2 h-2 rounded-full ring-1 ring-white dark:ring-[#1f1d1a] shrink-0"
+                      style={{
+                        backgroundColor:
+                          COMMUNITY_PALETTE[Math.abs(c.id) % COMMUNITY_PALETTE.length],
+                      }}
+                    />
+                  ))}
+                </span>
+                <span className="font-medium font-sans tabular-nums">
+                  Clusters ({communities.length})
+                </span>
+              </button>
+            )}
+
+            {egoSpotlight.selectedNodeId ? (
+              <div
+                data-testid="graph-spotlight-legend"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-xs border border-border/70 text-[11px] shadow-xs font-sans"
+              >
+                <div className="flex items-center gap-1.5 px-1">
+                  <span className="w-2 h-2 rounded-full bg-[#d97706] inline-block shrink-0" />
+                  <span className="text-muted">Selected paper</span>
+                </div>
+                <div className="flex items-center gap-1.5 px-1">
+                  <span className="w-2 h-2 rounded-full bg-[#38bdf8] inline-block shrink-0" />
+                  <span className="text-muted">References</span>
+                </div>
+                <div className="flex items-center gap-1.5 px-1">
+                  <span className="w-2 h-2 rounded-full bg-[#2dd4bf] inline-block shrink-0" />
+                  <span className="text-muted">Cited by</span>
+                </div>
+              </div>
+            ) : (
+              domainLegendItems.length === 0 &&
+              !(selectedFolderId != null && communities.length > 0) && (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-xs border border-border/70 text-[11px] shadow-xs font-sans">
+                  <div className="flex items-center gap-1.5 px-1">
+                    <span
+                      className="w-2 h-2 rounded-full inline-block shrink-0"
+                      style={{
+                        backgroundColor:
+                          selectedFolderId != null ? COMMUNITY_PALETTE[0] : "#64748b",
+                      }}
+                    />
+                    <span className="text-muted">Papers</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 px-1">
+                    <span className="w-2.5 h-0.5 bg-muted/60 inline-block shrink-0" />
+                    <span className="text-muted">Citation link</span>
+                  </div>
+                </div>
+              )
+            )}
+          </div>
         </div>
 
         {/* Floating Viewport Navigation Dock (Bottom-Right) */}

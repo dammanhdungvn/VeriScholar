@@ -35,8 +35,13 @@ export function AddDocumentModal({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [libSearch, setLibSearch] = useState("");
+  const [libraryPage, setLibraryPage] = useState(1);
+  const [libraryTotal, setLibraryTotal] = useState(0);
+  const [libraryTotalPages, setLibraryTotalPages] = useState(1);
   const [remoteLibraryDocs, setRemoteLibraryDocs] = useState<DocumentListItem[] | null>(null);
   const [isLoadingLibrary, setIsLoadingLibrary] = useState(false);
+
+  const LIBRARY_PER_PAGE = 25;
 
   const [paperQuery, setPaperQuery] = useState("");
   const [paperResults, setPaperResults] = useState<ScholarlyPaper[]>([]);
@@ -46,6 +51,12 @@ export function AddDocumentModal({
   const [submittingPaperKey, setSubmittingPaperKey] = useState<string | null>(null);
 
   useEffect(() => {
+    if (isOpen) {
+      setLibraryPage(1);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
     if (!isOpen || tab !== "library") return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
@@ -53,11 +64,14 @@ export function AddDocumentModal({
       try {
         const res = await documentsApi.listDocuments({
           star: true,
-          per_page: 100,
+          page: libraryPage,
+          per_page: LIBRARY_PER_PAGE,
           search: libSearch.trim() || undefined,
         });
         if (!cancelled && Array.isArray(res?.data)) {
           setRemoteLibraryDocs(res.data);
+          setLibraryTotal(res.meta?.total ?? res.data.length);
+          setLibraryTotalPages(Math.max(1, res.meta?.total_pages ?? 1));
         }
       } catch {
         // Fallback silently to availableLibraryDocs passed via props
@@ -69,10 +83,15 @@ export function AddDocumentModal({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [isOpen, tab, libSearch]);
+  }, [isOpen, tab, libSearch, libraryPage]);
 
   const selectableDocs = useMemo(() => {
-    const raw = remoteLibraryDocs ?? availableLibraryDocs ?? [];
+    if (remoteLibraryDocs !== null) {
+      return remoteLibraryDocs.filter(
+        (doc) => !currentDocumentIds.includes(doc.id) && (doc as any).is_persistent !== false
+      );
+    }
+    const raw = availableLibraryDocs ?? [];
     const queryLower = libSearch.trim().toLowerCase();
     const notOpened = raw.filter((doc) => {
       if (currentDocumentIds.includes(doc.id) || (doc as any).is_persistent === false) {
@@ -96,6 +115,8 @@ export function AddDocumentModal({
     }
     return deduplicated;
   }, [remoteLibraryDocs, availableLibraryDocs, currentDocumentIds, libSearch]);
+
+  const displayLibraryTotal = remoteLibraryDocs !== null ? libraryTotal : selectableDocs.length;
 
   if (!isOpen) return null;
 
@@ -275,19 +296,30 @@ export function AddDocumentModal({
         <div className="p-4 max-h-96 overflow-y-auto">
           {tab === "library" ? (
             <div className="space-y-3">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={libSearch}
-                  onChange={(e) => setLibSearch(e.target.value)}
-                  data-testid="library-modal-search-input"
-                  placeholder="Tìm nhanh bài báo trong thư viện..."
-                  className="w-full pl-8 pr-8 py-1.5 rounded-md bg-canvas dark:bg-[#141311] border border-hairline dark:border-[#2e2a25] focus:border-primary outline-none text-xs"
-                />
-                {isLoadingLibrary && (
-                  <Loader2 className="w-3.5 h-3.5 text-muted animate-spin absolute right-2.5 top-1/2 -translate-y-1/2" />
-                )}
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={libSearch}
+                    onChange={(e) => {
+                      setLibSearch(e.target.value);
+                      setLibraryPage(1);
+                    }}
+                    data-testid="library-modal-search-input"
+                    placeholder="Tìm nhanh bài báo trong thư viện..."
+                    className="w-full pl-8 pr-8 py-1.5 rounded-md bg-canvas dark:bg-[#141311] border border-hairline dark:border-[#2e2a25] focus:border-primary outline-none text-xs"
+                  />
+                  {isLoadingLibrary && (
+                    <Loader2 className="w-3.5 h-3.5 text-muted animate-spin absolute right-2.5 top-1/2 -translate-y-1/2" />
+                  )}
+                </div>
+                <span
+                  data-testid="library-total-count"
+                  className="px-2 py-1.5 rounded-md bg-surface-soft/60 dark:bg-[#141311] border border-hairline dark:border-[#2e2a25] text-[11px] text-muted font-sans tabular-nums shrink-0"
+                >
+                  {displayLibraryTotal} {displayLibraryTotal === 1 ? "paper" : "papers"}
+                </span>
               </div>
 
               {selectableDocs.length === 0 ? (
@@ -324,6 +356,37 @@ export function AddDocumentModal({
                       </button>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {libraryTotalPages > 1 && (
+                <div className="pt-2 border-t border-hairline dark:border-[#2e2a25] flex items-center justify-between text-xs font-sans">
+                  <button
+                    type="button"
+                    data-testid="library-page-prev"
+                    disabled={libraryPage <= 1 || isLoadingLibrary}
+                    onClick={() => setLibraryPage((prev) => Math.max(1, prev - 1))}
+                    className="px-2.5 py-1 rounded-md border border-hairline dark:border-[#2e2a25] hover:bg-surface-soft dark:hover:bg-[#252320] text-ink dark:text-zinc-200 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer font-sans"
+                  >
+                    Prev
+                  </button>
+                  <span
+                    data-testid="library-page-indicator"
+                    className="text-[11px] text-muted font-sans tabular-nums"
+                  >
+                    Page {libraryPage} of {libraryTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="library-page-next"
+                    disabled={libraryPage >= libraryTotalPages || isLoadingLibrary}
+                    onClick={() =>
+                      setLibraryPage((prev) => Math.min(libraryTotalPages, prev + 1))
+                    }
+                    className="px-2.5 py-1 rounded-md border border-hairline dark:border-[#2e2a25] hover:bg-surface-soft dark:hover:bg-[#252320] text-ink dark:text-zinc-200 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer font-sans"
+                  >
+                    Next
+                  </button>
                 </div>
               )}
             </div>

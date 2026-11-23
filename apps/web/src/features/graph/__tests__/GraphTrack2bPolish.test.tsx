@@ -232,6 +232,7 @@ describe("Track 2B Task 4: /graph Domain Colors, Interactive Legend, Quick Searc
     const legend = screen.getByTestId("graph-legend");
     expect(legend.className).toContain("pointer-events-auto");
 
+    fireEvent.click(within(legend).getByTestId("graph-domains-trigger"));
     const llmBtn = within(legend).getByRole("button", { name: /LLMs/i });
     const ragBtn = within(legend).getByRole("button", { name: /RAG/i });
     expect(llmBtn).toHaveTextContent("1");
@@ -240,7 +241,7 @@ describe("Track 2B Task 4: /graph Domain Colors, Interactive Legend, Quick Searc
     fireEvent.click(llmBtn);
     expect(onSelectDomainFolder).toHaveBeenCalledWith("f1");
 
-    // Single-folder mode shows clickable sub-cluster chips
+    // Single-folder mode shows clickable sub-cluster chips inside Clusters popover
     rerender(
       <KnowledgeGraphCanvas
         graphData={mockGraphData}
@@ -252,6 +253,7 @@ describe("Track 2B Task 4: /graph Domain Colors, Interactive Legend, Quick Searc
       />
     );
 
+    fireEvent.click(within(legend).getByTestId("graph-clusters-trigger"));
     const clusterBtn = within(legend).getByRole("button", {
       name: /Transformers & Attention/i,
     });
