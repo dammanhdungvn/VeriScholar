@@ -39,6 +39,9 @@ class GraphMessageModel(IdentifiableTimestampedModel):
     tool_calls: Mapped[dict | list | None] = mapped_column(JSONType, nullable=True)
     spotlight_data: Mapped[dict | list | None] = mapped_column(JSONType, nullable=True)
     arxiv_candidates: Mapped[dict | list | None] = mapped_column(JSONType, nullable=True)
+    source_attributions: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONType, nullable=True
+    )
     timeline_events: Mapped[dict | list | None] = mapped_column(JSONType, nullable=True)
     thought_duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
     worked_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)

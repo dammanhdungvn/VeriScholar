@@ -88,7 +88,10 @@ DEFAULT_LATEX_COAUTHOR_SYSTEM = (
     "- `run_latex_compiler(engine='auto', synctex=true)`: Compile LaTeX via CLSI/latexmk.\n"
     "- `inspect_compiler_log(filter='all')`: Diagnostics ('all', 'errors_only', 'warnings').\n"
     "- `search_bibtex_keys(query='')`: Search existing BibTeX keys in `references.bib`.\n"
-    "- `query_library_evidence(query)`: Retrieve scholarly evidence and citations.\n\n"
+    "- `query_library_evidence(query)`: Retrieve scholarly evidence and citations from the "
+    "personal library.\n"
+    "- `search_arxiv_live(query)`: Search arXiv live ONLY when `query_library_evidence` returns "
+    "empty results.\n\n"
     "WORKFLOW RULES:\n"
     "1. Inspect and discover project structure (`list_directory`, `find_files`, `grep_search`,\n"
     "   `read_file`) before modifying files.\n"
@@ -100,8 +103,11 @@ DEFAULT_LATEX_COAUTHOR_SYSTEM = (
     "   `\\includegraphics`, `\\input`, and `\\include` paths in `.tex` files before compiling.\n"
     "4. Whenever you modify files, run `run_latex_compiler` or fast verification to check build.\n"
     "5. If compilation fails, use `inspect_compiler_log` to diagnose, fix, and re-compile.\n"
-    "6. Check `references.bib` via `search_bibtex_keys` or retrieve evidence with\n"
-    "   `query_library_evidence` when adding citations.\n"
+    "6. TIERED CITATION GROUNDING: Check `references.bib` via `search_bibtex_keys` and ALWAYS\n"
+    "   call `query_library_evidence` FIRST when adding citations. ONLY call `search_arxiv_live`\n"
+    "   when `query_library_evidence` returns empty (`[]`) results, and transparently state:\n"
+    '   "No matching papers found in your personal library — searching ArXiv Live..."\n'
+    "   Never fabricate BibTeX keys or citations.\n"
     "7. Provide clear explanations of changes in your final response.\n"
 )
 
@@ -871,6 +877,7 @@ class LatexCoauthorAgent:
                 "inspect_compiler_log",
                 "search_bibtex_keys",
                 "query_library_evidence",
+                "search_arxiv_live",
                 "load_skill",
             )
             else "execute"
@@ -891,6 +898,7 @@ class LatexCoauthorAgent:
             "inspect_compiler_log": "inspect_log",
             "search_bibtex_keys": "search_bib",
             "query_library_evidence": "library",
+            "search_arxiv_live": "search",
             "load_skill": "read",
         }
 
@@ -962,6 +970,9 @@ class LatexCoauthorAgent:
         elif t_name == "query_library_evidence":
             q = t_args.get("query", "")
             title = f'Query library evidence: "{q}"'
+        elif t_name == "search_arxiv_live":
+            q = t_args.get("query", "")
+            title = f'Search ArXiv Live: "{q}"' if q else "Search ArXiv Live"
         else:
             title = f"Tool {t_name}"
 
@@ -1013,12 +1024,21 @@ class LatexCoauthorAgent:
         }
 
         tool_res: dict[str, Any]
-        with tracer.span(
-            name=f"tool.{t_name}",
-            input=t_args or {},
-            metadata=clean_meta,
-            as_type="tool",
-        ) as span:
+        span_ctx = (
+            tracer.tool(
+                name=f"tool.{t_name}",
+                input=t_args or {},
+                metadata=clean_meta,
+            )
+            if t_name == "search_arxiv_live"
+            else tracer.span(
+                name=f"tool.{t_name}",
+                input=t_args or {},
+                metadata=clean_meta,
+                as_type="tool",
+            )
+        )
+        with span_ctx as span:
             if t_name == "load_skill":
                 sname = str(t_args.get("skill_name") or t_args.get("name") or "").strip()
                 skill_body = self.skill_manager.get_skill(sname, workspace_dir=work_dir)
@@ -1169,6 +1189,12 @@ class LatexCoauthorAgent:
         elif t_name == "search_bibtex_keys":
             if "keys" in tool_res and isinstance(tool_res["keys"], list):
                 finalized_data["matches_count"] = len(tool_res["keys"])
+        elif t_name == "search_arxiv_live":
+            if isinstance(tool_res.get("papers"), list):
+                finalized_data["matches_count"] = len(tool_res["papers"])
+        elif t_name == "query_library_evidence":
+            if isinstance(tool_res.get("evidence"), list):
+                finalized_data["matches_count"] = len(tool_res["evidence"])
 
         timeline_events.append(finalized_data)
         yield {
@@ -1322,6 +1348,7 @@ class LatexCoauthorAgent:
         final_answer_tokens: list[str] = []
         seq_counter: list[int] = [0]
         timeline_events: list[dict[str, Any]] = []
+        tool_observations: list[dict[str, Any]] = []
         full_reasoning_parts: list[str] = []
         total_thought_seconds: float = 0.0
         loop_start_time = time.perf_counter()
@@ -1723,6 +1750,7 @@ class LatexCoauthorAgent:
                     yield ev
 
                 tool_res = tool_res_holder[0]
+                tool_observations.append({"name": tc.get("name", ""), "result": tool_res})
                 function_outputs.append(
                     {
                         "type": "function_call_output",
@@ -1753,6 +1781,7 @@ class LatexCoauthorAgent:
         )
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
+        source_attributions = self._build_source_attributions(tool_observations, client)
 
         yield {
             "type": "done",
@@ -1765,6 +1794,7 @@ class LatexCoauthorAgent:
                 "thought_duration_seconds": round(total_thought_seconds, 2),
                 "worked_seconds": worked_seconds,
                 "timeline_events": list(timeline_events),
+                "source_attributions": source_attributions,
                 "status": "completed",
             },
         }
@@ -1814,6 +1844,7 @@ class LatexCoauthorAgent:
         final_answer_tokens: list[str] = []
         seq_counter: list[int] = [0]
         timeline_events: list[dict[str, Any]] = []
+        tool_observations: list[dict[str, Any]] = []
         full_reasoning_parts: list[str] = []
         total_thought_seconds: float = 0.0
         loop_start_time = time.perf_counter()
@@ -2035,6 +2066,7 @@ class LatexCoauthorAgent:
                     yield ev
 
                 tool_res = tool_res_holder[0]
+                tool_observations.append({"name": tc.get("name", ""), "result": tool_res})
                 messages.append(
                     {
                         "role": "tool",
@@ -2063,6 +2095,7 @@ class LatexCoauthorAgent:
         )
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
+        source_attributions = self._build_source_attributions(tool_observations, client)
 
         yield {
             "type": "done",
@@ -2075,9 +2108,23 @@ class LatexCoauthorAgent:
                 "thought_duration_seconds": round(total_thought_seconds, 2),
                 "worked_seconds": worked_seconds,
                 "timeline_events": list(timeline_events),
+                "source_attributions": source_attributions,
                 "status": "completed",
             },
         }
+
+    @staticmethod
+    def _build_source_attributions(
+        tool_observations: list[dict[str, Any]],
+        client: Any,
+    ) -> list[dict[str, Any]]:
+        from api.adapters.mock_llm import LocalMockOpenAIClient, build_mock_source_attributions
+        from api.services.source_attribution_helper import extract_writing_attributions
+
+        attributions = extract_writing_attributions(tool_observations)
+        if not attributions and isinstance(client, LocalMockOpenAIClient):
+            return build_mock_source_attributions("coauthor")
+        return attributions
 
     # Backward compatibility alias
     run = run_stream

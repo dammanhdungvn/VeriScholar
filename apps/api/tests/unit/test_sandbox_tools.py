@@ -296,7 +296,7 @@ def test_get_openai_tool_definitions():
     # 1. Flat schema (OpenAI Responses API)
     flat_tools = get_openai_tool_definitions(flat=True)
     assert isinstance(flat_tools, list)
-    assert len(flat_tools) == 15
+    assert len(flat_tools) == 16
 
     expected_names = {
         "read_file",
@@ -307,6 +307,7 @@ def test_get_openai_tool_definitions():
         "inspect_compiler_log",
         "search_bibtex_keys",
         "query_library_evidence",
+        "search_arxiv_live",
         "run_sandbox_command",
         "find_files",
         "grep_search",
@@ -331,7 +332,7 @@ def test_get_openai_tool_definitions():
     # 2. Nested schema (OpenAI Chat Completions fallback)
     nested_tools = get_openai_tool_definitions(flat=False)
     assert isinstance(nested_tools, list)
-    assert len(nested_tools) == 15
+    assert len(nested_tools) == 16
 
     discovered_nested_names = set()
     for tool in nested_tools:

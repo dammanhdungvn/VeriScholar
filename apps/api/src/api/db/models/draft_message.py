@@ -37,6 +37,9 @@ class DraftMessageModel(IdentifiableTimestampedModel):
     compile_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     reasoning_trace: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_attributions: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONType, nullable=True
+    )
     timeline_events: Mapped[dict | list | None] = mapped_column(JSONType, nullable=True)
     thought_duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
     worked_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)

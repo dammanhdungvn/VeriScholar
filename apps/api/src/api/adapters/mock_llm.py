@@ -379,3 +379,63 @@ class LocalMockOpenAIClient:
         self.responses = LocalMockResponses()
         self.chat = LocalMockChat()
         self.chat_completions_create = self.chat.completions.create
+
+
+def build_mock_source_attributions(role: str) -> list[dict[str, Any]]:
+    """Return deterministic mock source attributions without external network calls."""
+    from api.services.source_attribution_helper import (
+        build_bibtex_key_and_entry,
+        build_source_attribution,
+    )
+
+    title = "Attention Is All You Need"
+    authors = ["Ashish Vaswani", "Noam Shazeer", "Niki Parmar"]
+    year = 2017
+    arxiv_id = "1706.03762"
+    doc_id = "00000000-0000-0000-0000-000000000101"
+    bibtex_key, bibtex_entry = build_bibtex_key_and_entry(
+        title=title,
+        authors=authors,
+        year=year,
+        fallback_id=arxiv_id,
+        arxiv_id=arxiv_id,
+    )
+
+    if role == "graph":
+        return [
+            build_source_attribution(
+                id="graph:mock_node_vaswani_2017",
+                source_type="library_graph",
+                title=title,
+                year=year,
+                document_id=doc_id,
+                node_id="mock_node_vaswani_2017",
+                arxiv_id=arxiv_id,
+                snippet=(
+                    "The Transformer architecture relies entirely on self-attention mechanisms "
+                    "to compute representations without recurrence or convolutions."
+                ),
+                score=0.95,
+                bibtex_key=bibtex_key,
+                bibtex_entry=bibtex_entry,
+            )
+        ]
+
+    return [
+        build_source_attribution(
+            id=f"pdf:{doc_id}",
+            source_type="library_pdf",
+            title=title,
+            year=year,
+            document_id=doc_id,
+            node_id=None,
+            arxiv_id=arxiv_id,
+            snippet=(
+                "Scaled dot-product attention and multi-head attention enable parallelizable "
+                "sequence modeling with strong empirical benchmarks."
+            ),
+            score=0.94,
+            bibtex_key=bibtex_key,
+            bibtex_entry=bibtex_entry,
+        )
+    ]

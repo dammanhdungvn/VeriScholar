@@ -432,6 +432,26 @@ SANDBOX_TOOL_DEFINITIONS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_arxiv_live",
+            "description": (
+                "Search arXiv live for external papers and BibTeX entries ONLY when "
+                "query_library_evidence returns empty results."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": ("Academic search query, paper title, author, or arXiv ID."),
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
 ]
 
 
@@ -447,17 +467,17 @@ RESPONSES_SANDBOX_TOOL_DEFINITIONS: list[dict[str, Any]] = [
 
 
 def get_responses_tool_definitions() -> list[dict[str, Any]]:
-    """Return all 15 sandbox tool definitions conforming to flat OpenAI Responses API format."""
+    """Return all 16 sandbox tool definitions conforming to flat OpenAI Responses API format."""
     return RESPONSES_SANDBOX_TOOL_DEFINITIONS
 
 
 def get_chat_completions_tool_definitions() -> list[dict[str, Any]]:
-    """Return all 15 sandbox tool definitions conforming to nested Chat Completions format."""
+    """Return all 16 sandbox tool definitions conforming to nested Chat Completions format."""
     return SANDBOX_TOOL_DEFINITIONS
 
 
 def get_openai_tool_definitions(flat: bool = True) -> list[dict[str, Any]]:
-    """Return all 15 sandbox tool definitions (flat by default for Responses API)."""
+    """Return all 16 sandbox tool definitions (flat by default for Responses API)."""
     return RESPONSES_SANDBOX_TOOL_DEFINITIONS if flat else SANDBOX_TOOL_DEFINITIONS
 
 
@@ -1651,6 +1671,87 @@ class SandboxWorkspace:
         except Exception as exc:
             return {"success": False, "query": query, "error": str(exc), "evidence": []}
 
+    async def search_arxiv_live(self, query: str) -> dict[str, Any]:
+        """Search arXiv live for candidate papers and deterministic BibTeX entries."""
+        clean_query = (query or "").strip()
+        if not clean_query:
+            return {
+                "success": True,
+                "query": query,
+                "count": 0,
+                "papers": [],
+                "message": "Empty search query.",
+            }
+
+        try:
+            from api.adapters.scholarly_search_adapter import ScholarlySearchAdapter
+            from api.services.source_attribution_helper import build_bibtex_key_and_entry
+
+            adapter = ScholarlySearchAdapter()
+            results = await asyncio.wait_for(
+                adapter.search_papers(query=clean_query, limit=5),
+                timeout=15.0,
+            )
+
+            def _field(obj: Any, key: str, default: Any = None) -> Any:
+                if isinstance(obj, dict):
+                    return obj.get(key, default)
+                return getattr(obj, key, default)
+
+            papers: list[dict[str, Any]] = []
+            for p in results:
+                title = str(_field(p, "title", "") or "Untitled Paper")
+                authors = _field(p, "authors", []) or []
+                year = _field(p, "publication_year", None) or _field(p, "year", None)
+                arxiv_id = _field(p, "arxiv_id", None)
+                doi = _field(p, "doi", None)
+                bibtex_key, bibtex_entry = build_bibtex_key_and_entry(
+                    title=title,
+                    authors=authors,
+                    year=year,
+                    fallback_id=str(arxiv_id or doi or "arxiv"),
+                    arxiv_id=str(arxiv_id) if arxiv_id else None,
+                )
+                papers.append(
+                    {
+                        "title": title,
+                        "authors": authors,
+                        "publication_year": year,
+                        "arxiv_id": arxiv_id,
+                        "doi": doi,
+                        "abstract": _field(p, "abstract", None),
+                        "pdf_url": _field(p, "pdf_url", None),
+                        "venue": _field(p, "venue", None),
+                        "bibtex_key": bibtex_key,
+                        "bibtex_entry": bibtex_entry,
+                    }
+                )
+
+            return {
+                "success": True,
+                "query": clean_query,
+                "count": len(papers),
+                "papers": papers,
+            }
+        except TimeoutError:
+            logger.warning("sandbox_arxiv_live_timeout", query=clean_query)
+            return {
+                "success": False,
+                "query": clean_query,
+                "count": 0,
+                "papers": [],
+                "error": "arXiv search timed out after 15s",
+            }
+        except Exception as exc:
+            logger.warning("sandbox_arxiv_live_failed", query=clean_query, error=str(exc))
+            return {
+                "success": False,
+                "query": clean_query,
+                "count": 0,
+                "papers": [],
+                "error": str(exc),
+            }
+
     @staticmethod
     def get_responses_tool_definitions() -> list[dict[str, Any]]:
         """Return tool definitions conforming to flat Responses API schema."""
@@ -1689,6 +1790,7 @@ class SandboxWorkspace:
             "inspect_compiler_log": self.inspect_compiler_log,
             "search_bibtex_keys": self.search_bibtex_keys,
             "query_library_evidence": self.query_library_evidence,
+            "search_arxiv_live": self.search_arxiv_live,
         }
 
         handler = tool_map.get(name)

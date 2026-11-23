@@ -1571,6 +1571,8 @@ class DraftService:
         reasoning_trace_parts: list[str] = []
         accumulated_reasoning_trace: str | None = None
         accumulated_timeline_events: list[dict[str, Any]] = []
+        accumulated_source_attributions: list[dict[str, Any]] = []
+        tool_observations: list[dict[str, Any]] = []
         thought_duration_seconds: float | None = None
         worked_seconds: float | None = None
         pdf_cache_updated_from_obs = False
@@ -1631,6 +1633,9 @@ class DraftService:
                         _draft_pdf_cache.pop(draft_id, None)
                         pdf_cache_updated_from_obs = False
                     elif ev_type == "observation":
+                        tool_observations.append(
+                            {"name": ev_data.get("name", ""), "result": ev_data.get("result")}
+                        )
                         if ev_data.get("name") == "run_latex_compiler":
                             comp_res = ev_data.get("result")
                             if isinstance(comp_res, dict) and comp_res.get("success"):
@@ -1693,6 +1698,17 @@ class DraftService:
                             thought_duration_seconds = float(ev_data["thought_duration_seconds"])
                         if "worked_seconds" in ev_data and ev_data["worked_seconds"] is not None:
                             worked_seconds = float(ev_data["worked_seconds"])
+                        raw_attrs = ev_data.get("source_attributions")
+                        if isinstance(raw_attrs, list) and raw_attrs:
+                            accumulated_source_attributions = list(raw_attrs)
+                        elif tool_observations:
+                            from api.services.source_attribution_helper import (
+                                extract_writing_attributions,
+                            )
+
+                            accumulated_source_attributions = extract_writing_attributions(
+                                tool_observations
+                            )
                         done_event = event
                         continue
 
@@ -1710,6 +1726,10 @@ class DraftService:
 
             if not accumulated_reasoning_trace and reasoning_trace_parts:
                 accumulated_reasoning_trace = "".join(reasoning_trace_parts).strip()
+            if not accumulated_source_attributions and tool_observations:
+                from api.services.source_attribution_helper import extract_writing_attributions
+
+                accumulated_source_attributions = extract_writing_attributions(tool_observations)
 
             # Reconcile root references.bib state against disk if moved, deleted, or created
             root_bib_absent_after_turn = False
@@ -1779,6 +1799,7 @@ class DraftService:
                     content=final_answer or "Hoàn thành.",
                     compile_attempts=compile_attempts,
                     reasoning_trace=accumulated_reasoning_trace or None,
+                    source_attributions=accumulated_source_attributions or None,
                     timeline_events=accumulated_timeline_events or None,
                     thought_duration_seconds=(
                         thought_duration_seconds
@@ -1826,6 +1847,7 @@ class DraftService:
             done_data["main_tex"] = final_main_tex
             done_data["bib_content"] = final_bib_content
             done_data["reasoning_trace"] = accumulated_reasoning_trace
+            done_data["source_attributions"] = accumulated_source_attributions
             done_data["timeline_events"] = accumulated_timeline_events
             done_data["thought_duration_seconds"] = (
                 thought_duration_seconds if thought_duration_seconds is not None else 0.0

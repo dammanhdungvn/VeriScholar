@@ -441,17 +441,17 @@ async def test_run_latex_compiler_multi_file_collection(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_tool_definitions_and_async_dispatch(tmp_path: Path) -> None:
-    """Test all 15 tool schemas are registered and execute_tool dispatches new tools."""
+    """Test all 16 tool schemas are registered and execute_tool dispatches new tools."""
     workspace = SandboxWorkspace(workspace_dir=tmp_path)
 
-    # 1. 15 tool definitions
+    # 1. 16 tool definitions
     flat_tools = get_responses_tool_definitions()
     nested_tools = get_chat_completions_tool_definitions()
     openai_flat = get_openai_tool_definitions(flat=True)
 
-    assert len(flat_tools) == 15
-    assert len(nested_tools) == 15
-    assert len(openai_flat) == 15
+    assert len(flat_tools) == 16
+    assert len(nested_tools) == 16
+    assert len(openai_flat) == 16
 
     expected_tool_names = {
         "read_file",
@@ -469,6 +469,7 @@ async def test_tool_definitions_and_async_dispatch(tmp_path: Path) -> None:
         "inspect_compiler_log",
         "search_bibtex_keys",
         "query_library_evidence",
+        "search_arxiv_live",
     }
     assert {t["name"] for t in flat_tools} == expected_tool_names
     assert {t["function"]["name"] for t in nested_tools} == expected_tool_names

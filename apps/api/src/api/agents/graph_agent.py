@@ -86,14 +86,20 @@ DEFAULT_GRAPH_AGENT_SYSTEM = (
     "hybrid vector & graph traversal.\n"
     "- `spotlight_canvas_subgraph(node_ids, edge_ids, path_order)`: Spotlight nodes and paths "
     "on the D3 force canvas, dimming unrelated papers to 15% opacity and auto-fitting camera.\n"
-    "- `search_academic_web_arxiv(query)`: Search external academic literature on arXiv when "
-    "seminal papers are missing from the graph.\n\n"
-    "WORKFLOW & COGNITIVE GUIDELINES:\n"
-    "1. When asked broad or historical questions, trace the conceptual evolution and call "
-    "`spotlight_canvas_subgraph` with the chronological `path_order`.\n"
-    "2. If foundational or missing papers are needed, use `search_academic_web_arxiv` to discover "
-    "candidate papers for library import.\n"
-    "3. Synthesize unified scholarly narratives rather than disjointed bullet lists.\n"
+    "- `search_academic_web_arxiv(query)`: Search external academic literature on arXiv ONLY "
+    "when `search_knowledge_graph` returns 0 relevant nodes and 0 evidence chunks.\n\n"
+    "TIERED GROUNDING & WORKFLOW GUIDELINES:\n"
+    "1. TIER 1 FIRST (Personal Knowledge Graph): ALWAYS call `search_knowledge_graph` first. "
+    "If personal graph search returns relevant nodes or evidence chunks, ground your answer "
+    "exclusively in those library hits and DO NOT call `search_academic_web_arxiv` or "
+    "`search_arxiv`.\n"
+    "2. TIER 2 FALLBACK (ArXiv Live Cold-Start): ONLY call `search_academic_web_arxiv` when "
+    "`search_knowledge_graph` returns 0 relevant nodes/chunks. When falling back, transparently "
+    'state: "No matching papers found in your personal library — searching ArXiv Live..."\n'
+    "3. When asked broad or historical questions with library hits, trace the conceptual "
+    "evolution and call `spotlight_canvas_subgraph` with the chronological `path_order`.\n"
+    "4. Synthesize unified scholarly narratives rather than disjointed bullet lists, and NEVER "
+    "fabricate citations, paper titles, arXiv IDs, or empirical claims.\n"
 )
 
 
@@ -361,6 +367,17 @@ class GraphAgent:
                 norm_meta["document_id"] = doc_id
             if paper_id and "paper_id" not in norm_meta:
                 norm_meta["paper_id"] = paper_id
+            for extra_key in (
+                "year",
+                "publication_year",
+                "authors",
+                "title",
+                "arxiv_id",
+                "score",
+                "similarity",
+            ):
+                if extra_key in n and n[extra_key] is not None and extra_key not in norm_meta:
+                    norm_meta[extra_key] = n[extra_key]
 
             entry: dict[str, Any] = {
                 "id": n.get("id"),
@@ -390,13 +407,22 @@ class GraphAgent:
         for ev in raw_evidence[:8]:
             if not isinstance(ev, dict):
                 continue
-            norm_evidence.append(
-                {
-                    "document_id": ev.get("document_id"),
-                    "page_number": ev.get("page_number"),
-                    "chunk_text": str(ev.get("chunk_text") or ev.get("content") or "")[:600],
-                }
-            )
+            ev_entry: dict[str, Any] = {
+                "document_id": ev.get("document_id"),
+                "page_number": ev.get("page_number"),
+                "chunk_text": str(
+                    ev.get("chunk_text") or ev.get("content") or ev.get("excerpt") or ""
+                )[:600],
+            }
+            if ev.get("chunk_id") or ev.get("id"):
+                ev_entry["chunk_id"] = ev.get("chunk_id") or ev.get("id")
+            if ev.get("document_title") or ev.get("title"):
+                ev_entry["document_title"] = ev.get("document_title") or ev.get("title")
+            if ev.get("score") is not None or ev.get("similarity") is not None:
+                ev_entry["score"] = (
+                    ev.get("score") if ev.get("score") is not None else ev.get("similarity")
+                )
+            norm_evidence.append(ev_entry)
 
         return {
             "status": raw.get("status", "success"),
@@ -488,6 +514,7 @@ class GraphAgent:
         """Search arXiv and scholarly sources for paper candidates to import."""
         try:
             from api.adapters.scholarly_search_adapter import ScholarlySearchAdapter
+            from api.services.source_attribution_helper import build_bibtex_key_and_entry
 
             adapter = ScholarlySearchAdapter()
             results = await asyncio.wait_for(
@@ -496,16 +523,30 @@ class GraphAgent:
             )
             papers = []
             for p in results:
+                title = getattr(p, "title", "") or ""
+                authors = getattr(p, "authors", []) or []
+                year = getattr(p, "publication_year", None)
+                arxiv_id = getattr(p, "arxiv_id", None)
+                doi = getattr(p, "doi", None)
+                bibtex_key, bibtex_entry = build_bibtex_key_and_entry(
+                    title=title,
+                    authors=authors,
+                    year=year,
+                    fallback_id=str(arxiv_id or doi or "arxiv"),
+                    arxiv_id=str(arxiv_id) if arxiv_id else None,
+                )
                 papers.append(
                     {
-                        "title": getattr(p, "title", ""),
-                        "authors": getattr(p, "authors", []),
-                        "publication_year": getattr(p, "publication_year", None),
-                        "arxiv_id": getattr(p, "arxiv_id", None),
-                        "doi": getattr(p, "doi", None),
+                        "title": title,
+                        "authors": authors,
+                        "publication_year": year,
+                        "arxiv_id": arxiv_id,
+                        "doi": doi,
                         "abstract": getattr(p, "abstract", None),
                         "pdf_url": getattr(p, "pdf_url", None),
                         "venue": getattr(p, "venue", None),
+                        "bibtex_key": bibtex_key,
+                        "bibtex_entry": bibtex_entry,
                     }
                 )
             return {
@@ -863,6 +904,7 @@ class GraphAgent:
         final_answer_tokens: list[str] = []
         full_reasoning_parts: list[str] = []
         timeline_events: list[dict[str, Any]] = []
+        tool_observations: list[dict[str, Any]] = []
         seq_counter: list[int] = [0]
         total_thought_seconds: float = 0.0
         loop_start_time = time.perf_counter()
@@ -1201,6 +1243,7 @@ class GraphAgent:
                     yield ev
 
                 tool_res = tool_res_holder[0]
+                tool_observations.append({"name": tc.get("name", ""), "result": tool_res})
                 function_outputs.append(
                     {
                         "type": "function_call_output",
@@ -1221,6 +1264,7 @@ class GraphAgent:
         )
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
+        source_attributions = self._build_source_attributions(tool_observations, client)
 
         yield {
             "type": "done",
@@ -1231,6 +1275,7 @@ class GraphAgent:
                 "thought_duration_seconds": round(total_thought_seconds, 2),
                 "worked_seconds": worked_seconds,
                 "timeline_events": list(timeline_events),
+                "source_attributions": source_attributions,
                 "status": "completed",
             },
         }
@@ -1278,6 +1323,7 @@ class GraphAgent:
         final_answer_tokens: list[str] = []
         full_reasoning_parts: list[str] = []
         timeline_events: list[dict[str, Any]] = []
+        tool_observations: list[dict[str, Any]] = []
         seq_counter: list[int] = [0]
         total_thought_seconds: float = 0.0
         loop_start_time = time.perf_counter()
@@ -1424,6 +1470,7 @@ class GraphAgent:
                     yield ev
 
                 tool_res = tool_res_holder[0]
+                tool_observations.append({"name": tc.get("name", ""), "result": tool_res})
                 messages.append(
                     {
                         "role": "tool",
@@ -1442,6 +1489,7 @@ class GraphAgent:
         )
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
+        source_attributions = self._build_source_attributions(tool_observations, client)
 
         yield {
             "type": "done",
@@ -1452,9 +1500,23 @@ class GraphAgent:
                 "thought_duration_seconds": round(total_thought_seconds, 2),
                 "worked_seconds": worked_seconds,
                 "timeline_events": list(timeline_events),
+                "source_attributions": source_attributions,
                 "status": "completed",
             },
         }
+
+    @staticmethod
+    def _build_source_attributions(
+        tool_observations: list[dict[str, Any]],
+        client: Any,
+    ) -> list[dict[str, Any]]:
+        from api.adapters.mock_llm import LocalMockOpenAIClient, build_mock_source_attributions
+        from api.services.source_attribution_helper import extract_graph_attributions
+
+        attributions = extract_graph_attributions(tool_observations)
+        if not attributions and isinstance(client, LocalMockOpenAIClient):
+            return build_mock_source_attributions("graph")
+        return attributions
 
     async def _execute_tool(
         self,

@@ -802,6 +802,7 @@ class GraphMessageItem(BaseModel):
     tool_calls: dict | list | None = None
     spotlight_data: dict | list | None = None
     arxiv_candidates: dict | list | None = None
+    source_attributions: list[dict[str, Any]] | None = None
     timeline_events: list[dict[str, Any]] | None = None
     thought_duration_seconds: float | None = None
     worked_seconds: float | None = None
@@ -1158,6 +1159,8 @@ async def stream_graph_chat(
         tool_calls: list[dict[str, Any]] = []
         spotlight_events: list[dict[str, Any]] = []
         arxiv_candidates: list[dict[str, Any]] = []
+        source_attributions: list[dict[str, Any]] = []
+        tool_observations: list[dict[str, Any]] = []
         timeline_events: list[dict[str, Any]] = []
         thought_duration_seconds: float | None = None
         worked_seconds: float | None = None
@@ -1221,6 +1224,7 @@ async def stream_graph_chat(
                 tool_calls=tool_calls if tool_calls else None,
                 spotlight_data=spotlight_data,
                 arxiv_candidates=arxiv_candidates if arxiv_candidates else None,
+                source_attributions=source_attributions if source_attributions else None,
                 timeline_events=timeline_events if timeline_events else None,
                 thought_duration_seconds=(
                     thought_duration_seconds
@@ -1312,8 +1316,19 @@ async def stream_graph_chat(
                         thought_duration_seconds = float(ev_data["thought_duration_seconds"])
                     if isinstance(ev_data.get("worked_seconds"), (int, float)):
                         worked_seconds = float(ev_data["worked_seconds"])
+                    raw_attrs = ev_data.get("source_attributions")
+                    if isinstance(raw_attrs, list) and raw_attrs:
+                        source_attributions = list(raw_attrs)
+                    elif tool_observations:
+                        from api.services.source_attribution_helper import (
+                            extract_graph_attributions,
+                        )
+
+                        source_attributions = extract_graph_attributions(tool_observations)
                     persist_ok = await _persist_turn()
                     ev_data = dict(ev_data)
+                    if source_attributions and "source_attributions" not in ev_data:
+                        ev_data["source_attributions"] = source_attributions
                     if persist_ok:
                         ev_data["message_id"] = str(assistant_msg_id)
                 elif ev_name == "tool_call":
@@ -1321,6 +1336,9 @@ async def stream_graph_chat(
                 elif ev_name == "graph_spotlight":
                     spotlight_events.append(ev_data)
                 elif ev_name == "observation":
+                    tool_observations.append(
+                        {"name": ev_data.get("name", ""), "result": ev_data.get("result")}
+                    )
                     if ev_data.get("name") in ("search_academic_web_arxiv", "search_arxiv"):
                         res = ev_data.get("result")
                         if (
