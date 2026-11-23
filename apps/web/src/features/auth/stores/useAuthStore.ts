@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { UserProfile, AuthResponse, ThemePreference } from "@/types/auth";
 import { defaultQueryClient } from "@/lib/queryClient";
 import { THEME_STORAGE_KEY } from "@/hooks/useTheme";
+import { clearAllPdfCaches } from "@/features/reader/lib/pdfRenderQueue";
 
 export const AUTH_TOKEN_STORAGE_KEY = "verischolar_auth_token";
 export const AUTH_REFRESH_TOKEN_STORAGE_KEY = "verischolar_refresh_token";
@@ -149,6 +150,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
       } catch {
         // Ignore storage removal errors
       }
+      void clearAllPdfCaches();
       const client = customQueryClient ?? defaultQueryClient;
       try {
         client.clear();
