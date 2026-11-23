@@ -11,6 +11,7 @@ from api.db.models.reference import ReferenceItemModel
 from api.db.models.user import UserModel
 from api.scripts.seed_large_library import seed_large_library_for_user
 from api.services.auth_service import AuthService
+from api.services.folder_service import CANONICAL_DOMAIN_FOLDERS
 from api.services.landmark_papers_seeder import (
     LANDMARK_PAPERS,
     seed_landmark_papers_for_user,
@@ -113,7 +114,7 @@ async def test_large_library_seeding_count_and_folder_distribution(db: AsyncSess
 
     assert len(docs) >= 100, f"Expected user to have >= 100 documents, found {len(docs)}"
 
-    # 3. Query all folders and assert at least 5 folders with >= 15 papers each
+    # 3. Query all folders and assert either initial 5-folder seed OR Wave 2B 7-canonical-domain taxonomy
     folders_stmt = select(FolderModel).where(FolderModel.user_id == user.id)
     folders = (await db.execute(folders_stmt)).scalars().all()
     assert len(folders) >= 5, f"Expected at least 5 folders, found {len(folders)}"
@@ -128,7 +129,17 @@ async def test_large_library_seeding_count_and_folder_distribution(db: AsyncSess
         count = await db.scalar(count_stmt)
         folder_distribution[folder.name] = count or 0
 
-    valid_folders = [name for name, c in folder_distribution.items() if c >= 15]
-    assert len(valid_folders) >= 5, (
-        f"Expected at least 5 folders with >= 15 papers each, found: {folder_distribution}"
+    canonical_names = {entry["name"] for entry in CANONICAL_DOMAIN_FOLDERS}
+    has_initial_seed_distribution = (
+        len([name for name, c in folder_distribution.items() if c >= 15]) >= 5
+    )
+    has_canonical_domain_distribution = (
+        canonical_names.issubset(folder_distribution.keys())
+        and all(folder_distribution[name] >= 5 for name in canonical_names)
+        and sum(folder_distribution[name] for name in canonical_names) >= 100
+    )
+    assert has_initial_seed_distribution or has_canonical_domain_distribution, (
+        "Expected either initial 5-folder seed (>= 5 folders with >= 15 papers each) or "
+        "Wave 2B 7-canonical-domain taxonomy (all 7 canonical folders with >= 5 persistent "
+        f"papers each and total assigned >= 100), found: {folder_distribution}"
     )

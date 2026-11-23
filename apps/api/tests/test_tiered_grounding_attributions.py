@@ -690,3 +690,175 @@ async def test_endpoints_and_services_persist_source_attributions(
     assert w_msgs_resp.status_code == 200
     w_msgs = w_msgs_resp.json()["data"]
     assert w_msgs[1]["source_attributions"] == sample_writing_attrs
+
+
+@pytest.mark.asyncio
+async def test_graph_sse_done_empty_attributions_does_not_suppress_extracted_attributions(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+) -> None:
+    """When agent emits done with source_attributions=[], SSE done must still receive extracted tool attributions."""
+    doc_id = str(uuid4())
+    node_id = str(uuid4())
+
+    async def _mock_stream_with_empty_done_attrs(*args, **kwargs):
+        yield {
+            "event": "observation",
+            "data": {
+                "name": "search_knowledge_graph",
+                "result": {
+                    "subgraph": {
+                        "nodes": [
+                            {
+                                "id": node_id,
+                                "document_id": doc_id,
+                                "paper_id": doc_id,
+                                "type": "Paper",
+                                "name": "FlashAttention",
+                                "metadata": {
+                                    "year": 2022,
+                                    "authors": ["Tri Dao"],
+                                    "document_id": doc_id,
+                                    "score": 0.91,
+                                },
+                            }
+                        ],
+                        "edges": [],
+                    },
+                    "evidence_chunks": [],
+                },
+            },
+        }
+        yield {"event": "delta", "data": {"content": "FlashAttention answer."}}
+        yield {
+            "event": "done",
+            "data": {
+                "answer": "FlashAttention answer.",
+                "source_attributions": [],
+                "status": "completed",
+            },
+        }
+
+    with patch(
+        "api.agents.graph_agent.GraphAgent.stream_chat",
+        side_effect=_mock_stream_with_empty_done_attrs,
+    ):
+        async with async_client.stream(
+            "POST",
+            "/api/v1/library/graph/chat:stream",
+            headers=auth_headers,
+            json={"message": "Explain FlashAttention"},
+        ) as resp:
+            assert resp.status_code == 200
+            raw = ""
+            async for chunk in resp.aiter_text():
+                raw += chunk
+
+    done_payload = None
+    for block in raw.strip().split("\n\n"):
+        lines = block.splitlines()
+        ev_line = next((ln for ln in lines if ln.startswith("event:")), "")
+        data_line = next((ln for ln in lines if ln.startswith("data:")), "")
+        if "done" in ev_line and data_line:
+            done_payload = json.loads(data_line.replace("data:", "", 1).strip())
+
+    assert done_payload is not None
+    attrs = done_payload.get("source_attributions")
+    assert isinstance(attrs, list) and len(attrs) == 1
+    assert attrs[0]["source_type"] == "library_graph"
+    assert attrs[0]["document_id"] == doc_id
+
+
+@pytest.mark.asyncio
+async def test_open_reading_persists_to_library_with_folder_and_invalidates_graph_cache(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+) -> None:
+    """POST /discovery/open-reading with is_persistent=True and folder_id persists document, validates folder, and invalidates graph cache."""
+    from uuid import UUID
+
+    from api.db.models.document import DocumentModel
+    from sqlalchemy import select
+
+    folder_resp = await async_client.post(
+        "/api/v1/folders",
+        headers=auth_headers,
+        json={"name": "Saved ArXiv Folder", "color": "#0ea5e9"},
+    )
+    assert folder_resp.status_code == 201
+    folder_id = folder_resp.json()["data"]["id"]
+
+    # 1. Missing / unauthorized folder_id returns 404
+    bad_resp = await async_client.post(
+        "/api/v1/discovery/open-reading",
+        headers=auth_headers,
+        json={
+            "title": "Nonexistent Folder Paper",
+            "arxiv_id": "2401.99999",
+            "folder_id": str(uuid4()),
+            "is_persistent": True,
+        },
+    )
+    assert bad_resp.status_code == 404
+
+    # 2. Valid folder_id + is_persistent=True persists document & invalidates graph cache
+    with patch(
+        "api.v1.endpoints.discovery.invalidate_user_graph_cache",
+        new_callable=AsyncMock,
+    ) as mock_invalidate:
+        save_resp = await async_client.post(
+            "/api/v1/discovery/open-reading",
+            headers=auth_headers,
+            json={
+                "title": "FlashAttention-3: Fast and Accurate Attention",
+                "authors": ["Jay Shah", "Tri Dao"],
+                "publication_year": 2024,
+                "arxiv_id": "2407.08608",
+                "abstract": "Asynchronous attention on Hopper GPUs.",
+                "folder_id": folder_id,
+                "is_persistent": True,
+            },
+        )
+        assert save_resp.status_code == 201
+        doc_id = save_resp.json()["data"]["document_id"]
+        mock_invalidate.assert_awaited_once()
+
+    doc_row = (
+        await db_session.execute(select(DocumentModel).where(DocumentModel.id == UUID(doc_id)))
+    ).scalar_one()
+    assert doc_row.is_persistent is True
+    assert doc_row.is_starred is True
+    assert doc_row.starred_at is not None
+    assert doc_row.folder_id == UUID(folder_id)
+
+    list_resp = await async_client.get(
+        f"/api/v1/documents?star=true&folder_id={folder_id}",
+        headers=auth_headers,
+    )
+    assert list_resp.status_code == 200
+    items = list_resp.json()["data"]
+    assert any(item["id"] == doc_id for item in items)
+
+    # 3. Default is_persistent=False remains non-persistent and skips graph cache invalidation
+    with patch(
+        "api.v1.endpoints.discovery.invalidate_user_graph_cache",
+        new_callable=AsyncMock,
+    ) as mock_invalidate_ephemeral:
+        ephemeral_resp = await async_client.post(
+            "/api/v1/discovery/open-reading",
+            headers=auth_headers,
+            json={"title": "Ephemeral Discovery Paper", "arxiv_id": "2401.00001"},
+        )
+        assert ephemeral_resp.status_code == 201
+        ephemeral_id = ephemeral_resp.json()["data"]["document_id"]
+        mock_invalidate_ephemeral.assert_not_awaited()
+
+    ephemeral_row = (
+        await db_session.execute(
+            select(DocumentModel).where(DocumentModel.id == UUID(ephemeral_id))
+        )
+    ).scalar_one()
+    assert ephemeral_row.is_persistent is False
+    assert ephemeral_row.is_starred is False
+    assert ephemeral_row.folder_id is None

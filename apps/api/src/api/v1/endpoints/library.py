@@ -1327,7 +1327,7 @@ async def stream_graph_chat(
                         source_attributions = extract_graph_attributions(tool_observations)
                     persist_ok = await _persist_turn()
                     ev_data = dict(ev_data)
-                    if source_attributions and "source_attributions" not in ev_data:
+                    if source_attributions and not ev_data.get("source_attributions"):
                         ev_data["source_attributions"] = source_attributions
                     if persist_ok:
                         ev_data["message_id"] = str(assistant_msg_id)

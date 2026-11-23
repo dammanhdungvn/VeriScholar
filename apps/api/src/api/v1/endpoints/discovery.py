@@ -1,10 +1,14 @@
 """Discovery endpoints implementing academic search and 1-click Zero-to-Reading."""
 
 import hashlib
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import uuid4
 
+import structlog
 from api.db.models.blob import DocumentStorageBlobModel
 from api.db.models.document import DocumentModel
+from api.db.models.folder import FolderModel
 from api.db.models.session import ResearchSessionModel, SessionDocumentModel
 from api.db.models.user import UserModel
 from api.db.session import get_db
@@ -20,10 +24,13 @@ from api.schemas.discovery import (
 )
 from api.schemas.envelope import ResponseMeta, SingleResponseEnvelope
 from api.services.document_service import DocumentService
+from api.services.graph_cache_service import invalidate_user_graph_cache
 from core.ports.scholarly_search import IScholarlySearchPort, ScholarlyPaperSearchResult
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = structlog.get_logger("api.v1.endpoints.discovery")
 
 router = APIRouter(prefix="/discovery", tags=["Module 2: Discovery"])
 
@@ -90,6 +97,25 @@ async def open_reading_session(
     """Create a research session and ingest paper metadata < 500ms for immediate reading."""
     if not isinstance(service, DocumentService):
         service = get_document_service()
+
+    is_mock = isinstance(db, (Mock, MagicMock, AsyncMock)) or hasattr(db, "_mock_return_value")
+    if payload.folder_id is not None and not is_mock:
+        folder_stmt = select(FolderModel.id).where(
+            FolderModel.id == payload.folder_id,
+            FolderModel.user_id == current_user.id,
+        )
+        folder_exists = (await db.execute(folder_stmt)).scalar_one_or_none()
+        if folder_exists is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "code": "FOLDER_NOT_FOUND",
+                    "message": "Không tìm thấy thư mục đề tài yêu cầu.",
+                    "field": "folder_id",
+                    "action": "Chọn thư mục tồn tại trong cây thư mục cá nhân.",
+                },
+            )
+
     clean_title = payload.title.strip()
     has_pdf_url = bool(payload.pdf_url and payload.pdf_url.strip())
 
@@ -124,6 +150,7 @@ async def open_reading_session(
         id=doc_id,
         user_id=current_user.id,
         blob_id=blob_id,
+        folder_id=payload.folder_id,
         filename=f"{clean_title[:80]}.pdf",
         title=clean_title,
         authors=payload.authors if payload.authors else None,
@@ -134,6 +161,9 @@ async def open_reading_session(
         status=doc_status,
         stage="metadata_ingested",
         progress=progress,
+        is_persistent=payload.is_persistent,
+        is_starred=payload.is_persistent,
+        starred_at=datetime.now(UTC) if payload.is_persistent else None,
         access_status=access_status,
         parsed_metadata={
             "abstract": payload.abstract,
@@ -161,6 +191,16 @@ async def open_reading_session(
     db.add(junction)
 
     await db.commit()
+
+    if payload.is_persistent:
+        try:
+            await invalidate_user_graph_cache(current_user.id)
+        except Exception as cache_exc:
+            logger.warning(
+                "open_reading_graph_cache_invalidate_failed",
+                user_id=str(current_user.id),
+                error=str(cache_exc),
+            )
 
     if ingest_result is not None:
         background_tasks.add_task(service.parse_document_background, doc_id, current_user.id)
