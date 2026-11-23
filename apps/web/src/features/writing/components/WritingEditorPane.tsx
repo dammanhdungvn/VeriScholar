@@ -371,7 +371,7 @@ export function WritingEditorPane({
                 data-testid={tabTestId}
                 onClick={() => setActiveFile(file)}
                 className={cn(
-                  "px-2.5 py-1 rounded-t-lg font-mono text-xs flex items-center gap-1.5 transition-colors cursor-pointer border-t-2 shrink-0 group",
+                  "px-2.5 py-1 rounded-t-lg font-sans text-xs flex items-center gap-1.5 transition-colors cursor-pointer border-t-2 shrink-0 group",
                   isActive
                     ? isMain
                       ? "bg-white dark:bg-[#1a1917] text-coral-600 dark:text-coral-400 font-semibold border-coral-500 shadow-2xs"
@@ -561,7 +561,7 @@ export function WritingEditorPane({
           data-testid="image-asset-viewer"
           className="flex-1 flex flex-col items-center justify-center p-6 bg-[#fbf9f5] dark:bg-[#1a1917] overflow-auto select-none"
         >
-          <div className="mb-4 px-3 py-1 rounded-full bg-black/5 dark:bg-white/10 text-xs font-mono text-ink dark:text-zinc-200 border border-black/10 dark:border-white/10">
+          <div className="mb-4 px-3 py-1 rounded-full bg-black/5 dark:bg-white/10 text-xs font-sans text-ink dark:text-zinc-200 border border-black/10 dark:border-white/10">
             {activeFile.split("/").pop()}
           </div>
           {imageLoading ? (
@@ -587,7 +587,7 @@ export function WritingEditorPane({
           className="flex-1 flex flex-col items-center justify-center p-6 text-center bg-[#fbf9f5] dark:bg-[#1a1917] text-muted dark:text-zinc-400 select-none"
         >
           <FileCode className="w-10 h-10 mb-3 text-zinc-400 opacity-60" />
-          <div className="mb-1 font-mono text-xs font-semibold text-ink dark:text-zinc-200">
+          <div className="mb-1 font-sans text-xs font-semibold text-ink dark:text-zinc-200">
             {activeFile.split("/").pop()}
           </div>
           <p className="text-xs max-w-sm">

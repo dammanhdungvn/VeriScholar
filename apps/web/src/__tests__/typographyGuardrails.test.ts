@@ -103,13 +103,32 @@ describe("Typography Guardrails", () => {
     const markdownRenderer = readWebSrc("components/shared/AcademicMarkdownRenderer.tsx");
     const badgeSnippet =
       markdownRenderer.match(/data-testid="popover-page-badge"[\s\S]{0,200}/)?.[0] ?? "";
+    expect(badgeSnippet.length).toBeGreaterThan(0);
+    expect(badgeSnippet).toContain("popover-page-badge");
     expect(badgeSnippet).not.toMatch(/\bfont-mono\b/);
 
     const timeline = readWebSrc("components/shared/chat/ExecutionTimeline.tsx");
-    const exploreBlock = timeline.slice(
-      timeline.indexOf("const renderExploreItem"),
-      timeline.indexOf("return (", timeline.indexOf("const renderExploreItem"))
-    );
+    const exploreStart = timeline.indexOf("const renderExploreItem");
+    const exploreEnd = timeline.indexOf("\n  return (", exploreStart);
+    expect(exploreStart).toBeGreaterThan(-1);
+    expect(exploreEnd).toBeGreaterThan(exploreStart);
+    const exploreBlock = timeline.slice(exploreStart, exploreEnd);
+    expect(exploreBlock).toContain("item.matches_count");
     expect(exploreBlock).not.toMatch(/\bfont-mono\b/);
+
+    const editorPane = readWebSrc("features/writing/components/WritingEditorPane.tsx");
+    const tabSnippet = editorPane.match(/data-testid=\{tabTestId\}[\s\S]{0,250}/)?.[0] ?? "";
+    expect(tabSnippet).toContain("tabTestId");
+    expect(tabSnippet).not.toMatch(/\bfont-mono\b/);
+
+    const imageViewerSnippet =
+      editorPane.match(/data-testid="image-asset-viewer"[\s\S]{0,300}/)?.[0] ?? "";
+    expect(imageViewerSnippet).toContain("image-asset-viewer");
+    expect(imageViewerSnippet).not.toMatch(/\bfont-mono\b/);
+
+    const binaryNoticeSnippet =
+      editorPane.match(/data-testid="binary-asset-notice"[\s\S]{0,350}/)?.[0] ?? "";
+    expect(binaryNoticeSnippet).toContain("binary-asset-notice");
+    expect(binaryNoticeSnippet).not.toMatch(/\bfont-mono\b/);
   });
 });
