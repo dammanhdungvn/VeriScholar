@@ -25,11 +25,14 @@ function renderWithProviders(ui: React.ReactElement) {
       queries: { retry: false },
     },
   });
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>{ui}</BrowserRouter>
-    </QueryClientProvider>
-  );
+  return {
+    queryClient,
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>{ui}</BrowserRouter>
+      </QueryClientProvider>
+    ),
+  };
 }
 
 const LIBRARY_ITEM: SourceAttributionItem = {
@@ -228,9 +231,10 @@ describe("SourceAttributionsStrip", () => {
       }
     );
 
-    const { unmount: unmountGraphLive } = renderWithProviders(
+    const { unmount: unmountGraphLive, queryClient: graphLiveQueryClient } = renderWithProviders(
       <GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} folderId="folder-1" />
     );
+    const graphInvalidateSpy = vi.spyOn(graphLiveQueryClient, "invalidateQueries");
 
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "Search FlashAttention-3" },
@@ -250,8 +254,14 @@ describe("SourceAttributionsStrip", () => {
           title: ARXIV_ITEM.title,
           arxiv_id: "2401.12345",
           folder_id: "folder-1",
+          is_persistent: true,
         })
       );
+    });
+    await waitFor(() => {
+      expect(graphInvalidateSpy).toHaveBeenCalledWith({ queryKey: ["documents"] });
+      expect(graphInvalidateSpy).toHaveBeenCalledWith({ queryKey: ["library", "graph"] });
+      expect(graphInvalidateSpy).toHaveBeenCalledWith({ queryKey: ["folders"] });
     });
     expect(await screen.findByRole("button", { name: /Saved/i })).toBeDisabled();
     unmountGraphLive();
@@ -311,6 +321,11 @@ describe("SourceAttributionsStrip", () => {
     );
     unmountWritingHistory();
 
+    const writingArxivWithAuthors: SourceAttributionItem = {
+      ...ARXIV_ITEM,
+      authors: ["Jay Shah", "Tri Dao"],
+    };
+
     vi.spyOn(draftsApi, "streamCoauthorChat").mockImplementation(
       async (_id, _prompt, callbacks) => {
         callbacks.onThreadCreated?.({
@@ -321,12 +336,13 @@ describe("SourceAttributionsStrip", () => {
         callbacks.onComplete?.({
           message_id: "writing-msg-live-1",
           final_answer: "Drafted section grounded on ArXiv Live.",
-          source_attributions: [ARXIV_ITEM],
+          source_attributions: [writingArxivWithAuthors],
         });
       }
     );
 
-    renderWithProviders(<WritingAssistantPane />);
+    const { queryClient: writingLiveQueryClient } = renderWithProviders(<WritingAssistantPane />);
+    const writingInvalidateSpy = vi.spyOn(writingLiveQueryClient, "invalidateQueries");
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "Cite FlashAttention-3" },
     });
@@ -351,10 +367,23 @@ describe("SourceAttributionsStrip", () => {
     const bibAfterSecond = useWritingStore.getState().fileContents["references.bib"];
     expect(bibAfterSecond.match(/@article\{shah2024flashattention3,/g)?.length).toBe(1);
 
-    // Save to Library on WritingAssistantPane also calls documentsApi.ingestDocument
+    // Save to Library on WritingAssistantPane passes is_persistent: true, authors, and invalidates React Query caches
     fireEvent.click(screen.getByRole("button", { name: /Save to Library/i }));
     await waitFor(() => {
       expect(ingestSpy).toHaveBeenCalledTimes(2);
+      expect(ingestSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          title: ARXIV_ITEM.title,
+          arxiv_id: "2401.12345",
+          authors: ["Jay Shah", "Tri Dao"],
+          is_persistent: true,
+        })
+      );
+    });
+    await waitFor(() => {
+      expect(writingInvalidateSpy).toHaveBeenCalledWith({ queryKey: ["documents"] });
+      expect(writingInvalidateSpy).toHaveBeenCalledWith({ queryKey: ["library", "graph"] });
+      expect(writingInvalidateSpy).toHaveBeenCalledWith({ queryKey: ["folders"] });
     });
   });
 

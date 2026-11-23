@@ -466,6 +466,7 @@ export const documentsApi = {
     authors?: string[];
     publication_year?: number | null;
     folder_id?: string | null;
+    is_persistent?: boolean;
   }): Promise<any> {
     return apiClient("/discovery/open-reading", {
       method: "POST",

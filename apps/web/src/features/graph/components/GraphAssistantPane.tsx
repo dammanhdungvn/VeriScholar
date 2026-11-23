@@ -343,7 +343,12 @@ export function GraphAssistantPane({
         authors: paper.authors,
         publication_year: paper.publication_year,
         folder_id: folderId,
+        is_persistent: true,
       });
+
+      queryClient?.invalidateQueries({ queryKey: ["documents"] });
+      queryClient?.invalidateQueries({ queryKey: ["library", "graph"] });
+      queryClient?.invalidateQueries({ queryKey: ["folders"] });
 
       setStatus("done");
     } catch (err) {
@@ -356,6 +361,7 @@ export function GraphAssistantPane({
     void handleImportPaper(
       {
         title: item.title,
+        authors: Array.isArray(item.authors) ? item.authors : undefined,
         arxiv_id: item.arxiv_id ?? null,
         publication_year: item.year ?? null,
         abstract: item.snippet ?? null,

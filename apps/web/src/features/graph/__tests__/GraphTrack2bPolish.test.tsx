@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, within, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -330,5 +330,216 @@ describe("Track 2B Task 4: /graph Domain Colors, Interactive Legend, Quick Searc
       expect(el.querySelector(".font-mono")).toBeNull();
     }
     expect(legend.textContent).not.toMatch(/#[0-9a-fA-F]{3,6}\b/);
+  });
+
+  it("clears prior ego selection when clicking a Library chip in GraphAssistantPane so spotlight is not masked", async () => {
+    window.history.pushState({}, "", "/graph");
+    Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 1920 });
+
+    vi.spyOn(libraryApi, "listGraphThreadMessages").mockResolvedValue([
+      {
+        id: "msg-lib-spotlight",
+        thread_id: "thread-spotlight-1",
+        role: "assistant",
+        content: "See Vaswani et al.",
+        source_attributions: [
+          {
+            id: "graph:p1",
+            source_type: "library_graph",
+            title: "Attention Is All You Need",
+            year: 2017,
+            document_id: "p1",
+            node_id: "p1",
+            snippet: "Self-attention.",
+          },
+        ],
+        created_at: "2026-11-23T09:00:00Z",
+      },
+    ]);
+    vi.spyOn(libraryApi, "getTechnicalDelta").mockResolvedValue({
+      document_id: "p2",
+      title: "Retrieval-Augmented Generation for Knowledge-Intensive NLP",
+      authors: ["Patrick Lewis"],
+      publication_year: 2020,
+      technical_delta: {
+        inherited_foundation: "Dense retrieval",
+        breakthrough_delta: "End-to-end RAG",
+        unsolved_bottleneck: "Index freshness",
+      },
+    });
+
+    renderWorkspace();
+
+    // 1. Select p2 first (activates ego spotlight on p2)
+    const nodeP2Btn = await screen.findByTestId("node-p2");
+    fireEvent.click(nodeP2Btn);
+    const canvas = screen.getByTestId("knowledge-graph-canvas");
+    expect(canvas).toHaveAttribute("data-ego-spotlight", "active");
+    expect(canvas).toHaveAttribute("data-selected-node", "p2");
+
+    // 2. Open Assistant, hydrate thread, click Library chip for p1
+    fireEvent.click(screen.getByTestId("assistant-toggle-btn"));
+    useKnowledgeGraphStore.getState().setActiveThreadId("thread-spotlight-1");
+
+    const assistantPane = screen.getByTestId("graph-assistant-pane");
+    const sourcesToggle = await within(assistantPane).findByRole("button", { name: /Sources \(1\)/i });
+    fireEvent.click(sourcesToggle);
+    fireEvent.click(within(assistantPane).getByRole("button", { name: /Attention Is All You Need/i }));
+
+    // Prior ego selection must be cleared so spotlight on p1 is visible
+    await waitFor(() => {
+      expect(canvas).toHaveAttribute("data-ego-spotlight", "inactive");
+      expect(canvas).not.toHaveAttribute("data-selected-node");
+      expect(canvas).toHaveAttribute("data-spotlight-nodes", "p1");
+    });
+  });
+
+  it("preserves Quick Search node camera focus when collapsing Assistant on <1600px viewports", async () => {
+    window.history.pushState({}, "", "/graph");
+    Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 1440 });
+
+    const originalRaf = globalThis.requestAnimationFrame;
+    const originalCancelRaf = globalThis.cancelAnimationFrame;
+    const originalResizeObserver = globalThis.ResizeObserver;
+    const originalGetRect = HTMLElement.prototype.getBoundingClientRect;
+
+    try {
+      HTMLElement.prototype.getBoundingClientRect = vi.fn().mockReturnValue({
+        width: 800,
+        height: 400,
+        top: 0,
+        left: 0,
+        bottom: 400,
+        right: 800,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+
+      let resizeCallback: ResizeObserverCallback | null = null;
+      globalThis.ResizeObserver = class MockResizeObserver {
+        constructor(cb: ResizeObserverCallback) {
+          resizeCallback = cb;
+        }
+        observe = vi.fn();
+        unobserve = vi.fn();
+        disconnect = vi.fn();
+      } as unknown as typeof ResizeObserver;
+
+      let fakeNow = 1000;
+      vi.spyOn(performance, "now").mockImplementation(() => fakeNow);
+      let nextRafId = 1;
+      const rafQueue = new Map<number, FrameRequestCallback>();
+      globalThis.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+        const id = nextRafId++;
+        rafQueue.set(id, cb);
+        return id;
+      });
+      globalThis.cancelAnimationFrame = vi.fn((id: number) => {
+        rafQueue.delete(id);
+      });
+
+      // Deterministic spread across p1, p2, p3 so fitting all nodes yields lower zoom (< 2.0)
+      vi.spyOn(Math, "random")
+        .mockReturnValueOnce(0)
+        .mockReturnValueOnce(0)
+        .mockReturnValueOnce(1)
+        .mockReturnValueOnce(1)
+        .mockReturnValue(0.5);
+
+      vi.spyOn(libraryApi, "getTechnicalDelta").mockResolvedValue({
+        document_id: "p1",
+        title: "Attention Is All You Need",
+        authors: ["Ashish Vaswani"],
+        publication_year: 2017,
+        technical_delta: {
+          inherited_foundation: "RNN",
+          breakthrough_delta: "Self-Attention",
+          unsolved_bottleneck: "Quadratic cost",
+        },
+      });
+
+      renderWorkspace();
+      const container = await screen.findByTestId("knowledge-graph-container");
+      const canvas = screen.getByTestId("knowledge-graph-canvas");
+
+      // Open Assistant first (autoFitTrigger = "true-380")
+      fireEvent.click(screen.getByTestId("assistant-toggle-btn"));
+      expect(container).toHaveAttribute("data-auto-fit-trigger", "true-380");
+
+      // Establish baseline container size with Assistant open
+      act(() => {
+        resizeCallback?.(
+          [
+            {
+              target: container,
+              contentRect: {
+                width: 800,
+                height: 400,
+                top: 0,
+                left: 0,
+                bottom: 400,
+                right: 800,
+                x: 0,
+                y: 0,
+                toJSON: () => ({}),
+              },
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver
+        );
+      });
+
+      // Select p1 via Quick Search on <1600px viewport -> collapses Assistant ("false-380")
+      const searchInput = screen.getByPlaceholderText("Search papers...");
+      fireEvent.change(searchInput, { target: { value: "Attention" } });
+      const dropdown = screen.getByTestId("quick-search-dropdown");
+      fireEvent.click(within(dropdown).getByRole("button", { name: /Attention Is All You Need/i }));
+
+      await waitFor(() => {
+        expect(container).toHaveAttribute("data-auto-fit-trigger", "false-380");
+      });
+
+      // Simulate ResizeObserver widening container after assistant collapse (800 -> 1180)
+      act(() => {
+        resizeCallback?.(
+          [
+            {
+              target: container,
+              contentRect: {
+                width: 1180,
+                height: 400,
+                top: 0,
+                left: 0,
+                bottom: 400,
+                right: 1180,
+                x: 0,
+                y: 0,
+                toJSON: () => ({}),
+              },
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver
+        );
+      });
+
+      // Flush rAF steps to complete tween animation
+      act(() => {
+        fakeNow += 400;
+        const cbs = Array.from(rafQueue.entries());
+        rafQueue.clear();
+        for (const [, cb] of cbs) cb(fakeNow);
+      });
+
+      // Fitting single focused node at h=400 yields zoom = min(400*0.75/200, 2.0) = 1.500
+      // Fitting all spread nodes (spanY = 310) would have zoomed out to 400*0.75/310 = 0.968
+      const zoomAfterCollapse = Number(canvas.getAttribute("data-camera-zoom"));
+      expect(zoomAfterCollapse).toBeCloseTo(1.5, 2);
+    } finally {
+      globalThis.requestAnimationFrame = originalRaf;
+      globalThis.cancelAnimationFrame = originalCancelRaf;
+      globalThis.ResizeObserver = originalResizeObserver;
+      HTMLElement.prototype.getBoundingClientRect = originalGetRect;
+    }
   });
 });

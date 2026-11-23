@@ -789,6 +789,7 @@ export function KnowledgeGraphWorkspaceView({
                 threadId={activeThreadId}
                 onSelectThread={handleSelectThread}
                 onSpotlight={(payload) => {
+                  setSelectedNode(null);
                   setRawSpotlightPayload(payload);
                 }}
                 className="w-full flex-1"

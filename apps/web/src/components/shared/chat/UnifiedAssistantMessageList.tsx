@@ -20,6 +20,7 @@ export interface SourceAttributionItem {
   id: string;
   source_type: "library_graph" | "library_pdf" | "arxiv_live";
   title: string;
+  authors?: string[] | null;
   year?: number | null;
   document_id?: string | null;
   node_id?: string | null;

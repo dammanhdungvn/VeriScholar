@@ -988,14 +988,21 @@ export function WritingAssistantPane({
         publication_year: item.year ?? null,
         abstract: item.snippet ?? null,
         pdf_url: item.arxiv_id ? `https://arxiv.org/pdf/${item.arxiv_id}.pdf` : null,
+        ...(Array.isArray(item.authors) && item.authors.length > 0
+          ? { authors: item.authors }
+          : {}),
+        is_persistent: true,
       });
+      queryClient?.invalidateQueries({ queryKey: ["documents"] });
+      queryClient?.invalidateQueries({ queryKey: ["library", "graph"] });
+      queryClient?.invalidateQueries({ queryKey: ["folders"] });
       setSavedSources((prev) => ({ ...prev, [item.id]: true }));
     } catch (err) {
       console.error("Failed to save arXiv paper from writing assistant:", err);
     } finally {
       setSavingSources((prev) => ({ ...prev, [item.id]: false }));
     }
-  }, []);
+  }, [queryClient]);
 
   const renderMessageExtras = (msg: UnifiedChatMessage) => {
     const customBadges = (msg as any).badges as string[] | undefined;

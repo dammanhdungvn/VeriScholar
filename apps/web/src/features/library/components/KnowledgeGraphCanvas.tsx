@@ -275,6 +275,8 @@ export function KnowledgeGraphCanvas({
   const isContainerResizingRef = useRef<boolean>(isContainerResizing);
   const prevIsContainerResizingRef = useRef<boolean>(isContainerResizing);
   const prevAutoFitTriggerRef = useRef<string | number | undefined>(autoFitTrigger);
+  const effectiveFocusNodeIdRef = useRef<string | null>(effectiveFocusNodeId);
+  effectiveFocusNodeIdRef.current = effectiveFocusNodeId;
   const selectedFolderIdRef = useRef<string | null | undefined>(selectedFolderId);
   isContainerResizingRef.current = isContainerResizing;
 
@@ -688,6 +690,7 @@ export function KnowledgeGraphCanvas({
   // Camera tweening and auto-pan when spotlightNodeIds is provided
   useEffect(() => {
     if (!spotlightNodeIds || spotlightNodeIds.length === 0 || !containerRef.current) return;
+    setInternalSelectedNodeId(null);
     const spotlightSet = new Set(spotlightNodeIds);
     const targetNodes = simNodesRef.current.filter(
       (n) => matchesSpotlightNode(n, spotlightSet) && n.x !== undefined && n.y !== undefined
@@ -699,6 +702,15 @@ export function KnowledgeGraphCanvas({
       cancelCameraTween();
     };
   }, [spotlightNodeIds, tweenCameraToNodes, cancelCameraTween]);
+
+  const getAutoFitTargetNodes = useCallback(() => {
+    const activeFocusId = effectiveFocusNodeIdRef.current;
+    if (!activeFocusId) {
+      return simNodesRef.current;
+    }
+    const focusSimNode = simNodesRef.current.find((n) => n.id === activeFocusId);
+    return focusSimNode ? [focusSimNode] : [];
+  }, []);
 
   // ResizeObserver for smooth pan-shift during drag and animated camera auto-fit on container resize
   useEffect(() => {
@@ -756,7 +768,10 @@ export function KnowledgeGraphCanvas({
       }
 
       if (Math.abs(dw) > 24) {
-        tweenCameraToNodes(simNodesRef.current, 320, { w: nextW, h: nextH });
+        const targetNodes = getAutoFitTargetNodes();
+        if (targetNodes.length > 0) {
+          tweenCameraToNodes(targetNodes, 320, { w: nextW, h: nextH });
+        }
       }
     });
 
@@ -771,7 +786,7 @@ export function KnowledgeGraphCanvas({
       pendingPanDeltaRef.current = { dx: 0, dy: 0 };
       cancelCameraTween();
     };
-  }, [cancelCameraTween, tweenCameraToNodes]);
+  }, [cancelCameraTween, getAutoFitTargetNodes, tweenCameraToNodes]);
 
   // Smooth auto-fit when active container drag ends (true -> false)
   useEffect(() => {
@@ -791,17 +806,23 @@ export function KnowledgeGraphCanvas({
           y: panRef.current.y + dy,
         };
       }
-      tweenCameraToNodes(simNodesRef.current, 320);
+      const targetNodes = getAutoFitTargetNodes();
+      if (targetNodes.length > 0) {
+        tweenCameraToNodes(targetNodes, 320);
+      }
     }
-  }, [isContainerResizing, tweenCameraToNodes]);
+  }, [isContainerResizing, getAutoFitTargetNodes, tweenCameraToNodes]);
 
   // Trigger camera auto-fit when autoFitTrigger changes outside active drag
   useEffect(() => {
     if (prevAutoFitTriggerRef.current === autoFitTrigger) return;
     prevAutoFitTriggerRef.current = autoFitTrigger;
     if (isContainerResizingRef.current) return;
-    tweenCameraToNodes(simNodesRef.current, 320);
-  }, [autoFitTrigger, tweenCameraToNodes]);
+    const targetNodes = getAutoFitTargetNodes();
+    if (targetNodes.length > 0) {
+      tweenCameraToNodes(targetNodes, 320);
+    }
+  }, [autoFitTrigger, getAutoFitTargetNodes, tweenCameraToNodes]);
 
   // 60fps HTML5 Canvas Render Loop
   useEffect(() => {
