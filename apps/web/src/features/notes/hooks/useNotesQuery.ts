@@ -17,10 +17,14 @@ export const NOTE_QUERY_KEYS = {
   detail: (id: string) => [...NOTE_QUERY_KEYS.details(), id] as const,
 };
 
-export function useNotesList(params: ListNotesParams = {}) {
+export function useNotesList(
+  params: ListNotesParams = {},
+  options: { enabled?: boolean } = {}
+) {
   return useQuery({
     queryKey: NOTE_QUERY_KEYS.list(params),
     queryFn: () => notesApi.listNotes(params),
+    enabled: options.enabled ?? true,
     staleTime: 1000 * 30, // 30s
   });
 }
@@ -76,6 +80,10 @@ export function useUpdateNoteMutation() {
               ...previousNote.data,
               user_note: data.user_note !== undefined ? data.user_note : previousNote.data.user_note,
               tags: data.tags !== undefined && data.tags !== null ? data.tags : previousNote.data.tags,
+              highlight_color:
+                data.highlight_color !== undefined
+                  ? data.highlight_color
+                  : previousNote.data.highlight_color,
               version: previousNote.data.version + 1,
             },
           }

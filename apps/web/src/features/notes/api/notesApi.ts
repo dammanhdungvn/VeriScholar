@@ -6,18 +6,24 @@ import {
   type ApiPaginatedResult,
 } from "@/lib/api-client";
 import type {
+  HighlightColor,
   CreateNoteRequest,
   UpdateNoteRequest,
   NoteResponse,
   NoteListItemResponse,
+  RefineNoteRequest,
+  RefineNoteResponse,
   SynthesizeNotesRequest,
   NoteSynthesisResponse,
   AutoSeedNotesRequest,
   AutoSeedNotesResponse,
 } from "@/types/note";
 
+export type { HighlightColor, RefineNoteRequest, RefineNoteResponse };
+
 export interface ListNotesParams {
   document_id?: string;
+  session_id?: string;
   tag?: string;
   q?: string;
   folder_id?: string;
@@ -61,6 +67,7 @@ export const notesApi = {
   async listNotes(params: ListNotesParams = {}): Promise<ApiPaginatedResult<NoteListItemResponse>> {
     const query = new URLSearchParams();
     if (params.document_id) query.set("document_id", params.document_id);
+    if (params.session_id) query.set("session_id", params.session_id);
     if (params.tag) query.set("tag", params.tag);
     if (params.q) query.set("q", params.q);
     if (params.folder_id) query.set("folder_id", params.folder_id);
@@ -125,6 +132,17 @@ export const notesApi = {
    */
   async autoSeedNotes(data: AutoSeedNotesRequest = {}): Promise<AutoSeedNotesResponse> {
     return apiClient<AutoSeedNotesResponse>("/notes:auto-seed", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  /**
+   * 20d. POST /api/v1/notes:refine
+   * Polish a researcher's rough draft note in context of the selected excerpt
+   */
+  async refineNote(data: RefineNoteRequest): Promise<RefineNoteResponse> {
+    return apiClient<RefineNoteResponse>("/notes:refine", {
       method: "POST",
       body: JSON.stringify(data),
     });

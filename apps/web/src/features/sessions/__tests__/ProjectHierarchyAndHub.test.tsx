@@ -468,4 +468,150 @@ describe("Project -> Sub-threads Hierarchy: Taskbar, /sessions Hub, and /reading
     expect(typeof sessionsApi.getSessionTurns).toBe("function");
     expect(typeof sessionsApi.sendSessionChat).toBe("function");
   });
+
+  it("5. Switching threads or creating + New Chat overrides non-empty parent messages and syncs activeReadingThreadId", async () => {
+    useWorkspaceStore.setState({
+      activeSessionId: "session-read-1",
+      activeDocumentId: "doc-read-1",
+      documentTitle: "Attention Is All You Need",
+      activeRightTab: "chat",
+    });
+    useReaderStore.setState({
+      activeDocumentId: "doc-read-1",
+      openDocumentIds: ["doc-read-1"],
+      currentPage: 1,
+      totalPages: 15,
+    });
+
+    vi.spyOn(documentHooks, "useDocumentsList").mockReturnValue({
+      data: {
+        data: [
+          {
+            id: "doc-read-1",
+            filename: "attention.pdf",
+            title: "Attention Is All You Need",
+            status: "completed",
+            is_persistent: true,
+            created_at: new Date().toISOString(),
+          },
+        ],
+        meta: { total: 1, page: 1, per_page: 10, total_pages: 1 },
+      },
+      isLoading: false,
+    } as unknown as ReturnType<typeof documentHooks.useDocumentsList>);
+    vi.spyOn(documentHooks, "useDocumentDetail").mockReturnValue({
+      data: {
+        id: "doc-read-1",
+        filename: "attention.pdf",
+        title: "Attention Is All You Need",
+        status: "completed",
+        access_status: "open_access_pdf",
+        file_size_bytes: 20480,
+        page_count: 15,
+      },
+      isLoading: false,
+    } as unknown as ReturnType<typeof documentHooks.useDocumentDetail>);
+    vi.spyOn(documentHooks, "useDocumentStructure").mockReturnValue({ data: undefined } as unknown as ReturnType<typeof documentHooks.useDocumentStructure>);
+    vi.spyOn(documentHooks, "useDocumentReferences").mockReturnValue({ data: undefined } as unknown as ReturnType<typeof documentHooks.useDocumentReferences>);
+    vi.spyOn(documentHooks, "useDocumentSummary").mockReturnValue({ data: undefined } as unknown as ReturnType<typeof documentHooks.useDocumentSummary>);
+    vi.spyOn(documentHooks, "useDeleteDocumentMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof documentHooks.useDeleteDocumentMutation>);
+    vi.spyOn(sessionHooks, "useSessionDetail").mockReturnValue({
+      data: { data: { id: "session-read-1", title: "Attention Is All You Need", version: 1 } },
+    } as unknown as ReturnType<typeof sessionHooks.useSessionDetail>);
+    vi.spyOn(sessionHooks, "useAddSessionDocumentMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof sessionHooks.useAddSessionDocumentMutation>);
+    vi.spyOn(sessionHooks, "useUpdateSessionViewportMutation").mockReturnValue({ mutate: vi.fn(), mutateAsync: vi.fn() } as unknown as ReturnType<typeof sessionHooks.useUpdateSessionViewportMutation>);
+    vi.spyOn(sessionHooks, "useUpdateSessionMetadataMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof sessionHooks.useUpdateSessionMetadataMutation>);
+    vi.spyOn(sessionHooks, "useDeleteSessionMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof sessionHooks.useDeleteSessionMutation>);
+    vi.spyOn(noteHooks, "useCreateNoteMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof noteHooks.useCreateNoteMutation>);
+
+    vi.spyOn(sessionsApi, "listSessionThreads").mockResolvedValue([
+      {
+        id: "thread-alpha",
+        session_id: "session-read-1",
+        title: "Main Discussion",
+        turn_count: 1,
+        last_message_preview: "Old parent thread question",
+        created_at: "2026-11-23T08:00:00Z",
+        updated_at: "2026-11-23T09:00:00Z",
+      },
+      {
+        id: "thread-beta",
+        session_id: "session-read-1",
+        title: "Complexity Analysis",
+        turn_count: 1,
+        last_message_preview: "Beta thread question",
+        created_at: "2026-11-23T09:15:00Z",
+        updated_at: "2026-11-23T09:30:00Z",
+      },
+    ]);
+
+    vi.spyOn(sessionsApi, "listSessionMessages").mockResolvedValue({
+      data: [
+        {
+          id: "turn-beta-1",
+          session_id: "session-read-1",
+          question: "Beta thread question",
+          answer: "Beta thread answer",
+          citations: [],
+          created_at: "2026-11-23T09:30:00Z",
+        },
+      ],
+      meta: { total: 1, page: 1, per_page: 50, total_pages: 1, request_id: "r1", timestamp: "" },
+      links: { first: "", prev: null, self: "", next: null, last: "" },
+    });
+
+    vi.spyOn(sessionsApi, "createSessionThread").mockResolvedValue({
+      id: "thread-gamma",
+      session_id: "session-read-1",
+      title: "New Chat",
+      turn_count: 0,
+      last_message_preview: null,
+      created_at: "2026-11-23T10:00:00Z",
+      updated_at: "2026-11-23T10:00:00Z",
+    });
+
+    renderWithProviders(
+      <DashboardWorkspace
+        messages={[
+          {
+            id: "old-msg-1",
+            session_id: "session-read-1",
+            role: "user",
+            content: "Old parent thread question",
+            created_at: "2026-11-23T08:00:00Z",
+          },
+        ]}
+        inputText=""
+        onChangeText={vi.fn()}
+        onSend={vi.fn()}
+        isGenerating={false}
+        onStopGeneration={vi.fn()}
+        onResetChat={vi.fn()}
+        sessionId="session-read-1"
+        initialAssistantOpen={true}
+      />,
+      ["/reading/session-read-1"]
+    );
+
+    expect(await screen.findByText("Old parent thread question")).toBeInTheDocument();
+
+    const switcher = screen.getByTestId("reading-thread-switcher") as HTMLSelectElement;
+    await waitFor(() => {
+      expect(switcher.value).toBe("thread-alpha");
+    });
+    fireEvent.change(switcher, { target: { value: "thread-beta" } });
+
+    expect(await screen.findByText("Beta thread answer")).toBeInTheDocument();
+    expect(screen.queryByText("Old parent thread question")).not.toBeInTheDocument();
+    expect(useDashboardStore.getState().activeReadingThreadId).toBe("thread-beta");
+
+    fireEvent.click(screen.getByTestId("reading-new-thread-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByText("Socratic Reading Companion")).toBeInTheDocument();
+      expect(screen.queryByText("Beta thread answer")).not.toBeInTheDocument();
+      expect(screen.queryByText("Old parent thread question")).not.toBeInTheDocument();
+      expect(useDashboardStore.getState().activeReadingThreadId).toBe("thread-gamma");
+    });
+  });
 });

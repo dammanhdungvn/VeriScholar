@@ -3,18 +3,14 @@ import { useSearchParams, useNavigate } from "react-router-dom";
 import {
   Sparkles,
   BookMarked,
-  Bookmark,
   BookmarkPlus,
   Check,
   ListTree,
   Quote,
   MessageSquare,
   User,
-  Copy,
   Square,
   ExternalLink,
-  RotateCw,
-  Maximize2,
   PanelLeft,
   FileText,
   Minimize2,
@@ -94,6 +90,7 @@ import {
   useDeleteSessionMutation,
 } from "@/features/sessions/hooks/useSessionsQuery";
 import { useCreateNoteMutation } from "@/features/notes/hooks/useNotesQuery";
+import { notesApi } from "@/features/notes/api/notesApi";
 import { documentsApi, type DocumentSummaryResponse } from "@/features/documents/api/documentsApi";
 import { discoveryApi, type ScholarlyPaper } from "@/features/discovery/api/discoveryApi";
 import { computeBoundingBoxStyle } from "@/lib/bounding-box-scaler";
@@ -333,8 +330,6 @@ export function DashboardWorkspace({
   const zoomIn = useReaderStore((s) => s.zoomIn);
   const zoomOut = useReaderStore((s) => s.zoomOut);
   const resetZoom = useReaderStore((s) => s.resetZoom);
-  const fitMode = useReaderStore((s) => s.fitMode);
-  const toggleFitWidth = useReaderStore((s) => s.toggleFitWidth);
   const currentPage = useReaderStore((s) => s.currentPage);
   const pageNavigationNonce = useReaderStore((s) => s.pageNavigationNonce);
   const totalPages = useReaderStore((s) => s.totalPages);
@@ -359,6 +354,7 @@ export function DashboardWorkspace({
   const [savingNoteMessageId, setSavingNoteMessageId] = useState<string | null>(null);
   const [noteInitialText, setNoteInitialText] = useState("");
   const [notePageNumber, setNotePageNumber] = useState(1);
+  const [focusedNoteId, setFocusedNoteId] = useState<string | null>(null);
   const [isStructureSheetOpen, setIsStructureSheetOpen] = useState(false);
   const [isChunksSheetOpen, setIsChunksSheetOpen] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -379,79 +375,6 @@ export function DashboardWorkspace({
       return next;
     });
   }, [setSearchParams]);
-
-  // Academic Context Menu State (guards against accidental browser back / gestures)
-  const [contextMenu, setContextMenu] = useState<{
-    isOpen: boolean;
-    x: number;
-    y: number;
-    selectedText: string;
-  }>({
-    isOpen: false,
-    x: 0,
-    y: 0,
-    selectedText: "",
-  });
-
-  const handleContextMenu = (e: React.MouseEvent) => {
-    // Retain default OS text editing context menu for active text inputs & contenteditable regions
-    const target = e.target as HTMLElement | null;
-    if (
-      target?.tagName === "INPUT" ||
-      target?.tagName === "TEXTAREA" ||
-      target?.isContentEditable ||
-      Boolean(target?.closest?.('[contenteditable="true"]'))
-    ) {
-      return;
-    }
-
-    // Crucial: prevent browser default context menu which triggers "Back" (history.back()) or Linux mouse gestures
-    e.preventDefault();
-    e.stopPropagation();
-
-    const selected = window.getSelection()?.toString().trim() || "";
-    const menuWidth = 240;
-    const menuHeight = 320;
-    const clampedX = Math.min(e.clientX, window.innerWidth - menuWidth - 12);
-    const clampedY = Math.min(e.clientY, window.innerHeight - menuHeight - 12);
-
-    setContextMenu({
-      isOpen: true,
-      x: Math.max(12, clampedX),
-      y: Math.max(12, clampedY),
-      selectedText: selected,
-    });
-  };
-
-  useEffect(() => {
-    if (!contextMenu.isOpen) return;
-
-    const handleDismiss = (e: Event) => {
-      const menuEl = document.querySelector('[data-testid="academic-context-menu"]');
-      if (menuEl && !menuEl.contains(e.target as Node)) {
-        setContextMenu((prev) => ({ ...prev, isOpen: false }));
-      }
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setContextMenu((prev) => ({ ...prev, isOpen: false }));
-      }
-    };
-
-    const timer = setTimeout(() => {
-      window.addEventListener("pointerdown", handleDismiss);
-      window.addEventListener("scroll", handleDismiss, true);
-    }, 10);
-    window.addEventListener("keydown", handleKeyDown);
-
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("pointerdown", handleDismiss);
-      window.removeEventListener("scroll", handleDismiss, true);
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [contextMenu.isOpen]);
 
   // Session Mutations
   const updateTitleMutation = useUpdateSessionMetadataMutation();
@@ -528,6 +451,31 @@ export function DashboardWorkspace({
   const deleteDocMutation = useDeleteDocumentMutation();
   const addSessionDocMutation = useAddSessionDocumentMutation();
   const createNoteMutation = useCreateNoteMutation();
+
+  const { data: activeDocNotesData } = useQuery({
+    queryKey: ["notes", "list", { document_id: activeDocumentId || undefined }],
+    queryFn: () => notesApi.listNotes({ document_id: activeDocumentId! }),
+    enabled: Boolean(
+      activeDocumentId &&
+        activeDocumentId !== "doc-default" &&
+        typeof notesApi?.listNotes === "function"
+    ),
+    staleTime: 1000 * 30,
+  });
+
+  const activeDocHighlights = useMemo(() => {
+    const items = activeDocNotesData?.data || [];
+    return items
+      .filter((n) => Array.isArray(n.bounding_boxes) && n.bounding_boxes.length > 0)
+      .map((n) => ({
+        id: n.id,
+        page_number: n.page_number,
+        bounding_boxes: n.bounding_boxes,
+        highlight_color: n.highlight_color || "amber",
+        selected_text: n.selected_text,
+        user_note: n.user_note,
+      }));
+  }, [activeDocNotesData?.data]);
 
   const currentDocTitle =
     documentDetail?.title ||
@@ -901,6 +849,7 @@ export function DashboardWorkspace({
         activeDocumentId && activeDocumentId !== "doc-default"
           ? activeDocumentId
           : undefined,
+      session_id: effectiveSessionId || undefined,
       selected_text: payload.selected_text || "Trích dẫn nghiên cứu",
       page_number: payload.page_number,
       user_note: payload.user_note,
@@ -1032,6 +981,29 @@ export function DashboardWorkspace({
   const [activeThreadId, setActiveThreadId] = useState<string | null>(urlThreadId);
   const [readingThreads, setReadingThreads] = useState<SessionThreadItem[]>([]);
   const [threadMessages, setThreadMessages] = useState<ChatMessage[] | null>(null);
+
+  const prevSessionIdRef = useRef<string>(effectiveSessionId);
+  useEffect(() => {
+    if (prevSessionIdRef.current !== effectiveSessionId) {
+      prevSessionIdRef.current = effectiveSessionId;
+      setActiveThreadId(urlThreadId);
+      setReadingThreads([]);
+      setThreadMessages(null);
+      useDashboardStore.getState().setActiveReadingThreadId(urlThreadId);
+    }
+  }, [effectiveSessionId, urlThreadId]);
+
+  useEffect(() => {
+    useDashboardStore.getState().setActiveReadingThreadId(activeThreadId);
+  }, [activeThreadId]);
+
+  const wasGeneratingRef = useRef<boolean>(isGenerating);
+  useEffect(() => {
+    if (!wasGeneratingRef.current && isGenerating) {
+      setThreadMessages(null);
+    }
+    wasGeneratingRef.current = isGenerating;
+  }, [isGenerating]);
 
   useEffect(() => {
     if (urlThreadId && urlThreadId !== activeThreadId) {
@@ -1183,7 +1155,7 @@ export function DashboardWorkspace({
   );
 
   const displayedMessages = useMemo(
-    () => (messages.length > 0 ? messages : threadMessages ?? messages),
+    () => threadMessages ?? messages,
     [messages, threadMessages]
   );
 
@@ -1529,7 +1501,6 @@ export function DashboardWorkspace({
       <section
         ref={paperReaderSectionRef}
         data-testid="paper-reader-container"
-        onContextMenu={handleContextMenu}
         style={
           !isAssistantOpen || zenMode === "pdf"
             ? { width: "100%" }
@@ -1632,6 +1603,51 @@ export function DashboardWorkspace({
             onAskChat={(prompt) => {
               setActiveRightTab("chat");
               onChangeText(prompt);
+              setMobileActiveView("workspace");
+            }}
+            onTranslate={
+              effectiveSessionId && typeof sessionsApi?.translateSelection === "function"
+                ? async (text, targetLanguage) => {
+                    const res = await sessionsApi.translateSelection(
+                      effectiveSessionId,
+                      {
+                        text,
+                        target_language: targetLanguage,
+                      }
+                    );
+                    return res.translated_text;
+                  }
+                : undefined
+            }
+            onSaveHighlightOrNote={async ({
+              selectedText,
+              pageNumber,
+              bbox,
+              highlightColor,
+              userNote,
+              tags,
+            }) => {
+              await createNoteMutation.mutateAsync({
+                document_id:
+                  activeDocumentId && activeDocumentId !== "doc-default"
+                    ? activeDocumentId
+                    : undefined,
+                session_id: effectiveSessionId || undefined,
+                selected_text: selectedText,
+                bounding_boxes: bbox ? [bbox] : undefined,
+                page_number: pageNumber,
+                highlight_color: highlightColor,
+                user_note: userNote || undefined,
+                tags,
+              });
+              showToast("success", userNote ? "Saved to Notes" : "Highlight saved");
+            }}
+            onRefineNote={(payload) => notesApi.refineNote(payload)}
+            highlights={activeDocHighlights}
+            onHighlightClick={(noteId) => {
+              setFocusedNoteId(noteId);
+              setIsAssistantOpen(true);
+              setActiveRightTab("notes");
               setMobileActiveView("workspace");
             }}
             isSearchOpen={isPdfSearchOpen}
@@ -2153,7 +2169,7 @@ export function DashboardWorkspace({
                                 return;
                               }
                               const precedingPrompt = findPrecedingUserPrompt(
-                                messages,
+                                displayedMessages,
                                 message.id
                               );
                               if (precedingPrompt) {
@@ -2190,7 +2206,7 @@ export function DashboardWorkspace({
                       })()}
 
                       {/* Dynamic Follow-up Suggestions (fill-only on latest non-streaming assistant message) */}
-                      {msgIdx === messages.length - 1 &&
+                      {msgIdx === displayedMessages.length - 1 &&
                         !message.is_streaming &&
                         !isGenerating &&
                         (message.followUpSuggestions ?? message.follow_up_suggestions)?.length ? (
@@ -2283,6 +2299,9 @@ export function DashboardWorkspace({
                 ? activeDocumentId
                 : null
             }
+            sessionId={effectiveSessionId || null}
+            sessionDocumentIds={effectiveOpenIds}
+            focusedNoteId={focusedNoteId}
           />
         )}
 
@@ -2553,185 +2572,6 @@ export function DashboardWorkspace({
           onDeleteSession={handleDeleteSession}
         />
       )}
-
-      {/* Academic Context Menu Guard (PDF-pane scoped; preserves native copy in Assistant & inputs) */}
-      {contextMenu.isOpen && (() => {
-        const closeContextMenu = () => setContextMenu((prev) => ({ ...prev, isOpen: false }));
-        const copyText = (text: string) => {
-          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-            void navigator.clipboard.writeText(text);
-          }
-        };
-
-        return (
-          <div
-            data-testid="academic-context-menu"
-            className="fixed z-50 min-w-[230px] py-1.5 px-1 bg-white/95 dark:bg-[#201e1b]/95 backdrop-blur-md rounded-xl border border-[#e5dfd4] dark:border-[#38332c] shadow-2xl text-xs text-ink dark:text-zinc-200 animate-in fade-in zoom-in-95 duration-100 select-none"
-            style={{ top: contextMenu.y, left: contextMenu.x }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {contextMenu.selectedText && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsAssistantOpen(true);
-                    handleAddToChat(contextMenu.selectedText, currentPage);
-                    closeContextMenu();
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[#cc785c]" />
-                  <span>Hỏi Socratic Assistant</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleAddToNote(contextMenu.selectedText, currentPage);
-                    closeContextMenu();
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-                >
-                  <BookMarked className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span>Lưu vào Sổ tay</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    copyText(contextMenu.selectedText);
-                    closeContextMenu();
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5 text-muted hover:text-primary" />
-                  <span>Sao chép đoạn trích</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const citation = `"${contextMenu.selectedText}"\n— [${currentDocTitle}, Trang ${currentPage}]`;
-                    copyText(citation);
-                    closeContextMenu();
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-                >
-                  <Quote className="w-3.5 h-3.5 text-muted hover:text-primary" />
-                  <span>Sao chép kèm trích dẫn</span>
-                </button>
-
-                <div className="my-1 border-t border-hairline/60 dark:border-[#2f2b26]" />
-              </>
-            )}
-
-            <button
-              type="button"
-              disabled={!isRealDocument || isGenerating}
-              onClick={() => {
-                if (!isRealDocument || isGenerating) return;
-                setIsAssistantOpen(true);
-                setActiveRightTab("chat");
-                setMobileActiveView("workspace");
-                onSend(
-                  `Hãy giải thích rõ nội dung, ký hiệu và luận điểm chính trên Trang ${currentPage} của tài liệu "${currentDocTitle}".`
-                );
-                closeContextMenu();
-              }}
-              className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[#cc785c]" />
-              <span>Hỏi AI về Trang {currentPage}</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={!isRealDocument || !activeDocId}
-              onClick={() => {
-                if (!isRealDocument || !activeDocId) return;
-                handleToggleStar(activeDocId);
-                closeContextMenu();
-              }}
-              className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
-            >
-              <Bookmark
-                className={cn(
-                  "w-3.5 h-3.5",
-                  isActiveDocPersistent ? "text-amber-500 fill-amber-500" : "text-muted"
-                )}
-              />
-              <span>
-                {isActiveDocPersistent ? "Bỏ đánh dấu thư viện" : "Lưu vào Thư viện"}
-              </span>
-            </button>
-
-            {isRealDocument && (
-              <button
-                type="button"
-                onClick={() => {
-                  handleOpenReferences();
-                  closeContextMenu();
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-              >
-                <Quote className="w-3.5 h-3.5 text-muted" />
-                <span>Mở Tài liệu tham khảo</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => {
-                setIsAssistantOpen(true);
-                setActiveRightTab("notes");
-                setMobileActiveView("workspace");
-                closeContextMenu();
-              }}
-              className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-            >
-              <BookMarked className="w-3.5 h-3.5 text-muted" />
-              <span>Mở Sổ ghi chú</span>
-            </button>
-
-            <div className="my-1 border-t border-hairline/60 dark:border-[#2f2b26]" />
-
-            <div className="grid grid-cols-2 gap-1 px-1 pt-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  if (fitMode === "width") {
-                    toggleFitWidth();
-                  } else {
-                    resetZoom();
-                  }
-                  closeContextMenu();
-                }}
-                aria-label={fitMode === "width" ? "100%" : "Vừa khung"}
-                title={fitMode === "width" ? "Chuyển về 100%" : "Vừa khung"}
-                className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-              >
-                <Maximize2 className="w-3.5 h-3.5 text-muted" />
-                <span>{fitMode === "width" ? "100%" : "Vừa khung"}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  rotateClockwise();
-                  closeContextMenu();
-                }}
-                aria-label="Xoay 90°"
-                title="Xoay 90°"
-                className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-              >
-                <RotateCw className="w-3.5 h-3.5 text-muted" />
-                <span>Xoay 90°</span>
-              </button>
-            </div>
-          </div>
-        );
-      })()}
 
       {/* Floating AI Assistant FAB (rendered when assistant is closed) */}
       {!isAssistantOpen && (

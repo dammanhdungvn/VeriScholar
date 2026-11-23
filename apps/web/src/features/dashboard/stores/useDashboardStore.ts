@@ -15,6 +15,7 @@ interface DashboardState {
   sidebarState: SidebarState;
   appMode: AppMode;
   activeSessionId?: string;
+  activeReadingThreadId: string | null;
   activeBbox: BoundingBox | null;
   isUploadModalOpen: boolean;
   isVoiceModalOpen: boolean;
@@ -34,6 +35,7 @@ interface DashboardState {
   setSidebarState: (state: SidebarState) => void;
   setAppMode: (mode: AppMode) => void;
   setActiveSessionId: (id?: string) => void;
+  setActiveReadingThreadId: (threadId: string | null) => void;
   setActiveBbox: (bbox: BoundingBox | null) => void;
   setUploadModalOpen: (open: boolean) => void;
   setVoiceModalOpen: (open: boolean) => void;
@@ -70,6 +72,7 @@ export const useDashboardStore = create<DashboardState>((set) => ({
   sidebarState: getStoredSidebarState(),
   appMode: "chat",
   activeSessionId: undefined,
+  activeReadingThreadId: null,
   activeBbox: null,
   isUploadModalOpen: false,
   isVoiceModalOpen: false,
@@ -135,6 +138,7 @@ export const useDashboardStore = create<DashboardState>((set) => ({
   },
   setAppMode: (appMode) => set({ appMode }),
   setActiveSessionId: (activeSessionId) => set({ activeSessionId }),
+  setActiveReadingThreadId: (activeReadingThreadId) => set({ activeReadingThreadId }),
   setActiveBbox: (activeBbox) => set({ activeBbox }),
   setUploadModalOpen: (isUploadModalOpen) => set({ isUploadModalOpen }),
   setVoiceModalOpen: (isVoiceModalOpen) => set({ isVoiceModalOpen }),
@@ -144,6 +148,7 @@ export const useDashboardStore = create<DashboardState>((set) => ({
       sidebarState: getStoredSidebarState(),
       appMode: "chat",
       activeSessionId: undefined,
+      activeReadingThreadId: null,
       activeBbox: null,
       isUploadModalOpen: false,
       isVoiceModalOpen: false,

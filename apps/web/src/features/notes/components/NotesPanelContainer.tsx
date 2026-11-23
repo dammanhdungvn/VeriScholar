@@ -7,6 +7,7 @@ import {
   useUpdateNoteMutation,
   useDeleteNoteMutation,
 } from "../hooks/useNotesQuery";
+import type { HighlightColor } from "../api/notesApi";
 import { NoteCard } from "./NoteCard";
 import { CreateNoteDialog } from "./CreateNoteDialog";
 import { NoteDetailModal } from "./NoteDetailModal";
@@ -14,9 +15,17 @@ import { useReaderStore } from "@/features/reader/stores/useReaderStore";
 
 interface NotesPanelContainerProps {
   documentId?: string | null;
+  sessionId?: string | null;
+  sessionDocumentIds?: string[];
+  focusedNoteId?: string | null;
 }
 
-export function NotesPanelContainer({ documentId }: NotesPanelContainerProps) {
+export function NotesPanelContainer({
+  documentId,
+  sessionId,
+  sessionDocumentIds,
+  focusedNoteId,
+}: NotesPanelContainerProps) {
   const [searchTag, setSearchTag] = useState("");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [inspectNoteId, setInspectNoteId] = useState<string | null>(null);
@@ -27,7 +36,8 @@ export function NotesPanelContainer({ documentId }: NotesPanelContainerProps) {
     isError,
     refetch,
   } = useNotesList({
-    document_id: documentId || undefined,
+    session_id: sessionId || undefined,
+    document_id: !sessionId ? (documentId || undefined) : undefined,
     tag: searchTag.trim() || undefined,
   });
 
@@ -36,12 +46,27 @@ export function NotesPanelContainer({ documentId }: NotesPanelContainerProps) {
   const deleteMutation = useDeleteNoteMutation();
 
   const setActiveCitation = useReaderStore((s) => s.setActiveCitation);
-  const notes = useMemo(() => notesData?.data || [], [notesData]);
+
+  const notes = useMemo(() => {
+    const raw = notesData?.data || [];
+    if (!sessionId || !sessionDocumentIds || sessionDocumentIds.length === 0) {
+      return raw;
+    }
+    const allowedDocs = new Set(sessionDocumentIds);
+    return raw.filter(
+      (n) =>
+        n.session_id === sessionId ||
+        (n.document_id ? allowedDocs.has(n.document_id) : false)
+    );
+  }, [notesData, sessionId, sessionDocumentIds]);
 
   const handleJumpToPage = (page: number, noteId: string) => {
     const note = notes.find((n) => n.id === noteId);
     const bboxes = note?.bounding_boxes;
     const bbox = bboxes && bboxes.length > 0 ? bboxes[0] : null;
+    if (note?.document_id) {
+      useReaderStore.getState().setActiveDocumentId(note.document_id);
+    }
     setActiveCitation(noteId, bbox, page);
   };
 
@@ -49,11 +74,16 @@ export function NotesPanelContainer({ documentId }: NotesPanelContainerProps) {
     noteId: string,
     updatedNote: string,
     tags: string[],
-    version: number
+    version: number,
+    highlightColor?: HighlightColor
   ) => {
     await updateMutation.mutateAsync({
       noteId,
-      data: { user_note: updatedNote, tags },
+      data: {
+        user_note: updatedNote,
+        tags,
+        ...(highlightColor ? { highlight_color: highlightColor } : {}),
+      },
       etag: `v${version}`,
     });
   };
@@ -65,7 +95,7 @@ export function NotesPanelContainer({ documentId }: NotesPanelContainerProps) {
   return (
     <div
       role="region"
-      aria-label="Sổ tay nghiên cứu cá nhân"
+      aria-label="Session Notes"
       className="flex-1 flex flex-col h-full bg-canvas dark:bg-[#181715] overflow-hidden text-xs"
     >
       {/* Top Action Bar */}
@@ -77,7 +107,7 @@ export function NotesPanelContainer({ documentId }: NotesPanelContainerProps) {
             type="text"
             value={searchTag}
             onChange={(e) => setSearchTag(e.target.value)}
-            placeholder="Lọc theo nhãn tag..."
+            placeholder="Filter by tag..."
             className="w-full pl-8 pr-3 py-1 rounded-md bg-canvas dark:bg-[#141311] border border-hairline focus:border-primary outline-none font-sans text-[11px]"
           />
         </div>
@@ -94,10 +124,10 @@ export function NotesPanelContainer({ documentId }: NotesPanelContainerProps) {
           <button
             type="button"
             onClick={() => setIsCreateOpen(true)}
-            className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-primary hover:bg-primary/90 text-white font-medium shadow-2xs transition-colors"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-primary hover:bg-primary/90 text-white font-medium shadow-2xs transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Thêm</span>
+            <span>Add</span>
           </button>
         </div>
       </div>
@@ -113,14 +143,14 @@ export function NotesPanelContainer({ documentId }: NotesPanelContainerProps) {
         ) : isError ? (
           <div className="text-center py-12 space-y-2">
             <AlertCircle className="w-6 h-6 text-amber-500 mx-auto" />
-            <p className="text-muted">Không thể tải danh sách ghi chú.</p>
+            <p className="text-muted">Could not load notes.</p>
             <button
               type="button"
               onClick={() => refetch()}
-              className="inline-flex items-center gap-1 px-3 py-1 rounded bg-surface-soft text-primary border border-hairline text-xs"
+              className="inline-flex items-center gap-1 px-3 py-1 rounded bg-surface-soft text-primary border border-hairline text-xs cursor-pointer"
             >
               <RefreshCw className="w-3 h-3" />
-              <span>Thử lại</span>
+              <span>Retry</span>
             </button>
           </div>
         ) : notes.length === 0 ? (
@@ -128,18 +158,18 @@ export function NotesPanelContainer({ documentId }: NotesPanelContainerProps) {
             <BookOpen className="w-8 h-8 text-muted/40 mx-auto" />
             <div className="space-y-1">
               <h4 className="font-serif font-medium text-sm text-ink dark:text-zinc-200">
-                Sổ tay chưa có ghi chú nào
+                No notes in this reading session yet
               </h4>
               <p className="text-muted max-w-xs mx-auto text-xs">
-                Bôi đen đoạn văn bản trên bài báo bên trái và bấm &ldquo;Thêm vào sổ tay&rdquo; để lưu trích dẫn.
+                Select any passage on the PDF and click &ldquo;Note&rdquo; to highlight or save your takeaways.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setIsCreateOpen(true)}
-              className="px-3.5 py-1.5 rounded-md bg-surface-cream-strong hover:bg-surface-card text-ink font-medium border border-hairline"
+              className="px-3.5 py-1.5 rounded-md bg-surface-cream-strong hover:bg-surface-card text-ink font-medium border border-hairline cursor-pointer"
             >
-              Tạo ghi chú thủ công
+              Create Manual Note
             </button>
           </div>
         ) : (
@@ -152,6 +182,7 @@ export function NotesPanelContainer({ documentId }: NotesPanelContainerProps) {
                 onUpdateNote={handleUpdateNote}
                 onDeleteNote={handleDeleteNote}
                 onInspectNote={(id) => setInspectNoteId(id)}
+                isHighlighted={focusedNoteId === note.id}
               />
             ))}
           </div>
@@ -168,7 +199,8 @@ export function NotesPanelContainer({ documentId }: NotesPanelContainerProps) {
         onSubmit={async (payload) => {
           await createMutation.mutateAsync({
             document_id: payload.document_id,
-            selected_text: payload.selected_text || "Trích dẫn thủ công",
+            session_id: sessionId || undefined,
+            selected_text: payload.selected_text || "Manual citation",
             page_number: payload.page_number,
             user_note: payload.user_note,
             tags: payload.tags,

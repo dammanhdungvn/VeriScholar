@@ -34,6 +34,7 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
   const deepLinkDocId = searchParams.get("doc")?.trim() || null;
   const deepLinkPageRaw = searchParams.get("page");
   const parsedDeepLinkPage = Math.max(1, Number.parseInt(deepLinkPageRaw || "1", 10) || 1);
+  const urlThreadId = searchParams.get("thread")?.trim() || null;
 
   const appMode = useDashboardStore((s) => s.appMode);
   const setAppMode = useDashboardStore((s) => s.setAppMode);
@@ -105,23 +106,29 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
 
   // Track currently loaded session ID to guarantee messages are fetched on route changes
   const loadedSessionIdRef = useRef<string | null>(null);
+  const loadedThreadIdRef = useRef<string | null>(null);
   const hydratedDeepLinkRef = useRef<string | null>(null);
 
   // Sync routeSessionId or deep-link ?doc=&page= with active session/reader state
   useEffect(() => {
     if (routeSessionId) {
       hydratedDeepLinkRef.current = null;
-      if (loadedSessionIdRef.current !== routeSessionId) {
+      if (
+        loadedSessionIdRef.current !== routeSessionId ||
+        loadedThreadIdRef.current !== urlThreadId
+      ) {
         loadedSessionIdRef.current = routeSessionId;
+        loadedThreadIdRef.current = urlThreadId;
         selectSession(routeSessionId);
         setSession(routeSessionId);
         setStatus("completed", 100);
-        loadExistingSession(routeSessionId);
+        loadExistingSession(routeSessionId, urlThreadId);
       }
       return;
     }
 
     loadedSessionIdRef.current = null;
+    loadedThreadIdRef.current = null;
     if (activeSessionId) {
       setActiveSessionId(undefined);
     }
@@ -151,6 +158,7 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
     resetChat();
   }, [
     routeSessionId,
+    urlThreadId,
     deepLinkDocId,
     parsedDeepLinkPage,
     activeSessionId,

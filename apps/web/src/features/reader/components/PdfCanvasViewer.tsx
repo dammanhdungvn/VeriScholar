@@ -12,9 +12,13 @@ import {
   X,
 } from "lucide-react";
 import { getCachedPdfDocument, clearCachedPdfDocument } from "../lib/pdfRenderQueue";
-import { PdfPageCanvas } from "./PdfPageCanvas";
+import { PdfPageCanvas, type PdfHighlightItem } from "./PdfPageCanvas";
 import { PdfThumbnailSidebar } from "./PdfThumbnailSidebar";
-import { ScholarSelectionMenu } from "./ScholarSelectionMenu";
+import {
+  ScholarSelectionMenu,
+  type SaveHighlightOrNotePayload,
+} from "./ScholarSelectionMenu";
+import type { RefineNoteRequest, RefineNoteResponse } from "@/features/notes/api/notesApi";
 import { calculateSelectionBoundingBox } from "../lib/selection-bbox";
 import { useReaderStore } from "../stores/useReaderStore";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
@@ -39,6 +43,11 @@ interface PdfCanvasViewerProps {
   onAddToNote?: (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => void;
   onAddToChat?: (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => void;
   onAskChat?: (prompt: string) => void;
+  onTranslate?: (selectedText: string, targetLanguage: string) => Promise<string>;
+  onSaveHighlightOrNote?: (payload: SaveHighlightOrNotePayload) => Promise<void> | void;
+  onRefineNote?: (payload: RefineNoteRequest) => Promise<RefineNoteResponse>;
+  highlights?: PdfHighlightItem[];
+  onHighlightClick?: (noteId: string) => void;
   isSearchOpen?: boolean;
   onSearchOpenChange?: (open: boolean) => void;
 }
@@ -61,6 +70,11 @@ export function PdfCanvasViewer({
   onAddToNote,
   onAddToChat,
   onAskChat,
+  onTranslate,
+  onSaveHighlightOrNote,
+  onRefineNote,
+  highlights = [],
+  onHighlightClick,
   isSearchOpen: propIsSearchOpen,
   onSearchOpenChange,
 }: PdfCanvasViewerProps) {
@@ -981,6 +995,9 @@ export function PdfCanvasViewer({
             }}
             onAddToChat={onAddToChat}
             onAskChat={onAskChat}
+            onTranslate={onTranslate}
+            onSaveHighlightOrNote={onSaveHighlightOrNote}
+            onRefineNote={onRefineNote}
             onClearSelection={handleClearSelection}
           />
         )}
@@ -1016,6 +1033,8 @@ export function PdfCanvasViewer({
                   scrollRoot={scrollContainer}
                   searchQuery={isSearchOpen ? searchQuery : ""}
                   isActiveSearchPage={isSearchOpen && activeSearchPageNumber === pageNum}
+                  highlights={highlights}
+                  onHighlightClick={onHighlightClick}
                 />
               ))}
             </div>
@@ -1040,6 +1059,8 @@ export function PdfCanvasViewer({
                 scrollRoot={scrollContainer}
                 searchQuery={isSearchOpen ? searchQuery : ""}
                 isActiveSearchPage={isSearchOpen && activeSearchPageNumber === pageNum}
+                highlights={highlights}
+                onHighlightClick={onHighlightClick}
               />
             ))
           )}

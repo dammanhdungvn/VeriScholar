@@ -3,9 +3,27 @@ import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { pdfjsLib } from "../lib/pdfjs-init";
 import { pdfRenderQueue, runWhenIdle } from "../lib/pdfRenderQueue";
 import { BboxHighlightLayer } from "./BboxHighlightLayer";
+import { computeBoundingBoxStyle } from "@/lib/bounding-box-scaler";
 import type { BoundingBox } from "@/types/api";
+import type { HighlightColor } from "@/types/note";
 import type { ReaderColorTheme, ReadingMode } from "../stores/useReaderStore";
 import { cn } from "@/lib/utils";
+
+export interface PdfHighlightItem {
+  id: string;
+  page_number: number;
+  bounding_boxes?: BoundingBox[];
+  highlight_color?: HighlightColor;
+  selected_text?: string;
+  user_note?: string | null;
+}
+
+const PERSISTENT_HIGHLIGHT_STYLES: Record<HighlightColor, string> = {
+  amber: "bg-amber-400/25 hover:bg-amber-400/40 border-b-2 border-amber-500/75",
+  emerald: "bg-emerald-400/25 hover:bg-emerald-400/40 border-b-2 border-emerald-500/75",
+  sky: "bg-sky-400/25 hover:bg-sky-400/40 border-b-2 border-sky-500/75",
+  rose: "bg-rose-400/25 hover:bg-rose-400/40 border-b-2 border-rose-500/75",
+};
 
 /**
  * Clamp devicePixelRatio to [1, 2] so browser zoom-out (<100%, where DPR < 1)
@@ -86,6 +104,8 @@ interface PdfPageCanvasProps {
   scrollRoot?: HTMLElement | null;
   searchQuery?: string;
   isActiveSearchPage?: boolean;
+  highlights?: PdfHighlightItem[];
+  onHighlightClick?: (noteId: string) => void;
 }
 
 export const PdfPageCanvas = memo(function PdfPageCanvas({
@@ -106,6 +126,8 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
   scrollRoot = null,
   searchQuery = "",
   isActiveSearchPage = false,
+  highlights = [],
+  onHighlightClick,
 }: PdfPageCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -487,6 +509,44 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
             height: `${containerHeight}px`,
           }}
         />
+
+        {/* Persistent Saved Highlight Overlays */}
+        {highlights.map((hl) => {
+          const color: HighlightColor = hl.highlight_color || "amber";
+          const pageBoxes = (hl.bounding_boxes || []).filter(
+            (b) =>
+              Array.isArray(b) &&
+              b.length >= 4 &&
+              (b[4] ?? hl.page_number) === pageNumber
+          );
+          return pageBoxes.map((box, idx) => (
+            <div
+              key={`${hl.id}-${idx}`}
+              role="button"
+              tabIndex={0}
+              data-testid="pdf-persistent-highlight"
+              data-highlight-color={color}
+              aria-label={hl.selected_text || `Saved highlight on page ${pageNumber}`}
+              title={hl.user_note || hl.selected_text || "Saved highlight"}
+              style={computeBoundingBoxStyle(box)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onHighlightClick?.(hl.id);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onHighlightClick?.(hl.id);
+                }
+              }}
+              className={cn(
+                "absolute z-10 rounded-[2px] pointer-events-auto cursor-pointer transition-colors",
+                PERSISTENT_HIGHLIGHT_STYLES[color] ?? PERSISTENT_HIGHLIGHT_STYLES.amber
+              )}
+            />
+          ));
+        })}
 
         {/* Spatial BoundingBox Highlight Layer for Visual Evidence Grounding */}
         <BboxHighlightLayer

@@ -26,6 +26,7 @@ import { useDashboardStore } from "../stores/useDashboardStore";
 export interface SendMessageOptions {
   customRequestId?: string;
   targetSessionId?: string;
+  threadId?: string | null;
   feedbackContext?: FeedbackContextPayload | null;
   quotes?: QueuedQuoteItem[];
   images?: File[];
@@ -389,10 +390,17 @@ export function useStreamingChat({
       const url = `${API_BASE_URL}${API_PREFIX}/sessions/${effectiveSessionId}/messages`;
       const finalRequestId = generateRequestId(customRequestId);
 
-      const { selectedModel, reasoningEffort, chatScopeMode } = useDashboardStore.getState();
+      const { selectedModel, reasoningEffort, chatScopeMode, activeReadingThreadId } =
+        useDashboardStore.getState();
       const { activeDocumentId } = useReaderStore.getState();
       const focusedDocumentId =
         activeDocumentId && activeDocumentId !== "doc-default" ? activeDocumentId : null;
+      const urlThreadId =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("thread")?.trim() || undefined
+          : undefined;
+      const resolvedThreadId =
+        optionsObj?.threadId ?? activeReadingThreadId ?? urlThreadId ?? undefined;
 
       try {
         await fetchEventSource(url, {
@@ -407,6 +415,7 @@ export function useStreamingChat({
             model: selectedModel,
             reasoning_effort: reasoningEffort,
             scope: chatScopeMode,
+            ...(resolvedThreadId ? { thread_id: resolvedThreadId } : {}),
             ...(focusedDocumentId ? { focused_document_id: focusedDocumentId } : {}),
             ...(feedbackContext ? { feedback_context: feedbackContext } : {}),
             ...(quotes ? { quotes } : {}),
@@ -602,11 +611,14 @@ export function useStreamingChat({
   }, [stopGeneration, activeSessionId]);
 
   const loadExistingSession = useCallback(
-    async (sessionId: string) => {
+    async (sessionId: string, threadId?: string | null) => {
       if (isGenerating) return;
       stopGeneration();
       try {
-        const response = await sessionsApi.listSessionMessages(sessionId);
+        const response = await sessionsApi.listSessionMessages(
+          sessionId,
+          threadId ? { thread_id: threadId } : {}
+        );
         if (response.data && response.data.length > 0) {
           const mappedMessages: ChatMessage[] = [];
           for (const turn of response.data) {
