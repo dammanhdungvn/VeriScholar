@@ -104,3 +104,74 @@ def test_partition_communities_permutation_invariance_and_malformed_edges():
 
     assert res1_map == res2_map
     assert res1_comms == res2_comms
+
+
+def test_single_folder_communities_never_emit_numeric_duplicate_suffixes():
+    # 6 disconnected Software Engineering sub-clusters that previously all hit "Code & Verification"
+    clusters = [
+        [
+            ("p1", "CodeBERT: Pre-Trained Model for Programming Language", "Paper"),
+            ("m1", "CodeBERT", "Method"),
+        ],
+        [
+            ("p2", "CodeLlama: Open Foundation Models for Code", "Paper"),
+            ("m2", "CodeLlama", "Method"),
+        ],
+        [
+            ("p3", "Symbolic Execution for Software Testing", "Paper"),
+            ("m3", "Symbolic Execution", "Method"),
+        ],
+        [
+            ("p4", "Fuzzing: Art, Science, and Engineering", "Paper"),
+            ("m4", "Greybox Fuzzing", "Method"),
+        ],
+        [
+            ("p5", "CompCert: Formal Verification of a Realistic Compiler", "Paper"),
+            ("m5", "CompCert Verification", "Concept"),
+        ],
+        [
+            ("p6", "SWE-bench: Can Language Models Resolve Real-World GitHub Issues", "Paper"),
+            ("m6", "Automated Program Repair", "Concept"),
+        ],
+    ]
+    nodes = []
+    edges = []
+    for cluster in clusters:
+        for nid, label, ntype in cluster:
+            nodes.append({"id": nid, "label": label, "type": ntype})
+        edges.append({"source": cluster[0][0], "target": cluster[1][0], "weight": 1.0})
+
+    _, comms = GraphCommunityService.partition_communities(nodes, edges)
+    labels = [c["label"] for c in comms]
+    assert len(labels) == 6
+    assert len(set(labels)) == 6
+    for lbl in labels:
+        assert not lbl.endswith((" (2)", " (3)", " (4)", " (5)", " (6)"))
+
+
+def test_custom_future_folder_synthesizes_distinct_contrastive_entity_labels():
+    # Arbitrary custom domain ("Quantum Bio-Robotics") with zero static _TOPIC_RULES coverage
+    nodes = [
+        {
+            "id": "q1",
+            "label": "Variational Quantum Eigensolver for Molecular Simulation",
+            "type": "Paper",
+        },
+        {"id": "qm1", "label": "Variational Quantum Eigensolver", "type": "Method"},
+        {"id": "b1", "label": "Tendon-Driven Soft Robotic Gripper Actuation", "type": "Paper"},
+        {"id": "bm1", "label": "Soft Robotic Actuation", "type": "Method"},
+        {"id": "n1", "label": "Spiking Neural Controller for Quadruped Locomotion", "type": "Paper"},
+        {"id": "nm1", "label": "Quadruped Locomotion", "type": "Concept"},
+    ]
+    edges = [
+        {"source": "q1", "target": "qm1", "weight": 1.0},
+        {"source": "b1", "target": "bm1", "weight": 1.0},
+        {"source": "n1", "target": "nm1", "weight": 1.0},
+    ]
+    _, comms = GraphCommunityService.partition_communities(nodes, edges)
+    labels = [c["label"] for c in comms]
+    assert len(set(labels)) == 3
+    assert any("Quantum" in lbl for lbl in labels)
+    assert any("Soft Robotic" in lbl or "Actuation" in lbl for lbl in labels)
+    assert any("Quadruped" in lbl or "Locomotion" in lbl for lbl in labels)
+
