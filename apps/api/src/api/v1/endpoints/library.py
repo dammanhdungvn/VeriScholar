@@ -281,8 +281,15 @@ async def get_library_graph(
         matching_doc = None
         if gn.document_id and gn.document_id in docs_by_id:
             matching_doc = docs_by_id[gn.document_id]
-        elif gn.node_type == "Paper" and gn_title_lower in docs_by_title:
+        elif (
+            gn.node_type == "Paper"
+            and (folder_id is None or gn.document_id is None)
+            and gn_title_lower in docs_by_title
+        ):
             matching_doc = docs_by_title[gn_title_lower]
+
+        if folder_id is not None and gn.node_type == "Paper" and matching_doc is None:
+            continue
 
         # Entity Resolution: Deduplicate multiple Paper nodes for the same paper
         if gn.node_type == "Paper":

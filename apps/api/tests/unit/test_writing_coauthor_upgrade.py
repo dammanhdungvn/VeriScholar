@@ -696,3 +696,81 @@ async def test_assist_draft_skips_bibtex_directives_and_extracts_output_items_fa
     assert "dao2022flashattention" in user_msg
     assert "ignored_comment_key" not in user_msg
     assert "icml" not in user_msg
+
+
+@pytest.mark.asyncio
+async def test_retrieve_writing_evidence_filters_low_similarity_and_stopword_noise(monkeypatch):
+    """Cold-start out-of-domain queries reject low-similarity chunks and generic stopword hits."""
+    user_id = uuid4()
+    doc_id = uuid4()
+
+    mock_emb = MagicMock()
+    mock_emb.get_embedding = AsyncMock(return_value=[0.01] * 1536)
+    service = GraphRAGService(embedding_service=mock_emb)
+    monkeypatch.setattr(
+        service,
+        "_execute_2_step_cte",
+        AsyncMock(return_value={"nodes": [], "edges": [], "evidence": []}),
+    )
+
+    low_sim_vec_row = SimpleNamespace(
+        id=uuid4(),
+        document_id=doc_id,
+        page_number=4,
+        content="Alon Talmor et al. References and neural machine translation error analysis.",
+        title="Selective Attention Improves Transformer",
+        authors=["Author A"],
+        publication_year=2024,
+        score=0.37,
+    )
+    noisy_lex_row = SimpleNamespace(
+        id=uuid4(),
+        document_id=doc_id,
+        page_number=2,
+        content="This paper presents external code references for neural networks.",
+        title="Random Deep Learning Paper",
+        authors=["Author B"],
+        publication_year=2023,
+    )
+    in_domain_row = SimpleNamespace(
+        id=uuid4(),
+        document_id=doc_id,
+        page_number=3,
+        content="Scaled Dot-Product Attention computes softmax(QK^T / sqrt(d_k))V.",
+        title="Attention Is All You Need",
+        authors=["Ashish Vaswani"],
+        publication_year=2017,
+        score=0.61,
+    )
+
+    vec_res = MagicMock()
+    vec_res.all.return_value = [low_sim_vec_row]
+    lex_res = MagicMock()
+    lex_res.all.return_value = [noisy_lex_row]
+
+    mock_db = AsyncMock()
+    mock_db.execute = AsyncMock(side_effect=[vec_res, lex_res])
+
+    cold_evidence = await service.retrieve_writing_evidence(
+        db=mock_db,
+        user_id=user_id,
+        query="Find external references on Quantum Topological Surface Code Error Decoding 2026 if absent from my library.",
+        top_k=5,
+    )
+    assert cold_evidence == []
+
+    # High-similarity in-domain hit is preserved
+    in_vec_res = MagicMock()
+    in_vec_res.all.return_value = [in_domain_row]
+    in_lex_res = MagicMock()
+    in_lex_res.all.return_value = []
+    mock_db.execute = AsyncMock(side_effect=[in_vec_res, in_lex_res])
+
+    warm_evidence = await service.retrieve_writing_evidence(
+        db=mock_db,
+        user_id=user_id,
+        query="Scaled Dot-Product Attention",
+        top_k=5,
+    )
+    assert len(warm_evidence) == 1
+    assert warm_evidence[0]["document_title"] == "Attention Is All You Need"
