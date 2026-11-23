@@ -1,18 +1,73 @@
+import { lazy, Suspense, type ReactNode } from "react";
 import { createBrowserRouter, Navigate, useParams, type RouteObject } from "react-router-dom";
+import { Loader2 } from "lucide-react";
 import { LandingPageContainer } from "@/features/landing/components/LandingPageContainer";
 import { AuthLayout } from "@/features/auth/components/AuthLayout";
 import { LoginForm } from "@/features/auth/components/LoginForm";
 import { RegisterForm } from "@/features/auth/components/RegisterForm";
 import { AppLayout } from "@/features/dashboard/components/AppLayout";
-import { DashboardPage } from "@/features/dashboard/components/DashboardPage";
-import { WritingPage } from "@/features/writing/components/WritingPage";
-import { ProfilePage } from "@/features/auth/components/ProfilePage";
-import { SettingsPage } from "@/features/auth/components/SettingsPage";
-import { LibraryPage } from "@/features/library/components/LibraryPage";
-import { DiscoveryPage } from "@/features/discovery/components/DiscoveryPage";
-import { KnowledgeGraphPage } from "@/features/graph/components/KnowledgeGraphPage";
-import { SessionsManagerPage } from "@/features/sessions/components/SessionsManagerPage";
-import { NotesHubPage } from "@/features/notes/components/NotesHubPage";
+
+const DashboardPage = lazy(() =>
+  import("@/features/dashboard/components/DashboardPage").then((m) => ({
+    default: m.DashboardPage,
+  }))
+);
+const WritingPage = lazy(() =>
+  import("@/features/writing/components/WritingPage").then((m) => ({
+    default: m.WritingPage,
+  }))
+);
+const ProfilePage = lazy(() =>
+  import("@/features/auth/components/ProfilePage").then((m) => ({
+    default: m.ProfilePage,
+  }))
+);
+const SettingsPage = lazy(() =>
+  import("@/features/auth/components/SettingsPage").then((m) => ({
+    default: m.SettingsPage,
+  }))
+);
+const LibraryPage = lazy(() =>
+  import("@/features/library/components/LibraryPage").then((m) => ({
+    default: m.LibraryPage,
+  }))
+);
+const DiscoveryPage = lazy(() =>
+  import("@/features/discovery/components/DiscoveryPage").then((m) => ({
+    default: m.DiscoveryPage,
+  }))
+);
+const KnowledgeGraphPage = lazy(() =>
+  import("@/features/graph/components/KnowledgeGraphPage").then((m) => ({
+    default: m.KnowledgeGraphPage,
+  }))
+);
+const SessionsManagerPage = lazy(() =>
+  import("@/features/sessions/components/SessionsManagerPage").then((m) => ({
+    default: m.SessionsManagerPage,
+  }))
+);
+const NotesHubPage = lazy(() =>
+  import("@/features/notes/components/NotesHubPage").then((m) => ({
+    default: m.NotesHubPage,
+  }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div
+      role="status"
+      aria-label="Loading workspace"
+      className="flex-1 flex flex-col items-center justify-center h-full min-h-[240px] w-full bg-canvas dark:bg-[#181715] text-ink dark:text-zinc-200"
+    >
+      <Loader2 className="w-7 h-7 animate-spin text-coral-500" />
+    </div>
+  );
+}
+
+function withRouteSuspense(node: ReactNode) {
+  return <Suspense fallback={<RouteLoadingFallback />}>{node}</Suspense>;
+}
 
 function LegacySessionRedirect() {
   const { sessionId } = useParams<{ sessionId: string }>();
@@ -30,7 +85,7 @@ export const appRoutes: RouteObject[] = [
     children: [
       {
         path: "/dashboard",
-        element: <DashboardPage />,
+        element: withRouteSuspense(<DashboardPage />),
       },
       {
         path: "/reading",
@@ -38,7 +93,7 @@ export const appRoutes: RouteObject[] = [
       },
       {
         path: "/reading/:sessionId",
-        element: <DashboardPage />,
+        element: withRouteSuspense(<DashboardPage />),
       },
       {
         path: "/dashboard/:sessionId",
@@ -54,27 +109,27 @@ export const appRoutes: RouteObject[] = [
       },
       {
         path: "/search",
-        element: <DiscoveryPage hideTaskbar={true} />,
+        element: withRouteSuspense(<DiscoveryPage hideTaskbar={true} />),
       },
       {
         path: "/discovery",
-        element: <DiscoveryPage hideTaskbar={true} />,
+        element: withRouteSuspense(<DiscoveryPage hideTaskbar={true} />),
       },
       {
         path: "/sessions",
-        element: <SessionsManagerPage />,
+        element: withRouteSuspense(<SessionsManagerPage />),
       },
       {
         path: "/library",
-        element: <LibraryPage />,
+        element: withRouteSuspense(<LibraryPage />),
       },
       {
         path: "/notes",
-        element: <NotesHubPage />,
+        element: withRouteSuspense(<NotesHubPage />),
       },
       {
         path: "/graph",
-        element: <KnowledgeGraphPage />,
+        element: withRouteSuspense(<KnowledgeGraphPage />),
       },
       {
         path: "/wiki-graph",
@@ -82,19 +137,19 @@ export const appRoutes: RouteObject[] = [
       },
       {
         path: "/writing",
-        element: <WritingPage />,
+        element: withRouteSuspense(<WritingPage />),
       },
       {
         path: "/writing/:draftId",
-        element: <WritingPage />,
+        element: withRouteSuspense(<WritingPage />),
       },
       {
         path: "/profile",
-        element: <ProfilePage />,
+        element: withRouteSuspense(<ProfilePage />),
       },
       {
         path: "/settings",
-        element: <SettingsPage />,
+        element: withRouteSuspense(<SettingsPage />),
       },
     ],
   },

@@ -12,6 +12,7 @@ import {
   Sparkles,
   Play,
 } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { useWritingStore } from "../stores/useWritingStore";
 import { draftsApi } from "../api/draftsApi";
 import { getCachedPdfDocument } from "@/features/reader/lib/pdfRenderQueue";
@@ -47,7 +48,7 @@ function PaperPageCanvas({
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
-  const { activeHighlightBox } = useWritingStore();
+  const activeHighlightBox = useWritingStore((s) => s.activeHighlightBox);
 
   const scaleRatio = dimensions ? dimensions.width / 595.32 : 1;
 
@@ -211,7 +212,21 @@ export function WritingPreviewPane({
     setAssistantPrompt,
     activeHighlightBox,
     setActiveFile,
-  } = useWritingStore();
+  } = useWritingStore(
+    useShallow((s) => ({
+      activeDraftId: s.activeDraftId,
+      previewPdfBlobUrl: s.previewPdfBlobUrl,
+      setPreviewPdfBlobUrl: s.setPreviewPdfBlobUrl,
+      isCompiling: s.isCompiling,
+      setCompiling: s.setCompiling,
+      setCompileResult: s.setCompileResult,
+      lastCompileResult: s.lastCompileResult,
+      setWorkspaceMode: s.setWorkspaceMode,
+      setAssistantPrompt: s.setAssistantPrompt,
+      activeHighlightBox: s.activeHighlightBox,
+      setActiveFile: s.setActiveFile,
+    }))
+  );
 
   const [zoomLevel, setZoomLevel] = useState(100);
   const [loadError, setLoadError] = useState<string | null>(null);

@@ -7,6 +7,7 @@ import {
   Plus,
 } from "lucide-react";
 import { QueryClientContext } from "@tanstack/react-query";
+import { useShallow } from "zustand/react/shallow";
 import { useWritingStore } from "../stores/useWritingStore";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 import { draftsApi } from "../api/draftsApi";
@@ -102,7 +103,25 @@ export function WritingAssistantPane({
     isAssisting,
     setAssisting,
     addExecutionBadge,
-  } = useWritingStore();
+  } = useWritingStore(
+    useShallow((s) => ({
+      activeDraftId: s.activeDraftId,
+      activeThreadId: s.activeThreadId,
+      setActiveThreadId: s.setActiveThreadId,
+      draft: s.draft,
+      setDraft: s.setDraft,
+      markSaved: s.markSaved,
+      setCompileResult: s.setCompileResult,
+      setPreviewPdfBlobUrl: s.setPreviewPdfBlobUrl,
+      setEditorContent: s.setEditorContent,
+      setEditorBibContent: s.setEditorBibContent,
+      assistantPrompt: s.assistantPrompt,
+      setAssistantPrompt: s.setAssistantPrompt,
+      isAssisting: s.isAssisting,
+      setAssisting: s.setAssisting,
+      addExecutionBadge: s.addExecutionBadge,
+    }))
+  );
 
   const selectedModel = useDashboardStore((s) => s.selectedModel);
   const reasoningEffort = useDashboardStore((s) => s.reasoningEffort);

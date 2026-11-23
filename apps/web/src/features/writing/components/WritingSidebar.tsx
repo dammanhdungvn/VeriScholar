@@ -18,6 +18,7 @@ import {
   Edit2,
   X,
 } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { useWritingStore } from "../stores/useWritingStore";
 import { draftsApi } from "../api/draftsApi";
 import type { DraftAsset, WorkspaceFileNode } from "../types";
@@ -127,7 +128,26 @@ export function WritingSidebar({
     fetchWorkspaceFiles,
     dirtyFiles,
     assetsVersion,
-  } = useWritingStore();
+  } = useWritingStore(
+    useShallow((s) => ({
+      activeDraftId: s.activeDraftId,
+      editorContent: s.editorContent,
+      activeSidebarTab: s.activeSidebarTab,
+      setActiveSidebarTab: s.setActiveSidebarTab,
+      openAssetModal: s.openAssetModal,
+      toggleFileTree: s.toggleFileTree,
+      activeFile: s.activeFile,
+      setActiveFile: s.setActiveFile,
+      openWorkspaceFile: s.openWorkspaceFile,
+      deleteWorkspaceFile: s.deleteWorkspaceFile,
+      renameWorkspaceFile: s.renameWorkspaceFile,
+      workspaceFiles: s.workspaceFiles,
+      fileContents: s.fileContents,
+      fetchWorkspaceFiles: s.fetchWorkspaceFiles,
+      dirtyFiles: s.dirtyFiles,
+      assetsVersion: s.assetsVersion,
+    }))
+  );
 
   const [assets, setAssets] = useState<DraftAsset[]>([]);
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());

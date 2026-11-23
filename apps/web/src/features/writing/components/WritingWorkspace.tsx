@@ -8,6 +8,7 @@ import { WritingAssistantPane } from "./WritingAssistantPane";
 import { WritingSidebar } from "./WritingSidebar";
 import { DashboardTaskbar } from "@/features/dashboard/components/DashboardTaskbar";
 import { DraftAssetManagementModal } from "./DraftAssetManagementModal";
+import { useShallow } from "zustand/react/shallow";
 import { useWritingStore } from "../stores/useWritingStore";
 import { draftsApi } from "../api/draftsApi";
 import { cn } from "@/lib/utils";
@@ -52,7 +53,40 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     setFileTreeOpen,
     toggleFileTree,
     openAssetModal,
-  } = useWritingStore();
+  } = useWritingStore(
+    useShallow((s) => ({
+      activeDraftId: s.activeDraftId,
+      activeThreadId: s.activeThreadId,
+      setActiveThreadId: s.setActiveThreadId,
+      draft: s.draft,
+      editorTitle: s.editorTitle,
+      editorContent: s.editorContent,
+      editorBibContent: s.editorBibContent,
+      fileContents: s.fileContents,
+      dirtyFiles: s.dirtyFiles,
+      fetchWorkspaceFiles: s.fetchWorkspaceFiles,
+      openWorkspaceFile: s.openWorkspaceFile,
+      applyWorkspaceSync: s.applyWorkspaceSync,
+      workspaceMode: s.workspaceMode,
+      mobileActiveTab: s.mobileActiveTab,
+      setMobileActiveTab: s.setMobileActiveTab,
+      isDirty: s.isDirty,
+      isSaving: s.isSaving,
+      markSaved: s.markSaved,
+      setSaving: s.setSaving,
+      isCompiling: s.isCompiling,
+      setCompiling: s.setCompiling,
+      setCompileResult: s.setCompileResult,
+      previewPdfBlobUrl: s.previewPdfBlobUrl,
+      setPreviewPdfBlobUrl: s.setPreviewPdfBlobUrl,
+      setWorkspaceMode: s.setWorkspaceMode,
+      setAssistantPrompt: s.setAssistantPrompt,
+      isFileTreeOpen: s.isFileTreeOpen,
+      setFileTreeOpen: s.setFileTreeOpen,
+      toggleFileTree: s.toggleFileTree,
+      openAssetModal: s.openAssetModal,
+    }))
+  );
 
   const navigate = useNavigate();
   const queryClient = useContext(QueryClientContext);

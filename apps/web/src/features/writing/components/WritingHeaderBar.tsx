@@ -18,6 +18,7 @@ import {
   Sparkles,
   FileText,
 } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { useWritingStore } from "../stores/useWritingStore";
 import type { WorkspaceMode } from "../types";
 import { cn } from "@/lib/utils";
@@ -46,7 +47,19 @@ export function WritingHeaderBar({
     openAssetModal,
     mobileActiveTab,
     setMobileActiveTab,
-  } = useWritingStore();
+  } = useWritingStore(
+    useShallow((s) => ({
+      editorTitle: s.editorTitle,
+      setEditorTitle: s.setEditorTitle,
+      workspaceMode: s.workspaceMode,
+      setWorkspaceMode: s.setWorkspaceMode,
+      isDirty: s.isDirty,
+      isSaving: s.isSaving,
+      openAssetModal: s.openAssetModal,
+      mobileActiveTab: s.mobileActiveTab,
+      setMobileActiveTab: s.setMobileActiveTab,
+    }))
+  );
 
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [isLayoutOpen, setIsLayoutOpen] = useState(false);

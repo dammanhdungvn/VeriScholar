@@ -18,6 +18,7 @@ import {
   Image as ImageIcon,
   Loader2,
 } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { draftsApi } from "../api/draftsApi";
 import { useWritingStore } from "../stores/useWritingStore";
 import { buildSelectionContextBuffer } from "../lib/contextBuffer";
@@ -78,7 +79,29 @@ export function WritingEditorPane({
     toggleFileTree,
     lastCompileResult,
     setSelectionRange: setStoreSelectionRange,
-  } = useWritingStore();
+  } = useWritingStore(
+    useShallow((s) => ({
+      activeDraftId: s.activeDraftId,
+      editorContent: s.editorContent,
+      editorBibContent: s.editorBibContent,
+      fileContents: s.fileContents,
+      setWorkspaceFileContent: s.setWorkspaceFileContent,
+      activeFile: s.activeFile,
+      setActiveFile: s.setActiveFile,
+      openFiles: s.openFiles,
+      closeWorkspaceTab: s.closeWorkspaceTab,
+      dirtyFiles: s.dirtyFiles,
+      diskModifiedFiles: s.diskModifiedFiles,
+      reloadWorkspaceFileFromDisk: s.reloadWorkspaceFileFromDisk,
+      keepLocalWorkspaceFile: s.keepLocalWorkspaceFile,
+      pendingScrollTarget: s.pendingScrollTarget,
+      clearPendingScrollTarget: s.clearPendingScrollTarget,
+      isFileTreeOpen: s.isFileTreeOpen,
+      toggleFileTree: s.toggleFileTree,
+      lastCompileResult: s.lastCompileResult,
+      setSelectionRange: s.setSelectionRange,
+    }))
+  );
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const editorBodyRef = useRef<HTMLDivElement>(null);
