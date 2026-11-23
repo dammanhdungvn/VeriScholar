@@ -576,6 +576,8 @@ class LatexCoauthorAgent:
         conversation_history: list[dict[str, Any]] | None = None,
         active_skill: str | None = None,
         mentions: list[str] | None = None,
+        current_turn_images: list[dict[str, Any]] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
         **kwargs: Any,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute ReAct loop in ephemeral or persistent workspace yielding SSE events."""
@@ -798,6 +800,8 @@ class LatexCoauthorAgent:
                         active_skill=effective_active_skill,
                         mentions=mentions,
                         draft_id=draft_id,
+                        current_turn_images=current_turn_images,
+                        quotes=quotes,
                     ):
                         yield ev
                     return
@@ -829,6 +833,8 @@ class LatexCoauthorAgent:
                 conversation_history=conversation_history,
                 active_skill=effective_active_skill,
                 mentions=mentions,
+                current_turn_images=current_turn_images,
+                quotes=quotes,
             ):
                 yield ev
 
@@ -1314,14 +1320,25 @@ class LatexCoauthorAgent:
         active_skill: str | None = None,
         mentions: list[str] | None = None,
         draft_id: UUID | str | None = None,
+        current_turn_images: list[dict[str, Any]] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute ReAct turns with OpenAI Responses API."""
+        from api.services.chat_attachment_service import (
+            build_responses_user_message,
+            format_quotes_context,
+        )
+
         tools = [*workspace.get_responses_tool_definitions(), LOAD_SKILL_RESPONSES_TOOL]
         reasoning_param = build_responses_reasoning_param(canonical_model, effective_reasoning)
 
         mentions_block = self._build_grounded_mentions_block(work_dir, mentions)
         workspace_snapshot = workspace.build_initial_context_summary()
-        user_parts = [message]
+        quotes_block = format_quotes_context(quotes)
+        user_parts = []
+        if quotes_block:
+            user_parts.append(quotes_block)
+        user_parts.append(message)
         if mentions_block:
             user_parts.append(mentions_block)
         if workspace_snapshot:
@@ -1331,7 +1348,7 @@ class LatexCoauthorAgent:
         # GPT-6+ Prompt Caching layout: place static system instructions in a leading
         # `developer` message on turn 0 (omitting uncached top-level `instructions`) and
         # append per-turn dynamic context to the trailing `user` message.
-        initial_inputs: list[dict[str, str]] = [
+        initial_inputs: list[dict[str, Any]] = [
             {"role": "developer", "content": instructions},
         ]
         if conversation_history:
@@ -1340,7 +1357,7 @@ class LatexCoauthorAgent:
                 c = item.get("content")
                 if r in ("user", "assistant") and c is not None:
                     initial_inputs.append({"role": r, "content": str(c)})
-        initial_inputs.append({"role": "user", "content": effective_user_msg})
+        initial_inputs.append(build_responses_user_message(effective_user_msg, current_turn_images))
         current_input: Any = initial_inputs
 
         previous_response_id: str | None = None
@@ -1782,6 +1799,11 @@ class LatexCoauthorAgent:
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
         source_attributions = self._build_source_attributions(tool_observations, client)
+        from api.services.follow_up_service import build_follow_up_suggestions
+
+        follow_up_suggestions = build_follow_up_suggestions(
+            message, answer_text, workspace_type="writing"
+        )
 
         yield {
             "type": "done",
@@ -1795,6 +1817,7 @@ class LatexCoauthorAgent:
                 "worked_seconds": worked_seconds,
                 "timeline_events": list(timeline_events),
                 "source_attributions": source_attributions,
+                "follow_up_suggestions": follow_up_suggestions,
                 "status": "completed",
             },
         }
@@ -1813,8 +1836,15 @@ class LatexCoauthorAgent:
         conversation_history: list[dict[str, Any]] | None = None,
         active_skill: str | None = None,
         mentions: list[str] | None = None,
+        current_turn_images: list[dict[str, Any]] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Fallback ReAct turns with OpenAI Chat Completions API."""
+        from api.services.chat_attachment_service import (
+            build_chat_completions_user_message,
+            format_quotes_context,
+        )
+
         create_fn = None
         if client is not None:
             if hasattr(client, "chat") and hasattr(client.chat, "completions"):
@@ -1838,8 +1868,12 @@ class LatexCoauthorAgent:
                 if r in ("user", "assistant") and c is not None:
                     messages.append({"role": r, "content": str(c)})
         mentions_block = self._build_grounded_mentions_block(work_dir, mentions)
-        effective_user_msg = f"{message}\n\n{mentions_block}" if mentions_block else message
-        messages.append({"role": "user", "content": effective_user_msg})
+        quotes_block = format_quotes_context(quotes)
+        chat_parts = [p for p in (quotes_block, message, mentions_block) if p]
+        effective_user_msg = "\n\n".join(chat_parts)
+        messages.append(
+            build_chat_completions_user_message(effective_user_msg, current_turn_images)
+        )
         compile_state: list[int] = [0]
         final_answer_tokens: list[str] = []
         seq_counter: list[int] = [0]
@@ -2096,6 +2130,11 @@ class LatexCoauthorAgent:
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
         source_attributions = self._build_source_attributions(tool_observations, client)
+        from api.services.follow_up_service import build_follow_up_suggestions
+
+        follow_up_suggestions = build_follow_up_suggestions(
+            message, answer_text, workspace_type="writing"
+        )
 
         yield {
             "type": "done",
@@ -2109,6 +2148,7 @@ class LatexCoauthorAgent:
                 "worked_seconds": worked_seconds,
                 "timeline_events": list(timeline_events),
                 "source_attributions": source_attributions,
+                "follow_up_suggestions": follow_up_suggestions,
                 "status": "completed",
             },
         }

@@ -735,13 +735,17 @@ class SocraticAgent:
         prefetched_evidence: list[dict[str, Any]] | None,
         dynamic_directive: str | None,
         all_citations: list[dict[str, Any]],
+        quotes: list[dict[str, Any]] | None = None,
     ) -> tuple[str, bool]:
         """Pre-register prefetched evidence and attach dynamic per-turn suffix to user message.
 
         Keeps the leading developer/system prefix completely immutable across turns for
         GPT-6+ prompt caching.
         """
-        turn_user_content = user_query
+        from api.services.chat_attachment_service import format_quotes_context
+
+        quotes_block = format_quotes_context(quotes)
+        turn_user_content = f"{quotes_block}\n\n{user_query}" if quotes_block else user_query
         has_prefetched_citations = False
 
         if prefetched_evidence:
@@ -775,9 +779,14 @@ class SocraticAgent:
         max_tool_iterations: int = 4,
         prefetched_evidence: list[dict[str, Any]] | None = None,
         dynamic_directive: str | None = None,
+        current_turn_images: list[dict[str, Any]] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute a conversational research turn using native OpenAI Responses API."""
+        from api.services.chat_attachment_service import build_responses_user_message
+        from api.services.follow_up_service import build_follow_up_suggestions
+
         canonical_model = resolve_openai_model(model)
         effective_system = system_prompt or _resolve_default_socratic_system_prompt()
         reasoning_param = build_responses_reasoning_param(canonical_model, reasoning_effort)
@@ -788,6 +797,7 @@ class SocraticAgent:
             prefetched_evidence=prefetched_evidence,
             dynamic_directive=dynamic_directive,
             all_citations=all_citations,
+            quotes=quotes,
         )
         if has_prefetched:
             yield {
@@ -804,7 +814,7 @@ class SocraticAgent:
                 current_input.append(
                     {"role": msg.get("role", "user"), "content": msg.get("content", "")}
                 )
-        current_input.append({"role": "user", "content": turn_user_content})
+        current_input.append(build_responses_user_message(turn_user_content, current_turn_images))
 
         full_synthesized_content = ""
         current_usage: dict[str, Any] | None = None
@@ -1085,6 +1095,9 @@ class SocraticAgent:
                     "full_content": full_synthesized_content,
                     "citations": list(all_citations),
                     "usage": current_usage,
+                    "follow_up_suggestions": build_follow_up_suggestions(
+                        user_query, full_synthesized_content, workspace_type="reading"
+                    ),
                 }
                 return
 
@@ -1237,6 +1250,9 @@ class SocraticAgent:
             "full_content": full_synthesized_content,
             "citations": list(all_citations),
             "usage": current_usage,
+            "follow_up_suggestions": build_follow_up_suggestions(
+                user_query, full_synthesized_content, workspace_type="reading"
+            ),
         }
 
     async def _execute_turn_chat_completions(
@@ -1251,9 +1267,14 @@ class SocraticAgent:
         max_tool_iterations: int = 4,
         prefetched_evidence: list[dict[str, Any]] | None = None,
         dynamic_directive: str | None = None,
+        current_turn_images: list[dict[str, Any]] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute a conversational research turn using Chat Completions API with tool calling."""
+        from api.services.chat_attachment_service import build_chat_completions_user_message
+        from api.services.follow_up_service import build_follow_up_suggestions
+
         canonical_model = resolve_openai_model(model)
         dispatch_params = get_openai_dispatch_params(
             canonical_model, reasoning_effort=reasoning_effort
@@ -1266,6 +1287,7 @@ class SocraticAgent:
             prefetched_evidence=prefetched_evidence,
             dynamic_directive=dynamic_directive,
             all_citations=all_citations,
+            quotes=quotes,
         )
         if has_prefetched:
             yield {
@@ -1281,7 +1303,7 @@ class SocraticAgent:
                 content = msg.get("content", "")
                 messages.append({"role": role, "content": content})
 
-        messages.append({"role": "user", "content": turn_user_content})
+        messages.append(build_chat_completions_user_message(turn_user_content, current_turn_images))
 
         create_fn = None
         if hasattr(self.openai_client, "chat") and hasattr(self.openai_client.chat, "completions"):
@@ -1419,6 +1441,9 @@ class SocraticAgent:
                     "full_content": full_synthesized_content,
                     "citations": list(all_citations),
                     "usage": current_usage,
+                    "follow_up_suggestions": build_follow_up_suggestions(
+                        user_query, full_synthesized_content, workspace_type="reading"
+                    ),
                 }
                 return
 
@@ -1596,6 +1621,9 @@ class SocraticAgent:
             "full_content": full_synthesized_content,
             "citations": list(all_citations),
             "usage": current_usage,
+            "follow_up_suggestions": build_follow_up_suggestions(
+                user_query, full_synthesized_content, workspace_type="reading"
+            ),
         }
 
     async def execute_turn(
@@ -1610,6 +1638,8 @@ class SocraticAgent:
         max_tool_iterations: int = 4,
         prefetched_evidence: list[dict[str, Any]] | None = None,
         dynamic_directive: str | None = None,
+        current_turn_images: list[dict[str, Any]] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute a conversational research turn with tool calling and SSE streaming."""
@@ -1646,6 +1676,8 @@ class SocraticAgent:
                         max_tool_iterations=max_tool_iterations,
                         prefetched_evidence=prefetched_evidence,
                         dynamic_directive=dynamic_directive,
+                        current_turn_images=current_turn_images,
+                        quotes=quotes,
                         **kwargs,
                     ):
                         yield event
@@ -1676,6 +1708,8 @@ class SocraticAgent:
                             max_tool_iterations=max_tool_iterations,
                             prefetched_evidence=prefetched_evidence,
                             dynamic_directive=dynamic_directive,
+                            current_turn_images=current_turn_images,
+                            quotes=quotes,
                             **kwargs,
                         ):
                             yield event
@@ -1693,6 +1727,8 @@ class SocraticAgent:
                 max_tool_iterations=max_tool_iterations,
                 prefetched_evidence=prefetched_evidence,
                 dynamic_directive=dynamic_directive,
+                current_turn_images=current_turn_images,
+                quotes=quotes,
                 **kwargs,
             ):
                 yield event

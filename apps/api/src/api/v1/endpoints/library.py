@@ -763,6 +763,14 @@ class GraphChatStreamRequest(BaseModel):
             "(never persisted into user messages)."
         ),
     )
+    attachment_ids: list[UUID] = Field(
+        default_factory=list,
+        description="Optional list of private chat image attachment IDs for this turn.",
+    )
+    quotes: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Optional list of quoted context items attached to this turn.",
+    )
 
 
 class GraphThreadCreateRequest(BaseModel):
@@ -806,6 +814,9 @@ class GraphMessageItem(BaseModel):
     timeline_events: list[dict[str, Any]] | None = None
     thought_duration_seconds: float | None = None
     worked_seconds: float | None = None
+    quotes_metadata: list[dict[str, Any]] | None = None
+    attachments_metadata: list[dict[str, Any]] | None = None
+    follow_up_suggestions: list[str] | None = None
     created_at: datetime
     feedback: FeedbackSummary | None = None
 
@@ -1110,7 +1121,32 @@ async def stream_graph_chat(
 
     effective_folder_id = request.folder_id if request.folder_id is not None else thread.folder_id
 
-    hydrated_history: list[dict[str, Any]] = list(request.history or [])
+    from api.services.chat_attachment_service import (
+        ChatAttachmentService,
+        format_history_turn_content,
+        update_attachments_summary_from_answer,
+    )
+    from api.services.follow_up_service import build_follow_up_suggestions
+
+    requested_quotes = list(request.quotes or [])
+    current_turn_images: list[dict[str, Any]] = []
+    attachments_metadata: list[dict[str, Any]] = []
+    if request.attachment_ids:
+        (
+            current_turn_images,
+            attachments_metadata,
+        ) = await ChatAttachmentService().build_current_turn_image_inputs(
+            db, current_user.id, request.attachment_ids
+        )
+
+    hydrated_history: list[dict[str, Any]] = [
+        {
+            "role": item.get("role", "user"),
+            "content": format_history_turn_content(item.get("content")),
+        }
+        for item in (request.history or [])
+        if isinstance(item, dict) and item.get("content") is not None
+    ]
     if request.thread_id is not None and not hydrated_history and not is_mock:
         hist_stmt = (
             select(GraphMessageModel)
@@ -1125,7 +1161,14 @@ async def stream_graph_chat(
         hist_rows = list((await db.execute(hist_stmt)).scalars().all())
         hist_rows.reverse()
         hydrated_history = [
-            {"role": row.role, "content": row.content}
+            {
+                "role": row.role,
+                "content": format_history_turn_content(
+                    row.content,
+                    quotes_metadata=getattr(row, "quotes_metadata", None),
+                    attachments_metadata=getattr(row, "attachments_metadata", None),
+                ),
+            }
             for row in hist_rows
             if row.content is not None
         ]
@@ -1164,6 +1207,7 @@ async def stream_graph_chat(
         timeline_events: list[dict[str, Any]] = []
         thought_duration_seconds: float | None = None
         worked_seconds: float | None = None
+        follow_up_suggestions: list[str] = []
 
         trace_span = None
         entered_trace_span = False
@@ -1188,13 +1232,27 @@ async def stream_graph_chat(
                 entered_trace_span = False
 
         async def _persist_turn() -> bool:
-            nonlocal persisted, persisted_ok
+            nonlocal persisted, persisted_ok, follow_up_suggestions
             if persisted:
                 return persisted_ok
             persisted = True
 
             buffered_reasoning = "".join(reasoning_tokens).strip() or None
             buffered_content = "".join(content_tokens).strip() or final_answer or "Hoàn thành."
+            if not follow_up_suggestions:
+                follow_up_suggestions = build_follow_up_suggestions(
+                    request.message, buffered_content, workspace_type="graph"
+                )
+            updated_attachments_metadata = (
+                await update_attachments_summary_from_answer(
+                    db,
+                    current_user.id,
+                    attachments_metadata,
+                    buffered_content,
+                )
+                if attachments_metadata
+                else None
+            )
             active_trace_id = resolve_active_trace_id(
                 ai_tracing=active_tracing,
                 span=trace_span,
@@ -1206,6 +1264,8 @@ async def stream_graph_chat(
                 folder_id=effective_folder_id,
                 role="user",
                 content=request.message,
+                quotes_metadata=requested_quotes if requested_quotes else None,
+                attachments_metadata=updated_attachments_metadata,
                 created_at=turn_ts,
             )
             spotlight_data = (
@@ -1233,6 +1293,7 @@ async def stream_graph_chat(
                     else None
                 ),
                 worked_seconds=worked_seconds,
+                follow_up_suggestions=follow_up_suggestions if follow_up_suggestions else None,
                 trace_id=active_trace_id,
                 created_at=turn_ts + timedelta(milliseconds=1),
             )
@@ -1277,6 +1338,8 @@ async def stream_graph_chat(
                 reasoning_effort=request.reasoning_effort,
                 db=db,
                 retry_directive=retry_directive,
+                current_turn_images=current_turn_images or None,
+                quotes=requested_quotes or None,
             ):
                 ev_name = ev.get("event") or ev.get("type", "message")
                 ev_data = ev.get("data", {})
@@ -1325,10 +1388,15 @@ async def stream_graph_chat(
                         )
 
                         source_attributions = extract_graph_attributions(tool_observations)
+                    raw_followups = ev_data.get("follow_up_suggestions")
+                    if isinstance(raw_followups, list) and raw_followups:
+                        follow_up_suggestions = list(raw_followups)
                     persist_ok = await _persist_turn()
                     ev_data = dict(ev_data)
                     if source_attributions and not ev_data.get("source_attributions"):
                         ev_data["source_attributions"] = source_attributions
+                    if follow_up_suggestions:
+                        ev_data["follow_up_suggestions"] = follow_up_suggestions
                     if persist_ok:
                         ev_data["message_id"] = str(assistant_msg_id)
                 elif ev_name == "tool_call":

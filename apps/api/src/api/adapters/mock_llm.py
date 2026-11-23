@@ -163,11 +163,48 @@ class MockAsyncStream:
             raise StopAsyncIteration from None
 
 
+def _extract_text_from_input(input_data: Any) -> str:
+    """Safely extract text from string or multimodal list[dict] Responses/Chat input payloads."""
+    if input_data is None:
+        return ""
+    if isinstance(input_data, str):
+        return input_data
+    if isinstance(input_data, dict):
+        content = input_data.get("content")
+        if content is not None:
+            return _extract_text_from_input(content)
+        if input_data.get("type") in ("input_text", "text"):
+            return str(input_data.get("text") or "")
+        return ""
+    if isinstance(input_data, (list, tuple)):
+        parts: list[str] = []
+        for item in input_data:
+            if isinstance(item, dict):
+                itype = item.get("type")
+                if itype in ("input_image", "image_url"):
+                    continue
+                if itype in ("input_text", "text"):
+                    txt = str(item.get("text") or "").strip()
+                    if txt:
+                        parts.append(txt)
+                    continue
+                if "content" in item:
+                    sub = _extract_text_from_input(item.get("content")).strip()
+                    if sub:
+                        parts.append(sub)
+                    continue
+            elif isinstance(item, str) and item.strip():
+                parts.append(item.strip())
+        return " ".join(parts)
+    return str(input_data)
+
+
 def _detect_role(
     instructions: str = "", tools: list[Any] | None = None, input_data: Any = None
 ) -> str:
     """Detect workspace agent role based on instructions, tools, and input keywords."""
-    combined = f"{instructions} {json.dumps(tools or [], default=str)} {str(input_data)}".lower()
+    extracted_input = _extract_text_from_input(input_data)
+    combined = f"{instructions} {json.dumps(tools or [], default=str)} {extracted_input}".lower()
     if any(
         k in combined
         for k in (
@@ -340,9 +377,9 @@ class LocalMockCompletions:
         if messages:
             for m in messages:
                 if m.get("role") == "system":
-                    instructions += " " + str(m.get("content", ""))
+                    instructions += " " + _extract_text_from_input(m.get("content"))
                 elif m.get("role") == "user":
-                    user_input += " " + str(m.get("content", ""))
+                    user_input += " " + _extract_text_from_input(m.get("content"))
         role = _detect_role(instructions, tools, user_input)
         chunks = _build_mock_chunks(role, user_input, is_chat_completion=True)
         if stream:

@@ -545,6 +545,9 @@ class SessionChatService:
                 total_tokens=t.prompt_tokens + t.completion_tokens,
                 latency_ms=t.latency_ms,
                 finish_reason=t.finish_reason,
+                quotes_metadata=getattr(t, "quotes_metadata", None),
+                attachments_metadata=getattr(t, "attachments_metadata", None),
+                follow_up_suggestions=getattr(t, "follow_up_suggestions", None),
                 created_at=t.created_at,
                 feedback=feedback_map.get(t.id),
             )
@@ -4380,6 +4383,25 @@ class SessionChatService:
             yield f"event: error\ndata: {err_data}\n\n"
             return
 
+        from api.services.chat_attachment_service import (
+            ChatAttachmentService,
+            format_history_turn_content,
+            update_attachments_summary_from_answer,
+        )
+        from api.services.follow_up_service import build_follow_up_suggestions
+
+        requested_attachment_ids = getattr(request, "attachment_ids", None) or []
+        requested_quotes = list(getattr(request, "quotes", None) or [])
+        current_turn_images: list[dict[str, Any]] = []
+        attachments_metadata: list[dict[str, Any]] = []
+        if requested_attachment_ids:
+            (
+                current_turn_images,
+                attachments_metadata,
+            ) = await ChatAttachmentService().build_current_turn_image_inputs(
+                self.db, user_id, requested_attachment_ids
+            )
+
         seq_id = 0
 
         def emit(event_name: str, payload_data: Any) -> str | None:
@@ -4559,6 +4581,7 @@ class SessionChatService:
                 # Retrieve recent conversation turns for conversational memory and query improvement
                 history_turns: list[SessionTurnModel] = []
                 chat_history_for_transform: list[dict[str, str]] = []
+                agent_conversation_history: list[dict[str, str]] = []
                 try:
                     recent_turns_stmt = (
                         select(SessionTurnModel)
@@ -4573,8 +4596,23 @@ class SessionChatService:
                             chat_history_for_transform.append(
                                 {"role": "user", "content": turn.question}
                             )
+                            agent_conversation_history.append(
+                                {
+                                    "role": "user",
+                                    "content": format_history_turn_content(
+                                        turn.question,
+                                        quotes_metadata=getattr(turn, "quotes_metadata", None),
+                                        attachments_metadata=getattr(
+                                            turn, "attachments_metadata", None
+                                        ),
+                                    ),
+                                }
+                            )
                         if turn.answer:
                             chat_history_for_transform.append(
+                                {"role": "assistant", "content": turn.answer}
+                            )
+                            agent_conversation_history.append(
                                 {"role": "assistant", "content": turn.answer}
                             )
                 except Exception as ex:
@@ -5137,12 +5175,14 @@ class SessionChatService:
                                             session_id=str(session_id),
                                             model=resolved_model,
                                             reasoning_effort=effort_str,
-                                            conversation_history=chat_history_for_transform,
+                                            conversation_history=agent_conversation_history,
                                             document_ids=[str(d) for d in target_doc_ids],
                                             system_prompt=system_prompt,
                                             max_tool_iterations=4,
                                             prefetched_evidence=prefetched_evidence or None,
                                             dynamic_directive=retry_directive or None,
+                                            current_turn_images=current_turn_images or None,
+                                            quotes=requested_quotes or None,
                                         ):
                                             if await is_disconnected():
                                                 logger.warning(
@@ -5547,6 +5587,22 @@ class SessionChatService:
                     else:
                         persisted_citations = citations
 
+                    follow_up_suggestions = build_follow_up_suggestions(
+                        request.question, final_answer, workspace_type="reading"
+                    )
+                    done_payload["follow_up_suggestions"] = follow_up_suggestions
+
+                    updated_attachments_metadata = (
+                        await update_attachments_summary_from_answer(
+                            self.db,
+                            user_id,
+                            attachments_metadata,
+                            final_answer,
+                        )
+                        if attachments_metadata
+                        else None
+                    )
+
                     turn_model = SessionTurnModel(
                         id=turn_id,
                         user_id=user_id,
@@ -5560,6 +5616,9 @@ class SessionChatService:
                         finish_reason=finish_reason,
                         trace_id=active_trace_id
                         or resolve_active_trace_id(ai_tracing=self.ai_tracing, span=trace_span),
+                        quotes_metadata=requested_quotes if requested_quotes else None,
+                        attachments_metadata=updated_attachments_metadata,
+                        follow_up_suggestions=follow_up_suggestions,
                         created_at=datetime.now(UTC),
                     )
                     await self._safe_db_add(turn_model)

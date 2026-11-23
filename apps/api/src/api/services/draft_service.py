@@ -1419,6 +1419,8 @@ class DraftService:
         create_new_thread: bool = False,
         active_skill: str | None = None,
         mentions: list[str] | None = None,
+        attachment_ids: list[UUID] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Stream unbuffered SSE events from LatexCoauthorAgent.
 
@@ -1517,6 +1519,24 @@ class DraftService:
             },
         }
 
+        from api.services.chat_attachment_service import (
+            ChatAttachmentService,
+            format_history_turn_content,
+            update_attachments_summary_from_answer,
+        )
+        from api.services.follow_up_service import build_follow_up_suggestions
+
+        requested_quotes = list(quotes or [])
+        current_turn_images: list[dict[str, Any]] = []
+        attachments_metadata: list[dict[str, Any]] = []
+        if attachment_ids:
+            (
+                current_turn_images,
+                attachments_metadata,
+            ) = await ChatAttachmentService().build_current_turn_image_inputs(
+                self.db, user_id, attachment_ids
+            )
+
         # Hydrate bounded conversation history (last 12 messages) for existing thread
         conversation_history: list[dict[str, str]] = []
         if not created_new_thread and not isinstance(self.db, (Mock, MagicMock)):
@@ -1531,7 +1551,17 @@ class DraftService:
             )
             result = await self.db.execute(recent_msgs_stmt)
             recent_msgs = list(reversed(result.scalars().all()))
-            conversation_history = [{"role": m.role, "content": m.content} for m in recent_msgs]
+            conversation_history = [
+                {
+                    "role": m.role,
+                    "content": format_history_turn_content(
+                        m.content,
+                        quotes_metadata=getattr(m, "quotes_metadata", None),
+                        attachments_metadata=getattr(m, "attachments_metadata", None),
+                    ),
+                }
+                for m in recent_msgs
+            ]
 
         assets = await self._load_draft_assets(draft_id)
         should_sync_root = current_content is not None or current_bib_content is not None
@@ -1616,6 +1646,8 @@ class DraftService:
                     conversation_history=conversation_history,
                     active_skill=active_skill,
                     mentions=mentions,
+                    current_turn_images=current_turn_images or None,
+                    quotes=requested_quotes or None,
                 ):
                     ev_type = event.get("type") or event.get("event")
                     ev_data = event.get("data", {})
@@ -1757,8 +1789,22 @@ class DraftService:
             assistant_msg_id = uuid4()
 
             # Post-execution persistence & asset reconciliation
+            effective_answer = final_answer or "Hoàn thành."
+            follow_up_suggestions = build_follow_up_suggestions(
+                message, effective_answer, workspace_type="writing"
+            )
             storage_paths_to_unlink: list[str] = []
             async with self._transaction():
+                updated_attachments_metadata = (
+                    await update_attachments_summary_from_answer(
+                        self.db,
+                        user_id,
+                        attachments_metadata,
+                        effective_answer,
+                    )
+                    if attachments_metadata
+                    else None
+                )
                 storage_paths_to_unlink = await self._reconcile_draft_assets_after_turn(
                     draft_id=draft_id,
                     work_dir=work_dir,
@@ -1786,6 +1832,8 @@ class DraftService:
                     thread_id=thread.id,
                     role="user",
                     content=message,
+                    quotes_metadata=requested_quotes if requested_quotes else None,
+                    attachments_metadata=updated_attachments_metadata,
                 )
                 self.db.add(user_msg)
 
@@ -1796,7 +1844,7 @@ class DraftService:
                     draft_id=draft_id,
                     thread_id=thread.id,
                     role="assistant",
-                    content=final_answer or "Hoàn thành.",
+                    content=effective_answer,
                     compile_attempts=compile_attempts,
                     reasoning_trace=accumulated_reasoning_trace or None,
                     source_attributions=accumulated_source_attributions or None,
@@ -1808,6 +1856,7 @@ class DraftService:
                         else None
                     ),
                     worked_seconds=worked_seconds,
+                    follow_up_suggestions=follow_up_suggestions if follow_up_suggestions else None,
                     trace_id=active_trace_id,
                 )
                 self.db.add(assistant_msg)
@@ -1853,6 +1902,7 @@ class DraftService:
                 thought_duration_seconds if thought_duration_seconds is not None else 0.0
             )
             done_data["worked_seconds"] = worked_seconds if worked_seconds is not None else 0.0
+            done_data["follow_up_suggestions"] = follow_up_suggestions
             yield done_event
             logger.info(
                 "draft_stream_completed",

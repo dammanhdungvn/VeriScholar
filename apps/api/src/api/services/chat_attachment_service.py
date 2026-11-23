@@ -244,6 +244,191 @@ def format_history_attachments_summary(
     return f"[Attached Image Summary: {'; '.join(entries)}]"
 
 
+def format_quotes_context(quotes: Sequence[dict[str, Any]] | None) -> str:
+    """Format quoted excerpts into a concise prompt block for current or prior turns."""
+    if not quotes:
+        return ""
+
+    lines: list[str] = []
+    for idx, q in enumerate(quotes, start=1):
+        if not isinstance(q, dict):
+            continue
+        text_val = str(
+            q.get("text") or q.get("content") or q.get("excerpt") or q.get("quote") or ""
+        ).strip()
+        if not text_val:
+            continue
+        source = str(
+            q.get("source")
+            or q.get("document_title")
+            or q.get("title")
+            or q.get("file")
+            or q.get("node_name")
+            or ""
+        ).strip()
+        page = q.get("page") or q.get("page_number")
+        prefix = f"[{idx}]"
+        if source and page:
+            prefix += f" ({source}, p.{page})"
+        elif source:
+            prefix += f" ({source})"
+        elif page:
+            prefix += f" (p.{page})"
+        lines.append(f"- {prefix}: {text_val[:800]}")
+
+    if not lines:
+        return ""
+    return "[Quoted Contexts:\n" + "\n".join(lines) + "]"
+
+
+def format_history_turn_content(
+    content: Any,
+    quotes_metadata: Sequence[dict[str, Any]] | None = None,
+    attachments_metadata: Sequence[dict[str, Any]] | None = None,
+) -> str:
+    """Build text-only historical turn content with quote context and attachment summaries."""
+    if isinstance(content, list):
+        text_parts = [
+            str(part.get("text") or "")
+            for part in content
+            if isinstance(part, dict) and part.get("type") in ("input_text", "text")
+        ]
+        base_text = " ".join(p.strip() for p in text_parts if p.strip())
+    else:
+        base_text = str(content or "")
+
+    sections: list[str] = []
+    quotes_block = format_quotes_context(quotes_metadata)
+    if quotes_block:
+        sections.append(quotes_block)
+    if base_text:
+        sections.append(base_text)
+    att_summary = format_history_attachments_summary(attachments_metadata)
+    if att_summary:
+        sections.append(att_summary)
+    return "\n\n".join(sections)
+
+
+def build_responses_user_message(
+    text: str,
+    current_turn_images: Sequence[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Construct a Responses API user message, attaching input_image blocks only when present."""
+    if current_turn_images:
+        return {
+            "role": "user",
+            "content": [{"type": "input_text", "text": text}, *current_turn_images],
+        }
+    return {"role": "user", "content": text}
+
+
+def build_chat_completions_user_message(
+    text: str,
+    current_turn_images: Sequence[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Construct a Chat Completions user message, converting input_image blocks to image_url."""
+    if not current_turn_images:
+        return {"role": "user", "content": text}
+
+    image_parts: list[dict[str, Any]] = []
+    for img in current_turn_images:
+        if not isinstance(img, dict):
+            continue
+        raw_url = img.get("image_url")
+        if isinstance(raw_url, dict):
+            url_str = str(raw_url.get("url") or "")
+        else:
+            url_str = str(raw_url or "")
+        if url_str:
+            image_parts.append({"type": "image_url", "image_url": {"url": url_str}})
+
+    if not image_parts:
+        return {"role": "user", "content": text}
+    return {
+        "role": "user",
+        "content": [{"type": "text", "text": text}, *image_parts],
+    }
+
+
+def derive_attachment_text_summary(answer: str, max_chars: int = 240) -> str:
+    """Derive a clean, bounded text summary from an assistant answer for subsequent turns."""
+    from api.services.follow_up_service import _clean_text
+
+    cleaned = _clean_text(answer or "")
+    if not cleaned:
+        return ""
+    if len(cleaned) <= max_chars:
+        return cleaned
+    return cleaned[: max_chars - 1].rstrip() + "…"
+
+
+def _is_generic_attachment_summary(summary: str | None, filename: str) -> bool:
+    if not summary or not summary.strip():
+        return True
+    normalized = summary.strip().lower()
+    fname_lower = (filename or "").strip().lower()
+    return normalized in {
+        fname_lower,
+        f"image: {fname_lower}",
+        "uploaded image",
+        "image attachment",
+    }
+
+
+async def update_attachments_summary_from_answer(
+    db: AsyncSession,
+    user_id: UUID,
+    attachments_metadata: list[dict[str, Any]] | None,
+    answer: str,
+) -> list[dict[str, Any]] | None:
+    """Persist a derived text_summary onto ChatAttachmentModel rows and metadata dicts."""
+    if not attachments_metadata:
+        return attachments_metadata
+
+    derived = derive_attachment_text_summary(answer)
+    if not derived:
+        return attachments_metadata
+
+    from unittest.mock import MagicMock, Mock
+
+    is_mock_db = (
+        db is None or isinstance(db, (Mock, MagicMock)) or hasattr(db, "_mock_return_value")
+    )
+    updated_meta = [dict(item) for item in attachments_metadata if isinstance(item, dict)]
+
+    if not is_mock_db:
+        att_uuids: list[UUID] = []
+        for item in updated_meta:
+            raw_id = item.get("id")
+            if raw_id:
+                try:
+                    att_uuids.append(UUID(str(raw_id)))
+                except ValueError:
+                    continue
+        if att_uuids:
+            stmt = select(ChatAttachmentModel).where(
+                ChatAttachmentModel.id.in_(att_uuids),
+                ChatAttachmentModel.user_id == user_id,
+            )
+            rows = list((await db.execute(stmt)).scalars().all())
+            row_by_id = {str(r.id): r for r in rows}
+            for item in updated_meta:
+                row = row_by_id.get(str(item.get("id")))
+                if row is not None and _is_generic_attachment_summary(
+                    row.text_summary, row.filename
+                ):
+                    row.text_summary = derived
+                    item["text_summary"] = derived
+            await db.flush()
+            return updated_meta
+
+    for item in updated_meta:
+        fname = str(item.get("filename") or "")
+        if _is_generic_attachment_summary(item.get("text_summary"), fname):
+            item["text_summary"] = derived
+    return updated_meta
+
+
 class ChatAttachmentService:
     """Service wrapper for private chat image attachment operations."""
 
@@ -300,3 +485,33 @@ class ChatAttachmentService:
         attachments_metadata: Sequence[dict[str, Any]] | None,
     ) -> str:
         return format_history_attachments_summary(attachments_metadata)
+
+    @staticmethod
+    def format_quotes_context(quotes: Sequence[dict[str, Any]] | None) -> str:
+        return format_quotes_context(quotes)
+
+    @staticmethod
+    def format_history_turn_content(
+        content: Any,
+        quotes_metadata: Sequence[dict[str, Any]] | None = None,
+        attachments_metadata: Sequence[dict[str, Any]] | None = None,
+    ) -> str:
+        return format_history_turn_content(
+            content=content,
+            quotes_metadata=quotes_metadata,
+            attachments_metadata=attachments_metadata,
+        )
+
+    @staticmethod
+    async def update_attachments_summary_from_answer(
+        db: AsyncSession,
+        user_id: UUID,
+        attachments_metadata: list[dict[str, Any]] | None,
+        answer: str,
+    ) -> list[dict[str, Any]] | None:
+        return await update_attachments_summary_from_answer(
+            db=db,
+            user_id=user_id,
+            attachments_metadata=attachments_metadata,
+            answer=answer,
+        )

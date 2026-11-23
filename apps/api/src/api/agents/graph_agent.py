@@ -84,21 +84,29 @@ DEFAULT_GRAPH_AGENT_SYSTEM = (
     "You have specialized research tools:\n"
     "- `search_knowledge_graph(query, mode)`: Search scholar's personal knowledge graph using "
     "hybrid vector & graph traversal.\n"
+    "- `search_formula_in_graph(query, latex_expression)`: Search formulas, equations, and "
+    "mathematical expressions in the personal knowledge graph and library papers, resolving parent "
+    "`Paper` nodes and supporting chunks.\n"
     "- `spotlight_canvas_subgraph(node_ids, edge_ids, path_order)`: Spotlight nodes and paths "
     "on the D3 force canvas, dimming unrelated papers to 15% opacity and auto-fitting camera.\n"
     "- `search_academic_web_arxiv(query)`: Search external academic literature on arXiv ONLY "
-    "when `search_knowledge_graph` returns 0 relevant nodes and 0 evidence chunks.\n\n"
+    "when `search_knowledge_graph` and `search_formula_in_graph` return 0 relevant nodes and 0 "
+    "evidence chunks.\n\n"
     "TIERED GROUNDING & WORKFLOW GUIDELINES:\n"
-    "1. TIER 1 FIRST (Personal Knowledge Graph): ALWAYS call `search_knowledge_graph` first. "
-    "If personal graph search returns relevant nodes or evidence chunks, ground your answer "
-    "exclusively in those library hits and DO NOT call `search_academic_web_arxiv` or "
-    "`search_arxiv`.\n"
-    "2. TIER 2 FALLBACK (ArXiv Live Cold-Start): ONLY call `search_academic_web_arxiv` when "
-    "`search_knowledge_graph` returns 0 relevant nodes/chunks. When falling back, transparently "
+    "1. TIER 1 FIRST (Personal Knowledge Graph): ALWAYS call `search_knowledge_graph` (or "
+    "`search_formula_in_graph` for equations/formulas) first. If personal graph search returns "
+    "relevant nodes or evidence chunks, ground your answer exclusively in those library hits and "
+    "DO NOT call `search_academic_web_arxiv` or `search_arxiv`.\n"
+    "2. 2-STEP FORMULA SEARCH PIPELINE: When a user uploads a formula/equation image or asks "
+    "about an equation/formula, FIRST decode/extract the formula into normalized LaTeX and "
+    "mathematical symbols (Step 1), then call `search_formula_in_graph(query, latex_expression)` "
+    "(Step 2) and call `spotlight_canvas_subgraph` on the resolved parent `Paper` node IDs!\n"
+    "3. TIER 2 FALLBACK (ArXiv Live Cold-Start): ONLY call `search_academic_web_arxiv` when "
+    "Tier 1 returns 0 relevant nodes/chunks. When falling back, transparently "
     'state: "No matching papers found in your personal library — searching ArXiv Live..."\n'
-    "3. When asked broad or historical questions with library hits, trace the conceptual "
+    "4. When asked broad or historical questions with library hits, trace the conceptual "
     "evolution and call `spotlight_canvas_subgraph` with the chronological `path_order`.\n"
-    "4. Synthesize unified scholarly narratives rather than disjointed bullet lists, and NEVER "
+    "5. Synthesize unified scholarly narratives rather than disjointed bullet lists, and NEVER "
     "fabricate citations, paper titles, arXiv IDs, or empirical claims.\n"
 )
 
@@ -177,6 +185,35 @@ CHAT_COMPLETIONS_GRAPH_TOOLS: list[dict[str, Any]] = [
                         "type": "string",
                         "enum": ["hybrid", "local", "global", "wiki"],
                         "description": "Retrieval mode (default: hybrid).",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_formula_in_graph",
+            "description": (
+                "Search mathematical formulas, equations, and LaTeX expressions across the "
+                "scholar's personal knowledge graph and library papers, resolving parent Paper "
+                "nodes and supporting evidence chunks."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": (
+                            "Natural language or symbolic description of the formula or equation."
+                        ),
+                    },
+                    "latex_expression": {
+                        "type": "string",
+                        "description": (
+                            "Optional normalized LaTeX expression decoded from text or an image."
+                        ),
                     },
                 },
                 "required": ["query"],
@@ -492,6 +529,49 @@ class GraphAgent:
             "answer": f"Retrieved knowledge graph entities for '{query}' in {mode} mode.",
         }
 
+    async def search_formula_in_graph(
+        self,
+        query: str,
+        latex_expression: str | None = None,
+        db: Any = None,
+        user_id: Any = None,
+        folder_id: Any = None,
+    ) -> dict[str, Any]:
+        """Search formulas in the knowledge graph and resolve parent Paper nodes."""
+        service = self.graph_rag_service
+        if service is None and db is not None:
+            try:
+                from api.services.graph_rag_service import GraphRAGService
+
+                service = GraphRAGService()
+            except Exception:
+                service = None
+
+        if service is not None and hasattr(service, "search_formulas"):
+            try:
+                sig = inspect.signature(service.search_formulas)
+                kwargs: dict[str, Any] = {"query": query}
+                if "latex_query" in sig.parameters:
+                    kwargs["latex_query"] = latex_expression
+                if "db" in sig.parameters and db is not None:
+                    kwargs["db"] = db
+                if "user_id" in sig.parameters and user_id is not None:
+                    kwargs["user_id"] = user_id
+                if "folder_id" in sig.parameters and folder_id is not None:
+                    kwargs["folder_id"] = folder_id
+                return await service.search_formulas(**kwargs)
+            except Exception as exc:
+                logger.warning("graph_formula_search_failed", query=query, error=str(exc))
+
+        return {
+            "status": "success",
+            "query": query,
+            "latex_query": latex_expression,
+            "formulas": [],
+            "papers": [],
+            "evidence_chunks": [],
+        }
+
     async def spotlight_canvas_subgraph(
         self,
         node_ids: list[str],
@@ -589,6 +669,8 @@ class GraphAgent:
         db: Any = None,
         retry_directive: str | None = None,
         feedback_context: FeedbackContextPayload | None = None,
+        current_turn_images: list[dict[str, Any]] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute ReAct synthesis turns yielding SSE events for canvas navigation."""
         client = self.openai_client
@@ -641,6 +723,8 @@ class GraphAgent:
                     effective_reasoning=effective_reasoning,
                     db=db,
                     retry_directive=effective_retry_directive,
+                    current_turn_images=current_turn_images,
+                    quotes=quotes,
                 ):
                     yield ev
                 return
@@ -671,6 +755,8 @@ class GraphAgent:
             canonical_model=canonical_model,
             effective_reasoning=effective_reasoning,
             db=db,
+            current_turn_images=current_turn_images,
+            quotes=quotes,
         ):
             yield ev
 
@@ -695,6 +781,9 @@ class GraphAgent:
                 if query
                 else "Searched knowledge graph"
             )
+            return {"group": "explore", "kind": "search", "title": title}
+        if tool_name == "search_formula_in_graph":
+            title = f'Searched formulas for "{query[:60]}"' if query else "Searched graph formulas"
             return {"group": "explore", "kind": "search", "title": title}
         if tool_name in ("search_academic_web_arxiv", "search_arxiv"):
             title = (
@@ -723,6 +812,10 @@ class GraphAgent:
             subgraph = tool_res.get("subgraph")
             if isinstance(subgraph, dict) and isinstance(subgraph.get("nodes"), list):
                 matches_count = len(subgraph["nodes"])
+            elif tool_name == "search_formula_in_graph" and isinstance(
+                tool_res.get("papers"), list
+            ):
+                matches_count = len(tool_res["papers"])
             elif isinstance(tool_res.get("papers"), list):
                 matches_count = len(tool_res["papers"])
             elif isinstance(tool_res.get("results"), list):
@@ -744,6 +837,10 @@ class GraphAgent:
                     output_summary = f"Found {matches_count} nodes"
                 elif tool_res.get("answer"):
                     output_summary = str(tool_res["answer"])[:200]
+            elif tool_name == "search_formula_in_graph":
+                f_count = len(tool_res.get("formulas") or [])
+                p_count = len(tool_res.get("papers") or [])
+                output_summary = f"Found {f_count} formulas across {p_count} papers"
             elif tool_name in ("search_academic_web_arxiv", "search_arxiv"):
                 if matches_count is not None:
                     output_summary = f"Found {matches_count} papers"
@@ -879,15 +976,22 @@ class GraphAgent:
         effective_reasoning: str | None,
         db: Any,
         retry_directive: str | None = None,
+        current_turn_images: list[dict[str, Any]] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute turns via OpenAI Responses API."""
+        from api.services.chat_attachment_service import (
+            build_responses_user_message,
+            format_quotes_context,
+        )
+
         tools = self.get_responses_tool_definitions()
         reasoning_param = build_responses_reasoning_param(canonical_model, effective_reasoning)
 
         # GPT-6+ Prompt Caching layout: static system instructions in leading `developer`
         # message on turn 0 (omitting uncached top-level `instructions`) and append
         # dynamic per-turn retry directive into the trailing `user` message.
-        initial_inputs: list[dict[str, str]] = [
+        initial_inputs: list[dict[str, Any]] = [
             {"role": "developer", "content": instructions},
         ]
         if conversation_history:
@@ -896,8 +1000,10 @@ class GraphAgent:
                 c = item.get("content")
                 if r in ("user", "assistant") and c is not None:
                     initial_inputs.append({"role": r, "content": str(c)})
-        user_content = f"{message}\n\n{retry_directive}" if retry_directive else message
-        initial_inputs.append({"role": "user", "content": user_content})
+        quotes_block = format_quotes_context(quotes)
+        base_msg = f"{quotes_block}\n\n{message}" if quotes_block else message
+        user_content = f"{base_msg}\n\n{retry_directive}" if retry_directive else base_msg
+        initial_inputs.append(build_responses_user_message(user_content, current_turn_images))
         current_input: Any = initial_inputs
 
         previous_response_id: str | None = None
@@ -1265,6 +1371,11 @@ class GraphAgent:
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
         source_attributions = self._build_source_attributions(tool_observations, client)
+        from api.services.follow_up_service import build_follow_up_suggestions
+
+        follow_up_suggestions = build_follow_up_suggestions(
+            message, answer_text, workspace_type="graph"
+        )
 
         yield {
             "type": "done",
@@ -1276,6 +1387,7 @@ class GraphAgent:
                 "worked_seconds": worked_seconds,
                 "timeline_events": list(timeline_events),
                 "source_attributions": source_attributions,
+                "follow_up_suggestions": follow_up_suggestions,
                 "status": "completed",
             },
         }
@@ -1291,8 +1403,15 @@ class GraphAgent:
         canonical_model: str,
         effective_reasoning: str | None,
         db: Any,
+        current_turn_images: list[dict[str, Any]] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Fallback turn loop via OpenAI Chat Completions API."""
+        from api.services.chat_attachment_service import (
+            build_chat_completions_user_message,
+            format_quotes_context,
+        )
+
         create_fn = None
         if client is not None:
             if hasattr(client, "chat") and hasattr(client.chat, "completions"):
@@ -1318,7 +1437,9 @@ class GraphAgent:
                         "content": item.get("content", ""),
                     }
                 )
-        messages.append({"role": "user", "content": message})
+        quotes_block = format_quotes_context(quotes)
+        user_text = f"{quotes_block}\n\n{message}" if quotes_block else message
+        messages.append(build_chat_completions_user_message(user_text, current_turn_images))
 
         final_answer_tokens: list[str] = []
         full_reasoning_parts: list[str] = []
@@ -1490,6 +1611,11 @@ class GraphAgent:
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
         source_attributions = self._build_source_attributions(tool_observations, client)
+        from api.services.follow_up_service import build_follow_up_suggestions
+
+        follow_up_suggestions = build_follow_up_suggestions(
+            message, answer_text, workspace_type="graph"
+        )
 
         yield {
             "type": "done",
@@ -1501,6 +1627,7 @@ class GraphAgent:
                 "worked_seconds": worked_seconds,
                 "timeline_events": list(timeline_events),
                 "source_attributions": source_attributions,
+                "follow_up_suggestions": follow_up_suggestions,
                 "status": "completed",
             },
         }
@@ -1532,6 +1659,15 @@ class GraphAgent:
             return await handler(
                 query=args.get("query", ""),
                 mode=args.get("mode", "hybrid"),
+                db=db,
+                user_id=user_id,
+                folder_id=folder_id,
+            )
+        elif name == "search_formula_in_graph":
+            handler = getattr(self, "search_formula_in_graph")
+            return await handler(
+                query=args.get("query", ""),
+                latex_expression=args.get("latex_expression"),
                 db=db,
                 user_id=user_id,
                 folder_id=folder_id,

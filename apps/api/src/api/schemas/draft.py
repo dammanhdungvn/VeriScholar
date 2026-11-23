@@ -330,6 +330,14 @@ class DraftChatStreamRequest(BaseModel):
         max_length=32,
         description="Referenced relative file/folder paths.",
     )
+    attachment_ids: list[UUID] = Field(
+        default_factory=list,
+        description="Optional list of private chat image attachment IDs for this turn.",
+    )
+    quotes: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Optional list of quoted context items attached to this turn.",
+    )
 
 
 class DraftThreadCreateRequest(BaseModel):
@@ -385,6 +393,9 @@ class DraftMessageItem(BaseModel):
     timeline_events: list[dict[str, Any]] | None = None
     thought_duration_seconds: float | None = None
     worked_seconds: float | None = None
+    quotes_metadata: list[dict[str, Any]] | None = None
+    attachments_metadata: list[dict[str, Any]] | None = None
+    follow_up_suggestions: list[str] | None = None
     created_at: datetime
     feedback: FeedbackSummary | None = None
 

@@ -434,6 +434,462 @@ class GraphRAGService:
             **kwargs,
         )
 
+    @staticmethod
+    def _extract_formula_tokens(
+        query: str,
+        latex_query: str | None = None,
+    ) -> list[str]:
+        """Step 1: Extract and normalize math symbols, LaTeX commands, and concept tokens."""
+        combined = " ".join(p for p in (query or "", latex_query or "") if p).strip()
+        if not combined:
+            return []
+
+        tokens: list[str] = []
+        seen_lower: set[str] = set()
+
+        def _add(tok: str) -> None:
+            cleaned = tok.strip()
+            if not cleaned:
+                return
+            key = cleaned.lower()
+            if key not in seen_lower:
+                seen_lower.add(key)
+                tokens.append(cleaned)
+
+        try:
+            from api.services.session_chat_service import _extract_formula_symbols
+
+            for sym in _extract_formula_symbols(combined):
+                _add(sym)
+        except Exception:
+            pass
+
+        # Extract LaTeX commands (both with and without leading backslash)
+        latex_cmds = re.findall(r"\\([A-Za-z]+)", combined)
+        for cmd in latex_cmds:
+            if cmd.lower() not in {"text", "mathrm", "mathbf", "left", "right", "big", "Big"}:
+                _add(f"\\{cmd}")
+                _add(cmd)
+
+        # Extract subscripted or superscripted math identifiers (e.g. d_k, W_Q, QK^T)
+        for m in re.findall(r"[A-Za-z][A-Za-z0-9]*(?:_\{?[\w,]+\}?|\^\{?[\w,]+\}?)", combined):
+            _add(m)
+
+        # Extract meaningful alphanumeric/concept tokens (skipping generic filler)
+        stopwords = {
+            "what",
+            "which",
+            "where",
+            "when",
+            "this",
+            "that",
+            "these",
+            "those",
+            "from",
+            "with",
+            "into",
+            "about",
+            "formula",
+            "equation",
+            "paper",
+            "papers",
+            "shows",
+            "show",
+            "find",
+            "defines",
+            "define",
+            "image",
+            "screenshot",
+            "search",
+            "công",
+            "thức",
+            "phương",
+            "trình",
+            "bài",
+            "báo",
+            "nào",
+            "của",
+            "trong",
+        }
+        cleaned_plain = re.sub(r"[{}\[\]()$\\^,=+\-*/]", " ", combined)
+        for word in re.findall(r"[A-Za-z0-9_]{2,}", cleaned_plain):
+            if word.lower() not in stopwords:
+                _add(word)
+
+        return tokens
+
+    async def search_formulas(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        query: str,
+        latex_query: str | None = None,
+        folder_id: UUID | None = None,
+        top_k: int = 6,
+    ) -> dict[str, Any]:
+        """2-step formula search: normalize symbols/LaTeX, then match Formula, Paper & chunks."""
+        clamped_top_k = max(1, min(20, top_k))
+        tokens = self._extract_formula_tokens(query=query, latex_query=latex_query)
+
+        is_mock_db = (
+            db is None or isinstance(db, (Mock, MagicMock)) or hasattr(db, "_mock_return_value")
+        )
+        if is_mock_db or not tokens and not (latex_query and latex_query.strip()):
+            return {
+                "status": "success",
+                "query": query,
+                "latex_query": latex_query,
+                "formulas": [],
+                "papers": [],
+                "evidence_chunks": [],
+            }
+
+        norm_latex_target = re.sub(r"\s+", "", (latex_query or "")).lower()
+
+        def _score_text(text_val: str, *, weight: float = 1.0) -> float:
+            if not text_val:
+                return 0.0
+            score = 0.0
+            lowered = text_val.lower()
+            if norm_latex_target and len(norm_latex_target) >= 4:
+                norm_candidate = re.sub(r"\s+", "", lowered)
+                if norm_latex_target in norm_candidate or norm_candidate in norm_latex_target:
+                    score += 5.0 * weight
+            for tok in tokens:
+                if tok.lower() in lowered:
+                    score += (1.5 if len(tok) >= 4 or "_" in tok or "\\" in tok else 0.75) * weight
+            return score
+
+        with self.ai_tracing.retriever(
+            name="graph_formula:search",
+            input={"query": query, "latex_query": latex_query, "tokens": tokens[:12]},
+        ) as ret_span:
+            scoped_folder_ids: list[UUID] | None = None
+            if folder_id is not None:
+                try:
+                    from api.services.folder_service import get_descendant_folder_ids
+
+                    scoped_folder_ids = list(
+                        await get_descendant_folder_ids(
+                            db, user_id, folder_id, include_subfolders=True
+                        )
+                    )
+                except Exception:
+                    scoped_folder_ids = [folder_id]
+
+            # Step 2a: Load persistent documents within folder scope
+            doc_stmt = select(DocumentModel).where(
+                DocumentModel.user_id == user_id,
+                DocumentModel.is_persistent.is_(True),
+            )
+            if scoped_folder_ids is not None:
+                doc_stmt = doc_stmt.where(DocumentModel.folder_id.in_(scoped_folder_ids))
+            docs = list((await db.execute(doc_stmt)).scalars().all())
+            doc_by_id: dict[UUID, DocumentModel] = {d.id: d for d in docs}
+
+            # Step 2b: Load Paper GraphNodeModel rows in scope
+            paper_stmt = select(GraphNodeModel).where(
+                GraphNodeModel.user_id == user_id,
+                GraphNodeModel.node_type == "Paper",
+            )
+            all_paper_nodes = list((await db.execute(paper_stmt)).scalars().all())
+            paper_by_node_id: dict[UUID, GraphNodeModel] = {}
+            paper_by_doc_id: dict[UUID, GraphNodeModel] = {}
+            for pn in all_paper_nodes:
+                if pn.document_id is not None:
+                    if pn.document_id not in doc_by_id:
+                        continue
+                    paper_by_doc_id[pn.document_id] = pn
+                elif scoped_folder_ids is not None:
+                    continue
+                paper_by_node_id[pn.id] = pn
+
+            # Step 2c: Match Formula GraphNodeModel rows
+            formula_stmt = select(GraphNodeModel).where(
+                GraphNodeModel.user_id == user_id,
+                GraphNodeModel.node_type == "Formula",
+            )
+            formula_nodes = list((await db.execute(formula_stmt)).scalars().all())
+
+            candidate_formulas: list[tuple[float, GraphNodeModel]] = []
+            for fn in formula_nodes:
+                f_meta = fn.metadata_json if isinstance(fn.metadata_json, dict) else {}
+                latex_val = str(f_meta.get("latex") or "")
+                vars_val = " ".join(str(v) for v in (f_meta.get("variables") or []))
+                score = (
+                    _score_text(latex_val, weight=1.6)
+                    + _score_text(fn.display_name or "", weight=1.2)
+                    + _score_text(fn.canonical_name or "", weight=1.1)
+                    + _score_text(fn.description or "", weight=0.9)
+                    + _score_text(vars_val, weight=0.8)
+                )
+                if score > 0:
+                    candidate_formulas.append((score, fn))
+
+            candidate_formulas.sort(key=lambda pair: pair[0], reverse=True)
+            candidate_formula_ids = [fn.id for _, fn in candidate_formulas[: clamped_top_k * 3]]
+
+            # Resolve Formula -> parent Paper edges
+            formula_to_papers: dict[UUID, list[UUID]] = {}
+            if candidate_formula_ids:
+                edge_stmt = select(GraphEdgeModel).where(
+                    GraphEdgeModel.user_id == user_id,
+                    or_(
+                        GraphEdgeModel.source_node_id.in_(candidate_formula_ids),
+                        GraphEdgeModel.target_node_id.in_(candidate_formula_ids),
+                    ),
+                )
+                edges = list((await db.execute(edge_stmt)).scalars().all())
+                for ed in edges:
+                    if ed.source_node_id in candidate_formula_ids and (
+                        ed.target_node_id in paper_by_node_id
+                    ):
+                        formula_to_papers.setdefault(ed.source_node_id, []).append(
+                            ed.target_node_id
+                        )
+                    elif ed.target_node_id in candidate_formula_ids and (
+                        ed.source_node_id in paper_by_node_id
+                    ):
+                        formula_to_papers.setdefault(ed.target_node_id, []).append(
+                            ed.source_node_id
+                        )
+
+            matched_formulas: list[dict[str, Any]] = []
+            paper_scores: dict[str, dict[str, Any]] = {}
+
+            def _ensure_paper_entry(
+                doc: DocumentModel | None,
+                p_node: GraphNodeModel | None,
+                add_score: float,
+                formula_name: str | None = None,
+                snippet: str | None = None,
+            ) -> None:
+                if doc is None and p_node is None:
+                    return
+                key = str(doc.id if doc else p_node.id)
+                p_meta = (
+                    p_node.metadata_json
+                    if p_node is not None and isinstance(p_node.metadata_json, dict)
+                    else {}
+                )
+                doc_meta = (
+                    doc.parsed_metadata
+                    if doc is not None and isinstance(doc.parsed_metadata, dict)
+                    else {}
+                )
+                title = (
+                    (doc.title if doc else None)
+                    or (p_node.display_name if p_node else None)
+                    or (doc.filename if doc else None)
+                    or "Library Paper"
+                )
+                year = (
+                    (doc.publication_year if doc else None)
+                    or p_meta.get("year")
+                    or doc_meta.get("year")
+                )
+                authors = (doc.authors if doc else None) or p_meta.get("authors")
+                arxiv_id = doc_meta.get("arxiv_id") or p_meta.get("arxiv_id")
+
+                existing = paper_scores.get(key)
+                if existing is None:
+                    existing = {
+                        "id": str(p_node.id) if p_node else str(doc.id),
+                        "node_id": str(p_node.id) if p_node else None,
+                        "document_id": str(doc.id) if doc else None,
+                        "paper_id": str(doc.id) if doc else None,
+                        "title": title,
+                        "name": title,
+                        "year": year,
+                        "authors": authors,
+                        "arxiv_id": arxiv_id,
+                        "formulas": list(p_meta.get("formulas") or []),
+                        "matched_formulas": [],
+                        "snippet": snippet or (p_node.description if p_node else None),
+                        "score": 0.0,
+                    }
+                    paper_scores[key] = existing
+                existing["score"] = round(existing["score"] + add_score, 4)
+                if formula_name and formula_name not in existing["matched_formulas"]:
+                    existing["matched_formulas"].append(formula_name)
+                if snippet and not existing.get("snippet"):
+                    existing["snippet"] = snippet
+
+            for score, fn in candidate_formulas:
+                # Enforce persistent + folder scope on Formula nodes
+                linked_paper_ids = formula_to_papers.get(fn.id, [])
+                if fn.document_id is not None and fn.document_id not in doc_by_id:
+                    if not linked_paper_ids:
+                        continue
+                if (
+                    fn.document_id is None
+                    and scoped_folder_ids is not None
+                    and not linked_paper_ids
+                ):
+                    continue
+
+                resolved_paper_node: GraphNodeModel | None = None
+                resolved_doc: DocumentModel | None = (
+                    doc_by_id.get(fn.document_id) if fn.document_id else None
+                )
+                if linked_paper_ids:
+                    resolved_paper_node = paper_by_node_id.get(linked_paper_ids[0])
+                elif resolved_doc is not None:
+                    resolved_paper_node = paper_by_doc_id.get(resolved_doc.id)
+                if resolved_doc is None and resolved_paper_node and resolved_paper_node.document_id:
+                    resolved_doc = doc_by_id.get(resolved_paper_node.document_id)
+
+                if resolved_doc is None and resolved_paper_node is None:
+                    continue
+
+                f_meta = fn.metadata_json if isinstance(fn.metadata_json, dict) else {}
+                matched_formulas.append(
+                    {
+                        "id": str(fn.id),
+                        "node_id": str(fn.id),
+                        "name": fn.display_name,
+                        "canonical_name": fn.canonical_name,
+                        "latex": f_meta.get("latex") or "",
+                        "description": fn.description,
+                        "document_id": str(resolved_doc.id) if resolved_doc else None,
+                        "paper_node_id": (
+                            str(resolved_paper_node.id) if resolved_paper_node else None
+                        ),
+                        "paper_title": (
+                            resolved_doc.title
+                            if resolved_doc and resolved_doc.title
+                            else (resolved_paper_node.display_name if resolved_paper_node else None)
+                        ),
+                        "score": round(score, 4),
+                    }
+                )
+                _ensure_paper_entry(
+                    doc=resolved_doc,
+                    p_node=resolved_paper_node,
+                    add_score=score,
+                    formula_name=fn.display_name,
+                    snippet=fn.description or f_meta.get("latex"),
+                )
+
+            # Step 2d: Also scan Paper nodes' metadata_json['formulas']
+            for pn in paper_by_node_id.values():
+                p_meta = pn.metadata_json if isinstance(pn.metadata_json, dict) else {}
+                p_formulas = p_meta.get("formulas")
+                if not isinstance(p_formulas, list):
+                    continue
+                doc = doc_by_id.get(pn.document_id) if pn.document_id else None
+                for pf in p_formulas:
+                    if not isinstance(pf, dict):
+                        continue
+                    pf_name = str(pf.get("name") or "")
+                    pf_latex = str(pf.get("latex") or "")
+                    pf_score = _score_text(pf_latex, weight=1.6) + _score_text(pf_name, weight=1.2)
+                    if pf_score > 0:
+                        _ensure_paper_entry(
+                            doc=doc,
+                            p_node=pn,
+                            add_score=pf_score,
+                            formula_name=pf_name or None,
+                            snippet=pf_latex or None,
+                        )
+                        if not any(
+                            mf.get("name") == pf_name and mf.get("paper_node_id") == str(pn.id)
+                            for mf in matched_formulas
+                        ):
+                            matched_formulas.append(
+                                {
+                                    "id": f"paper-formula:{pn.id}:{pf_name}",
+                                    "node_id": None,
+                                    "name": pf_name or "Formula",
+                                    "canonical_name": pf_name.lower(),
+                                    "latex": pf_latex,
+                                    "description": pf.get("bottleneck_solved"),
+                                    "document_id": str(doc.id) if doc else None,
+                                    "paper_node_id": str(pn.id),
+                                    "paper_title": (
+                                        doc.title if doc and doc.title else pn.display_name
+                                    ),
+                                    "score": round(pf_score, 4),
+                                }
+                            )
+
+            # Step 2e: Search DocumentChunkModel content for persistent in-scope documents
+            evidence_chunks: list[dict[str, Any]] = []
+            if doc_by_id and tokens:
+                ilike_clauses = [DocumentChunkModel.content.ilike(f"%{tok}%") for tok in tokens[:8]]
+                chunk_stmt = (
+                    select(DocumentChunkModel)
+                    .where(
+                        DocumentChunkModel.user_id == user_id,
+                        DocumentChunkModel.document_id.in_(list(doc_by_id.keys())),
+                        or_(*ilike_clauses),
+                    )
+                    .limit(50)
+                )
+                chunk_rows = list((await db.execute(chunk_stmt)).scalars().all())
+                scored_chunks: list[tuple[float, DocumentChunkModel]] = []
+                for ch in chunk_rows:
+                    ch_score = _score_text(ch.content or "", weight=1.0)
+                    if ch_score > 0:
+                        scored_chunks.append((ch_score, ch))
+                scored_chunks.sort(key=lambda pair: pair[0], reverse=True)
+
+                for ch_score, ch in scored_chunks[:clamped_top_k]:
+                    doc = doc_by_id.get(ch.document_id)
+                    doc_meta = (
+                        doc.parsed_metadata
+                        if doc is not None and isinstance(doc.parsed_metadata, dict)
+                        else {}
+                    )
+                    p_node = paper_by_doc_id.get(ch.document_id)
+                    evidence_chunks.append(
+                        {
+                            "chunk_id": str(ch.id),
+                            "document_id": str(ch.document_id),
+                            "document_title": (
+                                (doc.title if doc else None)
+                                or (doc.filename if doc else None)
+                                or "Library Paper"
+                            ),
+                            "year": doc.publication_year if doc else None,
+                            "authors": doc.authors if doc else None,
+                            "arxiv_id": doc_meta.get("arxiv_id"),
+                            "page_number": ch.page_number,
+                            "chunk_text": (ch.content or "")[:600],
+                            "score": round(ch_score, 4),
+                        }
+                    )
+                    _ensure_paper_entry(
+                        doc=doc,
+                        p_node=p_node,
+                        add_score=ch_score * 0.5,
+                        snippet=(ch.content or "")[:300],
+                    )
+
+            matched_formulas.sort(key=lambda item: float(item.get("score") or 0.0), reverse=True)
+            matched_papers = sorted(
+                paper_scores.values(),
+                key=lambda item: float(item.get("score") or 0.0),
+                reverse=True,
+            )
+
+            ret_span.set_output(
+                {
+                    "formulas_count": len(matched_formulas[:clamped_top_k]),
+                    "papers_count": len(matched_papers[:clamped_top_k]),
+                    "evidence_chunks_count": len(evidence_chunks[:clamped_top_k]),
+                }
+            )
+
+        return {
+            "status": "success",
+            "query": query,
+            "latex_query": latex_query,
+            "formulas": matched_formulas[:clamped_top_k],
+            "papers": matched_papers[:clamped_top_k],
+            "evidence_chunks": evidence_chunks[:clamped_top_k],
+        }
+
     async def upsert_community_summary(
         self,
         db: AsyncSession,

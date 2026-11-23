@@ -1037,6 +1037,8 @@ async def chat_stream(
                 create_new_thread=request.create_new_thread,
                 active_skill=request.active_skill,
                 mentions=request.mentions,
+                attachment_ids=request.attachment_ids,
+                quotes=request.quotes,
             ):
                 ev_name = ev.get("event") or ev.get("type", "message")
                 ev_data = ev.get("data", {})

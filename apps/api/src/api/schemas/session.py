@@ -276,6 +276,9 @@ class SessionTurnItem(BaseModel):
     total_tokens: int = 0
     latency_ms: int = 0
     finish_reason: str = "stop"
+    quotes_metadata: list[dict[str, Any]] | None = None
+    attachments_metadata: list[dict[str, Any]] | None = None
+    follow_up_suggestions: list[str] | None = None
     created_at: datetime
     feedback: FeedbackSummary | None = None
 
@@ -327,6 +330,14 @@ class SessionChatMessageRequest(BaseModel):
             "Ngữ cảnh phản hồi tiêu cực tùy chọn để hướng dẫn thử lại ở mức system prompt "
             "(không lưu vào câu hỏi người dùng)"
         ),
+    )
+    attachment_ids: list[UUID] = Field(
+        default_factory=list,
+        description="Optional list of private chat image attachment IDs for this turn.",
+    )
+    quotes: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Optional list of quoted context items attached to this turn.",
     )
 
 

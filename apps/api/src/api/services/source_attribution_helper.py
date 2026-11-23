@@ -389,6 +389,113 @@ def extract_graph_attributions(
                     )
                 )
 
+        elif t_name == "search_formula_in_graph":
+            papers = res.get("papers") if isinstance(res.get("papers"), list) else []
+            paper_meta_by_doc: dict[str, dict[str, Any]] = {}
+            for p in papers:
+                if not isinstance(p, Mapping):
+                    continue
+                node_id = p.get("node_id") or p.get("id")
+                doc_id = p.get("document_id") or p.get("paper_id")
+                title = str(p.get("title") or p.get("name") or "").strip()
+                if not title and not doc_id and not node_id:
+                    continue
+                display_title = title or "Library Paper"
+                year = p.get("year") or p.get("publication_year")
+                authors = p.get("authors")
+                arxiv_id = p.get("arxiv_id")
+                if doc_id:
+                    paper_meta_by_doc[str(doc_id)] = {
+                        "title": display_title,
+                        "year": year,
+                        "authors": authors,
+                        "arxiv_id": arxiv_id,
+                    }
+                bibtex_key = p.get("bibtex_key")
+                bibtex_entry = p.get("bibtex_entry")
+                if not bibtex_key or not bibtex_entry:
+                    gen_key, gen_entry = build_bibtex_key_and_entry(
+                        title=display_title,
+                        authors=authors,
+                        year=year,
+                        fallback_id=str(doc_id or node_id or display_title),
+                        arxiv_id=str(arxiv_id) if arxiv_id else None,
+                    )
+                    bibtex_key = bibtex_key or gen_key
+                    bibtex_entry = bibtex_entry or gen_entry
+                dedup_id = str(doc_id or node_id or display_title).lower()
+                dedup_key = ("library_graph", dedup_id)
+                if dedup_key in seen_keys:
+                    continue
+                seen_keys.add(dedup_key)
+                attributions.append(
+                    build_source_attribution(
+                        id=f"graph:{node_id or doc_id or bibtex_key}",
+                        source_type="library_graph",
+                        title=display_title,
+                        year=year,
+                        document_id=str(doc_id) if doc_id else None,
+                        node_id=str(node_id) if node_id else None,
+                        arxiv_id=str(arxiv_id) if arxiv_id else None,
+                        snippet=p.get("snippet"),
+                        score=p.get("score"),
+                        bibtex_key=bibtex_key,
+                        bibtex_entry=bibtex_entry,
+                    )
+                )
+
+            raw_evidence = (
+                res.get("evidence_chunks") if isinstance(res.get("evidence_chunks"), list) else []
+            )
+            for ev in raw_evidence:
+                if not isinstance(ev, Mapping):
+                    continue
+                snippet = _clean_snippet(
+                    ev.get("chunk_text") or ev.get("content") or ev.get("excerpt")
+                )
+                if not snippet:
+                    continue
+                doc_id = ev.get("document_id")
+                chunk_id = ev.get("chunk_id") or ev.get("id")
+                doc_info = paper_meta_by_doc.get(str(doc_id), {}) if doc_id else {}
+                title = str(
+                    ev.get("document_title")
+                    or ev.get("title")
+                    or doc_info.get("title")
+                    or "Library Document"
+                ).strip()
+                year = ev.get("year") or ev.get("publication_year") or doc_info.get("year")
+                authors = ev.get("authors") or doc_info.get("authors")
+                arxiv_id = ev.get("arxiv_id") or doc_info.get("arxiv_id")
+                score = ev.get("score") if ev.get("score") is not None else ev.get("similarity")
+                bibtex_key, bibtex_entry = build_bibtex_key_and_entry(
+                    title=title,
+                    authors=authors,
+                    year=year,
+                    fallback_id=str(doc_id or chunk_id or title),
+                    arxiv_id=str(arxiv_id) if arxiv_id else None,
+                )
+                dedup_id = str(doc_id or chunk_id or snippet[:64]).lower()
+                dedup_key = ("library_pdf", dedup_id)
+                if dedup_key in seen_keys:
+                    continue
+                seen_keys.add(dedup_key)
+                attributions.append(
+                    build_source_attribution(
+                        id=f"pdf:{doc_id or chunk_id or bibtex_key}",
+                        source_type="library_pdf",
+                        title=title,
+                        year=year,
+                        document_id=str(doc_id) if doc_id else None,
+                        node_id=None,
+                        arxiv_id=str(arxiv_id) if arxiv_id else None,
+                        snippet=snippet,
+                        score=score,
+                        bibtex_key=bibtex_key,
+                        bibtex_entry=bibtex_entry,
+                    )
+                )
+
         elif t_name in ("search_academic_web_arxiv", "search_arxiv", "search_arxiv_live"):
             papers = res.get("papers") if isinstance(res.get("papers"), list) else []
             attributions.extend(_extract_arxiv_paper_attributions(papers, seen_keys))
