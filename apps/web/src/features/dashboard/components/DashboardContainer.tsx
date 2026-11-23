@@ -75,6 +75,7 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
     stopGeneration,
     resetChat,
     loadExistingSession,
+    replaceMessages,
     updateMessageFeedback,
   } = useStreamingChat({
     activeSessionId: effectiveSessionId,
@@ -558,6 +559,7 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
               onStopGeneration={stopGeneration}
               onUploadFile={handleFileUpload}
               onResetChat={resetChat}
+              onThreadMessagesSync={replaceMessages}
               onFeedbackChange={updateMessageFeedback}
               onRetryWithFeedback={handleRetryWithFeedback}
               sessionId={activeSession?.id || effectiveSessionId}

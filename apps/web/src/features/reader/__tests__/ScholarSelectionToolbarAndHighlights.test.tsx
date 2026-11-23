@@ -170,7 +170,9 @@ describe("ScholarSelectionMenu English Toolbar, Inline Translate, Multi-Color Hi
 
     // Select emerald swatch and click 1-click Highlight
     fireEvent.click(emeraldSwatch);
-    fireEvent.click(screen.getByRole("button", { name: /^Highlight$/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Highlight$/i }));
+    });
 
     expect(onSaveHighlightOrNote).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -358,6 +360,12 @@ describe("ScholarSelectionMenu English Toolbar, Inline Translate, Multi-Color Hi
     vi.spyOn(sessionHooks, "useUpdateSessionViewportMutation").mockReturnValue({ mutate: vi.fn(), mutateAsync: vi.fn() } as unknown as ReturnType<typeof sessionHooks.useUpdateSessionViewportMutation>);
     vi.spyOn(sessionHooks, "useUpdateSessionMetadataMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof sessionHooks.useUpdateSessionMetadataMutation>);
     vi.spyOn(sessionHooks, "useDeleteSessionMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof sessionHooks.useDeleteSessionMutation>);
+    const useNotesListSpy = vi.spyOn(noteHooks, "useNotesList").mockReturnValue({
+      data: { data: [] },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof noteHooks.useNotesList>);
     vi.spyOn(noteHooks, "useCreateNoteMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof noteHooks.useCreateNoteMutation>);
 
     render(
@@ -368,9 +376,96 @@ describe("ScholarSelectionMenu English Toolbar, Inline Translate, Multi-Color Hi
       </QueryClientProvider>
     );
 
+    expect(useNotesListSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        session_id: "session-1",
+        document_id: "doc-1",
+        per_page: 200,
+      }),
+      expect.objectContaining({ enabled: true })
+    );
+
     const readerPane = screen.getByTestId("paper-reader-container");
     fireEvent.contextMenu(readerPane, { clientX: 160, clientY: 180 });
 
     expect(screen.queryByTestId("academic-context-menu")).not.toBeInTheDocument();
+  });
+
+  it("6. Preserves Note popover & draft text on save rejection and ignores stale translation responses", async () => {
+    const failingSave = vi.fn().mockRejectedValue(new Error("Network 500"));
+    const onClearSelection = vi.fn();
+
+    render(
+      <ScholarSelectionMenu
+        selectedText="Layer normalization stabilizes hidden state dynamics."
+        coord={{ x: 240, y: 180 }}
+        pageNumber={3}
+        documentTitle="Attention Is All You Need"
+        onAddToNote={vi.fn()}
+        onSaveHighlightOrNote={failingSave}
+        onClearSelection={onClearSelection}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Note$/i }));
+    const textarea = screen.getByPlaceholderText(
+      "Write your note or key takeaway..."
+    ) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "Keep this important draft" } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
+    });
+
+    expect(screen.getByTestId("selection-note-popover")).toBeInTheDocument();
+    expect(screen.getByTestId("note-save-error")).toHaveTextContent("Network 500");
+    expect(textarea.value).toBe("Keep this important draft");
+    expect(onClearSelection).not.toHaveBeenCalled();
+  });
+
+  it("7. Ignores stale translation response if user picks a newer target language while an earlier translation is in flight", async () => {
+    let resolveFirst!: (val: string) => void;
+    let resolveSecond!: (val: string) => void;
+    const onTranslate = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            resolveFirst = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            resolveSecond = resolve;
+          })
+      );
+
+    render(
+      <ScholarSelectionMenu
+        selectedText="Positional encodings inject sequence order."
+        coord={{ x: 240, y: 180 }}
+        pageNumber={3}
+        documentTitle="Attention Is All You Need"
+        onAddToNote={vi.fn()}
+        onTranslate={onTranslate}
+        onClearSelection={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Translate/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Vietnamese" }));
+    fireEvent.click(screen.getByRole("button", { name: "English" }));
+
+    await act(async () => {
+      resolveSecond("Fresh English output");
+    });
+    expect(await screen.findByText("Fresh English output")).toBeInTheDocument();
+
+    await act(async () => {
+      resolveFirst("Stale Vietnamese output");
+    });
+    expect(screen.queryByText("Stale Vietnamese output")).not.toBeInTheDocument();
+    expect(screen.getByText("Fresh English output")).toBeInTheDocument();
   });
 });

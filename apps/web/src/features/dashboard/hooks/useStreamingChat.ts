@@ -682,6 +682,14 @@ export function useStreamingChat({
     []
   );
 
+  const replaceMessages = useCallback(
+    (nextMessages: ChatMessage[]) => {
+      stopGeneration();
+      setMessages(nextMessages);
+    },
+    [stopGeneration]
+  );
+
   return {
     messages,
     inputText,
@@ -691,6 +699,7 @@ export function useStreamingChat({
     stopGeneration,
     resetChat,
     loadExistingSession,
+    replaceMessages,
     updateMessageFeedback,
   };
 }

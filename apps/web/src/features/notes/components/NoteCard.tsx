@@ -61,12 +61,14 @@ export function NoteCard({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRefining, setIsRefining] = useState(false);
   const [refinedPreview, setRefinedPreview] = useState<string | null>(null);
+  const [cardError, setCardError] = useState<string | null>(null);
 
   const activeColor: HighlightColor = note.highlight_color || "amber";
 
   const handleSave = async () => {
-    if (!onUpdateNote) return;
+    if (!onUpdateNote || isSubmitting) return;
     setIsSubmitting(true);
+    setCardError(null);
     try {
       const parsedTags = editedTags
         .split(",")
@@ -81,27 +83,38 @@ export function NoteCard({
       );
       setRefinedPreview(null);
       setIsEditing(false);
-    } catch {
-      // Error handled by parent toast
+    } catch (err) {
+      setCardError(err instanceof Error ? err.message : "Could not save note.");
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleQuickColorChange = async (color: HighlightColor) => {
-    if (!onUpdateNote || color === activeColor) return;
-    await onUpdateNote(
-      note.id,
-      note.user_note || "",
-      note.tags,
-      note.version,
-      color
-    );
+    if (!onUpdateNote || color === activeColor || isSubmitting) return;
+    setIsSubmitting(true);
+    setCardError(null);
+    try {
+      await onUpdateNote(
+        note.id,
+        note.user_note || "",
+        note.tags,
+        note.version,
+        color
+      );
+    } catch (err) {
+      setCardError(
+        err instanceof Error ? err.message : "Could not update highlight color."
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleRefine = async () => {
     if (editedUserNote.trim().length < 8 || isRefining) return;
     setIsRefining(true);
+    setCardError(null);
     try {
       const refineFn = onRefineNote ?? notesApi.refineNote.bind(notesApi);
       const res = await refineFn({
@@ -109,8 +122,8 @@ export function NoteCard({
         draft_note: editedUserNote.trim(),
       });
       setRefinedPreview(res.refined_note);
-    } catch {
-      // Non-fatal
+    } catch (err) {
+      setCardError(err instanceof Error ? err.message : "Could not refine note.");
     } finally {
       setIsRefining(false);
     }
@@ -338,6 +351,15 @@ export function NoteCard({
               #{tag}
             </span>
           ))}
+        </div>
+      )}
+
+      {cardError && (
+        <div
+          data-testid="note-card-error"
+          className="p-2 rounded bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-[11px]"
+        >
+          {cardError}
         </div>
       )}
     </div>

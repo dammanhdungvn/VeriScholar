@@ -39,6 +39,7 @@ export function NotesPanelContainer({
     session_id: sessionId || undefined,
     document_id: !sessionId ? (documentId || undefined) : undefined,
     tag: searchTag.trim() || undefined,
+    per_page: 200,
   });
 
   const createMutation = useCreateNoteMutation();
@@ -49,15 +50,19 @@ export function NotesPanelContainer({
 
   const notes = useMemo(() => {
     const raw = notesData?.data || [];
-    if (!sessionId || !sessionDocumentIds || sessionDocumentIds.length === 0) {
+    if (!sessionId) {
       return raw;
     }
-    const allowedDocs = new Set(sessionDocumentIds);
-    return raw.filter(
-      (n) =>
-        n.session_id === sessionId ||
-        (n.document_id ? allowedDocs.has(n.document_id) : false)
-    );
+    const allowedDocs = new Set(sessionDocumentIds || []);
+    return raw.filter((n) => {
+      if (n.session_id) {
+        return n.session_id === sessionId;
+      }
+      if (allowedDocs.size > 0 && n.document_id) {
+        return allowedDocs.has(n.document_id);
+      }
+      return true;
+    });
   }, [notesData, sessionId, sessionDocumentIds]);
 
   const handleJumpToPage = (page: number, noteId: string) => {

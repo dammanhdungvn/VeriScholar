@@ -89,7 +89,7 @@ import {
   useUpdateSessionMetadataMutation,
   useDeleteSessionMutation,
 } from "@/features/sessions/hooks/useSessionsQuery";
-import { useCreateNoteMutation } from "@/features/notes/hooks/useNotesQuery";
+import { useNotesList, useCreateNoteMutation } from "@/features/notes/hooks/useNotesQuery";
 import { notesApi } from "@/features/notes/api/notesApi";
 import { documentsApi, type DocumentSummaryResponse } from "@/features/documents/api/documentsApi";
 import { discoveryApi, type ScholarlyPaper } from "@/features/discovery/api/discoveryApi";
@@ -109,6 +109,7 @@ interface DashboardWorkspaceProps {
   onStopGeneration: () => void;
   onUploadFile?: (file: File) => void;
   onResetChat: () => void;
+  onThreadMessagesSync?: (messages: ChatMessage[]) => void;
   onFeedbackChange?: (messageId: string, feedback: FeedbackSummary | null) => void;
   onRetryWithFeedback?: (
     message: ChatMessage,
@@ -136,6 +137,7 @@ export function DashboardWorkspace({
   onStopGeneration = () => {},
   onUploadFile,
   onResetChat = () => {},
+  onThreadMessagesSync,
   onFeedbackChange,
   onRetryWithFeedback,
   summary = null,
@@ -452,21 +454,34 @@ export function DashboardWorkspace({
   const addSessionDocMutation = useAddSessionDocumentMutation();
   const createNoteMutation = useCreateNoteMutation();
 
-  const { data: activeDocNotesData } = useQuery({
-    queryKey: ["notes", "list", { document_id: activeDocumentId || undefined }],
-    queryFn: () => notesApi.listNotes({ document_id: activeDocumentId! }),
-    enabled: Boolean(
-      activeDocumentId &&
-        activeDocumentId !== "doc-default" &&
-        typeof notesApi?.listNotes === "function"
-    ),
-    staleTime: 1000 * 30,
-  });
+  const { data: activeDocNotesData } = useNotesList(
+    {
+      session_id: effectiveSessionId || undefined,
+      document_id:
+        activeDocumentId && activeDocumentId !== "doc-default"
+          ? activeDocumentId
+          : undefined,
+      per_page: 200,
+    },
+    {
+      enabled: Boolean(
+        effectiveSessionId &&
+          activeDocumentId &&
+          activeDocumentId !== "doc-default"
+      ),
+    }
+  );
 
   const activeDocHighlights = useMemo(() => {
     const items = activeDocNotesData?.data || [];
     return items
-      .filter((n) => Array.isArray(n.bounding_boxes) && n.bounding_boxes.length > 0)
+      .filter(
+        (n) =>
+          Array.isArray(n.bounding_boxes) &&
+          n.bounding_boxes.length > 0 &&
+          (!n.document_id || n.document_id === activeDocumentId) &&
+          (!effectiveSessionId || !n.session_id || n.session_id === effectiveSessionId)
+      )
       .map((n) => ({
         id: n.id,
         page_number: n.page_number,
@@ -475,7 +490,7 @@ export function DashboardWorkspace({
         selected_text: n.selected_text,
         user_note: n.user_note,
       }));
-  }, [activeDocNotesData?.data]);
+  }, [activeDocNotesData?.data, activeDocumentId, effectiveSessionId]);
 
   const currentDocTitle =
     documentDetail?.title ||
@@ -997,14 +1012,6 @@ export function DashboardWorkspace({
     useDashboardStore.getState().setActiveReadingThreadId(activeThreadId);
   }, [activeThreadId]);
 
-  const wasGeneratingRef = useRef<boolean>(isGenerating);
-  useEffect(() => {
-    if (!wasGeneratingRef.current && isGenerating) {
-      setThreadMessages(null);
-    }
-    wasGeneratingRef.current = isGenerating;
-  }, [isGenerating]);
-
   useEffect(() => {
     if (urlThreadId && urlThreadId !== activeThreadId) {
       setActiveThreadId(urlThreadId);
@@ -1074,14 +1081,19 @@ export function DashboardWorkspace({
                 created_at: turn.created_at,
               });
             }
-            setThreadMessages(mapped);
+            if (onThreadMessagesSync) {
+              onThreadMessagesSync(mapped);
+              setThreadMessages(null);
+            } else {
+              setThreadMessages(mapped);
+            }
           }
         } catch {
           // Keep existing messages if fetch fails or is unmocked
         }
       }
     },
-    [effectiveSessionId, setSearchParams]
+    [effectiveSessionId, onThreadMessagesSync, setSearchParams]
   );
 
   const handleCreateReadingThread = useCallback(async () => {
@@ -1096,7 +1108,12 @@ export function DashboardWorkspace({
       if (created?.id) {
         setReadingThreads((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
         setActiveThreadId(created.id);
-        setThreadMessages([]);
+        if (onThreadMessagesSync) {
+          onThreadMessagesSync([]);
+          setThreadMessages(null);
+        } else {
+          setThreadMessages([]);
+        }
         setSearchParams((prev) => {
           const next = new URLSearchParams(prev);
           next.set("thread", created.id);
@@ -1109,7 +1126,7 @@ export function DashboardWorkspace({
     } catch (err) {
       console.error("Failed to create reading sub-thread:", err);
     }
-  }, [effectiveSessionId, onResetChat, queryClient, setSearchParams]);
+  }, [effectiveSessionId, onResetChat, onThreadMessagesSync, queryClient, setSearchParams]);
 
   const handleRenameReadingThread = useCallback(
     async (threadId: string, newTitle: string) => {

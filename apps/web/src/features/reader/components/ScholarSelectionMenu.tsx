@@ -108,9 +108,11 @@ export function ScholarSelectionMenu({
   const [isRefining, setIsRefining] = useState(false);
   const [refinedPreview, setRefinedPreview] = useState<string | null>(null);
   const [refineError, setRefineError] = useState<string | null>(null);
+  const [noteError, setNoteError] = useState<string | null>(null);
   const [isSavingNote, setIsSavingNote] = useState(false);
 
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const translationRequestSeqRef = useRef<number>(0);
 
   useEffect(() => {
     return () => {
@@ -121,6 +123,7 @@ export function ScholarSelectionMenu({
   }, []);
 
   useEffect(() => {
+    translationRequestSeqRef.current += 1;
     setActivePopover(null);
     setLangSearch("");
     setIsTranslating(false);
@@ -131,6 +134,7 @@ export function ScholarSelectionMenu({
     setIsRefining(false);
     setRefinedPreview(null);
     setRefineError(null);
+    setNoteError(null);
   }, [selectedText]);
 
   if (!selectedText || !coord) return null;
@@ -186,6 +190,7 @@ export function ScholarSelectionMenu({
   };
 
   const handleSelectLanguage = async (lang: string) => {
+    const requestSeq = ++translationRequestSeqRef.current;
     setTargetLang(lang);
     try {
       localStorage.setItem(TRANSLATE_LANG_STORAGE_KEY, lang);
@@ -197,19 +202,24 @@ export function ScholarSelectionMenu({
 
     if (!onTranslate) {
       setTranslationError("Translation service is unavailable.");
+      setIsTranslating(false);
       return;
     }
 
     setIsTranslating(true);
     try {
       const result = await onTranslate(selectedText, lang);
+      if (translationRequestSeqRef.current !== requestSeq) return;
       setTranslatedText(result);
     } catch (err) {
+      if (translationRequestSeqRef.current !== requestSeq) return;
       setTranslationError(
         err instanceof Error ? err.message : "Failed to translate excerpt."
       );
     } finally {
-      setIsTranslating(false);
+      if (translationRequestSeqRef.current === requestSeq) {
+        setIsTranslating(false);
+      }
     }
   };
 
@@ -226,21 +236,31 @@ export function ScholarSelectionMenu({
   };
 
   const handleSaveTranslationToNote = async () => {
-    if (!translatedText) return;
-    if (onSaveHighlightOrNote) {
-      await onSaveHighlightOrNote({
-        selectedText,
-        pageNumber,
-        bbox: bbox ?? null,
-        highlightColor: selectedColor,
-        userNote: `[${targetLang}] ${translatedText}`,
-        tags: ["translation"],
-      });
-    } else {
-      onAddToNote(selectedText, pageNumber, bbox ?? null);
+    if (!translatedText || isSavingNote) return;
+    setIsSavingNote(true);
+    setTranslationError(null);
+    try {
+      if (onSaveHighlightOrNote) {
+        await onSaveHighlightOrNote({
+          selectedText,
+          pageNumber,
+          bbox: bbox ?? null,
+          highlightColor: selectedColor,
+          userNote: `[${targetLang}] ${translatedText}`,
+          tags: ["translation"],
+        });
+      } else {
+        onAddToNote(selectedText, pageNumber, bbox ?? null);
+      }
+      setActivePopover(null);
+      onClearSelection();
+    } catch (err) {
+      setTranslationError(
+        err instanceof Error ? err.message : "Could not save translation to note."
+      );
+    } finally {
+      setIsSavingNote(false);
     }
-    setActivePopover(null);
-    onClearSelection();
   };
 
   const parseTags = (raw: string): string[] =>
@@ -251,8 +271,8 @@ export function ScholarSelectionMenu({
 
   const handleQuickHighlight = async () => {
     if (isSavingNote) return;
-    setActivePopover(null);
     setIsSavingNote(true);
+    setNoteError(null);
     try {
       if (onSaveHighlightOrNote) {
         await onSaveHighlightOrNote({
@@ -266,7 +286,12 @@ export function ScholarSelectionMenu({
       } else {
         onAddToNote(selectedText, pageNumber, bbox ?? null);
       }
+      setActivePopover(null);
       onClearSelection();
+    } catch (err) {
+      setNoteError(
+        err instanceof Error ? err.message : "Could not save highlight."
+      );
     } finally {
       setIsSavingNote(false);
     }
@@ -276,8 +301,8 @@ export function ScholarSelectionMenu({
     if (isSavingNote) return;
     const tags = parseTags(tagsInput);
     const trimmedNote = draftNote.trim();
-    setActivePopover(null);
     setIsSavingNote(true);
+    setNoteError(null);
     try {
       if (onSaveHighlightOrNote) {
         await onSaveHighlightOrNote({
@@ -294,7 +319,10 @@ export function ScholarSelectionMenu({
       setDraftNote("");
       setTagsInput("");
       setRefinedPreview(null);
+      setActivePopover(null);
       onClearSelection();
+    } catch (err) {
+      setNoteError(err instanceof Error ? err.message : "Could not save note.");
     } finally {
       setIsSavingNote(false);
     }
@@ -608,6 +636,15 @@ export function ScholarSelectionMenu({
           {refineError && (
             <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-[11px]">
               {refineError}
+            </div>
+          )}
+
+          {noteError && (
+            <div
+              data-testid="note-save-error"
+              className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-[11px]"
+            >
+              {noteError}
             </div>
           )}
 
