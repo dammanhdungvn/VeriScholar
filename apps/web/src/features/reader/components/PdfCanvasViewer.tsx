@@ -200,6 +200,7 @@ export function PdfCanvasViewer({
     const timeoutId = window.setTimeout(() => {
       if (isCancelled) return;
       console.warn("[PDF.js] Load timeout exceeded (12s) for:", fileUrl);
+      setPdfDoc(null);
       setLoadError(
         "Đã quá thời gian nạp tài liệu PDF (12s). Vui lòng thử tải lại hoặc kiểm tra kết nối mạng."
       );
@@ -221,6 +222,7 @@ export function PdfCanvasViewer({
         if (isCancelled) return;
         window.clearTimeout(timeoutId);
         console.error("[PDF.js] Failed to load document:", err);
+        setPdfDoc(null);
         setLoadError(
           err instanceof Error
             ? err.message
@@ -312,7 +314,7 @@ export function PdfCanvasViewer({
   // Execute case-insensitive in-PDF search across all pages with per-document text cache
   useEffect(() => {
     const trimmed = searchQuery.trim();
-    if (!pdfDoc || loadedUrl !== fileUrl || !trimmed) {
+    if (!pdfDoc || loadedUrl !== fileUrl || loadError || !trimmed) {
       setSearchMatches([]);
       setActiveMatchIdx(0);
       return;
@@ -371,7 +373,7 @@ export function PdfCanvasViewer({
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc, loadedUrl, fileUrl, documentId, searchQuery, navigateToPage]);
+  }, [pdfDoc, loadedUrl, fileUrl, loadError, documentId, searchQuery, navigateToPage]);
 
   const jumpToMatch = useCallback(
     (nextIndex: number) => {
