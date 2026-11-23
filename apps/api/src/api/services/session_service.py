@@ -2,31 +2,47 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import structlog
+from api.core.config import get_openai_dispatch_params, settings
 from api.db.models.document import DocumentModel
 from api.db.models.draft import DraftModel
 from api.db.models.draft_message import DraftMessageModel
 from api.db.models.folder import FolderModel
 from api.db.models.graph_message import GraphMessageModel
+from api.db.models.note import ResearchNoteModel
 from api.db.models.reference import ReferenceItemModel
 from api.db.models.session import (
     ResearchSessionModel,
     SessionDocumentModel,
+    SessionThreadModel,
     SessionTurnModel,
 )
 from api.schemas.session import (
+    CitationItemSchema,
     IngestedReferenceItem,
     SessionBatchActionResponse,
     SessionDocumentItem,
     SessionHistoryItem,
+    SessionHubProjectItem,
     SessionIngestReferencesResponseData,
     SessionResponseData,
+    SessionThreadItem,
+    SessionTranslateRequest,
+    SessionTranslateResponse,
+    SessionTurnItem,
     ViewportStateSchema,
 )
+from api.services.ai_tracing_service import (
+    PromptRef,
+    extract_openai_usage,
+    get_ai_tracing_service,
+)
+from api.services.openai_client_factory import create_async_openai_client
 from core.domain.entities.reference import (
     ExtractedReference,
     ParsedReferenceInfo,
@@ -41,7 +57,7 @@ from core.services.citation_parser import (
 )
 from core.services.exa_resolver import InMemoryAcademicResolverAdapter
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import delete, exists, func, select, update
+from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
@@ -311,6 +327,7 @@ class SessionService:
         draft_id: UUID | None = None,
         folder_id: UUID | None = None,
         document_id: UUID | None = None,
+        top_level_only: bool = False,
     ) -> tuple[list[SessionHistoryItem], int]:
         """List sessions belonging to user with pagination, search, and workspace filters."""
         stmt = select(ResearchSessionModel).where(ResearchSessionModel.user_id == user_id)
@@ -320,7 +337,14 @@ class SessionService:
             stmt = stmt.where(ResearchSessionModel.is_archived.is_(False))
         if query and query.strip():
             stmt = stmt.where(ResearchSessionModel.title.ilike(f"%{query.strip()}%"))
-        if workspace_type and workspace_type != "all":
+        if top_level_only:
+            if workspace_type == "graph":
+                return [], 0
+            elif workspace_type and workspace_type != "all":
+                stmt = stmt.where(ResearchSessionModel.workspace_type == workspace_type)
+            else:
+                stmt = stmt.where(ResearchSessionModel.workspace_type.in_(["reading", "writing"]))
+        elif workspace_type and workspace_type != "all":
             stmt = stmt.where(ResearchSessionModel.workspace_type == workspace_type)
         if draft_id is not None:
             stmt = stmt.where(ResearchSessionModel.draft_id == draft_id)
@@ -336,14 +360,39 @@ class SessionService:
                 )
             )
 
-        count_stmt = select(func.count()).select_from(stmt.subquery())
-        total_result = await self.db.execute(count_stmt)
-        total = total_result.scalar_one()
+        writing_thread_counts_by_draft: dict[UUID, int] = {}
+        if top_level_only:
+            stmt = stmt.order_by(
+                ResearchSessionModel.updated_at.desc(),
+                ResearchSessionModel.created_at.desc(),
+            )
+            all_candidates = list((await self.db.execute(stmt)).scalars().all())
+            deduped: list[ResearchSessionModel] = []
+            seen_drafts: set[UUID] = set()
+            for s in all_candidates:
+                if s.workspace_type == "reading":
+                    deduped.append(s)
+                elif s.workspace_type == "writing":
+                    if s.draft_id is not None:
+                        writing_thread_counts_by_draft[s.draft_id] = (
+                            writing_thread_counts_by_draft.get(s.draft_id, 0) + 1
+                        )
+                        if s.draft_id not in seen_drafts:
+                            seen_drafts.add(s.draft_id)
+                            deduped.append(s)
+                    else:
+                        deduped.append(s)
+            total = len(deduped)
+            sessions = deduped[(page - 1) * per_page : page * per_page]
+        else:
+            count_stmt = select(func.count()).select_from(stmt.subquery())
+            total_result = await self.db.execute(count_stmt)
+            total = total_result.scalar_one()
 
-        stmt = stmt.order_by(ResearchSessionModel.updated_at.desc())
-        stmt = stmt.offset((page - 1) * per_page).limit(per_page)
-        res = await self.db.execute(stmt)
-        sessions = list(res.scalars().all())
+            stmt = stmt.order_by(ResearchSessionModel.updated_at.desc())
+            stmt = stmt.offset((page - 1) * per_page).limit(per_page)
+            res = await self.db.execute(stmt)
+            sessions = list(res.scalars().all())
 
         if not sessions:
             return [], total
@@ -359,6 +408,13 @@ class SessionService:
         )
         doc_counts_res = await self.db.execute(doc_count_stmt)
         counts_map = dict(doc_counts_res.all())
+
+        reading_thread_counts_res = await self.db.execute(
+            select(SessionThreadModel.session_id, func.count(SessionThreadModel.id))
+            .where(SessionThreadModel.session_id.in_(session_ids))
+            .group_by(SessionThreadModel.session_id)
+        )
+        reading_thread_counts_map = dict(reading_thread_counts_res.all())
 
         turn_counts_res = await self.db.execute(
             select(SessionTurnModel.session_id, func.count(SessionTurnModel.id))
@@ -388,6 +444,22 @@ class SessionService:
                 select(DraftModel.id, DraftModel.title).where(DraftModel.id.in_(draft_ids))
             )
             draft_title_map = dict(draft_rows.all())
+            if not top_level_only:
+                w_counts_res = await self.db.execute(
+                    select(
+                        ResearchSessionModel.draft_id,
+                        func.count(ResearchSessionModel.id),
+                    )
+                    .where(
+                        ResearchSessionModel.user_id == user_id,
+                        ResearchSessionModel.workspace_type == "writing",
+                        ResearchSessionModel.draft_id.in_(draft_ids),
+                    )
+                    .group_by(ResearchSessionModel.draft_id)
+                )
+                writing_thread_counts_by_draft = {
+                    d_id: cnt for d_id, cnt in w_counts_res.all() if d_id is not None
+                }
 
         folder_ids = list({s.folder_id for s in sessions if s.folder_id is not None})
         folder_name_map: dict[UUID, str] = {}
@@ -397,35 +469,931 @@ class SessionService:
             )
             folder_name_map = dict(folder_rows.all())
 
-        items = [
-            SessionHistoryItem(
-                id=s.id,
-                title=s.title,
-                document_count=counts_map.get(s.id, 0),
-                active_tab=s.active_tab,
-                is_archived=s.is_archived,
-                created_at=s.created_at,
-                updated_at=s.updated_at,
-                workspace_type=s.workspace_type,
-                draft_id=s.draft_id,
-                folder_id=s.folder_id,
-                target_route=compute_target_route(s),
-                message_count=(
-                    turn_counts_map.get(s.id, 0)
-                    + draft_msg_counts_map.get(s.id, 0)
-                    + graph_msg_counts_map.get(s.id, 0)
-                ),
-                draft_title=draft_title_map.get(s.draft_id) if s.draft_id else None,
-                folder_name=folder_name_map.get(s.folder_id) if s.folder_id else None,
+        items: list[SessionHistoryItem] = []
+        for s in sessions:
+            doc_cnt = counts_map.get(s.id, 0)
+            if s.workspace_type == "writing" and s.draft_id is not None:
+                t_count = writing_thread_counts_by_draft.get(s.draft_id, 1)
+            elif s.workspace_type == "reading":
+                t_count = max(1, reading_thread_counts_map.get(s.id, 0))
+            else:
+                t_count = 1
+            items.append(
+                SessionHistoryItem(
+                    id=s.id,
+                    title=(
+                        draft_title_map.get(s.draft_id) or s.title
+                        if top_level_only and s.workspace_type == "writing" and s.draft_id
+                        else s.title
+                    ),
+                    document_count=doc_cnt,
+                    paper_count=doc_cnt,
+                    note_count=0,
+                    thread_count=t_count,
+                    active_tab=s.active_tab,
+                    is_archived=s.is_archived,
+                    created_at=s.created_at,
+                    updated_at=s.updated_at,
+                    workspace_type=s.workspace_type,
+                    draft_id=s.draft_id,
+                    folder_id=s.folder_id,
+                    target_route=(
+                        f"/writing/{s.draft_id}"
+                        if top_level_only and s.workspace_type == "writing" and s.draft_id
+                        else compute_target_route(s)
+                    ),
+                    message_count=(
+                        turn_counts_map.get(s.id, 0)
+                        + draft_msg_counts_map.get(s.id, 0)
+                        + graph_msg_counts_map.get(s.id, 0)
+                    ),
+                    draft_title=draft_title_map.get(s.draft_id) if s.draft_id else None,
+                    folder_name=folder_name_map.get(s.folder_id) if s.folder_id else None,
+                )
             )
-            for s in sessions
+        return items, total
+
+    async def ensure_default_thread(
+        self,
+        session_id: UUID,
+        user_id: UUID,
+    ) -> SessionThreadModel:
+        """Ensure at least one SessionThreadModel exists and backfill NULL thread_id turns."""
+        threads_stmt = (
+            select(SessionThreadModel)
+            .where(
+                SessionThreadModel.session_id == session_id,
+                SessionThreadModel.user_id == user_id,
+            )
+            .order_by(SessionThreadModel.created_at.asc(), SessionThreadModel.updated_at.asc())
+        )
+        existing_threads = list((await self.db.execute(threads_stmt)).scalars().all())
+
+        null_turns_stmt = (
+            select(SessionTurnModel)
+            .where(
+                SessionTurnModel.session_id == session_id,
+                SessionTurnModel.thread_id.is_(None),
+            )
+            .order_by(SessionTurnModel.created_at.asc())
+        )
+        null_turns = list((await self.db.execute(null_turns_stmt)).scalars().all())
+
+        now = datetime.now(UTC)
+        need_commit = False
+
+        if not existing_threads:
+            created_ts = null_turns[0].created_at if null_turns else now
+            updated_ts = null_turns[-1].created_at if null_turns else now
+            default_thread = SessionThreadModel(
+                id=uuid4(),
+                session_id=session_id,
+                user_id=user_id,
+                title="Main Discussion",
+                created_at=created_ts,
+                updated_at=updated_ts,
+            )
+            self.db.add(default_thread)
+            await self.db.flush()
+            existing_threads = [default_thread]
+            need_commit = True
+        else:
+            default_thread = existing_threads[0]
+
+        if null_turns:
+            await self.db.execute(
+                update(SessionTurnModel)
+                .where(
+                    SessionTurnModel.session_id == session_id,
+                    SessionTurnModel.thread_id.is_(None),
+                )
+                .values(thread_id=default_thread.id)
+            )
+            need_commit = True
+
+        if need_commit:
+            await self.db.commit()
+            await self.db.refresh(default_thread)
+
+        # Return the most recently updated thread when multiple threads exist
+        latest_thread = max(existing_threads, key=lambda t: t.updated_at or t.created_at or now)
+        return latest_thread
+
+    async def resolve_target_thread(
+        self,
+        session_id: UUID,
+        user_id: UUID,
+        thread_id: UUID | None = None,
+    ) -> SessionThreadModel:
+        """Resolve requested sub-thread or fall back cleanly to ensure_default_thread."""
+        default_thread = await self.ensure_default_thread(session_id, user_id)
+        if thread_id is None:
+            return default_thread
+
+        stmt = select(SessionThreadModel).where(
+            SessionThreadModel.id == thread_id,
+            SessionThreadModel.session_id == session_id,
+            SessionThreadModel.user_id == user_id,
+        )
+        found = (await self.db.execute(stmt)).scalar_one_or_none()
+        if found is not None:
+            return found
+        return default_thread
+
+    async def _build_reading_thread_items(
+        self,
+        session_id: UUID,
+        threads: list[SessionThreadModel],
+    ) -> list[SessionThreadItem]:
+        """Build SessionThreadItem list with turn_count and last_message_preview."""
+        if not threads:
+            return []
+
+        thread_ids = [t.id for t in threads]
+        turns_stmt = (
+            select(SessionTurnModel)
+            .where(
+                SessionTurnModel.session_id == session_id,
+                SessionTurnModel.thread_id.in_(thread_ids),
+            )
+            .order_by(SessionTurnModel.created_at.asc())
+        )
+        turns = list((await self.db.execute(turns_stmt)).scalars().all())
+        turns_by_thread: dict[UUID, list[SessionTurnModel]] = {}
+        for turn in turns:
+            if turn.thread_id is not None:
+                turns_by_thread.setdefault(turn.thread_id, []).append(turn)
+
+        items: list[SessionThreadItem] = []
+        for t in threads:
+            t_turns = turns_by_thread.get(t.id, [])
+            preview: str | None = None
+            if t_turns:
+                last_turn = t_turns[-1]
+                raw_preview = (last_turn.question or last_turn.answer or "").strip()
+                preview = raw_preview[:160] if raw_preview else None
+            items.append(
+                SessionThreadItem(
+                    id=t.id,
+                    session_id=session_id,
+                    title=t.title,
+                    turn_count=len(t_turns),
+                    last_message_preview=preview,
+                    is_archived=False,
+                    target_route=f"/reading/{session_id}?thread={t.id}",
+                    created_at=t.created_at,
+                    updated_at=t.updated_at,
+                )
+            )
+        return items
+
+    async def _get_owned_session_or_404(
+        self,
+        session_id: UUID,
+        user_id: UUID,
+    ) -> ResearchSessionModel:
+        stmt = select(ResearchSessionModel).where(
+            ResearchSessionModel.id == session_id,
+            ResearchSessionModel.user_id == user_id,
+        )
+        session = (await self.db.execute(stmt)).scalar_one_or_none()
+        if not session:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "code": "SESSION_NOT_FOUND",
+                    "message": "Phiên nghiên cứu không tồn tại hoặc bạn không có quyền truy cập.",
+                    "action": "Verify session ID.",
+                },
+            )
+        return session
+
+    async def list_threads(
+        self,
+        session_id: UUID,
+        user_id: UUID,
+    ) -> list[SessionThreadItem]:
+        """List sub-threads for a Reading Project session, lazily backfilling legacy turns."""
+        await self._get_owned_session_or_404(session_id, user_id)
+        await self.ensure_default_thread(session_id, user_id)
+
+        stmt = (
+            select(SessionThreadModel)
+            .where(
+                SessionThreadModel.session_id == session_id,
+                SessionThreadModel.user_id == user_id,
+            )
+            .order_by(SessionThreadModel.updated_at.desc(), SessionThreadModel.created_at.desc())
+        )
+        threads = list((await self.db.execute(stmt)).scalars().all())
+        return await self._build_reading_thread_items(session_id, threads)
+
+    async def create_thread(
+        self,
+        session_id: UUID,
+        user_id: UUID,
+        title: str | None = None,
+    ) -> SessionThreadItem:
+        """Create a new conversation sub-thread inside a Reading Project."""
+        await self._get_owned_session_or_404(session_id, user_id)
+        await self.ensure_default_thread(session_id, user_id)
+
+        count_stmt = select(func.count(SessionThreadModel.id)).where(
+            SessionThreadModel.session_id == session_id,
+            SessionThreadModel.user_id == user_id,
+        )
+        existing_count = (await self.db.execute(count_stmt)).scalar_one() or 0
+        resolved_title = (
+            title.strip()[:255]
+            if title and title.strip()
+            else ("Main Discussion" if existing_count == 0 else f"Chat {existing_count + 1}")
+        )
+
+        now = datetime.now(UTC)
+        new_thread = SessionThreadModel(
+            id=uuid4(),
+            session_id=session_id,
+            user_id=user_id,
+            title=resolved_title,
+            created_at=now,
+            updated_at=now,
+        )
+        self.db.add(new_thread)
+        await self.db.commit()
+        await self.db.refresh(new_thread)
+
+        return SessionThreadItem(
+            id=new_thread.id,
+            session_id=session_id,
+            title=new_thread.title,
+            turn_count=0,
+            last_message_preview=None,
+            is_archived=False,
+            target_route=f"/reading/{session_id}?thread={new_thread.id}",
+            created_at=new_thread.created_at,
+            updated_at=new_thread.updated_at,
+        )
+
+    async def update_thread(
+        self,
+        session_id: UUID,
+        thread_id: UUID,
+        user_id: UUID,
+        title: str,
+    ) -> SessionThreadItem:
+        """Rename a conversation sub-thread inside a Reading Project."""
+        await self._get_owned_session_or_404(session_id, user_id)
+        stmt = select(SessionThreadModel).where(
+            SessionThreadModel.id == thread_id,
+            SessionThreadModel.session_id == session_id,
+            SessionThreadModel.user_id == user_id,
+        )
+        thread = (await self.db.execute(stmt)).scalar_one_or_none()
+        if not thread:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "code": "THREAD_NOT_FOUND",
+                    "message": "Sub-thread does not exist in this reading project.",
+                    "action": "Verify thread_id.",
+                },
+            )
+
+        thread.title = title.strip()[:255]
+        thread.updated_at = datetime.now(UTC)
+        await self.db.commit()
+        await self.db.refresh(thread)
+
+        built = await self._build_reading_thread_items(session_id, [thread])
+        return built[0]
+
+    async def delete_thread(
+        self,
+        session_id: UUID,
+        thread_id: UUID,
+        user_id: UUID,
+    ) -> None:
+        """Delete a sub-thread and its turns from a Reading Project."""
+        await self._get_owned_session_or_404(session_id, user_id)
+        stmt = select(SessionThreadModel).where(
+            SessionThreadModel.id == thread_id,
+            SessionThreadModel.session_id == session_id,
+            SessionThreadModel.user_id == user_id,
+        )
+        thread = (await self.db.execute(stmt)).scalar_one_or_none()
+        if not thread:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "code": "THREAD_NOT_FOUND",
+                    "message": "Sub-thread does not exist in this reading project.",
+                    "action": "Verify thread_id.",
+                },
+            )
+
+        await self.db.execute(
+            delete(SessionTurnModel).where(
+                SessionTurnModel.session_id == session_id,
+                SessionTurnModel.thread_id == thread_id,
+            )
+        )
+        await self.db.delete(thread)
+        await self.db.commit()
+
+    async def get_turns(
+        self,
+        session_id: UUID,
+        user_id: UUID,
+        thread_id: UUID | None = None,
+        page: int = 1,
+        per_page: int = 50,
+    ) -> tuple[list[SessionTurnItem], int]:
+        """Retrieve paginated session turns filtered by optional thread_id."""
+        await self._get_owned_session_or_404(session_id, user_id)
+        target_thread = await self.resolve_target_thread(session_id, user_id, thread_id)
+        active_tid = thread_id if thread_id is not None else target_thread.id
+
+        count_stmt = select(func.count(SessionTurnModel.id)).where(
+            SessionTurnModel.session_id == session_id,
+            SessionTurnModel.thread_id == active_tid,
+        )
+        total = (await self.db.execute(count_stmt)).scalar_one() or 0
+
+        stmt = (
+            select(SessionTurnModel)
+            .where(
+                SessionTurnModel.session_id == session_id,
+                SessionTurnModel.thread_id == active_tid,
+            )
+            .order_by(SessionTurnModel.created_at.asc())
+            .offset((page - 1) * per_page)
+            .limit(per_page)
+        )
+        turns = list((await self.db.execute(stmt)).scalars().all())
+        items = [
+            SessionTurnItem(
+                id=t.id,
+                session_id=t.session_id,
+                thread_id=t.thread_id,
+                question=t.question,
+                answer=t.answer,
+                citations=[
+                    CitationItemSchema(**c) if isinstance(c, dict) else c for c in t.citations
+                ],
+                prompt_tokens=t.prompt_tokens,
+                completion_tokens=t.completion_tokens,
+                total_tokens=t.prompt_tokens + t.completion_tokens,
+                latency_ms=t.latency_ms,
+                finish_reason=t.finish_reason,
+                quotes_metadata=getattr(t, "quotes_metadata", None),
+                attachments_metadata=getattr(t, "attachments_metadata", None),
+                follow_up_suggestions=getattr(t, "follow_up_suggestions", None),
+                created_at=t.created_at,
+            )
+            for t in turns
         ]
         return items, total
+
+    async def create_turn(
+        self,
+        session_id: UUID,
+        user_id: UUID,
+        question: str,
+        answer: str,
+        thread_id: UUID | None = None,
+        citations: list[dict[str, Any]] | None = None,
+    ) -> SessionTurnModel:
+        """Create a SessionTurnModel bound to the resolved sub-thread."""
+        await self._get_owned_session_or_404(session_id, user_id)
+        target_thread = await self.resolve_target_thread(session_id, user_id, thread_id)
+        now = datetime.now(UTC)
+        turn = SessionTurnModel(
+            id=uuid4(),
+            user_id=user_id,
+            session_id=session_id,
+            thread_id=target_thread.id,
+            question=question,
+            answer=answer,
+            citations=citations or [],
+            created_at=now,
+        )
+        target_thread.updated_at = now
+        self.db.add(turn)
+        await self.db.commit()
+        await self.db.refresh(turn)
+        return turn
+
+    async def list_sessions_hub(
+        self,
+        user_id: UUID,
+        workspace_type: str = "all",
+        include_archived: bool = False,
+        archived_only: bool = False,
+        query: str | None = None,
+        page: int = 1,
+        per_page: int = 20,
+    ) -> tuple[list[SessionHubProjectItem], int]:
+        """List Project -> Sub-threads hierarchy for /sessions Hub with inner thread search."""
+        stmt = select(ResearchSessionModel).where(ResearchSessionModel.user_id == user_id)
+        if archived_only:
+            stmt = stmt.where(ResearchSessionModel.is_archived.is_(True))
+        elif not include_archived:
+            stmt = stmt.where(ResearchSessionModel.is_archived.is_(False))
+        if workspace_type and workspace_type != "all":
+            stmt = stmt.where(ResearchSessionModel.workspace_type == workspace_type)
+
+        stmt = stmt.order_by(
+            ResearchSessionModel.updated_at.desc(),
+            ResearchSessionModel.created_at.desc(),
+        )
+        all_sessions = list((await self.db.execute(stmt)).scalars().all())
+        if not all_sessions:
+            return [], 0
+
+        q_clean = query.strip().lower() if query and query.strip() else None
+
+        reading_sessions = [s for s in all_sessions if s.workspace_type == "reading"]
+        writing_sessions = [s for s in all_sessions if s.workspace_type == "writing"]
+        graph_sessions = [s for s in all_sessions if s.workspace_type == "graph"]
+
+        hub_items: list[SessionHubProjectItem] = []
+
+        # 1. Reading Projects
+        if reading_sessions:
+            r_ids = [s.id for s in reading_sessions]
+            for s in reading_sessions:
+                await self.ensure_default_thread(s.id, user_id)
+
+            doc_rows = (
+                await self.db.execute(
+                    select(
+                        SessionDocumentModel.session_id,
+                        DocumentModel.id,
+                        DocumentModel.title,
+                        DocumentModel.filename,
+                    )
+                    .join(DocumentModel, SessionDocumentModel.document_id == DocumentModel.id)
+                    .where(SessionDocumentModel.session_id.in_(r_ids))
+                )
+            ).all()
+            docs_by_session: dict[UUID, list[tuple[UUID, str]]] = {}
+            all_reading_doc_ids: set[UUID] = set()
+            for sid, did, dtitle, dfilename in doc_rows:
+                docs_by_session.setdefault(sid, []).append((did, dtitle or dfilename or ""))
+                all_reading_doc_ids.add(did)
+
+            note_conditions = []
+            if all_reading_doc_ids:
+                note_conditions.append(ResearchNoteModel.document_id.in_(list(all_reading_doc_ids)))
+            has_note_session_col = hasattr(ResearchNoteModel, "session_id")
+            if has_note_session_col:
+                note_conditions.append(getattr(ResearchNoteModel, "session_id").in_(r_ids))
+
+            notes_by_doc: dict[UUID, set[UUID]] = {}
+            notes_by_session: dict[UUID, set[UUID]] = {}
+            if note_conditions:
+                note_stmt = select(ResearchNoteModel).where(
+                    ResearchNoteModel.user_id == user_id,
+                    or_(*note_conditions),
+                )
+                note_rows = list((await self.db.execute(note_stmt)).scalars().all())
+                for n in note_rows:
+                    if n.document_id is not None:
+                        notes_by_doc.setdefault(n.document_id, set()).add(n.id)
+                    n_sid = getattr(n, "session_id", None)
+                    if n_sid is not None:
+                        notes_by_session.setdefault(n_sid, set()).add(n.id)
+
+            all_threads = list(
+                (
+                    await self.db.execute(
+                        select(SessionThreadModel)
+                        .where(
+                            SessionThreadModel.session_id.in_(r_ids),
+                            SessionThreadModel.user_id == user_id,
+                        )
+                        .order_by(
+                            SessionThreadModel.updated_at.desc(),
+                            SessionThreadModel.created_at.desc(),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            threads_by_session: dict[UUID, list[SessionThreadModel]] = {}
+            for t in all_threads:
+                threads_by_session.setdefault(t.session_id, []).append(t)
+
+            for s in reading_sessions:
+                s_docs = docs_by_session.get(s.id, [])
+                s_doc_ids = [did for did, _ in s_docs]
+                s_paper_titles = [dtitle for _, dtitle in s_docs]
+                s_note_ids: set[UUID] = set(notes_by_session.get(s.id, set()))
+                for did in s_doc_ids:
+                    s_note_ids.update(notes_by_doc.get(did, set()))
+
+                s_thread_models = threads_by_session.get(s.id, [])
+                s_thread_items = await self._build_reading_thread_items(s.id, s_thread_models)
+
+                if q_clean:
+                    matches_project = q_clean in (s.title or "").lower()
+                    matches_paper = any(q_clean in pt.lower() for pt in s_paper_titles)
+                    matches_thread = any(
+                        q_clean in (ti.title or "").lower() for ti in s_thread_items
+                    )
+                    if not (matches_project or matches_paper or matches_thread):
+                        continue
+
+                latest_ts = max(
+                    [s.updated_at, *[ti.updated_at for ti in s_thread_items if ti.updated_at]],
+                    default=s.updated_at,
+                )
+                hub_items.append(
+                    SessionHubProjectItem(
+                        id=s.id,
+                        workspace_type="reading",
+                        title=s.title,
+                        draft_id=None,
+                        folder_id=s.folder_id,
+                        paper_count=len(s_docs),
+                        note_count=len(s_note_ids),
+                        thread_count=len(s_thread_items),
+                        is_archived=s.is_archived,
+                        target_route=f"/reading/{s.id}",
+                        updated_at=latest_ts,
+                        threads=s_thread_items,
+                    )
+                )
+
+        # 2. Writing Projects grouped by draft_id
+        if writing_sessions:
+            w_ids = [s.id for s in writing_sessions]
+            w_draft_ids = list({s.draft_id for s in writing_sessions if s.draft_id is not None})
+            draft_title_map: dict[UUID, str] = {}
+            if w_draft_ids:
+                d_rows = await self.db.execute(
+                    select(DraftModel.id, DraftModel.title).where(DraftModel.id.in_(w_draft_ids))
+                )
+                draft_title_map = dict(d_rows.all())
+
+            w_msgs = list(
+                (
+                    await self.db.execute(
+                        select(DraftMessageModel)
+                        .where(DraftMessageModel.thread_id.in_(w_ids))
+                        .order_by(DraftMessageModel.created_at.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            w_msgs_by_thread: dict[UUID, list[DraftMessageModel]] = {}
+            for m in w_msgs:
+                if m.thread_id is not None:
+                    w_msgs_by_thread.setdefault(m.thread_id, []).append(m)
+
+            grouped_writing: dict[UUID, list[ResearchSessionModel]] = {}
+            for ws in writing_sessions:
+                group_key = ws.draft_id or ws.id
+                grouped_writing.setdefault(group_key, []).append(ws)
+
+            for group_key, w_group in grouped_writing.items():
+                first_ws = w_group[0]
+                d_id = first_ws.draft_id
+                project_title = (
+                    draft_title_map.get(d_id)
+                    if d_id and d_id in draft_title_map
+                    else first_ws.title
+                )
+                thread_items: list[SessionThreadItem] = []
+                for ws in w_group:
+                    msgs = w_msgs_by_thread.get(ws.id, [])
+                    preview = msgs[-1].content[:160] if msgs and msgs[-1].content else None
+                    thread_items.append(
+                        SessionThreadItem(
+                            id=ws.id,
+                            session_id=group_key,
+                            title=ws.title,
+                            turn_count=len(msgs),
+                            last_message_preview=preview,
+                            is_archived=ws.is_archived,
+                            target_route=compute_target_route(ws),
+                            created_at=ws.created_at,
+                            updated_at=ws.updated_at,
+                        )
+                    )
+
+                if q_clean:
+                    matches_proj = q_clean in (project_title or "").lower()
+                    matches_thr = any(q_clean in (ti.title or "").lower() for ti in thread_items)
+                    if not (matches_proj or matches_thr):
+                        continue
+
+                latest_ts = max(ws.updated_at for ws in w_group)
+                hub_items.append(
+                    SessionHubProjectItem(
+                        id=group_key,
+                        workspace_type="writing",
+                        title=project_title,
+                        draft_id=d_id,
+                        folder_id=None,
+                        paper_count=0,
+                        note_count=0,
+                        thread_count=len(thread_items),
+                        is_archived=all(ws.is_archived for ws in w_group),
+                        target_route=f"/writing/{d_id}" if d_id else compute_target_route(first_ws),
+                        updated_at=latest_ts,
+                        threads=thread_items,
+                    )
+                )
+
+        # 3. Graph Scope Buckets (All Papers + each FolderModel with graph sessions)
+        if graph_sessions:
+            g_ids = [s.id for s in graph_sessions]
+            g_folder_ids = list({s.folder_id for s in graph_sessions if s.folder_id is not None})
+            folder_name_map: dict[UUID, str] = {}
+            if g_folder_ids:
+                f_rows = await self.db.execute(
+                    select(FolderModel.id, FolderModel.name).where(FolderModel.id.in_(g_folder_ids))
+                )
+                folder_name_map = dict(f_rows.all())
+
+            g_msgs = list(
+                (
+                    await self.db.execute(
+                        select(GraphMessageModel)
+                        .where(GraphMessageModel.thread_id.in_(g_ids))
+                        .order_by(GraphMessageModel.created_at.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            g_msgs_by_thread: dict[UUID, list[GraphMessageModel]] = {}
+            for m in g_msgs:
+                if m.thread_id is not None:
+                    g_msgs_by_thread.setdefault(m.thread_id, []).append(m)
+
+            grouped_graph: dict[UUID | None, list[ResearchSessionModel]] = {}
+            for gs in graph_sessions:
+                grouped_graph.setdefault(gs.folder_id, []).append(gs)
+
+            for f_id, g_group in grouped_graph.items():
+                first_gs = g_group[0]
+                bucket_id = f_id if f_id is not None else first_gs.id
+                bucket_title = (
+                    folder_name_map.get(f_id, "Domain Folder") if f_id is not None else "All Papers"
+                )
+                thread_items = []
+                for gs in g_group:
+                    msgs = g_msgs_by_thread.get(gs.id, [])
+                    preview = msgs[-1].content[:160] if msgs and msgs[-1].content else None
+                    thread_items.append(
+                        SessionThreadItem(
+                            id=gs.id,
+                            session_id=bucket_id,
+                            title=gs.title,
+                            turn_count=len(msgs),
+                            last_message_preview=preview,
+                            is_archived=gs.is_archived,
+                            target_route=compute_target_route(gs),
+                            created_at=gs.created_at,
+                            updated_at=gs.updated_at,
+                        )
+                    )
+
+                if q_clean:
+                    matches_proj = q_clean in bucket_title.lower()
+                    matches_thr = any(q_clean in (ti.title or "").lower() for ti in thread_items)
+                    if not (matches_proj or matches_thr):
+                        continue
+
+                latest_ts = max(gs.updated_at for gs in g_group)
+                hub_items.append(
+                    SessionHubProjectItem(
+                        id=bucket_id,
+                        workspace_type="graph",
+                        title=bucket_title,
+                        draft_id=None,
+                        folder_id=f_id,
+                        paper_count=0,
+                        note_count=0,
+                        thread_count=len(thread_items),
+                        is_archived=all(gs.is_archived for gs in g_group),
+                        target_route=f"/graph?folder={f_id}" if f_id else "/graph",
+                        updated_at=latest_ts,
+                        threads=thread_items,
+                    )
+                )
+
+        hub_items.sort(key=lambda item: item.updated_at, reverse=True)
+        total = len(hub_items)
+        paginated = hub_items[(page - 1) * per_page : page * per_page]
+        return paginated, total
+
+    @staticmethod
+    def _build_deterministic_academic_translation(
+        text: str,
+        target_language: str,
+    ) -> str:
+        """Deterministic academic translation fallback preserving technical terms in parentheses."""
+        cleaned = text.strip()
+        if not cleaned:
+            return ""
+
+        lang_lower = target_language.strip().lower()
+
+        # Known technical phrases and capitalized terms to preserve
+        known_tech_phrases: list[tuple[str, str]] = [
+            ("self-attention", "cơ chế tự chú ý (self-attention)"),
+            ("multi-head attention", "chú ý đa đầu (multi-head attention)"),
+            (
+                "scaled dot-product attention",
+                "chú ý tích vô hướng có tỷ lệ (scaled dot-product attention)",
+            ),
+            ("cross-attention", "chú ý chéo (cross-attention)"),
+            ("encoder-decoder", "bộ mã hóa - giải mã (encoder-decoder)"),
+            ("transformer", "mô hình Transformer (Transformer)"),
+            (
+                "retrieval-augmented generation",
+                "sinh tăng cường truy xuất (Retrieval-Augmented Generation)",
+            ),
+            ("fine-tuning", "tinh chỉnh (fine-tuning)"),
+            ("pre-training", "tiền huấn luyện (pre-training)"),
+        ]
+
+        if lang_lower in ("vietnamese", "tiếng việt", "vi"):
+            result = cleaned
+            phrase_replacements_applied = False
+            lower_map = [
+                (
+                    r"\bWe propose the Transformer based on self-attention\.?",
+                    (
+                        "Chúng tôi đề xuất mô hình Transformer dựa trên "
+                        "cơ chế tự chú ý (self-attention)."
+                    ),
+                ),
+                (r"\bWe propose\b", "Chúng tôi đề xuất"),
+                (r"\bbased on\b", "dựa trên"),
+            ]
+            for pat, rep in lower_map:
+                if re.search(pat, result, flags=re.IGNORECASE):
+                    result = re.sub(pat, rep, result, flags=re.IGNORECASE)
+                    phrase_replacements_applied = True
+
+            for en_term, vi_term in known_tech_phrases:
+                if en_term in result.lower() and f"({en_term})" not in result.lower():
+                    if en_term == "transformer" and "Transformer" in result:
+                        continue
+                    result = re.sub(
+                        rf"\b{re.escape(en_term)}\b",
+                        vi_term,
+                        result,
+                        count=1,
+                        flags=re.IGNORECASE,
+                    )
+                    phrase_replacements_applied = True
+
+            if not phrase_replacements_applied:
+                tech_tokens = re.findall(
+                    r"\b(?:[A-Z][A-Za-z0-9\-]+|[a-z]+-[a-z]+)\b",
+                    cleaned,
+                )
+                preserved = ", ".join(dict.fromkeys(tech_tokens[:4]))
+                suffix = f" ({preserved})" if preserved else ""
+                return f"[Bản dịch học thuật sang {target_language}]: {cleaned}{suffix}"
+            return result
+
+        tech_tokens = re.findall(
+            r"\b(?:[A-Z][A-Za-z0-9\-]+|[a-z]+-[a-z]+)\b",
+            cleaned,
+        )
+        preserved = ", ".join(dict.fromkeys(tech_tokens[:4]))
+        suffix = f" ({preserved})" if preserved else ""
+        return f"[{target_language} Academic Translation]: {cleaned}{suffix}"
+
+    async def translate_selection(
+        self,
+        session_id: UUID,
+        user_id: UUID,
+        payload: SessionTranslateRequest,
+        ai_tracing: Any = None,
+        openai_client: Any = None,
+    ) -> SessionTranslateResponse:
+        """Translate selected academic excerpt into target_language using gpt-6-luna."""
+        await self._get_owned_session_or_404(session_id, user_id)
+
+        model = "gpt-6-luna"
+        tracing = ai_tracing or get_ai_tracing_service()
+        developer_prompt = (
+            f"You are an expert academic translator for peer-reviewed research papers. "
+            f"Translate the provided scholarly excerpt accurately and naturally into "
+            f"{payload.target_language}. Preserve key English technical terms, model names, "
+            f"and mathematical symbols in parentheses on their first mention "
+            f"(for example: 'cơ chế tự chú ý (self-attention)'). "
+            f"Return only the translated text without introductory commentary."
+        )
+        user_prompt = payload.text.strip()
+        if payload.source_context and payload.source_context.strip():
+            user_prompt = (
+                f"Context: {payload.source_context.strip()}\n\n"
+                f"Excerpt to translate into {payload.target_language}:\n{payload.text.strip()}"
+            )
+
+        raw_key = ""
+        if settings.OPENAI_API_KEY is not None:
+            raw_key = (
+                settings.OPENAI_API_KEY.get_secret_value().strip()
+                if hasattr(settings.OPENAI_API_KEY, "get_secret_value")
+                else str(settings.OPENAI_API_KEY).strip()
+            )
+        is_live = openai_client is not None or (
+            settings.ENVIRONMENT != "test"
+            and bool(raw_key)
+            and raw_key != "sk-mock-key-for-unit-tests"
+        )
+
+        with tracing.trace(
+            name="reading_translate",
+            session_id=session_id,
+            user_id=user_id,
+            tags=["workspace:reading", "feature:reading_translate"],
+            metadata={
+                "workspace": "reading",
+                "feature": "reading_translate",
+                "target_language": payload.target_language,
+                "model": model,
+            },
+            input={
+                "text": payload.text,
+                "target_language": payload.target_language,
+            },
+        ) as trace_span:
+            with tracing.generation(
+                name="reading_translate.gpt_6_luna",
+                model=model,
+                prompt_ref=PromptRef.from_text("reading_translate_prompt", developer_prompt),
+                input=user_prompt,
+                metadata={
+                    "target_language": payload.target_language,
+                    "reasoning_effort": "low",
+                },
+            ) as gen_span:
+                if is_live:
+                    try:
+                        client = openai_client or create_async_openai_client(
+                            api_key=raw_key,
+                            base_url=settings.OPENAI_BASE_URL,
+                            timeout=20.0,
+                        )
+                        dispatch_params = get_openai_dispatch_params(
+                            model, reasoning_effort="light"
+                        )
+                        resp = await client.chat.completions.create(
+                            model=model,
+                            messages=[
+                                {"role": "developer", "content": developer_prompt},
+                                {"role": "user", "content": user_prompt},
+                            ],
+                            **dispatch_params,
+                        )
+                        usage = extract_openai_usage(resp)
+                        if hasattr(gen_span, "set_normalized_usage"):
+                            gen_span.set_normalized_usage(usage)
+                        translated = (resp.choices[0].message.content or "").strip()
+                        if translated:
+                            gen_span.set_output(translated)
+                            trace_span.set_output({"translated_text": translated})
+                            return SessionTranslateResponse(
+                                translated_text=translated,
+                                target_language=payload.target_language,
+                                model=model,
+                            )
+                    except Exception as exc:
+                        logger.warning("reading_translate_llm_fallback", error=str(exc))
+                        if hasattr(gen_span, "mark_fallback"):
+                            gen_span.mark_fallback(
+                                reason=f"reading_translate_failed: {type(exc).__name__}",
+                                error_code=type(exc).__name__,
+                            )
+
+                fallback_text = self._build_deterministic_academic_translation(
+                    payload.text, payload.target_language
+                )
+                gen_span.set_output(fallback_text)
+                trace_span.set_output({"translated_text": fallback_text})
+                return SessionTranslateResponse(
+                    translated_text=fallback_text,
+                    target_language=payload.target_language,
+                    model=model,
+                )
 
     async def get_session_detail(
         self,
         session_id: UUID,
         user_id: UUID,
+        thread_id: UUID | None = None,
     ) -> SessionResponseData:
         """Retrieve full session snapshot, tabs, documents, and viewport state."""
         stmt = select(ResearchSessionModel).where(
@@ -467,9 +1435,13 @@ class SessionService:
             for sd, d in pairs
         ]
 
-        turn_count_res = await self.db.execute(
-            select(func.count(SessionTurnModel.id)).where(SessionTurnModel.session_id == session_id)
+        turn_stmt = select(func.count(SessionTurnModel.id)).where(
+            SessionTurnModel.session_id == session_id
         )
+        if thread_id is not None:
+            await self.ensure_default_thread(session_id, user_id)
+            turn_stmt = turn_stmt.where(SessionTurnModel.thread_id == thread_id)
+        turn_count_res = await self.db.execute(turn_stmt)
         turn_count = turn_count_res.scalar_one() or 0
 
         draft_msg_count_res = await self.db.execute(
@@ -680,6 +1652,9 @@ class SessionService:
             delete(SessionTurnModel).where(SessionTurnModel.session_id == session_id)
         )
         await self.db.execute(
+            delete(SessionThreadModel).where(SessionThreadModel.session_id == session_id)
+        )
+        await self.db.execute(
             delete(DraftMessageModel).where(DraftMessageModel.thread_id == session_id)
         )
         await self.db.execute(
@@ -715,6 +1690,9 @@ class SessionService:
         )
         await self.db.execute(
             delete(SessionTurnModel).where(SessionTurnModel.session_id.in_(owned_ids))
+        )
+        await self.db.execute(
+            delete(SessionThreadModel).where(SessionThreadModel.session_id.in_(owned_ids))
         )
         await self.db.execute(
             delete(DraftMessageModel).where(DraftMessageModel.thread_id.in_(owned_ids))

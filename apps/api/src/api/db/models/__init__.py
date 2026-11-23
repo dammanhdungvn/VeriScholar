@@ -23,6 +23,7 @@ from api.db.models.scholar_profile import ScholarProfileModel
 from api.db.models.session import (
     ResearchSessionModel,
     SessionDocumentModel,
+    SessionThreadModel,
     SessionTurnModel,
 )
 from api.db.models.summary import DocumentSummaryModel
@@ -47,6 +48,7 @@ __all__ = [
     "ReferenceModel",
     "ResearchSessionModel",
     "SessionDocumentModel",
+    "SessionThreadModel",
     "SessionTurnModel",
     "ResearchNoteModel",
     "FolderModel",

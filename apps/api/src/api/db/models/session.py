@@ -119,6 +119,33 @@ class SessionDocumentModel(Base):
     )
 
 
+class SessionThreadModel(IdentifiableTimestampedModel):
+    """Conversation sub-thread within a Reading Project session."""
+
+    __tablename__ = "session_threads"
+
+    session_id: Mapped[UUID] = mapped_column(
+        ForeignKey("research_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+        default="Main Discussion",
+    )
+
+    __table_args__ = (
+        Index("idx_session_threads_session_updated", "session_id", "updated_at"),
+        Index("idx_session_threads_user_session", "user_id", "session_id"),
+    )
+
+
 class SessionTurnModel(Base):
     """1NF atomic research session Q&A turn."""
 
@@ -136,6 +163,11 @@ class SessionTurnModel(Base):
     session_id: Mapped[UUID] = mapped_column(
         ForeignKey("research_sessions.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
+    )
+    thread_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("session_threads.id", ondelete="CASCADE"),
+        nullable=True,
         index=True,
     )
     question: Mapped[str] = mapped_column(Text, nullable=False)
@@ -168,4 +200,5 @@ class SessionTurnModel(Base):
     __table_args__ = (
         Index("idx_session_turns_user_session", "user_id", "session_id"),
         Index("idx_session_turns_session_created", "session_id", "created_at"),
+        Index("idx_session_turns_thread_created", "thread_id", "created_at"),
     )

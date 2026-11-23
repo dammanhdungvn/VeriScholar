@@ -486,6 +486,7 @@ class SessionChatService:
         user_id: UUID,
         page: int = 1,
         per_page: int = 50,
+        thread_id: UUID | None = None,
     ) -> tuple[list[SessionTurnItem], int]:
         """List conversation turns for a session with pagination in chronological order."""
         session_stmt = select(ResearchSessionModel).where(
@@ -503,16 +504,24 @@ class SessionChatService:
                 },
             )
 
+        if isinstance(self.db, AsyncSession) and thread_id is not None:
+            from api.services.session_service import SessionService
+
+            await SessionService(self.db).ensure_default_thread(session_id, user_id)
+
         count_stmt = select(func.count(SessionTurnModel.id)).where(
             SessionTurnModel.session_id == session_id
         )
+        if thread_id is not None:
+            count_stmt = count_stmt.where(SessionTurnModel.thread_id == thread_id)
         c_res = await self.db.execute(count_stmt)
         total = c_res.scalar_one() or 0
 
+        stmt = select(SessionTurnModel).where(SessionTurnModel.session_id == session_id)
+        if thread_id is not None:
+            stmt = stmt.where(SessionTurnModel.thread_id == thread_id)
         stmt = (
-            select(SessionTurnModel)
-            .where(SessionTurnModel.session_id == session_id)
-            .order_by(SessionTurnModel.created_at.asc())
+            stmt.order_by(SessionTurnModel.created_at.asc())
             .offset((page - 1) * per_page)
             .limit(per_page)
         )
@@ -535,6 +544,7 @@ class SessionChatService:
             SessionTurnItem(
                 id=t.id,
                 session_id=t.session_id,
+                thread_id=getattr(t, "thread_id", None),
                 question=t.question,
                 answer=t.answer,
                 citations=[
@@ -559,8 +569,9 @@ class SessionChatService:
         self,
         session_id: UUID,
         user_id: UUID,
+        thread_id: UUID | None = None,
     ) -> None:
-        """Clear all conversation history in a session (Idempotent 204)."""
+        """Clear all conversation history in a session or specific sub-thread (Idempotent 204)."""
         session_stmt = select(ResearchSessionModel).where(
             ResearchSessionModel.id == session_id,
             ResearchSessionModel.user_id == user_id,
@@ -577,6 +588,8 @@ class SessionChatService:
             )
 
         del_stmt = delete(SessionTurnModel).where(SessionTurnModel.session_id == session_id)
+        if thread_id is not None:
+            del_stmt = del_stmt.where(SessionTurnModel.thread_id == thread_id)
         await self.db.execute(del_stmt)
         await self.db.commit()
         logger.info("session_chat_cleared", session_id=str(session_id))
@@ -4451,6 +4464,21 @@ class SessionChatService:
             docs_res = await self._safe_db_execute(docs_stmt)
             target_doc_ids = list(docs_res.scalars().all()) if docs_res else []
 
+        active_thread_id: UUID | None = getattr(request, "thread_id", None)
+        if isinstance(self.db, AsyncSession):
+            try:
+                from api.services.session_service import SessionService
+
+                resolved_thread = await SessionService(self.db).resolve_target_thread(
+                    session_id=session_id,
+                    user_id=user_id,
+                    thread_id=active_thread_id,
+                )
+                active_thread_id = resolved_thread.id
+                resolved_thread.updated_at = datetime.now(UTC)
+            except Exception as thr_err:
+                logger.debug("could_not_resolve_session_thread", error=str(thr_err))
+
         turn_id = uuid4()
         now_iso = datetime.now(UTC).isoformat()
         start_time = time.perf_counter()
@@ -4460,6 +4488,8 @@ class SessionChatService:
             "created_at": now_iso,
             "request_id": request_id,
         }
+        if active_thread_id is not None:
+            start_payload["thread_id"] = str(active_thread_id)
 
         trace_metadata = {"scope": request.scope}
         if request_id:
@@ -4558,6 +4588,7 @@ class SessionChatService:
                         id=turn_id,
                         user_id=user_id,
                         session_id=session_id,
+                        thread_id=active_thread_id,
                         question=request.question,
                         answer=refusal_text,
                         citations=[],
@@ -4588,12 +4619,16 @@ class SessionChatService:
                 chat_history_for_transform: list[dict[str, str]] = []
                 agent_conversation_history: list[dict[str, str]] = []
                 try:
-                    recent_turns_stmt = (
-                        select(SessionTurnModel)
-                        .where(SessionTurnModel.session_id == session_id)
-                        .order_by(SessionTurnModel.created_at.desc())
-                        .limit(20)
+                    recent_turns_stmt = select(SessionTurnModel).where(
+                        SessionTurnModel.session_id == session_id
                     )
+                    if active_thread_id is not None:
+                        recent_turns_stmt = recent_turns_stmt.where(
+                            SessionTurnModel.thread_id == active_thread_id
+                        )
+                    recent_turns_stmt = recent_turns_stmt.order_by(
+                        SessionTurnModel.created_at.desc()
+                    ).limit(20)
                     r_res = await self._safe_db_execute(recent_turns_stmt)
                     history_turns = list(reversed(r_res.scalars().all())) if r_res else []
                     for turn in history_turns[-5:]:
@@ -5614,6 +5649,7 @@ class SessionChatService:
                         id=turn_id,
                         user_id=user_id,
                         session_id=session_id,
+                        thread_id=active_thread_id,
                         question=request.question,
                         answer=final_answer,
                         citations=persisted_citations,

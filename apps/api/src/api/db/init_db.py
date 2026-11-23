@@ -320,6 +320,8 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         WHERE table_name = 'session_turns'
                     ) THEN
                         ALTER TABLE session_turns
+                        ADD COLUMN IF NOT EXISTS thread_id UUID NULL
+                            REFERENCES session_threads(id) ON DELETE CASCADE,
                         ADD COLUMN IF NOT EXISTS trace_id VARCHAR(64) NULL,
                         ADD COLUMN IF NOT EXISTS quotes_metadata JSONB NULL,
                         ADD COLUMN IF NOT EXISTS attachments_metadata JSONB NULL,
@@ -327,6 +329,9 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
 
                         CREATE INDEX IF NOT EXISTS idx_session_turns_session_created 
                         ON session_turns (session_id, created_at ASC);
+
+                        CREATE INDEX IF NOT EXISTS idx_session_turns_thread_created
+                        ON session_turns (thread_id, created_at ASC);
                     END IF;
 
                     -- chat_attachments table idempotent DDL
