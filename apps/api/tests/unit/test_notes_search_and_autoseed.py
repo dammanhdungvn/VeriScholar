@@ -509,7 +509,17 @@ async def test_auto_seed_notes_folder_scope_and_user_isolation(
     assert res.processed_papers == 1
     assert res.created_count == 1
 
-    all_notes = list((await db_session.execute(select(ResearchNoteModel))).scalars().all())
+    all_notes = list(
+        (
+            await db_session.execute(
+                select(ResearchNoteModel).where(
+                    ResearchNoteModel.user_id.in_([current_user.id, other_user.id])
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
     seeded_doc_ids = {n.document_id for n in all_notes}
     assert seeded_doc_ids == {doc_child.id}
 
