@@ -902,6 +902,15 @@ async def post_session_message(
         or (request.headers.get("x-request-id") if request else None)
         or str(uuid4())
     )
+    stream_kwargs = {}
+    if getattr(payload, "attachment_ids", None):
+        from api.services.chat_attachment_service import ChatAttachmentService
+
+        stream_kwargs[
+            "preloaded_image_inputs"
+        ] = await ChatAttachmentService().build_current_turn_image_inputs(
+            chat_service.db, current_user.id, payload.attachment_ids
+        )
     generator = chat_service.stream_chat(
         session_id=id,
         user_id=current_user.id,
@@ -909,6 +918,7 @@ async def post_session_message(
         is_disconnected=request.is_disconnected,
         last_event_id=last_event_id,
         request_id=request_id,
+        **stream_kwargs,
     )
     return StreamingResponse(
         generator,

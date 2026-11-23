@@ -1020,6 +1020,16 @@ async def chat_stream(
                     },
                 )
 
+    stream_extra_kwargs: dict[str, Any] = {}
+    if request.attachment_ids:
+        from api.services.chat_attachment_service import ChatAttachmentService
+
+        stream_extra_kwargs[
+            "preloaded_image_inputs"
+        ] = await ChatAttachmentService().build_current_turn_image_inputs(
+            draft_service.db, current_user.id, request.attachment_ids
+        )
+
     async def sse_generator() -> AsyncIterator[str]:
         try:
             async for ev in draft_service.stream_chat_assist(
@@ -1039,6 +1049,7 @@ async def chat_stream(
                 mentions=request.mentions,
                 attachment_ids=request.attachment_ids,
                 quotes=request.quotes,
+                **stream_extra_kwargs,
             ):
                 ev_name = ev.get("event") or ev.get("type", "message")
                 ev_data = ev.get("data", {})

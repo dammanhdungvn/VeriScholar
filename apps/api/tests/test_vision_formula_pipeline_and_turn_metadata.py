@@ -598,6 +598,13 @@ async def test_current_turn_input_image_and_turn2_text_summary_across_all_3_work
         r1_done = next(payload for ev, payload in r1_events if ev == "done")
         assert isinstance(r1_done.get("follow_up_suggestions"), list)
         assert 2 <= len(r1_done["follow_up_suggestions"]) <= 3
+        assert r1_done.get("quotes_metadata") == sample_quotes
+        assert r1_done.get("attachments_metadata")
+        assert r1_done["attachments_metadata"][0]["id"] == att_reading_id
+        assert (
+            r1_done["attachments_metadata"][0].get("text_summary")
+            and "Scaled Dot-Product Attention" in r1_done["attachments_metadata"][0]["text_summary"]
+        )
 
         # Verify Turn 1 input had input_image + quote text
         t1_user_msg = next(m for m in reading_captured_inputs[0] if m.get("role") == "user")
@@ -688,6 +695,13 @@ async def test_current_turn_input_image_and_turn2_text_summary_across_all_3_work
         g1_done = next(p for ev, p in g1_events if ev == "done")
         assert isinstance(g1_done.get("follow_up_suggestions"), list)
         assert 2 <= len(g1_done["follow_up_suggestions"]) <= 3
+        assert g1_done.get("quotes_metadata") == sample_quotes
+        assert g1_done.get("attachments_metadata")
+        assert g1_done["attachments_metadata"][0]["id"] == att_graph_id
+        assert (
+            g1_done["attachments_metadata"][0].get("text_summary")
+            and "Scaled Dot-Product Attention" in g1_done["attachments_metadata"][0]["text_summary"]
+        )
 
         g_t1_user = next(m for m in graph_captured_inputs[0] if m.get("role") == "user")
         assert isinstance(g_t1_user["content"], list)
@@ -780,6 +794,13 @@ async def test_current_turn_input_image_and_turn2_text_summary_across_all_3_work
         w1_done = next(p for ev, p in w1_events if ev == "done")
         assert isinstance(w1_done.get("follow_up_suggestions"), list)
         assert 2 <= len(w1_done["follow_up_suggestions"]) <= 3
+        assert w1_done.get("quotes_metadata") == sample_quotes
+        assert w1_done.get("attachments_metadata")
+        assert w1_done["attachments_metadata"][0]["id"] == att_writing_id
+        assert (
+            w1_done["attachments_metadata"][0].get("text_summary")
+            and "Scaled Dot-Product Attention" in w1_done["attachments_metadata"][0]["text_summary"]
+        )
 
         w_t1_user = next(m for m in writing_captured_inputs[0] if m.get("role") == "user")
         assert isinstance(w_t1_user["content"], list)
@@ -912,3 +933,95 @@ async def test_mock_llm_handles_multimodal_list_input_and_followups_across_agent
     ]
     c_done = next(e for e in c_events if (e.get("event") or e.get("type")) == "done")
     assert 2 <= len(c_done["data"].get("follow_up_suggestions", [])) <= 3
+
+
+@pytest.mark.asyncio
+async def test_invalid_or_unowned_attachment_id_returns_404_before_streaming_and_camel_case_quotes(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Invalid/unowned attachment_id returns HTTP 404 before streaming on /reading & /writing, and camelCase quote keys render properly."""
+    from api.services.chat_attachment_service import format_quotes_context
+
+    monkeypatch.setattr(config.settings, "STORAGE_DIR", tmp_path / "blobs")
+
+    # 1. CamelCase quote key support
+    formatted = format_quotes_context(
+        [
+            {
+                "text": "Multi-head attention projects Q, K, V.",
+                "sourceLabel": "Vaswani 2017",
+                "pageNumber": 4,
+            },
+            {"text": "We evaluate on WMT14.", "filePath": "sections/experiments.tex"},
+        ]
+    )
+    assert "(Vaswani 2017, p.4)" in formatted
+    assert "(sections/experiments.tex)" in formatted
+
+    # 2. Register a second user and upload an attachment owned by user B
+    other_res = await async_client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": f"other_att.{uuid4().hex[:8]}@vnu.edu.vn",
+            "password": "Password123!",
+            "full_name": "Other Att User",
+        },
+    )
+    assert other_res.status_code in (200, 201)
+    other_body = other_res.json()
+    other_data = other_body.get("data", other_body)
+    other_token = other_data.get("access_token") or other_data.get("tokens", {}).get(
+        "access_token", ""
+    )
+    other_headers = {"Authorization": f"Bearer {other_token}"}
+
+    upload_b = await async_client.post(
+        "/api/v1/attachments:upload",
+        headers=other_headers,
+        data={"workspace_type": "reading"},
+        files={"file": ("secret.png", PNG_BYTES, "image/png")},
+    )
+    assert upload_b.status_code == 201
+    unowned_att_id = upload_b.json()["data"]["id"]
+
+    # Create session & draft owned by user A
+    sess_res = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={"title": "Pre-stream 404 Check"},
+    )
+    assert sess_res.status_code in (200, 201)
+    session_id = sess_res.json()["data"]["id"]
+
+    draft_res = await async_client.post(
+        "/api/v1/drafts",
+        headers=auth_headers,
+        json={"title": "Pre-stream 404 Draft", "content": "\\section{Intro}"},
+    )
+    assert draft_res.status_code == 201
+    draft_id = draft_res.json()["data"]["id"]
+
+    for bad_id in (str(uuid4()), unowned_att_id):
+        r_resp = await async_client.post(
+            f"/api/v1/sessions/{session_id}/messages",
+            headers=auth_headers,
+            json={"question": "Check attachment", "attachment_ids": [bad_id]},
+        )
+        assert r_resp.status_code == 404, r_resp.text
+
+        w_resp = await async_client.post(
+            f"/api/v1/drafts/{draft_id}/chat:stream",
+            headers=auth_headers,
+            json={"prompt": "Check attachment", "attachment_ids": [bad_id]},
+        )
+        assert w_resp.status_code == 404, w_resp.text
+
+        g_resp = await async_client.post(
+            "/api/v1/library/graph/chat:stream",
+            headers=auth_headers,
+            json={"message": "Check attachment", "attachment_ids": [bad_id]},
+        )
+        assert g_resp.status_code == 404, g_resp.text

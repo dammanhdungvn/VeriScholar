@@ -260,13 +260,19 @@ def format_quotes_context(quotes: Sequence[dict[str, Any]] | None) -> str:
             continue
         source = str(
             q.get("source")
+            or q.get("sourceLabel")
             or q.get("document_title")
             or q.get("title")
             or q.get("file")
+            or q.get("filePath")
             or q.get("node_name")
             or ""
         ).strip()
-        page = q.get("page") or q.get("page_number")
+        page = q.get("page")
+        if page is None:
+            page = q.get("page_number")
+        if page is None:
+            page = q.get("pageNumber")
         prefix = f"[{idx}]"
         if source and page:
             prefix += f" ({source}, p.{page})"

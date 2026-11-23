@@ -1421,6 +1421,7 @@ class DraftService:
         mentions: list[str] | None = None,
         attachment_ids: list[UUID] | None = None,
         quotes: list[dict[str, Any]] | None = None,
+        preloaded_image_inputs: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Stream unbuffered SSE events from LatexCoauthorAgent.
 
@@ -1507,6 +1508,26 @@ class DraftService:
                 if not isinstance(self.db, (Mock, MagicMock)) and hasattr(self.db, "refresh"):
                     await self.db.refresh(thread)
 
+        from api.services.chat_attachment_service import (
+            ChatAttachmentService,
+            format_history_turn_content,
+            update_attachments_summary_from_answer,
+        )
+        from api.services.follow_up_service import build_follow_up_suggestions
+
+        requested_quotes = list(quotes or [])
+        current_turn_images: list[dict[str, Any]] = []
+        attachments_metadata: list[dict[str, Any]] = []
+        if preloaded_image_inputs is not None:
+            current_turn_images, attachments_metadata = preloaded_image_inputs
+        elif attachment_ids:
+            (
+                current_turn_images,
+                attachments_metadata,
+            ) = await ChatAttachmentService().build_current_turn_image_inputs(
+                self.db, user_id, attachment_ids
+            )
+
         # Emit event: thread first before agent execution
         yield {
             "event": "thread",
@@ -1518,24 +1539,6 @@ class DraftService:
                 "draft_id": str(draft.id),
             },
         }
-
-        from api.services.chat_attachment_service import (
-            ChatAttachmentService,
-            format_history_turn_content,
-            update_attachments_summary_from_answer,
-        )
-        from api.services.follow_up_service import build_follow_up_suggestions
-
-        requested_quotes = list(quotes or [])
-        current_turn_images: list[dict[str, Any]] = []
-        attachments_metadata: list[dict[str, Any]] = []
-        if attachment_ids:
-            (
-                current_turn_images,
-                attachments_metadata,
-            ) = await ChatAttachmentService().build_current_turn_image_inputs(
-                self.db, user_id, attachment_ids
-            )
 
         # Hydrate bounded conversation history (last 12 messages) for existing thread
         conversation_history: list[dict[str, str]] = []
@@ -1793,6 +1796,8 @@ class DraftService:
             follow_up_suggestions = build_follow_up_suggestions(
                 message, effective_answer, workspace_type="writing"
             )
+            persisted_quotes_metadata = requested_quotes if requested_quotes else None
+            updated_attachments_metadata: list[dict[str, Any]] | None = None
             storage_paths_to_unlink: list[str] = []
             async with self._transaction():
                 updated_attachments_metadata = (
@@ -1832,7 +1837,7 @@ class DraftService:
                     thread_id=thread.id,
                     role="user",
                     content=message,
-                    quotes_metadata=requested_quotes if requested_quotes else None,
+                    quotes_metadata=persisted_quotes_metadata,
                     attachments_metadata=updated_attachments_metadata,
                 )
                 self.db.add(user_msg)
@@ -1903,6 +1908,8 @@ class DraftService:
             )
             done_data["worked_seconds"] = worked_seconds if worked_seconds is not None else 0.0
             done_data["follow_up_suggestions"] = follow_up_suggestions
+            done_data["quotes_metadata"] = persisted_quotes_metadata
+            done_data["attachments_metadata"] = updated_attachments_metadata
             yield done_event
             logger.info(
                 "draft_stream_completed",

@@ -4289,6 +4289,7 @@ class SessionChatService:
         is_disconnected: Callable[[], Coroutine[Any, Any, bool]],
         last_event_id: str | None = None,
         request_id: str | None = None,
+        preloaded_image_inputs: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None = None,
     ) -> AsyncIterator[str]:
         """Stream SSE response with Cross-Document Context, Reasoning, and Disconnect Guard."""
         gen = self._stream_chat_generator(
@@ -4298,6 +4299,7 @@ class SessionChatService:
             is_disconnected=is_disconnected,
             last_event_id=last_event_id,
             request_id=request_id,
+            preloaded_image_inputs=preloaded_image_inputs,
         )
         try:
             async for chunk in gen:
@@ -4355,6 +4357,7 @@ class SessionChatService:
         is_disconnected: Callable[[], Coroutine[Any, Any, bool]],
         last_event_id: str | None = None,
         request_id: str | None = None,
+        preloaded_image_inputs: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None = None,
     ) -> AsyncIterator[str]:
         """Internal generator yielding SSE events for session chat."""
         session_stmt = select(ResearchSessionModel).where(
@@ -4394,7 +4397,9 @@ class SessionChatService:
         requested_quotes = list(getattr(request, "quotes", None) or [])
         current_turn_images: list[dict[str, Any]] = []
         attachments_metadata: list[dict[str, Any]] = []
-        if requested_attachment_ids:
+        if preloaded_image_inputs is not None:
+            current_turn_images, attachments_metadata = preloaded_image_inputs
+        elif requested_attachment_ids:
             (
                 current_turn_images,
                 attachments_metadata,
@@ -5590,8 +5595,7 @@ class SessionChatService:
                     follow_up_suggestions = build_follow_up_suggestions(
                         request.question, final_answer, workspace_type="reading"
                     )
-                    done_payload["follow_up_suggestions"] = follow_up_suggestions
-
+                    persisted_quotes_metadata = requested_quotes if requested_quotes else None
                     updated_attachments_metadata = (
                         await update_attachments_summary_from_answer(
                             self.db,
@@ -5602,6 +5606,9 @@ class SessionChatService:
                         if attachments_metadata
                         else None
                     )
+                    done_payload["follow_up_suggestions"] = follow_up_suggestions
+                    done_payload["quotes_metadata"] = persisted_quotes_metadata
+                    done_payload["attachments_metadata"] = updated_attachments_metadata
 
                     turn_model = SessionTurnModel(
                         id=turn_id,
@@ -5616,7 +5623,7 @@ class SessionChatService:
                         finish_reason=finish_reason,
                         trace_id=active_trace_id
                         or resolve_active_trace_id(ai_tracing=self.ai_tracing, span=trace_span),
-                        quotes_metadata=requested_quotes if requested_quotes else None,
+                        quotes_metadata=persisted_quotes_metadata,
                         attachments_metadata=updated_attachments_metadata,
                         follow_up_suggestions=follow_up_suggestions,
                         created_at=datetime.now(UTC),

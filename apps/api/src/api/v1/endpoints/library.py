@@ -1208,6 +1208,12 @@ async def stream_graph_chat(
         thought_duration_seconds: float | None = None
         worked_seconds: float | None = None
         follow_up_suggestions: list[str] = []
+        persisted_quotes_metadata: list[dict[str, Any]] | None = (
+            requested_quotes if requested_quotes else None
+        )
+        persisted_attachments_metadata: list[dict[str, Any]] | None = (
+            list(attachments_metadata) if attachments_metadata else None
+        )
 
         trace_span = None
         entered_trace_span = False
@@ -1232,7 +1238,7 @@ async def stream_graph_chat(
                 entered_trace_span = False
 
         async def _persist_turn() -> bool:
-            nonlocal persisted, persisted_ok, follow_up_suggestions
+            nonlocal persisted, persisted_ok, follow_up_suggestions, persisted_attachments_metadata
             if persisted:
                 return persisted_ok
             persisted = True
@@ -1253,6 +1259,7 @@ async def stream_graph_chat(
                 if attachments_metadata
                 else None
             )
+            persisted_attachments_metadata = updated_attachments_metadata
             active_trace_id = resolve_active_trace_id(
                 ai_tracing=active_tracing,
                 span=trace_span,
@@ -1264,7 +1271,7 @@ async def stream_graph_chat(
                 folder_id=effective_folder_id,
                 role="user",
                 content=request.message,
-                quotes_metadata=requested_quotes if requested_quotes else None,
+                quotes_metadata=persisted_quotes_metadata,
                 attachments_metadata=updated_attachments_metadata,
                 created_at=turn_ts,
             )
@@ -1397,6 +1404,8 @@ async def stream_graph_chat(
                         ev_data["source_attributions"] = source_attributions
                     if follow_up_suggestions:
                         ev_data["follow_up_suggestions"] = follow_up_suggestions
+                    ev_data["quotes_metadata"] = persisted_quotes_metadata
+                    ev_data["attachments_metadata"] = persisted_attachments_metadata
                     if persist_ok:
                         ev_data["message_id"] = str(assistant_msg_id)
                 elif ev_name == "tool_call":
