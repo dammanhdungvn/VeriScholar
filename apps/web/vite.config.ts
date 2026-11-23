@@ -75,6 +75,7 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     reporters: ["default"],
     passWithNoTests: true,
+    maxWorkers: Number(process.env.VITEST_MAX_WORKERS) || 2,
     hookTimeout: 30000,
     testTimeout: 30000,
   },
