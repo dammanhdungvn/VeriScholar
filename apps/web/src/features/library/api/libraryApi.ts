@@ -1,7 +1,7 @@
 import { apiClient, resolveApiUrl } from "@/lib/api-client";
 import { AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
 import { documentsApi } from "@/features/documents/api/documentsApi";
-import type { TimelineEventItem } from "@/components/shared/chat";
+import type { SourceAttributionItem, TimelineEventItem } from "@/components/shared/chat";
 import type { FeedbackContextPayload } from "@/features/feedback/api/feedbackApi";
 import type {
   GraphQueryRequest,
@@ -280,7 +280,10 @@ export const libraryApi = {
       onSpotlight?: (payload: { node_ids: string[]; edge_ids: string[]; path_order?: string[] }) => void;
       onOpenWiki?: (payload: { slug: string; heading_anchor?: string }) => void;
       onDelta?: (content: string) => void;
-      onDone?: (data: any) => void;
+      onDone?: (data: {
+        source_attributions?: SourceAttributionItem[] | null;
+        [key: string]: any;
+      }) => void;
       onError?: (err: any) => void;
       signal?: AbortSignal;
     }
@@ -406,7 +409,11 @@ export const libraryApi = {
               }
               case "done": {
                 receivedTerminalEvent = true;
-                callbacks.onDone?.(data);
+                const donePayload =
+                  data?.data && typeof data.data === "object"
+                    ? { ...data, ...data.data }
+                    : data;
+                callbacks.onDone?.(donePayload);
                 break;
               }
               case "error": {

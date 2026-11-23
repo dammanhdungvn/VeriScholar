@@ -2,6 +2,7 @@
  * Types for Module 4 & 5: Personal Paper Library, Folders & GraphRAG Subgraph
  */
 import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
+import type { SourceAttributionItem } from "@/components/shared/chat";
 
 export interface FolderItem {
   id: string;
@@ -289,6 +290,7 @@ export interface GraphMessageItem {
     [key: string]: any;
   } | null;
   arxiv_candidates?: any;
+  source_attributions?: SourceAttributionItem[] | null;
   created_at: string;
   feedback?: FeedbackSummary | null;
 }

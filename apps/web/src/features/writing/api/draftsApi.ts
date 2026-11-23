@@ -7,6 +7,7 @@ import {
   type ApiPaginatedResult,
 } from "@/lib/api-client";
 import { AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
+import type { SourceAttributionItem } from "@/components/shared/chat";
 import type {
   Draft,
   CreateDraftRequest,
@@ -329,7 +330,10 @@ export const draftsApi = {
         deleted_files?: string[];
       }) => void;
       onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
-      onComplete?: (data: any) => void;
+      onComplete?: (data: {
+        source_attributions?: SourceAttributionItem[] | null;
+        [key: string]: any;
+      }) => void;
       onError?: (err: any) => void;
       onThreadCreated?: (payload: {
         thread_id: string;
@@ -560,7 +564,10 @@ export const draftsApi = {
           // Completion
           if (evName === "done") {
             streamTerminatedCleanly = true;
-            const payload = parsed.data || parsed;
+            const payload =
+              parsed.data && typeof parsed.data === "object"
+                ? { ...parsed, ...parsed.data }
+                : parsed;
             const answer =
               payload.final_answer ??
               payload.answer ??
@@ -615,7 +622,10 @@ export const draftsApi = {
         deleted_files?: string[];
       }) => void;
       onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
-      onComplete?: (data: any) => void;
+      onComplete?: (data: {
+        source_attributions?: SourceAttributionItem[] | null;
+        [key: string]: any;
+      }) => void;
       onError?: (err: any) => void;
       onThreadCreated?: (payload: {
         thread_id: string;

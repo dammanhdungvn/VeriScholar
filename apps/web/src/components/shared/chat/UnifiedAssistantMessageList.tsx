@@ -16,6 +16,20 @@ import {
 } from "./UnifiedAssistantEmptyState";
 import { cn } from "@/lib/utils";
 
+export interface SourceAttributionItem {
+  id: string;
+  source_type: "library_graph" | "library_pdf" | "arxiv_live";
+  title: string;
+  year?: number | null;
+  document_id?: string | null;
+  node_id?: string | null;
+  arxiv_id?: string | null;
+  snippet?: string | null;
+  score?: number | null;
+  bibtex_key?: string | null;
+  bibtex_entry?: string | null;
+}
+
 export interface UnifiedChatMessageToolCall {
   id?: string;
   name: string;
@@ -40,6 +54,7 @@ export interface UnifiedChatMessage {
   isStreaming?: boolean;
   is_streaming?: boolean;
   citations?: CitationBadgeData[];
+  sourceAttributions?: SourceAttributionItem[];
   feedback?: FeedbackSummary | null;
   created_at?: string | number;
 }

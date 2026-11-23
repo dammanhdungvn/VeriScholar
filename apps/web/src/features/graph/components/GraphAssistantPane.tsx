@@ -18,8 +18,10 @@ import {
   UnifiedAssistantMessageList,
   UnifiedAssistantComposer,
   WorkspaceThreadSwitcher,
+  SourceAttributionsStrip,
   useRafStreamBuffer,
   findPrecedingUserPrompt,
+  type SourceAttributionItem,
   type TimelineEventItem,
   type UnifiedChatMessage,
   type UnifiedChatMessageToolCall,
@@ -260,6 +262,10 @@ export function GraphAssistantPane({
                   toolCalls: parsedTools,
                   spotlightData: m.spotlight_data || undefined,
                   arxivPapers: Array.isArray(m.arxiv_candidates) ? m.arxiv_candidates : undefined,
+                  sourceAttributions:
+                    Array.isArray(m.source_attributions) && m.source_attributions.length > 0
+                      ? m.source_attributions
+                      : undefined,
                   feedback: m.feedback ?? null,
                   created_at: m.created_at,
                 };
@@ -309,9 +315,23 @@ export function GraphAssistantPane({
     setIsStreaming(false);
   };
 
-  const handleImportPaper = async (paper: ArxivPaperCandidate) => {
+  const handleImportPaper = async (
+    paper: ArxivPaperCandidate,
+    attributionId?: string
+  ) => {
     const paperKey = paper.arxiv_id || paper.doi || paper.title;
-    setImportingState((prev) => ({ ...prev, [paperKey]: "loading" }));
+    const keysToUpdate = attributionId && attributionId !== paperKey ? [paperKey, attributionId] : [paperKey];
+    const setStatus = (status: "idle" | "loading" | "done" | "error") => {
+      setImportingState((prev) => {
+        const next = { ...prev };
+        for (const k of keysToUpdate) {
+          next[k] = status;
+        }
+        return next;
+      });
+    };
+
+    setStatus("loading");
 
     try {
       await documentsApi.ingestDocument({
@@ -325,11 +345,24 @@ export function GraphAssistantPane({
         folder_id: folderId,
       });
 
-      setImportingState((prev) => ({ ...prev, [paperKey]: "done" }));
+      setStatus("done");
     } catch (err) {
       console.error("Failed to import arXiv paper:", err);
-      setImportingState((prev) => ({ ...prev, [paperKey]: "error" }));
+      setStatus("error");
     }
+  };
+
+  const handleSaveArxivAttribution = (item: SourceAttributionItem) => {
+    void handleImportPaper(
+      {
+        title: item.title,
+        arxiv_id: item.arxiv_id ?? null,
+        publication_year: item.year ?? null,
+        abstract: item.snippet ?? null,
+        pdf_url: item.arxiv_id ? `https://arxiv.org/pdf/${item.arxiv_id}.pdf` : null,
+      },
+      item.id
+    );
   };
 
   const handleSendPrompt = async (
@@ -541,6 +574,11 @@ export function GraphAssistantPane({
               prev.map((msg) => {
                 if (msg.id !== prevId) return msg;
                 const finalAnswer = data?.final_answer ?? data?.answer ?? data?.content;
+                const doneAttributions = Array.isArray(data?.source_attributions)
+                  ? data.source_attributions
+                  : Array.isArray(data?.data?.source_attributions)
+                  ? data.data.source_attributions
+                  : undefined;
                 return {
                   ...msg,
                   id: nextId,
@@ -559,6 +597,10 @@ export function GraphAssistantPane({
                     Array.isArray(data?.timeline_events) && data.timeline_events.length > 0
                       ? data.timeline_events
                       : msg.timelineEvents,
+                  sourceAttributions:
+                    doneAttributions && doneAttributions.length > 0
+                      ? doneAttributions
+                      : msg.sourceAttributions,
                 };
               })
             );
@@ -652,6 +694,20 @@ export function GraphAssistantPane({
 
   const renderMessageExtras = (message: UnifiedChatMessage) => {
     const msg = message as GraphChatMessage;
+    const attributions = msg.sourceAttributions || [];
+    const hasArxivAttributions = attributions.some(
+      (a) => a.source_type === "arxiv_live"
+    );
+
+    const savingIds: Record<string, boolean> = {};
+    const savedIds: Record<string, boolean> = {};
+    for (const attr of attributions) {
+      const attrKey = attr.arxiv_id || attr.title;
+      const status = importingState[attr.id] || importingState[attrKey];
+      if (status === "loading") savingIds[attr.id] = true;
+      if (status === "done") savedIds[attr.id] = true;
+    }
+
     return (
       <>
         {/* Spotlight Badge */}
@@ -666,8 +722,25 @@ export function GraphAssistantPane({
             </div>
           )}
 
-        {/* ArXiv Paper Candidates Cards */}
-        {msg.arxivPapers && msg.arxivPapers.length > 0 && (
+        {/* Grounded Sources (N) Strip */}
+        {attributions.length > 0 && (
+          <SourceAttributionsStrip
+            attributions={attributions}
+            workspace="graph"
+            onSelectLibrarySource={(item) => {
+              const targetId = item.node_id || item.document_id;
+              if (targetId) {
+                onSpotlight?.({ node_ids: [targetId], edge_ids: [] });
+              }
+            }}
+            onSaveArxivSource={handleSaveArxivAttribution}
+            savingIds={savingIds}
+            savedIds={savedIds}
+          />
+        )}
+
+        {/* Legacy ArXiv Paper Candidates Cards (when not already covered by sourceAttributions) */}
+        {!hasArxivAttributions && msg.arxivPapers && msg.arxivPapers.length > 0 && (
           <div className="mt-2.5 pt-2.5 border-t border-[#e2dcd2] dark:border-[#322f2a] space-y-1.5">
             <span className="text-[10px] font-semibold text-muted uppercase tracking-wider block">
               Suggested Papers from arXiv ({msg.arxivPapers.length})

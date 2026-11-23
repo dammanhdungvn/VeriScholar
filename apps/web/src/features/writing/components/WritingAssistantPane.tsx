@@ -11,12 +11,15 @@ import { useShallow } from "zustand/react/shallow";
 import { useWritingStore } from "../stores/useWritingStore";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 import { draftsApi } from "../api/draftsApi";
+import { documentsApi } from "@/features/documents/api/documentsApi";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
 import {
   UnifiedAssistantMessageList,
   UnifiedAssistantComposer,
   WorkspaceThreadSwitcher,
+  SourceAttributionsStrip,
   useRafStreamBuffer,
+  type SourceAttributionItem,
   type UnifiedChatMessage,
   DEFAULT_COMPOSER_SKILLS,
   extractMentionsFromText,
@@ -28,6 +31,11 @@ import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
 import { cn } from "@/lib/utils";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { normalizeWorkspaceTree } from "../lib/workspaceTreeUtils";
+import {
+  upsertBibtexEntry,
+  resolveAttributionBibtex,
+  insertCitationCommandIntoTex,
+} from "../lib/bibtexUtils";
 
 function flattenWorkspacePaths(nodes: WorkspaceFileNode[]): ComposerMentionItem[] {
   const folders: ComposerMentionItem[] = [];
@@ -143,6 +151,8 @@ export function WritingAssistantPane({
   const [isUndoing, setIsUndoing] = useState(false);
   const [threads, setThreads] = useState<DraftThreadResponse[]>([]);
   const [isLoadingThreads, setIsLoadingThreads] = useState(false);
+  const [savingSources, setSavingSources] = useState<Record<string, boolean>>({});
+  const [savedSources, setSavedSources] = useState<Record<string, boolean>>({});
 
   const currentAssistantMessageIdRef = useRef<string | null>(null);
   const createdThreadDuringStreamRef = useRef<string | null>(null);
@@ -371,6 +381,13 @@ export function WritingAssistantPane({
                 ? (m as any).timelineEvents
                 : undefined,
               toolCalls: Array.isArray(m.tool_calls) ? m.tool_calls : undefined,
+              sourceAttributions:
+                Array.isArray(m.source_attributions) && m.source_attributions.length > 0
+                  ? m.source_attributions
+                  : Array.isArray((m as any).sourceAttributions) &&
+                    (m as any).sourceAttributions.length > 0
+                  ? (m as any).sourceAttributions
+                  : undefined,
               feedback: m.feedback ?? null,
               created_at: m.created_at,
             }))
@@ -722,6 +739,11 @@ export function WritingAssistantPane({
             setMessages((prev) =>
               prev.map((msg) => {
                 if (msg.id !== prevId) return msg;
+                const completeAttributions = Array.isArray(data?.source_attributions)
+                  ? data.source_attributions
+                  : Array.isArray(data?.sourceAttributions)
+                  ? data.sourceAttributions
+                  : undefined;
                 return {
                   ...msg,
                   id: nextId,
@@ -733,6 +755,10 @@ export function WritingAssistantPane({
                     data?.thought_duration_seconds ?? msg.thought_duration_seconds,
                   workedSeconds: data?.worked_seconds ?? msg.workedSeconds,
                   timelineEvents: data?.timeline_events ?? msg.timelineEvents,
+                  sourceAttributions:
+                    completeAttributions && completeAttributions.length > 0
+                      ? completeAttributions
+                      : msg.sourceAttributions,
                 };
               })
             );
@@ -913,20 +939,99 @@ export function WritingAssistantPane({
   );
   const hasSnapshot = isRedoAvailable || isUndoAvailable;
 
+  const handleInsertCitationFromAttribution = useCallback(
+    (item: SourceAttributionItem) => {
+      const storeState = useWritingStore.getState();
+      const { citeKey, bibEntry } = resolveAttributionBibtex(item);
+
+      const currentBib =
+        storeState.fileContents["references.bib"] ??
+        storeState.editorBibContent ??
+        "";
+      const { bibContent: nextBib, inserted } = upsertBibtexEntry(
+        currentBib,
+        citeKey,
+        bibEntry
+      );
+      if (inserted) {
+        storeState.setWorkspaceFileContent("references.bib", nextBib);
+      }
+
+      const targetTexFile = storeState.activeFile?.endsWith(".tex")
+        ? storeState.activeFile
+        : "main.tex";
+      const currentTex =
+        storeState.fileContents[targetTexFile] ??
+        (targetTexFile === "main.tex" ? storeState.editorContent : "");
+      const activeSelection =
+        storeState.activeFile === targetTexFile ? storeState.selectionRange : null;
+
+      const { texContent: nextTex, nextCursor } = insertCitationCommandIntoTex(
+        currentTex,
+        citeKey,
+        activeSelection
+      );
+      storeState.setWorkspaceFileContent(targetTexFile, nextTex);
+      if (storeState.activeFile === targetTexFile) {
+        storeState.setSelectionRange({ start: nextCursor, end: nextCursor });
+      }
+    },
+    []
+  );
+
+  const handleSaveArxivSource = useCallback(async (item: SourceAttributionItem) => {
+    setSavingSources((prev) => ({ ...prev, [item.id]: true }));
+    try {
+      await documentsApi.ingestDocument({
+        title: item.title,
+        arxiv_id: item.arxiv_id ?? null,
+        publication_year: item.year ?? null,
+        abstract: item.snippet ?? null,
+        pdf_url: item.arxiv_id ? `https://arxiv.org/pdf/${item.arxiv_id}.pdf` : null,
+      });
+      setSavedSources((prev) => ({ ...prev, [item.id]: true }));
+    } catch (err) {
+      console.error("Failed to save arXiv paper from writing assistant:", err);
+    } finally {
+      setSavingSources((prev) => ({ ...prev, [item.id]: false }));
+    }
+  }, []);
+
   const renderMessageExtras = (msg: UnifiedChatMessage) => {
     const customBadges = (msg as any).badges as string[] | undefined;
-    if (!customBadges || customBadges.length === 0) return null;
+    const attributions = msg.sourceAttributions || [];
+    if (
+      (!customBadges || customBadges.length === 0) &&
+      attributions.length === 0
+    ) {
+      return null;
+    }
     return (
-      <div className="flex flex-wrap gap-1.5 pt-1">
-        {customBadges.map((badge, idx) => (
-          <span
-            key={idx}
-            className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-sans font-medium bg-coral-500/10 text-coral-700 dark:text-coral-300 border border-coral-500/20 animate-in fade-in"
-          >
-            {badge}
-          </span>
-        ))}
-      </div>
+      <>
+        {customBadges && customBadges.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {customBadges.map((badge, idx) => (
+              <span
+                key={idx}
+                className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-sans font-medium bg-coral-500/10 text-coral-700 dark:text-coral-300 border border-coral-500/20 animate-in fade-in"
+              >
+                {badge}
+              </span>
+            ))}
+          </div>
+        )}
+        {attributions.length > 0 && (
+          <SourceAttributionsStrip
+            attributions={attributions}
+            workspace="writing"
+            onSelectLibrarySource={handleInsertCitationFromAttribution}
+            onSaveArxivSource={handleSaveArxivSource}
+            onInsertBibtexSource={handleInsertCitationFromAttribution}
+            savingIds={savingSources}
+            savedIds={savedSources}
+          />
+        )}
+      </>
     );
   };
 

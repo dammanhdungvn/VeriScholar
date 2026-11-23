@@ -13,10 +13,16 @@ export {
 
 export {
   UnifiedAssistantMessageList,
+  type SourceAttributionItem,
   type UnifiedChatMessage,
   type UnifiedChatMessageToolCall,
   type UnifiedAssistantMessageListProps,
 } from "./UnifiedAssistantMessageList";
+
+export {
+  SourceAttributionsStrip,
+  type SourceAttributionsStripProps,
+} from "./SourceAttributionsStrip";
 
 export {
   UnifiedAssistantComposer,
