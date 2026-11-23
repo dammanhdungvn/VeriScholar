@@ -133,7 +133,7 @@ export function PaperProjectsShelf() {
             <h1 className="text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100">
               Paper Projects
             </h1>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#f2ece1] dark:bg-[#282622] text-muted dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]">
+            <span className="text-[11px] font-sans tabular-nums px-2 py-0.5 rounded-full bg-[#f2ece1] dark:bg-[#282622] text-muted dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]">
               {drafts.length}
             </span>
           </div>
@@ -243,7 +243,7 @@ export function PaperProjectsShelf() {
                   >
                     {/* Top Row: Format & Relative Modified Time */}
                     <div className="flex items-center justify-between text-xs text-muted dark:text-zinc-400 font-sans font-normal">
-                      <span className="px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/5 font-mono uppercase tracking-wider text-[10px] text-coral-600 dark:text-coral-400 font-medium">
+                      <span className="px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/5 font-sans uppercase tracking-wider text-[10px] text-coral-600 dark:text-coral-400 font-medium">
                         LaTeX
                       </span>
                       <span className="flex items-center gap-1 font-sans">

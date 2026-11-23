@@ -117,18 +117,18 @@ export function PaperDeltaDrawer({
       <header className="px-5 py-4 border-b border-white/5 bg-[#141210]/90 backdrop-blur-sm flex items-start justify-between gap-3 shrink-0">
         <div className="space-y-1.5 flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono uppercase tracking-wider font-semibold bg-[#f59e0b]/15 text-[#f59e0b] border border-[#f59e0b]/30">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-sans uppercase tracking-wider font-semibold bg-[#f59e0b]/15 text-[#f59e0b] border border-[#f59e0b]/30">
               <Zap className="w-3 h-3" />
               Technical Delta
             </span>
             {deltaData?.publication_year && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-zinc-800/80 text-zinc-300 border border-stone-700/50">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-sans tabular-nums bg-zinc-800/80 text-zinc-300 border border-stone-700/50">
                 <Calendar className="w-3 h-3 text-zinc-400" />
                 {deltaData.publication_year}
               </span>
             )}
             {typeof citationsCount === "number" && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-zinc-800/80 text-zinc-300 border border-stone-700/50">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-sans tabular-nums bg-zinc-800/80 text-zinc-300 border border-stone-700/50">
                 <Quote className="w-3 h-3 text-zinc-400" />
                 {citationsCount} citations
               </span>
@@ -208,7 +208,7 @@ export function PaperDeltaDrawer({
                     NỀN TẢNG KẾ THỪA
                   </span>
                 </div>
-                <span className="text-[10px] text-sky-400/80 font-mono">Mô hình cơ sở / Lý thuyết nền</span>
+                <span className="text-[10px] text-sky-400/80 font-sans">Mô hình cơ sở / Lý thuyết nền</span>
               </div>
               <p className="text-xs text-zinc-200 leading-relaxed font-sans">
                 {deltaData.technical_delta.inherited_foundation}
@@ -227,7 +227,7 @@ export function PaperDeltaDrawer({
                     ĐỘT PHÁ CỐT LÕI
                   </span>
                 </div>
-                <span className="text-[10px] text-emerald-400/80 font-mono">Sai biệt kiến trúc cốt lõi</span>
+                <span className="text-[10px] text-emerald-400/80 font-sans">Sai biệt kiến trúc cốt lõi</span>
               </div>
               <p className="text-xs text-zinc-200 leading-relaxed font-sans">
                 {deltaData.technical_delta.breakthrough_delta}
@@ -246,7 +246,7 @@ export function PaperDeltaDrawer({
                     ĐIỂM NGHẼN CHƯA GIẢI QUYẾT
                   </span>
                 </div>
-                <span className="text-[10px] text-amber-400/80 font-mono">Hạn chế còn mở</span>
+                <span className="text-[10px] text-amber-400/80 font-sans">Hạn chế còn mở</span>
               </div>
               <p className="text-xs text-zinc-200 leading-relaxed font-sans">
                 {deltaData.technical_delta.unsolved_bottleneck}
@@ -265,7 +265,7 @@ export function PaperDeltaDrawer({
                 {/* Inbound Ancestors */}
                 {deltaData.ancestors && deltaData.ancestors.length > 0 && (
                   <div className="space-y-1.5">
-                    <span className="text-[10px] uppercase font-mono text-sky-400 font-semibold flex items-center gap-1">
+                    <span className="text-[10px] uppercase font-sans text-sky-400 font-semibold flex items-center gap-1">
                       <ArrowDownLeft className="w-3 h-3" />
                       CÔNG TRÌNH TIỀN ĐỀ
                     </span>
@@ -280,7 +280,7 @@ export function PaperDeltaDrawer({
                           <span className="truncate text-zinc-200 group-hover:text-sky-300">
                             {anc.title}
                           </span>
-                          <span className="px-1.5 py-0.5 rounded text-[9px] font-mono uppercase bg-sky-500/20 text-sky-300 shrink-0">
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-sans uppercase bg-sky-500/20 text-sky-300 shrink-0">
                             {anc.relation}
                           </span>
                         </button>
@@ -292,7 +292,7 @@ export function PaperDeltaDrawer({
                 {/* Outbound Descendants */}
                 {deltaData.descendants && deltaData.descendants.length > 0 && (
                   <div className="space-y-1.5">
-                    <span className="text-[10px] uppercase font-mono text-teal-400 font-semibold flex items-center gap-1">
+                    <span className="text-[10px] uppercase font-sans text-teal-400 font-semibold flex items-center gap-1">
                       <ArrowUpRight className="w-3 h-3" />
                       CÔNG TRÌNH KẾ THỪA
                     </span>
@@ -307,7 +307,7 @@ export function PaperDeltaDrawer({
                           <span className="truncate text-zinc-200 group-hover:text-teal-300">
                             {desc.title}
                           </span>
-                          <span className="px-1.5 py-0.5 rounded text-[9px] font-mono uppercase bg-teal-500/20 text-teal-300 shrink-0">
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-sans uppercase bg-teal-500/20 text-teal-300 shrink-0">
                             {desc.relation}
                           </span>
                         </button>

@@ -170,7 +170,7 @@ export function ParseConfigModal({
                     }`}
                   >
                     <span className="text-xs block font-serif font-medium">{preset.name}</span>
-                    <span className="text-[10px] font-mono text-muted block mt-0.5">
+                    <span className="text-[10px] font-sans tabular-nums text-muted block mt-0.5">
                       {preset.chunkSize} / {preset.chunkOverlap}
                     </span>
                   </button>
@@ -185,7 +185,7 @@ export function ParseConfigModal({
               <label htmlFor="chunk-size-input" className="text-xs font-medium text-ink dark:text-zinc-200">
                 Kích thước phân đoạn (Chunk Size)
               </label>
-              <div className="flex items-center gap-1 font-mono text-xs">
+              <div className="flex items-center gap-1 font-sans tabular-nums text-xs">
                 <input
                   id="chunk-size-input"
                   type="number"
@@ -219,7 +219,7 @@ export function ParseConfigModal({
               <label htmlFor="chunk-overlap-input" className="text-xs font-medium text-ink dark:text-zinc-200">
                 Độ gối chồng (Chunk Overlap)
               </label>
-              <div className="flex items-center gap-1 font-mono text-xs">
+              <div className="flex items-center gap-1 font-sans tabular-nums text-xs">
                 <input
                   id="chunk-overlap-input"
                   type="number"

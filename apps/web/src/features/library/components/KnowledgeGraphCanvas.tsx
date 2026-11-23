@@ -1471,7 +1471,7 @@ export function KnowledgeGraphCanvas({
                   <span>{f.label}</span>
                   <span
                     className={cn(
-                      "text-[9px] px-1 py-0.2 rounded-full font-mono",
+                      "text-[9px] px-1 py-0.2 rounded-full font-sans tabular-nums",
                       selectedEntityType === f.id
                         ? "bg-white/20 text-white"
                         : "bg-black/5 dark:bg-white/10 text-muted"

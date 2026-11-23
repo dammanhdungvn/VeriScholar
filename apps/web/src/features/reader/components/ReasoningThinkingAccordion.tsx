@@ -46,7 +46,7 @@ export function ReasoningThinkingAccordion({
         {isStreaming ? (
           <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-medium">
             <Sparkles className="w-3.5 h-3.5 animate-spin text-amber-500 shrink-0" style={{ animationDuration: "3s" }} />
-            <span className="font-medium tracking-tight animate-pulse font-mono text-xs">
+            <span className="font-medium tracking-tight animate-pulse font-sans text-xs">
               Thinking...
             </span>
           </div>
@@ -55,7 +55,7 @@ export function ReasoningThinkingAccordion({
             <span className="flex items-center justify-center w-3.5 h-3.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold shrink-0">
               ✓
             </span>
-            <span className="font-medium tracking-tight text-zinc-600 dark:text-zinc-300 font-mono text-xs">
+            <span className="font-medium tracking-tight text-zinc-600 dark:text-zinc-300 font-sans text-xs">
               Thinking Finished
             </span>
           </div>

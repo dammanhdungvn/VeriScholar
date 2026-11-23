@@ -131,7 +131,7 @@ export function QuickUploadModal() {
                     <FileText className="w-4 h-4 text-primary" />
                     <span className="truncate max-w-[280px]">{selectedFile.name}</span>
                   </div>
-                  <p className="text-xs text-muted font-mono">
+                  <p className="text-xs text-muted font-sans tabular-nums">
                     {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB
                   </p>
                 </div>

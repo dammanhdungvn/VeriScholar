@@ -139,7 +139,7 @@ export function ViewportControls({
           <ChevronLeft className="w-4 h-4" />
         </button>
 
-        <div className="flex items-center gap-1 font-mono text-muted dark:text-zinc-400 px-1 text-xs">
+        <div className="flex items-center gap-1 font-sans tabular-nums text-muted dark:text-zinc-400 px-1 text-xs">
           <span className="font-semibold text-ink dark:text-zinc-100">{currentPage}</span>
           <span>/</span>
           <span>{totalPages || 1}</span>
@@ -176,7 +176,7 @@ export function ViewportControls({
             onClick={onResetZoom}
             aria-label="Đặt lại kích thước 100%"
             title="Đặt lại 100%"
-            className="px-1.5 py-0.5 rounded-md font-mono font-medium hover:bg-surface-soft dark:hover:bg-[#252320] transition-colors cursor-pointer text-xs text-ink dark:text-zinc-200"
+            className="px-1.5 py-0.5 rounded-md font-sans tabular-nums font-medium hover:bg-surface-soft dark:hover:bg-[#252320] transition-colors cursor-pointer text-xs text-ink dark:text-zinc-200"
           >
             {zoomPercent}%
           </button>

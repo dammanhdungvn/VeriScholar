@@ -117,7 +117,7 @@ export function AvatarDropdownPopover({
           <p className="text-xs font-semibold text-ink dark:text-zinc-100 truncate font-serif">
             {user?.full_name || "Dam Manh Dung"}
           </p>
-          <p className="text-3xs text-muted dark:text-zinc-400 truncate font-mono">
+          <p className="text-3xs text-muted dark:text-zinc-400 truncate font-sans">
             {user?.email || "Tài khoản cá nhân"}
           </p>
         </div>

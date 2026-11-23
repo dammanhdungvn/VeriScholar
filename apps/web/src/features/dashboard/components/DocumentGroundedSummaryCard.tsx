@@ -130,7 +130,7 @@ export function DocumentGroundedSummaryCard({
               )}
             </div>
           )}
-          <span className="text-xs text-ink-muted dark:text-[#a09e99] font-mono">
+          <span className="text-xs text-ink-muted dark:text-[#a09e99] font-sans">
             Visual Evidence Grounding
           </span>
         </div>
@@ -147,7 +147,7 @@ export function DocumentGroundedSummaryCard({
                 : "Mô hình AI đang phân tích toàn văn tài liệu..."}
             </span>
           </div>
-          <span className="font-mono text-[11px] uppercase tracking-wider">Luồng trực tiếp</span>
+          <span className="font-sans text-[11px] uppercase tracking-wider">Luồng trực tiếp</span>
         </div>
       )}
 
@@ -226,7 +226,7 @@ export function DocumentGroundedSummaryCard({
                       type="button"
                       onClick={() => handleCitationClick(bbox)}
                       title={`Nhảy tới trang ${pageNum} trên PDF Canvas`}
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-mono font-medium border cursor-pointer transition-all ${
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-sans tabular-nums font-medium border cursor-pointer transition-all ${
                         isSelected
                           ? "bg-[#cc785c] text-white border-[#cc785c]"
                           : sec.badgeClass

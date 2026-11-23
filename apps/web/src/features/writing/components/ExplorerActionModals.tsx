@@ -41,7 +41,7 @@ export function DeleteConfirmModal({
 
         <div className="py-4 text-xs text-muted dark:text-zinc-400 leading-relaxed font-sans">
           Are you sure you want to delete{" "}
-          <span className="font-semibold text-ink dark:text-zinc-200 font-mono">
+          <span className="font-semibold text-ink dark:text-zinc-200 font-sans">
             {targetPath}
           </span>
           ? This action cannot be undone.
@@ -146,7 +146,7 @@ export function MoveEntryModal({
 
         <div className="py-3 text-xs text-muted dark:text-zinc-400 font-sans">
           Select destination folder for{" "}
-          <span className="font-semibold text-ink dark:text-zinc-200 font-mono">
+          <span className="font-semibold text-ink dark:text-zinc-200 font-sans">
             {targetPath}
           </span>
           :

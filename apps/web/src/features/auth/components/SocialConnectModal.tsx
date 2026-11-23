@@ -136,7 +136,7 @@ export function SocialConnectModal({
                     value={manualToken}
                     onChange={(e) => setManualToken(e.target.value)}
                     placeholder="gho_... hoặc mã code GitHub"
-                    className="h-8 text-xs font-mono"
+                    className="h-8 text-xs font-sans"
                     disabled={isLoading}
                   />
                   <Button
@@ -184,7 +184,7 @@ export function SocialConnectModal({
                     value={manualToken}
                     onChange={(e) => setManualToken(e.target.value)}
                     placeholder="mock_google:scholar@oxford.ac.uk hoặc Google JWT"
-                    className="h-8 text-xs font-mono"
+                    className="h-8 text-xs font-sans"
                     disabled={isLoading}
                   />
                   <Button

@@ -1385,7 +1385,7 @@ export function DashboardWorkspace({
                   <h2 className="font-serif font-bold text-base sm:text-lg text-[#11100f] dark:text-[#fbf9f5] leading-snug line-clamp-2">
                     {displayTitle}
                   </h2>
-                  <p className="text-2xs font-mono text-ink-muted dark:text-zinc-400">
+                  <p className="text-2xs font-sans tabular-nums text-ink-muted dark:text-zinc-400">
                     Trang {currentPage}
                   </p>
                 </header>
@@ -1668,7 +1668,7 @@ export function DashboardWorkspace({
                   return (
                     <div key={message.id} className="flex justify-end">
                       <div className="max-w-xl px-4 py-3 rounded-2xl rounded-tr-xs bg-white dark:bg-[#252320] border border-[#e8e4dc] dark:border-[#38332c] text-ink dark:text-zinc-100 text-xs sm:text-sm font-anthropic-sans shadow-xs">
-                        <div className="flex items-center gap-1.5 text-3xs font-mono text-ink-muted dark:text-zinc-400 mb-1">
+                        <div className="flex items-center gap-1.5 text-3xs font-sans text-ink-muted dark:text-zinc-400 mb-1">
                           <User className="w-3 h-3 text-[#cc785c]" />
                           <span className="font-medium">Học giả</span>
                         </div>
@@ -1685,7 +1685,7 @@ export function DashboardWorkspace({
                     </div>
 
                     <div className="flex-1 space-y-2.5 min-w-0">
-                      <div className="text-3xs font-mono font-medium text-ink-muted dark:text-zinc-500 flex items-center gap-2">
+                      <div className="text-3xs font-sans font-medium text-ink-muted dark:text-zinc-500 flex items-center gap-2">
                         <span className="font-semibold text-ink dark:text-zinc-300 font-anthropic-sans">
                           Socratic
                         </span>
@@ -1956,7 +1956,7 @@ export function DashboardWorkspace({
             )}
 
             <div className="space-y-2">
-              <h4 className="text-[10px] uppercase font-mono tracking-wider text-muted font-semibold">
+              <h4 className="text-[10px] uppercase font-sans tracking-wider text-muted font-semibold">
                 Danh sách các phần mục
               </h4>
 
@@ -1985,7 +1985,7 @@ export function DashboardWorkspace({
                       <span className="font-sans text-xs text-ink dark:text-zinc-200 group-hover:text-primary transition-colors font-medium truncate pr-2">
                         {sec.title}
                       </span>
-                      <span className="text-[10px] font-mono text-muted shrink-0">
+                      <span className="text-[10px] font-sans tabular-nums text-muted shrink-0">
                         Trang {sec.page_number}
                       </span>
                     </button>
@@ -2029,7 +2029,7 @@ export function DashboardWorkspace({
                     className="p-3 rounded-md bg-surface-soft/60 dark:bg-[#22201d] border border-hairline dark:border-[#302c26] space-y-1.5"
                   >
                     <div className="flex items-start gap-2">
-                      <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-primary/10 text-primary font-mono text-[11px] font-semibold shrink-0">
+                      <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-primary/10 text-primary font-sans tabular-nums text-[11px] font-semibold shrink-0">
                         [{ref.ref_index}]
                       </span>
                       <h5 className="flex-1 font-serif font-medium text-ink dark:text-zinc-100 text-xs leading-snug">

@@ -42,7 +42,7 @@ function renderReasoningTrace(thought: string) {
                   [{stepTitle}]
                 </span>
                 {(modelName || reasoningEffort) && (
-                  <span className="inline-flex items-center gap-1.5 text-3xs font-mono">
+                  <span className="inline-flex items-center gap-1.5 text-3xs font-sans">
                     {modelName && (
                       <span className="px-1.5 py-0.5 rounded bg-zinc-200/60 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 font-medium">
                         {modelName}

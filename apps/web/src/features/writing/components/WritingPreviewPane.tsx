@@ -543,7 +543,7 @@ export function WritingPreviewPane({
           {/* Center: Page Navigation < 1 / 3 > */}
           <div
             data-testid="preview-page-nav"
-            className="mx-auto flex items-center shrink-0 whitespace-nowrap bg-[#eae5db] dark:bg-[#262420] px-1 py-0.5 rounded-lg border border-[#ded8cc] dark:border-[#302d28] gap-0.5 text-[11px] font-mono"
+            className="mx-auto flex items-center shrink-0 whitespace-nowrap bg-[#eae5db] dark:bg-[#262420] px-1 py-0.5 rounded-lg border border-[#ded8cc] dark:border-[#302d28] gap-0.5 text-[11px] font-sans tabular-nums"
           >
             <button
               type="button"
@@ -583,7 +583,7 @@ export function WritingPreviewPane({
             <button
               type="button"
               onClick={handleResetZoom}
-              className="text-[11px] font-mono px-1 py-0.5 rounded hover:bg-[#ece8df] dark:hover:bg-[#282623] transition-colors cursor-pointer whitespace-nowrap tabular-nums"
+              className="text-[11px] font-sans px-1 py-0.5 rounded hover:bg-[#ece8df] dark:hover:bg-[#282623] transition-colors cursor-pointer whitespace-nowrap tabular-nums"
               title="Đặt lại 100%"
             >
               {zoomLevel}%

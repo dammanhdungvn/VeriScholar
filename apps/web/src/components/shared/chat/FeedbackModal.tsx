@@ -164,7 +164,7 @@ function FeedbackModalBody({
             placeholder="Tell us more about your feedback..."
             className="w-full resize-none rounded-lg border border-[#e6dfd8] dark:border-[#332f28] bg-[#faf8f4] dark:bg-[#171614] px-3 py-2 text-xs text-ink dark:text-zinc-100 placeholder:text-muted dark:placeholder:text-zinc-500 focus:outline-none focus:border-[#cc785c] dark:focus:border-[#cc785c] transition-colors"
           />
-          <div className="flex justify-end text-[10px] font-mono text-muted dark:text-zinc-500">
+          <div className="flex justify-end text-[10px] font-sans tabular-nums text-muted dark:text-zinc-500">
             {details.length}/{MAX_FEEDBACK_DETAILS_LENGTH}
           </div>
         </div>

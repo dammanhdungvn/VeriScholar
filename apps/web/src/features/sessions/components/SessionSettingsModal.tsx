@@ -95,7 +95,7 @@ export function SessionSettingsModal({
             />
           </div>
 
-          <div className="p-3 rounded-md bg-surface-soft dark:bg-[#201e1b] border border-hairline dark:border-[#2d2924] space-y-1.5 font-mono text-[11px] text-muted">
+          <div className="p-3 rounded-md bg-surface-soft dark:bg-[#201e1b] border border-hairline dark:border-[#2d2924] space-y-1.5 font-sans tabular-nums text-[11px] text-muted">
             <div className="flex justify-between">
               <span>Mã phiên:</span>
               <span className="text-ink dark:text-zinc-300">{sessionId.slice(0, 8)}...</span>

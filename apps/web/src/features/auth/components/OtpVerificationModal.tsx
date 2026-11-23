@@ -205,7 +205,7 @@ export function OtpVerificationModal({
           </DialogDescription>
           <div className="p-3.5 rounded-xl bg-amber-500/8 dark:bg-amber-400/8 border border-amber-500/20 dark:border-amber-400/20 flex items-center gap-2.5">
             <Mail className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-            <span className="font-mono font-semibold text-xs sm:text-sm text-ink dark:text-white break-all select-all">
+            <span className="font-sans font-semibold text-xs sm:text-sm text-ink dark:text-white break-all select-all">
               {email}
             </span>
           </div>
@@ -238,7 +238,7 @@ export function OtpVerificationModal({
               <Label className="text-xs font-semibold text-ink/90 dark:text-zinc-200 uppercase tracking-wide">
                 Nhập mã xác thực (OTP)
               </Label>
-              <span className="text-3xs text-muted dark:text-zinc-400 font-mono">
+              <span className="text-3xs text-muted dark:text-zinc-400 font-sans tabular-nums">
                 {isOtpComplete ? "6/6 chữ số" : `${fullOtp.length}/6 chữ số`}
               </span>
             </div>
@@ -336,7 +336,7 @@ export function OtpVerificationModal({
                 <span>Gửi lại mã</span>
               </button>
             ) : (
-              <span className="font-mono text-muted/80">Gửi lại sau {countdown}s</span>
+              <span className="font-sans tabular-nums text-muted/80">Gửi lại sau {countdown}s</span>
             )}
           </div>
 

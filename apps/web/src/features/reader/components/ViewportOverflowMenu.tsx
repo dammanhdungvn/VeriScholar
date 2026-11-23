@@ -109,7 +109,7 @@ export function ViewportOverflowMenu({
             Tùy chọn
           </span>
         </div>
-        <span className="text-[10px] font-mono text-muted dark:text-zinc-400 bg-surface-soft dark:bg-[#282521] px-1.5 py-0.5 rounded border border-hairline/60 dark:border-[#332f2a]">
+        <span className="text-[10px] font-sans text-muted dark:text-zinc-400 bg-surface-soft dark:bg-[#282521] px-1.5 py-0.5 rounded border border-hairline/60 dark:border-[#332f2a]">
           Esc
         </span>
       </div>
@@ -117,9 +117,9 @@ export function ViewportOverflowMenu({
       {/* 0. Zoom & Rotation Controls (When mobile/compact hides them from top bar) */}
       {showZoomControls && onZoomIn && onZoomOut && onResetZoom && (
         <div className="mb-2">
-          <div className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider text-muted dark:text-zinc-400 font-semibold flex items-center justify-between">
+          <div className="px-2 py-1 text-[10px] font-sans uppercase tracking-wider text-muted dark:text-zinc-400 font-semibold flex items-center justify-between">
             <span>Thu phóng & Xoay</span>
-            <span className="font-mono text-ink dark:text-zinc-200">
+            <span className="font-sans tabular-nums text-ink dark:text-zinc-200">
               {Math.round((zoomRatio || 1) * 100)}%
             </span>
           </div>
@@ -139,7 +139,7 @@ export function ViewportOverflowMenu({
               onClick={onResetZoom}
               aria-label="Đặt lại kích thước 100%"
               title="Đặt lại 100%"
-              className="flex items-center justify-center h-8 rounded bg-white dark:bg-[#1a1917] border border-hairline/80 dark:border-[#38332c] text-xs font-mono font-medium text-ink dark:text-zinc-200 hover:text-primary transition-colors cursor-pointer shadow-2xs"
+              className="flex items-center justify-center h-8 rounded bg-white dark:bg-[#1a1917] border border-hairline/80 dark:border-[#38332c] text-xs font-sans tabular-nums font-medium text-ink dark:text-zinc-200 hover:text-primary transition-colors cursor-pointer shadow-2xs"
             >
               100%
             </button>
@@ -171,7 +171,7 @@ export function ViewportOverflowMenu({
 
       {/* 2. Công cụ học thuật & Không gian (Academic Tools & Focus) */}
       <div className="space-y-0.5">
-        <div className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider text-muted dark:text-zinc-400 font-semibold">
+        <div className="px-2 py-1 text-[10px] font-sans uppercase tracking-wider text-muted dark:text-zinc-400 font-semibold">
           Công cụ
         </div>
 

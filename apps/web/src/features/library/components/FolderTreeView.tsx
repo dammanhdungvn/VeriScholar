@@ -109,7 +109,7 @@ function TreeNode({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-black/5 dark:bg-white/10 text-muted">
+          <span className="text-[10px] font-sans tabular-nums px-1.5 py-0.2 rounded-full bg-black/5 dark:bg-white/10 text-muted">
             {item.document_count}
           </span>
 

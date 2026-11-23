@@ -50,7 +50,7 @@ export function DocumentStructureSheet({
         )}
 
         <div>
-          <h4 className="text-[10px] uppercase font-mono tracking-wider text-muted font-semibold mb-2">
+          <h4 className="text-[10px] uppercase font-sans tracking-wider text-muted font-semibold mb-2">
             Các phần mục (Sections)
           </h4>
 
@@ -71,7 +71,7 @@ export function DocumentStructureSheet({
                     <span className="font-sans text-body-strong dark:text-zinc-200 group-hover:text-primary transition-colors truncate pr-2">
                       {section.title}
                     </span>
-                    <span className="text-[10px] font-mono text-muted shrink-0 flex items-center gap-1">
+                    <span className="text-[10px] font-sans tabular-nums text-muted shrink-0 flex items-center gap-1">
                       Tr. {section.page_number}
                       <ChevronRight className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
                     </span>

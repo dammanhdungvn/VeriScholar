@@ -431,7 +431,7 @@ export function UnifiedAssistantComposer({
               <span
                 key={path}
                 data-testid={`mention-pill-${path}`}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30 animate-in fade-in font-mono text-[11px]"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30 animate-in fade-in font-sans text-[11px]"
               >
                 <span>@{path}</span>
                 <button

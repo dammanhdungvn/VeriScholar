@@ -183,7 +183,7 @@ export function UnifiedAssistantMessageList({
                     <span
                       key={tool.id || tIdx}
                       data-testid="react-tool-pill"
-                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-3xs font-mono bg-[#ede8df] dark:bg-[#252320] border border-[#ded8cd] dark:border-[#38342c] text-ink dark:text-zinc-300"
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-3xs font-sans bg-[#ede8df] dark:bg-[#252320] border border-[#ded8cd] dark:border-[#38342c] text-ink dark:text-zinc-300"
                     >
                       <Wrench className="w-2.5 h-2.5 text-coral-600 dark:text-coral-400" />
                       <span>{tool.name}</span>

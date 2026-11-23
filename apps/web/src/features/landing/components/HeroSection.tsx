@@ -60,7 +60,7 @@ export function HeroSection() {
 
           {/* Academic Epigraph Seal Badge */}
           <div
-            className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full border border-[#cc785c]/30 dark:border-[#cc785c]/25 bg-[#cc785c]/6 dark:bg-[#cc785c]/10 text-[10.5px] sm:text-[11px] font-mono uppercase tracking-[0.24em] text-[#b85532] dark:text-[#e89b82] mb-5 sm:mb-7 shadow-2xs"
+            className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full border border-[#cc785c]/30 dark:border-[#cc785c]/25 bg-[#cc785c]/6 dark:bg-[#cc785c]/10 text-[10.5px] sm:text-[11px] font-sans uppercase tracking-[0.24em] text-[#b85532] dark:text-[#e89b82] mb-5 sm:mb-7 shadow-2xs"
             style={{ transform: "translateZ(18px)" }}
           >
             <span className="w-1.5 h-1.5 rounded-full bg-[#cc785c] animate-pulse" />
@@ -84,12 +84,12 @@ export function HeroSection() {
 
             {/* Author Attribution with Engraved Hairline Rules & Caltech Historical Inscription */}
             <footer className="flex flex-col items-center justify-center gap-2 sm:gap-2.5 pt-3 sm:pt-4 max-w-full">
-              <div className="flex items-center justify-center gap-2 sm:gap-3.5 text-xs sm:text-sm font-mono text-[#4a453c] dark:text-[#c4bdb2] uppercase tracking-[0.18em] sm:tracking-[0.25em] font-medium max-w-full">
+              <div className="flex items-center justify-center gap-2 sm:gap-3.5 text-xs sm:text-sm font-sans text-[#4a453c] dark:text-[#c4bdb2] uppercase tracking-[0.18em] sm:tracking-[0.25em] font-medium max-w-full">
                 <span className="w-4 sm:w-16 h-[1px] bg-gradient-to-r from-transparent to-[#cc785c]/60 dark:to-[#cc785c]/50 shrink-0" />
                 <span className="font-semibold text-[#322e28] dark:text-[#eae6de] whitespace-nowrap">Richard Feynman</span>
                 <span className="w-4 sm:w-16 h-[1px] bg-gradient-to-l from-transparent to-[#cc785c]/60 dark:to-[#cc785c]/50 shrink-0" />
               </div>
-              <span className="text-[10px] sm:text-[11px] font-mono text-muted/80 dark:text-zinc-400 uppercase tracking-[0.16em] sm:tracking-[0.2em] text-center px-2">
+              <span className="text-[10px] sm:text-[11px] font-sans text-muted/80 dark:text-zinc-400 uppercase tracking-[0.16em] sm:tracking-[0.2em] text-center px-2">
                 Caltech, 1988 • Di bút trên bảng đen
               </span>
             </footer>

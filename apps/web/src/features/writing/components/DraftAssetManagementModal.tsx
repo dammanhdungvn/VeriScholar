@@ -251,13 +251,13 @@ export function DraftAssetManagementModal({
               <span
                 data-testid="upload-target-dir-badge"
                 title={`Target: ${effectiveTargetDir}/`}
-                className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#f3eae5] dark:bg-[#2a2320] text-[#c15f3e] dark:text-[#e08b6d] border border-[#e3cfc5] dark:border-[#42322b] truncate"
+                className="text-[11px] font-sans px-2 py-0.5 rounded-full bg-[#f3eae5] dark:bg-[#2a2320] text-[#c15f3e] dark:text-[#e08b6d] border border-[#e3cfc5] dark:border-[#42322b] truncate"
               >
                 Target: {effectiveTargetDir}/
               </span>
             )}
             {projectFiles.length > 0 && (
-              <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#ece8df] dark:bg-[#2a2723] text-muted dark:text-zinc-400 shrink-0">
+              <span className="text-[11px] font-sans tabular-nums px-2 py-0.5 rounded-full bg-[#ece8df] dark:bg-[#2a2723] text-muted dark:text-zinc-400 shrink-0">
                 {projectFiles.length} tệp
               </span>
             )}
@@ -400,10 +400,10 @@ export function DraftAssetManagementModal({
                           </div>
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
-                              <span className="text-xs font-mono font-medium text-ink dark:text-zinc-100 truncate">
+                              <span className="text-xs font-sans font-medium text-ink dark:text-zinc-100 truncate">
                                 {file.path}
                               </span>
-                              <span className="text-[10px] font-mono text-muted dark:text-zinc-500 shrink-0">
+                              <span className="text-[10px] font-sans tabular-nums text-muted dark:text-zinc-500 shrink-0">
                                 {formatBytes(file.size ?? 0)}
                               </span>
                             </div>

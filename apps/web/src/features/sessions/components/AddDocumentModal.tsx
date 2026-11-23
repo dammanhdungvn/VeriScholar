@@ -311,7 +311,7 @@ export function AddDocumentModal({
                         <h5 className="font-serif font-medium text-ink dark:text-zinc-200 group-hover:text-primary transition-colors truncate">
                           {doc.title || doc.filename}
                         </h5>
-                        <span className="text-[10px] font-mono text-muted">
+                        <span className="text-[10px] font-sans text-muted">
                           Trạng thái: {doc.status}
                         </span>
                       </div>
@@ -507,7 +507,7 @@ export function AddDocumentModal({
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
                   placeholder="https://arxiv.org/pdf/1706.03762.pdf"
-                  className="w-full px-3 py-2 rounded-md bg-canvas dark:bg-[#141311] border border-hairline focus:border-primary outline-none font-mono text-xs"
+                  className="w-full px-3 py-2 rounded-md bg-canvas dark:bg-[#141311] border border-hairline focus:border-primary outline-none font-sans text-xs"
                 />
               </div>
 

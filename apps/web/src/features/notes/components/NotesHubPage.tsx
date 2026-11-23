@@ -406,7 +406,7 @@ export function NotesHubPage() {
                   value={tagFilter}
                   onChange={(e) => updateFilterParam("tag", e.target.value)}
                   placeholder="Filter by tag..."
-                  className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-canvas dark:bg-[#141311] border border-hairline dark:border-[#332f29] text-xs font-mono text-ink dark:text-zinc-100 outline-none focus:border-coral-500"
+                  className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-canvas dark:bg-[#141311] border border-hairline dark:border-[#332f29] text-xs font-sans text-ink dark:text-zinc-100 outline-none focus:border-coral-500"
                 />
               </div>
 
@@ -490,7 +490,7 @@ export function NotesHubPage() {
                           <span className="px-2 py-0.5 rounded-md bg-surface-soft dark:bg-[#2a2722] text-ink dark:text-zinc-200 font-medium truncate max-w-[220px]">
                             {docTitle}
                           </span>
-                          <span className="px-1.5 py-0.5 rounded-full font-mono text-[10px] bg-coral-500/10 text-coral-700 dark:text-coral-400">
+                          <span className="px-1.5 py-0.5 rounded-full font-sans tabular-nums text-[10px] bg-coral-500/10 text-coral-700 dark:text-coral-400">
                             p.{note.page_number}
                           </span>
                           {note.is_source_detached && (
@@ -519,7 +519,7 @@ export function NotesHubPage() {
                             {note.tags.map((tag) => (
                               <span
                                 key={tag}
-                                className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-surface-cream-strong/50 dark:bg-[#2c2925] text-muted border border-hairline/40"
+                                className="px-1.5 py-0.5 rounded text-[10px] font-sans bg-surface-cream-strong/50 dark:bg-[#2c2925] text-muted border border-hairline/40"
                               >
                                 #{tag}
                               </span>
@@ -728,7 +728,7 @@ export function NotesHubPage() {
                                 : "bg-surface-card dark:bg-[#211f1b] border-hairline dark:border-[#332f29] text-ink dark:text-zinc-200 hover:border-coral-500/60"
                             )}
                           >
-                            <span className="font-mono font-semibold text-coral-600 dark:text-coral-400">
+                            <span className="font-sans font-semibold text-coral-600 dark:text-coral-400">
                               {badge.citation_label}
                             </span>
                             <span className="text-muted">p.{badge.page_number}</span>
@@ -745,7 +745,7 @@ export function NotesHubPage() {
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 text-xs font-medium text-ink dark:text-zinc-100">
-                            <span className="font-mono text-coral-600 dark:text-coral-400 font-semibold">
+                            <span className="font-sans text-coral-600 dark:text-coral-400 font-semibold">
                               {activeBadge.citation_label}
                             </span>
                             <span>
@@ -754,7 +754,7 @@ export function NotesHubPage() {
                                   "Source Document"
                                 : "Detached Source"}
                             </span>
-                            <span className="px-1.5 py-0.5 rounded bg-canvas dark:bg-[#181715] font-mono text-[10px] text-muted border border-hairline">
+                            <span className="px-1.5 py-0.5 rounded bg-canvas dark:bg-[#181715] font-sans tabular-nums text-[10px] text-muted border border-hairline">
                               Page {activeBadge.page_number}
                             </span>
                           </div>

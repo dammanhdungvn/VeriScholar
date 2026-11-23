@@ -78,7 +78,7 @@ export function NotesPanelContainer({ documentId }: NotesPanelContainerProps) {
             value={searchTag}
             onChange={(e) => setSearchTag(e.target.value)}
             placeholder="Lọc theo nhãn tag..."
-            className="w-full pl-8 pr-3 py-1 rounded-md bg-canvas dark:bg-[#141311] border border-hairline focus:border-primary outline-none font-mono text-[11px]"
+            className="w-full pl-8 pr-3 py-1 rounded-md bg-canvas dark:bg-[#141311] border border-hairline focus:border-primary outline-none font-sans text-[11px]"
           />
         </div>
 

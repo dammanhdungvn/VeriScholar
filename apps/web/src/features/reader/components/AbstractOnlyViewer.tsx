@@ -243,7 +243,7 @@ export function AbstractOnlyViewer({
                     {importStatusMessage}
                   </span>
                 </div>
-                <span className="text-[11px] font-mono tabular-nums text-[#c15f3e] shrink-0">
+                <span className="text-[11px] font-sans tabular-nums text-[#c15f3e] shrink-0">
                   {importProgressValue}%
                 </span>
               </div>

@@ -362,7 +362,7 @@ export function SessionsManagerPage({
         className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-[#ece8df] dark:border-[#282622]"
       >
         <div className="flex items-center gap-3">
-          <span className="text-xs text-muted dark:text-zinc-400 font-mono">
+          <span className="text-xs text-muted dark:text-zinc-400 font-sans tabular-nums">
             Page {page} / {totalPages}
           </span>
           <div className="flex items-center gap-1.5 pl-2 border-l border-[#ece8df] dark:border-[#282622]">
@@ -810,18 +810,18 @@ export function SessionsManagerPage({
                               {(session.message_count ?? 0) > 0 ? (
                                 <span
                                   title={`${session.message_count} messages`}
-                                  className="inline-flex items-center gap-1 text-[11px] font-mono text-muted dark:text-zinc-400 bg-black/5 dark:bg-[#181614] px-2 py-0.5 rounded border border-zinc-200 dark:border-[#282522]"
+                                  className="inline-flex items-center gap-1 text-[11px] font-sans tabular-nums text-muted dark:text-zinc-400 bg-black/5 dark:bg-[#181614] px-2 py-0.5 rounded border border-zinc-200 dark:border-[#282522]"
                                 >
                                   <MessageSquare className="w-2.5 h-2.5" />
                                   <span>{session.message_count}</span>
                                 </span>
                               ) : (
-                                <span className="text-muted dark:text-zinc-500 font-mono text-xs">—</span>
+                                <span className="text-muted dark:text-zinc-500 font-sans text-xs">—</span>
                               )}
                             </td>
 
                             {/* Updated time */}
-                            <td className="py-3 px-4 text-muted dark:text-zinc-400 font-mono text-xs whitespace-nowrap">
+                            <td className="py-3 px-4 text-muted dark:text-zinc-400 font-sans tabular-nums text-xs whitespace-nowrap">
                               {formatRelativeTime(session.updated_at || session.created_at)}
                             </td>
 

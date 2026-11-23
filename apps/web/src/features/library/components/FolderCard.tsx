@@ -133,7 +133,7 @@ export function FolderCard({
       </div>
 
       {/* Bottom Footer: Stats */}
-      <div className="flex items-center justify-between text-[11px] text-muted dark:text-zinc-500 font-mono pt-2 border-t border-[#f2ede4] dark:border-[#262420]">
+      <div className="flex items-center justify-between text-[11px] text-muted dark:text-zinc-500 font-sans tabular-nums pt-2 border-t border-[#f2ede4] dark:border-[#262420]">
         <span>
           {paperCount} {paperCount === 1 ? "paper" : "papers"}
         </span>

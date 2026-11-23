@@ -195,7 +195,7 @@ export function DashboardChatInputBox({
                 <span className="font-medium max-w-[160px] truncate" title={file.name}>
                   {file.name}
                 </span>
-                <span className="text-3xs text-muted dark:text-zinc-400 font-mono">
+                <span className="text-3xs text-muted dark:text-zinc-400 font-sans tabular-nums">
                   ({formatFileSize(file.size)})
                 </span>
                 <button

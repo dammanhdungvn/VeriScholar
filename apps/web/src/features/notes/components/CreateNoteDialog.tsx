@@ -90,7 +90,7 @@ export function CreateNoteDialog({
         <form onSubmit={handleSubmit} className="p-4 space-y-3.5 text-xs">
           {/* Selected Quote Preview */}
           <div className="p-3 rounded-md bg-surface-soft dark:bg-[#22201d] border border-hairline dark:border-[#2e2a25] space-y-1">
-            <div className="flex items-center gap-1 text-[10px] text-muted font-mono uppercase">
+            <div className="flex items-center gap-1 text-[10px] text-muted font-sans uppercase">
               <Quote className="w-3 h-3 text-primary" />
               <span>Đoạn văn trích dẫn nguyên văn</span>
             </div>
@@ -123,7 +123,7 @@ export function CreateNoteDialog({
               value={tagsInput}
               onChange={(e) => setTagsInput(e.target.value)}
               placeholder="ví dụ: methodology, formula, limitation..."
-              className="w-full px-2.5 py-1.5 rounded-md bg-canvas dark:bg-[#141311] border border-hairline focus:border-primary outline-none font-mono text-xs"
+              className="w-full px-2.5 py-1.5 rounded-md bg-canvas dark:bg-[#141311] border border-hairline focus:border-primary outline-none font-sans text-xs"
             />
           </div>
 

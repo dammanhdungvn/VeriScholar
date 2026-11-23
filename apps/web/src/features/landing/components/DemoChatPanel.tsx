@@ -40,7 +40,7 @@ function renderParagraphs(text: string, isLastBlock: boolean, onCiteClick?: () =
             type="button"
             data-testid="demo-citation-badge"
             onClick={onCiteClick}
-            className="inline-flex items-center justify-center w-4 h-4 ml-1.5 rounded-full bg-[#f3ede4] dark:bg-[#2d2a26] hover:bg-[#d97757] text-[#c25e3e] dark:text-[#d97757] hover:text-white border border-[#d8d0c0] dark:border-[#44403a] text-[10px] font-mono font-bold transition-all cursor-pointer align-baseline shadow-2xs"
+            className="inline-flex items-center justify-center w-4 h-4 ml-1.5 rounded-full bg-[#f3ede4] dark:bg-[#2d2a26] hover:bg-[#d97757] text-[#c25e3e] dark:text-[#d97757] hover:text-white border border-[#d8d0c0] dark:border-[#44403a] text-[10px] font-sans tabular-nums font-bold transition-all cursor-pointer align-baseline shadow-2xs"
             title="Nhấp để định vị Bounding Box trên trang 6 bài báo gốc"
           >
             1

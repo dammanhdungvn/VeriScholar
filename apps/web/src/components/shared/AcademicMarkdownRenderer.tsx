@@ -301,7 +301,7 @@ export function ConceptPill({
             </span>
             <span
               data-testid="popover-page-badge"
-              className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#2a2723] text-[#cc785c] border border-[#3f3b35]"
+              className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-sans tabular-nums font-semibold bg-[#2a2723] text-[#cc785c] border border-[#3f3b35]"
             >
               Page {pageNumber}
             </span>

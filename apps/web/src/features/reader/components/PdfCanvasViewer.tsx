@@ -669,7 +669,7 @@ export function PdfCanvasViewer({
         <h4 className="text-xs font-serif font-semibold text-ink dark:text-zinc-200 mb-1">
           Đang nạp bài báo khoa học...
         </h4>
-        <p className="text-[11px] text-muted font-mono animate-pulse">
+        <p className="text-[11px] text-muted font-sans tabular-nums animate-pulse">
           Trang {currentPage} • Phân giải cao & trích xuất tầng văn bản (PDF.js Engine)
         </p>
       </div>
@@ -842,7 +842,7 @@ export function PdfCanvasViewer({
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <span className="font-mono font-medium text-ink dark:text-zinc-200 text-xs px-1">
+              <span className="font-sans tabular-nums font-medium text-ink dark:text-zinc-200 text-xs px-1">
                 Trang {currentPage} / {totalPages}
               </span>
               <button
@@ -879,7 +879,7 @@ export function PdfCanvasViewer({
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <span className="font-mono font-medium text-ink dark:text-zinc-200 text-xs px-1">
+              <span className="font-sans tabular-nums font-medium text-ink dark:text-zinc-200 text-xs px-1">
                 Trang {pagesToRender[0]}{pagesToRender[1] ? ` - ${pagesToRender[1]}` : ""} / {totalPages}
               </span>
               <button

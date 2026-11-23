@@ -94,7 +94,7 @@ export function NoteDetailModal({
                         onJumpToPage?.(note.page_number, note.id);
                         onClose();
                       }}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-mono text-[10px] bg-coral-500/10 text-coral-700 dark:text-coral-400 border border-coral-500/20 hover:bg-coral-500/20 transition-colors"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-sans tabular-nums text-[10px] bg-coral-500/10 text-coral-700 dark:text-coral-400 border border-coral-500/20 hover:bg-coral-500/20 transition-colors"
                     >
                       <span>Trang {note.page_number}</span>
                       <ArrowUpRight className="w-2.5 h-2.5" />
@@ -125,7 +125,7 @@ export function NoteDetailModal({
                   {note.tags.map((tag) => (
                     <span
                       key={tag}
-                      className="px-2 py-0.5 rounded-md font-mono text-[10px] bg-surface-soft dark:bg-[#282622] text-ink dark:text-zinc-200 border border-hairline"
+                      className="px-2 py-0.5 rounded-md font-sans text-[10px] bg-surface-soft dark:bg-[#282622] text-ink dark:text-zinc-200 border border-hairline"
                     >
                       #{tag}
                     </span>
@@ -142,13 +142,13 @@ export function NoteDetailModal({
                     <span className="sr-only">Bản sao bằng chứng đóng băng (Frozen Snapshot)</span>
                   </span>
                   {note.is_source_detached ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20 font-mono">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20 font-sans">
                       <AlertTriangle className="w-3 h-3" />
                       <span aria-hidden="true">Nguồn đã gỡ</span>
                       <span className="sr-only">Nguồn đã tách rời (Detached)</span>
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 font-mono">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 font-sans">
                       <ShieldCheck className="w-3 h-3" />
                       <span>Đã bảo chứng</span>
                     </span>
@@ -176,12 +176,12 @@ export function NoteDetailModal({
 
                 {/* Raw Snapshot JSON viewer */}
                 {note.frozen_snapshot && Object.keys(note.frozen_snapshot).length > 0 && (
-                  <details className="text-[10px] font-mono text-muted">
+                  <details className="text-[10px] font-sans text-muted">
                     <summary className="cursor-pointer hover:text-ink flex items-center gap-1">
                       <Code className="w-3 h-3" />
                       <span>Dữ liệu thô (JSON)</span>
                     </summary>
-                    <pre className="mt-2 p-2 rounded bg-black/5 dark:bg-black/40 overflow-x-auto text-[10px]">
+                    <pre className="mt-2 p-2 rounded bg-black/5 dark:bg-black/40 overflow-x-auto text-[10px] font-mono">
                       {JSON.stringify(note.frozen_snapshot, null, 2)}
                     </pre>
                   </details>
@@ -189,7 +189,7 @@ export function NoteDetailModal({
               </div>
 
               {/* Metadata Footer */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 border-t border-hairline dark:border-[#2f2b26] text-[11px] text-muted font-mono">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 border-t border-hairline dark:border-[#2f2b26] text-[11px] text-muted font-sans tabular-nums">
                 <div>
                   <span className="block text-[10px]">Phiên bản:</span>
                   <span className="text-ink dark:text-zinc-200 font-semibold">v{note.version}</span>

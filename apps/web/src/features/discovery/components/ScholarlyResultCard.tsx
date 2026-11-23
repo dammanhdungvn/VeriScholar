@@ -143,7 +143,7 @@ export function ScholarlyResultCard({
           </div>
 
           {paper.publication_year && (
-            <span className="text-[11px] font-mono text-muted dark:text-zinc-400">
+            <span className="text-[11px] font-sans tabular-nums text-muted dark:text-zinc-400">
               {paper.publication_year}
             </span>
           )}

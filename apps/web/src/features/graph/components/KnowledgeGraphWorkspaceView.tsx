@@ -603,7 +603,7 @@ export function KnowledgeGraphWorkspaceView({
             <h1 className="text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100">
               Knowledge Graph
             </h1>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#f2ece1] dark:bg-[#282622] text-muted dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]">
+            <span className="text-[11px] font-sans tabular-nums px-2 py-0.5 rounded-full bg-[#f2ece1] dark:bg-[#282622] text-muted dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]">
               {rawNodes.length}
             </span>
           </div>
