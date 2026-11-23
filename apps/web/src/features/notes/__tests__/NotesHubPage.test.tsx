@@ -275,6 +275,7 @@ describe("NotesHubPage & Notes Navigation", () => {
         expect.objectContaining({
           note_ids: ["note-1", "note-2"],
           mode: "literature_review",
+          language: "vi",
           model: "gpt-6-luna",
         })
       );

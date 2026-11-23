@@ -143,7 +143,7 @@ export function NotesHubPage() {
 
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
   const [mode, setMode] = useState<NoteSynthesisMode>("concept_lesson");
-  const [language, setLanguage] = useState<"en" | "vi">("en");
+  const [language, setLanguage] = useState<"en" | "vi">("vi");
   const [customTitle, setCustomTitle] = useState("");
   const [isModelPopoverOpen, setIsModelPopoverOpen] = useState(false);
   const [synthesisResult, setSynthesisResult] = useState<NoteSynthesisResponse | null>(null);
