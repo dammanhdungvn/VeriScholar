@@ -5,6 +5,7 @@ import type {
   UpdateNoteRequest,
   NoteResponse,
   SynthesizeNotesRequest,
+  AutoSeedNotesRequest,
 } from "@/types/note";
 import type { ApiResponseWithHeaders } from "@/lib/api-client";
 
@@ -110,5 +111,16 @@ export function useDeleteNoteMutation() {
 export function useSynthesizeNotesMutation() {
   return useMutation({
     mutationFn: (data: SynthesizeNotesRequest) => notesApi.synthesizeNotes(data),
+  });
+}
+
+export function useAutoSeedNotesMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (data: AutoSeedNotesRequest = {}) => notesApi.autoSeedNotes(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: NOTE_QUERY_KEYS.all });
+    },
   });
 }

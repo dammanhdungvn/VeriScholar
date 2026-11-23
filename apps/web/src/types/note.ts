@@ -93,3 +93,15 @@ export interface NoteSynthesisResponse {
   created_at: string;
   updated_at: string;
 }
+
+export interface AutoSeedNotesRequest {
+  folder_id?: string | null;
+  max_notes_per_paper?: number;
+  skip_papers_with_notes?: boolean;
+}
+
+export interface AutoSeedNotesResponse {
+  created_count: number;
+  skipped_papers: number;
+  processed_papers: number;
+}

@@ -12,11 +12,14 @@ import type {
   NoteListItemResponse,
   SynthesizeNotesRequest,
   NoteSynthesisResponse,
+  AutoSeedNotesRequest,
+  AutoSeedNotesResponse,
 } from "@/types/note";
 
 export interface ListNotesParams {
   document_id?: string;
   tag?: string;
+  q?: string;
   folder_id?: string;
   page?: number;
   per_page?: number;
@@ -59,6 +62,7 @@ export const notesApi = {
     const query = new URLSearchParams();
     if (params.document_id) query.set("document_id", params.document_id);
     if (params.tag) query.set("tag", params.tag);
+    if (params.q) query.set("q", params.q);
     if (params.folder_id) query.set("folder_id", params.folder_id);
     if (params.page !== undefined) query.set("page", String(params.page));
     if (params.per_page !== undefined) query.set("per_page", String(params.per_page));
@@ -110,6 +114,17 @@ export const notesApi = {
    */
   async synthesizeNotes(data: SynthesizeNotesRequest): Promise<NoteSynthesisResponse> {
     return apiClient<NoteSynthesisResponse>("/notes:synthesize", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  /**
+   * 20c. POST /api/v1/notes:auto-seed
+   * Tự động tạo ghi chú nền từ các chunk bài báo trong thư viện
+   */
+  async autoSeedNotes(data: AutoSeedNotesRequest = {}): Promise<AutoSeedNotesResponse> {
+    return apiClient<AutoSeedNotesResponse>("/notes:auto-seed", {
       method: "POST",
       body: JSON.stringify(data),
     });

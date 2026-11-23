@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NotesHubPage } from "../components/NotesHubPage";
@@ -26,6 +26,7 @@ vi.mock("../api/notesApi", () => ({
     getNoteDetail: vi.fn(),
     updateNote: vi.fn(),
     deleteNote: vi.fn(),
+    autoSeedNotes: vi.fn(),
   },
 }));
 
@@ -103,6 +104,8 @@ const mockNotes = [
 describe("NotesHubPage & Notes Navigation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
     useDashboardStore.setState({
       sidebarState: "expanded",
       selectedModel: "gpt-6-luna",
@@ -178,7 +181,7 @@ describe("NotesHubPage & Notes Navigation", () => {
   it("renders /notes hub with English controls and loads cross-paper notes", async () => {
     renderWithQuery(<NotesHubPage />);
 
-    expect(screen.getByText("Study & Notes Hub")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Notes" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Study Guide" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Literature Review" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Research Gaps" })).toBeInTheDocument();
@@ -187,6 +190,9 @@ describe("NotesHubPage & Notes Navigation", () => {
     expect(screen.getByRole("button", { name: /Synthesize/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Send to Writing/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Copy Markdown/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Export \.md/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /New Note/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Auto-Generate Notes/i })).toBeInTheDocument();
 
     // Default GPT-6 Luna model visible
     expect(screen.getByText("GPT-6 Luna")).toBeInTheDocument();
@@ -293,7 +299,7 @@ describe("NotesHubPage & Notes Navigation", () => {
     expect(inspectionPanel).toHaveTextContent(
       "Scaled dot-product attention computes weights via softmax."
     );
-    const openReaderLink = screen.getByRole("link", { name: /Open in Reader/i });
+    const openReaderLink = within(inspectionPanel).getByRole("link", { name: /Open in Reader/i });
     expect(openReaderLink).toHaveAttribute("href", "/dashboard?doc=doc-1&page=4");
 
     // Clicking Open in Reader pre-populates useReaderStore with document, page, and citation bbox
@@ -307,10 +313,11 @@ describe("NotesHubPage & Notes Navigation", () => {
     // Detached badge without document_id omits Open in Reader link
     const badge2Btn = screen.getByTestId("interactive-badge-badge_2");
     fireEvent.click(badge2Btn);
-    expect(screen.getByTestId("badge-evidence-panel")).toHaveTextContent(
+    const detachedPanel = screen.getByTestId("badge-evidence-panel");
+    expect(detachedPanel).toHaveTextContent(
       "Selective state spaces filter irrelevant context in linear time."
     );
-    expect(screen.queryByRole("link", { name: /Open in Reader/i })).not.toBeInTheDocument();
+    expect(within(detachedPanel).queryByRole("link", { name: /Open in Reader/i })).not.toBeInTheDocument();
   });
 
   it("creates a LaTeX draft via draftsApi.createDraft and navigates to /writing/<draftId> on Send to Writing", async () => {
@@ -382,5 +389,145 @@ describe("NotesHubPage & Notes Navigation", () => {
     renderWithQuery(<NotesPanelContainer documentId="doc-99" />);
     const studyHubLink = await screen.findByRole("link", { name: /Study Hub/i });
     expect(studyHubLink).toHaveAttribute("href", "/notes?doc=doc-99");
+  });
+
+  it("resizes split pane via keyboard ArrowRight/ArrowLeft on separator and persists splitRatio", async () => {
+    renderWithQuery(<NotesHubPage />);
+    await screen.findByText(/Scaled dot-product attention/i);
+
+    const separator = screen.getByRole("separator", { name: /Resize/i });
+    const leftPane = screen.getByRole("region", { name: "Research Notes Collection" });
+
+    expect(separator).toHaveAttribute("aria-valuenow", "44");
+    expect(leftPane.style.width).toBe("44%");
+
+    fireEvent.keyDown(separator, { key: "ArrowRight" });
+    expect(separator).toHaveAttribute("aria-valuenow", "46");
+    expect(leftPane.style.width).toBe("46%");
+    expect(localStorage.getItem("verischolar.notes.splitRatio")).toBe("46");
+
+    fireEvent.keyDown(separator, { key: "ArrowLeft" });
+    fireEvent.keyDown(separator, { key: "ArrowLeft" });
+    expect(separator).toHaveAttribute("aria-valuenow", "42");
+    expect(localStorage.getItem("verischolar.notes.splitRatio")).toBe("42");
+
+    fireEvent.doubleClick(separator);
+    expect(separator).toHaveAttribute("aria-valuenow", "44");
+    expect(localStorage.getItem("verischolar.notes.splitRatio")).toBe("44");
+  });
+
+  it("debounces unified search input into q param and maps #tag searches", async () => {
+    renderWithQuery(<NotesHubPage />);
+    await screen.findByText(/Scaled dot-product attention/i);
+
+    const searchInput = screen.getByPlaceholderText("Search notes, quotes, or #tags...");
+    fireEvent.change(searchInput, { target: { value: "softmax" } });
+
+    await waitFor(
+      () => {
+        expect(notesApi.listNotes).toHaveBeenCalledWith(
+          expect.objectContaining({ q: "softmax" })
+        );
+      },
+      { timeout: 1500 }
+    );
+
+    fireEvent.change(searchInput, { target: { value: "#transformer" } });
+    await waitFor(
+      () => {
+        expect(notesApi.listNotes).toHaveBeenCalledWith(
+          expect.objectContaining({ tag: "transformer" })
+        );
+      },
+      { timeout: 1500 }
+    );
+  });
+
+  it("exports synthesized markdown via Export .md and persists synthesis in sessionStorage", async () => {
+    vi.mocked(notesApi.synthesizeNotes).mockResolvedValue({
+      id: "syn-export-1",
+      title: "Exportable Review",
+      mode: "literature_review",
+      language: "en",
+      markdown_content: "# Exportable Review\n\nContent here.",
+      interactive_badges: [],
+      source_note_ids: ["note-1"],
+      created_at: "2026-11-22T10:00:00Z",
+      updated_at: "2026-11-22T10:00:00Z",
+    });
+
+    const createObjectUrlSpy = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:mock-md-url");
+    const revokeObjectUrlSpy = vi
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => {});
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+
+    try {
+      renderWithQuery(<NotesHubPage />);
+      await screen.findByText(/Scaled dot-product attention/i);
+
+      fireEvent.click(screen.getByRole("button", { name: /Select all/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Synthesize/i }));
+      await screen.findByText("Content here.");
+
+      expect(sessionStorage.getItem("verischolar.notes.lastSynthesis")).toContain(
+        "syn-export-1"
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: /Export \.md/i }));
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+      expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:mock-md-url");
+    } finally {
+      createObjectUrlSpy.mockRestore();
+      revokeObjectUrlSpy.mockRestore();
+      anchorClickSpy.mockRestore();
+    }
+  });
+
+  it("triggers Auto-Generate Notes and opens CreateNoteDialog on + New Note", async () => {
+    vi.mocked(notesApi.autoSeedNotes).mockResolvedValue({
+      created_count: 4,
+      skipped_papers: 1,
+      processed_papers: 3,
+    });
+    vi.mocked(notesApi.createNote).mockResolvedValue({
+      data: {
+        id: "note-new-1",
+        document_id: "doc-1",
+        selected_text: "New manual quote",
+        bounding_boxes: [],
+        page_number: 2,
+        user_note: "Important insight",
+        tags: ["methodology"],
+        frozen_snapshot: {},
+        is_source_detached: false,
+        version: 1,
+        created_at: "2026-11-22T12:00:00Z",
+        updated_at: "2026-11-22T12:00:00Z",
+      },
+      headers: new Headers(),
+      etag: '"v1"',
+    });
+
+    renderWithQuery(<NotesHubPage />);
+    await screen.findByText(/Scaled dot-product attention/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /Auto-Generate Notes/i }));
+    await waitFor(() => {
+      expect(notesApi.autoSeedNotes).toHaveBeenCalledWith(
+        expect.objectContaining({ folder_id: null })
+      );
+    });
+    expect(await screen.findByText(/Generated 4 notes/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /New Note/i }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/Quote/i)).toBeInTheDocument();
   });
 });

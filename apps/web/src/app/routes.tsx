@@ -1,5 +1,11 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { createBrowserRouter, Navigate, useParams, type RouteObject } from "react-router-dom";
+import {
+  createBrowserRouter,
+  Navigate,
+  useLocation,
+  useParams,
+  type RouteObject,
+} from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { LandingPageContainer } from "@/features/landing/components/LandingPageContainer";
 import { AuthLayout } from "@/features/auth/components/AuthLayout";
@@ -74,6 +80,11 @@ function LegacySessionRedirect() {
   return <Navigate to={sessionId ? `/reading/${sessionId}` : "/dashboard"} replace />;
 }
 
+function ReadingQueryRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={`/dashboard${search}`} replace />;
+}
+
 export const appRoutes: RouteObject[] = [
   {
     path: "/",
@@ -89,7 +100,7 @@ export const appRoutes: RouteObject[] = [
       },
       {
         path: "/reading",
-        element: <Navigate to="/dashboard" replace />,
+        element: <ReadingQueryRedirect />,
       },
       {
         path: "/reading/:sessionId",

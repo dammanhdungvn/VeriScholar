@@ -4,6 +4,7 @@ import {
   type ListDocumentsParams,
   type ListChunksParams,
 } from "../api/documentsApi";
+import type { DocumentListItem } from "@/types/document";
 
 export type DocumentsListParams = ListDocumentsParams;
 export type { ListDocumentsParams };
@@ -12,6 +13,7 @@ export const DOCUMENT_QUERY_KEYS = {
   all: ["documents"] as const,
   lists: () => [...DOCUMENT_QUERY_KEYS.all, "list"] as const,
   list: (params: ListDocumentsParams = {}) => [...DOCUMENT_QUERY_KEYS.lists(), params] as const,
+  persistentAll: () => [...DOCUMENT_QUERY_KEYS.lists(), "all-persistent"] as const,
   details: () => [...DOCUMENT_QUERY_KEYS.all, "detail"] as const,
   detail: (id: string) => [...DOCUMENT_QUERY_KEYS.details(), id] as const,
   status: (id: string) => [...DOCUMENT_QUERY_KEYS.detail(id), "status"] as const,
@@ -30,6 +32,43 @@ export function useDocumentsList(params: ListDocumentsParams = {}) {
     queryFn: () => documentsApi.listDocuments(params),
     staleTime: 1000 * 30,
     placeholderData: (previousData) => previousData,
+  });
+}
+
+export function useAllPersistentDocuments() {
+  return useQuery<DocumentListItem[]>({
+    queryKey: DOCUMENT_QUERY_KEYS.persistentAll(),
+    queryFn: async () => {
+      const firstPage = await documentsApi.listDocuments({
+        page: 1,
+        per_page: 100,
+        star: true,
+      });
+      const totalPages = Math.max(1, firstPage.meta?.total_pages ?? 1);
+      const restPages =
+        totalPages > 1
+          ? await Promise.all(
+              Array.from({ length: totalPages - 1 }, (_, i) =>
+                documentsApi.listDocuments({
+                  page: i + 2,
+                  per_page: 100,
+                  star: true,
+                })
+              )
+            )
+          : [];
+
+      const deduped = new Map<string, DocumentListItem>();
+      for (const pageRes of [firstPage, ...restPages]) {
+        for (const doc of pageRes.data ?? []) {
+          if (!deduped.has(doc.id)) {
+            deduped.set(doc.id, doc);
+          }
+        }
+      }
+      return Array.from(deduped.values());
+    },
+    staleTime: 1000 * 60,
   });
 }
 
