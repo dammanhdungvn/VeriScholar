@@ -255,7 +255,10 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ADD COLUMN IF NOT EXISTS source_attributions JSONB NULL,
                         ADD COLUMN IF NOT EXISTS timeline_events JSONB NULL,
                         ADD COLUMN IF NOT EXISTS thought_duration_seconds DOUBLE PRECISION NULL,
-                        ADD COLUMN IF NOT EXISTS worked_seconds DOUBLE PRECISION NULL;
+                        ADD COLUMN IF NOT EXISTS worked_seconds DOUBLE PRECISION NULL,
+                        ADD COLUMN IF NOT EXISTS quotes_metadata JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS attachments_metadata JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS follow_up_suggestions JSONB NULL;
 
                         CREATE INDEX IF NOT EXISTS idx_draft_messages_thread_time
                         ON draft_messages (thread_id, created_at);
@@ -281,7 +284,10 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ADD COLUMN IF NOT EXISTS timeline_events JSONB NULL,
                         ADD COLUMN IF NOT EXISTS thought_duration_seconds DOUBLE PRECISION NULL,
                         ADD COLUMN IF NOT EXISTS worked_seconds DOUBLE PRECISION NULL,
-                        ADD COLUMN IF NOT EXISTS trace_id VARCHAR(64) NULL;
+                        ADD COLUMN IF NOT EXISTS trace_id VARCHAR(64) NULL,
+                        ADD COLUMN IF NOT EXISTS quotes_metadata JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS attachments_metadata JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS follow_up_suggestions JSONB NULL;
 
                         IF NOT EXISTS (
                             SELECT 1 FROM pg_constraint
@@ -314,11 +320,32 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         WHERE table_name = 'session_turns'
                     ) THEN
                         ALTER TABLE session_turns
-                        ADD COLUMN IF NOT EXISTS trace_id VARCHAR(64) NULL;
+                        ADD COLUMN IF NOT EXISTS trace_id VARCHAR(64) NULL,
+                        ADD COLUMN IF NOT EXISTS quotes_metadata JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS attachments_metadata JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS follow_up_suggestions JSONB NULL;
 
                         CREATE INDEX IF NOT EXISTS idx_session_turns_session_created 
                         ON session_turns (session_id, created_at ASC);
                     END IF;
+
+                    -- chat_attachments table idempotent DDL
+                    CREATE TABLE IF NOT EXISTS chat_attachments (
+                        id UUID PRIMARY KEY,
+                        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        workspace_type VARCHAR(20) NOT NULL DEFAULT 'reading',
+                        filename VARCHAR(255) NOT NULL,
+                        mime_type VARCHAR(64) NOT NULL,
+                        size_bytes INTEGER NOT NULL,
+                        storage_path VARCHAR(1024) NOT NULL,
+                        text_summary TEXT NULL,
+                        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        CONSTRAINT ck_chat_attachments_workspace_type
+                            CHECK (workspace_type IN ('reading', 'graph', 'writing'))
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_chat_attachments_user_id
+                    ON chat_attachments (user_id);
 
                     -- draft_assets upgrades
                     IF EXISTS (

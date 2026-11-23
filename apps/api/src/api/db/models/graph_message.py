@@ -46,6 +46,11 @@ class GraphMessageModel(IdentifiableTimestampedModel):
     thought_duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
     worked_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
     trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    quotes_metadata: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONType, nullable=True)
+    attachments_metadata: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONType, nullable=True
+    )
+    follow_up_suggestions: Mapped[list[str] | None] = mapped_column(JSONType, nullable=True)
 
     __table_args__ = (
         CheckConstraint(

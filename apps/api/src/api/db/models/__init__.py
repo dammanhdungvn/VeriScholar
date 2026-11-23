@@ -4,6 +4,7 @@ from api.db.models.academic_catalog import AcademicCatalogModel
 from api.db.models.assistant_message_feedback import AssistantMessageFeedbackModel
 from api.db.models.base import Base, IdentifiableTimestampedModel
 from api.db.models.blob import DocumentStorageBlobModel
+from api.db.models.chat_attachment import ChatAttachmentModel
 from api.db.models.chunk import DocumentChunkModel
 from api.db.models.document import DocumentModel
 from api.db.models.draft import DraftModel
@@ -33,6 +34,7 @@ __all__ = [
     "AcademicCatalogModel",
     "AssistantMessageFeedbackModel",
     "Base",
+    "ChatAttachmentModel",
     "IdentifiableTimestampedModel",
     "UserModel",
     "ScholarProfileModel",

@@ -19,6 +19,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 
+JSONType = JSONB().with_variant(JSON(), "sqlite")
+
 if TYPE_CHECKING:
     from api.db.models.draft_message import DraftMessageModel
     from api.db.models.graph_message import GraphMessageModel
@@ -152,6 +154,11 @@ class SessionTurnModel(Base):
         nullable=False,
     )
     trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    quotes_metadata: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONType, nullable=True)
+    attachments_metadata: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONType, nullable=True
+    )
+    follow_up_suggestions: Mapped[list[str] | None] = mapped_column(JSONType, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
