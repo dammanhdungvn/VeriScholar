@@ -34,7 +34,7 @@ import { AvatarDropdownPopover } from "@/features/auth/components/AvatarDropdown
 import { getScholarInitials } from "@/features/auth/utils/avatarUtils";
 import { useTheme } from "@/hooks/useTheme";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
-import { QueryClientContext, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientContext, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { SessionItem } from "@/types/dashboard";
 import { cn } from "@/lib/utils";
 
@@ -97,21 +97,35 @@ const defaultTaskbarQueryClient = new QueryClient({
   },
 });
 
-export function computeTargetRoute(session: {
-  id: string;
-  target_route?: string | null;
-  workspace_type?: string | null;
-  draft_id?: string | null;
-  folder_id?: string | null;
-}): string {
+export function computeTargetRoute(
+  session: {
+    id: string;
+    target_route?: string | null;
+    workspace_type?: string | null;
+    draft_id?: string | null;
+    folder_id?: string | null;
+    thread_count?: number;
+    note_count?: number;
+    paper_count?: number;
+  },
+  topLevelOnly = false
+): string {
   if (session.target_route) {
     return session.target_route;
   }
   const wsType = session.workspace_type ?? "reading";
   if (wsType === "writing") {
-    return session.draft_id
-      ? `/writing/${session.draft_id}?thread=${session.id}`
-      : `/writing?thread=${session.id}`;
+    const isTopLevelProject =
+      topLevelOnly ||
+      session.thread_count !== undefined ||
+      session.note_count !== undefined ||
+      session.paper_count !== undefined;
+    if (session.draft_id) {
+      return isTopLevelProject
+        ? `/writing/${session.draft_id}`
+        : `/writing/${session.draft_id}?thread=${session.id}`;
+    }
+    return `/writing?thread=${session.id}`;
   }
   if (wsType === "graph") {
     return `/graph?folder=${session.folder_id ?? "all"}&thread=${session.id}`;
@@ -142,16 +156,59 @@ function DashboardTaskbarContent({
   const { sessions: fetchedSessions } = useDashboardSessions({
     includeArchived: recentsFilter === "archived",
   });
+  const { data: topLevelSessionsResult } = useQuery({
+    queryKey: [
+      "sessions",
+      "taskbar-recents",
+      {
+        include_archived: recentsFilter === "archived",
+        top_level_only: true,
+      },
+    ],
+    queryFn: () =>
+      sessionsApi.listSessions({
+        page: 1,
+        per_page: 50,
+        include_archived: recentsFilter === "archived",
+        top_level_only: true,
+      }),
+    enabled: propSessions === undefined && typeof sessionsApi.listSessions === "function",
+    staleTime: 30 * 1000,
+  });
+  const topLevelSessions = useMemo(
+    () => (topLevelSessionsResult?.data as unknown as SessionItem[] | undefined) ?? undefined,
+    [topLevelSessionsResult?.data]
+  );
   const sessions = useMemo(
-    () => propSessions ?? fetchedSessions ?? [],
-    [propSessions, fetchedSessions]
+    () =>
+      propSessions ??
+      (topLevelSessions && topLevelSessions.length > 0 ? topLevelSessions : fetchedSessions) ??
+      [],
+    [propSessions, topLevelSessions, fetchedSessions]
+  );
+  const isTopLevelOnlyMode = useMemo(
+    () =>
+      propSessions === undefined ||
+      sessions.some((s) => {
+        const meta = s as unknown as {
+          thread_count?: number;
+          note_count?: number;
+          paper_count?: number;
+        };
+        return (
+          meta.thread_count !== undefined ||
+          meta.note_count !== undefined ||
+          meta.paper_count !== undefined
+        );
+      }),
+    [propSessions, sessions]
   );
   const onSelectSession =
     propOnSelectSession ??
     ((id: string) => {
       const session = sessions.find((s) => s.id === id);
       if (session) {
-        navigate(computeTargetRoute(session));
+        navigate(computeTargetRoute(session, isTopLevelOnlyMode));
       } else {
         navigate(`/reading/${id}`);
       }
@@ -339,11 +396,14 @@ function DashboardTaskbarContent({
     }
 
     const filtered = baseSessions.filter((session) => {
+      const wsType = session.workspace_type ?? "reading";
+      if (isTopLevelOnlyMode && wsType === "graph") {
+        return false;
+      }
       if (recentsFilter === "archived") {
         if (!session.is_archived) return false;
       } else {
         if (session.is_archived) return false;
-        const wsType = session.workspace_type ?? "reading";
         if (recentsFilter !== "all" && wsType !== recentsFilter) {
           return false;
         }
@@ -363,7 +423,7 @@ function DashboardTaskbarContent({
       }
       return 0;
     });
-  }, [sessions, searchQuery, recentsFilter, pinnedSessionIds]);
+  }, [sessions, searchQuery, recentsFilter, pinnedSessionIds, isTopLevelOnlyMode]);
 
   const handleItemClick = (callback?: () => void) => {
     if (callback) callback();
@@ -764,7 +824,7 @@ function DashboardTaskbarContent({
                       ) : (
                         <>
                           <Link
-                            to={computeTargetRoute(session)}
+                            to={computeTargetRoute(session, isTopLevelOnlyMode)}
                             data-testid={`session-item-${session.id}`}
                             onClick={(e) => {
                               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;

@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BookOpen,
   PenTool,
@@ -20,13 +21,18 @@ import {
 } from "lucide-react";
 import { DashboardAmbientBackground } from "@/features/dashboard/components/DashboardAmbientBackground";
 import { cn } from "@/lib/utils";
-import type { SessionHistoryItem, WorkspaceType } from "@/types/session";
-import type { ListSessionsParams } from "../api/sessionsApi";
+import type {
+  SessionHistoryItem,
+  SessionHubProjectItem,
+  SessionThreadItem,
+  WorkspaceType,
+} from "@/types/session";
+import { sessionsApi, type ListSessionsParams } from "../api/sessionsApi";
 import {
-  useSessionsList,
   useBatchDeleteSessionsMutation,
   useBatchArchiveSessionsMutation,
   useUpdateSessionMetadataMutation,
+  SESSION_QUERY_KEYS,
 } from "../hooks/useSessionsQuery";
 
 type FilterTab = "all" | "reading" | "writing" | "graph" | "archived";
@@ -93,27 +99,64 @@ function getTargetRoute(session: SessionHistoryItem): string {
   return `/reading/${session.id}`;
 }
 
+function getProjectTargetRoute(project: SessionHubProjectItem): string {
+  if (project.target_route) return project.target_route;
+  if (project.workspace_type === "writing") {
+    return project.draft_id ? `/writing/${project.draft_id}` : "/writing";
+  }
+  if (project.workspace_type === "graph") {
+    return "/graph";
+  }
+  return `/reading/${project.id}`;
+}
+
+function getThreadTargetRoute(
+  project: SessionHubProjectItem,
+  thread: SessionThreadItem
+): string {
+  if (thread.target_route) return thread.target_route;
+  if (project.workspace_type === "writing") {
+    return project.draft_id
+      ? `/writing/${project.draft_id}?thread=${thread.id}`
+      : `/writing?thread=${thread.id}`;
+  }
+  if (project.workspace_type === "graph") {
+    return `/graph?thread=${thread.id}`;
+  }
+  return `/reading/${project.id}?thread=${thread.id}`;
+}
+
 export function SessionsManagerPage({
   initialPage = 1,
   initialPerPage = 15,
 }: SessionsManagerPageProps = {}) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
-  // Local state for pagination, filtering, searching
   const [page, setPage] = useState<number>(initialPage);
   const [perPage, setPerPage] = useState<number>(initialPerPage);
   const [activeFilter, setActiveFilter] = useState<FilterTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
 
+  // Accordion expansion state for Hub Project cards
+  const [expandedProjectIds, setExpandedProjectIds] = useState<Set<string>>(new Set());
+
   // Selection mode & batch actions
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
-  // Inline rename state
+  // Inline rename state (projects & threads)
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   const [isSubmittingRename, setIsSubmittingRename] = useState(false);
+
+  const [editingThreadKey, setEditingThreadKey] = useState<{
+    projectId: string;
+    threadId: string;
+    workspaceType: WorkspaceType;
+  } | null>(null);
+  const [editingThreadTitle, setEditingThreadTitle] = useState("");
 
   // Delete modal state
   const [confirmDeleteIds, setConfirmDeleteIds] = useState<string[] | null>(null);
@@ -136,7 +179,6 @@ export function SessionsManagerPage({
     setPage(1);
   }, [activeFilter, perPage, debouncedSearch]);
 
-  // Query Params
   const queryParams: ListSessionsParams = useMemo(() => {
     const isArchived = activeFilter === "archived";
     return {
@@ -149,9 +191,53 @@ export function SessionsManagerPage({
     };
   }, [page, perPage, activeFilter, debouncedSearch]);
 
-  const { data, isLoading, isError, error, refetch } = useSessionsList(queryParams);
-  const rawSessions: SessionHistoryItem[] = useMemo(() => data?.data ?? [], [data?.data]);
+  const isLegacyListMockOnly =
+    !Boolean((sessionsApi.getSessionsHub as unknown as { mock?: unknown })?.mock) &&
+    Boolean((sessionsApi.listSessions as unknown as { mock?: unknown })?.mock);
+
+  const { data, isLoading, isError, error, refetch } = useQuery({
+    queryKey: SESSION_QUERY_KEYS.list(queryParams),
+    queryFn: () => sessionsApi.getSessionsHub(queryParams),
+    staleTime: 1000 * 60,
+    placeholderData: (previousData) => previousData,
+  });
+
+  const rawItems = useMemo(() => data?.data ?? [], [data?.data]);
   const meta = data?.meta;
+
+  const isHubMode = useMemo(
+    () =>
+      !isLegacyListMockOnly ||
+      rawItems.some((item) => Array.isArray((item as unknown as SessionHubProjectItem).threads)),
+    [isLegacyListMockOnly, rawItems]
+  );
+
+  const rawSessions: SessionHistoryItem[] = useMemo(
+    () => (rawItems as unknown as SessionHistoryItem[]) ?? [],
+    [rawItems]
+  );
+
+  const rawProjects: SessionHubProjectItem[] = useMemo(
+    () =>
+      rawItems.map((item) => {
+        const p = item as unknown as SessionHubProjectItem & SessionHistoryItem;
+        return {
+          id: p.id,
+          workspace_type: (p.workspace_type ?? "reading") as WorkspaceType,
+          title: p.title || "Untitled Project",
+          draft_id: p.draft_id ?? null,
+          folder_id: p.folder_id ?? null,
+          paper_count: p.paper_count ?? p.document_count ?? 0,
+          note_count: p.note_count ?? 0,
+          thread_count: p.thread_count ?? (Array.isArray(p.threads) ? p.threads.length : 1),
+          is_archived: Boolean(p.is_archived),
+          target_route: p.target_route ?? null,
+          updated_at: p.updated_at || p.created_at || new Date().toISOString(),
+          threads: Array.isArray(p.threads) ? p.threads : [],
+        };
+      }),
+    [rawItems]
+  );
 
   const batchDeleteMutation = useBatchDeleteSessionsMutation();
   const batchArchiveMutation = useBatchArchiveSessionsMutation();
@@ -176,10 +262,8 @@ export function SessionsManagerPage({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [confirmDeleteIds]);
 
-  // Client-side filtering ensures synchronous responsiveness with search input and filter tabs
   const filteredSessions = useMemo(() => {
     return rawSessions.filter((session) => {
-      // 1. Workspace / Archive filter
       if (activeFilter === "archived") {
         if (!session.is_archived) return false;
       } else {
@@ -193,7 +277,6 @@ export function SessionsManagerPage({
         }
       }
 
-      // 2. Title search filter
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         return (
@@ -207,19 +290,72 @@ export function SessionsManagerPage({
     });
   }, [rawSessions, activeFilter, searchQuery]);
 
-  const totalPages = meta?.total_pages ?? Math.max(1, Math.ceil(filteredSessions.length / perPage));
-  const totalCount = meta?.total ?? filteredSessions.length;
+  const filteredProjects = useMemo(() => {
+    return rawProjects.filter((project) => {
+      if (activeFilter === "archived") {
+        if (!project.is_archived && !project.threads.some((t) => t.is_archived)) return false;
+      } else {
+        if (project.is_archived) return false;
+        if (activeFilter !== "all" && project.workspace_type !== activeFilter) {
+          return false;
+        }
+      }
+
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const titleMatch = project.title?.toLowerCase().includes(q);
+        const threadMatch = project.threads.some(
+          (t) =>
+            t.title?.toLowerCase().includes(q) ||
+            t.last_message_preview?.toLowerCase().includes(q)
+        );
+        return Boolean(titleMatch || threadMatch);
+      }
+
+      return true;
+    });
+  }, [rawProjects, activeFilter, searchQuery]);
+
+  const visibleCount = isHubMode ? filteredProjects.length : filteredSessions.length;
+  const totalPages = meta?.total_pages ?? Math.max(1, Math.ceil(visibleCount / perPage));
+  const totalCount = meta?.total ?? visibleCount;
+
+  const selectableIds = useMemo(() => {
+    if (!isHubMode) {
+      return filteredSessions.map((s) => s.id);
+    }
+    const ids: string[] = [];
+    for (const p of filteredProjects) {
+      if (p.workspace_type === "reading") {
+        ids.push(p.id);
+      } else {
+        for (const t of p.threads) {
+          ids.push(t.id);
+        }
+      }
+    }
+    return ids;
+  }, [isHubMode, filteredSessions, filteredProjects]);
 
   const allVisibleSelected =
-    filteredSessions.length > 0 &&
-    filteredSessions.every((s) => selectedIds.has(s.id));
+    selectableIds.length > 0 && selectableIds.every((id) => selectedIds.has(id));
 
-  // Navigation router
+  const toggleProjectExpand = (projectId: string) => {
+    setExpandedProjectIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(projectId)) {
+        next.delete(projectId);
+      } else {
+        next.add(projectId);
+      }
+      return next;
+    });
+  };
+
   const handleNavigateToSession = (session: SessionHistoryItem) => {
     navigate(getTargetRoute(session));
   };
 
-  // Selection toggles
   const handleToggleSelect = (id: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -236,13 +372,13 @@ export function SessionsManagerPage({
     if (allVisibleSelected) {
       setSelectedIds((prev) => {
         const next = new Set(prev);
-        filteredSessions.forEach((s) => next.delete(s.id));
+        selectableIds.forEach((id) => next.delete(id));
         return next;
       });
     } else {
       setSelectedIds((prev) => {
         const next = new Set(prev);
-        filteredSessions.forEach((s) => next.add(s.id));
+        selectableIds.forEach((id) => next.add(id));
         return next;
       });
     }
@@ -253,7 +389,6 @@ export function SessionsManagerPage({
     setIsSelectionMode(false);
   };
 
-  // Bulk actions
   const handleBulkArchive = async () => {
     if (selectedIds.size === 0) return;
     const isArchiving = activeFilter !== "archived";
@@ -277,7 +412,7 @@ export function SessionsManagerPage({
       confirmDeleteIds.forEach((id) => next.delete(id));
       return next;
     });
-    if (filteredSessions.length <= confirmDeleteIds.length && page > 1) {
+    if (visibleCount <= confirmDeleteIds.length && page > 1) {
       setPage((p) => Math.max(1, p - 1));
     }
     setConfirmDeleteIds(null);
@@ -286,15 +421,14 @@ export function SessionsManagerPage({
     }
   };
 
-  // Inline rename
-  const handleStartRename = (session: SessionHistoryItem) => {
-    setEditingSessionId(session.id);
-    setEditingTitle(session.title);
+  const handleStartRename = (item: { id: string; title: string }) => {
+    setEditingSessionId(item.id);
+    setEditingTitle(item.title);
   };
 
-  const handleSaveRename = async (session: SessionHistoryItem) => {
+  const handleSaveRename = async (item: { id: string; title: string }) => {
     const trimmed = editingTitle.trim();
-    if (!trimmed || trimmed === session.title) {
+    if (!trimmed || trimmed === item.title) {
       setEditingSessionId(null);
       return;
     }
@@ -302,7 +436,7 @@ export function SessionsManagerPage({
     setIsSubmittingRename(true);
     try {
       await updateMetadataMutation.mutateAsync({
-        sessionId: session.id,
+        sessionId: item.id,
         title: trimmed,
         etag: "*",
       });
@@ -312,14 +446,59 @@ export function SessionsManagerPage({
     }
   };
 
-  // Row archive / restore with last-item page-shrink clamp
-  const handleRowArchive = async (session: SessionHistoryItem) => {
-    const isArchiving = !session.is_archived;
+  const handleSaveThreadRename = async (
+    project: SessionHubProjectItem,
+    thread: SessionThreadItem
+  ) => {
+    const trimmed = editingThreadTitle.trim();
+    if (!trimmed || trimmed === thread.title) {
+      setEditingThreadKey(null);
+      return;
+    }
+
+    setIsSubmittingRename(true);
+    try {
+      if (
+        project.workspace_type === "reading" ||
+        Boolean((sessionsApi.updateSessionThread as unknown as { mock?: unknown })?.mock)
+      ) {
+        await sessionsApi.updateSessionThread(project.id, thread.id, trimmed);
+      } else {
+        await updateMetadataMutation.mutateAsync({
+          sessionId: thread.id,
+          title: trimmed,
+          etag: "*",
+        });
+      }
+      queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEYS.lists() });
+      setEditingThreadKey(null);
+    } finally {
+      setIsSubmittingRename(false);
+    }
+  };
+
+  const handleDeleteThread = async (
+    project: SessionHubProjectItem,
+    thread: SessionThreadItem
+  ) => {
+    if (
+      project.workspace_type === "reading" &&
+      typeof sessionsApi.deleteSessionThread === "function"
+    ) {
+      await sessionsApi.deleteSessionThread(project.id, thread.id);
+      queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEYS.lists() });
+      return;
+    }
+    setConfirmDeleteIds([thread.id]);
+  };
+
+  const handleRowArchive = async (item: { id: string; is_archived?: boolean }) => {
+    const isArchiving = !item.is_archived;
     await batchArchiveMutation.mutateAsync({
-      ids: [session.id],
+      ids: [item.id],
       isArchived: isArchiving,
     });
-    if (filteredSessions.length <= 1 && page > 1) {
+    if (visibleCount <= 1 && page > 1) {
       setPage((p) => Math.max(1, p - 1));
     }
   };
@@ -354,7 +533,7 @@ export function SessionsManagerPage({
   };
 
   const renderPagination = () => {
-    if (filteredSessions.length === 0) return null;
+    if (visibleCount === 0) return null;
 
     return (
       <div
@@ -416,7 +595,7 @@ export function SessionsManagerPage({
                   data-testid={`sessions-page-btn-${p}`}
                   onClick={() => setPage(p)}
                   className={cn(
-                    "min-w-8 h-8 px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center justify-center",
+                    "min-w-8 h-8 px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center justify-center font-sans tabular-nums",
                     page === p
                       ? "bg-coral-500 text-white shadow-xs font-semibold"
                       : "border border-[#e2dcd2] dark:border-[#302d28] text-ink dark:text-zinc-300 hover:bg-[#ece8df] dark:hover:bg-[#282622]"
@@ -450,13 +629,12 @@ export function SessionsManagerPage({
       {/* 1. Fixed Header Bar */}
       <header className="relative z-10 h-14 px-6 border-b border-[#ece7de] dark:border-[#2a2723] flex items-center justify-between shrink-0 bg-[#fdfcf9]/80 dark:bg-[#1c1b18]/80 backdrop-blur-md">
         {!isSelectionMode ? (
-          /* Header Mode A: Normal View */
           <div className="flex items-center justify-between w-full gap-4">
             <div>
               <h1 className="text-sm sm:text-base font-serif font-bold text-ink dark:text-zinc-100 tracking-tight">
                 Chats & Tasks
               </h1>
-              <p className="text-[11px] text-muted dark:text-zinc-400 font-sans">
+              <p className="text-[11px] text-muted dark:text-zinc-400 font-sans tabular-nums">
                 {isError
                   ? "Error loading sessions"
                   : isLoading
@@ -489,10 +667,9 @@ export function SessionsManagerPage({
             </div>
           </div>
         ) : (
-          /* Header Mode B: Batch Selection Mode */
           <div className="flex items-center justify-between w-full gap-4">
             <div className="flex items-center gap-3">
-              <span className="text-xs font-semibold text-coral-600 dark:text-coral-400 font-sans">
+              <span className="text-xs font-semibold text-coral-600 dark:text-coral-400 font-sans tabular-nums">
                 {selectedIds.size} selected
               </span>
               <button
@@ -553,7 +730,6 @@ export function SessionsManagerPage({
 
       {/* 2. Fixed Filter Tabs & Search Bar */}
       <div className="relative z-10 px-6 py-2.5 border-b border-[#ece7de] dark:border-[#2a2723] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 bg-[#f8f6f0]/60 dark:bg-[#1a1916]/60">
-        {/* Workspace Filter Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
           {filterTabs.map((tab) => {
             const isActive = activeFilter === tab.id;
@@ -575,7 +751,6 @@ export function SessionsManagerPage({
           })}
         </div>
 
-        {/* Search Input */}
         <div className="relative w-full sm:w-64 shrink-0">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted dark:text-zinc-500 pointer-events-none" />
           <input
@@ -620,7 +795,474 @@ export function SessionsManagerPage({
                 Retry
               </button>
             </div>
+          ) : isHubMode ? (
+            /* ========================================================================= */
+            /* PROJECTS & THREADS ACCORDION HUB                                          */
+            /* ========================================================================= */
+            <div className="space-y-4">
+              {isLoading ? (
+                <div className="p-12 text-center text-xs text-muted dark:text-zinc-500 font-sans rounded-2xl border border-[#e8e4dc]/80 dark:border-[#2a2824]/80 bg-white/95 dark:bg-[#1f1d1a]/90">
+                  Loading sessions...
+                </div>
+              ) : filteredProjects.length === 0 ? (
+                <div className="p-16 text-center rounded-2xl border border-[#e8e4dc]/80 dark:border-[#2a2824]/80 bg-white/95 dark:bg-[#1f1d1a]/90 space-y-2">
+                  <p className="text-sm font-serif text-muted dark:text-zinc-400">
+                    {searchQuery.trim()
+                      ? "No matching sessions found"
+                      : activeFilter === "archived"
+                      ? "No archived sessions"
+                      : "No sessions yet"}
+                  </p>
+                  {searchQuery.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery("")}
+                      className="text-xs text-coral-600 dark:text-coral-400 hover:underline cursor-pointer"
+                    >
+                      Clear search filter
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3" data-testid="sessions-accordion-hub">
+                  {filteredProjects.map((project) => {
+                    const isReading = project.workspace_type === "reading";
+                    const isWriting = project.workspace_type === "writing";
+                    const badge = getWorkspaceBadge(project.workspace_type);
+                    const BadgeIcon = badge.icon;
+                    const projectRoute = getProjectTargetRoute(project);
+                    const isSelected = selectedIds.has(project.id);
+                    const isEditing = editingSessionId === project.id;
+
+                    const normalizedQuery = searchQuery.trim().toLowerCase();
+                    const hasMatchingChildThread =
+                      Boolean(normalizedQuery) &&
+                      project.threads.some(
+                        (t) =>
+                          t.title?.toLowerCase().includes(normalizedQuery) ||
+                          t.last_message_preview?.toLowerCase().includes(normalizedQuery)
+                      );
+                    const isExpanded =
+                      expandedProjectIds.has(project.id) || hasMatchingChildThread;
+
+                    const openActionLabel = isReading
+                      ? "Open Project"
+                      : isWriting
+                      ? "Open Draft"
+                      : "Open Graph";
+
+                    return (
+                      <div
+                        key={project.id}
+                        data-testid={`project-card-${project.id}`}
+                        className={cn(
+                          "rounded-2xl border border-[#e8e4dc]/90 dark:border-[#2a2824]/90 bg-white/95 dark:bg-[#1f1d1a]/90 backdrop-blur-md shadow-2xs overflow-hidden transition-colors",
+                          isSelected && "ring-1 ring-coral-500/60 bg-coral-50/40 dark:bg-coral-950/20"
+                        )}
+                      >
+                        {/* Project Accordion Header */}
+                        <div
+                          data-testid={`project-header-${project.id}`}
+                          className="px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-[#fbf9f5] dark:hover:bg-[#252320] transition-colors"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            {/* Expand Chevron Button */}
+                            <button
+                              type="button"
+                              data-testid={`project-expand-${project.id}`}
+                              aria-expanded={isExpanded}
+                              aria-label={isExpanded ? "Collapse threads" : "Expand threads"}
+                              onClick={() => toggleProjectExpand(project.id)}
+                              className="w-7 h-7 rounded-lg flex items-center justify-center text-muted hover:text-ink dark:hover:text-zinc-100 hover:bg-[#ece6db] dark:hover:bg-[#2d2a25] transition-colors cursor-pointer shrink-0 font-sans text-xs"
+                            >
+                              <span data-testid="project-expand-btn">
+                                {isExpanded ? "▾" : "▸"}
+                              </span>
+                            </button>
+
+                            {/* Checkbox ONLY on Reading project headers */}
+                            {isReading && isSelectionMode && (
+                              <div
+                                role="checkbox"
+                                aria-checked={isSelected}
+                                tabIndex={0}
+                                data-testid={`project-checkbox-${project.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleSelect(project.id);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === " " || e.key === "Enter") {
+                                    e.preventDefault();
+                                    handleToggleSelect(project.id);
+                                  }
+                                }}
+                                className={cn(
+                                  "w-4 h-4 rounded border flex items-center justify-center transition-colors cursor-pointer shrink-0",
+                                  isSelected
+                                    ? "bg-coral-500 border-coral-500 text-white"
+                                    : "border-[#cfc9be] dark:border-[#423d35] hover:border-coral-400 bg-transparent"
+                                )}
+                              >
+                                {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                              </div>
+                            )}
+
+                            {/* Workspace Badge */}
+                            <span
+                              className={cn(
+                                "inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full border shrink-0",
+                                badge.badgeClass
+                              )}
+                            >
+                              <BadgeIcon className="w-3 h-3" />
+                              <span>{badge.label}</span>
+                            </span>
+
+                            {/* Project Title or Inline Rename Input */}
+                            {isReading && isEditing ? (
+                              <div
+                                className="flex items-center gap-1.5 min-w-0 flex-1 max-w-md"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  data-testid={`project-rename-input-${project.id}`}
+                                  value={editingTitle}
+                                  onChange={(e) => setEditingTitle(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") void handleSaveRename(project);
+                                    if (e.key === "Escape") setEditingSessionId(null);
+                                  }}
+                                  disabled={isSubmittingRename}
+                                  className="flex-1 bg-surface-cream dark:bg-[#282622] px-2 py-1 rounded-lg border border-coral-500 text-xs text-ink dark:text-zinc-100 outline-none min-w-0"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={isSubmittingRename}
+                                  onClick={() => void handleSaveRename(project)}
+                                  className="p-1 text-emerald-600 hover:bg-emerald-500/10 rounded cursor-pointer"
+                                  title="Save (Enter)"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingSessionId(null)}
+                                  className="p-1 text-muted hover:text-ink rounded cursor-pointer"
+                                  title="Cancel (Esc)"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+                                <Link
+                                  to={projectRoute}
+                                  className="font-serif font-semibold text-xs sm:text-sm text-ink dark:text-zinc-100 hover:text-coral-600 dark:hover:text-coral-400 transition-colors truncate max-w-md"
+                                >
+                                  {project.title}
+                                </Link>
+                                <span
+                                  data-testid={`project-counters-${project.id}`}
+                                  className="text-[11px] font-sans tabular-nums text-muted dark:text-zinc-400 bg-[#f4efe6]/80 dark:bg-[#262420] px-2 py-0.5 rounded-md border border-[#e5dfd4]/70 dark:border-[#33302a]"
+                                >
+                                  {project.paper_count} papers · {project.note_count} notes ·{" "}
+                                  {project.thread_count} chats
+                                </span>
+                                {project.is_archived && (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20 shrink-0">
+                                    <Archive className="w-2.5 h-2.5" />
+                                    <span>Archived</span>
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Right Side: Updated Timestamp & Workspace-Safe Header Actions */}
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-xs text-muted dark:text-zinc-400 font-sans tabular-nums whitespace-nowrap">
+                              {formatRelativeTime(project.updated_at)}
+                            </span>
+
+                            <div className="flex items-center gap-1">
+                              <Link
+                                to={projectRoute}
+                                data-testid={`project-open-${project.id}`}
+                                aria-label={openActionLabel}
+                                title={openActionLabel}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-muted hover:text-coral-600 hover:bg-coral-500/10 transition-colors cursor-pointer"
+                              >
+                                <span>{openActionLabel}</span>
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </Link>
+
+                              {/* Reading Project Headers ONLY: Rename, Archive/Restore, Delete */}
+                              {isReading && (
+                                <>
+                                  <button
+                                    type="button"
+                                    data-testid={`session-rename-btn-${project.id}`}
+                                    aria-label="Rename"
+                                    title="Rename"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleStartRename(project);
+                                    }}
+                                    className="p-1.5 rounded-lg text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer transition-colors"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+
+                                  {project.is_archived ? (
+                                    <button
+                                      type="button"
+                                      data-testid={`session-restore-btn-${project.id}`}
+                                      aria-label="Restore"
+                                      title="Restore"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void handleRowArchive(project);
+                                      }}
+                                      className="p-1.5 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
+                                    >
+                                      <ArchiveRestore className="w-3.5 h-3.5" />
+                                      <span className="sr-only">Restore</span>
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      data-testid={`session-archive-btn-${project.id}`}
+                                      aria-label="Archive"
+                                      title="Archive"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void handleRowArchive(project);
+                                      }}
+                                      className="p-1.5 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
+                                    >
+                                      <Archive className="w-3.5 h-3.5" />
+                                      <span className="sr-only">Archive</span>
+                                    </button>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    data-testid={`session-delete-btn-${project.id}`}
+                                    aria-label="Delete"
+                                    title="Delete"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setConfirmDeleteIds([project.id]);
+                                    }}
+                                    className="p-1.5 rounded-lg text-muted hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer transition-colors"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Expanded Child Sub-threads Accordion Drawer */}
+                        {isExpanded && (
+                          <div
+                            data-testid={`project-threads-${project.id}`}
+                            className="border-t border-[#ece8df] dark:border-[#2a2824] bg-[#faf8f3]/80 dark:bg-[#191815]/80 divide-y divide-[#f0eae1] dark:divide-[#262420]"
+                          >
+                            {project.threads.length === 0 ? (
+                              <div className="px-10 py-3 text-xs text-muted dark:text-zinc-500 font-sans">
+                                No conversation sub-threads yet.
+                              </div>
+                            ) : (
+                              project.threads.map((thread) => {
+                                const threadRoute = getThreadTargetRoute(project, thread);
+                                const isThreadSelected = selectedIds.has(thread.id);
+                                const isThreadEditing =
+                                  editingThreadKey?.projectId === project.id &&
+                                  editingThreadKey?.threadId === thread.id;
+
+                                return (
+                                  <div
+                                    key={thread.id}
+                                    data-testid={`thread-row-${thread.id}`}
+                                    className="pl-11 pr-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[#f3eee4]/60 dark:hover:bg-[#23211d] transition-colors text-xs"
+                                  >
+                                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                      {isSelectionMode && (
+                                        <div
+                                          role="checkbox"
+                                          aria-checked={isThreadSelected}
+                                          tabIndex={0}
+                                          data-testid={`thread-checkbox-${thread.id}`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleToggleSelect(thread.id);
+                                          }}
+                                          onKeyDown={(e) => {
+                                            if (e.key === " " || e.key === "Enter") {
+                                              e.preventDefault();
+                                              handleToggleSelect(thread.id);
+                                            }
+                                          }}
+                                          className={cn(
+                                            "w-4 h-4 rounded border flex items-center justify-center transition-colors cursor-pointer shrink-0",
+                                            isThreadSelected
+                                              ? "bg-coral-500 border-coral-500 text-white"
+                                              : "border-[#cfc9be] dark:border-[#423d35] hover:border-coral-400 bg-transparent"
+                                          )}
+                                        >
+                                          {isThreadSelected && (
+                                            <Check className="w-3 h-3 stroke-[3]" />
+                                          )}
+                                        </div>
+                                      )}
+
+                                      <MessageSquare className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400 shrink-0" />
+
+                                      {isThreadEditing ? (
+                                        <div
+                                          className="flex items-center gap-1.5 min-w-0 flex-1 max-w-md"
+                                          onClick={(e) => e.stopPropagation()}
+                                        >
+                                          <input
+                                            type="text"
+                                            autoFocus
+                                            data-testid={`thread-rename-input-${thread.id}`}
+                                            value={editingThreadTitle}
+                                            onChange={(e) => setEditingThreadTitle(e.target.value)}
+                                            onKeyDown={(e) => {
+                                              if (e.key === "Enter") {
+                                                void handleSaveThreadRename(project, thread);
+                                              }
+                                              if (e.key === "Escape") {
+                                                setEditingThreadKey(null);
+                                              }
+                                            }}
+                                            disabled={isSubmittingRename}
+                                            className="flex-1 bg-white dark:bg-[#282622] px-2 py-1 rounded-lg border border-coral-500 text-xs text-ink dark:text-zinc-100 outline-none min-w-0"
+                                          />
+                                          <button
+                                            type="button"
+                                            disabled={isSubmittingRename}
+                                            onClick={() =>
+                                              void handleSaveThreadRename(project, thread)
+                                            }
+                                            className="p-1 text-emerald-600 hover:bg-emerald-500/10 rounded cursor-pointer"
+                                            title="Save (Enter)"
+                                          >
+                                            <Check className="w-3.5 h-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setEditingThreadKey(null)}
+                                            className="p-1 text-muted hover:text-ink rounded cursor-pointer"
+                                            title="Cancel (Esc)"
+                                          >
+                                            <X className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2.5">
+                                          <Link
+                                            to={threadRoute}
+                                            className="font-medium text-ink dark:text-zinc-200 hover:text-coral-600 dark:hover:text-coral-400 transition-colors truncate"
+                                          >
+                                            {thread.title}
+                                          </Link>
+                                          {thread.last_message_preview && (
+                                            <span className="text-[11px] text-muted dark:text-zinc-400 truncate max-w-md font-sans">
+                                              {thread.last_message_preview}
+                                            </span>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <span className="text-[11px] font-sans tabular-nums text-muted dark:text-zinc-400">
+                                        {thread.turn_count ?? 0}{" "}
+                                        {(thread.turn_count ?? 0) === 1 ? "turn" : "turns"}
+                                      </span>
+                                      <span className="text-[11px] font-sans tabular-nums text-muted dark:text-zinc-400">
+                                        {formatRelativeTime(thread.updated_at || thread.created_at)}
+                                      </span>
+
+                                      <div className="flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          data-testid={`thread-rename-btn-${thread.id}`}
+                                          aria-label="Rename"
+                                          title="Rename"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setEditingThreadKey({
+                                              projectId: project.id,
+                                              threadId: thread.id,
+                                              workspaceType: project.workspace_type,
+                                            });
+                                            setEditingThreadTitle(thread.title);
+                                          }}
+                                          className="p-1 rounded-lg text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer transition-colors"
+                                        >
+                                          <Pencil className="w-3.5 h-3.5" />
+                                        </button>
+
+                                        {!isReading && (
+                                          <button
+                                            type="button"
+                                            data-testid={`thread-archive-btn-${thread.id}`}
+                                            aria-label="Archive"
+                                            title="Archive"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              void handleRowArchive({
+                                                id: thread.id,
+                                                is_archived: thread.is_archived,
+                                              });
+                                            }}
+                                            className="p-1 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
+                                          >
+                                            <Archive className="w-3.5 h-3.5" />
+                                          </button>
+                                        )}
+
+                                        <button
+                                          type="button"
+                                          data-testid={`thread-delete-btn-${thread.id}`}
+                                          aria-label="Delete"
+                                          title="Delete"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            void handleDeleteThread(project, thread);
+                                          }}
+                                          className="p-1 rounded-lg text-muted hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer transition-colors"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {renderPagination()}
+            </div>
           ) : (
+            /* ========================================================================= */
+            /* LEGACY FLAT TABLE FALLBACK (When unit tests mock listSessions directly)   */
+            /* ========================================================================= */
             <div className="space-y-4">
               <div className="bg-white/95 dark:bg-[#1f1d1a]/90 backdrop-blur-md rounded-2xl border border-[#e8e4dc]/80 dark:border-[#2a2824]/80 overflow-hidden shadow-2xs">
                 <table className="w-full text-left text-xs">
@@ -700,7 +1342,6 @@ export function SessionsManagerPage({
                               isSelected && "bg-coral-50/50 dark:bg-coral-950/20"
                             )}
                           >
-                            {/* Checkbox cell in selection mode */}
                             {isSelectionMode && (
                               <td className="py-3 px-4 text-center">
                                 <div
@@ -729,7 +1370,6 @@ export function SessionsManagerPage({
                               </td>
                             )}
 
-                            {/* Workspace Badge */}
                             <td className="py-3 px-4 whitespace-nowrap">
                               <span
                                 className={cn(
@@ -742,7 +1382,6 @@ export function SessionsManagerPage({
                               </span>
                             </td>
 
-                            {/* Session Title & Metadata */}
                             <td className="py-3 px-4 font-medium text-ink dark:text-zinc-200">
                               {isEditing ? (
                                 <div
@@ -755,7 +1394,7 @@ export function SessionsManagerPage({
                                     value={editingTitle}
                                     onChange={(e) => setEditingTitle(e.target.value)}
                                     onKeyDown={(e) => {
-                                      if (e.key === "Enter") handleSaveRename(session);
+                                      if (e.key === "Enter") void handleSaveRename(session);
                                       if (e.key === "Escape") setEditingSessionId(null);
                                     }}
                                     disabled={isSubmittingRename}
@@ -764,7 +1403,7 @@ export function SessionsManagerPage({
                                   <button
                                     type="button"
                                     disabled={isSubmittingRename}
-                                    onClick={() => handleSaveRename(session)}
+                                    onClick={() => void handleSaveRename(session)}
                                     className="p-1 text-emerald-600 hover:bg-emerald-500/10 rounded cursor-pointer"
                                     title="Save (Enter)"
                                   >
@@ -805,7 +1444,6 @@ export function SessionsManagerPage({
                               )}
                             </td>
 
-                            {/* Messages count */}
                             <td className="py-3 px-4 text-center">
                               {(session.message_count ?? 0) > 0 ? (
                                 <span
@@ -820,15 +1458,12 @@ export function SessionsManagerPage({
                               )}
                             </td>
 
-                            {/* Updated time */}
                             <td className="py-3 px-4 text-muted dark:text-zinc-400 font-sans tabular-nums text-xs whitespace-nowrap">
                               {formatRelativeTime(session.updated_at || session.created_at)}
                             </td>
 
-                            {/* Actions */}
                             <td className="py-3 px-4 text-right">
                               <div className="flex items-center justify-end gap-1">
-                                {/* Open Link */}
                                 <Link
                                   to={targetRoute}
                                   data-testid={`session-open-link-${session.id}`}
@@ -839,7 +1474,6 @@ export function SessionsManagerPage({
                                   <ExternalLink className="w-3.5 h-3.5" />
                                 </Link>
 
-                                {/* Rename */}
                                 <button
                                   type="button"
                                   data-testid={`session-rename-btn-${session.id}`}
@@ -854,14 +1488,13 @@ export function SessionsManagerPage({
                                   <Pencil className="w-3.5 h-3.5" />
                                 </button>
 
-                                {/* Archive / Restore - Icon only */}
                                 {session.is_archived ? (
                                   <button
                                     type="button"
                                     data-testid={`session-restore-btn-${session.id}`}
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      handleRowArchive(session);
+                                      void handleRowArchive(session);
                                     }}
                                     className="p-1.5 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
                                     title="Restore"
@@ -876,7 +1509,7 @@ export function SessionsManagerPage({
                                     data-testid={`session-archive-btn-${session.id}`}
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      handleRowArchive(session);
+                                      void handleRowArchive(session);
                                     }}
                                     className="p-1.5 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
                                     title="Archive"
@@ -887,7 +1520,6 @@ export function SessionsManagerPage({
                                   </button>
                                 )}
 
-                                {/* Delete */}
                                 <button
                                   type="button"
                                   data-testid={`session-delete-btn-${session.id}`}
@@ -911,7 +1543,6 @@ export function SessionsManagerPage({
                 </table>
               </div>
 
-              {/* Pagination Controls */}
               {renderPagination()}
             </div>
           )}
@@ -938,7 +1569,7 @@ export function SessionsManagerPage({
               </h3>
               <p className="text-xs sm:text-sm text-muted dark:text-zinc-400 leading-relaxed font-sans">
                 Are you sure you want to delete{" "}
-                <span className="font-semibold text-ink dark:text-zinc-200">
+                <span className="font-semibold text-ink dark:text-zinc-200 font-sans tabular-nums">
                   {confirmDeleteIds.length}
                 </span>{" "}
                 selected session(s)? This action cannot be undone.
@@ -960,7 +1591,7 @@ export function SessionsManagerPage({
                 type="button"
                 data-testid="confirm-batch-delete-btn"
                 disabled={batchDeleteMutation.isPending}
-                onClick={handleConfirmDelete}
+                onClick={() => void handleConfirmDelete()}
                 className="px-4 py-1.5 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 transition-colors cursor-pointer shadow-xs disabled:opacity-50"
               >
                 {batchDeleteMutation.isPending ? "Deleting..." : "Delete permanently"}

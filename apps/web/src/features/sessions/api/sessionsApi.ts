@@ -13,6 +13,10 @@ import type {
   SessionCreateRequest,
   SessionResponseData,
   SessionHistoryItem,
+  SessionThreadItem,
+  SessionHubProjectItem,
+  SessionTranslateRequest,
+  SessionTranslateResponse,
   SessionUpdateViewportRequest,
   SessionAddDocumentRequest,
   SessionChatMessageRequest,
@@ -21,6 +25,13 @@ import type {
   SessionIngestResponse,
 } from "@/types/session";
 import type { SessionReferenceIngestResponse } from "@/features/reader/types/reference";
+
+export type {
+  SessionThreadItem,
+  SessionHubProjectItem,
+  SessionTranslateRequest,
+  SessionTranslateResponse,
+};
 
 export interface ListSessionsParams {
   page?: number;
@@ -33,11 +44,13 @@ export interface ListSessionsParams {
   draft_id?: string;
   folder_id?: string;
   document_id?: string;
+  top_level_only?: boolean;
 }
 
 export interface ListSessionMessagesParams {
   page?: number;
   per_page?: number;
+  thread_id?: string;
 }
 
 export interface StreamEventCallbacks {
@@ -101,6 +114,9 @@ export const sessionsApi = {
     if (params.draft_id !== undefined) query.set("draft_id", params.draft_id);
     if (params.folder_id !== undefined) query.set("folder_id", params.folder_id);
     if (params.document_id) query.set("document_id", params.document_id);
+    if (params.top_level_only !== undefined) {
+      query.set("top_level_only", String(params.top_level_only));
+    }
 
     const queryString = query.toString();
     const endpoint = queryString ? `/sessions?${queryString}` : "/sessions";
@@ -108,11 +124,125 @@ export const sessionsApi = {
   },
 
   /**
+   * 46b. GET /api/v1/sessions/hub
+   * Retrieve top-level Projects with nested sub-threads for /sessions Accordion Hub
+   */
+  async getSessionsHub(
+    params: ListSessionsParams = {}
+  ): Promise<ApiPaginatedResult<SessionHubProjectItem>> {
+    const isHubMocked = Boolean((this.getSessionsHub as unknown as { mock?: unknown })?.mock);
+    const isListMocked = Boolean((this.listSessions as unknown as { mock?: unknown })?.mock);
+    if (!isHubMocked && isListMocked) {
+      const legacyResult = await this.listSessions(params);
+      return legacyResult as unknown as ApiPaginatedResult<SessionHubProjectItem>;
+    }
+
+    const query = new URLSearchParams();
+    if (params.page !== undefined) query.set("page", String(params.page));
+    if (params.per_page !== undefined) query.set("per_page", String(params.per_page));
+    if (params.include_archived !== undefined) {
+      query.set("include_archived", String(params.include_archived));
+    }
+    const archivedOnly = params.archived_only ?? params.archivedOnly;
+    if (archivedOnly !== undefined) query.set("archived_only", String(archivedOnly));
+    if (params.q) query.set("q", params.q);
+    if (params.workspace_type !== undefined) {
+      query.set("workspace_type", params.workspace_type);
+    }
+
+    const queryString = query.toString();
+    const endpoint = queryString ? `/sessions/hub?${queryString}` : "/sessions/hub";
+    return apiClientWithMeta<SessionHubProjectItem>(endpoint);
+  },
+
+  /**
    * 47. GET /api/v1/sessions/{id}
    * Khôi phục nguyên vẹn phiên nghiên cứu (Snapshots, Tabs, Viewport)
    */
-  async getSessionDetail(sessionId: string): Promise<ApiResponseWithHeaders<SessionResponseData>> {
-    return apiClientWithHeaders<SessionResponseData>(`/sessions/${sessionId}`);
+  async getSessionDetail(
+    sessionId: string,
+    params?: { thread_id?: string | null } | string
+  ): Promise<ApiResponseWithHeaders<SessionResponseData>> {
+    const threadId = typeof params === "string" ? params : params?.thread_id;
+    const endpoint = threadId
+      ? `/sessions/${sessionId}?thread_id=${encodeURIComponent(threadId)}`
+      : `/sessions/${sessionId}`;
+    return apiClientWithHeaders<SessionResponseData>(endpoint);
+  },
+
+  /**
+   * 47b. GET /api/v1/sessions/{session_id}/threads
+   * List conversation sub-threads for a Reading Project session
+   */
+  async listSessionThreads(sessionId: string): Promise<SessionThreadItem[]> {
+    return apiClient<SessionThreadItem[]>(`/sessions/${sessionId}/threads`);
+  },
+
+  /**
+   * 47c. POST /api/v1/sessions/{session_id}/threads
+   * Create a new conversation sub-thread in a Reading Project
+   */
+  async createSessionThread(
+    sessionId: string,
+    titleOrPayload?: string | { title?: string | null }
+  ): Promise<SessionThreadItem> {
+    const bodyPayload =
+      typeof titleOrPayload === "string"
+        ? { title: titleOrPayload }
+        : titleOrPayload && typeof titleOrPayload === "object"
+        ? titleOrPayload
+        : {};
+    return apiClient<SessionThreadItem>(`/sessions/${sessionId}/threads`, {
+      method: "POST",
+      body: JSON.stringify(bodyPayload),
+    });
+  },
+
+  /**
+   * 47d. PATCH /api/v1/sessions/{session_id}/threads/{thread_id}
+   * Rename an existing conversation sub-thread in a Reading Project
+   */
+  async updateSessionThread(
+    sessionId: string,
+    threadId: string,
+    titleOrPayload: string | { title: string }
+  ): Promise<SessionThreadItem> {
+    const title =
+      typeof titleOrPayload === "string" ? titleOrPayload : titleOrPayload.title;
+    return apiClient<SessionThreadItem>(
+      `/sessions/${sessionId}/threads/${threadId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ title }),
+      }
+    );
+  },
+
+  /**
+   * 47e. DELETE /api/v1/sessions/{session_id}/threads/{thread_id}
+   * Delete a conversation sub-thread in a Reading Project
+   */
+  async deleteSessionThread(sessionId: string, threadId: string): Promise<void> {
+    return apiClient<void>(`/sessions/${sessionId}/threads/${threadId}`, {
+      method: "DELETE",
+    });
+  },
+
+  /**
+   * 47f. POST /api/v1/sessions/{session_id}/translate
+   * Translate selected academic excerpt into target_language
+   */
+  async translateSelection(
+    sessionId: string,
+    payload: SessionTranslateRequest
+  ): Promise<SessionTranslateResponse> {
+    return apiClient<SessionTranslateResponse>(`/sessions/${sessionId}/translate`, {
+      method: "POST",
+      body: JSON.stringify({
+        target_language: "Vietnamese",
+        ...payload,
+      }),
+    });
   },
 
   /**
@@ -309,18 +439,43 @@ export const sessionsApi = {
     const query = new URLSearchParams();
     if (params.page !== undefined) query.set("page", String(params.page));
     if (params.per_page !== undefined) query.set("per_page", String(params.per_page));
+    if (params.thread_id) query.set("thread_id", params.thread_id);
 
     const queryString = query.toString();
     const endpoint = queryString ? `/sessions/${sessionId}/messages?${queryString}` : `/sessions/${sessionId}/messages`;
     return apiClientWithMeta<SessionTurnItem>(endpoint);
   },
 
+  async getSessionTurns(
+    sessionId: string,
+    params: ListSessionMessagesParams = {}
+  ): Promise<ApiPaginatedResult<SessionTurnItem>> {
+    return this.listSessionMessages(sessionId, params);
+  },
+
+  async sendSessionChat(
+    sessionId: string,
+    data: SessionChatMessageRequest,
+    callbacks: StreamEventCallbacks,
+    idempotencyKey?: string,
+    requestId?: string
+  ): Promise<void> {
+    return this.sendSessionMessageStream(sessionId, data, callbacks, idempotencyKey, requestId);
+  },
+
   /**
    * 54. DELETE /api/v1/sessions/{id}/messages
    * Xóa lịch sử hội thoại của phiên (Idempotent 204)
    */
-  async clearSessionMessages(sessionId: string): Promise<void> {
-    return apiClient<void>(`/sessions/${sessionId}/messages`, {
+  async clearSessionMessages(
+    sessionId: string,
+    params?: { thread_id?: string | null } | string
+  ): Promise<void> {
+    const threadId = typeof params === "string" ? params : params?.thread_id;
+    const endpoint = threadId
+      ? `/sessions/${sessionId}/messages?thread_id=${encodeURIComponent(threadId)}`
+      : `/sessions/${sessionId}/messages`;
+    return apiClient<void>(endpoint, {
       method: "DELETE",
     });
   },

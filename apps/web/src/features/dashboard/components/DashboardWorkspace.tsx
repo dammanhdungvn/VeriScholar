@@ -72,7 +72,7 @@ import { NotesPanelContainer } from "@/features/notes/components/NotesPanelConta
 import { CreateNoteDialog } from "@/features/notes/components/CreateNoteDialog";
 import { AddDocumentModal } from "@/features/sessions/components/AddDocumentModal";
 import { SessionSettingsModal } from "@/features/sessions/components/SessionSettingsModal";
-import { sessionsApi } from "@/features/sessions/api/sessionsApi";
+import { sessionsApi, type SessionThreadItem } from "@/features/sessions/api/sessionsApi";
 import { ParseConfigModal } from "@/features/documents/components/ParseConfigModal";
 import { StarDocumentModal } from "@/features/documents/components/StarDocumentModal";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1027,6 +1027,166 @@ export function DashboardWorkspace({
     [paperSessionsResult?.data]
   );
 
+  // Reading Sub-Threads State & Switcher (Project -> Sub-threads hierarchy)
+  const urlThreadId = searchParams.get("thread")?.trim() || null;
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(urlThreadId);
+  const [readingThreads, setReadingThreads] = useState<SessionThreadItem[]>([]);
+  const [threadMessages, setThreadMessages] = useState<ChatMessage[] | null>(null);
+
+  useEffect(() => {
+    if (urlThreadId && urlThreadId !== activeThreadId) {
+      setActiveThreadId(urlThreadId);
+    }
+  }, [urlThreadId, activeThreadId]);
+
+  const canFetchReadingThreads = Boolean(
+    isAssistantOpen &&
+      effectiveSessionId &&
+      typeof sessionsApi?.listSessionThreads === "function"
+  );
+
+  const { data: fetchedReadingThreads } = useQuery({
+    queryKey: ["sessions", effectiveSessionId, "threads"],
+    queryFn: async () => {
+      const res = await sessionsApi.listSessionThreads(effectiveSessionId);
+      if (Array.isArray(res)) return res;
+      return (res as unknown as { data?: SessionThreadItem[] })?.data ?? [];
+    },
+    enabled: canFetchReadingThreads,
+    staleTime: 1000 * 30,
+  });
+
+  useEffect(() => {
+    if (fetchedReadingThreads && fetchedReadingThreads.length > 0) {
+      setReadingThreads((prev) => {
+        const fetchedIds = new Set(fetchedReadingThreads.map((t) => t.id));
+        const localOnly = prev.filter((t) => !fetchedIds.has(t.id));
+        return [...localOnly, ...fetchedReadingThreads];
+      });
+      if (!activeThreadId) {
+        setActiveThreadId(urlThreadId || fetchedReadingThreads[0].id);
+      }
+    }
+  }, [fetchedReadingThreads, activeThreadId, urlThreadId]);
+
+  const handleSelectReadingThread = useCallback(
+    async (nextThreadId: string) => {
+      if (!nextThreadId) return;
+      setActiveThreadId(nextThreadId);
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.set("thread", nextThreadId);
+        return next;
+      });
+      if (effectiveSessionId && typeof sessionsApi?.listSessionMessages === "function") {
+        try {
+          const res = await sessionsApi.listSessionMessages(effectiveSessionId, {
+            thread_id: nextThreadId,
+          });
+          if (res?.data && Array.isArray(res.data)) {
+            const mapped: ChatMessage[] = [];
+            for (const turn of res.data) {
+              mapped.push({
+                id: `${turn.id}-q`,
+                session_id: turn.session_id,
+                role: "user",
+                content: turn.question,
+                created_at: turn.created_at,
+              });
+              mapped.push({
+                id: turn.id,
+                turn_id: turn.id,
+                session_id: turn.session_id,
+                role: "assistant",
+                content: turn.answer,
+                created_at: turn.created_at,
+              });
+            }
+            setThreadMessages(mapped);
+          }
+        } catch {
+          // Keep existing messages if fetch fails or is unmocked
+        }
+      }
+    },
+    [effectiveSessionId, setSearchParams]
+  );
+
+  const handleCreateReadingThread = useCallback(async () => {
+    if (!effectiveSessionId || typeof sessionsApi?.createSessionThread !== "function") {
+      onResetChat();
+      return;
+    }
+    try {
+      const res = await sessionsApi.createSessionThread(effectiveSessionId);
+      const created =
+        (res as unknown as { data?: SessionThreadItem })?.data ?? (res as SessionThreadItem);
+      if (created?.id) {
+        setReadingThreads((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
+        setActiveThreadId(created.id);
+        setThreadMessages([]);
+        setSearchParams((prev) => {
+          const next = new URLSearchParams(prev);
+          next.set("thread", created.id);
+          return next;
+        });
+        queryClient.invalidateQueries({
+          queryKey: ["sessions", effectiveSessionId, "threads"],
+        });
+      }
+    } catch (err) {
+      console.error("Failed to create reading sub-thread:", err);
+    }
+  }, [effectiveSessionId, onResetChat, queryClient, setSearchParams]);
+
+  const handleRenameReadingThread = useCallback(
+    async (threadId: string, newTitle: string) => {
+      if (!effectiveSessionId || typeof sessionsApi?.updateSessionThread !== "function") return;
+      try {
+        const res = await sessionsApi.updateSessionThread(effectiveSessionId, threadId, newTitle);
+        const updated =
+          (res as unknown as { data?: SessionThreadItem })?.data ?? (res as SessionThreadItem);
+        setReadingThreads((prev) =>
+          prev.map((t) => (t.id === threadId ? { ...t, title: updated?.title || newTitle } : t))
+        );
+        queryClient.invalidateQueries({
+          queryKey: ["sessions", effectiveSessionId, "threads"],
+        });
+      } catch (err) {
+        console.error("Failed to rename reading sub-thread:", err);
+      }
+    },
+    [effectiveSessionId, queryClient]
+  );
+
+  const handleDeleteReadingThread = useCallback(
+    async (threadId: string) => {
+      if (!effectiveSessionId || typeof sessionsApi?.deleteSessionThread !== "function") return;
+      try {
+        await sessionsApi.deleteSessionThread(effectiveSessionId, threadId);
+        setReadingThreads((prev) => {
+          const remaining = prev.filter((t) => t.id !== threadId);
+          if (activeThreadId === threadId) {
+            const nextId = remaining[0]?.id ?? null;
+            setActiveThreadId(nextId);
+          }
+          return remaining;
+        });
+        queryClient.invalidateQueries({
+          queryKey: ["sessions", effectiveSessionId, "threads"],
+        });
+      } catch (err) {
+        console.error("Failed to delete reading sub-thread:", err);
+      }
+    },
+    [effectiveSessionId, activeThreadId, queryClient]
+  );
+
+  const displayedMessages = useMemo(
+    () => (messages.length > 0 ? messages : threadMessages ?? messages),
+    [messages, threadMessages]
+  );
+
   const handleStartFreshThread = useCallback(async () => {
     if (messages.length === 0 && effectiveSessionId) {
       return;
@@ -1665,16 +1825,63 @@ export function DashboardWorkspace({
             </h2>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <select
+              data-testid="reading-thread-switcher"
+              aria-label="Select conversation thread"
+              value={activeThreadId ?? (readingThreads[0]?.id || effectiveSessionId || "")}
+              onChange={(e) => {
+                void handleSelectReadingThread(e.target.value);
+              }}
+              className="h-7 max-w-[160px] px-2 rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white/90 dark:bg-[#252320] text-xs font-sans text-ink dark:text-zinc-200 outline-none focus:border-coral-500 transition-colors cursor-pointer truncate"
+            >
+              {readingThreads.length > 0 ? (
+                readingThreads.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title}
+                  </option>
+                ))
+              ) : (
+                <option value={effectiveSessionId || "default"}>
+                  {sessionTitle || "Main Discussion"}
+                </option>
+              )}
+            </select>
+
+            <button
+              type="button"
+              data-testid="reading-new-thread-btn"
+              onClick={() => {
+                void handleCreateReadingThread();
+              }}
+              className="inline-flex items-center justify-center h-7 px-2 rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white/90 dark:bg-[#252320] hover:bg-coral-500/10 hover:border-coral-500/40 text-xs font-sans font-medium text-coral-600 dark:text-coral-400 transition-colors cursor-pointer shrink-0"
+            >
+              <span>+ New Chat</span>
+            </button>
+
             <WorkspaceThreadSwitcher
-              threads={paperThreads}
-              activeThreadId={effectiveSessionId || null}
+              threads={
+                readingThreads.length > 0
+                  ? readingThreads.map((t) => ({
+                      id: t.id,
+                      title: t.title,
+                      updatedAt: t.updated_at,
+                      messageCount: t.turn_count,
+                      workspaceType: "reading",
+                    }))
+                  : paperThreads
+              }
+              activeThreadId={activeThreadId || effectiveSessionId || null}
               onSelectThread={(threadId) => {
-                if (threadId && threadId !== effectiveSessionId) {
+                if (readingThreads.some((t) => t.id === threadId)) {
+                  void handleSelectReadingThread(threadId);
+                } else if (threadId && threadId !== effectiveSessionId) {
                   navigate(`/reading/${threadId}`);
                 }
               }}
               onNewThread={handleStartFreshThread}
+              onRenameThread={handleRenameReadingThread}
+              onDeleteThread={handleDeleteReadingThread}
               isLoading={isLoadingPaperSessions}
               newThreadLabel="New Conversation"
               placeholder="Chat History"
@@ -1690,8 +1897,8 @@ export function DashboardWorkspace({
                 setIsAssistantOpen(false);
                 setMobileActiveView("reader");
               }}
-              aria-label="Đóng Assistant"
-              title="Đóng Assistant (✕)"
+              aria-label="Close Assistant"
+              title="Close Assistant (✕)"
               className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white/80 dark:bg-[#252320] hover:bg-[#f5f1ea] dark:hover:bg-[#2e2b26] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors cursor-pointer shadow-2xs"
             >
               <X className="w-3.5 h-3.5" />
@@ -1708,7 +1915,7 @@ export function DashboardWorkspace({
               className="flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-6 py-5 space-y-6 scrollbar-none"
             >
               {/* Socratic Welcome & Empty State when no messages */}
-              {messages.length === 0 && (
+              {displayedMessages.length === 0 && (
                 <div
                   data-testid="chat-empty-state"
                   className="flex-1 flex flex-col items-center justify-center text-center py-10 px-4 select-none space-y-4 max-w-md mx-auto my-auto animate-in fade-in duration-200"
@@ -1719,12 +1926,12 @@ export function DashboardWorkspace({
 
                   <div className="space-y-1.5">
                     <h3 className="font-serif font-semibold text-sm sm:text-base text-ink dark:text-zinc-100">
-                      Socratic Assistant sẵn sàng đối thoại
+                      Socratic Reading Companion
                     </h3>
                     <p className="text-xs text-muted dark:text-zinc-400 leading-relaxed font-sans">
                       {isRealDocument
-                        ? `Đã nạp bài báo "${displayTitle}". Đặt câu hỏi hoặc chọn gợi ý để đối thoại.`
-                        : "Chưa có tài liệu nghiên cứu nào được nạp. Hãy tải lên tệp PDF để kích hoạt trích xuất Bounding Box."}
+                        ? `Grounded in "${displayTitle}" and the loaded papers and highlights of this Reading Project. Ask a question or choose a prompt below.`
+                        : "Grounded in the loaded papers and highlights of this Reading Project. Upload a PDF paper to activate bounding-box citations."}
                     </p>
                   </div>
 
@@ -1735,7 +1942,7 @@ export function DashboardWorkspace({
                       className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[#cc785c]/10 text-[#cc785c] hover:bg-[#cc785c]/20 border border-[#cc785c]/20 transition-colors cursor-pointer shadow-2xs"
                     >
                       <FileText className="w-3.5 h-3.5" />
-                      <span>+ Tải lên bài báo PDF</span>
+                      <span>+ Upload PDF Paper</span>
                     </button>
                   )}
 
@@ -1743,20 +1950,24 @@ export function DashboardWorkspace({
                   <div className="w-full pt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-left relative z-20 pointer-events-auto">
                     {[
                       {
-                        label: "Tóm tắt paper",
-                        prompt: "Hãy tóm tắt ngắn gọn và toàn diện nội dung bài báo này (mục tiêu, phương pháp chính và kết luận).",
+                        label: "Summarize Paper",
+                        prompt:
+                          "Provide a concise, comprehensive summary of this paper (objectives, core methodology, and key findings).",
                       },
                       {
-                        label: "Đóng góp chính",
-                        prompt: "Những đóng góp và điểm mới cốt lõi (key contributions) của nghiên cứu này là gì?",
+                        label: "Key Contributions",
+                        prompt:
+                          "What are the core contributions and novel insights of this research?",
                       },
                       {
-                        label: "Phương pháp & Kiến trúc",
-                        prompt: "Giải thích chi tiết phương pháp nghiên cứu và kiến trúc mô hình được đề xuất trong bài báo.",
+                        label: "Methodology & Architecture",
+                        prompt:
+                          "Explain the research methodology and model architecture proposed in this paper in detail.",
                       },
                       {
-                        label: "Hạn chế & Thách thức",
-                        prompt: "Những hạn chế và thách thức chính của nghiên cứu này là gì, và các tác giả gợi ý hướng phát triển ra sao?",
+                        label: "Limitations & Challenges",
+                        prompt:
+                          "What are the primary limitations and challenges of this study, and what future directions do the authors suggest?",
                       },
                     ].map((item, idx) => (
                       <button
@@ -1787,7 +1998,7 @@ export function DashboardWorkspace({
               )}
 
               {/* Chat Messages Stream */}
-              {messages.map((message, msgIdx) => {
+              {displayedMessages.map((message, msgIdx) => {
                 const isUser = message.role === "user";
 
                 if (isUser) {
