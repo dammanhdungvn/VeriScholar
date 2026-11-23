@@ -36,6 +36,7 @@ export interface UnifiedAssistantComposerProps {
   disabled?: boolean;
   className?: string;
   inputTestId?: string;
+  focusTrigger?: number;
 
   // Slash commands & mentions (Task 10)
   skills?: ComposerSkillItem[];
@@ -65,6 +66,7 @@ export function UnifiedAssistantComposer({
   disabled = false,
   className,
   inputTestId,
+  focusTrigger,
   skills,
   workspacePaths,
   activeSkill: controlledActiveSkill,
@@ -188,6 +190,13 @@ export function UnifiedAssistantComposer({
       textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 220)}px`;
     }
   }, [value]);
+
+  // Programmatic focus trigger (e.g. fill-only follow-up chip click)
+  useEffect(() => {
+    if (focusTrigger && focusTrigger > 0 && textareaRef.current) {
+      textareaRef.current.focus();
+    }
+  }, [focusTrigger]);
 
   const handleSelectSkillItem = (
     skill: ComposerSkillItem,

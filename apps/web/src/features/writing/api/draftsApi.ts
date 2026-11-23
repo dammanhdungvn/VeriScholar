@@ -332,6 +332,7 @@ export const draftsApi = {
       onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onComplete?: (data: {
         source_attributions?: SourceAttributionItem[] | null;
+        follow_up_suggestions?: string[] | null;
         [key: string]: any;
       }) => void;
       onError?: (err: any) => void;
@@ -624,6 +625,7 @@ export const draftsApi = {
       onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onComplete?: (data: {
         source_attributions?: SourceAttributionItem[] | null;
+        follow_up_suggestions?: string[] | null;
         [key: string]: any;
       }) => void;
       onError?: (err: any) => void;

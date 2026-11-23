@@ -82,4 +82,9 @@ export {
   type MessageActionBarProps,
 } from "./MessageActionBar";
 
+export {
+  FollowUpSuggestionsBar,
+  type FollowUpSuggestionsBarProps,
+} from "./FollowUpSuggestionsBar";
+
 

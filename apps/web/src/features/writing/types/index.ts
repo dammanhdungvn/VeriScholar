@@ -217,6 +217,7 @@ export interface DraftMessageItem {
   worked_seconds?: number | null;
   workedSeconds?: number;
   source_attributions?: SourceAttributionItem[] | null;
+  follow_up_suggestions?: string[] | null;
   created_at: string;
   feedback?: FeedbackSummary | null;
 }

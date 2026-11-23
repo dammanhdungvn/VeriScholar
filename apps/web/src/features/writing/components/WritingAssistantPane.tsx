@@ -139,6 +139,7 @@ export function WritingAssistantPane({
 
   const [messages, setMessages] = useState<UnifiedChatMessage[]>([]);
   const [promptInput, setPromptInput] = useState("");
+  const [composerFocusTrigger, setComposerFocusTrigger] = useState(0);
   const [activeSkill, setActiveSkill] = useState<string | null>(null);
   const [mentions, setMentions] = useState<string[]>([]);
   const [skillsList, setSkillsList] = useState<ComposerSkillItem[]>(DEFAULT_COMPOSER_SKILLS);
@@ -388,6 +389,18 @@ export function WritingAssistantPane({
                     (m as any).sourceAttributions.length > 0
                   ? (m as any).sourceAttributions
                   : undefined,
+              followUpSuggestions: (() => {
+                const raw = Array.isArray(m.follow_up_suggestions)
+                  ? m.follow_up_suggestions
+                  : Array.isArray((m as any).followUpSuggestions)
+                  ? (m as any).followUpSuggestions
+                  : undefined;
+                if (!raw) return undefined;
+                const filtered = raw.filter(
+                  (s: unknown): s is string => typeof s === "string" && s.trim().length > 0
+                );
+                return filtered.length > 0 ? filtered : undefined;
+              })(),
               feedback: m.feedback ?? null,
               created_at: m.created_at,
             }))
@@ -744,6 +757,16 @@ export function WritingAssistantPane({
                   : Array.isArray(data?.sourceAttributions)
                   ? data.sourceAttributions
                   : undefined;
+                const rawFollowUps = Array.isArray(data?.follow_up_suggestions)
+                  ? data.follow_up_suggestions
+                  : Array.isArray(data?.followUpSuggestions)
+                  ? data.followUpSuggestions
+                  : undefined;
+                const completeFollowUps = rawFollowUps
+                  ? rawFollowUps.filter(
+                      (s: unknown): s is string => typeof s === "string" && s.trim().length > 0
+                    )
+                  : undefined;
                 return {
                   ...msg,
                   id: nextId,
@@ -759,6 +782,10 @@ export function WritingAssistantPane({
                     completeAttributions && completeAttributions.length > 0
                       ? completeAttributions
                       : msg.sourceAttributions,
+                  followUpSuggestions:
+                    completeFollowUps && completeFollowUps.length > 0
+                      ? completeFollowUps
+                      : msg.followUpSuggestions,
                 };
               })
             );
@@ -907,6 +934,11 @@ export function WritingAssistantPane({
     },
     []
   );
+
+  const handleSelectFollowUp = useCallback((suggestion: string) => {
+    setPromptInput(suggestion);
+    setComposerFocusTrigger((n) => n + 1);
+  }, []);
 
   const promptPresets = [
     "Draft Literature Review",
@@ -1226,6 +1258,7 @@ export function WritingAssistantPane({
         feedbackTargetType="draft_message"
         enableRetryOnDislike={false}
         onFeedbackChange={handleFeedbackChange}
+        onSelectFollowUp={handleSelectFollowUp}
         className="px-3 sm:px-4 pt-4 pb-4"
       />
 
@@ -1235,6 +1268,7 @@ export function WritingAssistantPane({
           value={promptInput}
           onChange={setPromptInput}
           onSend={handleSendPrompt}
+          focusTrigger={composerFocusTrigger}
           isGenerating={isAssisting}
           onStopGeneration={() => {
             rafBuffer.flushAll();

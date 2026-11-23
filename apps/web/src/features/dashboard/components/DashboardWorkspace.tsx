@@ -28,6 +28,7 @@ import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
 import {
   ContextualRecentChats,
   findPrecedingUserPrompt,
+  FollowUpSuggestionsBar,
   MessageActionBar,
   stripCitationMarkupForCopy,
   WorkspaceThreadSwitcher,
@@ -492,6 +493,15 @@ export function DashboardWorkspace({
 
   const bboxRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const [composerFocusTrigger, setComposerFocusTrigger] = useState(0);
+
+  const handleSelectFollowUp = useCallback(
+    (suggestion: string) => {
+      onChangeText(suggestion);
+      setComposerFocusTrigger((n) => n + 1);
+    },
+    [onChangeText]
+  );
 
   // TanStack Queries & Mutations
   const { data: documentsData, isLoading: isLoadingDocs } = useDocumentsList();
@@ -1726,7 +1736,7 @@ export function DashboardWorkspace({
               )}
 
               {/* Chat Messages Stream */}
-              {messages.map((message) => {
+              {messages.map((message, msgIdx) => {
                 const isUser = message.role === "user";
 
                 if (isUser) {
@@ -1892,6 +1902,17 @@ export function DashboardWorkspace({
                           />
                         );
                       })()}
+
+                      {/* Dynamic Follow-up Suggestions (fill-only on latest non-streaming assistant message) */}
+                      {msgIdx === messages.length - 1 &&
+                        !message.is_streaming &&
+                        !isGenerating &&
+                        (message.followUpSuggestions ?? message.follow_up_suggestions)?.length ? (
+                        <FollowUpSuggestionsBar
+                          suggestions={message.followUpSuggestions ?? message.follow_up_suggestions}
+                          onSelectSuggestion={handleSelectFollowUp}
+                        />
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -1903,46 +1924,6 @@ export function DashboardWorkspace({
               data-testid="chat-composer-container"
               className="shrink-0 pb-4 pt-2 px-3 bg-gradient-to-t from-[#faf9f5] via-[#faf9f5]/90 to-transparent dark:from-[#181715] dark:via-[#181715]/90 z-10 overflow-visible max-w-full"
             >
-              {/* Short Prompt Suggestions - Sleek Horizontal Pills at the Bottom */}
-              {messages.length === 0 && !isGenerating && (
-                <div className="w-full max-w-3xl md:max-w-4xl mx-auto px-4 mb-2.5 relative z-20 pointer-events-auto">
-                  <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none flex-nowrap touch-pan-x py-1">
-                    {[
-                      {
-                        label: "Tóm tắt paper",
-                        prompt: "Hãy tóm tắt ngắn gọn và toàn diện nội dung bài báo này (mục tiêu, phương pháp chính và kết luận).",
-                      },
-                      {
-                        label: "Đóng góp chính",
-                        prompt: "Những đóng góp và điểm mới cốt lõi (key contributions) của nghiên cứu này là gì?",
-                      },
-                      {
-                        label: "Phương pháp & Kiến trúc",
-                        prompt: "Giải thích chi tiết phương pháp nghiên cứu và kiến trúc mô hình được đề xuất trong bài báo.",
-                      },
-                      {
-                        label: "Hạn chế & Thách thức",
-                        prompt: "Những hạn chế và thách thức chính của nghiên cứu này là gì, và các tác giả gợi ý hướng phát triển ra sao?",
-                      },
-                    ].map((item, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        data-testid={`bottom-hint-chip-${idx}`}
-                        onClick={() => {
-                          onChangeText(item.prompt);
-                          onSend(item.prompt);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-sans border border-[#e5dfd4] dark:border-[#38342e] bg-white/90 dark:bg-[#22211e] text-ink-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-100 hover:border-primary/50 hover:bg-[#f6f2ea] dark:hover:bg-[#2b2722] transition-all cursor-pointer shrink-0 shadow-2xs whitespace-nowrap active:scale-95 select-none"
-                      >
-                        <Sparkles className="w-3 h-3 text-primary shrink-0" />
-                        <span>{item.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
               {isGenerating && (
                 <div className="flex justify-center mb-2">
                   <button
@@ -1998,6 +1979,7 @@ export function DashboardWorkspace({
                 onSend={onSend}
                 isGenerating={isGenerating}
                 onUploadFile={onUploadFile}
+                focusTrigger={composerFocusTrigger}
                 contextChip={activeContextChip}
                 onRemoveContextChip={() => setActiveContextChip(null)}
                 onContextChipClick={(chip) => {

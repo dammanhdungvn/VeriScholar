@@ -43,6 +43,8 @@ export interface ChatMessage {
   citations?: CitationBadgeData[];
   presupposition_alert?: PresuppositionAlertData;
   feedback?: FeedbackSummary | null;
+  followUpSuggestions?: string[];
+  follow_up_suggestions?: string[];
 }
 
 export interface ViewportState {
@@ -171,6 +173,7 @@ export interface SSESessionDoneEvent {
   total_tokens?: number;
   latency_ms?: number;
   intent?: string;
+  follow_up_suggestions?: string[] | null;
 }
 
 export interface SSESessionErrorEvent {
@@ -190,6 +193,7 @@ export interface SessionTurnItem {
   completion_tokens?: number;
   created_at: string;
   feedback?: FeedbackSummary | null;
+  follow_up_suggestions?: string[] | null;
 }
 
 export interface IdeaPrompt {

@@ -5,6 +5,7 @@ import { TypingWaveIndicator } from "@/components/shared/TypingWaveIndicator";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { ExecutionTimeline, type TimelineEventItem } from "./ExecutionTimeline";
 import { MessageActionBar } from "./MessageActionBar";
+import { FollowUpSuggestionsBar } from "./FollowUpSuggestionsBar";
 import type {
   FeedbackSummary,
   FeedbackTargetType,
@@ -57,6 +58,8 @@ export interface UnifiedChatMessage {
   citations?: CitationBadgeData[];
   sourceAttributions?: SourceAttributionItem[];
   feedback?: FeedbackSummary | null;
+  followUpSuggestions?: string[];
+  follow_up_suggestions?: string[];
   created_at?: string | number;
 }
 
@@ -81,6 +84,7 @@ export interface UnifiedAssistantMessageListProps {
     category: string | null,
     details: string | null
   ) => void | Promise<void>;
+  onSelectFollowUp?: (suggestion: string) => void;
   className?: string;
   scrollRef?: React.RefObject<HTMLDivElement | null>;
 }
@@ -102,6 +106,7 @@ export function UnifiedAssistantMessageList({
   enableRetryOnDislike = true,
   onFeedbackChange,
   onRetryWithFeedback,
+  onSelectFollowUp,
   className,
   scrollRef,
 }: UnifiedAssistantMessageListProps) {
@@ -126,9 +131,13 @@ export function UnifiedAssistantMessageList({
         <UnifiedAssistantEmptyState {...emptyStateProps} />
       )}
 
-      {messages.map((message) => {
+      {messages.map((message, idx) => {
         const isUser = message.role === "user";
         const isStreaming = Boolean(message.isStreaming || message.is_streaming);
+        const followUpSuggestions =
+          message.followUpSuggestions ?? message.follow_up_suggestions;
+        const isLatestNonStreamingAssistant =
+          idx === messages.length - 1 && !isStreaming && !isGenerating;
 
         if (isUser) {
           return (
@@ -250,6 +259,17 @@ export function UnifiedAssistantMessageList({
                   }
                 />
               )}
+
+              {/* Follow-up Suggestions (fill-only chips on latest non-streaming assistant message) */}
+              {onSelectFollowUp &&
+                isLatestNonStreamingAssistant &&
+                followUpSuggestions &&
+                followUpSuggestions.length > 0 && (
+                  <FollowUpSuggestionsBar
+                    suggestions={followUpSuggestions}
+                    onSelectSuggestion={onSelectFollowUp}
+                  />
+                )}
             </div>
           </div>
         );

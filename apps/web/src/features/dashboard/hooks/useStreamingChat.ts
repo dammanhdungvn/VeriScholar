@@ -55,6 +55,15 @@ export function normalizeCitation(raw: unknown): CitationBadgeData {
   };
 }
 
+function normalizeFollowUpSuggestions(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const cleaned = raw
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
 export function useStreamingChat({
   activeSessionId,
   onSessionCreated,
@@ -215,6 +224,7 @@ export function useStreamingChat({
 
       let streamFinished = false;
       let serverTurnId: string | null = null;
+      let followUpSuggestions: string[] | undefined;
 
       const finishStream = (promoteServerTurnId = false) => {
         if (streamFinished) return;
@@ -242,6 +252,8 @@ export function useStreamingChat({
                   citations: citationsList.length > 0 ? citationsList : msg.citations,
                   thought_duration_seconds:
                     msg.thought_duration_seconds ?? latestThoughtDurationRef.current,
+                  followUpSuggestions: followUpSuggestions ?? msg.followUpSuggestions,
+                  follow_up_suggestions: followUpSuggestions ?? msg.follow_up_suggestions,
                 }
               : msg.is_streaming
               ? { ...msg, is_streaming: false }
@@ -317,6 +329,12 @@ export function useStreamingChat({
               ) {
                 if (typeof parsed.turn_id === "string" && parsed.turn_id) {
                   serverTurnId = parsed.turn_id;
+                }
+                const parsedFollowUps = normalizeFollowUpSuggestions(
+                  parsed.follow_up_suggestions ?? parsed.data?.follow_up_suggestions
+                );
+                if (parsedFollowUps) {
+                  followUpSuggestions = parsedFollowUps;
                 }
                 finishStream(true);
                 controller.abort();
@@ -469,6 +487,9 @@ export function useStreamingChat({
               content: turn.question,
               created_at: turn.created_at,
             });
+            const hydratedFollowUps = normalizeFollowUpSuggestions(
+              turn.follow_up_suggestions
+            );
             mappedMessages.push({
               id: turn.id,
               turn_id: turn.id,
@@ -477,6 +498,8 @@ export function useStreamingChat({
               content: turn.answer,
               citations: turn.citations?.map(normalizeCitation),
               feedback: turn.feedback ?? null,
+              followUpSuggestions: hydratedFollowUps,
+              follow_up_suggestions: hydratedFollowUps,
               created_at: turn.created_at,
             });
           }

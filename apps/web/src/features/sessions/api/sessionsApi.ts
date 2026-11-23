@@ -45,7 +45,13 @@ export interface StreamEventCallbacks {
   onCitations?: (citations: CitationItemSchema[]) => void;
   onReasoning?: (thought: string) => void;
   onToken?: (token: string) => void;
-  onDone?: (data: { turn_id: string; message_id: string; total_tokens: number; finish_reason: string }) => void;
+  onDone?: (data: {
+    turn_id: string;
+    message_id: string;
+    total_tokens: number;
+    finish_reason: string;
+    follow_up_suggestions?: string[] | null;
+  }) => void;
   onError?: (error: Error) => void;
   signal?: AbortSignal;
 }

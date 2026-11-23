@@ -291,6 +291,7 @@ export interface GraphMessageItem {
   } | null;
   arxiv_candidates?: any;
   source_attributions?: SourceAttributionItem[] | null;
+  follow_up_suggestions?: string[] | null;
   created_at: string;
   feedback?: FeedbackSummary | null;
 }

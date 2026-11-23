@@ -145,6 +145,7 @@ export function GraphAssistantPane({
     }
   }, [storeSelectedModel]);
   const [inputPrompt, setInputPrompt] = useState("");
+  const [composerFocusTrigger, setComposerFocusTrigger] = useState(0);
   const [isStreaming, setIsStreaming] = useState(false);
   const [importingState, setImportingState] = useState<Record<string, "idle" | "loading" | "done" | "error">>({});
 
@@ -266,6 +267,11 @@ export function GraphAssistantPane({
                     Array.isArray(m.source_attributions) && m.source_attributions.length > 0
                       ? m.source_attributions
                       : undefined,
+                  followUpSuggestions: Array.isArray(m.follow_up_suggestions)
+                    ? m.follow_up_suggestions.filter(
+                        (s: unknown): s is string => typeof s === "string" && s.trim().length > 0
+                      )
+                    : undefined,
                   feedback: m.feedback ?? null,
                   created_at: m.created_at,
                 };
@@ -585,6 +591,16 @@ export function GraphAssistantPane({
                   : Array.isArray(data?.data?.source_attributions)
                   ? data.data.source_attributions
                   : undefined;
+                const rawFollowUps = Array.isArray(data?.follow_up_suggestions)
+                  ? data.follow_up_suggestions
+                  : Array.isArray(data?.data?.follow_up_suggestions)
+                  ? data.data.follow_up_suggestions
+                  : undefined;
+                const doneFollowUps = rawFollowUps
+                  ? rawFollowUps.filter(
+                      (s: unknown): s is string => typeof s === "string" && s.trim().length > 0
+                    )
+                  : undefined;
                 return {
                   ...msg,
                   id: nextId,
@@ -607,6 +623,10 @@ export function GraphAssistantPane({
                     doneAttributions && doneAttributions.length > 0
                       ? doneAttributions
                       : msg.sourceAttributions,
+                  followUpSuggestions:
+                    doneFollowUps && doneFollowUps.length > 0
+                      ? doneFollowUps
+                      : msg.followUpSuggestions,
                 };
               })
             );
@@ -821,6 +841,11 @@ export function GraphAssistantPane({
     );
   };
 
+  const handleSelectFollowUp = useCallback((suggestion: string) => {
+    setInputPrompt(suggestion);
+    setComposerFocusTrigger((n) => n + 1);
+  }, []);
+
   if (!isOpen) {
     return null;
   }
@@ -901,6 +926,7 @@ export function GraphAssistantPane({
         enableRetryOnDislike={true}
         onFeedbackChange={handleFeedbackChange}
         onRetryWithFeedback={handleRetryWithFeedback}
+        onSelectFollowUp={handleSelectFollowUp}
         emptyStateProps={{
           title: "Socratic Graph Assistant",
           subtitle: "Explore knowledge graph lineages, detect research gaps, and discover arXiv papers.",
@@ -930,6 +956,7 @@ export function GraphAssistantPane({
           value={inputPrompt}
           onChange={setInputPrompt}
           onSend={handleSendPrompt}
+          focusTrigger={composerFocusTrigger}
           isGenerating={isStreaming}
           onStopGeneration={handleStopStreaming}
           placeholder={messages.length > 0 ? "Ask a follow-up..." : "How can I help you?"}

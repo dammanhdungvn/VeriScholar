@@ -131,6 +131,7 @@ export interface SessionTurnItem {
   finish_reason?: string;
   created_at: string;
   feedback?: FeedbackSummary | null;
+  follow_up_suggestions?: string[] | null;
 }
 
 export interface SessionChatMessageRequest {

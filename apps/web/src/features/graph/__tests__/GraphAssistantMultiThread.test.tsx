@@ -573,4 +573,64 @@ describe("GraphAssistantMultiThread", () => {
     expect(await screen.findByText("Retried graph answer.")).toBeInTheDocument();
     expect(input).toHaveValue("Unsent follow-up draft");
   });
+
+  it("13. captures follow_up_suggestions from onDone and listGraphThreadMessages, and fills+focuses composer without auto-sending", async () => {
+    const streamSpy = vi
+      .spyOn(libraryApi, "streamGraphChat")
+      .mockImplementationOnce(async (_payload, callbacks) => {
+        callbacks.onThreadCreated?.({
+          thread_id: "graph-fu-thread",
+          title: "Follow-up Thread",
+        });
+        callbacks.onDelta?.("Graph lineage response.");
+        callbacks.onDone?.({
+          status: "completed",
+          message_id: "ffff1111-1111-4111-8111-111111111111",
+          follow_up_suggestions: [
+            "Trace citation ancestors for Transformer",
+            "Highlight unsolved bottlenecks",
+          ],
+        });
+      });
+
+    const { unmount } = renderWithProviders(
+      <GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />
+    );
+
+    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up/i);
+    fireEvent.change(input, { target: { value: "Trace attention" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
+
+    const chip0 = await screen.findByTestId("followup-chip-0");
+    expect(chip0).toHaveTextContent("Trace citation ancestors for Transformer");
+
+    fireEvent.click(chip0);
+    expect(input).toHaveValue("Trace citation ancestors for Transformer");
+    expect(input).toHaveFocus();
+    expect(streamSpy).toHaveBeenCalledTimes(1);
+
+    unmount();
+
+    vi.spyOn(libraryApi, "listGraphThreadMessages").mockResolvedValueOnce([
+      {
+        id: "ffff2222-2222-4222-8222-222222222222",
+        thread_id: "graph-fu-hydrated",
+        role: "assistant",
+        content: "Hydrated graph answer.",
+        created_at: "2026-11-23T00:00:00Z",
+        follow_up_suggestions: ["Explore 2-hop neighborhood"],
+      },
+    ]);
+
+    renderWithProviders(
+      <GraphAssistantPane
+        isOpen={true}
+        onToggleOpen={vi.fn()}
+        threadId="graph-fu-hydrated"
+      />
+    );
+
+    const hydratedChip = await screen.findByTestId("followup-chip-0");
+    expect(hydratedChip).toHaveTextContent("Explore 2-hop neighborhood");
+  });
 });

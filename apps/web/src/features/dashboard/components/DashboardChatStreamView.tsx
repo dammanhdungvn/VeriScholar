@@ -1,4 +1,4 @@
-import { useRef, useEffect, useMemo } from "react";
+import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { Square, Sparkles, User } from "lucide-react";
 import type { BoundingBox, ChatMessage } from "@/types/dashboard";
 import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
@@ -6,6 +6,7 @@ import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRe
 import { TypingWaveIndicator } from "@/components/shared/TypingWaveIndicator";
 import {
   findPrecedingUserPrompt,
+  FollowUpSuggestionsBar,
   MessageActionBar,
   ThinkingBlock,
 } from "@/components/shared/chat";
@@ -61,6 +62,15 @@ export function DashboardChatStreamView({
   const setTotalPages = useReaderStore((s) => s.setTotalPages);
   const setActiveCitation = useReaderStore((s) => s.setActiveCitation);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const [composerFocusTrigger, setComposerFocusTrigger] = useState(0);
+
+  const handleSelectFollowUp = useCallback(
+    (suggestion: string) => {
+      onChangeText(suggestion);
+      setComposerFocusTrigger((n) => n + 1);
+    },
+    [onChangeText]
+  );
 
   const resolvedDocumentMetaById = useMemo(
     () => documentMetaById ?? getSessionPaperMeta(openDocumentIds, documents),
@@ -140,7 +150,7 @@ export function DashboardChatStreamView({
           </div>
         )}
 
-        {messages.map((message) => {
+        {messages.map((message, msgIdx) => {
           const isUser = message.role === "user";
 
           if (isUser) {
@@ -266,6 +276,17 @@ export function DashboardChatStreamView({
                     }}
                   />
                 )}
+
+                {/* Dynamic Follow-up Suggestions (fill-only on latest non-streaming assistant message) */}
+                {msgIdx === messages.length - 1 &&
+                  !message.is_streaming &&
+                  !isGenerating &&
+                  (message.followUpSuggestions ?? message.follow_up_suggestions)?.length ? (
+                  <FollowUpSuggestionsBar
+                    suggestions={message.followUpSuggestions ?? message.follow_up_suggestions}
+                    onSelectSuggestion={handleSelectFollowUp}
+                  />
+                ) : null}
               </div>
             </div>
           );
@@ -290,52 +311,13 @@ export function DashboardChatStreamView({
           </div>
         )}
 
-        {/* Prompt Suggestions Pills above input box */}
-        {messages.length === 0 && !isGenerating && (
-          <div className="w-full max-w-3xl md:max-w-4xl mx-auto px-4 mb-2.5 relative z-20 pointer-events-auto">
-            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none flex-nowrap touch-pan-x py-1">
-              {[
-                {
-                  label: "Tóm tắt paper",
-                  prompt: "Hãy tóm tắt ngắn gọn và toàn diện nội dung bài báo này (mục tiêu, phương pháp chính và kết luận).",
-                },
-                {
-                  label: "Đóng góp chính",
-                  prompt: "Những đóng góp và điểm mới cốt lõi (key contributions) của nghiên cứu này là gì?",
-                },
-                {
-                  label: "Phương pháp & Kiến trúc",
-                  prompt: "Giải thích chi tiết phương pháp nghiên cứu và kiến trúc mô hình được đề xuất trong bài báo.",
-                },
-                {
-                  label: "Hạn chế & Thách thức",
-                  prompt: "Những hạn chế và thách thức chính của nghiên cứu này là gì, và các tác giả gợi ý hướng phát triển ra sao?",
-                },
-              ].map((item, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  data-testid={`bottom-hint-chip-${idx}`}
-                  onClick={() => {
-                    onChangeText(item.prompt);
-                    onSend(item.prompt);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-sans border border-[#e5dfd4] dark:border-[#38342e] bg-white/90 dark:bg-[#22211e] text-ink-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-100 hover:border-coral-500/50 hover:bg-[#f6f2ea] dark:hover:bg-[#2b2722] transition-all cursor-pointer shrink-0 shadow-2xs whitespace-nowrap active:scale-95 select-none"
-                >
-                  <Sparkles className="w-3 h-3 text-coral-500 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
         <DashboardChatInputBox
           inputText={inputText}
           onChangeText={onChangeText}
           onSend={onSend}
           isGenerating={isGenerating}
           onUploadFile={onUploadFile}
+          focusTrigger={composerFocusTrigger}
         />
       </div>
     </div>

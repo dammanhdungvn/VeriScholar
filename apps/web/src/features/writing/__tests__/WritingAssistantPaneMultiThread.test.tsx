@@ -616,4 +616,55 @@ describe("WritingAssistantPaneMultiThread", () => {
     );
     expect(hydratedLikeBtn).toHaveAttribute("aria-pressed", "true");
   });
+
+  it("15. captures follow_up_suggestions from onComplete and listThreadMessages, and fills+focuses composer without auto-sending", async () => {
+    vi.mocked(draftsApi.streamCoauthorChat).mockImplementationOnce(
+      async (_id, _prompt, callbacks) => {
+        callbacks.onThreadCreated?.({
+          thread_id: "writing-fu-thread",
+          title: "Follow-up Polish",
+        });
+        callbacks.onToken?.("Updated LaTeX methodology.");
+        callbacks.onComplete?.({
+          message_id: "ffff3333-3333-4333-8333-333333333333",
+          final_answer: "Updated LaTeX methodology.",
+          follow_up_suggestions: [
+            "Add ablation table in Section 4",
+            "Verify BibTeX keys in references.bib",
+          ],
+        });
+      }
+    );
+
+    const { unmount } = render(<WritingAssistantPane />);
+
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "Refine methodology" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt/i }));
+
+    const chip1 = await screen.findByTestId("followup-chip-1");
+    expect(chip1).toHaveTextContent("Verify BibTeX keys in references.bib");
+
+    fireEvent.click(chip1);
+    expect(textarea).toHaveValue("Verify BibTeX keys in references.bib");
+    expect(textarea).toHaveFocus();
+    expect(draftsApi.streamCoauthorChat).toHaveBeenCalledTimes(1);
+
+    unmount();
+
+    vi.mocked(draftsApi.listThreadMessages).mockResolvedValueOnce([
+      {
+        id: "ffff4444-4444-4444-8444-444444444444",
+        thread_id: "writing-fu-hydrated",
+        role: "assistant",
+        content: "Hydrated writing answer.",
+        created_at: "2026-11-23T00:00:00Z",
+        follow_up_suggestions: ["Polish abstract transitions"],
+      },
+    ]);
+
+    render(<WritingAssistantPane threadId="writing-fu-hydrated" />);
+    const hydratedChip = await screen.findByTestId("followup-chip-0");
+    expect(hydratedChip).toHaveTextContent("Polish abstract transitions");
+  });
 });

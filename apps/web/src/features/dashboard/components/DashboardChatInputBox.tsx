@@ -19,6 +19,7 @@ export interface DashboardChatInputBoxProps {
   placeholder?: string;
   showReasoning?: boolean;
   mode?: "search" | "chat";
+  focusTrigger?: number;
 }
 
 function formatFileSize(bytes: number): string {
@@ -40,6 +41,7 @@ export function DashboardChatInputBox({
   placeholder,
   showReasoning = true,
   mode = "chat",
+  focusTrigger,
 }: DashboardChatInputBoxProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -67,6 +69,13 @@ export function DashboardChatInputBox({
       textareaRef.current.focus();
     }
   }, [contextChip]);
+
+  // Programmatic focus trigger (e.g. fill-only follow-up chip click)
+  useEffect(() => {
+    if (focusTrigger && focusTrigger > 0 && textareaRef.current) {
+      textareaRef.current.focus();
+    }
+  }, [focusTrigger]);
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     if (mode === "search") return;

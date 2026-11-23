@@ -152,4 +152,69 @@ describe("useStreamingChat composer draft preservation", () => {
     });
     expect(result.current.inputText).toBe("Unsent follow-up draft");
   });
+
+  it("captures follow_up_suggestions from SSE done event and hydrates them from listSessionMessages", async () => {
+    const { sessionsApi } = await import("@/features/sessions/api/sessionsApi");
+
+    vi.mocked(fetchEventSource).mockImplementationOnce(async (_url, opts: any) => {
+      opts.onmessage?.({
+        event: "token",
+        data: JSON.stringify({ type: "token", token: "Attention scales quadratically." }),
+      });
+      opts.onmessage?.({
+        event: "done",
+        data: JSON.stringify({
+          type: "done",
+          turn_id: "turn-fu-1",
+          finish_reason: "stop",
+          follow_up_suggestions: [
+            "Compare with FlashAttention memory complexity",
+            "Inspect multi-head projections",
+          ],
+        }),
+      });
+    });
+
+    const { result } = renderHook(() =>
+      useStreamingChat({ activeSessionId: "session-fu-1" })
+    );
+
+    await act(async () => {
+      await result.current.sendMessage("Explain attention complexity");
+    });
+
+    const streamedAssistant = result.current.messages.find(
+      (m) => m.role === "assistant"
+    );
+    expect(streamedAssistant?.followUpSuggestions).toEqual([
+      "Compare with FlashAttention memory complexity",
+      "Inspect multi-head projections",
+    ]);
+
+    vi.mocked(sessionsApi.listSessionMessages).mockResolvedValueOnce({
+      data: [
+        {
+          id: "turn-fu-hydrated",
+          session_id: "session-fu-1",
+          question: "Explain positional encoding",
+          answer: "Sinusoidal embeddings encode token order.",
+          citations: [],
+          created_at: "2026-11-23T00:00:00Z",
+          follow_up_suggestions: ["Compare RoPE vs sinusoidal PE"],
+        },
+      ],
+      meta: { total: 1, page: 1, per_page: 20, total_pages: 1 },
+    } as any);
+
+    await act(async () => {
+      await result.current.loadExistingSession("session-fu-1");
+    });
+
+    const hydratedAssistant = result.current.messages.find(
+      (m) => m.role === "assistant"
+    );
+    expect(hydratedAssistant?.followUpSuggestions).toEqual([
+      "Compare RoPE vs sinusoidal PE",
+    ]);
+  });
 });
