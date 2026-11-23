@@ -152,3 +152,32 @@ class NoteSynthesisResponse(BaseModel):
     source_note_ids: list[UUID] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
+
+
+class AutoSeedNotesRequest(BaseModel):
+    """Payload for seeding grounded research notes from persistent paper chunks."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    folder_id: UUID | None = Field(
+        default=None,
+        description="Optional folder UUID to scope auto-seeding (includes subfolders).",
+    )
+    max_notes_per_paper: int = Field(
+        default=2,
+        ge=1,
+        le=3,
+        description="Maximum number of grounded excerpts to seed per paper (1-3).",
+    )
+    skip_papers_with_notes: bool = Field(
+        default=True,
+        description="Skip papers that already have at least one note in the user's notebook.",
+    )
+
+
+class AutoSeedNotesResponse(BaseModel):
+    """Summary counts returned by POST /api/v1/notes:auto-seed."""
+
+    created_count: int
+    skipped_papers: int
+    processed_papers: int

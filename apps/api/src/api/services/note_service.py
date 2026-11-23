@@ -1,13 +1,17 @@
 """Application service for Research Notes management (CRUD, OCC, Filters, Snapshots)."""
 
+import re
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
 from api.db.models.chunk import DocumentChunkModel
 from api.db.models.document import DocumentModel
+from api.db.models.folder import FolderModel
 from api.db.models.note import ResearchNoteModel
 from api.schemas.note import (
+    AutoSeedNotesRequest,
+    AutoSeedNotesResponse,
     CreateNoteRequest,
     NoteListItemResponse,
     NoteResponse,
@@ -21,8 +25,155 @@ from core.domain.exceptions import (
     NoteNotFoundError,
     PreconditionRequiredError,
 )
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import String, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+_HEADING_LINE_RE = re.compile(
+    r"^(?:#{1,6}\s*|\d+(?:\.\d+)*\.?\s+)?"
+    r"(?:abstract|introduction|background|related work|contribution|contributions|"
+    r"method|methodology|methods|approach|experiments|evaluation|results|"
+    r"discussion|conclusion|conclusions|appendix(?:\s+[a-z0-9]+)?)\b[:.\-\s]*$",
+    re.IGNORECASE,
+)
+_PRIORITY_CHUNK_RE = re.compile(
+    r"\b(?:abstract|introduction|contribution|contributions|method|methodology|conclusion|conclusions)\b",
+    re.IGNORECASE,
+)
+_SENTENCE_END_RE = re.compile(r"[.!?](?:\s|$)")
+_TAG_STOPWORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "that",
+        "this",
+        "into",
+        "via",
+        "are",
+        "was",
+        "were",
+        "have",
+        "has",
+        "had",
+        "not",
+        "but",
+        "can",
+        "all",
+        "you",
+        "your",
+        "our",
+        "its",
+        "their",
+        "pdf",
+        "preprint",
+        "arxiv",
+        "using",
+        "based",
+        "towards",
+        "toward",
+        "paper",
+        "study",
+    }
+)
+
+
+def _extract_grounded_excerpt(content: str, min_len: int = 160, max_len: int = 420) -> str | None:
+    """Normalize a raw chunk into a clean, sentence-bounded excerpt or return None if unusable."""
+    if not content or not content.strip():
+        return None
+
+    lines = [ln.strip() for ln in content.splitlines() if ln.strip()]
+    if len(lines) > 1:
+        first = lines[0]
+        is_heading = bool(
+            _HEADING_LINE_RE.match(first)
+            or (first.startswith("#") and len(first) < 80)
+            or (
+                len(first) <= 60
+                and not first.endswith((".", "!", "?", ";", ","))
+                and re.match(r"^(?:\d+(?:\.\d+)*\.?\s+)?[A-Z][A-Za-z0-9\s\-:]+$", first)
+            )
+        )
+        if is_heading:
+            body = re.sub(r"\s+", " ", " ".join(lines[1:])).strip()
+            if len(body) >= 30:
+                lines = lines[1:]
+
+    cleaned = re.sub(r"\s+", " ", " ".join(lines)).strip()
+    if len(cleaned) < 30:
+        return None
+    if len(cleaned) <= max_len:
+        return cleaned
+
+    window = cleaned[:max_len]
+    boundaries = [m.end() for m in _SENTENCE_END_RE.finditer(window)]
+    preferred = [b for b in boundaries if b >= min_len]
+    if preferred:
+        return cleaned[: preferred[-1]].strip()
+    fallback = [b for b in boundaries if b >= 30]
+    if fallback:
+        return cleaned[: fallback[-1]].strip()
+
+    trimmed = window.rsplit(" ", 1)[0].rstrip(",;:")
+    return f"{trimmed}..." if len(trimmed) >= 30 else window.strip()
+
+
+def _derive_seed_tags(folder_name: str | None, title: str | None) -> list[str]:
+    """Build deduplicated lowercase tags from folder slug and key title terms."""
+    tags: list[str] = ["auto-seeded"]
+    seen: set[str] = {"auto-seeded"}
+
+    if folder_name and folder_name.strip():
+        slug = re.sub(r"[\W_]+", "-", folder_name.strip().lower(), flags=re.UNICODE).strip("-")
+        if slug and slug not in seen:
+            seen.add(slug)
+            tags.append(slug)
+
+    if title and title.strip():
+        keyword_count = 0
+        for word in re.findall(r"[^\W_]+", title.lower(), flags=re.UNICODE):
+            if len(word) < 3 or word in _TAG_STOPWORDS or word.isdigit():
+                continue
+            if word not in seen:
+                seen.add(word)
+                tags.append(word)
+                keyword_count += 1
+                if keyword_count >= 3:
+                    break
+
+    return tags
+
+
+def _build_document_snapshot(
+    *,
+    doc: DocumentModel,
+    chunk_id: UUID | None,
+    chunk_section: str | None,
+    page_number: int,
+    selected_text: str,
+    bounding_boxes: list[list[float | int]],
+    captured_at: datetime,
+) -> dict[str, Any]:
+    """Build immutable frozen evidence snapshot payload for a document-backed note."""
+    parsed_meta = doc.parsed_metadata or {}
+    return {
+        "page_number": page_number,
+        "selected_text": selected_text,
+        "bounding_boxes": bounding_boxes,
+        "captured_at": captured_at.isoformat(),
+        "document_id": str(doc.id),
+        "document_title": doc.title or doc.filename,
+        "folder_id": str(doc.folder_id) if doc.folder_id else None,
+        "authors": doc.authors or [],
+        "year": doc.publication_year,
+        "doi": doc.doi,
+        "arxiv_id": parsed_meta.get("arxiv_id"),
+        "source_filename": doc.filename,
+        "chunk_id": str(chunk_id) if chunk_id else None,
+        "chunk_section": chunk_section,
+    }
 
 
 class NoteService:
@@ -42,12 +193,7 @@ class NoteService:
         if req.page_number < 1:
             raise InvalidNoteDataError("Page number must be at least 1.")
 
-        frozen_snapshot: dict[str, Any] = {
-            "page_number": req.page_number,
-            "selected_text": req.selected_text,
-            "bounding_boxes": req.bounding_boxes,
-            "captured_at": datetime.now(timezone.utc).isoformat(),
-        }
+        now = datetime.now(timezone.utc)
 
         # If document_id is provided, verify ownership and enrich snapshot
         if req.document_id:
@@ -74,36 +220,32 @@ class NoteService:
                 if chunk:
                     chunk_section = f"Chunk {chunk.chunk_index} (Page {chunk.page_number})"
 
-            parsed_meta = doc.parsed_metadata or {}
-            frozen_snapshot.update(
-                {
-                    "document_id": str(doc.id),
-                    "document_title": doc.title or doc.filename,
-                    "folder_id": str(doc.folder_id) if doc.folder_id else None,
-                    "authors": doc.authors or [],
-                    "year": doc.publication_year,
-                    "doi": doc.doi,
-                    "arxiv_id": parsed_meta.get("arxiv_id"),
-                    "source_filename": doc.filename,
-                    "chunk_id": str(req.chunk_id) if req.chunk_id else None,
-                    "chunk_section": chunk_section,
-                }
+            frozen_snapshot = _build_document_snapshot(
+                doc=doc,
+                chunk_id=req.chunk_id,
+                chunk_section=chunk_section,
+                page_number=req.page_number,
+                selected_text=req.selected_text,
+                bounding_boxes=req.bounding_boxes,
+                captured_at=now,
             )
         else:
-            frozen_snapshot.update(
-                {
-                    "document_id": None,
-                    "document_title": "Ghi chú tự do (Không đính kèm văn bản)",
-                    "folder_id": None,
-                    "authors": [],
-                    "year": None,
-                    "doi": None,
-                    "arxiv_id": None,
-                    "source_filename": "",
-                    "chunk_id": None,
-                    "chunk_section": None,
-                }
-            )
+            frozen_snapshot = {
+                "page_number": req.page_number,
+                "selected_text": req.selected_text,
+                "bounding_boxes": req.bounding_boxes,
+                "captured_at": now.isoformat(),
+                "document_id": None,
+                "document_title": "Ghi chú tự do (Không đính kèm văn bản)",
+                "folder_id": None,
+                "authors": [],
+                "year": None,
+                "doi": None,
+                "arxiv_id": None,
+                "source_filename": "",
+                "chunk_id": None,
+                "chunk_section": None,
+            }
 
         # Deduplicate tags
         seen_tags: set[str] = set()
@@ -157,10 +299,11 @@ class NoteService:
         document_id: UUID | None = None,
         tag: str | None = None,
         folder_id: UUID | None = None,
+        q: str | None = None,
         page: int = 1,
         per_page: int = 50,
     ) -> tuple[list[NoteListItemResponse], int]:
-        """List user notes with optional filters and pagination."""
+        """List user notes with optional filters, full-text q search, and pagination."""
         base_query = select(ResearchNoteModel).where(ResearchNoteModel.user_id == user_id)
 
         if document_id:
@@ -169,6 +312,18 @@ class NoteService:
         if tag:
             # Query PostgreSQL array using any/contains or exact tag filter
             base_query = base_query.where(ResearchNoteModel.tags.contains([tag]))
+
+        if q and q.strip():
+            term = q.strip()
+            pattern = f"%{term}%"
+            base_query = base_query.where(
+                or_(
+                    ResearchNoteModel.selected_text.ilike(pattern),
+                    ResearchNoteModel.user_note.ilike(pattern),
+                    ResearchNoteModel.frozen_snapshot["document_title"].as_string().ilike(pattern),
+                    cast(ResearchNoteModel.tags, String).ilike(pattern),
+                )
+            )
 
         if folder_id:
             # Resolve folder + recursive descendants and include detached notes via frozen_snapshot
@@ -368,3 +523,140 @@ class NoteService:
             await self.db.commit()
             return True
         return False
+
+    async def auto_seed_notes(
+        self,
+        user_id: UUID,
+        req: AutoSeedNotesRequest,
+    ) -> AutoSeedNotesResponse:
+        """Seed grounded research notes from real persistent document chunks."""
+        doc_stmt = select(DocumentModel).where(
+            DocumentModel.user_id == user_id,
+            DocumentModel.is_persistent.is_(True),
+        )
+        if req.folder_id is not None:
+            scoped_ids = await get_descendant_folder_ids(
+                self.db, user_id, req.folder_id, include_subfolders=True
+            )
+            doc_stmt = doc_stmt.where(DocumentModel.folder_id.in_(scoped_ids))
+
+        docs = list((await self.db.execute(doc_stmt)).scalars().all())
+        if not docs:
+            return AutoSeedNotesResponse(created_count=0, skipped_papers=0, processed_papers=0)
+
+        noted_doc_ids: set[UUID] = set()
+        if req.skip_papers_with_notes:
+            noted_stmt = (
+                select(ResearchNoteModel.document_id)
+                .where(
+                    ResearchNoteModel.user_id == user_id,
+                    ResearchNoteModel.document_id.in_([d.id for d in docs]),
+                )
+                .distinct()
+            )
+            noted_doc_ids = {
+                doc_id for doc_id in (await self.db.execute(noted_stmt)).scalars().all() if doc_id
+            }
+
+        folder_rows = (
+            await self.db.execute(
+                select(FolderModel.id, FolderModel.name).where(FolderModel.user_id == user_id)
+            )
+        ).all()
+        folder_name_map = {fid: fname for fid, fname in folder_rows}
+
+        now = datetime.now(timezone.utc)
+        created_notes: list[ResearchNoteModel] = []
+        skipped_papers = 0
+        processed_papers = 0
+
+        for doc in docs:
+            if req.skip_papers_with_notes and doc.id in noted_doc_ids:
+                skipped_papers += 1
+                continue
+
+            chunk_stmt = (
+                select(DocumentChunkModel)
+                .where(
+                    DocumentChunkModel.document_id == doc.id,
+                    DocumentChunkModel.user_id == user_id,
+                )
+                .order_by(DocumentChunkModel.chunk_index.asc())
+                .limit(12)
+            )
+            chunks = list((await self.db.execute(chunk_stmt)).scalars().all())
+
+            candidates: list[tuple[int, int, int, DocumentChunkModel, str]] = []
+            for chunk in chunks:
+                excerpt = _extract_grounded_excerpt(chunk.content)
+                if excerpt is None:
+                    continue
+                head_probe = (chunk.content or "")[:120]
+                is_priority = 0 if _PRIORITY_CHUNK_RE.search(head_probe) else 1
+                is_rich = 0 if len(excerpt) >= 160 else 1
+                candidates.append((is_priority, is_rich, chunk.chunk_index, chunk, excerpt))
+
+            candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+
+            selected: list[tuple[DocumentChunkModel, str]] = []
+            seen_excerpts: set[str] = set()
+            for _, _, _, chunk, excerpt in candidates:
+                if excerpt in seen_excerpts:
+                    continue
+                seen_excerpts.add(excerpt)
+                selected.append((chunk, excerpt))
+                if len(selected) >= req.max_notes_per_paper:
+                    break
+
+            if not selected:
+                skipped_papers += 1
+                continue
+
+            processed_papers += 1
+            doc_title = doc.title or doc.filename
+            folder_name = folder_name_map.get(doc.folder_id) if doc.folder_id else None
+            tags = _derive_seed_tags(folder_name=folder_name, title=doc_title)
+            year_suffix = f" ({doc.publication_year})" if doc.publication_year else ""
+            user_note = f"Key excerpt from {doc_title}{year_suffix}"
+
+            for chunk, excerpt in selected:
+                page_num = max(1, int(chunk.page_number or 1))
+                bboxes = list(chunk.bounding_boxes or [])
+                chunk_section = f"Chunk {chunk.chunk_index} (Page {page_num})"
+                snapshot = _build_document_snapshot(
+                    doc=doc,
+                    chunk_id=chunk.id,
+                    chunk_section=chunk_section,
+                    page_number=page_num,
+                    selected_text=excerpt,
+                    bounding_boxes=bboxes,
+                    captured_at=now,
+                )
+                created_notes.append(
+                    ResearchNoteModel(
+                        id=uuid4(),
+                        user_id=user_id,
+                        document_id=doc.id,
+                        chunk_id=chunk.id,
+                        selected_text=excerpt,
+                        bounding_boxes=bboxes,
+                        page_number=page_num,
+                        user_note=user_note,
+                        tags=tags,
+                        frozen_snapshot=snapshot,
+                        is_source_detached=False,
+                        version=1,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+
+        if created_notes:
+            self.db.add_all(created_notes)
+            await self.db.commit()
+
+        return AutoSeedNotesResponse(
+            created_count=len(created_notes),
+            skipped_papers=skipped_papers,
+            processed_papers=processed_papers,
+        )

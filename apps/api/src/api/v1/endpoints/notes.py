@@ -19,6 +19,8 @@ from api.schemas.envelope import (
 )
 from api.schemas.error import ErrorResponse
 from api.schemas.note import (
+    AutoSeedNotesRequest,
+    AutoSeedNotesResponse,
     CreateNoteRequest,
     NoteListItemResponse,
     NoteResponse,
@@ -37,6 +39,7 @@ from core.domain.exceptions import (
 )
 from fastapi import (
     APIRouter,
+    Body,
     Depends,
     Header,
     HTTPException,
@@ -136,6 +139,8 @@ lại kiến thức, hoặc lọc các ghi chú cần thiết để gửi cho AI
 - `document_id` (UUID, Tùy chọn): Lọc các ghi chú thuộc về một bài báo khoa học cụ thể.
 - `tag` (string, Tùy chọn): Lọc ghi chú theo thẻ học thuật (sử dụng chỉ mục PostgreSQL GIN).
 - `folder_id` (UUID, Tùy chọn): Lọc ghi chú theo thư mục sổ tay.
+- `q` (string, Tùy chọn): Tìm kiếm toàn văn không phân biệt hoa/thường trong trích dẫn,
+  ghi chú, tên bài báo hoặc thẻ.
 - `page` (int, Mặc định: 1): Số thứ tự trang kết quả (1-indexed, tối thiểu 1).
 - `per_page` (int, Mặc định: 50, Tối đa: 100): Số lượng ghi chú trả về trên mỗi trang.
 
@@ -312,17 +317,23 @@ async def list_notes(
     document_id: UUID | None = Query(None, description="Lọc theo ID tài liệu"),
     tag: str | None = Query(None, description="Lọc theo thẻ học thuật"),
     folder_id: UUID | None = Query(None, description="Lọc theo ID thư mục chứa tài liệu"),
+    q: str | None = Query(
+        default=None,
+        max_length=200,
+        description="Tìm kiếm toàn văn trong trích dẫn, ghi chú, tên bài báo hoặc thẻ",
+    ),
     page: int = Query(1, ge=1, description="Số trang (1-indexed)"),
     per_page: int = Query(50, ge=1, le=100, description="Số mục trên mỗi trang"),
     current_user: UserModel = Depends(get_current_user),
     note_service: NoteService = Depends(get_note_service),
 ) -> PaginatedResponseEnvelope[NoteListItemResponse]:
-    """Retrieve user research notes collection filtered by document, tag, or folder."""
+    """Retrieve user research notes collection filtered by document, tag, folder, or query."""
     items, total = await note_service.list_notes(
         user_id=current_user.id,
         document_id=document_id,
         tag=tag,
         folder_id=folder_id,
+        q=q,
         page=page,
         per_page=per_page,
     )
@@ -391,6 +402,29 @@ async def synthesize_notes(
             },
         )
 
+    return SingleResponseEnvelope(data=data, meta=ResponseMeta())
+
+
+# ==============================================================================
+# 17c. POST /api/v1/notes:auto-seed (Tạo ghi chú nền từ các chunk bài báo)
+# ==============================================================================
+@router.post(
+    ":auto-seed",
+    status_code=status.HTTP_200_OK,
+    response_model=SingleResponseEnvelope[AutoSeedNotesResponse],
+    summary="# 17c. Tự động tạo ghi chú có căn cứ từ nội dung bài báo đã lưu",
+    responses={
+        200: {"description": "Khởi tạo ghi chú từ các chunk bài báo thành công."},
+        422: {"model": ErrorResponse, "description": "Tham số đầu vào không hợp lệ."},
+    },
+)
+async def auto_seed_notes(
+    payload: AutoSeedNotesRequest = Body(default_factory=AutoSeedNotesRequest),
+    current_user: UserModel = Depends(get_current_user),
+    note_service: NoteService = Depends(get_note_service),
+) -> SingleResponseEnvelope[AutoSeedNotesResponse]:
+    """Seed grounded research notes from real chunks of the user's persistent papers."""
+    data = await note_service.auto_seed_notes(user_id=current_user.id, req=payload)
     return SingleResponseEnvelope(data=data, meta=ResponseMeta())
 
 
