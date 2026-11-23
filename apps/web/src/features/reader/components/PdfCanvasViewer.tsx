@@ -312,7 +312,7 @@ export function PdfCanvasViewer({
   // Execute case-insensitive in-PDF search across all pages with per-document text cache
   useEffect(() => {
     const trimmed = searchQuery.trim();
-    if (!pdfDoc || !trimmed) {
+    if (!pdfDoc || loadedUrl !== fileUrl || !trimmed) {
       setSearchMatches([]);
       setActiveMatchIdx(0);
       return;
@@ -320,9 +320,10 @@ export function PdfCanvasViewer({
 
     let cancelled = false;
     const needle = trimmed.toLowerCase();
+    const cacheKey = `${documentId}::${fileUrl}`;
 
     const runSearch = async () => {
-      let pagesText = pageTextCacheRef.current.get(documentId);
+      let pagesText = pageTextCacheRef.current.get(cacheKey);
       if (!pagesText || pagesText.length !== pdfDoc.numPages) {
         const collected: string[] = [];
         for (let p = 1; p <= pdfDoc.numPages; p++) {
@@ -340,7 +341,7 @@ export function PdfCanvasViewer({
         }
         if (cancelled) return;
         pagesText = collected;
-        pageTextCacheRef.current.set(documentId, pagesText);
+        pageTextCacheRef.current.set(cacheKey, pagesText);
       }
 
       const matches: Array<{ pageNumber: number; matchIndexOnPage: number }> = [];
@@ -370,7 +371,7 @@ export function PdfCanvasViewer({
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc, documentId, searchQuery, navigateToPage]);
+  }, [pdfDoc, loadedUrl, fileUrl, documentId, searchQuery, navigateToPage]);
 
   const jumpToMatch = useCallback(
     (nextIndex: number) => {

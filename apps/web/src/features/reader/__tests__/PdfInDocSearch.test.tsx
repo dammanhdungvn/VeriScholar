@@ -302,4 +302,95 @@ describe("In-PDF Search (Ctrl+F & ViewportControls)", () => {
       expect(span?.textContent).toBe("Attention is all you need and attention scales.");
     });
   });
+
+  it("waits for new pdfDoc on documentId/fileUrl switch instead of caching stale pdfDoc text under the new documentId", async () => {
+    const { getCachedPdfDocument } = await import("../lib/pdfRenderQueue");
+
+    const makeDoc = (pages: Record<number, string[]>) =>
+      ({
+        numPages: 2,
+        getPage: vi.fn(async (pageNumber: number) => {
+          const strings = pages[pageNumber] ?? [""];
+          return {
+            getViewport: vi.fn().mockReturnValue({ width: 600, height: 800, scale: 1.0 }),
+            render: vi.fn().mockReturnValue({ promise: Promise.resolve(), cancel: vi.fn() }),
+            getTextContent: vi.fn().mockResolvedValue({
+              items: strings.map((str) => ({ str })),
+              styles: {},
+            }),
+          } as unknown as PDFPageProxy;
+        }),
+      }) as unknown as PDFDocumentProxy;
+
+    const docA = makeDoc({
+      1: ["Transformer uses attention mechanism."],
+      2: ["Attention is all you need and attention scales."],
+    });
+    const docB = makeDoc({
+      1: ["Bidirectional encoder representations from Transformers."],
+      2: ["Pre-training uses attention once on page two."],
+    });
+
+    let resolveDocB!: (doc: PDFDocumentProxy) => void;
+    const docBPromise = new Promise<PDFDocumentProxy>((resolve) => {
+      resolveDocB = resolve;
+    });
+
+    vi.mocked(getCachedPdfDocument).mockImplementation((url: string) => {
+      if (url === "/doc-b.pdf") return docBPromise;
+      return Promise.resolve(docA);
+    });
+
+    const { rerender } = render(
+      <PdfCanvasViewer
+        documentId="doc-a"
+        fileUrl="/doc-a.pdf"
+        currentPage={1}
+        zoomRatio={1}
+        rotationDeg={0}
+        activeBbox={null}
+      />
+    );
+
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "f", ctrlKey: true, cancelable: true })
+      );
+    });
+
+    const input = await screen.findByPlaceholderText("Search in PDF...");
+    fireEvent.change(input, { target: { value: "attention" } });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("pdf-search-counter")).toHaveTextContent("1 / 3");
+    });
+
+    // Switch to doc-b while doc-b PDF load is still pending
+    rerender(
+      <PdfCanvasViewer
+        documentId="doc-b"
+        fileUrl="/doc-b.pdf"
+        currentPage={1}
+        zoomRatio={1}
+        rotationDeg={0}
+        activeBbox={null}
+      />
+    );
+
+    // Must clear stale matches and NOT poison cache with docA's 3 matches while docB loads
+    await waitFor(() => {
+      expect(screen.getByTestId("pdf-search-counter")).toHaveTextContent("0 / 0");
+    });
+
+    // Resolve docB (same numPages = 2, only 1 match on page 2)
+    await act(async () => {
+      resolveDocB(docB);
+      await docBPromise;
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("pdf-search-counter")).toHaveTextContent("1 / 1");
+      expect(useReaderStore.getState().currentPage).toBe(2);
+    });
+  });
 });
