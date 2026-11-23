@@ -12,7 +12,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useWritingStore } from "../stores/useWritingStore";
 import { draftsApi } from "../api/draftsApi";
 import { cn } from "@/lib/utils";
-import { X, Sparkles } from "lucide-react";
+import { X } from "lucide-react";
 import type { SessionItem } from "@/types/dashboard";
 import type { Draft } from "../types";
 
@@ -651,6 +651,16 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
           onSave={handleSave}
           onCompile={handleCompile}
           onExportBundle={handleExportBundle}
+          isAssistantOpen={isAssistantOpen}
+          onToggleAssistant={() => {
+            const next = !isAssistantOpen;
+            setIsAssistantOpen(next);
+            if (typeof window !== "undefined" && window.innerWidth < 768) {
+              setMobileActiveTab(next ? "assistant" : "editor");
+            } else if (!next && (workspaceMode === "tri-pane" || workspaceMode === "dual-ai")) {
+              setWorkspaceMode("dual-code");
+            }
+          }}
         />
 
         {/* Workspace Adaptive Grid / Flex */}
@@ -882,27 +892,6 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
           )}
         </div>
       </div>
-
-      {/* Socratic Assistant Floating Action Button (FAB) at bottom right */}
-      {!isAssistantOpen && (
-        <div className="fixed bottom-5 right-5 z-30 pointer-events-auto">
-          <button
-            type="button"
-            data-testid="writing-assistant-fab"
-            onClick={() => {
-              setIsAssistantOpen(true);
-              if (typeof window !== "undefined" && window.innerWidth < 768) {
-                setMobileActiveTab("assistant");
-              }
-            }}
-            className="h-10 px-4 rounded-full bg-[#c15f3e] hover:bg-[#a84f32] text-white shadow-xl flex items-center gap-2 text-xs font-semibold font-anthropic-serif transition-all hover:scale-105 active:scale-95 cursor-pointer group"
-            title="Open Socratic Assistant"
-          >
-            <Sparkles className="w-4 h-4 text-white group-hover:rotate-12 transition-transform" />
-            <span>Socratic Assistant</span>
-          </button>
-        </div>
-      )}
 
       {/* Academic Asset Management Modal (.png, .pdf, .bib, .cls, .sty) */}
       <DraftAssetManagementModal />

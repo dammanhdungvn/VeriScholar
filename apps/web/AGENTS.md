@@ -4,7 +4,7 @@
 
 ## Ràng buộc Bất biến Frontend
 1. **Đồng bộ Vỏ UI 3 Trợ Lý AI (`/reading`, `/graph`, `/writing`):**
-   * Dùng chung ngôn ngữ Header + nút `✕` đóng/thu gọn thành bong bóng nổi (FAB) + [`ModelSelectorPopover`](src/components/shared/ModelSelectorPopover.tsx) + `ReasoningPopover` + `AcademicMarkdownRenderer` (KaTeX `$ ... $`, `$$ ... $$`).
+   * Dùng chung ngôn ngữ Header + nút `✕` đóng/thu gọn + [`ModelSelectorPopover`](src/components/shared/ModelSelectorPopover.tsx) + `ReasoningPopover` + `AcademicMarkdownRenderer` (KaTeX `$ ... $`, `$$ ... $$`). Riêng `/writing` và `/graph` bật/tắt AI panel từ nút trên Header Bar (không dùng FAB nổi ở góc dưới phải) để góc PDF preview và canvas không bị che khuất.
    * **Cấm tuyệt đối:** Quảng bá `gpt-4o`, `gpt-4o-mini` hay model ngoài 4 model Flagship GPT-6 (`gpt-6-luna` [Default], `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`).
    * Bảo đảm `ModelSelectorPopover` không bị cắt mép viewport (`align="left"` hoặc `"right"` phù hợp theo vị trí panel).
    * Giữ bền vững trạng thái/lịch sử chat khi chuyển route hoặc thu gọn panel.

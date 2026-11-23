@@ -5,7 +5,6 @@ import {
   Download,
   Columns3,
   SplitSquareVertical,
-  Sidebar,
   Maximize2,
   FileCode,
   CheckCircle2,
@@ -28,6 +27,8 @@ interface WritingHeaderBarProps {
   onCompile?: () => Promise<void>;
   onExportBundle?: () => Promise<void>;
   onOpenAssets?: () => void;
+  isAssistantOpen?: boolean;
+  onToggleAssistant?: () => void;
 }
 
 export function WritingHeaderBar({
@@ -35,6 +36,8 @@ export function WritingHeaderBar({
   onCompile: _onCompile,
   onExportBundle,
   onOpenAssets,
+  isAssistantOpen,
+  onToggleAssistant,
 }: WritingHeaderBarProps) {
   const navigate = useNavigate();
   const {
@@ -83,9 +86,8 @@ export function WritingHeaderBar({
   }, []);
 
   const modeButtons: { mode: WorkspaceMode; label: string; icon: typeof Columns3 }[] = [
-    { mode: "tri-pane", label: "Omni Studio (3-Pane)", icon: Columns3 },
-    { mode: "dual-code", label: "Typeset & Preview", icon: SplitSquareVertical },
-    { mode: "dual-ai", label: "Focus Drafting (Code + AI)", icon: Sidebar },
+    { mode: "dual-code", label: "Split (Code + PDF)", icon: SplitSquareVertical },
+    { mode: "tri-pane", label: "3-Pane (+ AI)", icon: Columns3 },
     { mode: "zen-code", label: "Code Only", icon: FileCode },
     { mode: "zen-pdf", label: "PDF Only", icon: Maximize2 },
   ];
@@ -294,6 +296,25 @@ export function WritingHeaderBar({
             {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
             <span className="sr-only">Save</span>
             <span className="hidden sm:inline">Save</span>
+          </button>
+
+          {/* Top-right AI Assistant Toggle (matching /graph header toggle) */}
+          <button
+            type="button"
+            data-testid="writing-assistant-toggle-btn"
+            onClick={onToggleAssistant}
+            aria-pressed={Boolean(isAssistantOpen)}
+            aria-label="Assistant"
+            title="Toggle AI Assistant"
+            className={cn(
+              "h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer",
+              isAssistantOpen
+                ? "bg-[#c15f3e]/10 border-[#c15f3e]/30 text-[#c15f3e]"
+                : "bg-white dark:bg-[#201e1a] border-[#e2dcd2] dark:border-[#322f2a] text-muted hover:text-ink dark:hover:text-zinc-200"
+            )}
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#c15f3e]" />
+            <span className="hidden sm:inline">Assistant</span>
           </button>
         </div>
       </header>
