@@ -12,6 +12,7 @@ import {
   type ComposerSkillItem,
   type ComposerMentionItem,
 } from "./ComposerCommandMenu";
+import { QuoteChipsBar, type QueuedQuoteItem } from "./QuoteChipsBar";
 import { cn } from "@/lib/utils";
 
 export interface UnifiedAssistantComposerProps {
@@ -19,7 +20,11 @@ export interface UnifiedAssistantComposerProps {
   onChange: (val: string) => void;
   onSend: (
     text?: string,
-    options?: { activeSkill?: string | null; mentions?: string[] }
+    options?: {
+      activeSkill?: string | null;
+      mentions?: string[];
+      quotes?: QueuedQuoteItem[];
+    }
   ) => void;
   isGenerating?: boolean;
   onStopGeneration?: () => void;
@@ -45,6 +50,11 @@ export interface UnifiedAssistantComposerProps {
   onSelectSkill?: (skill: string | null) => void;
   mentions?: string[];
   onChangeMentions?: (mentions: string[]) => void;
+
+  // Multi-quote inline queueing
+  queuedQuotes?: QueuedQuoteItem[];
+  onRemoveQuote?: (id: string) => void;
+  onQuoteClick?: (quote: QueuedQuoteItem) => void;
 }
 
 export function UnifiedAssistantComposer({
@@ -73,10 +83,14 @@ export function UnifiedAssistantComposer({
   onSelectSkill,
   mentions: controlledMentions,
   onChangeMentions,
+  queuedQuotes,
+  onRemoveQuote,
+  onQuoteClick,
 }: UnifiedAssistantComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
   const [isReasoningOpen, setIsReasoningOpen] = useState(false);
+  const prevQuotesCountRef = useRef(0);
 
   // Controlled/uncontrolled skill & mentions state
   const [internalActiveSkill, setInternalActiveSkill] = useState<string | null>(null);
@@ -197,6 +211,15 @@ export function UnifiedAssistantComposer({
       textareaRef.current.focus();
     }
   }, [focusTrigger]);
+
+  // Focus textarea when a new quote chip is queued
+  useEffect(() => {
+    const nextCount = queuedQuotes?.length ?? 0;
+    if (nextCount > prevQuotesCountRef.current && textareaRef.current) {
+      textareaRef.current.focus();
+    }
+    prevQuotesCountRef.current = nextCount;
+  }, [queuedQuotes?.length]);
 
   const handleSelectSkillItem = (
     skill: ComposerSkillItem,
@@ -328,13 +351,19 @@ export function UnifiedAssistantComposer({
       return;
     }
     const trimmed = value.trim();
-    if (!trimmed || disabled) return;
+    const activeQuotes = queuedQuotes ?? [];
+    const hasQuotes = activeQuotes.length > 0;
+    if ((!trimmed && !hasQuotes) || disabled) return;
 
     // Fallback-parse leading /<valid-command> if activeSkill is not already set
     let effectiveSkill = currentActiveSkill;
-    let textToSend = trimmed;
+    let textToSend =
+      trimmed ||
+      (activeQuotes.length === 1
+        ? "Explain or review this quoted section."
+        : "Explain or review these quoted sections.");
 
-    if (!effectiveSkill && skills && skills.length > 0) {
+    if (trimmed && !effectiveSkill && skills && skills.length > 0) {
       const slashMatch = trimmed.match(/^\/([a-zA-Z0-9_\-]+)(?:\s+(.*))?$/s);
       if (slashMatch) {
         const cmdName = slashMatch[1].toLowerCase();
@@ -351,16 +380,19 @@ export function UnifiedAssistantComposer({
     }
 
     // Extract any @path mentions from text
-    const extractedMentions = extractMentionsFromText(trimmed);
+    const extractedMentions = trimmed ? extractMentionsFromText(trimmed) : [];
     const combinedMentions = Array.from(
       new Set([...currentMentions, ...extractedMentions])
     );
 
-    const hasOptions = Boolean(effectiveSkill || combinedMentions.length > 0);
+    const hasOptions = Boolean(
+      effectiveSkill || combinedMentions.length > 0 || hasQuotes
+    );
     if (hasOptions) {
       onSend(textToSend, {
         activeSkill: effectiveSkill,
         mentions: combinedMentions,
+        ...(hasQuotes ? { quotes: activeQuotes } : {}),
       });
     } else {
       onSend(textToSend);
@@ -384,7 +416,8 @@ export function UnifiedAssistantComposer({
   };
 
   const hasText = value.trim().length > 0;
-  const canSend = hasText && !disabled && !isGenerating;
+  const hasQuotes = Boolean(queuedQuotes && queuedQuotes.length > 0);
+  const canSend = (hasText || hasQuotes) && !disabled && !isGenerating;
 
   return (
     <div className={cn("w-full max-w-3xl md:max-w-4xl mx-auto px-4 select-text relative", className)}>
@@ -413,6 +446,14 @@ export function UnifiedAssistantComposer({
             onHoverIndex={(idx) => setMenuSelectedIndex(idx)}
           />
         )}
+
+        {/* Queued Quote Chips Bar */}
+        <QuoteChipsBar
+          quotes={queuedQuotes}
+          variant="composer"
+          onRemoveQuote={onRemoveQuote}
+          onQuoteClick={onQuoteClick}
+        />
 
         {/* Active Pills Bar (Skill and Mentions) */}
         {(currentActiveSkill || (currentMentions && currentMentions.length > 0)) && (

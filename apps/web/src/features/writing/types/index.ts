@@ -2,7 +2,10 @@
  * TypeScript Interfaces and Types for Academic Writing & LaTeX Compilation (Module 2).
  */
 import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
-import type { SourceAttributionItem } from "@/components/shared/chat";
+import type {
+  QueuedQuoteItem,
+  SourceAttributionItem,
+} from "@/components/shared/chat";
 
 export type DraftFormat = "latex" | "markdown";
 
@@ -218,6 +221,7 @@ export interface DraftMessageItem {
   workedSeconds?: number;
   source_attributions?: SourceAttributionItem[] | null;
   follow_up_suggestions?: string[] | null;
+  quotes_metadata?: QueuedQuoteItem[] | null;
   created_at: string;
   feedback?: FeedbackSummary | null;
 }

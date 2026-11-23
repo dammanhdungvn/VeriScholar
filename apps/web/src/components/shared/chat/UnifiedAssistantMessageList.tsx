@@ -6,6 +6,11 @@ import { ThinkingBlock } from "./ThinkingBlock";
 import { ExecutionTimeline, type TimelineEventItem } from "./ExecutionTimeline";
 import { MessageActionBar } from "./MessageActionBar";
 import { FollowUpSuggestionsBar } from "./FollowUpSuggestionsBar";
+import {
+  QuoteChipsBar,
+  normalizeQuotesMetadata,
+  type QueuedQuoteItem,
+} from "./QuoteChipsBar";
 import type {
   FeedbackSummary,
   FeedbackTargetType,
@@ -60,6 +65,8 @@ export interface UnifiedChatMessage {
   feedback?: FeedbackSummary | null;
   followUpSuggestions?: string[];
   follow_up_suggestions?: string[];
+  quotes?: QueuedQuoteItem[];
+  quotes_metadata?: QueuedQuoteItem[];
   created_at?: string | number;
 }
 
@@ -76,6 +83,7 @@ export interface UnifiedAssistantMessageListProps {
   onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void;
   onCopyMessage?: (text: string, msgId: string) => void;
   onOpenFile?: (filePath: string, line?: number) => void;
+  onQuoteClick?: (quote: QueuedQuoteItem) => void;
   feedbackTargetType?: FeedbackTargetType;
   enableRetryOnDislike?: boolean;
   onFeedbackChange?: (messageId: string, feedback: FeedbackSummary | null) => void;
@@ -102,6 +110,7 @@ export function UnifiedAssistantMessageList({
   onCitationClick,
   onCopyMessage,
   onOpenFile,
+  onQuoteClick,
   feedbackTargetType,
   enableRetryOnDislike = true,
   onFeedbackChange,
@@ -140,6 +149,9 @@ export function UnifiedAssistantMessageList({
           idx === messages.length - 1 && !isStreaming && !isGenerating;
 
         if (isUser) {
+          const bubbleQuotes = normalizeQuotesMetadata(
+            message.quotes ?? message.quotes_metadata
+          );
           return (
             <div key={message.id} className="flex justify-end">
               <div
@@ -150,6 +162,14 @@ export function UnifiedAssistantMessageList({
                   {userAvatar || <User className="w-3 h-3 text-coral-600 dark:text-coral-400" />}
                   <span className="font-medium">{userName}</span>
                 </div>
+                {bubbleQuotes && bubbleQuotes.length > 0 && (
+                  <QuoteChipsBar
+                    quotes={bubbleQuotes}
+                    variant="bubble"
+                    onQuoteClick={onQuoteClick}
+                    className="mb-2"
+                  />
+                )}
                 <div className="leading-relaxed whitespace-pre-wrap">{message.content}</div>
               </div>
             </div>

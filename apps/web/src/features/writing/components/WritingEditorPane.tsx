@@ -33,10 +33,18 @@ import {
   type CitationPickerPaper,
 } from "./CitationPickerPopover";
 import { WritingSelectionPopover } from "./WritingSelectionPopover";
+import {
+  formatWritingQuoteSourceLabel,
+  type QueuedQuoteItem,
+} from "@/components/shared/chat";
 import { cn } from "@/lib/utils";
 
 interface WritingEditorPaneProps {
-  onSelectionAddToChat?: (contextBuffer: string) => void;
+  onSelectionAddToChat?: (
+    contextBuffer: string,
+    quote?: QueuedQuoteItem,
+    options?: { askAi?: boolean }
+  ) => void;
   scrollToLine?: number | null;
   onSave?: () => Promise<void> | void;
 }
@@ -382,6 +390,27 @@ export function WritingEditorPane({
       end = start !== -1 ? start + selectedText.length : 0;
     }
 
+    const lineStart =
+      start >= 0 ? currentContent.slice(0, start).split("\n").length : 1;
+    const rawEndSlice =
+      end > start
+        ? currentContent.slice(0, end)
+        : currentContent.slice(0, Math.max(0, start));
+    let lineEnd = rawEndSlice.split("\n").length;
+    if (end > start && currentContent[end - 1] === "\n" && lineEnd > lineStart) {
+      lineEnd -= 1;
+    }
+    lineEnd = Math.max(lineStart, lineEnd);
+
+    const quoteItem: QueuedQuoteItem = {
+      id: `wq-${Date.now()}-${activeFile}-${lineStart}-${lineEnd}`,
+      text: selectedText,
+      sourceLabel: formatWritingQuoteSourceLabel(activeFile, lineStart, lineEnd),
+      filePath: activeFile,
+      lineStart,
+      lineEnd,
+    };
+
     let contextBuffer =
       start !== -1
         ? buildSelectionContextBuffer(currentContent, start, end)
@@ -391,7 +420,7 @@ export function WritingEditorPane({
       contextBuffer = `${contextBuffer}\n\nPlease review, analyze, or explain this selected section.`;
     }
 
-    onSelectionAddToChat(contextBuffer);
+    onSelectionAddToChat(contextBuffer, quoteItem, { askAi });
   };
 
   const errors = lastCompileResult?.errors || [];

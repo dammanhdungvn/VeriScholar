@@ -59,6 +59,7 @@ describe("Typography Guardrails", () => {
       "components/shared/chat/UnifiedAssistantComposer.tsx",
       "components/shared/chat/ComposerCommandMenu.tsx",
       "components/shared/chat/FeedbackModal.tsx",
+      "components/shared/chat/QuoteChipsBar.tsx",
       "features/graph/components/KnowledgeGraphWorkspaceView.tsx",
       "features/graph/components/PaperComparisonModal.tsx",
       "features/library/components/FolderCard.tsx",

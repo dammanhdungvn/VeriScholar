@@ -2,6 +2,7 @@ import type {
   FeedbackContextPayload,
   FeedbackSummary,
 } from "@/features/feedback/api/feedbackApi";
+import type { QueuedQuoteItem } from "@/components/shared/chat/QuoteChipsBar";
 
 export type SidebarState = "collapsed" | "expanded";
 export type AppMode = "chat" | "library";
@@ -45,6 +46,8 @@ export interface ChatMessage {
   feedback?: FeedbackSummary | null;
   followUpSuggestions?: string[];
   follow_up_suggestions?: string[];
+  quotes?: QueuedQuoteItem[];
+  quotes_metadata?: QueuedQuoteItem[] | null;
 }
 
 export interface ViewportState {
@@ -194,6 +197,7 @@ export interface SessionTurnItem {
   created_at: string;
   feedback?: FeedbackSummary | null;
   follow_up_suggestions?: string[] | null;
+  quotes_metadata?: QueuedQuoteItem[] | null;
 }
 
 export interface IdeaPrompt {

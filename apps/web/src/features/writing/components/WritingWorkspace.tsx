@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { X } from "lucide-react";
 import type { SessionItem } from "@/types/dashboard";
 import type { Draft } from "../types";
+import type { QueuedQuoteItem } from "@/components/shared/chat";
 
 interface WritingWorkspaceProps {
   sessions?: SessionItem[];
@@ -624,11 +625,25 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     workspaceMode === "dual-code" ||
     workspaceMode === "zen-pdf";
 
-  // Handler for forwarding surrounding context buffer to AI Assistant Chat
-  const handleSelectionAddToChat = useCallback((contextBuffer: string) => {
-    setIsAssistantOpen(true);
-    setAssistantPrompt(contextBuffer);
-  }, [setAssistantPrompt]);
+  // Handler for forwarding surrounding context buffer / structured quote to AI Assistant Chat
+  const handleSelectionAddToChat = useCallback(
+    (
+      contextBuffer: string,
+      quote?: QueuedQuoteItem,
+      options?: { askAi?: boolean }
+    ) => {
+      setIsAssistantOpen(true);
+      if (quote) {
+        useWritingStore.getState().addQueuedQuote(quote);
+        if (options?.askAi && !useWritingStore.getState().assistantPrompt.trim()) {
+          setAssistantPrompt("Please review, analyze, or explain this selected section.");
+        }
+      } else {
+        setAssistantPrompt(contextBuffer);
+      }
+    },
+    [setAssistantPrompt]
+  );
 
   const closeAssistantDrawer = useCallback(() => {
     setIsAssistantOpen(false);
@@ -784,8 +799,8 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                 <WritingEditorPane
                   scrollToLine={targetScrollLine}
                   onSave={handleSave}
-                  onSelectionAddToChat={(buffer) => {
-                    handleSelectionAddToChat(buffer);
+                  onSelectionAddToChat={(buffer, quote, options) => {
+                    handleSelectionAddToChat(buffer, quote, options);
                     if (typeof window !== "undefined" && window.innerWidth < 768) {
                       setMobileActiveTab("assistant");
                     }

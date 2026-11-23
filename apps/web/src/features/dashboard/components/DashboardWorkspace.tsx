@@ -29,9 +29,13 @@ import {
   ContextualRecentChats,
   findPrecedingUserPrompt,
   FollowUpSuggestionsBar,
+  formatReadingQuoteSourceLabel,
   MessageActionBar,
+  normalizeQuotesMetadata,
+  QuoteChipsBar,
   stripCitationMarkupForCopy,
   WorkspaceThreadSwitcher,
+  type QueuedQuoteItem,
   type RecentChatItem,
   type WorkspaceThread,
 } from "@/components/shared/chat";
@@ -98,7 +102,7 @@ interface DashboardWorkspaceProps {
   messages: ChatMessage[];
   inputText: string;
   onChangeText: (text: string) => void;
-  onSend: (text?: string) => void;
+  onSend: (text?: string, options?: { quotes?: QueuedQuoteItem[] }) => void;
   isGenerating: boolean;
   onStopGeneration: () => void;
   onUploadFile?: (file: File) => void;
@@ -156,13 +160,15 @@ export function DashboardWorkspace({
   const setActiveRightTab = useWorkspaceStore((s) => s.setActiveRightTab);
   const setDocument = useWorkspaceStore((s) => s.setDocument);
 
-  // Module 1: Resizable Split-Pane, Zen Focus Modes & Context Chip
+  // Module 1: Resizable Split-Pane, Zen Focus Modes & Multi-Quote Queue
   const splitRatio = useWorkspaceStore((s) => s.splitRatio);
   const setSplitRatio = useWorkspaceStore((s) => s.setSplitRatio);
   const zenMode = useWorkspaceStore((s) => s.zenMode);
   const setZenMode = useWorkspaceStore((s) => s.setZenMode);
-  const activeContextChip = useWorkspaceStore((s) => s.activeContextChip);
-  const setActiveContextChip = useWorkspaceStore((s) => s.setActiveContextChip);
+  const queuedQuotes = useWorkspaceStore((s) => s.queuedQuotes);
+  const addQueuedQuote = useWorkspaceStore((s) => s.addQueuedQuote);
+  const removeQueuedQuote = useWorkspaceStore((s) => s.removeQueuedQuote);
+  const clearQueuedQuotes = useWorkspaceStore((s) => s.clearQueuedQuotes);
 
   const workspaceContainerRef = useRef<HTMLDivElement>(null);
   const paperReaderSectionRef = useRef<HTMLElement>(null);
@@ -825,18 +831,58 @@ export function DashboardWorkspace({
   const handleAddToChat = (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => {
     setActiveRightTab("chat");
     setMobileActiveView("workspace");
-    setActiveContextChip({
+    setIsAssistantOpen(true);
+    addQueuedQuote({
       text: selectedText,
+      sourceLabel: formatReadingQuoteSourceLabel(
+        currentDocTitle,
+        pageNumber,
+        documentDetail?.filename
+      ),
+      documentId: activeDocumentId ?? null,
       pageNumber,
       bbox: bbox ?? null,
       documentTitle: currentDocTitle,
-      documentId: activeDocumentId,
     });
     if (bbox) {
       setActiveBboxStore(bbox);
       setActiveCitation(null, bbox, pageNumber);
     }
   };
+
+  const handleQuoteClick = useCallback(
+    (quote: QueuedQuoteItem) => {
+      if (
+        quote.documentId &&
+        quote.documentId !== activeDocumentId &&
+        (effectiveOpenIds.length === 0 || effectiveOpenIds.includes(quote.documentId))
+      ) {
+        setTotalPages(0);
+        setActiveDocumentId(quote.documentId);
+        setDocument(quote.documentId, null);
+      }
+      if (quote.bbox) {
+        setActiveBboxStore(quote.bbox);
+        setActiveCitation(null, quote.bbox, quote.pageNumber ?? quote.bbox[4]);
+        navigateToPage(quote.pageNumber ?? quote.bbox[4]);
+      } else if (quote.pageNumber) {
+        setActiveBboxStore(null);
+        setActiveCitation(null, null, quote.pageNumber);
+        navigateToPage(quote.pageNumber);
+      }
+      setMobileActiveView("reader");
+    },
+    [
+      activeDocumentId,
+      effectiveOpenIds,
+      setTotalPages,
+      setActiveDocumentId,
+      setDocument,
+      setActiveBboxStore,
+      setActiveCitation,
+      navigateToPage,
+    ]
+  );
 
   const handleCreateNoteSubmit = async (payload: {
     document_id?: string | null;
@@ -1740,13 +1786,27 @@ export function DashboardWorkspace({
                 const isUser = message.role === "user";
 
                 if (isUser) {
+                  const bubbleQuotes = normalizeQuotesMetadata(
+                    message.quotes ?? message.quotes_metadata
+                  );
                   return (
                     <div key={message.id} className="flex justify-end">
-                      <div className="max-w-xl px-4 py-3 rounded-2xl rounded-tr-xs bg-white dark:bg-[#252320] border border-[#e8e4dc] dark:border-[#38332c] text-ink dark:text-zinc-100 text-xs sm:text-sm font-anthropic-sans shadow-xs">
+                      <div
+                        data-testid={`user-bubble-${message.id}`}
+                        className="max-w-xl px-4 py-3 rounded-2xl rounded-tr-xs bg-white dark:bg-[#252320] border border-[#e8e4dc] dark:border-[#38332c] text-ink dark:text-zinc-100 text-xs sm:text-sm font-anthropic-sans shadow-xs"
+                      >
                         <div className="flex items-center gap-1.5 text-3xs font-sans text-ink-muted dark:text-zinc-400 mb-1">
                           <User className="w-3 h-3 text-[#cc785c]" />
                           <span className="font-medium">Học giả</span>
                         </div>
+                        {bubbleQuotes && bubbleQuotes.length > 0 && (
+                          <QuoteChipsBar
+                            quotes={bubbleQuotes}
+                            variant="bubble"
+                            onQuoteClick={handleQuoteClick}
+                            className="mb-2"
+                          />
+                        )}
                         <div className="leading-relaxed whitespace-pre-wrap">{message.content}</div>
                       </div>
                     </div>
@@ -1980,17 +2040,10 @@ export function DashboardWorkspace({
                 isGenerating={isGenerating}
                 onUploadFile={onUploadFile}
                 focusTrigger={composerFocusTrigger}
-                contextChip={activeContextChip}
-                onRemoveContextChip={() => setActiveContextChip(null)}
-                onContextChipClick={(chip) => {
-                  if (chip.bbox) {
-                    setActiveBboxStore(chip.bbox);
-                    navigateToPage(chip.bbox[4]);
-                  } else if (chip.pageNumber) {
-                    navigateToPage(chip.pageNumber);
-                  }
-                  setMobileActiveView("reader");
-                }}
+                queuedQuotes={queuedQuotes}
+                onRemoveQuote={removeQueuedQuote}
+                onClearQuotes={clearQueuedQuotes}
+                onQuoteClick={handleQuoteClick}
               />
             </div>
           </>

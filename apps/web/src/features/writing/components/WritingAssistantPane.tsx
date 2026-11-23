@@ -19,6 +19,8 @@ import {
   WorkspaceThreadSwitcher,
   SourceAttributionsStrip,
   useRafStreamBuffer,
+  normalizeQuotesMetadata,
+  type QueuedQuoteItem,
   type SourceAttributionItem,
   type UnifiedChatMessage,
   DEFAULT_COMPOSER_SKILLS,
@@ -108,6 +110,9 @@ export function WritingAssistantPane({
     setEditorBibContent,
     assistantPrompt,
     setAssistantPrompt,
+    queuedQuotes,
+    removeQueuedQuote,
+    clearQueuedQuotes,
     isAssisting,
     setAssisting,
     addExecutionBadge,
@@ -125,6 +130,9 @@ export function WritingAssistantPane({
       setEditorBibContent: s.setEditorBibContent,
       assistantPrompt: s.assistantPrompt,
       setAssistantPrompt: s.setAssistantPrompt,
+      queuedQuotes: s.queuedQuotes,
+      removeQueuedQuote: s.removeQueuedQuote,
+      clearQueuedQuotes: s.clearQueuedQuotes,
       isAssisting: s.isAssisting,
       setAssisting: s.setAssisting,
       addExecutionBadge: s.addExecutionBadge,
@@ -367,43 +375,51 @@ export function WritingAssistantPane({
         if (!isMounted) return;
         if (Array.isArray(msgs)) {
           setMessages(
-            msgs.map((m) => ({
-              id: m.id,
-              role: (m.role as "user" | "assistant" | "system") || "assistant",
-              content: m.content || "",
-              thought: m.reasoning_trace || (m as any).thought || undefined,
-              thought_duration_seconds:
-                m.thought_duration_seconds ?? m.thoughtDurationSeconds ?? (m as any).durationSeconds ?? undefined,
-              workedSeconds: m.worked_seconds ?? m.workedSeconds ?? undefined,
-              worked_seconds: m.worked_seconds ?? m.workedSeconds ?? undefined,
-              timelineEvents: Array.isArray(m.timeline_events)
-                ? m.timeline_events
-                : Array.isArray((m as any).timelineEvents)
-                ? (m as any).timelineEvents
-                : undefined,
-              toolCalls: Array.isArray(m.tool_calls) ? m.tool_calls : undefined,
-              sourceAttributions:
-                Array.isArray(m.source_attributions) && m.source_attributions.length > 0
-                  ? m.source_attributions
-                  : Array.isArray((m as any).sourceAttributions) &&
-                    (m as any).sourceAttributions.length > 0
-                  ? (m as any).sourceAttributions
+            msgs.map((m) => {
+              const hydratedQuotes = normalizeQuotesMetadata(
+                m.quotes_metadata ?? (m as any).quotes
+              );
+              return {
+                id: m.id,
+                role: (m.role as "user" | "assistant" | "system") || "assistant",
+                content: m.content || "",
+                thought: m.reasoning_trace || (m as any).thought || undefined,
+                thought_duration_seconds:
+                  m.thought_duration_seconds ?? m.thoughtDurationSeconds ?? (m as any).durationSeconds ?? undefined,
+                workedSeconds: m.worked_seconds ?? m.workedSeconds ?? undefined,
+                worked_seconds: m.worked_seconds ?? m.workedSeconds ?? undefined,
+                timelineEvents: Array.isArray(m.timeline_events)
+                  ? m.timeline_events
+                  : Array.isArray((m as any).timelineEvents)
+                  ? (m as any).timelineEvents
                   : undefined,
-              followUpSuggestions: (() => {
-                const raw = Array.isArray(m.follow_up_suggestions)
-                  ? m.follow_up_suggestions
-                  : Array.isArray((m as any).followUpSuggestions)
-                  ? (m as any).followUpSuggestions
-                  : undefined;
-                if (!raw) return undefined;
-                const filtered = raw.filter(
-                  (s: unknown): s is string => typeof s === "string" && s.trim().length > 0
-                );
-                return filtered.length > 0 ? filtered : undefined;
-              })(),
-              feedback: m.feedback ?? null,
-              created_at: m.created_at,
-            }))
+                toolCalls: Array.isArray(m.tool_calls) ? m.tool_calls : undefined,
+                sourceAttributions:
+                  Array.isArray(m.source_attributions) && m.source_attributions.length > 0
+                    ? m.source_attributions
+                    : Array.isArray((m as any).sourceAttributions) &&
+                      (m as any).sourceAttributions.length > 0
+                    ? (m as any).sourceAttributions
+                    : undefined,
+                followUpSuggestions: (() => {
+                  const raw = Array.isArray(m.follow_up_suggestions)
+                    ? m.follow_up_suggestions
+                    : Array.isArray((m as any).followUpSuggestions)
+                    ? (m as any).followUpSuggestions
+                    : undefined;
+                  if (!raw) return undefined;
+                  const filtered = raw.filter(
+                    (s: unknown): s is string => typeof s === "string" && s.trim().length > 0
+                  );
+                  return filtered.length > 0 ? filtered : undefined;
+                })(),
+                ...(hydratedQuotes
+                  ? { quotes: hydratedQuotes, quotes_metadata: hydratedQuotes }
+                  : {}),
+                feedback: m.feedback ?? null,
+                created_at: m.created_at,
+              };
+            })
           );
         }
       } catch (e) {
@@ -490,11 +506,35 @@ export function WritingAssistantPane({
     }
   };
 
+  const handleQuoteClick = (quote: QueuedQuoteItem) => {
+    if (quote.filePath) {
+      handleOpenFile(quote.filePath, quote.lineStart ?? undefined);
+    }
+  };
+
   const handleSendPrompt = async (
     textToSend?: string,
-    options?: { activeSkill?: string | null; mentions?: string[] }
+    options?: {
+      activeSkill?: string | null;
+      mentions?: string[];
+      quotes?: QueuedQuoteItem[];
+    }
   ) => {
-    const rawText = typeof textToSend === "string" && textToSend.trim() ? textToSend : promptInput;
+    const effectiveQuotes =
+      options?.quotes && options.quotes.length > 0
+        ? options.quotes
+        : queuedQuotes;
+    const hasQuotes = effectiveQuotes.length > 0;
+    const rawText =
+      typeof textToSend === "string" && textToSend.trim()
+        ? textToSend
+        : promptInput.trim()
+        ? promptInput
+        : hasQuotes
+        ? effectiveQuotes.length === 1
+          ? "Explain or review this quoted section."
+          : "Explain or review these quoted sections."
+        : "";
     if (!rawText.trim() || !activeDraftId || isAssisting) return;
     const p = rawText.trim();
 
@@ -556,6 +596,9 @@ export function WritingAssistantPane({
 
     setPromptInput("");
     setAssistantPrompt("");
+    if (hasQuotes) {
+      clearQueuedQuotes();
+    }
 
     const parsedSkillFromPrompt = (() => {
       const slashMatch = p.match(/^\/([a-zA-Z0-9_\-]+)/);
@@ -593,7 +636,14 @@ export function WritingAssistantPane({
 
     setMessages((prev) => [
       ...prev,
-      { id: userMsgId, role: "user", content: p },
+      {
+        id: userMsgId,
+        role: "user",
+        content: p,
+        ...(hasQuotes
+          ? { quotes: effectiveQuotes, quotes_metadata: effectiveQuotes }
+          : {}),
+      },
       {
         id: assistantMsgId,
         role: "assistant",
@@ -630,6 +680,7 @@ export function WritingAssistantPane({
           create_new_thread: !activeThreadIdState,
           active_skill: effectiveActiveSkill,
           mentions: combinedMentions,
+          ...(hasQuotes ? { quotes: effectiveQuotes } : {}),
           onThreadCreated: (payload) => {
             if (payload?.thread_id) {
               createdThreadDuringStreamRef.current = payload.thread_id;
@@ -1255,6 +1306,7 @@ export function WritingAssistantPane({
         emptyStateProps={emptyStateProps}
         renderMessageExtras={renderMessageExtras}
         onOpenFile={handleOpenFile}
+        onQuoteClick={handleQuoteClick}
         feedbackTargetType="draft_message"
         enableRetryOnDislike={false}
         onFeedbackChange={handleFeedbackChange}
@@ -1296,6 +1348,9 @@ export function WritingAssistantPane({
           onSelectSkill={setActiveSkill}
           mentions={mentions}
           onChangeMentions={setMentions}
+          queuedQuotes={queuedQuotes}
+          onRemoveQuote={removeQueuedQuote}
+          onQuoteClick={handleQuoteClick}
         />
       </div>
     </div>

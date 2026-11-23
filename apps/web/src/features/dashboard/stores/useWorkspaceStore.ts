@@ -1,5 +1,10 @@
 import { create } from "zustand";
 import type { BoundingBox } from "@/types/api";
+import {
+  appendQueuedQuote,
+  formatReadingQuoteSourceLabel,
+  type QueuedQuoteItem,
+} from "@/components/shared/chat/QuoteChipsBar";
 
 export type IngestionDocumentStatus =
   | "idle"
@@ -41,6 +46,7 @@ export interface WorkspaceState {
   splitRatio: number; // 35 - 65, default 50
   zenMode: ZenMode;
   activeContextChip: ActiveContextChip | null;
+  queuedQuotes: QueuedQuoteItem[];
 
   // Actions
   initNewStandbyChat: () => void;
@@ -56,6 +62,11 @@ export interface WorkspaceState {
   setSplitRatio: (ratio: number) => void;
   setZenMode: (mode: ZenMode) => void;
   setActiveContextChip: (chip: ActiveContextChip | null) => void;
+  addQueuedQuote: (
+    quote: Omit<QueuedQuoteItem, "id"> & { id?: string; documentTitle?: string }
+  ) => void;
+  removeQueuedQuote: (id: string) => void;
+  clearQueuedQuotes: () => void;
   resetWorkspace: () => void;
 }
 
@@ -72,7 +83,23 @@ const initialState = {
   splitRatio: 50,
   zenMode: "none" as ZenMode,
   activeContextChip: null as ActiveContextChip | null,
+  queuedQuotes: [] as QueuedQuoteItem[],
 };
+
+function toActiveContextChip(
+  quote: QueuedQuoteItem | undefined,
+  explicitDocTitle?: string | null
+): ActiveContextChip | null {
+  if (!quote) return null;
+  const fallbackTitle = quote.sourceLabel.split(" · p.")[0]?.trim() || undefined;
+  return {
+    text: quote.text,
+    pageNumber: quote.pageNumber ?? 1,
+    bbox: quote.bbox ?? null,
+    documentTitle: explicitDocTitle ?? fallbackTitle,
+    documentId: quote.documentId ?? null,
+  };
+}
 
 export const MIN_SPLIT_RATIO = 35;
 export const MAX_SPLIT_RATIO = 65;
@@ -119,7 +146,64 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
 
   setZenMode: (zenMode) => set({ zenMode }),
 
-  setActiveContextChip: (activeContextChip) => set({ activeContextChip }),
+  setActiveContextChip: (activeContextChip) =>
+    set(() => {
+      if (!activeContextChip) {
+        return { activeContextChip: null, queuedQuotes: [] };
+      }
+      const converted: QueuedQuoteItem = {
+        id: `quote-ctx-${Date.now()}`,
+        text: activeContextChip.text,
+        sourceLabel: formatReadingQuoteSourceLabel(
+          activeContextChip.documentTitle,
+          activeContextChip.pageNumber
+        ),
+        documentId: activeContextChip.documentId ?? null,
+        pageNumber: activeContextChip.pageNumber,
+        bbox: activeContextChip.bbox ?? null,
+      };
+      return {
+        activeContextChip,
+        queuedQuotes: [converted],
+      };
+    }),
+
+  addQueuedQuote: (quote) =>
+    set((state) => {
+      const { documentTitle: explicitTitle, ...quoteFields } = quote;
+      const nextQuotes = appendQueuedQuote(state.queuedQuotes, quoteFields);
+      const isFirstQuote = state.queuedQuotes.length === 0 && nextQuotes.length > 0;
+      const nextActiveChip = isFirstQuote
+        ? toActiveContextChip(nextQuotes[0], explicitTitle)
+        : state.activeContextChip ?? toActiveContextChip(nextQuotes[0], explicitTitle);
+      return {
+        queuedQuotes: nextQuotes,
+        activeContextChip: nextActiveChip,
+      };
+    }),
+
+  removeQueuedQuote: (id) =>
+    set((state) => {
+      const nextQuotes = state.queuedQuotes.filter((q) => q.id !== id);
+      const removedFirst =
+        state.queuedQuotes.length > 0 && state.queuedQuotes[0].id === id;
+      const nextActiveChip =
+        nextQuotes.length === 0
+          ? null
+          : removedFirst || !state.activeContextChip
+          ? toActiveContextChip(nextQuotes[0])
+          : state.activeContextChip;
+      return {
+        queuedQuotes: nextQuotes,
+        activeContextChip: nextActiveChip,
+      };
+    }),
+
+  clearQueuedQuotes: () =>
+    set({
+      queuedQuotes: [],
+      activeContextChip: null,
+    }),
 
   resetWorkspace: () =>
     set({

@@ -7,7 +7,10 @@ import {
   type ApiPaginatedResult,
 } from "@/lib/api-client";
 import { AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
-import type { SourceAttributionItem } from "@/components/shared/chat";
+import type {
+  QueuedQuoteItem,
+  SourceAttributionItem,
+} from "@/components/shared/chat";
 import type {
   Draft,
   CreateDraftRequest,
@@ -349,6 +352,7 @@ export const draftsApi = {
       create_new_thread?: boolean;
       active_skill?: string | null;
       mentions?: string[];
+      quotes?: QueuedQuoteItem[];
     },
     options?: {
       model?: string;
@@ -358,6 +362,7 @@ export const draftsApi = {
       create_new_thread?: boolean;
       active_skill?: string | null;
       mentions?: string[];
+      quotes?: QueuedQuoteItem[];
       onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onThreadCreated?: (payload: {
         thread_id: string;
@@ -396,6 +401,8 @@ export const draftsApi = {
       options?.active_skill ?? callbacks.active_skill;
     const effectiveMentions =
       options?.mentions ?? callbacks.mentions;
+    const effectiveQuotes =
+      options?.quotes ?? callbacks.quotes;
 
     const bodyPayload: Record<string, any> = {
       prompt,
@@ -418,6 +425,9 @@ export const draftsApi = {
     }
     if (Array.isArray(effectiveMentions) && effectiveMentions.length > 0) {
       bodyPayload.mentions = effectiveMentions;
+    }
+    if (Array.isArray(effectiveQuotes) && effectiveQuotes.length > 0) {
+      bodyPayload.quotes = effectiveQuotes;
     }
 
     let hasStreamedTokens = false;
@@ -642,6 +652,7 @@ export const draftsApi = {
       create_new_thread?: boolean;
       active_skill?: string | null;
       mentions?: string[];
+      quotes?: QueuedQuoteItem[];
     },
     options?: {
       model?: string;
@@ -651,6 +662,7 @@ export const draftsApi = {
       create_new_thread?: boolean;
       active_skill?: string | null;
       mentions?: string[];
+      quotes?: QueuedQuoteItem[];
       onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onThreadCreated?: (payload: {
         thread_id: string;

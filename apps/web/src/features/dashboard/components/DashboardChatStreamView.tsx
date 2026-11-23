@@ -8,7 +8,10 @@ import {
   findPrecedingUserPrompt,
   FollowUpSuggestionsBar,
   MessageActionBar,
+  normalizeQuotesMetadata,
+  QuoteChipsBar,
   ThinkingBlock,
+  type QueuedQuoteItem,
 } from "@/components/shared/chat";
 import { PresuppositionBanner } from "./PresuppositionBanner";
 import { DashboardChatInputBox } from "./DashboardChatInputBox";
@@ -24,7 +27,7 @@ interface DashboardChatStreamViewProps {
   messages: ChatMessage[];
   inputText: string;
   onChangeText: (text: string) => void;
-  onSend: (text?: string) => void;
+  onSend: (text?: string, options?: { quotes?: QueuedQuoteItem[] }) => void;
   isGenerating: boolean;
   onStopGeneration: () => void;
   onUploadFile?: (file: File) => void;
@@ -154,6 +157,9 @@ export function DashboardChatStreamView({
           const isUser = message.role === "user";
 
           if (isUser) {
+            const bubbleQuotes = normalizeQuotesMetadata(
+              message.quotes ?? message.quotes_metadata
+            );
             return (
               <div key={message.id} className="flex justify-end">
                 <div className="max-w-2xl px-4 sm:px-5 py-3 rounded-2xl rounded-tr-xs bg-white dark:bg-[#252320] border border-[#e8e4dc] dark:border-[#38332c] text-ink dark:text-zinc-100 text-xs sm:text-sm font-anthropic-sans shadow-xs">
@@ -161,6 +167,13 @@ export function DashboardChatStreamView({
                     <User className="w-3 h-3 text-coral-600 dark:text-coral-400" />
                     <span className="font-medium">Học giả</span>
                   </div>
+                  {bubbleQuotes && bubbleQuotes.length > 0 && (
+                    <QuoteChipsBar
+                      quotes={bubbleQuotes}
+                      variant="bubble"
+                      className="mb-2"
+                    />
+                  )}
                   <div className="leading-relaxed whitespace-pre-wrap">{message.content}</div>
                 </div>
               </div>

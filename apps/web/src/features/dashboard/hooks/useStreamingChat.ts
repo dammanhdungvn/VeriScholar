@@ -8,9 +8,20 @@ import type {
 import { AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
 import { generateRequestId } from "@/lib/api-client";
-import { useRafStreamBuffer } from "@/components/shared/chat";
+import {
+  useRafStreamBuffer,
+  normalizeQuotesMetadata,
+  type QueuedQuoteItem,
+} from "@/components/shared/chat";
 import { useReaderStore } from "@/features/reader/stores/useReaderStore";
 import { useDashboardStore } from "../stores/useDashboardStore";
+
+export interface SendMessageOptions {
+  customRequestId?: string;
+  targetSessionId?: string;
+  feedbackContext?: FeedbackContextPayload | null;
+  quotes?: QueuedQuoteItem[];
+}
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 const API_PREFIX = import.meta.env.VITE_API_PREFIX || "/api/v1";
@@ -132,10 +143,29 @@ export function useStreamingChat({
   const sendMessage = useCallback(
     async (
       explicitPrompt?: string,
-      customRequestId?: string,
-      targetSessionId?: string,
-      feedbackContext?: FeedbackContextPayload | null
+      customRequestIdOrOptions?: string | SendMessageOptions,
+      targetSessionIdArg?: string,
+      feedbackContextArg?: FeedbackContextPayload | null
     ) => {
+      const optionsObj =
+        typeof customRequestIdOrOptions === "object" &&
+        customRequestIdOrOptions !== null
+          ? customRequestIdOrOptions
+          : undefined;
+      const customRequestId =
+        typeof customRequestIdOrOptions === "string"
+          ? customRequestIdOrOptions
+          : optionsObj?.customRequestId;
+      const targetSessionId = targetSessionIdArg ?? optionsObj?.targetSessionId;
+      const feedbackContext =
+        feedbackContextArg !== undefined
+          ? feedbackContextArg
+          : optionsObj?.feedbackContext;
+      const quotes =
+        optionsObj?.quotes && optionsObj.quotes.length > 0
+          ? optionsObj.quotes
+          : undefined;
+
       const textToSend = (explicitPrompt ?? inputText).trim();
       if (!textToSend || isGenerating) return;
 
@@ -154,6 +184,7 @@ export function useStreamingChat({
         session_id: effectiveSessionId ?? "session-default",
         role: "user",
         content: textToSend,
+        ...(quotes ? { quotes, quotes_metadata: quotes } : {}),
         created_at: new Date().toISOString(),
       };
 
@@ -287,6 +318,7 @@ export function useStreamingChat({
             scope: chatScopeMode,
             ...(focusedDocumentId ? { focused_document_id: focusedDocumentId } : {}),
             ...(feedbackContext ? { feedback_context: feedbackContext } : {}),
+            ...(quotes ? { quotes } : {}),
           }),
           signal: controller.signal,
           openWhenHidden: true,
@@ -480,11 +512,15 @@ export function useStreamingChat({
         if (response.data && response.data.length > 0) {
           const mappedMessages: ChatMessage[] = [];
           for (const turn of response.data) {
+            const hydratedQuotes = normalizeQuotesMetadata(turn.quotes_metadata);
             mappedMessages.push({
               id: `${turn.id}-q`,
               session_id: turn.session_id,
               role: "user",
               content: turn.question,
+              ...(hydratedQuotes
+                ? { quotes: hydratedQuotes, quotes_metadata: hydratedQuotes }
+                : {}),
               created_at: turn.created_at,
             });
             const hydratedFollowUps = normalizeFollowUpSuggestions(

@@ -87,4 +87,17 @@ export {
   type FollowUpSuggestionsBarProps,
 } from "./FollowUpSuggestionsBar";
 
+export {
+  QuoteChipsBar,
+  MAX_QUEUED_QUOTES,
+  buildQuoteDedupeKey,
+  appendQueuedQuote,
+  normalizeQuotesMetadata,
+  formatReadingQuoteSourceLabel,
+  formatWritingQuoteSourceLabel,
+  type QueuedQuoteItem,
+  type QuoteChipsBarProps,
+} from "./QuoteChipsBar";
+
+
 

@@ -9,6 +9,7 @@ import type {
   FeedbackContextPayload,
   FeedbackSummary,
 } from "@/features/feedback/api/feedbackApi";
+import type { QueuedQuoteItem } from "@/components/shared/chat/QuoteChipsBar";
 
 export interface ViewportStateSchema {
   page: number;
@@ -132,6 +133,7 @@ export interface SessionTurnItem {
   created_at: string;
   feedback?: FeedbackSummary | null;
   follow_up_suggestions?: string[] | null;
+  quotes_metadata?: QueuedQuoteItem[] | null;
 }
 
 export interface SessionChatMessageRequest {
@@ -144,6 +146,7 @@ export interface SessionChatMessageRequest {
   model?: string | null;
   reasoning_effort?: string | null;
   feedback_context?: FeedbackContextPayload | null;
+  quotes?: QueuedQuoteItem[] | null;
 }
 
 export type {
