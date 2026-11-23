@@ -94,9 +94,9 @@ describe("KnowledgeGraphWorkspaceView Component", () => {
     // Default: Graph Canvas is rendered
     expect(screen.getByTestId("knowledge-graph-canvas")).toBeInTheDocument();
 
-    // Workspace Scope Pill shows Vietnamese default without subfolder checkbox
+    // Workspace Scope Pill shows English default without subfolder checkbox
     const scopePill = screen.getByTestId("folder-scope-pill");
-    expect(scopePill).toHaveTextContent("Toàn bộ Thư viện");
+    expect(scopePill).toHaveTextContent("All Papers");
     fireEvent.click(scopePill);
     expect(screen.queryByText("Bao gồm thư mục con")).not.toBeInTheDocument();
     expect(screen.queryByTestId("folder-scope-include-subfolders")).not.toBeInTheDocument();

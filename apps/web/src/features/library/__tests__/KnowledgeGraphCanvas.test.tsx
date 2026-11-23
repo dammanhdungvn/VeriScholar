@@ -118,7 +118,7 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
       />
     );
 
-    expect(screen.getByPlaceholderText("Filter nodes by name...")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Search papers...")).toBeInTheDocument();
     expect(screen.getByText(/Transformer Architectures/i)).toBeInTheDocument();
     expect(screen.getByText(/Attention Mechanisms/i)).toBeInTheDocument();
     expect(screen.getByText(/All Communities/i)).toBeInTheDocument();
@@ -158,9 +158,10 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
     expect(screen.queryByRole("button", { name: /^Formulas|^Công thức/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /Show Benchmarks|Hiện Benchmark/i })).toBeNull();
 
-    // Floating legend displays Vietnamese Paper and Citation Connection labels
-    expect(screen.getByText("Bài báo (cụm chủ đề)")).toBeInTheDocument();
-    expect(screen.getByText("Liên kết trích dẫn")).toBeInTheDocument();
+    // Floating legend displays English fallback Paper and Citation link labels when no folders are present
+    const legend = screen.getByTestId("graph-legend");
+    expect(legend).toHaveTextContent("Papers");
+    expect(legend).toHaveTextContent("Citation link");
     expect(screen.queryByText(/⚡ Method/i)).toBeNull();
     expect(screen.queryByText(/∑ Formula/i)).toBeNull();
     expect(screen.queryByText(/📊 Dataset/i)).toBeNull();
@@ -176,11 +177,12 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
     );
 
     // Default state: no node selected
-    expect(screen.getByText("Bài báo (cụm chủ đề)")).toBeInTheDocument();
-    expect(screen.getByText("Liên kết trích dẫn")).toBeInTheDocument();
-    expect(screen.queryByText("Bài đang chọn")).toBeNull();
-    expect(screen.queryByText("Tài liệu tham khảo")).toBeNull();
-    expect(screen.queryByText("Bài trích dẫn lại")).toBeNull();
+    const legend = screen.getByTestId("graph-legend");
+    expect(legend).toHaveTextContent("Papers");
+    expect(legend).toHaveTextContent("Citation link");
+    expect(screen.queryByText("Selected paper")).toBeNull();
+    expect(screen.queryByText("References")).toBeNull();
+    expect(screen.queryByText("Cited by")).toBeNull();
 
     // Active spotlight state (node focused)
     rerender(
@@ -191,10 +193,10 @@ describe("KnowledgeGraphCanvas HTML5 Force Simulation", () => {
       />
     );
 
-    expect(screen.getByText("Bài đang chọn")).toBeInTheDocument();
-    expect(screen.getByText("Tài liệu tham khảo")).toBeInTheDocument();
-    expect(screen.getByText("Bài trích dẫn lại")).toBeInTheDocument();
-    expect(screen.queryByText("Bài báo (cụm chủ đề)")).toBeNull();
+    expect(screen.getByText("Selected paper")).toBeInTheDocument();
+    expect(screen.getByText("References")).toBeInTheDocument();
+    expect(screen.getByText("Cited by")).toBeInTheDocument();
+    expect(legend).not.toHaveTextContent("Citation link");
   });
 
   it("renders spotlight banner with 'Spotlight:' and 'Reset focus' when a node is focused", () => {

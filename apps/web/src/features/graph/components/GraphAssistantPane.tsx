@@ -761,7 +761,7 @@ export function GraphAssistantPane({
             <Sparkles className="w-3.5 h-3.5" />
           </div>
           <span className="font-semibold text-ink dark:text-zinc-100 tracking-tight shrink-0 font-sans">
-            AI Graph Assistant
+            Assistant
           </span>
         </div>
 
@@ -801,7 +801,7 @@ export function GraphAssistantPane({
                 data-testid="close-assistant-pane-btn"
                 onClick={onToggleOpen}
                 className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer shrink-0"
-                title="Đóng AI Assistant (X)"
+                title="Close AI Assistant"
                 aria-label="Close AI Assistant"
               >
                 <X className="w-3.5 h-3.5" />

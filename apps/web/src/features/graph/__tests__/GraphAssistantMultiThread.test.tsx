@@ -95,10 +95,10 @@ describe("GraphAssistantMultiThread", () => {
     );
   });
 
-  it("3. starts in Standby Mode when threadId is omitted: shows AI Graph Assistant header and prompt hints", async () => {
+  it("3. starts in Standby Mode when threadId is omitted: shows Assistant header and prompt hints", async () => {
     renderWithProviders(<GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />);
 
-    expect(screen.getByText("AI Graph Assistant")).toBeInTheDocument();
+    expect(screen.getByText("Assistant")).toBeInTheDocument();
     expect(screen.getByText("Attention Evolution")).toBeInTheDocument();
     expect(screen.getByText("Research Gaps")).toBeInTheDocument();
     expect(screen.getByText("Compare Methods")).toBeInTheDocument();

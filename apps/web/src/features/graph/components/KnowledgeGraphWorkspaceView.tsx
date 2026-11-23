@@ -240,18 +240,18 @@ function buildFolderHierarchy(folders: FolderItem[]): FlatFolderNode[] {
   }
 
   const result: FlatFolderNode[] = [];
-  function walk(parentId: string | null, depth: number) {
+  const walk = (parentId: string | null, depth: number) => {
     const children = byParent.get(parentId) || [];
     for (const c of children) {
       result.push({
         id: c.id,
         name: c.name,
-        color: c.color || "#c15f3e",
+        color: c.color || "#64748b",
         depth,
       });
       walk(c.id, depth + 1);
     }
-  }
+  };
   walk(null, 0);
 
   // Fallback for orphaned folders (if any)
@@ -261,7 +261,7 @@ function buildFolderHierarchy(folders: FolderItem[]): FlatFolderNode[] {
       result.push({
         id: f.id,
         name: f.name,
-        color: f.color || "#c15f3e",
+        color: f.color || "#64748b",
         depth: 0,
       });
     }
@@ -437,12 +437,13 @@ export function KnowledgeGraphWorkspaceView({
     () => folders.find((f) => f.id === selectedFolderId) || null,
     [folders, selectedFolderId]
   );
-  const displayFolderName = selectedFolder ? selectedFolder.name : "Toàn bộ Thư viện";
+  const displayFolderName = selectedFolder ? selectedFolder.name : "All Papers";
   const dotColor = selectedFolder?.color || "#c15f3e";
 
   const handleSelectFolder = (newFolderId: string | null) => {
     setSelectedFolderId(newFolderId);
     setSelectedNode(null);
+    setSelectedCommunityId(null);
     setRawSpotlightPayload(null);
     setIsFolderDropdownOpen(false);
     setSearchParams((prev) => {
@@ -514,7 +515,7 @@ export function KnowledgeGraphWorkspaceView({
         className="h-7 px-2.5 rounded-lg border border-[#e2dcd2]/80 dark:border-[#322f2a] bg-[#ede8df]/60 dark:bg-[#252320] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#e4ded4] dark:hover:bg-[#2c2925] flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs font-sans"
         aria-haspopup="listbox"
         aria-expanded={isFolderDropdownOpen}
-        title="Phạm vi Thư mục"
+        title="Folder Scope"
       >
         <span
           className="w-2 h-2 rounded-full shrink-0"
@@ -535,7 +536,7 @@ export function KnowledgeGraphWorkspaceView({
           className="absolute left-0 top-full mt-1.5 w-64 max-h-80 overflow-y-auto scrollbar-thin z-50 p-1.5 rounded-2xl bg-white dark:bg-[#212120] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl animate-in fade-in zoom-in-95 duration-150"
         >
           <div className="px-2.5 py-1 text-xs font-medium text-muted dark:text-zinc-400 font-sans">
-            Phạm vi Thư mục
+            Folder Scope
           </div>
 
           {/* Option: All Library Papers */}
@@ -551,7 +552,7 @@ export function KnowledgeGraphWorkspaceView({
             )}
           >
             <span className="w-2.5 h-2.5 rounded-full bg-[#c15f3e]/40 shrink-0" />
-            <span className="flex-1 truncate">Toàn bộ Thư viện</span>
+            <span className="flex-1 truncate">All Papers</span>
             {selectedFolderId === null && <Check className="w-3.5 h-3.5 text-[#c15f3e]" />}
           </button>
 
@@ -621,11 +622,11 @@ export function KnowledgeGraphWorkspaceView({
                 ? "bg-[#c15f3e]/10 border-[#c15f3e]/30 text-[#c15f3e]"
                 : "bg-white dark:bg-[#201e1a] border-[#e2dcd2] dark:border-[#322f2a] text-muted hover:text-ink"
             )}
-            title="Mở / đóng AI Graph Assistant"
-            aria-label="AI Graph Assistant"
+            title="Toggle Assistant"
+            aria-label="Assistant"
           >
             <Sparkles className="w-3.5 h-3.5 text-[#c15f3e]" />
-            <span className="hidden sm:inline">AI Graph Assistant</span>
+            <span className="hidden sm:inline">Assistant</span>
           </button>
         </div>
       </header>
@@ -651,6 +652,9 @@ export function KnowledgeGraphWorkspaceView({
               onSelectCommunityId={setSelectedCommunityId}
               onSelectNode={(node) => handleSelectNode(node)}
               onSelectDocument={onSelectDocument}
+              selectedFolderId={selectedFolderId}
+              folders={folders}
+              onSelectDomainFolder={handleSelectFolder}
               folderScopeSlot={folderScopeSlot}
               isContainerResizing={isDraggingAssistant}
               autoFitTrigger={`${isAssistantOpen}-${assistantWidth}`}
@@ -761,7 +765,7 @@ export function KnowledgeGraphWorkspaceView({
                 "flex w-2 shrink-0 bg-transparent hover:bg-coral-500/15 cursor-col-resize relative items-center justify-center select-none touch-none group transition-colors z-10",
                 isDraggingAssistant && "bg-coral-500/15"
               )}
-              title="Kéo để thay đổi kích thước khung trợ lý (320px - 850px)"
+              title="Drag to resize Assistant (320px - 850px)"
             >
               <div
                 className={cn(

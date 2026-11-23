@@ -150,6 +150,9 @@ export interface LibraryGraphNode {
     abstract?: string;
     publication_year?: number;
     filename?: string;
+    folder_id?: string | null;
+    folder_name?: string | null;
+    domain_color?: string | null;
     [key: string]: unknown;
   };
   benchmarks?: Array<{ dataset: string; metric: string; value: number | string; unit?: string }>;
