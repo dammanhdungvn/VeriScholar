@@ -1,9 +1,9 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import {
-  RotateCcw,
   Sparkles,
   BookMarked,
+  Bookmark,
   ListTree,
   Quote,
   MessageSquare,
@@ -11,9 +11,8 @@ import {
   Copy,
   Square,
   ExternalLink,
-  Settings,
-  Sun,
-  Moon,
+  RotateCw,
+  Maximize2,
   PanelLeft,
   FileText,
   Minimize2,
@@ -33,7 +32,6 @@ import {
   type WorkspaceThread,
 } from "@/components/shared/chat";
 import type { BoundingBox } from "@/types/api";
-import { useTheme } from "@/hooks/useTheme";
 import { useDashboardStore } from "../stores/useDashboardStore";
 import {
   useWorkspaceStore,
@@ -303,8 +301,6 @@ export function DashboardWorkspace({
     prevBboxRef.current = activeBboxStore;
   }, [activeBboxStore]);
 
-  const { theme, toggleTheme } = useTheme();
-  const isDark = theme === "dark";
   const effectiveSessionId = sessionId || activeSessionId || "";
 
   const readerDocId = useReaderStore((s) => s.activeDocumentId);
@@ -316,6 +312,8 @@ export function DashboardWorkspace({
   const zoomIn = useReaderStore((s) => s.zoomIn);
   const zoomOut = useReaderStore((s) => s.zoomOut);
   const resetZoom = useReaderStore((s) => s.resetZoom);
+  const fitMode = useReaderStore((s) => s.fitMode);
+  const toggleFitWidth = useReaderStore((s) => s.toggleFitWidth);
   const currentPage = useReaderStore((s) => s.currentPage);
   const pageNavigationNonce = useReaderStore((s) => s.pageNavigationNonce);
   const totalPages = useReaderStore((s) => s.totalPages);
@@ -372,9 +370,14 @@ export function DashboardWorkspace({
   });
 
   const handleContextMenu = (e: React.MouseEvent) => {
-    // Retain default OS text editing context menu for active text inputs
+    // Retain default OS text editing context menu for active text inputs & contenteditable regions
     const target = e.target as HTMLElement | null;
-    if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA") {
+    if (
+      target?.tagName === "INPUT" ||
+      target?.tagName === "TEXTAREA" ||
+      target?.isContentEditable ||
+      Boolean(target?.closest?.('[contenteditable="true"]'))
+    ) {
       return;
     }
 
@@ -383,8 +386,8 @@ export function DashboardWorkspace({
     e.stopPropagation();
 
     const selected = window.getSelection()?.toString().trim() || "";
-    const menuWidth = 230;
-    const menuHeight = 250;
+    const menuWidth = 240;
+    const menuHeight = 320;
     const clampedX = Math.min(e.clientX, window.innerWidth - menuWidth - 12);
     const clampedY = Math.min(e.clientY, window.innerHeight - menuHeight - 12);
 
@@ -841,6 +844,11 @@ export function DashboardWorkspace({
     activeDocumentId !== "doc-default"
   );
 
+  const activeDocId = activeDocumentId || effectiveOpenIds[0] || "";
+  const isActiveDocPersistent = Boolean(
+    effectiveDocuments.find((d) => d.id === activeDocId)?.is_persistent
+  );
+
   const activeSummary =
     streamedSummary ||
     liveSummary ||
@@ -1136,7 +1144,6 @@ export function DashboardWorkspace({
     <div
       ref={workspaceContainerRef}
       data-testid="dashboard-workspace-root"
-      onContextMenu={handleContextMenu}
       className={cn(
         "flex-1 flex flex-col md:flex-row h-screen overflow-hidden overflow-x-hidden bg-[#faf9f5] dark:bg-[#181715] select-text relative",
         isDraggingSplit && "select-none cursor-col-resize"
@@ -1240,6 +1247,7 @@ export function DashboardWorkspace({
       <section
         ref={paperReaderSectionRef}
         data-testid="paper-reader-container"
+        onContextMenu={handleContextMenu}
         style={
           !isAssistantOpen || zenMode === "pdf"
             ? { width: "100%" }
@@ -1283,10 +1291,9 @@ export function DashboardWorkspace({
           onZoomOut={zoomOut}
           onResetZoom={resetZoom}
           onRotate={rotateClockwise}
-          isBookmarked={Boolean(effectiveDocuments.find((d) => d.id === (activeDocumentId || effectiveOpenIds[0]))?.is_persistent)}
+          isBookmarked={isActiveDocPersistent}
           onToggleBookmark={() => {
-            const docId = activeDocumentId || effectiveOpenIds[0];
-            if (docId) handleToggleStar(docId);
+            if (activeDocId) handleToggleStar(activeDocId);
           }}
           onOpenReferences={isRealDocument ? handleOpenReferences : undefined}
           onOpenNotes={() => {
@@ -1484,7 +1491,6 @@ export function DashboardWorkspace({
       <section
         ref={assistantPaneSectionRef}
         data-testid="assistant-pane-container"
-        onContextMenu={handleContextMenu}
         style={
           !isAssistantOpen || zenMode === "pdf"
             ? { display: "none" }
@@ -2153,107 +2159,184 @@ export function DashboardWorkspace({
         />
       )}
 
-      {/* Academic Context Menu Guard (Guarantees right-click never triggers browser back / exits to landing page) */}
-      {contextMenu.isOpen && (
-        <div
-          data-testid="academic-context-menu"
-          className="fixed z-50 min-w-[210px] py-1.5 px-1 bg-white/95 dark:bg-[#201e1b]/95 backdrop-blur-md rounded-xl border border-[#e5dfd4] dark:border-[#38332c] shadow-2xl text-xs text-ink dark:text-zinc-200 animate-in fade-in zoom-in-95 duration-100 select-none"
-          style={{ top: contextMenu.y, left: contextMenu.x }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {contextMenu.selectedText && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(contextMenu.selectedText);
-                  setContextMenu((prev) => ({ ...prev, isOpen: false }));
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-              >
-                <Copy className="w-3.5 h-3.5 text-muted hover:text-primary" />
-                <span>Sao chép đoạn trích</span>
-              </button>
+      {/* Academic Context Menu Guard (PDF-pane scoped; preserves native copy in Assistant & inputs) */}
+      {contextMenu.isOpen && (() => {
+        const closeContextMenu = () => setContextMenu((prev) => ({ ...prev, isOpen: false }));
+        const copyText = (text: string) => {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            void navigator.clipboard.writeText(text);
+          }
+        };
 
-              <button
-                type="button"
-                onClick={() => {
-                  onChangeText(contextMenu.selectedText);
-                  setActiveRightTab("chat");
-                  setContextMenu((prev) => ({ ...prev, isOpen: false }));
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#cc785c]" />
-                <span>Hỏi Socratic Assistant</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setNoteInitialText(contextMenu.selectedText);
-                  setNotePageNumber(currentPage);
-                  setIsCreateNoteOpen(true);
-                  setContextMenu((prev) => ({ ...prev, isOpen: false }));
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-              >
-                <BookMarked className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>Thêm vào Sổ tay</span>
-              </button>
-
-              <div className="my-1 border-t border-hairline/60 dark:border-[#2f2b26]" />
-            </>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              onResetChat();
-              setContextMenu((prev) => ({ ...prev, isOpen: false }));
-            }}
-            className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
+        return (
+          <div
+            data-testid="academic-context-menu"
+            className="fixed z-50 min-w-[230px] py-1.5 px-1 bg-white/95 dark:bg-[#201e1b]/95 backdrop-blur-md rounded-xl border border-[#e5dfd4] dark:border-[#38332c] shadow-2xl text-xs text-ink dark:text-zinc-200 animate-in fade-in zoom-in-95 duration-100 select-none"
+            style={{ top: contextMenu.y, left: contextMenu.x }}
+            onClick={(e) => e.stopPropagation()}
           >
-            <RotateCcw className="w-3.5 h-3.5 text-muted" />
-            <span>Làm mới hội thoại</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setIsSettingsOpen(true);
-              setContextMenu((prev) => ({ ...prev, isOpen: false }));
-            }}
-            className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-          >
-            <Settings className="w-3.5 h-3.5 text-muted" />
-            <span>Cài đặt phiên nghiên cứu</span>
-          </button>
-
-          <div className="my-1 border-t border-hairline/60 dark:border-[#2f2b26]" />
-
-          <button
-            type="button"
-            onClick={() => {
-              toggleTheme();
-              setContextMenu((prev) => ({ ...prev, isOpen: false }));
-            }}
-            className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-          >
-            {isDark ? (
+            {contextMenu.selectedText && (
               <>
-                <Sun className="w-3.5 h-3.5 text-amber-400" />
-                <span>Chuyển sang chế độ sáng</span>
-              </>
-            ) : (
-              <>
-                <Moon className="w-3.5 h-3.5 text-zinc-600" />
-                <span>Chuyển sang chế độ tối</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAssistantOpen(true);
+                    handleAddToChat(contextMenu.selectedText, currentPage);
+                    closeContextMenu();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#cc785c]" />
+                  <span>Hỏi Socratic Assistant</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleAddToNote(contextMenu.selectedText, currentPage);
+                    closeContextMenu();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
+                >
+                  <BookMarked className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>Lưu vào Sổ tay</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    copyText(contextMenu.selectedText);
+                    closeContextMenu();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5 text-muted hover:text-primary" />
+                  <span>Sao chép đoạn trích</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const citation = `"${contextMenu.selectedText}"\n— [${currentDocTitle}, Trang ${currentPage}]`;
+                    copyText(citation);
+                    closeContextMenu();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
+                >
+                  <Quote className="w-3.5 h-3.5 text-muted hover:text-primary" />
+                  <span>Sao chép kèm trích dẫn</span>
+                </button>
+
+                <div className="my-1 border-t border-hairline/60 dark:border-[#2f2b26]" />
               </>
             )}
-          </button>
-        </div>
-      )}
+
+            <button
+              type="button"
+              disabled={!isRealDocument || isGenerating}
+              onClick={() => {
+                if (!isRealDocument || isGenerating) return;
+                setIsAssistantOpen(true);
+                setActiveRightTab("chat");
+                setMobileActiveView("workspace");
+                onSend(
+                  `Hãy giải thích rõ nội dung, ký hiệu và luận điểm chính trên Trang ${currentPage} của tài liệu "${currentDocTitle}".`
+                );
+                closeContextMenu();
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#cc785c]" />
+              <span>Hỏi AI về Trang {currentPage}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!isRealDocument || !activeDocId}
+              onClick={() => {
+                if (!isRealDocument || !activeDocId) return;
+                handleToggleStar(activeDocId);
+                closeContextMenu();
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
+            >
+              <Bookmark
+                className={cn(
+                  "w-3.5 h-3.5",
+                  isActiveDocPersistent ? "text-amber-500 fill-amber-500" : "text-muted"
+                )}
+              />
+              <span>
+                {isActiveDocPersistent ? "Bỏ đánh dấu thư viện" : "Lưu vào Thư viện"}
+              </span>
+            </button>
+
+            {isRealDocument && (
+              <button
+                type="button"
+                onClick={() => {
+                  handleOpenReferences();
+                  closeContextMenu();
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
+              >
+                <Quote className="w-3.5 h-3.5 text-muted" />
+                <span>Mở Tài liệu tham khảo</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsAssistantOpen(true);
+                setActiveRightTab("notes");
+                setMobileActiveView("workspace");
+                closeContextMenu();
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
+            >
+              <BookMarked className="w-3.5 h-3.5 text-muted" />
+              <span>Mở Sổ ghi chú</span>
+            </button>
+
+            <div className="my-1 border-t border-hairline/60 dark:border-[#2f2b26]" />
+
+            <div className="grid grid-cols-2 gap-1 px-1 pt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (fitMode === "width") {
+                    toggleFitWidth();
+                  } else {
+                    resetZoom();
+                  }
+                  closeContextMenu();
+                }}
+                aria-label={fitMode === "width" ? "100%" : "Vừa khung"}
+                title={fitMode === "width" ? "Chuyển về 100%" : "Vừa khung"}
+                className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
+              >
+                <Maximize2 className="w-3.5 h-3.5 text-muted" />
+                <span>{fitMode === "width" ? "100%" : "Vừa khung"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  rotateClockwise();
+                  closeContextMenu();
+                }}
+                aria-label="Xoay 90°"
+                title="Xoay 90°"
+                className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
+              >
+                <RotateCw className="w-3.5 h-3.5 text-muted" />
+                <span>Xoay 90°</span>
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Floating AI Assistant FAB (rendered when assistant is closed) */}
       {!isAssistantOpen && (
