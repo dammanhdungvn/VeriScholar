@@ -476,4 +476,114 @@ describe("Task 8: NotesHub Project->Paper Grouping, Inspector, Controlled Reason
     expect(screen.getByRole("button", { name: /Export \.md/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Send to Writing/i })).toBeInTheDocument();
   });
+
+  it("preserves 'Note saved.' notice across same-note version refetch and clears it only on edit or note switch", async () => {
+    let currentNotes = [...sampleNotes];
+    vi.mocked(notesApi.listNotes).mockImplementation(async () => ({
+      data: currentNotes,
+      meta: { total: currentNotes.length, page: 1, per_page: 300, total_pages: 1, request_id: "r-save", timestamp: "" },
+      links: { first: "", prev: null, self: "", next: null, last: "" },
+    }));
+
+    vi.mocked(notesApi.updateNote).mockImplementation(async (noteId, payload) => {
+      currentNotes = currentNotes.map((n) =>
+        n.id === noteId
+          ? {
+              ...n,
+              user_note: payload.user_note ?? n.user_note,
+              tags: payload.tags ?? n.tags,
+              highlight_color: payload.highlight_color ?? n.highlight_color,
+              version: n.version + 1,
+            }
+          : n
+      );
+      const updated = currentNotes.find((n) => n.id === noteId)!;
+      return {
+        data: { ...updated, frozen_snapshot: {} },
+        headers: new Headers({ ETag: `"v${updated.version}"` }),
+        etag: `"v${updated.version}"`,
+      };
+    });
+
+    renderNotesHub();
+
+    fireEvent.click(await screen.findByTestId("hub-note-card-note-1"));
+    const inspector = await screen.findByTestId("note-inspector-pane");
+    const textarea = within(inspector).getByLabelText(/Personal Note/i);
+    fireEvent.change(textarea, { target: { value: "Updated softmax note" } });
+    fireEvent.click(within(inspector).getByRole("button", { name: /^Save$/i }));
+
+    // Even after listNotes refetches with version: 3, "Note saved." remains visible!
+    expect(await within(inspector).findByText("Note saved.")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(notesApi.listNotes).toHaveBeenCalledTimes(2);
+    });
+    expect(within(inspector).getByText("Note saved.")).toBeInTheDocument();
+
+    // Editing draft clears the notice
+    fireEvent.change(textarea, { target: { value: "Further edit" } });
+    expect(within(inspector).queryByText("Note saved.")).not.toBeInTheDocument();
+  });
+
+  it("ignores stale Refine and Save completions/errors after switching to another note", async () => {
+    let resolveRefine1!: (val: { refined_note: string; model: string }) => void;
+    const refinePromise1 = new Promise<{ refined_note: string; model: string }>((res) => {
+      resolveRefine1 = res;
+    });
+    vi.mocked(notesApi.refineNote).mockReturnValueOnce(refinePromise1);
+
+    let rejectSave1!: (err: Error) => void;
+    const savePromise1 = new Promise<never>((_res, rej) => {
+      rejectSave1 = rej;
+    });
+    vi.mocked(notesApi.updateNote).mockReturnValueOnce(savePromise1);
+
+    renderNotesHub();
+
+    // Start Refine and Save on note-1
+    fireEvent.click(await screen.findByTestId("hub-note-card-note-1"));
+    const inspector = await screen.findByTestId("note-inspector-pane");
+    fireEvent.click(within(inspector).getByRole("button", { name: /^Refine$/i }));
+    fireEvent.click(within(inspector).getByRole("button", { name: /^Save$/i }));
+
+    // Immediately switch to note-2 before note-1 async calls settle
+    fireEvent.click(screen.getByTestId("hub-note-card-note-2"));
+    expect(await within(inspector).findByText("Scaling Laws for Neural Language Models")).toBeInTheDocument();
+
+    // Resolve stale note-1 Refine and reject stale note-1 Save
+    resolveRefine1({ refined_note: "STALE NOTE 1 REFINED TEXT", model: "gpt-6-luna" });
+    rejectSave1(new Error("STALE NOTE 1 SAVE ERROR"));
+
+    await waitFor(() => {
+      expect(within(inspector).queryByText("STALE NOTE 1 REFINED TEXT")).not.toBeInTheDocument();
+      expect(within(inspector).queryByText("STALE NOTE 1 SAVE ERROR")).not.toBeInTheDocument();
+    });
+    expect(within(inspector).getByRole("button", { name: /^Refine$/i })).not.toBeDisabled();
+  });
+
+  it("prunes hidden selections when All Projects filter hides previously selected notes", async () => {
+    renderNotesHub();
+
+    const projectAccordion = await screen.findByTestId("project-group-session-1");
+    fireEvent.click(
+      within(projectAccordion).getByRole("checkbox", {
+        name: /Select all notes in project Transformer Scaling Project/i,
+      })
+    );
+    expect(screen.getByText(/4 notes · 2 selected/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Synthesize \(2\)/i })).toBeInTheDocument();
+
+    // Switch All Projects filter to Standalone / Library Notes -> note-1 & note-2 are hidden & pruned
+    fireEvent.change(screen.getByLabelText("Filter by project"), {
+      target: { value: "standalone" },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/4 notes · 0 selected/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("button", { name: /Synthesize/i })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Select a note on the left to inspect and refine it, or check 1\+ notes to synthesize across papers\./i)
+    ).toBeInTheDocument();
+  });
 });

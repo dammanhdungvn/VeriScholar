@@ -391,6 +391,14 @@ export function NotesHubPage() {
   const [inspectorSavedNotice, setInspectorSavedNotice] = useState(false);
   const [isOpeningSession, setIsOpeningSession] = useState(false);
 
+  const activeInspectedNoteIdRef = useRef<string | null>(activeInspectedNoteId);
+  activeInspectedNoteIdRef.current = activeInspectedNoteId;
+  const lastSyncedNoteIdRef = useRef<string | null>(null);
+  const inspectorEditGenRef = useRef(0);
+  const inspectorSyncedEditGenRef = useRef(0);
+  const refineRequestSeqRef = useRef(0);
+  const saveRequestSeqRef = useRef(0);
+
   // Modals
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [snapshotModalNoteId, setSnapshotModalNoteId] = useState<string | null>(null);
@@ -598,6 +606,21 @@ export function NotesHubPage() {
     return notes.filter((n) => n.session_id === projectFilter);
   }, [notes, projectFilter]);
 
+  const visibleNoteIdSet = useMemo(
+    () => new Set(visibleNotes.map((n) => n.id)),
+    [visibleNotes]
+  );
+
+  // Prune hidden selections when project/visibility filters hide previously selected notes
+  useEffect(() => {
+    if (isNotesLoading || !notesRes) return;
+    setSelectedNoteIds((prev) => {
+      if (prev.length === 0) return prev;
+      const filtered = prev.filter((id) => visibleNoteIdSet.has(id));
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [visibleNoteIdSet, isNotesLoading, notesRes]);
+
   // Hierarchical Grouping: Reading Project -> Paper -> Note Cards
   const projectGroups = useMemo<ProjectGroup[]>(() => {
     const projectMap = new Map<
@@ -680,16 +703,33 @@ export function NotesHubPage() {
     return notes.find((n) => n.id === activeInspectedNoteId) ?? null;
   }, [notes, activeInspectedNoteId]);
 
-  // Sync inspector fields when switching active inspected note or when updated version arrives
+  // Sync inspector fields when switching active inspected note; preserve saved notice & concurrent edits across same-note refetches
   useEffect(() => {
-    if (!activeInspectedNote) return;
-    setInspectorDraftNote(activeInspectedNote.user_note ?? "");
-    setInspectorDraftTags((activeInspectedNote.tags ?? []).join(", "));
-    setInspectorColor(activeInspectedNote.highlight_color || "amber");
-    setInspectorRefinedPreview(null);
-    setInspectorError(null);
-    setInspectorSavedNotice(false);
-  }, [activeInspectedNote?.id, activeInspectedNote?.version]);
+    if (!activeInspectedNote) {
+      lastSyncedNoteIdRef.current = null;
+      return;
+    }
+    const isNewNote = activeInspectedNote.id !== lastSyncedNoteIdRef.current;
+    if (isNewNote) {
+      lastSyncedNoteIdRef.current = activeInspectedNote.id;
+      inspectorEditGenRef.current = 0;
+      inspectorSyncedEditGenRef.current = 0;
+      setInspectorDraftNote(activeInspectedNote.user_note ?? "");
+      setInspectorDraftTags((activeInspectedNote.tags ?? []).join(", "));
+      setInspectorColor(activeInspectedNote.highlight_color || "amber");
+      setInspectorRefinedPreview(null);
+      setInspectorError(null);
+      setInspectorSavedNotice(false);
+      setIsRefiningInspector(false);
+      return;
+    }
+    // Same note refetched (e.g. version bump after Save): only sync fields if user has no unsaved edits
+    if (inspectorEditGenRef.current === inspectorSyncedEditGenRef.current) {
+      setInspectorDraftNote(activeInspectedNote.user_note ?? "");
+      setInspectorDraftTags((activeInspectedNote.tags ?? []).join(", "));
+      setInspectorColor(activeInspectedNote.highlight_color || "amber");
+    }
+  }, [activeInspectedNote]);
 
   const selectedSet = useMemo(() => new Set(selectedNoteIds), [selectedNoteIds]);
 
@@ -746,6 +786,11 @@ export function NotesHubPage() {
   };
 
   const handleInspectNoteCard = (noteId: string) => {
+    if (noteId !== activeInspectedNoteId) {
+      refineRequestSeqRef.current += 1;
+      saveRequestSeqRef.current += 1;
+      setIsRefiningInspector(false);
+    }
     setActiveInspectedNoteId(noteId);
     setIsSynthesisPinned(false);
   };
@@ -807,23 +852,49 @@ export function NotesHubPage() {
     if (!activeInspectedNote || inspectorDraftNote.trim().length === 0 || isRefiningInspector) {
       return;
     }
+    const targetNote = activeInspectedNote;
+    const targetNoteId = targetNote.id;
+    const seq = ++refineRequestSeqRef.current;
+
     setInspectorError(null);
     setIsRefiningInspector(true);
     try {
       const res = await notesApi.refineNote({
-        selected_text: activeInspectedNote.selected_text,
+        selected_text: targetNote.selected_text,
         draft_note: inspectorDraftNote.trim(),
       });
+      if (
+        activeInspectedNoteIdRef.current !== targetNoteId ||
+        refineRequestSeqRef.current !== seq
+      ) {
+        return;
+      }
       setInspectorRefinedPreview(res.refined_note);
     } catch (err) {
+      if (
+        activeInspectedNoteIdRef.current !== targetNoteId ||
+        refineRequestSeqRef.current !== seq
+      ) {
+        return;
+      }
       setInspectorError(err instanceof Error ? err.message : "Could not refine note.");
     } finally {
-      setIsRefiningInspector(false);
+      if (
+        activeInspectedNoteIdRef.current === targetNoteId &&
+        refineRequestSeqRef.current === seq
+      ) {
+        setIsRefiningInspector(false);
+      }
     }
   };
 
   const handleSaveInspectorNote = async () => {
     if (!activeInspectedNote || updateNoteMutation.isPending) return;
+    const targetNote = activeInspectedNote;
+    const targetNoteId = targetNote.id;
+    const seq = ++saveRequestSeqRef.current;
+    const startEditGen = inspectorEditGenRef.current;
+
     setInspectorError(null);
     setInspectorSavedNotice(false);
     const parsedTags = inspectorDraftTags
@@ -833,17 +904,32 @@ export function NotesHubPage() {
 
     try {
       await updateNoteMutation.mutateAsync({
-        noteId: activeInspectedNote.id,
+        noteId: targetNoteId,
         data: {
           user_note: inspectorDraftNote.trim() || null,
           tags: parsedTags,
           highlight_color: inspectorColor,
         },
-        etag: `"v${activeInspectedNote.version}"`,
+        etag: `"v${targetNote.version}"`,
       });
+      if (
+        activeInspectedNoteIdRef.current !== targetNoteId ||
+        saveRequestSeqRef.current !== seq
+      ) {
+        return;
+      }
+      if (inspectorEditGenRef.current === startEditGen) {
+        inspectorSyncedEditGenRef.current = startEditGen;
+      }
       setInspectorRefinedPreview(null);
       setInspectorSavedNotice(true);
     } catch (err) {
+      if (
+        activeInspectedNoteIdRef.current !== targetNoteId ||
+        saveRequestSeqRef.current !== seq
+      ) {
+        return;
+      }
       const status =
         err instanceof ApiError
           ? err.status
@@ -1906,7 +1992,11 @@ export function NotesHubPage() {
                       <button
                         key={swatch.color}
                         type="button"
-                        onClick={() => setInspectorColor(swatch.color)}
+                        onClick={() => {
+                          inspectorEditGenRef.current += 1;
+                          setInspectorColor(swatch.color);
+                          setInspectorSavedNotice(false);
+                        }}
                         aria-label={`Set ${swatch.label} highlight`}
                         className={cn(
                           "w-4 h-4 rounded-full transition-transform cursor-pointer",
@@ -1966,6 +2056,7 @@ export function NotesHubPage() {
                     id="inspector-personal-note"
                     value={inspectorDraftNote}
                     onChange={(e) => {
+                      inspectorEditGenRef.current += 1;
                       setInspectorDraftNote(e.target.value);
                       setInspectorSavedNotice(false);
                     }}
@@ -1997,8 +2088,10 @@ export function NotesHubPage() {
                         <button
                           type="button"
                           onClick={() => {
+                            inspectorEditGenRef.current += 1;
                             setInspectorDraftNote(inspectorRefinedPreview);
                             setInspectorRefinedPreview(null);
+                            setInspectorSavedNotice(false);
                           }}
                           className="px-3 py-1 rounded-lg bg-coral-500 hover:bg-coral-600 text-white text-xs font-sans font-semibold cursor-pointer"
                         >
@@ -2022,6 +2115,7 @@ export function NotesHubPage() {
                     type="text"
                     value={inspectorDraftTags}
                     onChange={(e) => {
+                      inspectorEditGenRef.current += 1;
                       setInspectorDraftTags(e.target.value);
                       setInspectorSavedNotice(false);
                     }}
