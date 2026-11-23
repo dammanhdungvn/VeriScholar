@@ -7,19 +7,6 @@ import { defineConfig } from "vite";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-function getNodeModulePackageName(id: string): string | null {
-  const normalized = id.replace(/\\/g, "/");
-  const idx = normalized.lastIndexOf("/node_modules/");
-  if (idx === -1) return null;
-  const rest = normalized.slice(idx + "/node_modules/".length);
-  if (rest.startsWith("@")) {
-    const parts = rest.split("/");
-    return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : null;
-  }
-  const slash = rest.indexOf("/");
-  return slash === -1 ? rest : rest.slice(0, slash);
-}
-
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -30,39 +17,42 @@ export default defineConfig({
   },
   build: {
     chunkSizeWarningLimit: 650,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id: string) {
-          const pkg = getNodeModulePackageName(id);
-          if (!pkg) return undefined;
-
-          if (pkg === "pdfjs-dist") {
-            return "pdf-vendor";
-          }
-          if (pkg === "katex") {
-            return "katex-vendor";
-          }
-          if (pkg === "d3-force" || pkg.startsWith("d3-")) {
-            return "graph-vendor";
-          }
-          if (
-            pkg === "react-markdown" ||
-            pkg === "remark-gfm" ||
-            pkg === "unified" ||
-            pkg.startsWith("micromark") ||
-            pkg.startsWith("mdast-util")
-          ) {
-            return "markdown-vendor";
-          }
-          if (
-            pkg === "react" ||
-            pkg === "react-dom" ||
-            pkg === "react-router-dom"
-          ) {
-            return "react-vendor";
-          }
-
-          return undefined;
+        codeSplitting: {
+          groups: [
+            {
+              name: "vite-preload",
+              test: /vite\/(preload-helper|modulepreload-polyfill)/,
+              priority: 100,
+              minSize: 0,
+            },
+            {
+              name: "pdf-vendor",
+              test: /node_modules.*\/pdfjs-dist\//,
+              priority: 10,
+            },
+            {
+              name: "katex-vendor",
+              test: /node_modules.*\/katex\//,
+              priority: 10,
+            },
+            {
+              name: "graph-vendor",
+              test: /node_modules.*\/d3-/,
+              priority: 10,
+            },
+            {
+              name: "markdown-vendor",
+              test: /node_modules.*\/(react-markdown|remark-gfm|unified|micromark|mdast-util)/,
+              priority: 10,
+            },
+            {
+              name: "react-vendor",
+              test: /node_modules.*\/(react|react-dom|react-router|react-router-dom)\//,
+              priority: 10,
+            },
+          ],
         },
       },
     },

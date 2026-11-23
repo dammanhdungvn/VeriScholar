@@ -478,3 +478,90 @@ async def test_stream_document_file_uses_private_cache_control_and_vary_authoriz
         assert resp.headers.get("vary") == "Authorization"
     finally:
         app.dependency_overrides.pop(get_document_service, None)
+
+
+@pytest.mark.asyncio
+async def test_upload_and_star_document_commit_before_returning(
+    current_user: UserModel,
+) -> None:
+    """Live E2E regression: upload_document and star_document commit DB before queueing bg tasks."""
+    from datetime import UTC, datetime
+
+    from api.schemas.document import (
+        DocumentLinks,
+        DocumentStarResponseData,
+        DocumentUploadResponseData,
+    )
+    from api.v1.endpoints import documents as docs_ep
+    from fastapi import BackgroundTasks
+
+    doc_id = uuid4()
+    now = datetime.now(UTC)
+
+    mock_db = MagicMock()
+    mock_db.commit = AsyncMock()
+
+    mock_service = MagicMock()
+    mock_service.upload_document = AsyncMock(
+        return_value=DocumentUploadResponseData(
+            id=doc_id,
+            filename="paper.pdf",
+            title="Paper",
+            file_size_bytes=100,
+            content_hash="deadbeef",
+            status="uploaded",
+            stage="queued",
+            progress=0,
+            is_persistent=True,
+            created_at=now,
+            links=DocumentLinks(
+                self_url=f"/api/v1/documents/{doc_id}",
+                status_url=f"/api/v1/documents/{doc_id}/status",
+                file_url=f"/api/v1/documents/{doc_id}/file",
+                parse_url=f"/api/v1/documents/{doc_id}:parse",
+            ),
+        )
+    )
+    mock_service.star_document = AsyncMock(
+        return_value=DocumentStarResponseData(
+            id=doc_id,
+            filename="paper.pdf",
+            title="Paper",
+            status="uploaded",
+            is_persistent=True,
+            is_starred=True,
+            starred_at=now,
+            updated_at=now,
+        )
+    )
+
+    bg_tasks = BackgroundTasks()
+    mock_graph_ext = MagicMock()
+
+    with patch(
+        "api.v1.endpoints.documents.invalidate_user_graph_cache",
+        new_callable=AsyncMock,
+    ):
+        await docs_ep.upload_document(
+            background_tasks=bg_tasks,
+            file=MagicMock(),
+            session_id=None,
+            folder_id=None,
+            current_user=current_user,
+            db=mock_db,
+            service=mock_service,
+            graph_extraction_service=mock_graph_ext,
+        )
+        assert mock_db.commit.await_count == 1
+
+        await docs_ep.star_document(
+            document_id=doc_id,
+            payload=None,
+            toggle=False,
+            background_tasks=bg_tasks,
+            current_user=current_user,
+            db=mock_db,
+            service=mock_service,
+            graph_extraction_service=mock_graph_ext,
+        )
+        assert mock_db.commit.await_count == 2

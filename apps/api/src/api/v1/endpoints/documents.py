@@ -252,6 +252,7 @@ async def upload_document(
         session_id=session_id,
         folder_id=folder_id,
     )
+    await db.commit()
     await invalidate_user_graph_cache(current_user.id)
     background_tasks.add_task(
         run_graph_extraction_background,
@@ -507,6 +508,7 @@ async def star_document(
         folder_id=folder_id,
         toggle=should_toggle,
     )
+    await db.commit()
     await invalidate_user_graph_cache(current_user.id)
     if data.is_persistent:
         background_tasks.add_task(

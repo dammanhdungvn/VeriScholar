@@ -198,8 +198,8 @@ export function AvatarDropdownPopover({
           data-testid="popover-logout-btn"
           onClick={() => {
             onClose();
+            navigate("/login", { replace: true });
             logout();
-            navigate("/login");
           }}
           className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-300 transition-colors cursor-pointer text-left"
         >

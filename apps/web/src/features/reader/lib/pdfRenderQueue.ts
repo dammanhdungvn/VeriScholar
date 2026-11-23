@@ -1,6 +1,10 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { pdfjsLib } from "./pdfjs-init";
-import { useAuthStore, AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
+import {
+  useAuthStore,
+  AUTH_TOKEN_STORAGE_KEY,
+  registerLogoutCleanup,
+} from "@/features/auth/stores/useAuthStore";
 
 export const PDF_CACHE_NAME = "verischolar-pdfs-v1";
 export const PDF_LRU_META_KEY = "verischolar-pdf-lru-v1";
@@ -474,6 +478,10 @@ class PdfRenderQueue {
 }
 
 export const pdfRenderQueue = new PdfRenderQueue();
+
+registerLogoutCleanup(() => {
+  void clearAllPdfCaches();
+});
 
 /**
  * Schedule low-priority work when browser is idle (used for TextLayer DOM injection)
