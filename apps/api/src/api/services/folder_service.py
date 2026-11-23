@@ -16,6 +16,7 @@ from api.schemas.folder import (
     FolderTreeItem,
     FolderUpdateRequest,
 )
+from api.services.graph_cache_service import invalidate_user_graph_cache
 from core.services.graph_extractor import detect_folder_cycle
 from fastapi import HTTPException, status
 from sqlalchemy import delete, func, select, update
@@ -230,6 +231,8 @@ class FolderService:
                 )
             folder.parent_id = payload.parent_id
 
+        should_invalidate_graph = payload.parent_id is not None or bool(payload.name)
+
         if payload.name:
             folder.name = payload.name.strip()
         if payload.color:
@@ -239,6 +242,8 @@ class FolderService:
 
         await self.db.commit()
         await self.db.refresh(folder)
+        if should_invalidate_graph:
+            await invalidate_user_graph_cache(user_id)
 
         doc_count = await self._get_document_count(user_id, folder_id)
         sub_count = await self._get_subfolder_count(user_id, folder_id)
@@ -295,6 +300,7 @@ class FolderService:
         )
         await self.db.delete(folder)
         await self.db.commit()
+        await invalidate_user_graph_cache(user_id)
 
         await self._refresh_community_summaries(user_id=user_id, folder_ids=[None])
 
@@ -349,6 +355,7 @@ class FolderService:
                 wp.folder_id = folder_id
 
         await self.db.commit()
+        await invalidate_user_graph_cache(user_id)
         await self._refresh_community_summaries(user_id=user_id, folder_ids=affected_folder_ids)
 
         updated_count = res.rowcount or len(document_ids)
@@ -385,6 +392,7 @@ class FolderService:
                 wp.folder_id = None
 
         await self.db.commit()
+        await invalidate_user_graph_cache(user_id)
         await self._refresh_community_summaries(user_id=user_id, folder_ids=[folder_id, None])
         return {"removed_count": res.rowcount or len(document_ids)}
 

@@ -49,6 +49,7 @@ from api.schemas.document import (
 from api.schemas.envelope import ResponseMeta, SingleResponseEnvelope
 from api.schemas.error import ErrorResponse
 from api.services.document_service import DocumentService
+from api.services.graph_cache_service import invalidate_user_graph_cache
 from api.services.graph_extraction_service import GraphExtractionService
 from api.services.reference_materializer import (
     ensure_reference_has_public_pdf,
@@ -251,6 +252,7 @@ async def upload_document(
         session_id=session_id,
         folder_id=folder_id,
     )
+    await invalidate_user_graph_cache(current_user.id)
     background_tasks.add_task(
         run_graph_extraction_background,
         document_id=data.id,
@@ -505,6 +507,7 @@ async def star_document(
         folder_id=folder_id,
         toggle=should_toggle,
     )
+    await invalidate_user_graph_cache(current_user.id)
     if data.is_persistent:
         background_tasks.add_task(
             run_graph_extraction_background,
@@ -634,6 +637,7 @@ async def run_graph_extraction_background(
 
                 doc_folder_id = getattr(doc, "folder_id", None)
                 await session.commit()
+                await invalidate_user_graph_cache(user_id)
 
                 with ai_tracing.span(
                     name="graph.community_summary.refresh",
@@ -690,6 +694,7 @@ async def run_graph_prune_background(
                 folder_id=doc_folder_id,
             )
             await session.commit()
+            await invalidate_user_graph_cache(user_id)
     except Exception as err:
         logger.warning(
             "graph_prune_background_failed",
@@ -798,6 +803,7 @@ async def toggle_star_document(
 
     await db.commit()
     await db.refresh(doc)
+    await invalidate_user_graph_cache(current_user.id)
 
     data_payload = DocumentToggleStarResponseData(
         document_id=doc.id,
@@ -868,6 +874,7 @@ async def delete_document(
         user_id=current_user.id,
         db=db,
     )
+    await invalidate_user_graph_cache(current_user.id)
     return SingleResponseEnvelope(
         data={"deleted_id": str(document_id), "purged_physical_file": bool(purged_physical)},
         meta=ResponseMeta(),
@@ -1493,6 +1500,8 @@ async def toggle_star_reference(
                 user_id=current_user.id,
                 graph_extraction_service=graph_extraction_service,
             )
+
+    await invalidate_user_graph_cache(current_user.id)
 
     data_payload = DocumentToggleStarResponseData(
         document_id=target_doc.id,

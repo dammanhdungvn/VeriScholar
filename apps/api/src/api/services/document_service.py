@@ -1338,7 +1338,8 @@ class DocumentService:
             "Accept-Ranges": "bytes",
             "Content-Disposition": f'inline; filename="{safe_filename}"',
             "ETag": f'"{content_hash}"',
-            "Cache-Control": "public, max-age=86400, immutable",
+            "Cache-Control": "private, max-age=86400, immutable",
+            "Vary": "Authorization",
         }
 
         # Full file streaming (no Range header)

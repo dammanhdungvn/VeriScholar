@@ -43,6 +43,7 @@ from api.services.feedback_service import (
     FeedbackSummary,
     build_retry_system_directive,
 )
+from api.services.graph_cache_service import get_graph_cache_service
 from api.services.graph_community_service import GraphCommunityService
 from api.services.graph_rag_router import GraphRAGRouter
 from api.services.graph_rag_service import GraphRAGService
@@ -83,6 +84,48 @@ async def get_library_graph(
     db: AsyncSession = Depends(get_db),
 ) -> LibraryGraphResponseEnvelope:
     """Retrieve full personal knowledge graph across user's persistent library papers."""
+    cache_svc = get_graph_cache_service()
+    cached = await cache_svc.get_cached_graph(
+        current_user.id,
+        folder_id,
+        include_subfolders,
+        include_benchmarks,
+    )
+    if cached is not None:
+        return LibraryGraphResponseEnvelope(
+            success=True,
+            data=LibraryGraphResponseData.model_validate(cached),
+            meta=ResponseMeta(),
+        )
+
+    doc_columns = (
+        DocumentModel.id,
+        DocumentModel.title,
+        DocumentModel.filename,
+        DocumentModel.status,
+        DocumentModel.page_count,
+        DocumentModel.folder_id,
+        DocumentModel.publication_year,
+        DocumentModel.parsed_metadata,
+    )
+    node_columns = (
+        GraphNodeModel.id,
+        GraphNodeModel.document_id,
+        GraphNodeModel.node_type,
+        GraphNodeModel.canonical_name,
+        GraphNodeModel.display_name,
+        GraphNodeModel.description,
+        GraphNodeModel.metadata_json,
+    )
+    edge_columns = (
+        GraphEdgeModel.id,
+        GraphEdgeModel.document_id,
+        GraphEdgeModel.source_node_id,
+        GraphEdgeModel.target_node_id,
+        GraphEdgeModel.edge_type,
+        GraphEdgeModel.weight,
+    )
+
     # 1. Fetch user persistent documents
     if folder_id is not None:
         from api.services.folder_service import get_descendant_folder_ids
@@ -90,19 +133,19 @@ async def get_library_graph(
         scoped_folder_ids = await get_descendant_folder_ids(
             db, current_user.id, folder_id, include_subfolders=include_subfolders
         )
-        stmt_docs = select(DocumentModel).where(
+        stmt_docs = select(*doc_columns).where(
             DocumentModel.user_id == current_user.id,
             DocumentModel.is_persistent.is_(True),
             DocumentModel.folder_id.in_(scoped_folder_ids),
         )
     else:
-        stmt_docs = select(DocumentModel).where(
+        stmt_docs = select(*doc_columns).where(
             DocumentModel.user_id == current_user.id,
             DocumentModel.is_persistent.is_(True),
         )
 
     res_docs = await db.execute(stmt_docs)
-    docs = res_docs.scalars().all()
+    docs = res_docs.all()
 
     docs_by_id = {doc.id: doc for doc in docs}
     docs_by_title = {
@@ -115,24 +158,32 @@ async def get_library_graph(
     # Empty Folder Isolation: When folder_id is supplied and has no documents,
     # immediately return empty graph payload instead of falling back to global library.
     if folder_id is not None and not doc_ids:
+        empty_payload = LibraryGraphResponseData(
+            nodes=[],
+            edges=[],
+            communities=[],
+            total_nodes=0,
+            total_edges=0,
+        )
+        await cache_svc.set_cached_graph(
+            current_user.id,
+            folder_id,
+            include_subfolders,
+            include_benchmarks,
+            empty_payload.model_dump(mode="json"),
+        )
         return LibraryGraphResponseEnvelope(
             success=True,
-            data=LibraryGraphResponseData(
-                nodes=[],
-                edges=[],
-                communities=[],
-                total_nodes=0,
-                total_edges=0,
-            ),
+            data=empty_payload,
             meta=ResponseMeta(),
         )
 
-    # 2. Fetch GraphNodeModel entries and GraphEdgeModel relations
+    # 2. Fetch GraphNodeModel entries (excluding embedding) and GraphEdgeModel relations
     if folder_id is not None:
         title_candidates = list(docs_by_title.keys()) + [
             (d.title or d.filename or "").strip() for d in docs if (d.title or d.filename)
         ]
-        stmt_direct = select(GraphNodeModel).where(
+        stmt_direct = select(GraphNodeModel.id).where(
             GraphNodeModel.user_id == current_user.id,
             (GraphNodeModel.document_id.in_(doc_ids))
             | (
@@ -143,10 +194,9 @@ async def get_library_graph(
                 )
             ),
         )
-        direct_nodes = (await db.execute(stmt_direct)).scalars().all()
-        direct_node_ids = {n.id for n in direct_nodes}
+        direct_node_ids = set((await db.execute(stmt_direct)).scalars().all())
 
-        stmt_edges = select(GraphEdgeModel).where(
+        stmt_edges = select(*edge_columns).where(
             GraphEdgeModel.user_id == current_user.id,
             (
                 (GraphEdgeModel.document_id.in_(doc_ids))
@@ -156,29 +206,29 @@ async def get_library_graph(
                 )
             ),
         )
-        raw_edges = (await db.execute(stmt_edges)).scalars().all()
+        raw_edges = (await db.execute(stmt_edges)).all()
         edge_node_ids = {e.source_node_id for e in raw_edges} | {
             e.target_node_id for e in raw_edges
         }
         allowed_node_ids = direct_node_ids | edge_node_ids
 
-        stmt_gnodes = select(GraphNodeModel).where(
+        stmt_gnodes = select(*node_columns).where(
             GraphNodeModel.user_id == current_user.id,
             GraphNodeModel.id.in_(allowed_node_ids),
         )
         res_gnodes = await db.execute(stmt_gnodes)
-        gnodes = res_gnodes.scalars().all()
+        gnodes = res_gnodes.all()
     else:
-        stmt_gnodes = select(GraphNodeModel).where(
+        stmt_gnodes = select(*node_columns).where(
             GraphNodeModel.user_id == current_user.id,
         )
         res_gnodes = await db.execute(stmt_gnodes)
-        gnodes = res_gnodes.scalars().all()
+        gnodes = res_gnodes.all()
 
-        stmt_edges = select(GraphEdgeModel).where(
+        stmt_edges = select(*edge_columns).where(
             GraphEdgeModel.user_id == current_user.id,
         )
-        raw_edges = (await db.execute(stmt_edges)).scalars().all()
+        raw_edges = (await db.execute(stmt_edges)).all()
 
     nodes_map: dict[str, LibraryGraphNode] = {}
     doc_id_to_node_id: dict[UUID, str] = {}
@@ -520,6 +570,14 @@ async def get_library_graph(
         communities=communities,
         total_nodes=len(nodes_map),
         total_edges=len(edges_list),
+    )
+
+    await cache_svc.set_cached_graph(
+        current_user.id,
+        folder_id,
+        include_subfolders,
+        include_benchmarks,
+        graph_payload.model_dump(mode="json"),
     )
 
     return LibraryGraphResponseEnvelope(
