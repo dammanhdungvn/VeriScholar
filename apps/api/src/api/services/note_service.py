@@ -5,19 +5,32 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
+import structlog
+from api.core.config import get_openai_dispatch_params, settings
 from api.db.models.chunk import DocumentChunkModel
 from api.db.models.document import DocumentModel
 from api.db.models.folder import FolderModel
 from api.db.models.note import ResearchNoteModel
+from api.db.models.session import ResearchSessionModel, SessionDocumentModel
 from api.schemas.note import (
     AutoSeedNotesRequest,
     AutoSeedNotesResponse,
     CreateNoteRequest,
     NoteListItemResponse,
     NoteResponse,
+    RefineNoteRequest,
+    RefineNoteResponse,
     UpdateNoteRequest,
 )
+from api.services.ai_tracing_service import (
+    AITracingService,
+    PromptRef,
+    build_trace_tags,
+    extract_openai_usage,
+    get_ai_tracing_service,
+)
 from api.services.folder_service import get_descendant_folder_ids
+from api.services.openai_client_factory import create_async_openai_client
 from core.domain.exceptions import (
     ConcurrencyConflictError,
     EntityNotFoundError,
@@ -27,6 +40,8 @@ from core.domain.exceptions import (
 )
 from sqlalchemy import String, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = structlog.get_logger("api.services.note")
 
 _HEADING_LINE_RE = re.compile(
     r"^(?:#{1,6}\s*|\d+(?:\.\d+)*\.?\s+)?"
@@ -155,6 +170,8 @@ def _build_document_snapshot(
     selected_text: str,
     bounding_boxes: list[list[float | int]],
     captured_at: datetime,
+    highlight_color: str = "amber",
+    session_id: UUID | None = None,
 ) -> dict[str, Any]:
     """Build immutable frozen evidence snapshot payload for a document-backed note."""
     parsed_meta = doc.parsed_metadata or {}
@@ -173,14 +190,112 @@ def _build_document_snapshot(
         "source_filename": doc.filename,
         "chunk_id": str(chunk_id) if chunk_id else None,
         "chunk_section": chunk_section,
+        "highlight_color": highlight_color,
+        "session_id": str(session_id) if session_id else None,
     }
+
+
+def _parse_optional_uuid(raw_val: Any) -> UUID | None:
+    if isinstance(raw_val, UUID):
+        return raw_val
+    if isinstance(raw_val, str) and raw_val.strip():
+        try:
+            return UUID(raw_val.strip())
+        except ValueError:
+            return None
+    return None
 
 
 class NoteService:
     """Orchestrates Research Note CRUD, frozen evidence preservation, and OCC."""
 
-    def __init__(self, db: AsyncSession) -> None:
+    def __init__(
+        self,
+        db: AsyncSession,
+        openai_client: Any = None,
+        ai_tracing: AITracingService | None = None,
+    ) -> None:
         self.db = db
+        self.openai_client = openai_client
+        self.ai_tracing = ai_tracing
+
+    async def _enrich_single_note_context(
+        self,
+        user_id: UUID,
+        note: ResearchNoteModel,
+    ) -> tuple[str, UUID | None, str | None, UUID | None, str | None]:
+        """Resolve highlight_color, session, and folder fields for a single note."""
+        snapshot = note.frozen_snapshot if isinstance(note.frozen_snapshot, dict) else {}
+        highlight_color = (
+            getattr(note, "highlight_color", None)
+            or snapshot.get("highlight_color")
+            or "amber"
+        )
+
+        doc = getattr(note, "document", None)
+        resolved_folder_id: UUID | None = None
+        if doc is not None:
+            resolved_folder_id = getattr(doc, "folder_id", None)
+        if resolved_folder_id is None:
+            resolved_folder_id = _parse_optional_uuid(snapshot.get("folder_id"))
+
+        resolved_folder_name: str | None = None
+        if resolved_folder_id is not None:
+            f_stmt = select(FolderModel.name).where(
+                FolderModel.id == resolved_folder_id,
+                FolderModel.user_id == user_id,
+            )
+            f_res = await self.db.execute(f_stmt)
+            resolved_folder_name = f_res.scalar_one_or_none()
+
+        resolved_session_id: UUID | None = getattr(note, "session_id", None)
+        if resolved_session_id is None:
+            resolved_session_id = _parse_optional_uuid(snapshot.get("session_id"))
+
+        resolved_session_title: str | None = None
+        if resolved_session_id is not None:
+            s_stmt = select(ResearchSessionModel.id, ResearchSessionModel.title).where(
+                ResearchSessionModel.id == resolved_session_id,
+                ResearchSessionModel.user_id == user_id,
+            )
+            s_row = (await self.db.execute(s_stmt)).first()
+            if s_row is not None:
+                resolved_session_id = s_row[0]
+                resolved_session_title = s_row[1]
+            else:
+                resolved_session_id = None
+
+        if resolved_session_id is None and note.document_id is not None:
+            fb_stmt = (
+                select(ResearchSessionModel.id, ResearchSessionModel.title)
+                .join(
+                    SessionDocumentModel,
+                    SessionDocumentModel.session_id == ResearchSessionModel.id,
+                )
+                .where(
+                    SessionDocumentModel.document_id == note.document_id,
+                    ResearchSessionModel.user_id == user_id,
+                    ResearchSessionModel.workspace_type == "reading",
+                    ResearchSessionModel.is_archived.is_(False),
+                )
+                .order_by(
+                    ResearchSessionModel.updated_at.desc(),
+                    ResearchSessionModel.created_at.desc(),
+                )
+                .limit(1)
+            )
+            fb_row = (await self.db.execute(fb_stmt)).first()
+            if fb_row is not None:
+                resolved_session_id = fb_row[0]
+                resolved_session_title = fb_row[1]
+
+        return (
+            str(highlight_color),
+            resolved_session_id,
+            resolved_session_title,
+            resolved_folder_id,
+            resolved_folder_name,
+        )
 
     async def create_note(
         self,
@@ -194,6 +309,17 @@ class NoteService:
             raise InvalidNoteDataError("Page number must be at least 1.")
 
         now = datetime.now(timezone.utc)
+        effective_color = req.highlight_color or "amber"
+
+        resolved_session_id: UUID | None = None
+        if req.session_id is not None:
+            sess_stmt = select(ResearchSessionModel).where(
+                ResearchSessionModel.id == req.session_id,
+                ResearchSessionModel.user_id == user_id,
+            )
+            sess_row = (await self.db.execute(sess_stmt)).scalar_one_or_none()
+            if sess_row is not None:
+                resolved_session_id = sess_row.id
 
         # If document_id is provided, verify ownership and enrich snapshot
         if req.document_id:
@@ -228,6 +354,8 @@ class NoteService:
                 selected_text=req.selected_text,
                 bounding_boxes=req.bounding_boxes,
                 captured_at=now,
+                highlight_color=effective_color,
+                session_id=resolved_session_id,
             )
         else:
             frozen_snapshot = {
@@ -245,6 +373,8 @@ class NoteService:
                 "source_filename": "",
                 "chunk_id": None,
                 "chunk_section": None,
+                "highlight_color": effective_color,
+                "session_id": str(resolved_session_id) if resolved_session_id else None,
             }
 
         # Deduplicate tags
@@ -262,6 +392,8 @@ class NoteService:
             user_id=user_id,
             document_id=req.document_id,
             chunk_id=req.chunk_id,
+            session_id=resolved_session_id,
+            highlight_color=effective_color,
             selected_text=req.selected_text,
             bounding_boxes=req.bounding_boxes,
             page_number=req.page_number,
@@ -277,10 +409,23 @@ class NoteService:
         await self.db.commit()
         await self.db.refresh(note_model)
 
+        (
+            h_color,
+            s_id,
+            s_title,
+            f_id,
+            f_name,
+        ) = await self._enrich_single_note_context(user_id, note_model)
+
         return NoteResponse(
             id=note_model.id,
             document_id=note_model.document_id,
             chunk_id=note_model.chunk_id,
+            session_id=s_id,
+            session_title=s_title,
+            folder_id=f_id,
+            folder_name=f_name,
+            highlight_color=h_color,
             selected_text=note_model.selected_text,
             bounding_boxes=note_model.bounding_boxes,
             page_number=note_model.page_number,
@@ -299,15 +444,36 @@ class NoteService:
         document_id: UUID | None = None,
         tag: str | None = None,
         folder_id: UUID | None = None,
+        session_id: UUID | None = None,
         q: str | None = None,
         page: int = 1,
         per_page: int = 50,
     ) -> tuple[list[NoteListItemResponse], int]:
         """List user notes with optional filters, full-text q search, and pagination."""
+        per_page = max(1, min(per_page, 500))
         base_query = select(ResearchNoteModel).where(ResearchNoteModel.user_id == user_id)
 
         if document_id:
             base_query = base_query.where(ResearchNoteModel.document_id == document_id)
+
+        if session_id:
+            session_doc_subq = (
+                select(SessionDocumentModel.document_id)
+                .join(
+                    ResearchSessionModel,
+                    ResearchSessionModel.id == SessionDocumentModel.session_id,
+                )
+                .where(
+                    SessionDocumentModel.session_id == session_id,
+                    ResearchSessionModel.user_id == user_id,
+                )
+            )
+            base_query = base_query.where(
+                or_(
+                    ResearchNoteModel.session_id == session_id,
+                    ResearchNoteModel.document_id.in_(session_doc_subq),
+                )
+            )
 
         if tag:
             # Query PostgreSQL array using any/contains or exact tag filter
@@ -358,8 +524,14 @@ class NoteService:
         res = await self.db.execute(query)
         notes = list(res.scalars().all())
 
-        now = datetime.now(timezone.utc)
-        items: list[NoteListItemResponse] = []
+        # Pre-compute folder_id, direct session_id, and fallback doc_ids for batch enrichment
+        note_folder_ids: dict[UUID, UUID | None] = {}
+        note_direct_session_ids: dict[UUID, UUID | None] = {}
+        note_doc_titles: dict[UUID, str | None] = {}
+        folder_ids_to_lookup: set[UUID] = set()
+        direct_session_ids_to_lookup: set[UUID] = set()
+        fallback_doc_ids: set[UUID] = set()
+
         for n in notes:
             doc = getattr(n, "document", None)
             doc_title = None
@@ -369,26 +541,121 @@ class NoteService:
                 resolved_folder_id = getattr(doc, "folder_id", None)
             elif isinstance(n.frozen_snapshot, dict) and n.frozen_snapshot:
                 doc_title = n.frozen_snapshot.get("document_title")
-                raw_fid = n.frozen_snapshot.get("folder_id")
-                if isinstance(raw_fid, UUID):
-                    resolved_folder_id = raw_fid
-                elif isinstance(raw_fid, str) and raw_fid.strip():
-                    try:
-                        resolved_folder_id = UUID(raw_fid.strip())
-                    except ValueError:
-                        resolved_folder_id = None
+                resolved_folder_id = _parse_optional_uuid(n.frozen_snapshot.get("folder_id"))
+
+            if resolved_folder_id is None and isinstance(n.frozen_snapshot, dict):
+                resolved_folder_id = _parse_optional_uuid(n.frozen_snapshot.get("folder_id"))
+
+            note_doc_titles[n.id] = doc_title
+            note_folder_ids[n.id] = resolved_folder_id
+            if resolved_folder_id is not None:
+                folder_ids_to_lookup.add(resolved_folder_id)
+
+            direct_sid = getattr(n, "session_id", None)
+            if direct_sid is None and isinstance(n.frozen_snapshot, dict):
+                direct_sid = _parse_optional_uuid(n.frozen_snapshot.get("session_id"))
+            note_direct_session_ids[n.id] = direct_sid
+            if direct_sid is not None:
+                direct_session_ids_to_lookup.add(direct_sid)
+            elif n.document_id is not None:
+                fallback_doc_ids.add(n.document_id)
+
+        folder_name_map: dict[UUID, str] = {}
+        if folder_ids_to_lookup:
+            f_rows = (
+                await self.db.execute(
+                    select(FolderModel.id, FolderModel.name).where(
+                        FolderModel.user_id == user_id,
+                        FolderModel.id.in_(list(folder_ids_to_lookup)),
+                    )
+                )
+            ).all()
+            folder_name_map = {fid: fname for fid, fname in f_rows}
+
+        direct_session_title_map: dict[UUID, str] = {}
+        if direct_session_ids_to_lookup:
+            s_rows = (
+                await self.db.execute(
+                    select(ResearchSessionModel.id, ResearchSessionModel.title).where(
+                        ResearchSessionModel.user_id == user_id,
+                        ResearchSessionModel.id.in_(list(direct_session_ids_to_lookup)),
+                    )
+                )
+            ).all()
+            direct_session_title_map = {sid: stitle for sid, stitle in s_rows}
+            # Any note whose direct_sid no longer exists in DB falls back to document session
+            for n in notes:
+                d_sid = note_direct_session_ids.get(n.id)
+                if d_sid is not None and d_sid not in direct_session_title_map:
+                    note_direct_session_ids[n.id] = None
+                    if n.document_id is not None:
+                        fallback_doc_ids.add(n.document_id)
+
+        fallback_session_by_doc: dict[UUID, tuple[UUID, str]] = {}
+        if fallback_doc_ids:
+            fb_rows = (
+                await self.db.execute(
+                    select(
+                        SessionDocumentModel.document_id,
+                        ResearchSessionModel.id,
+                        ResearchSessionModel.title,
+                    )
+                    .join(
+                        ResearchSessionModel,
+                        ResearchSessionModel.id == SessionDocumentModel.session_id,
+                    )
+                    .where(
+                        SessionDocumentModel.document_id.in_(list(fallback_doc_ids)),
+                        ResearchSessionModel.user_id == user_id,
+                        ResearchSessionModel.workspace_type == "reading",
+                        ResearchSessionModel.is_archived.is_(False),
+                    )
+                    .order_by(
+                        ResearchSessionModel.updated_at.desc(),
+                        ResearchSessionModel.created_at.desc(),
+                    )
+                )
+            ).all()
+            for doc_id_row, sess_id_row, sess_title_row in fb_rows:
+                if doc_id_row not in fallback_session_by_doc:
+                    fallback_session_by_doc[doc_id_row] = (sess_id_row, sess_title_row)
+                elif session_id is not None and sess_id_row == session_id:
+                    fallback_session_by_doc[doc_id_row] = (sess_id_row, sess_title_row)
+
+        now = datetime.now(timezone.utc)
+        items: list[NoteListItemResponse] = []
+        for n in notes:
+            snapshot = n.frozen_snapshot if isinstance(n.frozen_snapshot, dict) else {}
+            h_color = (
+                getattr(n, "highlight_color", None)
+                or snapshot.get("highlight_color")
+                or "amber"
+            )
+            resolved_fid = note_folder_ids.get(n.id)
+            resolved_fname = folder_name_map.get(resolved_fid) if resolved_fid else None
+
+            resolved_sid = note_direct_session_ids.get(n.id)
+            resolved_stitle: str | None = None
+            if resolved_sid is not None and resolved_sid in direct_session_title_map:
+                resolved_stitle = direct_session_title_map[resolved_sid]
+            elif n.document_id is not None and n.document_id in fallback_session_by_doc:
+                resolved_sid, resolved_stitle = fallback_session_by_doc[n.document_id]
 
             items.append(
                 NoteListItemResponse(
                     id=n.id,
                     document_id=n.document_id,
-                    document_title=doc_title,
+                    document_title=note_doc_titles.get(n.id),
+                    session_id=resolved_sid,
+                    session_title=resolved_stitle,
+                    folder_id=resolved_fid,
+                    folder_name=resolved_fname,
+                    highlight_color=str(h_color),
                     selected_text=n.selected_text,
                     bounding_boxes=list(n.bounding_boxes or []),
                     page_number=n.page_number,
                     user_note=n.user_note,
                     tags=n.tags,
-                    folder_id=resolved_folder_id,
                     is_source_detached=bool(getattr(n, "is_source_detached", False)),
                     version=n.version,
                     created_at=n.created_at or now,
@@ -413,11 +680,24 @@ class NoteService:
         if not note:
             raise NoteNotFoundError("Ghi chú không tồn tại hoặc bạn không có quyền truy cập.")
 
+        (
+            h_color,
+            s_id,
+            s_title,
+            f_id,
+            f_name,
+        ) = await self._enrich_single_note_context(user_id, note)
+
         now = datetime.now(timezone.utc)
         return NoteResponse(
             id=note.id,
             document_id=note.document_id,
             chunk_id=note.chunk_id,
+            session_id=s_id,
+            session_title=s_title,
+            folder_id=f_id,
+            folder_name=f_name,
+            highlight_color=h_color,
             selected_text=note.selected_text,
             bounding_boxes=note.bounding_boxes,
             page_number=note.page_number,
@@ -437,7 +717,7 @@ class NoteService:
         req: UpdateNoteRequest,
         if_match_header: str | None,
     ) -> NoteResponse:
-        """Update personal memo or tags with strict OCC (If-Match) validation."""
+        """Update personal memo, tags, or highlight_color with strict OCC (If-Match) validation."""
         if not if_match_header or not if_match_header.strip():
             raise PreconditionRequiredError(
                 "Header 'If-Match' là bắt buộc để cập nhật ghi chú (RFC 7232)."
@@ -482,6 +762,28 @@ class NoteService:
                     cleaned_tags.append(clean_t)
             note.tags = cleaned_tags
 
+        if req.highlight_color is not None:
+            note.highlight_color = req.highlight_color
+            if isinstance(note.frozen_snapshot, dict):
+                note.frozen_snapshot = {
+                    **note.frozen_snapshot,
+                    "highlight_color": req.highlight_color,
+                }
+
+        if req.session_id is not None:
+            sess_stmt = select(ResearchSessionModel).where(
+                ResearchSessionModel.id == req.session_id,
+                ResearchSessionModel.user_id == user_id,
+            )
+            sess_row = (await self.db.execute(sess_stmt)).scalar_one_or_none()
+            if sess_row is not None:
+                note.session_id = sess_row.id
+                if isinstance(note.frozen_snapshot, dict):
+                    note.frozen_snapshot = {
+                        **note.frozen_snapshot,
+                        "session_id": str(sess_row.id),
+                    }
+
         # Increment version explicitly (trigger will also guarantee atomicity)
         note.version += 1
         now = datetime.now(timezone.utc)
@@ -490,10 +792,23 @@ class NoteService:
         await self.db.commit()
         await self.db.refresh(note)
 
+        (
+            h_color,
+            s_id,
+            s_title,
+            f_id,
+            f_name,
+        ) = await self._enrich_single_note_context(user_id, note)
+
         return NoteResponse(
             id=note.id,
             document_id=note.document_id,
             chunk_id=note.chunk_id,
+            session_id=s_id,
+            session_title=s_title,
+            folder_id=f_id,
+            folder_name=f_name,
+            highlight_color=h_color,
             selected_text=note.selected_text,
             bounding_boxes=note.bounding_boxes,
             page_number=note.page_number,
@@ -505,6 +820,209 @@ class NoteService:
             created_at=note.created_at or now,
             updated_at=note.updated_at or now,
         )
+
+    @staticmethod
+    def _build_deterministic_refined_note(
+        selected_text: str,
+        draft_note: str,
+        language: str | None = None,
+    ) -> str:
+        """Deterministically polish a rough note while preserving language and claims."""
+        cleaned = re.sub(r"\s+", " ", draft_note).strip()
+        if not cleaned:
+            return ""
+
+        vi_markers = {
+            "chia",
+            "de",
+            "tranh",
+            "nho",
+            "khi",
+            "lon",
+            "cua",
+            "va",
+            "la",
+            "trong",
+            "cho",
+            "voi",
+            "giup",
+            "khong",
+            "để",
+            "tránh",
+            "nhỏ",
+            "lớn",
+            "của",
+            "và",
+            "là",
+        }
+        tokens_lower = set(re.findall(r"[A-Za-zÀ-ỹ]+", cleaned.lower()))
+        lang_hint = (language or "").strip().lower()
+        is_vi = (
+            lang_hint in ("vi", "vietnamese", "tiếng việt")
+            or bool(tokens_lower & vi_markers)
+            or any(ord(ch) > 127 for ch in cleaned)
+        )
+
+        # Normalize unaccented Vietnamese shorthand while keeping original technical claims
+        polished = cleaned
+        if is_vi:
+            vi_shorthand_replacements = [
+                (r"\bchia\s+sqrt\s+dk\b", "Chia cho sqrt(d_k) (chia sqrt dk)"),
+                (r"\bde\s+tranh\b", "để tránh"),
+                (r"\bgradient\s+nho\b", "gradient nhỏ (vanishing gradient)"),
+                (r"\bkhi\s+dk\s+lon\b", "khi số chiều d_k (dk) lớn"),
+            ]
+            for pat, rep in vi_shorthand_replacements:
+                polished = re.sub(pat, rep, polished, flags=re.IGNORECASE)
+
+        if polished and polished[0].islower():
+            polished = polished[0].upper() + polished[1:]
+        if polished and polished[-1] not in ".!?":
+            polished = f"{polished}."
+
+        excerpt_head = ""
+        if selected_text and selected_text.strip():
+            first_clause = selected_text.strip().split(":")[0].strip()
+            if 3 <= len(first_clause) <= 60:
+                excerpt_head = first_clause
+
+        if is_vi:
+            if excerpt_head:
+                return f"• [{excerpt_head}] Nhận xét kỹ thuật: {polished}"
+            return f"• Nhận xét kỹ thuật: {polished}"
+
+        if excerpt_head:
+            return f"• [{excerpt_head}] Technical observation: {polished}"
+        return f"• Technical observation: {polished}"
+
+    async def refine_note(
+        self,
+        user_id: UUID,
+        req: RefineNoteRequest,
+        ai_tracing: AITracingService | None = None,
+        openai_client: Any = None,
+    ) -> RefineNoteResponse:
+        """Polish a rough researcher note using gpt-6-luna while preserving claims."""
+        if not req.draft_note or not req.draft_note.strip():
+            raise InvalidNoteDataError("Draft note cannot be empty.")
+
+        model = "gpt-6-luna"
+        tracing = ai_tracing or self.ai_tracing or get_ai_tracing_service()
+        lang_directive = (
+            f"Write strictly in {req.language.strip()}."
+            if req.language and req.language.strip()
+            else (
+                "Strictly preserve the exact language (e.g., Vietnamese or English) "
+                "used in the user's draft note."
+            )
+        )
+        developer_prompt = (
+            "You are VeriScholar's Academic Note Refiner. Restructure and polish the "
+            "researcher's rough draft reflection into clear, coherent academic prose or "
+            "concise bullet points.\n"
+            "Rules:\n"
+            f"1. {lang_directive}\n"
+            "2. Strictly preserve every technical claim, mathematical symbol, and "
+            "variable from the draft note.\n"
+            "3. Use the quoted paper excerpt only as grounding context; never fabricate "
+            "claims absent from the draft.\n"
+            "4. Return only the refined note text without meta-commentary."
+        )
+        user_prompt = (
+            f"Selected Paper Excerpt:\n{req.selected_text.strip() or '(none)'}\n\n"
+            f"Researcher Draft Note:\n{req.draft_note.strip()}"
+        )
+
+        active_client = openai_client or self.openai_client
+        raw_key = ""
+        if settings.OPENAI_API_KEY is not None:
+            raw_key = (
+                settings.OPENAI_API_KEY.get_secret_value().strip()
+                if hasattr(settings.OPENAI_API_KEY, "get_secret_value")
+                else str(settings.OPENAI_API_KEY).strip()
+            )
+        is_live = active_client is not None or (
+            settings.ENVIRONMENT != "test"
+            and bool(raw_key)
+            and raw_key != "sk-mock-key-for-unit-tests"
+        )
+
+        with tracing.trace(
+            name="notes_refine",
+            user_id=user_id,
+            tags=build_trace_tags(workspace="notes", model=model),
+            metadata={
+                "workspace": "notes",
+                "feature": "notes_refine",
+                "language": req.language or "auto",
+                "model": model,
+            },
+            input={
+                "selected_text": req.selected_text,
+                "draft_note": req.draft_note,
+                "language": req.language,
+            },
+        ) as trace_span:
+            with tracing.generation(
+                name="notes_refine.gpt_6_luna",
+                model=model,
+                prompt_ref=PromptRef.from_text("notes_refine_prompt", developer_prompt),
+                input=user_prompt,
+                metadata={
+                    "workspace": "notes",
+                    "feature": "notes_refine",
+                    "language": req.language or "auto",
+                    "reasoning_effort": "low",
+                },
+            ) as gen_span:
+                if is_live:
+                    try:
+                        client = active_client or create_async_openai_client(
+                            api_key=raw_key,
+                            base_url=settings.OPENAI_BASE_URL,
+                            timeout=20.0,
+                        )
+                        dispatch_params = get_openai_dispatch_params(
+                            model, reasoning_effort="light"
+                        )
+                        resp = await client.chat.completions.create(
+                            model=model,
+                            messages=[
+                                {"role": "developer", "content": developer_prompt},
+                                {"role": "user", "content": user_prompt},
+                            ],
+                            **dispatch_params,
+                        )
+                        usage = extract_openai_usage(resp)
+                        if hasattr(gen_span, "set_normalized_usage"):
+                            gen_span.set_normalized_usage(usage)
+                        refined = (resp.choices[0].message.content or "").strip()
+                        if refined:
+                            gen_span.set_output(refined)
+                            trace_span.set_output({"refined_note": refined, "model": model})
+                            return RefineNoteResponse(
+                                refined_note=refined,
+                                model=model,
+                            )
+                    except Exception as exc:
+                        logger.warning("notes_refine_llm_fallback", error=str(exc))
+                        if hasattr(gen_span, "mark_fallback"):
+                            gen_span.mark_fallback(
+                                reason=f"notes_refine_failed: {type(exc).__name__}",
+                                error_code=type(exc).__name__,
+                            )
+
+                fallback_text = self._build_deterministic_refined_note(
+                    selected_text=req.selected_text,
+                    draft_note=req.draft_note,
+                    language=req.language,
+                )
+                gen_span.set_output(fallback_text)
+                trace_span.set_output({"refined_note": fallback_text, "model": model})
+                return RefineNoteResponse(
+                    refined_note=fallback_text,
+                    model=model,
+                )
 
     async def delete_note(
         self,

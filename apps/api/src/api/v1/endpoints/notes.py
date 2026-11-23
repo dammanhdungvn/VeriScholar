@@ -25,6 +25,8 @@ from api.schemas.note import (
     NoteListItemResponse,
     NoteResponse,
     NoteSynthesisResponse,
+    RefineNoteRequest,
+    RefineNoteResponse,
     SynthesizeNotesRequest,
     UpdateNoteRequest,
 )
@@ -317,22 +319,24 @@ async def list_notes(
     document_id: UUID | None = Query(None, description="Lọc theo ID tài liệu"),
     tag: str | None = Query(None, description="Lọc theo thẻ học thuật"),
     folder_id: UUID | None = Query(None, description="Lọc theo ID thư mục chứa tài liệu"),
+    session_id: UUID | None = Query(None, description="Lọc theo ID phiên đọc (Reading Project)"),
     q: str | None = Query(
         default=None,
         max_length=200,
         description="Tìm kiếm toàn văn trong trích dẫn, ghi chú, tên bài báo hoặc thẻ",
     ),
     page: int = Query(1, ge=1, description="Số trang (1-indexed)"),
-    per_page: int = Query(50, ge=1, le=100, description="Số mục trên mỗi trang"),
+    per_page: int = Query(50, ge=1, le=500, description="Số mục trên mỗi trang (tối đa 500)"),
     current_user: UserModel = Depends(get_current_user),
     note_service: NoteService = Depends(get_note_service),
 ) -> PaginatedResponseEnvelope[NoteListItemResponse]:
-    """Retrieve user research notes collection filtered by document, tag, folder, or query."""
+    """Retrieve user research notes filtered by document, tag, folder, session, or query."""
     items, total = await note_service.list_notes(
         user_id=current_user.id,
         document_id=document_id,
         tag=tag,
         folder_id=folder_id,
+        session_id=session_id,
         q=q,
         page=page,
         per_page=per_page,
@@ -425,6 +429,40 @@ async def auto_seed_notes(
 ) -> SingleResponseEnvelope[AutoSeedNotesResponse]:
     """Seed grounded research notes from real chunks of the user's persistent papers."""
     data = await note_service.auto_seed_notes(user_id=current_user.id, req=payload)
+    return SingleResponseEnvelope(data=data, meta=ResponseMeta())
+
+
+# ==============================================================================
+# 17d. POST /api/v1/notes:refine (Chuẩn hóa ghi chú nghiên cứu với gpt-6-luna)
+# ==============================================================================
+@router.post(
+    ":refine",
+    status_code=status.HTTP_200_OK,
+    response_model=SingleResponseEnvelope[RefineNoteResponse],
+    summary="# 17d. Chuẩn hóa & đánh bóng ghi chú nháp của nhà nghiên cứu (gpt-6-luna)",
+    responses={
+        200: {"description": "Chuẩn hóa ghi chú thành công, giữ nguyên ngôn ngữ và nhận định."},
+        400: {"model": ErrorResponse, "description": "Nội dung ghi chú nháp không hợp lệ."},
+        422: {"model": ErrorResponse, "description": "Tham số đầu vào không hợp lệ."},
+    },
+)
+async def refine_note(
+    payload: RefineNoteRequest,
+    current_user: UserModel = Depends(get_current_user),
+    note_service: NoteService = Depends(get_note_service),
+) -> SingleResponseEnvelope[RefineNoteResponse]:
+    """Refine a rough user note into clear academic prose/bullets using gpt-6-luna."""
+    try:
+        data = await note_service.refine_note(user_id=current_user.id, req=payload)
+    except InvalidNoteDataError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "INVALID_NOTE_DATA",
+                "message": str(e),
+                "action": "Provide a non-empty draft_note.",
+            },
+        )
     return SingleResponseEnvelope(data=data, meta=ResponseMeta())
 
 

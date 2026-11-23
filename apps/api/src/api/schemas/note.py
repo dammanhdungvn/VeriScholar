@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+HighlightColor = Literal["amber", "emerald", "sky", "rose"]
+
 
 class CreateNoteRequest(BaseModel):
     """Payload for saving an academic quotation and personal memo to notebook."""
@@ -19,6 +21,10 @@ class CreateNoteRequest(BaseModel):
     chunk_id: UUID | None = Field(
         default=None,
         description="Optional UUID of the matching document chunk.",
+    )
+    session_id: UUID | None = Field(
+        default=None,
+        description="Optional UUID of the reading project session.",
     )
     selected_text: str = Field(
         ...,
@@ -46,10 +52,14 @@ class CreateNoteRequest(BaseModel):
         description="Semantic or academic category tags.",
         examples=[["methodology", "core-formula"]],
     )
+    highlight_color: HighlightColor | None = Field(
+        default="amber",
+        description="Highlight color swatch token (amber, emerald, sky, rose).",
+    )
 
 
 class UpdateNoteRequest(BaseModel):
-    """Payload for modifying a note's personal memo or tags (OCC protected)."""
+    """Payload for modifying a note's personal memo, tags, or highlight color (OCC protected)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -61,6 +71,14 @@ class UpdateNoteRequest(BaseModel):
         default=None,
         description="Updated tags list.",
     )
+    highlight_color: HighlightColor | None = Field(
+        default=None,
+        description="Updated highlight color swatch token (amber, emerald, sky, rose).",
+    )
+    session_id: UUID | None = Field(
+        default=None,
+        description="Optional updated reading project session UUID.",
+    )
 
 
 class NoteResponse(BaseModel):
@@ -71,6 +89,11 @@ class NoteResponse(BaseModel):
     id: UUID
     document_id: UUID | None = None
     chunk_id: UUID | None = None
+    session_id: UUID | None = None
+    session_title: str | None = None
+    folder_id: UUID | None = None
+    folder_name: str | None = None
+    highlight_color: str = "amber"
     selected_text: str
     bounding_boxes: list[list[float | int]] = Field(default_factory=list)
     page_number: int
@@ -91,16 +114,49 @@ class NoteListItemResponse(BaseModel):
     id: UUID
     document_id: UUID | None = None
     document_title: str | None = None
+    session_id: UUID | None = None
+    session_title: str | None = None
+    folder_id: UUID | None = None
+    folder_name: str | None = None
+    highlight_color: str = "amber"
     selected_text: str
     bounding_boxes: list[list[float | int]] = Field(default_factory=list)
     page_number: int
     user_note: str | None = None
     tags: list[str] = Field(default_factory=list)
-    folder_id: UUID | None = None
     is_source_detached: bool = False
     version: int = 1
     created_at: datetime
     updated_at: datetime
+
+
+class RefineNoteRequest(BaseModel):
+    """Payload for polishing a rough researcher note while preserving language and claims."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    selected_text: str = Field(
+        default="",
+        description="Quoted excerpt from the paper providing context for the note.",
+    )
+    draft_note: str = Field(
+        ...,
+        min_length=1,
+        max_length=8000,
+        description="Rough personal note or reflection to refine.",
+    )
+    language: str | None = Field(
+        default=None,
+        max_length=32,
+        description="Optional language override; defaults to preserving the draft note's language.",
+    )
+
+
+class RefineNoteResponse(BaseModel):
+    """Polished researcher note returned by POST /api/v1/notes:refine."""
+
+    refined_note: str
+    model: str = "gpt-6-luna"
 
 
 NoteSynthesisMode = Literal[

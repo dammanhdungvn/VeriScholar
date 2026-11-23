@@ -410,6 +410,21 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                             ));
                     END IF;
 
+                    -- research_notes upgrades (highlight_color & session_id)
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.tables 
+                        WHERE table_name = 'research_notes'
+                    ) THEN
+                        ALTER TABLE research_notes 
+                        ADD COLUMN IF NOT EXISTS highlight_color VARCHAR(24) DEFAULT 'amber';
+                        ALTER TABLE research_notes 
+                        ADD COLUMN IF NOT EXISTS session_id UUID NULL
+                            REFERENCES research_sessions(id) ON DELETE SET NULL;
+
+                        CREATE INDEX IF NOT EXISTS ix_research_notes_session_id
+                        ON research_notes (session_id);
+                    END IF;
+
                     -- Triggers for research_notes
                     IF NOT EXISTS (
                         SELECT 1 FROM pg_trigger WHERE tgname = 'trg_research_notes_occ'
