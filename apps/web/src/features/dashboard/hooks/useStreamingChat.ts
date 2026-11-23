@@ -13,6 +13,13 @@ import {
   normalizeQuotesMetadata,
   type QueuedQuoteItem,
 } from "@/components/shared/chat";
+import {
+  createSafeObjectUrl,
+  mergeAttachmentMetadataWithPreviews,
+  normalizeAttachmentsMetadata,
+  uploadImageAttachment,
+  type UploadedAttachmentItem,
+} from "@/features/attachments/api/attachmentsApi";
 import { useReaderStore } from "@/features/reader/stores/useReaderStore";
 import { useDashboardStore } from "../stores/useDashboardStore";
 
@@ -21,6 +28,7 @@ export interface SendMessageOptions {
   targetSessionId?: string;
   feedbackContext?: FeedbackContextPayload | null;
   quotes?: QueuedQuoteItem[];
+  images?: File[];
 }
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
@@ -165,8 +173,14 @@ export function useStreamingChat({
         optionsObj?.quotes && optionsObj.quotes.length > 0
           ? optionsObj.quotes
           : undefined;
+      const images =
+        optionsObj?.images && optionsObj.images.length > 0
+          ? optionsObj.images
+          : undefined;
 
-      const textToSend = (explicitPrompt ?? inputText).trim();
+      const textToSend =
+        (explicitPrompt ?? inputText).trim() ||
+        (images ? "Analyze this uploaded image or formula." : "");
       if (!textToSend || isGenerating) return;
 
       if (!feedbackContext) {
@@ -179,12 +193,29 @@ export function useStreamingChat({
       const userMsgId = `user-${Date.now()}`;
       const assistantMsgId = `asst-${Date.now()}`;
 
+      const optimisticAttachments: UploadedAttachmentItem[] | undefined = images
+        ? images.map((file, idx) => ({
+            id: `pending-att-${Date.now()}-${idx}`,
+            filename: file.name,
+            mime_type: file.type || "image/png",
+            size_bytes: file.size,
+            url: "",
+            previewUrl: createSafeObjectUrl(file),
+          }))
+        : undefined;
+
       const userMessage: ChatMessage = {
         id: userMsgId,
         session_id: effectiveSessionId ?? "session-default",
         role: "user",
         content: textToSend,
         ...(quotes ? { quotes, quotes_metadata: quotes } : {}),
+        ...(optimisticAttachments
+          ? {
+              attachments: optimisticAttachments,
+              attachments_metadata: optimisticAttachments,
+            }
+          : {}),
         created_at: new Date().toISOString(),
       };
 
@@ -235,6 +266,51 @@ export function useStreamingChat({
         return;
       }
 
+      // Upload any staged images before opening the chat SSE stream
+      let uploadedAttachments: UploadedAttachmentItem[] = [];
+      let attachmentIds: string[] = [];
+      if (images && images.length > 0) {
+        try {
+          uploadedAttachments = await Promise.all(
+            images.map((file) => uploadImageAttachment(file, "reading"))
+          );
+          attachmentIds = uploadedAttachments.map((a) => a.id);
+          const mergedOptimistic = mergeAttachmentMetadataWithPreviews(
+            uploadedAttachments,
+            optimisticAttachments
+          );
+          if (mergedOptimistic) {
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === userMsgId
+                  ? {
+                      ...msg,
+                      attachments: mergedOptimistic,
+                      attachments_metadata: mergedOptimistic,
+                    }
+                  : msg
+              )
+            );
+          }
+        } catch (uploadErr) {
+          console.error("Failed to upload image attachment:", uploadErr);
+          setIsGenerating(false);
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === assistantMsgId
+                ? {
+                    ...msg,
+                    content:
+                      "Failed to upload image attachment. Please check the file format (PNG/JPEG/WEBP, <= 10 MB) and try again.",
+                    is_streaming: false,
+                  }
+                : msg
+            )
+          );
+          return;
+        }
+      }
+
       // Real SSE Stream via @microsoft/fetch-event-source
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -256,6 +332,7 @@ export function useStreamingChat({
       let streamFinished = false;
       let serverTurnId: string | null = null;
       let followUpSuggestions: string[] | undefined;
+      let doneAttachmentsMetadata: UploadedAttachmentItem[] | undefined;
 
       const finishStream = (promoteServerTurnId = false) => {
         if (streamFinished) return;
@@ -273,23 +350,37 @@ export function useStreamingChat({
         const finalTurnId = promoteServerTurnId ? serverTurnId : null;
 
         setMessages((prev) =>
-          prev.map((msg) =>
-            msg.id === assistantMsgId
-              ? {
-                  ...msg,
-                  id: finalTurnId || msg.id,
-                  turn_id: finalTurnId ?? msg.turn_id,
-                  is_streaming: false,
-                  citations: citationsList.length > 0 ? citationsList : msg.citations,
-                  thought_duration_seconds:
-                    msg.thought_duration_seconds ?? latestThoughtDurationRef.current,
-                  followUpSuggestions: followUpSuggestions ?? msg.followUpSuggestions,
-                  follow_up_suggestions: followUpSuggestions ?? msg.follow_up_suggestions,
-                }
-              : msg.is_streaming
-              ? { ...msg, is_streaming: false }
-              : msg
-          )
+          prev.map((msg) => {
+            if (msg.id === userMsgId && doneAttachmentsMetadata) {
+              const mergedUserAtts = mergeAttachmentMetadataWithPreviews(
+                doneAttachmentsMetadata,
+                msg.attachments ?? msg.attachments_metadata ?? optimisticAttachments
+              );
+              return {
+                ...msg,
+                ...(mergedUserAtts
+                  ? {
+                      attachments: mergedUserAtts,
+                      attachments_metadata: mergedUserAtts,
+                    }
+                  : {}),
+              };
+            }
+            if (msg.id === assistantMsgId) {
+              return {
+                ...msg,
+                id: finalTurnId || msg.id,
+                turn_id: finalTurnId ?? msg.turn_id,
+                is_streaming: false,
+                citations: citationsList.length > 0 ? citationsList : msg.citations,
+                thought_duration_seconds:
+                  msg.thought_duration_seconds ?? latestThoughtDurationRef.current,
+                followUpSuggestions: followUpSuggestions ?? msg.followUpSuggestions,
+                follow_up_suggestions: followUpSuggestions ?? msg.follow_up_suggestions,
+              };
+            }
+            return msg.is_streaming ? { ...msg, is_streaming: false } : msg;
+          })
         );
         setIsGenerating(false);
       };
@@ -319,6 +410,7 @@ export function useStreamingChat({
             ...(focusedDocumentId ? { focused_document_id: focusedDocumentId } : {}),
             ...(feedbackContext ? { feedback_context: feedbackContext } : {}),
             ...(quotes ? { quotes } : {}),
+            ...(attachmentIds.length > 0 ? { attachment_ids: attachmentIds } : {}),
           }),
           signal: controller.signal,
           openWhenHidden: true,
@@ -367,6 +459,12 @@ export function useStreamingChat({
                 );
                 if (parsedFollowUps) {
                   followUpSuggestions = parsedFollowUps;
+                }
+                const parsedAttachments = normalizeAttachmentsMetadata(
+                  parsed.attachments_metadata ?? parsed.data?.attachments_metadata
+                );
+                if (parsedAttachments) {
+                  doneAttachmentsMetadata = parsedAttachments;
                 }
                 finishStream(true);
                 controller.abort();
@@ -513,6 +611,9 @@ export function useStreamingChat({
           const mappedMessages: ChatMessage[] = [];
           for (const turn of response.data) {
             const hydratedQuotes = normalizeQuotesMetadata(turn.quotes_metadata);
+            const hydratedAttachments = normalizeAttachmentsMetadata(
+              turn.attachments_metadata
+            );
             mappedMessages.push({
               id: `${turn.id}-q`,
               session_id: turn.session_id,
@@ -520,6 +621,12 @@ export function useStreamingChat({
               content: turn.question,
               ...(hydratedQuotes
                 ? { quotes: hydratedQuotes, quotes_metadata: hydratedQuotes }
+                : {}),
+              ...(hydratedAttachments
+                ? {
+                    attachments: hydratedAttachments,
+                    attachments_metadata: hydratedAttachments,
+                  }
                 : {}),
               created_at: turn.created_at,
             });

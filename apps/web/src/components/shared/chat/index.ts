@@ -99,5 +99,11 @@ export {
   type QuoteChipsBarProps,
 } from "./QuoteChipsBar";
 
+export {
+  AttachmentChipsBar,
+  type AttachmentChipsBarProps,
+} from "./AttachmentChipsBar";
+
+
 
 

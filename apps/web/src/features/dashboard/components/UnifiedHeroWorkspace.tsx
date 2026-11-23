@@ -19,12 +19,14 @@ import { ScholarlySkeletonList } from "@/features/discovery/components/Scholarly
 import { discoveryApi, type ScholarlyPaper } from "@/features/discovery/api/discoveryApi";
 import { parseScholarlyInput } from "@/features/discovery/lib/urlGuardrail";
 import { compareScholarlyPriority } from "@/features/discovery/lib/scholarlyRanking";
-import type { ReasoningEffortLevel } from "@/features/dashboard/stores/useDashboardStore";
 
 interface UnifiedHeroWorkspaceProps {
   inputText: string;
   onChangeText: (text: string) => void;
-  onSendChat: (text: string, reasoningEffort?: ReasoningEffortLevel) => void;
+  onSendChat: (
+    text: string,
+    options?: { images?: File[] }
+  ) => void;
   onSendChatWithFiles?: (prompt: string, files: File[]) => void;
   onIngestFile: (file: File) => void | Promise<void>;
   onOpenPaper: (paper: ScholarlyPaper) => void | Promise<void>;
@@ -203,14 +205,17 @@ export function UnifiedHeroWorkspace({
     }
   }, [tabParam, queryParam, inputText, onChangeText, executeSearch]);
 
-  const handleSend = (textToSend?: string) => {
+  const handleSend = (
+    textToSend?: string,
+    options?: { images?: File[] }
+  ) => {
     const text = textToSend || inputText;
-    if (!text.trim()) return;
+    if (!text.trim() && !(options?.images && options.images.length > 0)) return;
 
     if (mode === "search") {
       executeSearch(text, true);
     } else {
-      onSendChat(text);
+      onSendChat(text || "Analyze this uploaded image or formula.", options);
     }
   };
 

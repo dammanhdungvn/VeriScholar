@@ -1,5 +1,21 @@
-import React, { useState, useRef, useEffect, type KeyboardEvent } from "react";
-import { ArrowUp, Loader2, ChevronDown, Brain, Sparkles, X } from "lucide-react";
+import React, {
+  useState,
+  useRef,
+  useEffect,
+  type KeyboardEvent,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
+} from "react";
+import {
+  ArrowUp,
+  Loader2,
+  ChevronDown,
+  Brain,
+  Sparkles,
+  X,
+  ImagePlus,
+} from "lucide-react";
 import {
   ModelSelectorPopover,
   getModelDisplayName,
@@ -7,12 +23,19 @@ import {
 import { ReasoningPopover } from "@/features/dashboard/components/ReasoningPopover";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 import {
+  IMAGE_ACCEPT_ATTRIBUTE,
+  appendStagedImages,
+  extractImageFilesFromClipboard,
+  isValidImageFile,
+} from "@/features/attachments/api/attachmentsApi";
+import {
   ComposerCommandMenu,
   extractMentionsFromText,
   type ComposerSkillItem,
   type ComposerMentionItem,
 } from "./ComposerCommandMenu";
 import { QuoteChipsBar, type QueuedQuoteItem } from "./QuoteChipsBar";
+import { AttachmentChipsBar } from "./AttachmentChipsBar";
 import { cn } from "@/lib/utils";
 
 export interface UnifiedAssistantComposerProps {
@@ -24,6 +47,7 @@ export interface UnifiedAssistantComposerProps {
       activeSkill?: string | null;
       mentions?: string[];
       quotes?: QueuedQuoteItem[];
+      images?: File[];
     }
   ) => void;
   isGenerating?: boolean;
@@ -55,6 +79,10 @@ export interface UnifiedAssistantComposerProps {
   queuedQuotes?: QueuedQuoteItem[];
   onRemoveQuote?: (id: string) => void;
   onQuoteClick?: (quote: QueuedQuoteItem) => void;
+
+  // Vision image/formula attachments
+  stagedImages?: File[];
+  onChangeImages?: (files: File[]) => void;
 }
 
 export function UnifiedAssistantComposer({
@@ -86,20 +114,91 @@ export function UnifiedAssistantComposer({
   queuedQuotes,
   onRemoveQuote,
   onQuoteClick,
+  stagedImages: controlledImages,
+  onChangeImages,
 }: UnifiedAssistantComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
   const [isReasoningOpen, setIsReasoningOpen] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
   const prevQuotesCountRef = useRef(0);
 
-  // Controlled/uncontrolled skill & mentions state
+  // Controlled/uncontrolled skill, mentions & images state
   const [internalActiveSkill, setInternalActiveSkill] = useState<string | null>(null);
   const [internalMentions, setInternalMentions] = useState<string[]>([]);
+  const [internalStagedImages, setInternalStagedImages] = useState<File[]>([]);
 
   const currentActiveSkill =
     controlledActiveSkill !== undefined ? controlledActiveSkill : internalActiveSkill;
   const currentMentions =
     controlledMentions !== undefined ? controlledMentions : internalMentions;
+  const currentStagedImages =
+    controlledImages !== undefined ? controlledImages : internalStagedImages;
+
+  const handleUpdateImages = (
+    updater: File[] | ((prev: File[]) => File[])
+  ) => {
+    const next =
+      typeof updater === "function" ? updater(currentStagedImages) : updater;
+    if (controlledImages === undefined) {
+      setInternalStagedImages(next);
+    }
+    onChangeImages?.(next);
+  };
+
+  const handleImageFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      const selected = Array.from(e.target.files);
+      handleUpdateImages((prev) => appendStagedImages(prev, selected));
+    }
+    e.target.value = "";
+  };
+
+  const handleRemoveStagedImage = (index: number) => {
+    handleUpdateImages((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleContainerDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    if (
+      e.dataTransfer?.types?.includes("application/x-verischolar-path") &&
+      (!e.dataTransfer.files || e.dataTransfer.files.length === 0)
+    ) {
+      return;
+    }
+    e.preventDefault();
+    setIsDragOver(true);
+  };
+
+  const handleContainerDragLeave = (_e: DragEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    setIsDragOver(false);
+  };
+
+  const handleContainerDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    setIsDragOver(false);
+    const files = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+    const validImages = files.filter(isValidImageFile);
+    if (validImages.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      handleUpdateImages((prev) => appendStagedImages(prev, validImages));
+    }
+  };
+
+  const handleTextareaPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (disabled) return;
+    const pastedImages = extractImageFilesFromClipboard(e.clipboardData);
+    if (pastedImages.length > 0) {
+      handleUpdateImages((prev) => appendStagedImages(prev, pastedImages));
+      const plainText = e.clipboardData?.getData?.("text/plain") || "";
+      if (!plainText) {
+        e.preventDefault();
+      }
+    }
+  };
 
   const handleUpdateActiveSkill = (skill: string | null) => {
     if (controlledActiveSkill === undefined) {
@@ -353,15 +452,19 @@ export function UnifiedAssistantComposer({
     const trimmed = value.trim();
     const activeQuotes = queuedQuotes ?? [];
     const hasQuotes = activeQuotes.length > 0;
-    if ((!trimmed && !hasQuotes) || disabled) return;
+    const activeImages = currentStagedImages;
+    const hasImages = activeImages.length > 0;
+    if ((!trimmed && !hasQuotes && !hasImages) || disabled) return;
 
     // Fallback-parse leading /<valid-command> if activeSkill is not already set
     let effectiveSkill = currentActiveSkill;
     let textToSend =
       trimmed ||
-      (activeQuotes.length === 1
-        ? "Explain or review this quoted section."
-        : "Explain or review these quoted sections.");
+      (hasQuotes
+        ? activeQuotes.length === 1
+          ? "Explain or review this quoted section."
+          : "Explain or review these quoted sections."
+        : "Analyze this uploaded image or formula.");
 
     if (trimmed && !effectiveSkill && skills && skills.length > 0) {
       const slashMatch = trimmed.match(/^\/([a-zA-Z0-9_\-]+)(?:\s+(.*))?$/s);
@@ -386,13 +489,14 @@ export function UnifiedAssistantComposer({
     );
 
     const hasOptions = Boolean(
-      effectiveSkill || combinedMentions.length > 0 || hasQuotes
+      effectiveSkill || combinedMentions.length > 0 || hasQuotes || hasImages
     );
     if (hasOptions) {
       onSend(textToSend, {
         activeSkill: effectiveSkill,
         mentions: combinedMentions,
         ...(hasQuotes ? { quotes: activeQuotes } : {}),
+        ...(hasImages ? { images: activeImages } : {}),
       });
     } else {
       onSend(textToSend);
@@ -403,6 +507,9 @@ export function UnifiedAssistantComposer({
     }
     if (controlledMentions === undefined) {
       setInternalMentions([]);
+    }
+    if (hasImages) {
+      handleUpdateImages([]);
     }
   };
 
@@ -417,7 +524,8 @@ export function UnifiedAssistantComposer({
 
   const hasText = value.trim().length > 0;
   const hasQuotes = Boolean(queuedQuotes && queuedQuotes.length > 0);
-  const canSend = (hasText || hasQuotes) && !disabled && !isGenerating;
+  const hasImages = currentStagedImages.length > 0;
+  const canSend = (hasText || hasQuotes || hasImages) && !disabled && !isGenerating;
 
   return (
     <div className={cn("w-full max-w-3xl md:max-w-4xl mx-auto px-4 select-text relative", className)}>
@@ -427,7 +535,15 @@ export function UnifiedAssistantComposer({
       {/* Main Rounded-3xl Pill Container */}
       <div
         data-testid="chat-input-pill-container"
-        className="transition-all duration-200 relative z-30 rounded-3xl shadow-[0_4px_24px_rgba(0,0,0,0.05)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.45)] border bg-[#fbf9f5] dark:bg-[#212120] border-[#e5dfd4] dark:border-[#38342e] focus-within:border-coral-500/50 dark:focus-within:border-[#cc785c]/60 focus-within:ring-3 focus-within:ring-coral-500/10 dark:focus-within:ring-[#cc785c]/15"
+        onDragOver={handleContainerDragOver}
+        onDragLeave={handleContainerDragLeave}
+        onDrop={handleContainerDrop}
+        className={cn(
+          "transition-all duration-200 relative z-30 rounded-3xl shadow-[0_4px_24px_rgba(0,0,0,0.05)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.45)] border",
+          isDragOver
+            ? "border-[#cc785c] ring-3 ring-[#cc785c]/25 bg-[#cc785c]/5 dark:bg-[#cc785c]/10"
+            : "bg-[#fbf9f5] dark:bg-[#212120] border-[#e5dfd4] dark:border-[#38342e] focus-within:border-coral-500/50 dark:focus-within:border-[#cc785c]/60 focus-within:ring-3 focus-within:ring-coral-500/10 dark:focus-within:ring-[#cc785c]/15"
+        )}
       >
         {/* Floating Command Menu */}
         {isMenuOpen && activeTrigger && (
@@ -446,6 +562,13 @@ export function UnifiedAssistantComposer({
             onHoverIndex={(idx) => setMenuSelectedIndex(idx)}
           />
         )}
+
+        {/* Staged Image / Formula Chips Bar */}
+        <AttachmentChipsBar
+          variant="composer"
+          stagedImages={currentStagedImages}
+          onRemoveImage={handleRemoveStagedImage}
+        />
 
         {/* Queued Quote Chips Bar */}
         <QuoteChipsBar
@@ -509,6 +632,7 @@ export function UnifiedAssistantComposer({
             onKeyUp={updateCursorFromEvent}
             onSelect={updateCursorFromEvent}
             onKeyDown={handleKeyDown}
+            onPaste={handleTextareaPaste}
             placeholder={placeholder}
             disabled={disabled}
             rows={1}
@@ -519,7 +643,30 @@ export function UnifiedAssistantComposer({
         {/* Bottom Controls Strip */}
         <div className="flex items-center justify-between px-3 pb-2.5 pt-0.5">
           {/* Left Slot */}
-          <div className="flex items-center gap-1.5">{leftToolbarSlot || <div />}</div>
+          <div className="flex items-center gap-1.5">
+            <input
+              ref={imageInputRef}
+              data-testid="composer-image-input"
+              type="file"
+              accept={IMAGE_ACCEPT_ATTRIBUTE}
+              multiple
+              className="hidden"
+              aria-label="Attach image or formula"
+              onChange={handleImageFileChange}
+            />
+            <button
+              type="button"
+              data-testid="attach-image-btn"
+              aria-label="Attach image or formula"
+              title="Attach image or formula"
+              disabled={disabled}
+              onClick={() => imageInputRef.current?.click()}
+              className="w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <ImagePlus className="w-4 h-4" />
+            </button>
+            {leftToolbarSlot}
+          </div>
 
           {/* Right Slot: Model Selector, Reasoning Popover, Send/Stop */}
           <div className="flex items-center gap-1.5 sm:gap-2 relative">

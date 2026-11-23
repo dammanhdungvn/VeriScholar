@@ -1,12 +1,37 @@
-import { useState, useRef, useEffect, useMemo, type KeyboardEvent, type ChangeEvent } from "react";
-import { Plus, Mic, ArrowUp, X, Brain, Loader2, FileText, ChevronDown } from "lucide-react";
+import {
+  useState,
+  useRef,
+  useEffect,
+  useMemo,
+  type KeyboardEvent,
+  type ChangeEvent,
+  type ClipboardEvent,
+} from "react";
+import {
+  Plus,
+  Mic,
+  ArrowUp,
+  X,
+  Brain,
+  Loader2,
+  FileText,
+  ChevronDown,
+  ImagePlus,
+} from "lucide-react";
 import { useDashboardStore } from "../stores/useDashboardStore";
 import type { ActiveContextChip } from "../stores/useWorkspaceStore";
 import {
+  AttachmentChipsBar,
   QuoteChipsBar,
   formatReadingQuoteSourceLabel,
   type QueuedQuoteItem,
 } from "@/components/shared/chat";
+import {
+  IMAGE_ACCEPT_ATTRIBUTE,
+  appendStagedImages,
+  extractImageFilesFromClipboard,
+  isValidImageFile,
+} from "@/features/attachments/api/attachmentsApi";
 import { ReasoningPopover } from "./ReasoningPopover";
 import { ModelSelectorPopover, getModelDisplayName } from "@/components/shared/ModelSelectorPopover";
 import { cn } from "@/lib/utils";
@@ -14,7 +39,10 @@ import { cn } from "@/lib/utils";
 export interface DashboardChatInputBoxProps {
   inputText: string;
   onChangeText: (text: string) => void;
-  onSend: (text?: string, options?: { quotes?: QueuedQuoteItem[] }) => void;
+  onSend: (
+    text?: string,
+    options?: { quotes?: QueuedQuoteItem[]; images?: File[] }
+  ) => void;
   onSendWithFiles?: (text: string, files: File[]) => void;
   isGenerating?: boolean;
   onUploadFile?: (file: File) => void;
@@ -58,11 +86,13 @@ export function DashboardChatInputBox({
 }: DashboardChatInputBoxProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const prevQuotesCountRef = useRef(0);
 
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
   const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
   const [stagedFiles, setStagedFiles] = useState<File[]>([]);
+  const [stagedImages, setStagedImages] = useState<File[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
 
   const setVoiceModalOpen = useDashboardStore((s) => s.setVoiceModalOpen);
@@ -129,6 +159,19 @@ export function DashboardChatInputBox({
     setIsDragOver(false);
   };
 
+  const stageMixedFiles = (incoming: File[]) => {
+    const pdfFiles = incoming.filter(
+      (f) => f.name.toLowerCase().endsWith(".pdf") || f.type === "application/pdf"
+    );
+    const imageFiles = incoming.filter(isValidImageFile);
+    if (pdfFiles.length > 0) {
+      setStagedFiles((prev) => [...prev, ...pdfFiles].slice(0, 5));
+    }
+    if (imageFiles.length > 0) {
+      setStagedImages((prev) => appendStagedImages(prev, imageFiles));
+    }
+  };
+
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     if (mode === "search") return;
     e.preventDefault();
@@ -136,29 +179,44 @@ export function DashboardChatInputBox({
     setIsDragOver(false);
 
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const droppedFiles = Array.from(e.dataTransfer.files).filter(
-        (f) => f.name.toLowerCase().endsWith(".pdf") || f.type === "application/pdf"
-      );
-      if (droppedFiles.length > 0) {
-        setStagedFiles((prev) => [...prev, ...droppedFiles].slice(0, 5));
-      }
+      stageMixedFiles(Array.from(e.dataTransfer.files));
     }
   };
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      const selectedFiles = Array.from(e.target.files).filter(
-        (f) => f.name.toLowerCase().endsWith(".pdf") || f.type === "application/pdf"
-      );
-      if (selectedFiles.length > 0) {
-        setStagedFiles((prev) => [...prev, ...selectedFiles].slice(0, 5));
-      }
+      stageMixedFiles(Array.from(e.target.files));
     }
     e.target.value = "";
   };
 
+  const handleImageFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      setStagedImages((prev) =>
+        appendStagedImages(prev, Array.from(e.target.files!))
+      );
+    }
+    e.target.value = "";
+  };
+
+  const handleTextareaPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (mode === "search") return;
+    const pastedImages = extractImageFilesFromClipboard(e.clipboardData);
+    if (pastedImages.length > 0) {
+      setStagedImages((prev) => appendStagedImages(prev, pastedImages));
+      const plainText = e.clipboardData?.getData?.("text/plain") || "";
+      if (!plainText) {
+        e.preventDefault();
+      }
+    }
+  };
+
   const handleRemoveStagedFile = (index: number) => {
     setStagedFiles((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleRemoveStagedImage = (index: number) => {
+    setStagedImages((prev) => prev.filter((_, i) => i !== index));
   };
 
   const handleSendMessage = () => {
@@ -180,14 +238,20 @@ export function DashboardChatInputBox({
       return;
     }
 
-    if (effectiveQuotes.length > 0) {
+    if (effectiveQuotes.length > 0 || stagedImages.length > 0) {
       const textToSend =
         currentText ||
-        (effectiveQuotes.length === 1
-          ? "Explain this quoted passage in detail."
-          : "Explain these quoted passages in detail.");
+        (effectiveQuotes.length > 0
+          ? effectiveQuotes.length === 1
+            ? "Explain this quoted passage in detail."
+            : "Explain these quoted passages in detail."
+          : "Analyze this uploaded image or formula.");
 
-      onSend(textToSend, { quotes: effectiveQuotes });
+      onSend(textToSend, {
+        ...(effectiveQuotes.length > 0 ? { quotes: effectiveQuotes } : {}),
+        ...(stagedImages.length > 0 ? { images: stagedImages } : {}),
+      });
+      setStagedImages([]);
       onChangeText("");
       onClearQuotes?.();
       onRemoveContextChip?.();
@@ -211,8 +275,9 @@ export function DashboardChatInputBox({
 
   const hasText = inputText.trim().length > 0;
   const hasFiles = stagedFiles.length > 0;
+  const hasImages = stagedImages.length > 0;
   const hasQuotes = effectiveQuotes.length > 0;
-  const canSend = (hasText || hasFiles || hasQuotes) && !isGenerating;
+  const canSend = (hasText || hasFiles || hasQuotes || hasImages) && !isGenerating;
 
   return (
     <div className="w-full max-w-3xl md:max-w-4xl mx-auto px-4 select-text relative">
@@ -261,6 +326,13 @@ export function DashboardChatInputBox({
             ))}
           </div>
         )}
+        {/* Staged Image / Formula Chips Bar */}
+        <AttachmentChipsBar
+          variant="composer"
+          stagedImages={stagedImages}
+          onRemoveImage={handleRemoveStagedImage}
+        />
+
         {/* Queued Quote Chips Bar */}
         {effectiveQuotes.length > 0 && (
           <QuoteChipsBar
@@ -290,6 +362,7 @@ export function DashboardChatInputBox({
             value={inputText}
             onChange={(e) => onChangeText(e.target.value)}
             onKeyDown={handleKeyDown}
+            onPaste={handleTextareaPaste}
             placeholder={
               placeholder ||
               (hasQuotes
@@ -310,7 +383,7 @@ export function DashboardChatInputBox({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept=".pdf,application/pdf"
+                accept=".pdf,application/pdf,image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
                 className="hidden"
                 aria-label="Đính kèm bài báo PDF"
                 onChange={handleFileChange}
@@ -323,6 +396,26 @@ export function DashboardChatInputBox({
               >
                 <Plus className="w-4 h-4" />
                 <span className="sr-only">+ Do anything</span>
+              </button>
+              <input
+                ref={imageInputRef}
+                data-testid="composer-image-input"
+                type="file"
+                multiple
+                accept={IMAGE_ACCEPT_ATTRIBUTE}
+                className="hidden"
+                aria-label="Attach image or formula"
+                onChange={handleImageFileChange}
+              />
+              <button
+                type="button"
+                data-testid="attach-image-btn"
+                aria-label="Attach image or formula"
+                title="Attach image or formula"
+                onClick={() => imageInputRef.current?.click()}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <ImagePlus className="w-4 h-4" />
               </button>
             </div>
           ) : (

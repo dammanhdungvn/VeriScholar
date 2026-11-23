@@ -5,6 +5,7 @@ import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { TypingWaveIndicator } from "@/components/shared/TypingWaveIndicator";
 import {
+  AttachmentChipsBar,
   findPrecedingUserPrompt,
   FollowUpSuggestionsBar,
   MessageActionBar,
@@ -13,6 +14,7 @@ import {
   ThinkingBlock,
   type QueuedQuoteItem,
 } from "@/components/shared/chat";
+import { normalizeAttachmentsMetadata } from "@/features/attachments/api/attachmentsApi";
 import { PresuppositionBanner } from "./PresuppositionBanner";
 import { DashboardChatInputBox } from "./DashboardChatInputBox";
 import { useDashboardStore } from "../stores/useDashboardStore";
@@ -27,7 +29,10 @@ interface DashboardChatStreamViewProps {
   messages: ChatMessage[];
   inputText: string;
   onChangeText: (text: string) => void;
-  onSend: (text?: string, options?: { quotes?: QueuedQuoteItem[] }) => void;
+  onSend: (
+    text?: string,
+    options?: { quotes?: QueuedQuoteItem[]; images?: File[] }
+  ) => void;
   isGenerating: boolean;
   onStopGeneration: () => void;
   onUploadFile?: (file: File) => void;
@@ -160,6 +165,9 @@ export function DashboardChatStreamView({
             const bubbleQuotes = normalizeQuotesMetadata(
               message.quotes ?? message.quotes_metadata
             );
+            const bubbleAttachments = normalizeAttachmentsMetadata(
+              message.attachments ?? message.attachments_metadata
+            );
             return (
               <div key={message.id} className="flex justify-end">
                 <div className="max-w-2xl px-4 sm:px-5 py-3 rounded-2xl rounded-tr-xs bg-white dark:bg-[#252320] border border-[#e8e4dc] dark:border-[#38332c] text-ink dark:text-zinc-100 text-xs sm:text-sm font-anthropic-sans shadow-xs">
@@ -167,6 +175,13 @@ export function DashboardChatStreamView({
                     <User className="w-3 h-3 text-coral-600 dark:text-coral-400" />
                     <span className="font-medium">Học giả</span>
                   </div>
+                  {bubbleAttachments && bubbleAttachments.length > 0 && (
+                    <AttachmentChipsBar
+                      variant="bubble"
+                      attachments={bubbleAttachments}
+                      className="mb-2"
+                    />
+                  )}
                   {bubbleQuotes && bubbleQuotes.length > 0 && (
                     <QuoteChipsBar
                       quotes={bubbleQuotes}

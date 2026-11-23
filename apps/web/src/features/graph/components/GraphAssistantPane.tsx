@@ -31,6 +31,13 @@ import type {
   FeedbackContextPayload,
   FeedbackSummary,
 } from "@/features/feedback/api/feedbackApi";
+import {
+  createSafeObjectUrl,
+  mergeAttachmentMetadataWithPreviews,
+  normalizeAttachmentsMetadata,
+  uploadImageAttachment,
+  type UploadedAttachmentItem,
+} from "@/features/attachments/api/attachmentsApi";
 
 export interface GraphAssistantPaneProps {
   isOpen: boolean;
@@ -175,6 +182,7 @@ export function GraphAssistantPane({
         activeSkill?: string | null;
         mentions?: string[];
         feedbackContext?: FeedbackContextPayload | null;
+        images?: File[];
       }
     ) => Promise<void>
   >(() => Promise.resolve());
@@ -250,6 +258,9 @@ export function GraphAssistantPane({
                     status: "done" as const,
                   }));
                 }
+                const hydratedAttachments = normalizeAttachmentsMetadata(
+                  m.attachments_metadata ?? (m as any).attachments
+                );
                 return {
                   id: m.id,
                   role: m.role as "user" | "assistant" | "system",
@@ -272,6 +283,12 @@ export function GraphAssistantPane({
                         (s: unknown): s is string => typeof s === "string" && s.trim().length > 0
                       )
                     : undefined,
+                  ...(hydratedAttachments
+                    ? {
+                        attachments: hydratedAttachments,
+                        attachments_metadata: hydratedAttachments,
+                      }
+                    : {}),
                   feedback: m.feedback ?? null,
                   created_at: m.created_at,
                 };
@@ -383,19 +400,41 @@ export function GraphAssistantPane({
       activeSkill?: string | null;
       mentions?: string[];
       feedbackContext?: FeedbackContextPayload | null;
+      images?: File[];
     }
   ) => {
-    const prompt = (promptToSend || inputPrompt).trim();
+    const images =
+      options?.images && options.images.length > 0 ? options.images : undefined;
+    const prompt =
+      (promptToSend || inputPrompt).trim() ||
+      (images ? "Analyze this uploaded image or formula." : "");
     if (!prompt || isStreaming) return;
 
     const userMessageId = `user-${Date.now()}`;
     const assistantMessageId = `asst-${Date.now()}`;
     let resolvedAssistantId = assistantMessageId;
 
+    const optimisticAttachments: UploadedAttachmentItem[] | undefined = images
+      ? images.map((file, idx) => ({
+          id: `pending-att-${Date.now()}-${idx}`,
+          filename: file.name,
+          mime_type: file.type || "image/png",
+          size_bytes: file.size,
+          url: "",
+          previewUrl: createSafeObjectUrl(file),
+        }))
+      : undefined;
+
     const newUserMsg: GraphChatMessage = {
       id: userMessageId,
       role: "user",
       content: prompt,
+      ...(optimisticAttachments
+        ? {
+            attachments: optimisticAttachments,
+            attachments_metadata: optimisticAttachments,
+          }
+        : {}),
       created_at: new Date().toISOString(),
     };
 
@@ -418,6 +457,47 @@ export function GraphAssistantPane({
     }
     setIsStreaming(true);
 
+    let attachmentIds: string[] = [];
+    if (images && images.length > 0) {
+      try {
+        const uploaded = await Promise.all(
+          images.map((file) => uploadImageAttachment(file, "graph"))
+        );
+        attachmentIds = uploaded.map((a) => a.id);
+        const merged = mergeAttachmentMetadataWithPreviews(
+          uploaded,
+          optimisticAttachments
+        );
+        if (merged) {
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === userMessageId
+                ? { ...msg, attachments: merged, attachments_metadata: merged }
+                : msg
+            )
+          );
+        }
+      } catch (uploadErr) {
+        console.error("Failed to upload graph image attachment:", uploadErr);
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === assistantMessageId
+              ? {
+                  ...msg,
+                  content:
+                    "Failed to upload image attachment. Please verify the image format (PNG/JPEG/WEBP, <= 10 MB) and try again.",
+                  isStreaming: false,
+                  is_streaming: false,
+                  isThinkingActive: false,
+                }
+              : msg
+          )
+        );
+        setIsStreaming(false);
+        return;
+      }
+    }
+
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
@@ -434,6 +514,9 @@ export function GraphAssistantPane({
             .map((m) => ({ role: m.role, content: m.content })),
           ...(options?.feedbackContext
             ? { feedback_context: options.feedbackContext }
+            : {}),
+          ...(attachmentIds.length > 0
+            ? { attachment_ids: attachmentIds }
             : {}),
         },
         {
@@ -582,8 +665,26 @@ export function GraphAssistantPane({
                 ? data.message_id.trim()
                 : prevId;
             resolvedAssistantId = nextId;
+            const doneAttachments = normalizeAttachmentsMetadata(
+              data?.attachments_metadata ?? data?.data?.attachments_metadata
+            );
             setMessages((prev) =>
               prev.map((msg) => {
+                if (msg.id === userMessageId && doneAttachments) {
+                  const mergedUserAtts = mergeAttachmentMetadataWithPreviews(
+                    doneAttachments,
+                    msg.attachments ?? msg.attachments_metadata ?? optimisticAttachments
+                  );
+                  return {
+                    ...msg,
+                    ...(mergedUserAtts
+                      ? {
+                          attachments: mergedUserAtts,
+                          attachments_metadata: mergedUserAtts,
+                        }
+                      : {}),
+                  };
+                }
                 if (msg.id !== prevId) return msg;
                 const finalAnswer = data?.final_answer ?? data?.answer ?? data?.content;
                 const doneAttributions = Array.isArray(data?.source_attributions)

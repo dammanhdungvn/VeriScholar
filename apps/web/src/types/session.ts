@@ -10,6 +10,7 @@ import type {
   FeedbackSummary,
 } from "@/features/feedback/api/feedbackApi";
 import type { QueuedQuoteItem } from "@/components/shared/chat/QuoteChipsBar";
+import type { UploadedAttachmentItem } from "@/features/attachments/api/attachmentsApi";
 
 export interface ViewportStateSchema {
   page: number;
@@ -134,6 +135,7 @@ export interface SessionTurnItem {
   feedback?: FeedbackSummary | null;
   follow_up_suggestions?: string[] | null;
   quotes_metadata?: QueuedQuoteItem[] | null;
+  attachments_metadata?: UploadedAttachmentItem[] | null;
 }
 
 export interface SessionChatMessageRequest {
@@ -147,6 +149,7 @@ export interface SessionChatMessageRequest {
   reasoning_effort?: string | null;
   feedback_context?: FeedbackContextPayload | null;
   quotes?: QueuedQuoteItem[] | null;
+  attachment_ids?: string[] | null;
 }
 
 export type {

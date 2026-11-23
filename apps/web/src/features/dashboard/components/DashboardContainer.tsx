@@ -529,7 +529,9 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
             <UnifiedHeroWorkspace
               inputText={inputText}
               onChangeText={setInputText}
-              onSendChat={(text) => sendMessage(text)}
+              onSendChat={(text, options) =>
+                sendMessage(text, options?.images ? { images: options.images } : undefined)
+              }
               onSendChatWithFiles={handleSendChatWithFiles}
               onIngestFile={handleFileUpload}
               onOpenPaper={handleOpenPaper}

@@ -353,6 +353,7 @@ export const draftsApi = {
       active_skill?: string | null;
       mentions?: string[];
       quotes?: QueuedQuoteItem[];
+      attachment_ids?: string[];
     },
     options?: {
       model?: string;
@@ -363,6 +364,7 @@ export const draftsApi = {
       active_skill?: string | null;
       mentions?: string[];
       quotes?: QueuedQuoteItem[];
+      attachment_ids?: string[];
       onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onThreadCreated?: (payload: {
         thread_id: string;
@@ -403,6 +405,8 @@ export const draftsApi = {
       options?.mentions ?? callbacks.mentions;
     const effectiveQuotes =
       options?.quotes ?? callbacks.quotes;
+    const effectiveAttachmentIds =
+      options?.attachment_ids ?? callbacks.attachment_ids;
 
     const bodyPayload: Record<string, any> = {
       prompt,
@@ -428,6 +432,9 @@ export const draftsApi = {
     }
     if (Array.isArray(effectiveQuotes) && effectiveQuotes.length > 0) {
       bodyPayload.quotes = effectiveQuotes;
+    }
+    if (Array.isArray(effectiveAttachmentIds) && effectiveAttachmentIds.length > 0) {
+      bodyPayload.attachment_ids = effectiveAttachmentIds;
     }
 
     let hasStreamedTokens = false;
@@ -653,6 +660,7 @@ export const draftsApi = {
       active_skill?: string | null;
       mentions?: string[];
       quotes?: QueuedQuoteItem[];
+      attachment_ids?: string[];
     },
     options?: {
       model?: string;
@@ -663,6 +671,7 @@ export const draftsApi = {
       active_skill?: string | null;
       mentions?: string[];
       quotes?: QueuedQuoteItem[];
+      attachment_ids?: string[];
       onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onThreadCreated?: (payload: {
         thread_id: string;

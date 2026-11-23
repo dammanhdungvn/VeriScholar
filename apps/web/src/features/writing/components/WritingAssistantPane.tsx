@@ -30,6 +30,13 @@ import {
 } from "@/components/shared/chat";
 import type { TimelineEventItem, DraftThreadResponse, WorkspaceFileNode } from "../types";
 import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
+import {
+  createSafeObjectUrl,
+  mergeAttachmentMetadataWithPreviews,
+  normalizeAttachmentsMetadata,
+  uploadImageAttachment,
+  type UploadedAttachmentItem,
+} from "@/features/attachments/api/attachmentsApi";
 import { cn } from "@/lib/utils";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { normalizeWorkspaceTree } from "../lib/workspaceTreeUtils";
@@ -379,6 +386,9 @@ export function WritingAssistantPane({
               const hydratedQuotes = normalizeQuotesMetadata(
                 m.quotes_metadata ?? (m as any).quotes
               );
+              const hydratedAttachments = normalizeAttachmentsMetadata(
+                m.attachments_metadata ?? (m as any).attachments
+              );
               return {
                 id: m.id,
                 role: (m.role as "user" | "assistant" | "system") || "assistant",
@@ -415,6 +425,12 @@ export function WritingAssistantPane({
                 })(),
                 ...(hydratedQuotes
                   ? { quotes: hydratedQuotes, quotes_metadata: hydratedQuotes }
+                  : {}),
+                ...(hydratedAttachments
+                  ? {
+                      attachments: hydratedAttachments,
+                      attachments_metadata: hydratedAttachments,
+                    }
                   : {}),
                 feedback: m.feedback ?? null,
                 created_at: m.created_at,
@@ -518,6 +534,7 @@ export function WritingAssistantPane({
       activeSkill?: string | null;
       mentions?: string[];
       quotes?: QueuedQuoteItem[];
+      images?: File[];
     }
   ) => {
     const effectiveQuotes =
@@ -525,6 +542,9 @@ export function WritingAssistantPane({
         ? options.quotes
         : queuedQuotes;
     const hasQuotes = effectiveQuotes.length > 0;
+    const effectiveImages =
+      options?.images && options.images.length > 0 ? options.images : undefined;
+    const hasImages = Boolean(effectiveImages && effectiveImages.length > 0);
     const rawText =
       typeof textToSend === "string" && textToSend.trim()
         ? textToSend
@@ -534,6 +554,8 @@ export function WritingAssistantPane({
         ? effectiveQuotes.length === 1
           ? "Explain or review this quoted section."
           : "Explain or review these quoted sections."
+        : hasImages
+        ? "Analyze this uploaded image or formula."
         : "";
     if (!rawText.trim() || !activeDraftId || isAssisting) return;
     const p = rawText.trim();
@@ -634,6 +656,18 @@ export function WritingAssistantPane({
     let resolvedAssistantMsgId = assistantMsgId;
     currentAssistantMessageIdRef.current = assistantMsgId;
 
+    const optimisticAttachments: UploadedAttachmentItem[] | undefined =
+      effectiveImages
+        ? effectiveImages.map((file, idx) => ({
+            id: `pending-att-${Date.now()}-${idx}`,
+            filename: file.name,
+            mime_type: file.type || "image/png",
+            size_bytes: file.size,
+            url: "",
+            previewUrl: createSafeObjectUrl(file),
+          }))
+        : undefined;
+
     setMessages((prev) => [
       ...prev,
       {
@@ -642,6 +676,12 @@ export function WritingAssistantPane({
         content: p,
         ...(hasQuotes
           ? { quotes: effectiveQuotes, quotes_metadata: effectiveQuotes }
+          : {}),
+        ...(optimisticAttachments
+          ? {
+              attachments: optimisticAttachments,
+              attachments_metadata: optimisticAttachments,
+            }
           : {}),
       },
       {
@@ -657,6 +697,48 @@ export function WritingAssistantPane({
     ]);
 
     setAssisting(true);
+
+    let attachmentIds: string[] = [];
+    if (effectiveImages && effectiveImages.length > 0) {
+      try {
+        const uploaded = await Promise.all(
+          effectiveImages.map((file) => uploadImageAttachment(file, "writing"))
+        );
+        attachmentIds = uploaded.map((a) => a.id);
+        const merged = mergeAttachmentMetadataWithPreviews(
+          uploaded,
+          optimisticAttachments
+        );
+        if (merged) {
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === userMsgId
+                ? { ...msg, attachments: merged, attachments_metadata: merged }
+                : msg
+            )
+          );
+        }
+      } catch (uploadErr) {
+        console.error("Failed to upload writing image attachment:", uploadErr);
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === assistantMsgId
+              ? {
+                  ...msg,
+                  is_streaming: false,
+                  isStreaming: false,
+                  isThinkingActive: false,
+                  content:
+                    "❌ Failed to upload image attachment. Please check the file format (PNG/JPEG/WEBP, <= 10 MB) and try again.",
+                }
+              : msg
+          )
+        );
+        setAssisting(false);
+        return;
+      }
+    }
+
     const controller = new AbortController();
     abortControllerRef.current = controller;
     let compiledDuringTurn = false;
@@ -681,6 +763,9 @@ export function WritingAssistantPane({
           active_skill: effectiveActiveSkill,
           mentions: combinedMentions,
           ...(hasQuotes ? { quotes: effectiveQuotes } : {}),
+          ...(attachmentIds.length > 0
+            ? { attachment_ids: attachmentIds }
+            : {}),
           onThreadCreated: (payload) => {
             if (payload?.thread_id) {
               createdThreadDuringStreamRef.current = payload.thread_id;
@@ -800,8 +885,26 @@ export function WritingAssistantPane({
                 ? data.message_id.trim()
                 : prevId;
             resolvedAssistantMsgId = nextId;
+            const completeAttachments = normalizeAttachmentsMetadata(
+              data?.attachments_metadata ?? data?.attachmentsMetadata
+            );
             setMessages((prev) =>
               prev.map((msg) => {
+                if (msg.id === userMsgId && completeAttachments) {
+                  const mergedUserAtts = mergeAttachmentMetadataWithPreviews(
+                    completeAttachments,
+                    msg.attachments ?? msg.attachments_metadata ?? optimisticAttachments
+                  );
+                  return {
+                    ...msg,
+                    ...(mergedUserAtts
+                      ? {
+                          attachments: mergedUserAtts,
+                          attachments_metadata: mergedUserAtts,
+                        }
+                      : {}),
+                  };
+                }
                 if (msg.id !== prevId) return msg;
                 const completeAttributions = Array.isArray(data?.source_attributions)
                   ? data.source_attributions

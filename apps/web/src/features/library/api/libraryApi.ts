@@ -264,6 +264,7 @@ export const libraryApi = {
       thread_id?: string | null;
       history?: Array<{ role: string; content: string }>;
       feedback_context?: FeedbackContextPayload | null;
+      attachment_ids?: string[];
     },
     callbacks: {
       onThreadCreated?: (payload: {

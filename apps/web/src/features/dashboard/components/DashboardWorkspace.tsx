@@ -26,6 +26,7 @@ import {
 import type { ChatMessage } from "@/types/dashboard";
 import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
 import {
+  AttachmentChipsBar,
   ContextualRecentChats,
   findPrecedingUserPrompt,
   FollowUpSuggestionsBar,
@@ -39,6 +40,7 @@ import {
   type RecentChatItem,
   type WorkspaceThread,
 } from "@/components/shared/chat";
+import { normalizeAttachmentsMetadata } from "@/features/attachments/api/attachmentsApi";
 import type { BoundingBox } from "@/types/api";
 import { useDashboardStore } from "../stores/useDashboardStore";
 import {
@@ -102,7 +104,10 @@ interface DashboardWorkspaceProps {
   messages: ChatMessage[];
   inputText: string;
   onChangeText: (text: string) => void;
-  onSend: (text?: string, options?: { quotes?: QueuedQuoteItem[] }) => void;
+  onSend: (
+    text?: string,
+    options?: { quotes?: QueuedQuoteItem[]; images?: File[] }
+  ) => void;
   isGenerating: boolean;
   onStopGeneration: () => void;
   onUploadFile?: (file: File) => void;
@@ -1789,6 +1794,9 @@ export function DashboardWorkspace({
                   const bubbleQuotes = normalizeQuotesMetadata(
                     message.quotes ?? message.quotes_metadata
                   );
+                  const bubbleAttachments = normalizeAttachmentsMetadata(
+                    message.attachments ?? message.attachments_metadata
+                  );
                   return (
                     <div key={message.id} className="flex justify-end">
                       <div
@@ -1799,6 +1807,13 @@ export function DashboardWorkspace({
                           <User className="w-3 h-3 text-[#cc785c]" />
                           <span className="font-medium">Học giả</span>
                         </div>
+                        {bubbleAttachments && bubbleAttachments.length > 0 && (
+                          <AttachmentChipsBar
+                            variant="bubble"
+                            attachments={bubbleAttachments}
+                            className="mb-2"
+                          />
+                        )}
                         {bubbleQuotes && bubbleQuotes.length > 0 && (
                           <QuoteChipsBar
                             quotes={bubbleQuotes}

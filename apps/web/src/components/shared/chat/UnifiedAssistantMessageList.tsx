@@ -11,6 +11,11 @@ import {
   normalizeQuotesMetadata,
   type QueuedQuoteItem,
 } from "./QuoteChipsBar";
+import { AttachmentChipsBar } from "./AttachmentChipsBar";
+import {
+  normalizeAttachmentsMetadata,
+  type UploadedAttachmentItem,
+} from "@/features/attachments/api/attachmentsApi";
 import type {
   FeedbackSummary,
   FeedbackTargetType,
@@ -67,6 +72,8 @@ export interface UnifiedChatMessage {
   follow_up_suggestions?: string[];
   quotes?: QueuedQuoteItem[];
   quotes_metadata?: QueuedQuoteItem[];
+  attachments?: UploadedAttachmentItem[];
+  attachments_metadata?: UploadedAttachmentItem[];
   created_at?: string | number;
 }
 
@@ -152,6 +159,9 @@ export function UnifiedAssistantMessageList({
           const bubbleQuotes = normalizeQuotesMetadata(
             message.quotes ?? message.quotes_metadata
           );
+          const bubbleAttachments = normalizeAttachmentsMetadata(
+            message.attachments ?? message.attachments_metadata
+          );
           return (
             <div key={message.id} className="flex justify-end">
               <div
@@ -162,6 +172,13 @@ export function UnifiedAssistantMessageList({
                   {userAvatar || <User className="w-3 h-3 text-coral-600 dark:text-coral-400" />}
                   <span className="font-medium">{userName}</span>
                 </div>
+                {bubbleAttachments && bubbleAttachments.length > 0 && (
+                  <AttachmentChipsBar
+                    variant="bubble"
+                    attachments={bubbleAttachments}
+                    className="mb-2"
+                  />
+                )}
                 {bubbleQuotes && bubbleQuotes.length > 0 && (
                   <QuoteChipsBar
                     quotes={bubbleQuotes}

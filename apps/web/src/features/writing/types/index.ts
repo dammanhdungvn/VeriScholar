@@ -6,6 +6,7 @@ import type {
   QueuedQuoteItem,
   SourceAttributionItem,
 } from "@/components/shared/chat";
+import type { UploadedAttachmentItem } from "@/features/attachments/api/attachmentsApi";
 
 export type DraftFormat = "latex" | "markdown";
 
@@ -222,6 +223,7 @@ export interface DraftMessageItem {
   source_attributions?: SourceAttributionItem[] | null;
   follow_up_suggestions?: string[] | null;
   quotes_metadata?: QueuedQuoteItem[] | null;
+  attachments_metadata?: UploadedAttachmentItem[] | null;
   created_at: string;
   feedback?: FeedbackSummary | null;
 }

@@ -3,6 +3,7 @@
  */
 import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
 import type { SourceAttributionItem } from "@/components/shared/chat";
+import type { UploadedAttachmentItem } from "@/features/attachments/api/attachmentsApi";
 
 export interface FolderItem {
   id: string;
@@ -292,6 +293,7 @@ export interface GraphMessageItem {
   arxiv_candidates?: any;
   source_attributions?: SourceAttributionItem[] | null;
   follow_up_suggestions?: string[] | null;
+  attachments_metadata?: UploadedAttachmentItem[] | null;
   created_at: string;
   feedback?: FeedbackSummary | null;
 }
