@@ -9,6 +9,8 @@ export type ReasoningEffortLevel =
   | "off"
   | "low";
 
+export type ChatScopeMode = "multi_paper" | "single_paper";
+
 interface DashboardState {
   sidebarState: SidebarState;
   appMode: AppMode;
@@ -19,6 +21,7 @@ interface DashboardState {
   isReasoningEnabled: boolean;
   reasoningEffort: ReasoningEffortLevel;
   selectedModel: string;
+  chatScopeMode: ChatScopeMode;
 
   // Actions
   toggleReasoning: () => void;
@@ -26,6 +29,7 @@ interface DashboardState {
   setReasoningEffort: (effort: ReasoningEffortLevel) => void;
   resetReasoningEffort: () => void;
   setSelectedModel: (model: string) => void;
+  setChatScopeMode: (mode: ChatScopeMode) => void;
   toggleSidebar: () => void;
   setSidebarState: (state: SidebarState) => void;
   setAppMode: (mode: AppMode) => void;
@@ -72,6 +76,7 @@ export const useDashboardStore = create<DashboardState>((set) => ({
   isReasoningEnabled: false,
   reasoningEffort: "light",
   selectedModel: "gpt-6-luna",
+  chatScopeMode: "multi_paper",
 
   toggleReasoning: () =>
     set((state) => {
@@ -115,6 +120,8 @@ export const useDashboardStore = create<DashboardState>((set) => ({
       return { selectedModel };
     }),
 
+  setChatScopeMode: (chatScopeMode) => set({ chatScopeMode }),
+
   toggleSidebar: () =>
     set((state) => {
       const nextState: SidebarState = state.sidebarState === "collapsed" ? "expanded" : "collapsed";
@@ -143,6 +150,7 @@ export const useDashboardStore = create<DashboardState>((set) => ({
       isReasoningEnabled: false,
       reasoningEffort: "light",
       selectedModel: "gpt-6-luna",
+      chatScopeMode: "multi_paper",
     })
 }));
 

@@ -4,6 +4,8 @@ import {
   Sparkles,
   BookMarked,
   Bookmark,
+  BookmarkPlus,
+  Check,
   ListTree,
   Quote,
   MessageSquare,
@@ -27,6 +29,7 @@ import {
   ContextualRecentChats,
   findPrecedingUserPrompt,
   MessageActionBar,
+  stripCitationMarkupForCopy,
   WorkspaceThreadSwitcher,
   type RecentChatItem,
   type WorkspaceThread,
@@ -42,7 +45,10 @@ import {
   MIN_CHAT_PANEL_WIDTH_PX,
 } from "../stores/useWorkspaceStore";
 import { useReaderStore } from "@/features/reader/stores/useReaderStore";
-import { getSessionPaperMeta } from "@/features/reader/utils/paperColorPalette";
+import {
+  deriveShortPaperLabel,
+  getSessionPaperMeta,
+} from "@/features/reader/utils/paperColorPalette";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { DocumentGroundedSummaryCard } from "./DocumentGroundedSummaryCard";
 import { PresuppositionBanner } from "./PresuppositionBanner";
@@ -140,6 +146,8 @@ export function DashboardWorkspace({
   const activeBboxStore = useDashboardStore((s) => s.activeBbox);
   const setActiveBboxStore = useDashboardStore((s) => s.setActiveBbox);
   const toggleSidebar = useDashboardStore((s) => s.toggleSidebar);
+  const chatScopeMode = useDashboardStore((s) => s.chatScopeMode);
+  const setChatScopeMode = useDashboardStore((s) => s.setChatScopeMode);
   const activeSessionId = useWorkspaceStore((s) => s.activeSessionId);
   const workspaceDocId = useWorkspaceStore((s) => s.activeDocumentId);
   const workspaceDocTitle = useWorkspaceStore((s) => s.documentTitle);
@@ -334,6 +342,9 @@ export function DashboardWorkspace({
   const [isAddDocOpen, setIsAddDocOpen] = useState(false);
   const [isCreateNoteOpen, setIsCreateNoteOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isPdfSearchOpen, setIsPdfSearchOpen] = useState(false);
+  const [savedNoteMessageIds, setSavedNoteMessageIds] = useState<Record<string, boolean>>({});
+  const [savingNoteMessageId, setSavingNoteMessageId] = useState<string | null>(null);
   const [noteInitialText, setNoteInitialText] = useState("");
   const [notePageNumber, setNotePageNumber] = useState(1);
   const [isStructureSheetOpen, setIsStructureSheetOpen] = useState(false);
@@ -837,6 +848,50 @@ export function DashboardWorkspace({
     setIsCreateNoteOpen(false);
   };
 
+  const handleSaveAnswerToNotes = async (message: ChatMessage) => {
+    const msgKey = message.turn_id || message.id;
+    if (savingNoteMessageId === msgKey) return;
+
+    const cleanedAnswer = stripCitationMarkupForCopy(message.content).trim();
+    const firstCitation = message.citations?.[0];
+    const rawSnippet =
+      firstCitation?.snippet?.trim() ||
+      firstCitation?.content?.trim() ||
+      "";
+    const selectedText =
+      (rawSnippet || cleanedAnswer).slice(0, 500) || "AI Research Insight";
+    const userNote = cleanedAnswer.slice(0, 500) || undefined;
+    const targetDocId =
+      firstCitation?.document_id ||
+      firstCitation?.paper_id ||
+      (activeDocumentId && activeDocumentId !== "doc-default"
+        ? activeDocumentId
+        : undefined);
+    const targetPage =
+      firstCitation?.page_number ||
+      firstCitation?.page ||
+      firstCitation?.bbox?.[4] ||
+      currentPage ||
+      1;
+
+    setSavingNoteMessageId(msgKey);
+    try {
+      await createNoteMutation.mutateAsync({
+        document_id: targetDocId || undefined,
+        selected_text: selectedText,
+        page_number: targetPage,
+        user_note: userNote,
+        tags: ["ai-insight"],
+      });
+      setSavedNoteMessageIds((prev) => ({ ...prev, [msgKey]: true }));
+      showToast("success", "Saved to Notes");
+    } catch {
+      showToast("error", "Could not save note. Please try again.");
+    } finally {
+      setSavingNoteMessageId(null);
+    }
+  };
+
   // Compute percentage box styling for active bounding box
   const bboxStyle = useMemo(() => {
     if (!activeBbox) return null;
@@ -1306,6 +1361,8 @@ export function DashboardWorkspace({
             if (!isAssistantOpen) setIsAssistantOpen(true);
             setActiveRightTab("notes");
           }}
+          isSearchOpen={isPdfSearchOpen}
+          onToggleSearch={() => setIsPdfSearchOpen((prev) => !prev)}
         />
 
         {/* Dynamic PDF Canvas Viewport Area */}
@@ -1356,6 +1413,8 @@ export function DashboardWorkspace({
               onChangeText(prompt);
               setMobileActiveView("workspace");
             }}
+            isSearchOpen={isPdfSearchOpen}
+            onSearchOpenChange={setIsPdfSearchOpen}
           />
         ) : isResolvingDocument || (bboxStyle && activeBbox) ? (
           <div className="flex-1 overflow-auto p-4 sm:p-6 scrollbar-none flex justify-center bg-[#eae5db]/60 dark:bg-[#141311]">
@@ -1780,29 +1839,59 @@ export function DashboardWorkspace({
                       />
 
                       {/* Action Toolbar */}
-                      {!message.is_streaming && Boolean(message.content) && (
-                        <MessageActionBar
-                          messageId={message.turn_id || message.id}
-                          content={message.content}
-                          targetType="session_turn"
-                          initialFeedback={message.feedback ?? null}
-                          enableRetryOnDislike={true}
-                          onFeedbackChange={onFeedbackChange}
-                          onRetryWithFeedback={async (category, details) => {
-                            if (onRetryWithFeedback) {
-                              await onRetryWithFeedback(message, category, details);
-                              return;
+                      {!message.is_streaming && Boolean(message.content) && (() => {
+                        const msgKey = message.turn_id || message.id;
+                        const isSavedToNotes = Boolean(savedNoteMessageIds[msgKey]);
+                        const isSavingToNotes = savingNoteMessageId === msgKey;
+                        return (
+                          <MessageActionBar
+                            messageId={msgKey}
+                            content={message.content}
+                            targetType="session_turn"
+                            initialFeedback={message.feedback ?? null}
+                            enableRetryOnDislike={true}
+                            onFeedbackChange={onFeedbackChange}
+                            onRetryWithFeedback={async (category, details) => {
+                              if (onRetryWithFeedback) {
+                                await onRetryWithFeedback(message, category, details);
+                                return;
+                              }
+                              const precedingPrompt = findPrecedingUserPrompt(
+                                messages,
+                                message.id
+                              );
+                              if (precedingPrompt) {
+                                onSend(precedingPrompt);
+                              }
+                            }}
+                            extraActions={
+                              <button
+                                type="button"
+                                data-testid="save-answer-to-notes-btn"
+                                onClick={() => void handleSaveAnswerToNotes(message)}
+                                disabled={isSavingToNotes}
+                                title={isSavedToNotes ? "Saved to Notes" : "Save to Notes"}
+                                aria-label={isSavedToNotes ? "Saved to Notes" : "Save to Notes"}
+                                className={cn(
+                                  "inline-flex items-center gap-1 px-1.5 py-1 rounded-lg border transition-all cursor-pointer disabled:opacity-50",
+                                  isSavedToNotes
+                                    ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
+                                    : "border-transparent hover:bg-white dark:hover:bg-[#252320] hover:border-[#e5dfd4] dark:hover:border-[#38332c] hover:text-ink dark:hover:text-zinc-200"
+                                )}
+                              >
+                                {isSavedToNotes ? (
+                                  <Check className="w-3.5 h-3.5" />
+                                ) : (
+                                  <BookmarkPlus className="w-3.5 h-3.5" />
+                                )}
+                                <span className="text-[11px] font-sans font-medium">
+                                  {isSavedToNotes ? "Saved to Notes" : "Save to Notes"}
+                                </span>
+                              </button>
                             }
-                            const precedingPrompt = findPrecedingUserPrompt(
-                              messages,
-                              message.id
-                            );
-                            if (precedingPrompt) {
-                              onSend(precedingPrompt);
-                            }
-                          }}
-                        />
-                      )}
+                          />
+                        );
+                      })()}
                     </div>
                   </div>
                 );
@@ -1863,6 +1952,42 @@ export function DashboardWorkspace({
                   >
                     <Square className="w-3 h-3 fill-current text-[#cc785c]" />
                     <span>Dừng</span>
+                  </button>
+                </div>
+              )}
+
+              {effectiveOpenIds.length >= 2 && (
+                <div className="w-full max-w-3xl md:max-w-4xl mx-auto px-4 mb-1.5 flex items-center">
+                  <button
+                    type="button"
+                    data-testid="reading-scope-pill"
+                    onClick={() =>
+                      setChatScopeMode(
+                        chatScopeMode === "multi_paper" ? "single_paper" : "multi_paper"
+                      )
+                    }
+                    aria-pressed={chatScopeMode === "single_paper"}
+                    title={
+                      chatScopeMode === "multi_paper"
+                        ? "Querying across all open papers (click to focus active paper)"
+                        : "Focused on active paper only (click to query all open papers)"
+                    }
+                    className={cn(
+                      "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-sans font-medium border transition-colors cursor-pointer select-none",
+                      chatScopeMode === "single_paper"
+                        ? "bg-coral-500/10 border-coral-500/40 text-coral-700 dark:text-coral-300"
+                        : "bg-white/90 dark:bg-[#22211e] border-[#e5dfd4] dark:border-[#38342e] text-ink-muted dark:text-zinc-300 hover:border-coral-500/50 hover:text-ink dark:hover:text-zinc-100"
+                    )}
+                  >
+                    <span>
+                      {chatScopeMode === "multi_paper"
+                        ? `All ${effectiveOpenIds.length} Papers`
+                        : `Active: ${
+                            (activeDocumentId && sessionPaperMeta[activeDocumentId]?.shortLabel) ||
+                            deriveShortPaperLabel(documentDetail?.title, documentDetail?.filename) ||
+                            "Current Paper"
+                          }`}
+                    </span>
                   </button>
                 </div>
               )}

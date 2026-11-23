@@ -9,6 +9,7 @@ import { AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
 import { generateRequestId } from "@/lib/api-client";
 import { useRafStreamBuffer } from "@/components/shared/chat";
+import { useReaderStore } from "@/features/reader/stores/useReaderStore";
 import { useDashboardStore } from "../stores/useDashboardStore";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
@@ -254,7 +255,10 @@ export function useStreamingChat({
       const url = `${API_BASE_URL}${API_PREFIX}/sessions/${effectiveSessionId}/messages`;
       const finalRequestId = generateRequestId(customRequestId);
 
-      const { selectedModel, reasoningEffort } = useDashboardStore.getState();
+      const { selectedModel, reasoningEffort, chatScopeMode } = useDashboardStore.getState();
+      const { activeDocumentId } = useReaderStore.getState();
+      const focusedDocumentId =
+        activeDocumentId && activeDocumentId !== "doc-default" ? activeDocumentId : null;
 
       try {
         await fetchEventSource(url, {
@@ -268,6 +272,8 @@ export function useStreamingChat({
             message: textToSend,
             model: selectedModel,
             reasoning_effort: reasoningEffort,
+            scope: chatScopeMode,
+            ...(focusedDocumentId ? { focused_document_id: focusedDocumentId } : {}),
             ...(feedbackContext ? { feedback_context: feedbackContext } : {}),
           }),
           signal: controller.signal,

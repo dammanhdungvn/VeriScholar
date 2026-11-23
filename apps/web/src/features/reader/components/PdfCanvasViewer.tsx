@@ -1,6 +1,16 @@
 import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { AlertCircle, RefreshCw, Eye, ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  AlertCircle,
+  RefreshCw,
+  Eye,
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  ChevronUp,
+  ChevronDown,
+  X,
+} from "lucide-react";
 import { getCachedPdfDocument, clearCachedPdfDocument } from "../lib/pdfRenderQueue";
 import { PdfPageCanvas } from "./PdfPageCanvas";
 import { PdfThumbnailSidebar } from "./PdfThumbnailSidebar";
@@ -29,6 +39,8 @@ interface PdfCanvasViewerProps {
   onAddToNote?: (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => void;
   onAddToChat?: (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => void;
   onAskChat?: (prompt: string) => void;
+  isSearchOpen?: boolean;
+  onSearchOpenChange?: (open: boolean) => void;
 }
 
 export const BASE_PDF_RENDER_SCALE = 1.44;
@@ -49,6 +61,8 @@ export function PdfCanvasViewer({
   onAddToNote,
   onAddToChat,
   onAskChat,
+  isSearchOpen: propIsSearchOpen,
+  onSearchOpenChange,
 }: PdfCanvasViewerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [scrollContainer, setScrollContainer] = useState<HTMLDivElement | null>(null);
@@ -89,6 +103,36 @@ export function PdfCanvasViewer({
   const prevNavigationNonceRef = useRef<number>(effectiveNavigationNonce);
   const storeActiveBboxes = useReaderStore((s) => s.activeBboxes);
   const effectiveBboxes = activeBboxes !== undefined ? activeBboxes : storeActiveBboxes;
+
+  // In-PDF Search (Ctrl+F) state
+  const [localIsSearchOpen, setLocalIsSearchOpen] = useState(false);
+  const isSearchOpen =
+    propIsSearchOpen !== undefined ? propIsSearchOpen : localIsSearchOpen;
+  const isSearchOpenRef = useRef(isSearchOpen);
+  isSearchOpenRef.current = isSearchOpen;
+  const onSearchOpenChangeRef = useRef(onSearchOpenChange);
+  onSearchOpenChangeRef.current = onSearchOpenChange;
+  const propIsSearchOpenRef = useRef(propIsSearchOpen);
+  propIsSearchOpenRef.current = propIsSearchOpen;
+
+  const setSearchOpen = useCallback((next: boolean) => {
+    if (propIsSearchOpenRef.current === undefined) {
+      setLocalIsSearchOpen(next);
+    }
+    onSearchOpenChangeRef.current?.(next);
+  }, []);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchMatches, setSearchMatches] = useState<
+    Array<{ pageNumber: number; matchIndexOnPage: number }>
+  >([]);
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  const pageTextCacheRef = useRef<Map<string, string[]>>(new Map());
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const currentPageRef = useRef(currentPage);
+  currentPageRef.current = currentPage;
+  const activeBboxRef = useRef(activeBbox);
+  activeBboxRef.current = activeBbox;
 
   // Text selection state
   const [selectedText, setSelectedText] = useState("");
@@ -257,16 +301,123 @@ export function PdfCanvasViewer({
     }
   }, [updateCurrentPageFromScroll]);
 
+  // Focus search input when search bar opens
+  useEffect(() => {
+    if (isSearchOpen && searchInputRef.current) {
+      searchInputRef.current.focus();
+      searchInputRef.current.select();
+    }
+  }, [isSearchOpen]);
+
+  // Execute case-insensitive in-PDF search across all pages with per-document text cache
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!pdfDoc || !trimmed) {
+      setSearchMatches([]);
+      setActiveMatchIdx(0);
+      return;
+    }
+
+    let cancelled = false;
+    const needle = trimmed.toLowerCase();
+
+    const runSearch = async () => {
+      let pagesText = pageTextCacheRef.current.get(documentId);
+      if (!pagesText || pagesText.length !== pdfDoc.numPages) {
+        const collected: string[] = [];
+        for (let p = 1; p <= pdfDoc.numPages; p++) {
+          if (cancelled) return;
+          try {
+            const page = await pdfDoc.getPage(p);
+            const textContent = await page.getTextContent();
+            const pageStr = (textContent.items as Array<{ str?: string }>)
+              .map((item) => item.str ?? "")
+              .join(" ");
+            collected.push(pageStr);
+          } catch {
+            collected.push("");
+          }
+        }
+        if (cancelled) return;
+        pagesText = collected;
+        pageTextCacheRef.current.set(documentId, pagesText);
+      }
+
+      const matches: Array<{ pageNumber: number; matchIndexOnPage: number }> = [];
+      for (let idx = 0; idx < pagesText.length; idx++) {
+        const haystack = pagesText[idx].toLowerCase();
+        let pos = 0;
+        let matchIndexOnPage = 0;
+        while (pos <= haystack.length - needle.length) {
+          const found = haystack.indexOf(needle, pos);
+          if (found === -1) break;
+          matches.push({ pageNumber: idx + 1, matchIndexOnPage });
+          matchIndexOnPage += 1;
+          pos = found + Math.max(1, needle.length);
+        }
+      }
+
+      if (cancelled) return;
+      setSearchMatches(matches);
+      setActiveMatchIdx(0);
+      if (matches.length > 0 && matches[0].pageNumber !== currentPageRef.current) {
+        navigateToPage(matches[0].pageNumber);
+      }
+    };
+
+    void runSearch();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfDoc, documentId, searchQuery, navigateToPage]);
+
+  const jumpToMatch = useCallback(
+    (nextIndex: number) => {
+      if (searchMatches.length === 0) return;
+      const wrapped =
+        ((nextIndex % searchMatches.length) + searchMatches.length) %
+        searchMatches.length;
+      setActiveMatchIdx(wrapped);
+      const match = searchMatches[wrapped];
+      if (match) {
+        navigateToPage(match.pageNumber);
+      }
+    },
+    [searchMatches, navigateToPage]
+  );
+
+  const activeSearchPageNumber =
+    searchMatches.length > 0 ? (searchMatches[activeMatchIdx]?.pageNumber ?? null) : null;
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSearchOpen(true);
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
       if (e.key === "Escape") {
+        if (isSearchOpenRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          setSearchOpen(false);
+          return;
+        }
+        if (activeBboxRef.current || useDashboardStore.getState().activeBbox) {
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+        }
         onClearHighlight?.();
         useDashboardStore.getState().setActiveBbox(null);
       }
     };
-    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, { capture: true });
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keydown", handleKeyDown, { capture: true });
       if (scrollRafRef.current !== null) {
         cancelAnimationFrame(scrollRafRef.current);
       }
@@ -277,7 +428,7 @@ export function PdfCanvasViewer({
         clearTimeout(programmaticScrollTimeoutRef.current);
       }
     };
-  }, [onClearHighlight]);
+  }, [onClearHighlight, setSearchOpen]);
 
   // 2. Handle Text Selection in PDF Text Layer with Normalized BoundingBox Calculation
   const handleMouseUp = useCallback(
@@ -714,6 +865,72 @@ export function PdfCanvasViewer({
 
   return (
     <div className="flex-1 flex w-full h-full overflow-hidden relative select-none">
+      {/* Floating In-PDF Search Bar (Ctrl+F) */}
+      {isSearchOpen && (
+        <div
+          data-testid="pdf-search-bar"
+          className="absolute top-3 right-3 z-40 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/95 dark:bg-[#201e1b]/95 backdrop-blur-md border border-[#e2ded6] dark:border-[#38332c] shadow-lg text-xs select-none"
+        >
+          <Search className="w-3.5 h-3.5 text-muted shrink-0" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                jumpToMatch(e.shiftKey ? activeMatchIdx - 1 : activeMatchIdx + 1);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setSearchOpen(false);
+              }
+            }}
+            placeholder="Search in PDF..."
+            aria-label="Search in PDF"
+            className="w-40 sm:w-48 bg-transparent text-xs text-ink dark:text-zinc-100 placeholder:text-muted/70 focus:outline-none font-sans"
+          />
+          <span
+            data-testid="pdf-search-counter"
+            className="font-sans tabular-nums text-[11px] text-muted dark:text-zinc-400 px-1 min-w-[38px] text-center"
+          >
+            {searchMatches.length > 0
+              ? `${activeMatchIdx + 1} / ${searchMatches.length}`
+              : "0 / 0"}
+          </span>
+          <button
+            type="button"
+            onClick={() => jumpToMatch(activeMatchIdx - 1)}
+            disabled={searchMatches.length === 0}
+            aria-label="Previous match"
+            title="Previous match (Shift+Enter)"
+            className="p-1 rounded-md hover:bg-surface-soft dark:hover:bg-[#2a2723] disabled:opacity-30 disabled:pointer-events-none text-ink dark:text-zinc-200 cursor-pointer"
+          >
+            <ChevronUp className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => jumpToMatch(activeMatchIdx + 1)}
+            disabled={searchMatches.length === 0}
+            aria-label="Next match"
+            title="Next match (Enter)"
+            className="p-1 rounded-md hover:bg-surface-soft dark:hover:bg-[#2a2723] disabled:opacity-30 disabled:pointer-events-none text-ink dark:text-zinc-200 cursor-pointer"
+          >
+            <ChevronDown className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setSearchOpen(false)}
+            aria-label="Close PDF search"
+            title="Close (Esc)"
+            className="p-1 rounded-md hover:bg-surface-soft dark:hover:bg-[#2a2723] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* 1. Left Thumbnail Sidebar Drawer */}
       <PdfThumbnailSidebar
         isOpen={isThumbnailsOpen}
@@ -794,6 +1011,8 @@ export function PdfCanvasViewer({
                   positionInSpread={idx === 0 ? "left" : "right"}
                   currentPageNumber={currentPage}
                   scrollRoot={scrollContainer}
+                  searchQuery={isSearchOpen ? searchQuery : ""}
+                  isActiveSearchPage={isSearchOpen && activeSearchPageNumber === pageNum}
                 />
               ))}
             </div>
@@ -816,6 +1035,8 @@ export function PdfCanvasViewer({
                 readingMode={readingMode}
                 positionInSpread="single"
                 scrollRoot={scrollContainer}
+                searchQuery={isSearchOpen ? searchQuery : ""}
+                isActiveSearchPage={isSearchOpen && activeSearchPageNumber === pageNum}
               />
             ))
           )}

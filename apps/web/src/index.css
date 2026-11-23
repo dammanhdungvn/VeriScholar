@@ -303,3 +303,17 @@ html.dark {
 .font-anthropic-sans {
   font-family: var(--font-anthropic-sans);
 }
+
+/* In-PDF Search Highlights inside PDF.js textLayer */
+.textLayer mark.pdf-search-highlight {
+  background-color: rgba(250, 204, 21, 0.45);
+  color: transparent;
+  border-radius: 2px;
+  padding: 0;
+  margin: 0;
+}
+
+.pdf-search-page-active .textLayer mark.pdf-search-highlight {
+  background-color: rgba(234, 179, 8, 0.65);
+  box-shadow: 0 0 0 1px rgba(204, 120, 92, 0.65);
+}

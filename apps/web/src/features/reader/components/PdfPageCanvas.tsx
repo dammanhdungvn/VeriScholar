@@ -15,6 +15,56 @@ export function resolveEffectiveDpr(devicePixelRatio?: number): number {
   return Math.max(1, Math.min(devicePixelRatio || 1, 2));
 }
 
+/**
+ * Highlights case-insensitive matches inside PDF.js `.textLayer` spans without mutating
+ * selection geometry or leaking HTML, preserving original span text in `dataset.origText`.
+ */
+function applyTextLayerSearchHighlights(container: HTMLElement, query: string): void {
+  const needle = query.trim().toLowerCase();
+  const spans = container.querySelectorAll<HTMLSpanElement>("span");
+
+  spans.forEach((span) => {
+    if (span.dataset.origText === undefined) {
+      span.dataset.origText = span.textContent ?? "";
+    }
+    const orig = span.dataset.origText;
+
+    if (!needle) {
+      if (span.querySelector("mark.pdf-search-highlight") || span.textContent !== orig) {
+        span.textContent = orig;
+      }
+      return;
+    }
+
+    const haystack = orig.toLowerCase();
+    let idx = haystack.indexOf(needle);
+    if (idx === -1) {
+      if (span.querySelector("mark.pdf-search-highlight") || span.textContent !== orig) {
+        span.textContent = orig;
+      }
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+    let cursor = 0;
+    while (idx !== -1) {
+      if (idx > cursor) {
+        fragment.appendChild(document.createTextNode(orig.slice(cursor, idx)));
+      }
+      const mark = document.createElement("mark");
+      mark.className = "pdf-search-highlight";
+      mark.textContent = orig.slice(idx, idx + needle.length);
+      fragment.appendChild(mark);
+      cursor = idx + needle.length;
+      idx = haystack.indexOf(needle, cursor);
+    }
+    if (cursor < orig.length) {
+      fragment.appendChild(document.createTextNode(orig.slice(cursor)));
+    }
+    span.replaceChildren(fragment);
+  });
+}
+
 interface PdfPageCanvasProps {
   pdfDoc?: PDFDocumentProxy | null;
   pageNumber: number;
@@ -31,6 +81,8 @@ interface PdfPageCanvasProps {
   positionInSpread?: "left" | "right" | "single";
   currentPageNumber?: number;
   scrollRoot?: HTMLElement | null;
+  searchQuery?: string;
+  isActiveSearchPage?: boolean;
 }
 
 export const PdfPageCanvas = memo(function PdfPageCanvas({
@@ -49,10 +101,14 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
   positionInSpread = "single",
   currentPageNumber,
   scrollRoot = null,
+  searchQuery = "",
+  isActiveSearchPage = false,
 }: PdfPageCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
 
   const [isRendered, setIsRendered] = useState(false);
   const [isVisible, setIsVisible] = useState(false);
@@ -330,6 +386,9 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
                 viewport: viewport,
               });
               await textLayer.render();
+              if (!isCancelled && textLayerRef.current) {
+                applyTextLayerSearchHighlights(textLayerRef.current, searchQueryRef.current);
+              }
             }
           } catch {
             // Text layer failure is non-fatal
@@ -355,6 +414,12 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
     };
   }, [pdfDoc, pageNumber, renderZoom, rotationDeg, isVisible, effectiveDpr, taskId]);
 
+  // Re-apply search highlights reactively when searchQuery changes or page finishes rendering
+  useEffect(() => {
+    if (!textLayerRef.current) return;
+    applyTextLayerSearchHighlights(textLayerRef.current, searchQuery);
+  }, [searchQuery, isRendered]);
+
   // Compute CSS display box synchronously from zoomRatio so 0ms GPU scaling stays fluid
   const aspectWidth = baseSize?.width ?? fallbackDimensions?.[0] ?? 595;
   const aspectHeight = baseSize?.height ?? fallbackDimensions?.[1] ?? 842;
@@ -378,7 +443,8 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
         "relative flex flex-col items-center select-none [contain:layout_paint] [will-change:transform] [transform:translateZ(0)] shrink-0",
         readingMode === "two-page" ? "mx-0 my-0" : "mx-auto my-0",
         positionInSpread === "left" && "shadow-[2px_0_10px_rgba(0,0,0,0.08)]",
-        positionInSpread === "right" && "shadow-[-2px_0_10px_rgba(0,0,0,0.08)]"
+        positionInSpread === "right" && "shadow-[-2px_0_10px_rgba(0,0,0,0.08)]",
+        isActiveSearchPage && "pdf-search-page-active"
       )}
       style={{
         width: `${containerWidth}px`,

@@ -36,6 +36,7 @@ export interface MessageActionBarProps {
     category: string | null,
     details: string | null
   ) => void | Promise<void>;
+  extraActions?: React.ReactNode;
   className?: string;
 }
 
@@ -53,6 +54,7 @@ export function MessageActionBar({
   onCopyMessage,
   onFeedbackChange,
   onRetryWithFeedback,
+  extraActions,
   className,
 }: MessageActionBarProps) {
   const ratingEnabled =
@@ -228,6 +230,8 @@ export function MessageActionBar({
             </button>
           </>
         )}
+
+        {extraActions}
       </div>
 
       {errorToast && (
