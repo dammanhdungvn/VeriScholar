@@ -23,7 +23,7 @@ from api.schemas.discovery import (
     OpenReadingResponse,
 )
 from api.schemas.envelope import ResponseMeta, SingleResponseEnvelope
-from api.services.document_service import DocumentService
+from api.services.document_service import DocumentService, validate_scholarly_pdf_quality
 from api.services.graph_cache_service import invalidate_user_graph_cache
 from core.ports.scholarly_search import IScholarlySearchPort, ScholarlyPaperSearchResult
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
@@ -122,6 +122,16 @@ async def open_reading_session(
     ingest_result = None
     if has_pdf_url:
         ingest_result = await service.ingest_pdf_from_url(payload.pdf_url.strip(), db=db)
+
+    if payload.is_persistent:
+        if ingest_result is None:
+            validate_scholarly_pdf_quality(None)
+        content_hash_check, _ = ingest_result
+        pdf_bytes_check: bytes | None = None
+        if hasattr(service, "storage") and service.storage is not None:
+            if await service.storage.blob_exists(content_hash_check):
+                pdf_bytes_check = await service.storage.read_blob(content_hash_check)
+        validate_scholarly_pdf_quality(pdf_bytes_check)
 
     if ingest_result is not None:
         content_hash, file_size_bytes = ingest_result

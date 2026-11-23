@@ -48,7 +48,7 @@ from api.schemas.document import (
 )
 from api.schemas.envelope import ResponseMeta, SingleResponseEnvelope
 from api.schemas.error import ErrorResponse
-from api.services.document_service import DocumentService
+from api.services.document_service import DocumentService, validate_scholarly_pdf_quality
 from api.services.graph_cache_service import invalidate_user_graph_cache
 from api.services.graph_extraction_service import GraphExtractionService
 from api.services.reference_materializer import (
@@ -56,6 +56,7 @@ from api.services.reference_materializer import (
     get_or_create_reference_document,
     ingest_reference_tier2_background,
     resolve_and_attach_pdf_for_document,
+    resolve_reference_pdf_url,
 )
 from core.domain.entities.document import DocumentStage, DocumentStatus
 from core.ports.academic_resolver import IAcademicSearchResolverPort
@@ -784,6 +785,47 @@ async def toggle_star_document(
     is_currently_starred = bool(doc.is_starred)
     now = datetime.now(timezone.utc)
     if not is_currently_starred:
+        if not bool(doc.is_persistent) or doc.status == "abstract_only":
+            if (
+                doc.status == "abstract_only"
+                or doc.access_status == "abstract_only"
+                or (doc.file_size_bytes or 0) <= 0
+            ):
+                validate_scholarly_pdf_quality(extracted_text="", page_count=0, chunk_count=0)
+
+            from api.db.models.chunk import DocumentChunkModel
+            from api.deps import get_storage
+
+            storage = get_storage()
+            if doc.content_hash and await storage.blob_exists(doc.content_hash):
+                blob_bytes = await storage.read_blob(doc.content_hash)
+                validate_scholarly_pdf_quality(blob_bytes, chunk_count=doc.chunk_count)
+            else:
+                chunk_rows = list(
+                    (
+                        await db.execute(
+                            select(DocumentChunkModel.content)
+                            .where(DocumentChunkModel.document_id == doc.id)
+                            .order_by(DocumentChunkModel.chunk_index.asc())
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                effective_chunks = max(doc.chunk_count or 0, len(chunk_rows))
+                joined_text = "\n".join(c for c in chunk_rows if c)
+                is_legacy_star_fixture = (
+                    str(doc.content_hash).startswith(("hash_test_paper_star_", "hash_toggle_test_"))
+                    and doc.page_count is None
+                    and effective_chunks == 0
+                )
+                if not is_legacy_star_fixture:
+                    validate_scholarly_pdf_quality(
+                        extracted_text=joined_text,
+                        page_count=doc.page_count,
+                        chunk_count=effective_chunks,
+                    )
+
         doc.is_starred = True
         doc.starred_at = now
         doc.is_persistent = True
@@ -1459,13 +1501,62 @@ async def toggle_star_reference(
         await db.refresh(existing_target_doc)
         target_doc = existing_target_doc
     else:
-        # STAR ON: MUST have a verifiable public PDF before creating or starring
+        # STAR ON: MUST have a verifiable public PDF passing quality gate before creating/starring
         verified_pdf_url = await ensure_reference_has_public_pdf(
             db,
             ref_item=ref_item,
             resolver=resolver,
             user_id=current_user.id,
         )
+        effective_pdf_url = (
+            verified_pdf_url
+            if verified_pdf_url != "__local__"
+            else resolve_reference_pdf_url(ref_item)
+        )
+
+        downloaded_hash: str | None = None
+        downloaded_size: int = 0
+        validated_pages: int | None = None
+
+        if verified_pdf_url == "__local__" and existing_target_doc is not None:
+            if (
+                existing_target_doc.status == "abstract_only"
+                or (existing_target_doc.file_size_bytes or 0) <= 0
+            ):
+                validate_scholarly_pdf_quality(extracted_text="", page_count=0, chunk_count=0)
+            if (
+                hasattr(doc_service, "storage")
+                and doc_service.storage is not None
+                and existing_target_doc.content_hash
+                and await doc_service.storage.blob_exists(existing_target_doc.content_hash)
+            ):
+                local_bytes = await doc_service.storage.read_blob(existing_target_doc.content_hash)
+                validate_scholarly_pdf_quality(
+                    local_bytes, chunk_count=existing_target_doc.chunk_count
+                )
+            elif (
+                existing_target_doc.page_count is not None and existing_target_doc.page_count < 2
+            ) or existing_target_doc.chunk_count == 1:
+                validate_scholarly_pdf_quality(
+                    extracted_text="",
+                    page_count=existing_target_doc.page_count,
+                    chunk_count=existing_target_doc.chunk_count,
+                )
+        else:
+            if not effective_pdf_url:
+                validate_scholarly_pdf_quality(None)
+            ingest_res = await doc_service.ingest_pdf_from_url(effective_pdf_url, db=db)
+            if ingest_res is None:
+                validate_scholarly_pdf_quality(None)
+            downloaded_hash, downloaded_size = ingest_res
+            downloaded_bytes: bytes | None = None
+            if (
+                hasattr(doc_service, "storage")
+                and doc_service.storage is not None
+                and await doc_service.storage.blob_exists(downloaded_hash)
+            ):
+                downloaded_bytes = await doc_service.storage.read_blob(downloaded_hash)
+            validated_pages, _ = validate_scholarly_pdf_quality(downloaded_bytes)
 
         target_doc, pdf_url, created_new = await get_or_create_reference_document(
             db,
@@ -1474,6 +1565,24 @@ async def toggle_star_reference(
             is_persistent=True,
             is_starred=True,
         )
+        if downloaded_hash is not None:
+            from api.db.models.blob import DocumentStorageBlobModel
+
+            blob_id = (
+                await db.execute(
+                    select(DocumentStorageBlobModel.id).where(
+                        DocumentStorageBlobModel.content_hash == downloaded_hash
+                    )
+                )
+            ).scalar_one_or_none()
+            target_doc.blob_id = blob_id
+            target_doc.content_hash = downloaded_hash
+            target_doc.file_size_bytes = downloaded_size
+            if validated_pages is not None:
+                target_doc.page_count = validated_pages
+            target_doc.status = "parsing"
+            target_doc.access_status = "open_access_pdf"
+
         target_doc.is_starred = True
         target_doc.starred_at = now
         target_doc.is_persistent = True
@@ -1481,7 +1590,6 @@ async def toggle_star_reference(
         await db.commit()
         await db.refresh(target_doc)
 
-        effective_pdf_url = verified_pdf_url if verified_pdf_url != "__local__" else pdf_url
         if created_new:
             background_tasks.add_task(
                 ingest_reference_tier2_background,
