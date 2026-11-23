@@ -1,6 +1,6 @@
-import { useRef, useEffect } from "react";
+import { useRef, useEffect, useMemo } from "react";
 import { Square, Sparkles, User } from "lucide-react";
-import type { ChatMessage } from "@/types/dashboard";
+import type { BoundingBox, ChatMessage } from "@/types/dashboard";
 import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { TypingWaveIndicator } from "@/components/shared/TypingWaveIndicator";
@@ -13,6 +13,11 @@ import { PresuppositionBanner } from "./PresuppositionBanner";
 import { DashboardChatInputBox } from "./DashboardChatInputBox";
 import { useDashboardStore } from "../stores/useDashboardStore";
 import { useReaderStore } from "@/features/reader/stores/useReaderStore";
+import {
+  getSessionPaperMeta,
+  type PaperTabMeta,
+  type SessionPaperDescriptor,
+} from "@/features/reader/utils/paperColorPalette";
 
 interface DashboardChatStreamViewProps {
   messages: ChatMessage[];
@@ -29,6 +34,9 @@ interface DashboardChatStreamViewProps {
     category: string | null,
     details: string | null
   ) => void | Promise<void>;
+  documentMetaById?: Record<string, PaperTabMeta>;
+  isMultiPaper?: boolean;
+  documents?: SessionPaperDescriptor[];
 }
 
 export function DashboardChatStreamView({
@@ -42,9 +50,23 @@ export function DashboardChatStreamView({
   onOpenReferences: _onOpenReferences,
   onFeedbackChange,
   onRetryWithFeedback,
+  documentMetaById,
+  isMultiPaper,
+  documents = [],
 }: DashboardChatStreamViewProps) {
   const setActiveBbox = useDashboardStore((s) => s.setActiveBbox);
+  const openDocumentIds = useReaderStore((s) => s.openDocumentIds);
+  const activeDocumentId = useReaderStore((s) => s.activeDocumentId);
+  const setActiveDocumentId = useReaderStore((s) => s.setActiveDocumentId);
+  const setTotalPages = useReaderStore((s) => s.setTotalPages);
+  const setActiveCitation = useReaderStore((s) => s.setActiveCitation);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  const resolvedDocumentMetaById = useMemo(
+    () => documentMetaById ?? getSessionPaperMeta(openDocumentIds, documents),
+    [documentMetaById, openDocumentIds, documents]
+  );
+  const effectiveIsMultiPaper = isMultiPaper ?? openDocumentIds.length >= 2;
 
   // Auto scroll to bottom when messages update
   useEffect(() => {
@@ -175,6 +197,8 @@ export function DashboardChatStreamView({
                   content={message.content}
                   isStreaming={message.is_streaming}
                   citations={message.citations}
+                  documentMetaById={resolvedDocumentMetaById}
+                  isMultiPaper={effectiveIsMultiPaper}
                   onCitationClick={(citationOrId, maybeCitId) => {
                     const citId = typeof citationOrId === "string" ? citationOrId : (maybeCitId || "");
                     let matched = typeof citationOrId === "object" ? citationOrId : null;
@@ -195,12 +219,25 @@ export function DashboardChatStreamView({
                         matched = message.citations[0];
                       }
                     }
-                    if (matched?.bbox) {
-                      const targetPage = matched.bbox[4] || matched.page || 1;
+                    if (!matched) return;
+                    const docId = matched.document_id || matched.paper_id;
+                    const bboxes = matched.bounding_boxes || (matched.bbox ? [matched.bbox] : []);
+                    const primaryBox = (bboxes[0] || matched.bbox || null) as BoundingBox | null;
+                    const targetPage = matched.page_number || matched.page || primaryBox?.[4] || 1;
+                    const resolvedCitId = matched.citation_id || citId || null;
+
+                    if (docId && docId !== activeDocumentId && openDocumentIds.includes(docId)) {
+                      setTotalPages(0);
+                      setActiveDocumentId(docId);
+                    }
+
+                    if (primaryBox) {
+                      setActiveBbox(primaryBox);
+                      setActiveCitation(resolvedCitId, primaryBox, targetPage, [primaryBox]);
                       useReaderStore.getState().setCurrentPage(targetPage);
-                      setActiveBbox(matched.bbox);
-                    } else if (matched?.page) {
-                      useReaderStore.getState().setCurrentPage(matched.page);
+                    } else if (targetPage) {
+                      setActiveCitation(resolvedCitId, null, targetPage, null);
+                      useReaderStore.getState().setCurrentPage(targetPage);
                     }
                   }}
                 />

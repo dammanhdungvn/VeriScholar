@@ -710,4 +710,146 @@ describe("DashboardWorkspace URL Synchronization (?view=references)", () => {
     listSpy.mockRestore();
     createSpy.mockRestore();
   });
+
+  it("renders tab-synced color-coded citation pills and switches activeDocumentId + page + bbox on click", () => {
+    useReaderStore.setState({
+      activeDocumentId: "doc-1",
+      openDocumentIds: ["doc-1", "doc-2"],
+      currentPage: 1,
+      totalPages: 5,
+    });
+
+    vi.spyOn(documentHooks, "useDocumentDetail").mockImplementation((docId) => {
+      if (docId === "doc-2") {
+        return {
+          data: {
+            id: "doc-2",
+            filename: "bert.pdf",
+            title: "BERT: Pre-training of Deep Bidirectional Transformers",
+            file_size_bytes: 2048,
+            status: "completed",
+            is_persistent: true,
+            page_count: 16,
+            pages_metadata: [],
+            created_at: new Date().toISOString(),
+          },
+          isLoading: false,
+        } as any;
+      }
+      return {
+        data: {
+          id: "doc-1",
+          filename: "attention.pdf",
+          title: "Attention Is All You Need",
+          file_size_bytes: 1024,
+          status: "completed",
+          is_persistent: true,
+          page_count: 15,
+          pages_metadata: [],
+          created_at: new Date().toISOString(),
+        },
+        isLoading: false,
+      } as any;
+    });
+
+    vi.spyOn(sessionHooks, "useSessionDetail").mockReturnValue({
+      data: {
+        data: {
+          id: "session-1",
+          title: "Multi-Paper Session",
+          viewport_state: { page: 1 },
+          documents: [
+            {
+              id: "doc-1",
+              title: "Attention Is All You Need",
+              filename: "attention.pdf",
+              status: "completed",
+              file_size_bytes: 1024,
+              added_at: new Date().toISOString(),
+              display_order: 0,
+            },
+            {
+              id: "doc-2",
+              title: "BERT: Pre-training of Deep Bidirectional Transformers",
+              filename: "bert.pdf",
+              status: "completed",
+              file_size_bytes: 2048,
+              added_at: new Date().toISOString(),
+              display_order: 1,
+            },
+          ],
+        },
+      },
+    } as any);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/reading/session-1"]}>
+          <DashboardWorkspace
+            messages={[
+              {
+                id: "m-multi",
+                session_id: "session-1",
+                role: "assistant",
+                content: "Compare [Cite:1|Self-Attention] with [Cite:2].",
+                created_at: new Date().toISOString(),
+                citations: [
+                  {
+                    citation_id: "cit_1",
+                    document_id: "doc-1",
+                    paper_title: "Attention Is All You Need",
+                    page_number: 3,
+                    concept_name: "Self-Attention",
+                    bbox: [0.1, 0.2, 0.8, 0.3, 3],
+                    snippet: "Self-attention relates different positions...",
+                  },
+                  {
+                    citation_id: "cit_2",
+                    document_id: "doc-2",
+                    paper_title: "BERT: Pre-training of Deep Bidirectional Transformers",
+                    page_number: 9,
+                    bbox: [0.15, 0.25, 0.85, 0.35, 9],
+                    snippet: "BERT uses masked language models...",
+                  },
+                ],
+              },
+            ]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={vi.fn()}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-1"
+            initialAssistantOpen={true}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const tabDots = screen.getAllByTestId("tab-paper-color-dot");
+    expect(tabDots).toHaveLength(2);
+
+    const pillDots = screen.getAllByTestId("citation-paper-dot");
+    expect(pillDots).toHaveLength(2);
+    expect((pillDots[0] as HTMLElement).style.backgroundColor).toBe(
+      (tabDots[0] as HTMLElement).style.backgroundColor
+    );
+    expect((pillDots[1] as HTMLElement).style.backgroundColor).toBe(
+      (tabDots[1] as HTMLElement).style.backgroundColor
+    );
+
+    const pills = screen.getAllByTestId("concept-pill");
+    expect(pills[0].textContent).toContain("Attention ·");
+    expect(pills[0].textContent).toContain("Self-Attention");
+    expect(pills[1].textContent).toContain("BERT");
+    expect(pills[1].textContent).not.toContain("Page 9");
+
+    // Clicking pill for doc-2 switches active tab, sets page 9 (not clamped to doc-1's 5), and highlights bbox
+    fireEvent.click(pills[1]);
+    const readerState = useReaderStore.getState();
+    expect(readerState.activeDocumentId).toBe("doc-2");
+    expect(readerState.currentPage).toBe(9);
+    expect(readerState.activeBbox).toEqual([0.15, 0.25, 0.85, 0.35, 9]);
+  });
 });

@@ -42,6 +42,7 @@ import {
   MIN_CHAT_PANEL_WIDTH_PX,
 } from "../stores/useWorkspaceStore";
 import { useReaderStore } from "@/features/reader/stores/useReaderStore";
+import { getSessionPaperMeta } from "@/features/reader/utils/paperColorPalette";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { DocumentGroundedSummaryCard } from "./DocumentGroundedSummaryCard";
 import { PresuppositionBanner } from "./PresuppositionBanner";
@@ -565,6 +566,11 @@ export function DashboardWorkspace({
     }
     return [];
   }, [effectiveOpenIds.length, documentsData, sessionDetail?.data?.documents, documentDetail, workspaceDocId, currentDocTitle]);
+
+  const sessionPaperMeta = useMemo(
+    () => getSessionPaperMeta(effectiveOpenIds, effectiveDocuments),
+    [effectiveOpenIds, effectiveDocuments]
+  );
 
   // Page Sync when activeBbox changes
   useEffect(() => {
@@ -1706,6 +1712,8 @@ export function DashboardWorkspace({
                         content={message.content}
                         isStreaming={message.is_streaming}
                         citations={message.citations}
+                        documentMetaById={sessionPaperMeta}
+                        isMultiPaper={effectiveOpenIds.length >= 2}
                         onCitationClick={(citationOrId, maybeCitId) => {
                           const citId = typeof citationOrId === "string" ? citationOrId : (maybeCitId || "");
                           let matched = typeof citationOrId === "object" ? citationOrId : null;
@@ -1750,7 +1758,8 @@ export function DashboardWorkspace({
                             const primaryBox = (bboxes[0] || raw.bbox || null) as BoundingBox | null;
                             const resolvedPage = pageNum || primaryBox?.[4] || 1;
 
-                            if (docId && docId !== activeDocumentId && openDocumentIds.includes(docId)) {
+                            if (docId && docId !== activeDocumentId && effectiveOpenIds.includes(docId)) {
+                              setTotalPages(0);
                               setActiveDocumentId(docId);
                             }
 

@@ -94,7 +94,7 @@ describe("AcademicMarkdownRenderer semantic citation pills", () => {
     expect(screen.getByRole("button", { name: "BERT · Core Idea" })).toBeTruthy();
   });
 
-  it("falls back to ShortTitle · Page N in multi-doc mode when historical concept_name equals paper_title", () => {
+  it("falls back to ShortTitle without Page N on pill surface when historical concept_name equals paper_title", () => {
     const historicalMultiDocCitations = [
       {
         citation_id: "cit_1",
@@ -121,11 +121,60 @@ describe("AcademicMarkdownRenderer semantic citation pills", () => {
       />
     );
 
-    const firstPill = screen.getByRole("button", { name: "Attention · Page 4" });
+    const firstPill = screen.getByRole("button", { name: "Attention" });
     expect(firstPill).toBeTruthy();
     expect(firstPill.textContent).toContain("Attention");
-    expect(firstPill.textContent).toContain("Page 4");
+    expect(firstPill.textContent).not.toContain("Page 4");
     expect(firstPill.textContent).not.toContain("Attention Is All You Need");
+
+    fireEvent.mouseEnter(firstPill);
+    expect(screen.getByTestId("popover-page-badge").textContent).toBe("Page 4");
+  });
+
+  it("renders tab-synced color dots with documentMetaById, strips Page N labels, and never duplicates paper prefix", () => {
+    const docMeta = {
+      "doc-1": { color: "#cc785c", shortLabel: "Attention" },
+      "doc-2": { color: "#6366f1", shortLabel: "BERT" },
+    };
+    const multiDocCitations = [
+      {
+        citation_id: "cit_1",
+        document_id: "doc-1",
+        paper_title: "Attention Is All You Need",
+        page_number: 3,
+        concept_name: "Core Idea",
+        snippet: "Scaled dot-product...",
+      },
+      {
+        citation_id: "cit_2",
+        document_id: "doc-2",
+        paper_title: "BERT: Pre-training",
+        page_number: 4,
+        concept_name: "Page 4",
+        snippet: "Masked LM pre-training...",
+      },
+    ];
+
+    render(
+      <AcademicMarkdownRenderer
+        content="Compare [Cite:1|Core Idea] and [Cite:2] and [Cite:2|BERT]."
+        citations={multiDocCitations}
+        documentMetaById={docMeta}
+        isMultiPaper={true}
+      />
+    );
+
+    const dots = screen.getAllByTestId("citation-paper-dot");
+    expect(dots).toHaveLength(3);
+    expect((dots[0] as HTMLElement).style.backgroundColor).toBe("rgb(204, 120, 92)");
+    expect((dots[1] as HTMLElement).style.backgroundColor).toBe("rgb(99, 102, 241)");
+
+    const pills = screen.getAllByTestId("concept-pill");
+    expect(pills[0].textContent).toContain("Attention ·");
+    expect(pills[0].textContent).toContain("Core Idea");
+    expect(pills[1].textContent).toContain("BERT");
+    expect(pills[1].textContent).not.toContain("Page 4");
+    expect(pills[2].textContent).toBe("BERT");
   });
 
   it("preserves Vietnamese Unicode letters in normalizeKey so distinct labels never collapse while duplicates do", () => {

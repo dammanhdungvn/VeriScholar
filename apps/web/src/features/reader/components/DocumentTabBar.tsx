@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Plus, X, FileText, AlertTriangle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { DocumentListItem } from "@/types/document";
+import { getSessionPaperMeta } from "../utils/paperColorPalette";
 import {
   Dialog,
   DialogContent,
@@ -45,6 +46,11 @@ export function DocumentTabBar({
     showEvictionDialog !== undefined ? showEvictionDialog : isEvictionOpen;
 
   const docMap = new Map(documents.map((d) => [d.id, d]));
+  const isMultiPaper = openDocumentIds.length >= 2;
+  const paperMeta = useMemo(
+    () => (isMultiPaper ? getSessionPaperMeta(openDocumentIds, documents) : {}),
+    [isMultiPaper, openDocumentIds, documents]
+  );
 
   const handleConfirmDelete = async () => {
     if (!docToDelete || !onDeleteDocument) return;
@@ -90,12 +96,21 @@ export function DocumentTabBar({
               )}
               title={displayName}
             >
-              <FileText
-                className={cn(
-                  "w-3.5 h-3.5 shrink-0",
-                  isActive ? "text-primary" : "text-muted/70"
-                )}
-              />
+              {isMultiPaper ? (
+                <span
+                  data-testid="tab-paper-color-dot"
+                  aria-hidden="true"
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: paperMeta[docId]?.color }}
+                />
+              ) : (
+                <FileText
+                  className={cn(
+                    "w-3.5 h-3.5 shrink-0",
+                    isActive ? "text-primary" : "text-muted/70"
+                  )}
+                />
+              )}
 
               <span className="max-w-[100px] sm:max-w-[160px] truncate text-left">{displayName}</span>
 
