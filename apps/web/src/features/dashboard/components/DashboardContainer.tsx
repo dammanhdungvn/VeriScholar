@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { findPrecedingUserPrompt } from "@/components/shared/chat";
 import type { ChatMessage } from "@/types/dashboard";
@@ -29,7 +29,11 @@ import type { DocumentListItem } from "@/types/document";
 export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: boolean } = {}) {
   const queryClient = useQueryClient();
   const { sessionId: routeSessionId } = useParams<{ sessionId?: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const deepLinkDocId = searchParams.get("doc")?.trim() || null;
+  const deepLinkPageRaw = searchParams.get("page");
+  const parsedDeepLinkPage = Math.max(1, Number.parseInt(deepLinkPageRaw || "1", 10) || 1);
 
   const appMode = useDashboardStore((s) => s.appMode);
   const setAppMode = useDashboardStore((s) => s.setAppMode);
@@ -101,10 +105,12 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
 
   // Track currently loaded session ID to guarantee messages are fetched on route changes
   const loadedSessionIdRef = useRef<string | null>(null);
+  const hydratedDeepLinkRef = useRef<string | null>(null);
 
-  // Sync routeSessionId with active session state
+  // Sync routeSessionId or deep-link ?doc=&page= with active session/reader state
   useEffect(() => {
     if (routeSessionId) {
+      hydratedDeepLinkRef.current = null;
       if (loadedSessionIdRef.current !== routeSessionId) {
         loadedSessionIdRef.current = routeSessionId;
         selectSession(routeSessionId);
@@ -112,20 +118,45 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
         setStatus("completed", 100);
         loadExistingSession(routeSessionId);
       }
-    } else {
-      loadedSessionIdRef.current = null;
-      if (activeSessionId) {
-        setActiveSessionId(undefined);
-      }
-      initNewStandbyChat();
-      setActiveBbox(null);
-      resetChat();
+      return;
     }
+
+    loadedSessionIdRef.current = null;
+    if (activeSessionId) {
+      setActiveSessionId(undefined);
+    }
+
+    if (deepLinkDocId) {
+      const deepLinkKey = `${deepLinkDocId}:${parsedDeepLinkPage}`;
+      if (hydratedDeepLinkRef.current !== deepLinkKey) {
+        hydratedDeepLinkRef.current = deepLinkKey;
+        const readerState = useReaderStore.getState();
+        readerState.setOpenDocumentIds([deepLinkDocId]);
+        readerState.setActiveDocumentId(deepLinkDocId);
+        readerState.navigateToPage(parsedDeepLinkPage);
+        setSession(null);
+        setStatus("completed", 100);
+        const existingTitle =
+          useWorkspaceStore.getState().activeDocumentId === deepLinkDocId
+            ? useWorkspaceStore.getState().documentTitle
+            : null;
+        setDocument(deepLinkDocId, existingTitle || "Source Document");
+      }
+      return;
+    }
+
+    hydratedDeepLinkRef.current = null;
+    initNewStandbyChat();
+    setActiveBbox(null);
+    resetChat();
   }, [
     routeSessionId,
+    deepLinkDocId,
+    parsedDeepLinkPage,
     activeSessionId,
     selectSession,
     setSession,
+    setDocument,
     setStatus,
     loadExistingSession,
     initNewStandbyChat,
@@ -133,6 +164,27 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
     setActiveBbox,
     resetChat,
   ]);
+
+  // Fetch document title for ?doc= deep-link hydration without cancelling on unrelated re-renders
+  useEffect(() => {
+    if (routeSessionId || !deepLinkDocId) return;
+    if (typeof documentsApi.getDocumentDetail !== "function") return;
+    let cancelled = false;
+    Promise.resolve(documentsApi.getDocumentDetail(deepLinkDocId))
+      .then((detail) => {
+        if (cancelled) return;
+        const resolvedTitle = detail?.title || detail?.filename;
+        if (resolvedTitle) {
+          setDocument(deepLinkDocId, resolvedTitle);
+        }
+      })
+      .catch(() => {
+        // Keep graceful fallback title when offline or mocked
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [routeSessionId, deepLinkDocId, setDocument]);
 
   // Synchronize document details when session details are loaded from API
   const syncedSessionIdRef = useRef<string | null>(null);

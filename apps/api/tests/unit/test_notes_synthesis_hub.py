@@ -46,6 +46,7 @@ class _RecordingSpan:
         self.metadata_updates: list[dict] = []
         self.usages: list[object] = []
         self.fallbacks: list[dict] = []
+        self.exceptions: list[Exception] = []
 
     def __enter__(self) -> _RecordingSpan:
         return self
@@ -69,6 +70,9 @@ class _RecordingSpan:
         level: str = "WARNING",
     ) -> None:
         self.fallbacks.append({"reason": reason, "error_code": error_code, "level": level})
+
+    def record_exception(self, exc: Exception) -> None:
+        self.exceptions.append(exc)
 
 
 class _RecordingTracing:
@@ -614,7 +618,7 @@ async def test_note_synthesis_chat_completions_double_and_endpoint_di_override(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """NoteSynthesisService supports chat.completions doubles and endpoint DI override cleanly."""
-    monkeypatch.setattr(settings, "OPENAI_MODEL", "gpt-4o-mini")
+    monkeypatch.setattr(settings, "OPENAI_MODEL", "gpt-6-luna")
 
     doc = DocumentModel(
         id=uuid4(),
@@ -681,7 +685,7 @@ async def test_note_synthesis_chat_completions_double_and_endpoint_di_override(
                 "note_ids": [str(note.id)],
                 "mode": "concept_lesson",
                 "language": "en",
-                "model": "gpt-4o-mini",
+                "model": "gpt-6-luna",
             },
         )
     finally:
@@ -810,3 +814,46 @@ async def test_note_synthesis_zero_key_mock_provider_uses_badge_grounded_fallbac
                 "level": "WARNING",
             }
         ]
+
+
+@pytest.mark.asyncio
+async def test_note_synthesis_records_exception_on_generation_span_and_falls_back() -> None:
+    """When OpenAI raises inside NoteSynthesisService.synthesize_notes, gen_span.record_exception is called and fallback succeeds."""
+    user_id = uuid4()
+    note_id = uuid4()
+    note = ResearchNoteModel(
+        id=note_id,
+        user_id=user_id,
+        document_id=uuid4(),
+        selected_text="Ring Attention distributes blockwise self-attention across hosts.",
+        bounding_boxes=[[0.1, 0.2, 0.6, 0.3, 2]],
+        page_number=2,
+        user_note="Distributed context scaling",
+        tags=["ring-attention"],
+        frozen_snapshot={"document_title": "Ring Attention", "year": 2023},
+        is_source_detached=False,
+        version=1,
+    )
+
+    mock_db = AsyncMock()
+    exec_res = MagicMock()
+    exec_res.scalars.return_value.all.return_value = [note]
+    mock_db.execute = AsyncMock(return_value=exec_res)
+
+    mock_client = MagicMock()
+    mock_client.responses = MagicMock()
+    mock_client.responses.create = AsyncMock(side_effect=RuntimeError("upstream 503"))
+
+    tracing = _RecordingTracing()
+    service = NoteSynthesisService(db=mock_db, openai_client=mock_client, ai_tracing=tracing)
+
+    res = await service.synthesize_notes(
+        user_id=user_id,
+        req=SynthesizeNotesRequest(note_ids=[note_id], mode="concept_lesson", language="EN"),
+    )
+
+    assert "[Badge:1]" in res.markdown_content
+    assert len(tracing.generations) == 1
+    assert len(tracing.generations[0].exceptions) == 1
+    assert "upstream 503" in str(tracing.generations[0].exceptions[0])
+    assert tracing.traces[0].fallbacks[0]["error_code"] == "LLM_SYNTHESIS_ERROR"

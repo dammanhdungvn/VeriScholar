@@ -195,4 +195,38 @@ describe("DashboardContainer handleNewSession", () => {
       expect(mockSendMessage).toHaveBeenCalledWith("summay these paper", undefined, "session-multi-123");
     });
   });
+
+  it("hydrates reader and workspace from ?doc=<id>&page=<page> deep link without resetting to standby", async () => {
+    const { documentsApi } = await import("@/features/documents/api/documentsApi");
+    const { useReaderStore } = await import("@/features/reader/stores/useReaderStore");
+
+    useReaderStore.getState().resetReader();
+    vi.spyOn(documentsApi, "getDocumentDetail").mockResolvedValueOnce({
+      id: "doc-deep-9",
+      filename: "deep-link.pdf",
+      title: "Deep Link Paper",
+      status: "completed",
+      is_persistent: true,
+      file_size_bytes: 2048,
+      created_at: "2026-11-22T00:00:00Z",
+      updated_at: "2026-11-22T00:00:00Z",
+    } as never);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/dashboard?doc=doc-deep-9&page=7"]}>
+          <DashboardContainer />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(useReaderStore.getState().activeDocumentId).toBe("doc-deep-9");
+      expect(useReaderStore.getState().openDocumentIds).toEqual(["doc-deep-9"]);
+      expect(useReaderStore.getState().currentPage).toBe(7);
+      expect(useWorkspaceStore.getState().isStandby).toBe(false);
+      expect(useWorkspaceStore.getState().activeDocumentId).toBe("doc-deep-9");
+      expect(useWorkspaceStore.getState().documentTitle).toBe("Deep Link Paper");
+    });
+  });
 });

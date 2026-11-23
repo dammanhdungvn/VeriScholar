@@ -628,6 +628,7 @@ async def test_subflow_3_graph_rag_5_mode_routing_folder_scoping_and_community_i
         title="Transformer NLP",
         filename="nlp.pdf",
         status="ready",
+        is_persistent=True,
         file_size_bytes=1000,
         content_hash=uuid4().hex,
     )
@@ -638,6 +639,7 @@ async def test_subflow_3_graph_rag_5_mode_routing_folder_scoping_and_community_i
         title="Quantum Algorithms",
         filename="quantum.pdf",
         status="ready",
+        is_persistent=True,
         file_size_bytes=1000,
         content_hash=uuid4().hex,
     )

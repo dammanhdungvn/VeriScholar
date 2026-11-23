@@ -639,3 +639,60 @@ async def test_latex_coauthor_gpt6_prompt_cache_key_and_bibtex_skip_directives(t
     assert recorded_calls[1]["input"][0]["type"] == "function_call_output"
     assert recorded_calls[1]["input"][0]["call_id"] == "call_r"
     assert any(e.get("event") == "done" for e in events)
+
+
+@pytest.mark.asyncio
+async def test_assist_draft_skips_bibtex_directives_and_extracts_output_items_fallback(monkeypatch):
+    """assist_draft skips @string/@preamble/@comment BibTeX entries and falls back to resp.output[*].content[*].text."""
+    monkeypatch.setattr(settings, "OPENAI_MODEL", "gpt-6-luna")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", SecretStr("sk-test-key"))
+
+    draft = SimpleNamespace(
+        id=uuid4(),
+        user_id=uuid4(),
+        content="Draft",
+        bib_content=(
+            "@string{icml = {ICML}}\n"
+            "@preamble{{\\providecommand{\\noop}[1]{}}}\n"
+            "@comment{ignored_comment_key, title={Not a citation}}\n"
+            "@article{dao2022flashattention, title={FlashAttention}, year={2022}}\n"
+        ),
+        version=1,
+    )
+
+    captured_kwargs: list[dict] = []
+
+    async def _fake_responses_create(**kwargs):
+        captured_kwargs.append(kwargs)
+        return SimpleNamespace(
+            output_text="",
+            output=[
+                SimpleNamespace(
+                    content=[
+                        SimpleNamespace(text="Grounded synthesis \\cite{dao2022flashattention}.")
+                    ]
+                )
+            ],
+            usage={"input_tokens": 18, "output_tokens": 9},
+        )
+
+    mock_client = MagicMock()
+    mock_client.responses = MagicMock()
+    mock_client.responses.create = AsyncMock(side_effect=_fake_responses_create)
+
+    service = DraftService(db=MagicMock(), openai_client=mock_client)
+    service.get_user_draft_role = AsyncMock(return_value=(draft, DraftRole.OWNER))
+
+    _orig, suggested, _expl, _conf, citations = await service.assist_draft(
+        user_id=draft.user_id,
+        draft_id=draft.id,
+        action="polish",
+        target_selection="Draft text",
+    )
+
+    assert "Grounded synthesis" in suggested
+    assert citations == ["dao2022flashattention"]
+    user_msg = captured_kwargs[0]["input"][-1]["content"]
+    assert "dao2022flashattention" in user_msg
+    assert "ignored_comment_key" not in user_msg
+    assert "icml" not in user_msg

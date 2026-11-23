@@ -252,7 +252,7 @@ def _build_fallback_markdown(
             qa_blocks.append(
                 f"{q_line}\n\n<details>\n<summary>{summary_label}</summary>\n\n{answer_body}\n\n</details>"
             )
-        header = f"## {title}\n\n" if is_en else f"## {title}\n\n"
+        header = f"## {title}\n\n"
         return header + "\n\n".join(qa_blocks)
 
     if canonical_mode == "lab_brief":
@@ -440,7 +440,7 @@ class NoteSynthesisService:
         )
         static_prompt = _build_static_developer_prompt(canonical_mode, language)
         user_prompt = _build_user_prompt(ordered_notes, badges, title, canonical_mode)
-        cache_key = f"verischolar:notes:{canonical_mode}:{language}"
+        cache_key = f"verischolar:notes:{canonical_mode}:{language.lower()}"
 
         markdown_content = ""
         used_llm = False
@@ -494,26 +494,26 @@ class NoteSynthesisService:
                         create_chat_fn = legacy_chat_create
 
                 if has_responses or create_chat_fn is not None:
-                    try:
-                        with self.ai_tracing.generation(
-                            name="notes.synthesize.generate",
-                            model=effective_model,
-                            prompt_ref=PromptRef.from_text(
-                                f"notes_synthesize_{canonical_mode}",
-                                static_prompt,
-                            ),
-                            input={
-                                "mode": canonical_mode,
-                                "language": language,
-                                "note_count": len(ordered_notes),
-                            },
-                            metadata={
-                                "workspace": "notes",
-                                "feature": "notes_synthesize",
-                                "mode": canonical_mode,
-                                "language": language,
-                            },
-                        ) as gen_span:
+                    with self.ai_tracing.generation(
+                        name="notes.synthesize.generate",
+                        model=effective_model,
+                        prompt_ref=PromptRef.from_text(
+                            f"notes_synthesize_{canonical_mode}",
+                            static_prompt,
+                        ),
+                        input={
+                            "mode": canonical_mode,
+                            "language": language,
+                            "note_count": len(ordered_notes),
+                        },
+                        metadata={
+                            "workspace": "notes",
+                            "feature": "notes_synthesize",
+                            "mode": canonical_mode,
+                            "language": language,
+                        },
+                    ) as gen_span:
+                        try:
                             content: str | None = None
                             resp: Any = None
                             if has_responses:
@@ -574,15 +574,17 @@ class NoteSynthesisService:
                             else:
                                 fallback_reason = "empty_llm_output"
                                 fallback_error_code = "EMPTY_SYNTHESIS_OUTPUT"
-                    except Exception as exc:
-                        logger.warning(
-                            "note_synthesis_llm_failed_fallback",
-                            user_id=str(user_id),
-                            mode=canonical_mode,
-                            error=str(exc),
-                        )
-                        fallback_reason = f"llm_call_failed: {type(exc).__name__}"
-                        fallback_error_code = "LLM_SYNTHESIS_ERROR"
+                        except Exception as exc:
+                            if hasattr(gen_span, "record_exception"):
+                                gen_span.record_exception(exc)
+                            logger.warning(
+                                "note_synthesis_llm_failed_fallback",
+                                user_id=str(user_id),
+                                mode=canonical_mode,
+                                error=str(exc),
+                            )
+                            fallback_reason = f"llm_call_failed: {type(exc).__name__}"
+                            fallback_error_code = "LLM_SYNTHESIS_ERROR"
                 else:
                     fallback_reason = "unsupported_client_interface"
                     fallback_error_code = "NO_LLM_INTERFACE"

@@ -910,3 +910,26 @@ async def test_stream_graph_chat_hydrates_db_history_and_sets_max_react_turns(
     assert len(hydrated) == 12
     assert [m["content"] for m in hydrated] == [f"msg_{i}" for i in range(2, 14)]
     assert all(m["role"] in ("user", "assistant") for m in hydrated)
+
+
+@pytest.mark.asyncio
+async def test_folder_refresh_community_summaries_rolls_back_on_error():
+    """FolderService._refresh_community_summaries calls db.rollback() and suppresses errors on failure."""
+
+    class _FakeSession:
+        def __init__(self) -> None:
+            self.commit = AsyncMock()
+            self.rollback = AsyncMock()
+
+    fake_db = _FakeSession()
+    svc = FolderService(db=fake_db)  # type: ignore[arg-type]
+
+    with patch(
+        "api.services.graph_rag_service.GraphRAGService.refresh_folder_community_summary",
+        new_callable=AsyncMock,
+        side_effect=RuntimeError("simulated sql failure"),
+    ):
+        await svc._refresh_community_summaries(user_id=uuid4(), folder_ids=[uuid4(), None])
+
+    fake_db.rollback.assert_awaited_once()
+    fake_db.commit.assert_not_awaited()

@@ -11,6 +11,7 @@ import { documentsApi } from "@/features/documents/api/documentsApi";
 import { draftsApi } from "@/features/writing/api/draftsApi";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 import { useAuthStore } from "@/features/auth/stores/useAuthStore";
+import { useReaderStore } from "@/features/reader/stores/useReaderStore";
 
 function WritingDraftProbe() {
   const { draftId } = useParams<{ draftId: string }>();
@@ -294,6 +295,14 @@ describe("NotesHubPage & Notes Navigation", () => {
     );
     const openReaderLink = screen.getByRole("link", { name: /Open in Reader/i });
     expect(openReaderLink).toHaveAttribute("href", "/dashboard?doc=doc-1&page=4");
+
+    // Clicking Open in Reader pre-populates useReaderStore with document, page, and citation bbox
+    useReaderStore.getState().resetReader();
+    fireEvent.click(openReaderLink);
+    expect(useReaderStore.getState().activeDocumentId).toBe("doc-1");
+    expect(useReaderStore.getState().openDocumentIds).toEqual(["doc-1"]);
+    expect(useReaderStore.getState().currentPage).toBe(4);
+    expect(useReaderStore.getState().activeCitationId).toBe("badge_1");
 
     // Detached badge without document_id omits Open in Reader link
     const badge2Btn = screen.getByTestId("interactive-badge-badge_2");

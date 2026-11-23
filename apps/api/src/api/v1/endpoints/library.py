@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import inspect
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import UUID, uuid4
@@ -1108,12 +1108,14 @@ async def stream_graph_chat(
                 ai_tracing=active_tracing,
                 span=trace_span,
             )
+            turn_ts = datetime.now(UTC)
             user_msg = GraphMessageModel(
                 user_id=current_user.id,
                 thread_id=thread.id,
                 folder_id=effective_folder_id,
                 role="user",
                 content=request.message,
+                created_at=turn_ts,
             )
             spotlight_data = (
                 spotlight_events[0]
@@ -1140,8 +1142,9 @@ async def stream_graph_chat(
                 ),
                 worked_seconds=worked_seconds,
                 trace_id=active_trace_id,
+                created_at=turn_ts + timedelta(milliseconds=1),
             )
-            thread.updated_at = datetime.now(UTC)
+            thread.updated_at = turn_ts
 
             try:
                 if is_mock:

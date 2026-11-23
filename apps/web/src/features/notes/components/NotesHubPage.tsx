@@ -22,6 +22,7 @@ import { useDocumentsList } from "@/features/documents/hooks/useDocumentQueries"
 import { draftsApi } from "@/features/writing/api/draftsApi";
 import { MobileDashboardHeader } from "@/features/dashboard/components/MobileDashboardHeader";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
+import { useReaderStore } from "@/features/reader/stores/useReaderStore";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import {
   ModelSelectorPopover,
@@ -782,6 +783,24 @@ export function NotesHubPage() {
                               to={`/dashboard?doc=${encodeURIComponent(
                                 activeBadge.document_id
                               )}&page=${activeBadge.page_number}`}
+                              onClick={() => {
+                                if (!activeBadge.document_id) return;
+                                const readerState = useReaderStore.getState();
+                                readerState.setOpenDocumentIds([activeBadge.document_id]);
+                                readerState.setActiveDocumentId(activeBadge.document_id);
+                                readerState.navigateToPage(activeBadge.page_number);
+                                if (
+                                  activeBadge.bounding_boxes &&
+                                  activeBadge.bounding_boxes.length > 0
+                                ) {
+                                  readerState.setActiveCitation(
+                                    activeBadge.badge_id,
+                                    activeBadge.bounding_boxes[0] ?? null,
+                                    activeBadge.page_number,
+                                    activeBadge.bounding_boxes
+                                  );
+                                }
+                              }}
                               className="inline-flex items-center gap-1 text-xs font-medium text-coral-600 dark:text-coral-400 hover:underline ml-auto"
                             >
                               <span>Open in Reader</span>

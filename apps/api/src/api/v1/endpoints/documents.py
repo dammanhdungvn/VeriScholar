@@ -536,7 +536,7 @@ async def run_graph_extraction_background(
 ) -> None:
     from api.db.models.chunk import DocumentChunkModel
     from api.db.session import AsyncSessionLocal
-    from api.deps import get_graph_extraction_service, get_storage
+    from api.deps import get_embedding_service, get_graph_extraction_service, get_storage
     from api.services.ai_tracing_service import build_trace_tags, get_ai_tracing_service
     from api.services.graph_rag_service import GraphRAGService
 
@@ -632,14 +632,16 @@ async def run_graph_extraction_background(
                         payload=payload,
                     )
 
+                doc_folder_id = getattr(doc, "folder_id", None)
                 await session.commit()
 
-                doc_folder_id = getattr(doc, "folder_id", None)
                 with ai_tracing.span(
                     name="graph.community_summary.refresh",
                     input={"folder_id": str(doc_folder_id) if doc_folder_id else None},
                 ) as comm_span:
-                    await GraphRAGService().refresh_folder_community_summary(
+                    await GraphRAGService(
+                        embedding_service=get_embedding_service()
+                    ).refresh_folder_community_summary(
                         db=session,
                         user_id=user_id,
                         folder_id=doc_folder_id,
@@ -660,7 +662,7 @@ async def run_graph_prune_background(
     graph_extraction_service: GraphExtractionService | None = None,
 ) -> None:
     from api.db.session import AsyncSessionLocal
-    from api.deps import get_graph_extraction_service
+    from api.deps import get_embedding_service, get_graph_extraction_service
     from api.services.graph_rag_service import GraphRAGService
 
     if graph_extraction_service is None:
@@ -680,7 +682,9 @@ async def run_graph_prune_background(
                 user_id=user_id,
                 document_id=document_id,
             )
-            await GraphRAGService().refresh_folder_community_summary(
+            await GraphRAGService(
+                embedding_service=get_embedding_service()
+            ).refresh_folder_community_summary(
                 db=session,
                 user_id=user_id,
                 folder_id=doc_folder_id,

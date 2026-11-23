@@ -41,21 +41,35 @@ def _key_fingerprint(raw_key: str) -> str:
 
 def _get_shared_async_http(timeout: float) -> httpx.AsyncClient:
     global _SHARED_ASYNC_HTTP
-    if _SHARED_ASYNC_HTTP is None or _SHARED_ASYNC_HTTP.is_closed:
-        _SHARED_ASYNC_HTTP = httpx.AsyncClient(
+    if (
+        _SHARED_ASYNC_HTTP is None
+        or not isinstance(_SHARED_ASYNC_HTTP, httpx.AsyncClient)
+        or _SHARED_ASYNC_HTTP.is_closed
+    ):
+        client = httpx.AsyncClient(
             timeout=httpx.Timeout(timeout, connect=15.0),
             limits=httpx.Limits(max_connections=100, max_keepalive_connections=30),
         )
+        if isinstance(client, httpx.AsyncClient):
+            _SHARED_ASYNC_HTTP = client
+        return client
     return _SHARED_ASYNC_HTTP
 
 
 def _get_shared_sync_http(timeout: float) -> httpx.Client:
     global _SHARED_SYNC_HTTP
-    if _SHARED_SYNC_HTTP is None or _SHARED_SYNC_HTTP.is_closed:
-        _SHARED_SYNC_HTTP = httpx.Client(
+    if (
+        _SHARED_SYNC_HTTP is None
+        or not isinstance(_SHARED_SYNC_HTTP, httpx.Client)
+        or _SHARED_SYNC_HTTP.is_closed
+    ):
+        client = httpx.Client(
             timeout=httpx.Timeout(timeout, connect=15.0),
             limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
         )
+        if isinstance(client, httpx.Client):
+            _SHARED_SYNC_HTTP = client
+        return client
     return _SHARED_SYNC_HTTP
 
 
@@ -81,11 +95,13 @@ def create_async_openai_client(
     }
     if resolved_base_url:
         kwargs["base_url"] = resolved_base_url
+    http_client: Any = None
     if use_pool:
-        kwargs["http_client"] = _get_shared_async_http(timeout)
+        http_client = _get_shared_async_http(timeout)
+        kwargs["http_client"] = http_client
 
     client = AsyncOpenAI(**kwargs)
-    if use_pool:
+    if use_pool and isinstance(http_client, httpx.AsyncClient):
         _ASYNC_CLIENTS[cache_key] = client
     return client
 
@@ -112,11 +128,13 @@ def create_openai_client(
     }
     if resolved_base_url:
         kwargs["base_url"] = resolved_base_url
+    http_client: Any = None
     if use_pool:
-        kwargs["http_client"] = _get_shared_sync_http(timeout)
+        http_client = _get_shared_sync_http(timeout)
+        kwargs["http_client"] = http_client
 
     client = OpenAI(**kwargs)
-    if use_pool:
+    if use_pool and isinstance(http_client, httpx.Client):
         _SYNC_CLIENTS[cache_key] = client
     return client
 

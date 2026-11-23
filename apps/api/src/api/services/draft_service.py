@@ -1977,9 +1977,13 @@ class DraftService:
         confidence_score = 0.95
 
         raw_bib_content = getattr(draft, "bib_content", None) or ""
-        bib_keys = [
-            k.strip() for k in re.findall(r"@\w+\s*\{\s*([^,\s]+)", raw_bib_content) if k.strip()
-        ]
+        bib_keys: list[str] = []
+        for entry_type, raw_key in re.findall(r"@(\w+)\s*\{\s*([^,\s}]+)", raw_bib_content):
+            if entry_type.lower() in {"string", "preamble", "comment"}:
+                continue
+            cleaned_key = raw_key.strip()
+            if cleaned_key and cleaned_key not in bib_keys:
+                bib_keys.append(cleaned_key)
 
         effective_model = resolve_openai_model(getattr(settings, "OPENAI_MODEL", None))
         effective_effort = getattr(settings, "REASONING_EFFORT", None)
@@ -2092,20 +2096,20 @@ class DraftService:
                                     "continuation text without markdown fences."
                                 )
 
-                                try:
-                                    with self.ai_tracing.generation(
-                                        name="writing.inline.assist",
-                                        model=effective_model,
-                                        prompt_ref=PromptRef.from_text(
-                                            "latex_inline_assist", system_prompt
-                                        ),
-                                        input={"action": action, "prompt": effective_prompt},
-                                        metadata={
-                                            "workspace": "writing",
-                                            "feature": "inline_assist",
-                                            "draft_id": str(draft_id),
-                                        },
-                                    ) as chat_span:
+                                with self.ai_tracing.generation(
+                                    name="writing.inline.assist",
+                                    model=effective_model,
+                                    prompt_ref=PromptRef.from_text(
+                                        "latex_inline_assist", system_prompt
+                                    ),
+                                    input={"action": action, "prompt": effective_prompt},
+                                    metadata={
+                                        "workspace": "writing",
+                                        "feature": "inline_assist",
+                                        "draft_id": str(draft_id),
+                                    },
+                                ) as chat_span:
+                                    try:
                                         content: str | None = None
                                         resp: Any = None
                                         if has_responses:
@@ -2133,6 +2137,37 @@ class DraftService:
                                             content = getattr(resp, "output_text", None)
                                             if not content and isinstance(resp, dict):
                                                 content = resp.get("output_text")
+                                            if not content:
+                                                output_items = (
+                                                    getattr(resp, "output", None)
+                                                    or (
+                                                        resp.get("output")
+                                                        if isinstance(resp, dict)
+                                                        else None
+                                                    )
+                                                    or []
+                                                )
+                                                text_parts: list[str] = []
+                                                for item in output_items:
+                                                    item_contents = (
+                                                        getattr(item, "content", None)
+                                                        or (
+                                                            item.get("content")
+                                                            if isinstance(item, dict)
+                                                            else None
+                                                        )
+                                                        or []
+                                                    )
+                                                    for part in item_contents:
+                                                        part_text = getattr(part, "text", None) or (
+                                                            part.get("text")
+                                                            if isinstance(part, dict)
+                                                            else None
+                                                        )
+                                                        if isinstance(part_text, str) and part_text:
+                                                            text_parts.append(part_text)
+                                                if text_parts:
+                                                    content = "".join(text_parts)
                                         elif create_chat_fn is not None:
                                             messages = [
                                                 {"role": "system", "content": system_prompt},
@@ -2192,12 +2227,14 @@ class DraftService:
                                             )
                                             confidence_score = 0.96
                                             used_llm = True
-                                except Exception as exc:
-                                    logger.warning(
-                                        "draft_assist_llm_failed_fallback_template",
-                                        draft_id=str(draft_id),
-                                        error=str(exc),
-                                    )
+                                    except Exception as exc:
+                                        if hasattr(chat_span, "record_exception"):
+                                            chat_span.record_exception(exc)
+                                        logger.warning(
+                                            "draft_assist_llm_failed_fallback_template",
+                                            draft_id=str(draft_id),
+                                            error=str(exc),
+                                        )
 
                         if not used_llm:
                             if hasattr(root_trace, "mark_fallback"):

@@ -443,6 +443,7 @@ export function KnowledgeGraphWorkspaceView({
   const handleSelectFolder = (newFolderId: string | null) => {
     setSelectedFolderId(newFolderId);
     setSelectedNode(null);
+    setRawSpotlightPayload(null);
     setIsFolderDropdownOpen(false);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);

@@ -399,7 +399,15 @@ class FolderService:
         try:
             from api.services.graph_rag_service import GraphRAGService
 
-            rag_service = GraphRAGService()
+            embedding_service = None
+            try:
+                from api.deps import get_embedding_service
+
+                embedding_service = get_embedding_service()
+            except Exception:
+                embedding_service = None
+
+            rag_service = GraphRAGService(embedding_service=embedding_service)
             seen: list[UUID | None] = []
             for fid in folder_ids:
                 if fid not in seen:
@@ -411,6 +419,10 @@ class FolderService:
                     )
             await self.db.commit()
         except Exception as err:
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
             logger.warning(
                 "folder.community_summary_refresh_failed",
                 user_id=str(user_id),
