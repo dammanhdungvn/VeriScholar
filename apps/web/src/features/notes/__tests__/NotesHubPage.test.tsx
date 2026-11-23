@@ -187,21 +187,14 @@ describe("NotesHubPage & Notes Navigation", () => {
     renderWithQuery(<NotesHubPage />);
 
     expect(screen.getByRole("heading", { name: "Notes" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Study Guide" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Literature Review" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Research Gaps" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Active Recall" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Lab Brief" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Synthesize/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Send to Writing/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Copy Markdown/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Export \.md/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /New Note/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /New Note/i })).toHaveTextContent(/^New Note$/);
     expect(screen.getByRole("button", { name: /Auto-Generate Notes/i })).toBeInTheDocument();
 
-    // Default GPT-6 Luna model visible
-    expect(screen.getByText("GPT-6 Luna")).toBeInTheDocument();
+    // State A: crisp empty guidance when 0 notes are selected
+    expect(
+      screen.getByText(/Select a note on the left to inspect and refine it, or check 1\+ notes to synthesize across papers\./i)
+    ).toBeInTheDocument();
 
     expect(
       await screen.findByText(/Scaled dot-product attention computes weights via softmax\./i)
@@ -209,6 +202,18 @@ describe("NotesHubPage & Notes Navigation", () => {
     expect(
       screen.getByText(/Selective state spaces filter irrelevant context in linear time\./i)
     ).toBeInTheDocument();
+
+    // Select visible notes -> State B: Synthesis setup bar appears
+    fireEvent.click(screen.getByRole("button", { name: /Select Visible/i }));
+    expect(screen.getByRole("button", { name: "Study Guide" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Literature Review" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Research Gaps" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Active Recall" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Lab Brief" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Synthesize/i })).toBeInTheDocument();
+
+    // Default GPT-6 Luna model visible
+    expect(screen.getByText("GPT-6 Luna")).toBeInTheDocument();
   });
 
   it("filters by folder/document/tag, toggles selection, synthesizes, and reveals frozen quote & Open in Reader on badge click", async () => {
@@ -268,12 +273,12 @@ describe("NotesHubPage & Notes Navigation", () => {
       );
     });
 
-    // Select all notes once the filtered query settles
-    const selectAllBtn = screen.getByRole("button", { name: /Select all/i });
+    // Select visible notes once the filtered query settles
+    const selectVisibleBtn = screen.getByRole("button", { name: /Select Visible/i });
     await waitFor(() => {
-      expect(selectAllBtn).not.toBeDisabled();
+      expect(selectVisibleBtn).not.toBeDisabled();
     });
-    fireEvent.click(selectAllBtn);
+    fireEvent.click(selectVisibleBtn);
 
     // Choose Literature Review mode
     fireEvent.click(screen.getByRole("button", { name: "Literature Review" }));
@@ -364,7 +369,7 @@ describe("NotesHubPage & Notes Navigation", () => {
     renderWithQuery(<NotesHubPage />);
     await screen.findByText(/Scaled dot-product attention/i);
 
-    fireEvent.click(screen.getByRole("button", { name: /Select all/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Select Visible/i }));
     fireEvent.click(screen.getByRole("button", { name: /Synthesize/i }));
 
     await screen.findByText("Key Mechanism");
@@ -476,7 +481,7 @@ describe("NotesHubPage & Notes Navigation", () => {
       renderWithQuery(<NotesHubPage />);
       await screen.findByText(/Scaled dot-product attention/i);
 
-      fireEvent.click(screen.getByRole("button", { name: /Select all/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Select Visible/i }));
       fireEvent.click(screen.getByRole("button", { name: /Synthesize/i }));
       await screen.findByText("Content here.");
 
@@ -575,7 +580,7 @@ describe("NotesHubPage & Notes Navigation", () => {
 
     await waitFor(() => {
       expect(notesApi.listNotes).toHaveBeenCalledWith(
-        expect.objectContaining({ page: 2, per_page: 100 })
+        expect.objectContaining({ page: 2, per_page: 300 })
       );
     });
     expect(await screen.findByText("Page 2 of 2")).toBeInTheDocument();
@@ -587,7 +592,7 @@ describe("NotesHubPage & Notes Navigation", () => {
     });
     await waitFor(() => {
       expect(notesApi.listNotes).toHaveBeenCalledWith(
-        expect.objectContaining({ folder_id: "folder-1", page: 1, per_page: 100 })
+        expect.objectContaining({ folder_id: "folder-1", page: 1, per_page: 300 })
       );
     });
   });
