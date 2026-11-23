@@ -730,4 +730,54 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
     const pageCounter = pageNav.querySelector("span") as HTMLElement;
     expect(pageCounter.className).toContain("whitespace-nowrap");
   });
+
+  it("19. Closes assistant drawer on mobile (<768px) when in tri-pane or dual-ai mode via toggle, backdrop, or close button", () => {
+    const origInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 375,
+    });
+
+    try {
+      renderWithRouter(<WritingWorkspace />);
+
+      // Switch to tri-pane on mobile viewport with mobileActiveTab also set to assistant
+      act(() => {
+        useWritingStore.getState().setWorkspaceMode("tri-pane");
+        useWritingStore.getState().setMobileActiveTab("assistant");
+      });
+      expect(screen.getByTestId("writing-assistant-drawer")).toBeInTheDocument();
+
+      // Clicking header Assistant toggle must close drawer and keep it closed
+      fireEvent.click(screen.getByTestId("writing-assistant-toggle-btn"));
+      expect(screen.queryByTestId("writing-assistant-drawer")).toBeNull();
+      expect(useWritingStore.getState().workspaceMode).toBe("dual-code");
+      expect(useWritingStore.getState().mobileActiveTab).toBe("editor");
+
+      // Switch to dual-ai on mobile viewport and close via backdrop
+      act(() => {
+        useWritingStore.getState().setWorkspaceMode("dual-ai");
+      });
+      expect(screen.getByTestId("writing-assistant-drawer")).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("writing-assistant-backdrop"));
+      expect(screen.queryByTestId("writing-assistant-drawer")).toBeNull();
+      expect(useWritingStore.getState().workspaceMode).toBe("dual-code");
+
+      // Switch to dual-ai on mobile viewport and close via pane close button
+      act(() => {
+        useWritingStore.getState().setWorkspaceMode("dual-ai");
+      });
+      expect(screen.getByTestId("writing-assistant-drawer")).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("close-assistant-pane-btn"));
+      expect(screen.queryByTestId("writing-assistant-drawer")).toBeNull();
+      expect(useWritingStore.getState().workspaceMode).toBe("dual-code");
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origInnerWidth,
+      });
+    }
+  });
 });

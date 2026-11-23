@@ -222,8 +222,14 @@ export function NotesHubPage() {
   const [debouncedSearch, setDebouncedSearch] = useState(() =>
     urlTagFilter ? `#${urlTagFilter}` : ""
   );
+  const lastWrittenTagRef = useRef<string>(urlTagFilter);
+  const urlTagFilterRef = useRef<string>(urlTagFilter);
+  urlTagFilterRef.current = urlTagFilter;
+
+  const [page, setPage] = useState(1);
 
   const [splitRatio, setSplitRatio] = useState<number>(readStoredSplitRatio);
+  const [isDraggingSplit, setIsDraggingSplit] = useState(false);
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const dragRafRef = useRef<number | null>(null);
   const latestRatioRef = useRef<number>(splitRatio);
@@ -261,18 +267,33 @@ export function NotesHubPage() {
     [setSearchParams]
   );
 
+  // Sync external ?tag= changes (browser Back/Forward or link navigation) into searchInput without clobbering user typing
+  useEffect(() => {
+    if (urlTagFilter === lastWrittenTagRef.current) return;
+    lastWrittenTagRef.current = urlTagFilter;
+    const synced = urlTagFilter ? `#${urlTagFilter}` : "";
+    setSearchInput(synced);
+    setDebouncedSearch(synced);
+  }, [urlTagFilter]);
+
   // 250ms debounce for unified search box (#tag vs free-text q)
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedSearch(searchInput);
       const parsed = parseSearchQuery(searchInput);
       const nextTag = parsed.tag ?? "";
-      if (nextTag !== urlTagFilter) {
+      if (nextTag !== urlTagFilterRef.current) {
+        lastWrittenTagRef.current = nextTag;
         updateFilterParam("tag", nextTag);
       }
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [searchInput, urlTagFilter, updateFilterParam]);
+  }, [searchInput, updateFilterParam]);
+
+  // Reset pagination to page 1 whenever filters or search query change
+  useEffect(() => {
+    setPage(1);
+  }, [folderFilter, docFilter, urlTagFilter, debouncedSearch]);
 
   // Persist last synthesis across route switches
   useEffect(() => {
@@ -287,14 +308,60 @@ export function NotesHubPage() {
     }
   }, [synthesisResult]);
 
-  // Clean up any pending animation frame on unmount
+  // Manage split-divider drag listeners cleanly via state + effect cleanup
   useEffect(() => {
-    return () => {
+    if (!isDraggingSplit) return;
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const updateFromClientX = (clientX: number) => {
+      const container = splitContainerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = ((clientX - rect.left) / rect.width) * 100;
+      const clamped = clampSplitRatio(pct);
+      latestRatioRef.current = clamped;
+      setSplitRatio(clamped);
+    };
+
+    const handlePointerMove = (moveEvent: PointerEvent) => {
       if (dragRafRef.current !== null) {
         cancelAnimationFrame(dragRafRef.current);
       }
+      dragRafRef.current = requestAnimationFrame(() => {
+        updateFromClientX(moveEvent.clientX);
+        dragRafRef.current = null;
+      });
     };
-  }, []);
+
+    const handlePointerEnd = () => {
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
+      persistSplitRatio(latestRatioRef.current);
+      setIsDraggingSplit(false);
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerEnd);
+    window.addEventListener("pointercancel", handlePointerEnd);
+
+    return () => {
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerEnd);
+      window.removeEventListener("pointercancel", handlePointerEnd);
+    };
+  }, [isDraggingSplit]);
 
   const parsedSearch = useMemo(
     () => parseSearchQuery(debouncedSearch),
@@ -315,6 +382,7 @@ export function NotesHubPage() {
     document_id: docFilter || undefined,
     tag: activeTagFilter,
     q: activeSearchQ,
+    page,
     per_page: 100,
   });
 
@@ -323,6 +391,8 @@ export function NotesHubPage() {
   const autoSeedMutation = useAutoSeedNotesMutation();
 
   const notes: NoteListItemResponse[] = useMemo(() => notesRes?.data ?? [], [notesRes]);
+  const totalNotes = notesRes?.meta?.total ?? notes.length;
+  const totalPages = notesRes?.meta?.total_pages ?? Math.max(1, Math.ceil(totalNotes / 100));
 
   const paperOptions = useMemo<PaperOption[]>(() => {
     const map = new Map<string, PaperOption>();
@@ -372,38 +442,8 @@ export function NotesHubPage() {
   const handleDividerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    const container = splitContainerRef.current;
-    if (!container) return;
-
-    const updateFromClientX = (clientX: number) => {
-      const rect = container.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const pct = ((clientX - rect.left) / rect.width) * 100;
-      const clamped = clampSplitRatio(pct);
-      setSplitRatio(clamped);
-    };
-
-    const handlePointerMove = (moveEvent: PointerEvent) => {
-      if (dragRafRef.current !== null) {
-        cancelAnimationFrame(dragRafRef.current);
-      }
-      dragRafRef.current = requestAnimationFrame(() => {
-        updateFromClientX(moveEvent.clientX);
-      });
-    };
-
-    const handlePointerUp = () => {
-      if (dragRafRef.current !== null) {
-        cancelAnimationFrame(dragRafRef.current);
-        dragRafRef.current = null;
-      }
-      persistSplitRatio(latestRatioRef.current);
-      window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerup", handlePointerUp);
-    };
-
-    window.addEventListener("pointermove", handlePointerMove);
-    window.addEventListener("pointerup", handlePointerUp);
+    if (!splitContainerRef.current) return;
+    setIsDraggingSplit(true);
   };
 
   const handleDividerDoubleClick = () => {
@@ -620,7 +660,7 @@ export function NotesHubPage() {
               Notes
             </h1>
             <p className="text-2xs font-sans tabular-nums text-muted dark:text-zinc-400 truncate">
-              {notes.length} notes · {selectedNoteIds.length} selected
+              {totalNotes} notes · {selectedNoteIds.length} selected
             </p>
           </div>
         </div>
@@ -644,7 +684,7 @@ export function NotesHubPage() {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-coral-500 hover:bg-coral-600 text-white text-xs font-sans font-semibold shadow-2xs transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>+ New Note</span>
+            <span>New Note</span>
           </button>
         </div>
       </header>
@@ -881,6 +921,30 @@ export function NotesHubPage() {
               })
             )}
           </div>
+
+          {totalPages > 1 && (
+            <div className="px-3.5 py-2.5 border-t border-hairline dark:border-[#2a2723] bg-surface-soft/20 dark:bg-[#1a1916] flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page <= 1}
+                className="px-2.5 py-1 rounded-lg bg-surface-card dark:bg-[#23211d] hover:bg-surface-cream-strong dark:hover:bg-[#2c2924] border border-hairline dark:border-[#38332c] text-xs font-sans font-medium text-ink dark:text-zinc-200 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Prev
+              </button>
+              <span className="text-xs font-sans tabular-nums text-muted dark:text-zinc-400">
+                Page {page} of {totalPages}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                disabled={page >= totalPages}
+                className="px-2.5 py-1 rounded-lg bg-surface-card dark:bg-[#23211d] hover:bg-surface-cream-strong dark:hover:bg-[#2c2924] border border-hairline dark:border-[#38332c] text-xs font-sans font-medium text-ink dark:text-zinc-200 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Next
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Draggable Split Divider */}

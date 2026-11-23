@@ -483,4 +483,91 @@ describe("In-PDF Search (Ctrl+F & ViewportControls)", () => {
       expect(useReaderStore.getState().currentPage).toBe(2);
     });
   });
+
+  it("preserves nested wrapper spans inside .textLayer when applying and clearing search highlights", async () => {
+    const { pdfjsLib } = await import("../lib/pdfjs-init");
+    const OrigTextLayer = pdfjsLib.TextLayer;
+
+    pdfjsLib.TextLayer = class {
+      private container: HTMLElement;
+      constructor(opts: { container: HTMLElement }) {
+        this.container = opts.container;
+      }
+      render = vi.fn().mockImplementation(async () => {
+        const parentSpan = document.createElement("span");
+        parentSpan.setAttribute("data-testid", "nested-parent-span");
+        parentSpan.className = "markedContent";
+
+        const childOne = document.createElement("span");
+        childOne.setAttribute("data-testid", "nested-child-1");
+        childOne.style.left = "10px";
+        childOne.textContent = "Attention ";
+
+        const childTwo = document.createElement("span");
+        childTwo.setAttribute("data-testid", "nested-child-2");
+        childTwo.style.left = "80px";
+        childTwo.textContent = "attention";
+
+        parentSpan.appendChild(childOne);
+        parentSpan.appendChild(childTwo);
+        this.container.appendChild(parentSpan);
+      });
+    } as unknown as typeof OrigTextLayer;
+
+    try {
+      const { container, rerender } = render(
+        <PdfPageCanvas
+          pdfDoc={mockPdfDoc}
+          pageNumber={1}
+          zoomRatio={1}
+          rotationDeg={0}
+          activeBbox={null}
+          searchQuery="attention"
+          isActiveSearchPage={true}
+        />
+      );
+
+      await waitFor(() => {
+        const marks = container.querySelectorAll(".textLayer mark.pdf-search-highlight");
+        expect(marks.length).toBe(2);
+      });
+
+      const parent = screen.getByTestId("nested-parent-span");
+      const child1 = screen.getByTestId("nested-child-1");
+      const child2 = screen.getByTestId("nested-child-2");
+      expect(parent).toContainElement(child1);
+      expect(parent).toContainElement(child2);
+      expect(child1.style.left).toBe("10px");
+      expect(child2.style.left).toBe("80px");
+      expect(child1.querySelector("mark.pdf-search-highlight")?.textContent).toBe("Attention");
+      expect(child2.querySelector("mark.pdf-search-highlight")?.textContent).toBe("attention");
+
+      // Clearing search restores clean leaf text without destroying child spans
+      rerender(
+        <PdfPageCanvas
+          pdfDoc={mockPdfDoc}
+          pageNumber={1}
+          zoomRatio={1}
+          rotationDeg={0}
+          activeBbox={null}
+          searchQuery=""
+          isActiveSearchPage={false}
+        />
+      );
+
+      await waitFor(() => {
+        expect(container.querySelectorAll(".textLayer mark.pdf-search-highlight")).toHaveLength(0);
+      });
+      expect(screen.getByTestId("nested-parent-span")).toContainElement(
+        screen.getByTestId("nested-child-1")
+      );
+      expect(screen.getByTestId("nested-parent-span")).toContainElement(
+        screen.getByTestId("nested-child-2")
+      );
+      expect(screen.getByTestId("nested-child-1").textContent).toBe("Attention ");
+      expect(screen.getByTestId("nested-child-2").textContent).toBe("attention");
+    } finally {
+      pdfjsLib.TextLayer = OrigTextLayer;
+    }
+  });
 });

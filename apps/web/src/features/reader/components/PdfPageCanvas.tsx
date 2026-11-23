@@ -24,6 +24,9 @@ function applyTextLayerSearchHighlights(container: HTMLElement, query: string): 
   const spans = container.querySelectorAll<HTMLSpanElement>("span");
 
   spans.forEach((span) => {
+    if (span.querySelector("span")) {
+      return;
+    }
     if (span.dataset.origText === undefined) {
       span.dataset.origText = span.textContent ?? "";
     }

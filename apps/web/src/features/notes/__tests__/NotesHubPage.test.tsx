@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
+import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useParams, useNavigate, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NotesHubPage } from "../components/NotesHubPage";
 import { NotesPanelContainer } from "../components/NotesPanelContainer";
@@ -12,6 +12,11 @@ import { draftsApi } from "@/features/writing/api/draftsApi";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 import { useAuthStore } from "@/features/auth/stores/useAuthStore";
 import { useReaderStore } from "@/features/reader/stores/useReaderStore";
+
+// Polyfill PointerEvent in jsdom so pointer drag events preserve button & clientX/clientY
+if (typeof window !== "undefined" && !window.PointerEvent) {
+  window.PointerEvent = window.MouseEvent as unknown as typeof PointerEvent;
+}
 
 function WritingDraftProbe() {
   const { draftId } = useParams<{ draftId: string }>();
@@ -192,6 +197,7 @@ describe("NotesHubPage & Notes Navigation", () => {
     expect(screen.getByRole("button", { name: /Copy Markdown/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Export \.md/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /New Note/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /New Note/i })).toHaveTextContent(/^New Note$/);
     expect(screen.getByRole("button", { name: /Auto-Generate Notes/i })).toBeInTheDocument();
 
     // Default GPT-6 Luna model visible
@@ -529,5 +535,171 @@ describe("NotesHubPage & Notes Navigation", () => {
     const dialog = screen.getByRole("dialog");
     expect(dialog).toBeInTheDocument();
     expect(within(dialog).getByLabelText(/Quote/i)).toBeInTheDocument();
+  });
+
+  it("displays meta.total in header and paginates with Prev/Next when total_pages > 1", async () => {
+    vi.mocked(notesApi.listNotes).mockImplementation(async (params) => {
+      const page = params?.page ?? 1;
+      return {
+        data: page === 2 ? [mockNotes[1]] : [mockNotes[0]],
+        meta: {
+          total: 103,
+          page,
+          per_page: 100,
+          total_pages: 2,
+          request_id: `req-page-${page}`,
+          timestamp: "",
+        },
+        links: { first: "", prev: null, self: "", next: null, last: "" },
+      };
+    });
+
+    renderWithQuery(<NotesHubPage />);
+
+    expect(await screen.findByText(/103 notes · 0 selected/i)).toBeInTheDocument();
+    const headerCounter = screen.getByText(/103 notes · 0 selected/i);
+    expect(headerCounter).toHaveClass("tabular-nums");
+    expect(headerCounter).not.toHaveClass("font-mono");
+
+    const pageIndicator = screen.getByText("Page 1 of 2");
+    expect(pageIndicator).toBeInTheDocument();
+    expect(pageIndicator).toHaveClass("tabular-nums");
+    expect(pageIndicator).not.toHaveClass("font-mono");
+
+    const prevBtn = screen.getByRole("button", { name: "Prev" });
+    const nextBtn = screen.getByRole("button", { name: "Next" });
+    expect(prevBtn).toBeDisabled();
+    expect(nextBtn).not.toBeDisabled();
+
+    fireEvent.click(nextBtn);
+
+    await waitFor(() => {
+      expect(notesApi.listNotes).toHaveBeenCalledWith(
+        expect.objectContaining({ page: 2, per_page: 100 })
+      );
+    });
+    expect(await screen.findByText("Page 2 of 2")).toBeInTheDocument();
+
+    // Changing folder filter resets page back to 1
+    await screen.findByRole("option", { name: "Transformers" });
+    fireEvent.change(screen.getByLabelText("Filter by folder"), {
+      target: { value: "folder-1" },
+    });
+    await waitFor(() => {
+      expect(notesApi.listNotes).toHaveBeenCalledWith(
+        expect.objectContaining({ folder_id: "folder-1", page: 1, per_page: 100 })
+      );
+    });
+  });
+
+  it("syncs searchInput on external ?tag= navigation (Back/Forward) without overwriting URL back via stale debounce", async () => {
+    let navFn!: ReturnType<typeof useNavigate>;
+    let latestLocationSearch = "";
+
+    function NavHarness() {
+      navFn = useNavigate();
+      const loc = useLocation();
+      latestLocationSearch = loc.search;
+      return <NotesHubPage />;
+    }
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/notes?tag=attention", "/notes?tag=mamba"]} initialIndex={0}>
+          <Routes>
+            <Route path="/notes" element={<NavHarness />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const searchInput = screen.getByPlaceholderText(
+      "Search notes, quotes, or #tags..."
+    ) as HTMLInputElement;
+    expect(searchInput.value).toBe("#attention");
+
+    await waitFor(() => {
+      expect(notesApi.listNotes).toHaveBeenCalledWith(
+        expect.objectContaining({ tag: "attention" })
+      );
+    });
+
+    // External navigation (Forward to ?tag=mamba)
+    act(() => {
+      navFn(1);
+    });
+
+    await waitFor(() => {
+      expect(searchInput.value).toBe("#mamba");
+      expect(latestLocationSearch).toBe("?tag=mamba");
+    });
+
+    // Wait past the 250ms debounce window and ensure URL was NOT overwritten back to ?tag=attention
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 320));
+    });
+    expect(latestLocationSearch).toBe("?tag=mamba");
+    expect(searchInput.value).toBe("#mamba");
+
+    // External navigation Back to ?tag=attention, then to /notes (no tag)
+    act(() => {
+      navFn(-1);
+    });
+    await waitFor(() => {
+      expect(searchInput.value).toBe("#attention");
+      expect(latestLocationSearch).toBe("?tag=attention");
+    });
+
+    act(() => {
+      navFn("/notes");
+    });
+    await waitFor(() => {
+      expect(searchInput.value).toBe("");
+      expect(latestLocationSearch).toBe("");
+    });
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 320));
+    });
+    expect(latestLocationSearch).toBe("");
+    expect(searchInput.value).toBe("");
+  });
+
+  it("cleans up window pointer listeners if unmounted mid-split-divider drag", async () => {
+    const addSpy = vi.spyOn(window, "addEventListener");
+    const removeSpy = vi.spyOn(window, "removeEventListener");
+
+    try {
+      const { unmount } = renderWithQuery(<NotesHubPage />);
+      await screen.findByText(/Scaled dot-product attention/i);
+
+      const separator = screen.getByRole("separator", { name: /Resize/i });
+      fireEvent.pointerDown(separator, { button: 0, clientX: 400 });
+
+      const addedEvents = addSpy.mock.calls.map(([evt]) => evt);
+      expect(addedEvents).toContain("pointermove");
+      expect(addedEvents).toContain("pointerup");
+      expect(addedEvents).toContain("pointercancel");
+
+      unmount();
+
+      const removedEvents = removeSpy.mock.calls.map(([evt]) => evt);
+      expect(removedEvents).toContain("pointermove");
+      expect(removedEvents).toContain("pointerup");
+      expect(removedEvents).toContain("pointercancel");
+
+      // Dispatching pointermove/pointerup after unmount must not throw
+      expect(() => {
+        window.dispatchEvent(new Event("pointermove"));
+        window.dispatchEvent(new Event("pointerup"));
+      }).not.toThrow();
+    } finally {
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
   });
 });

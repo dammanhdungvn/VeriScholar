@@ -630,6 +630,19 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     setAssistantPrompt(contextBuffer);
   }, [setAssistantPrompt]);
 
+  const closeAssistantDrawer = useCallback(() => {
+    setIsAssistantOpen(false);
+    if (
+      mobileActiveTab === "assistant" ||
+      (typeof window !== "undefined" && window.innerWidth < 768)
+    ) {
+      setMobileActiveTab("editor");
+    }
+    if (workspaceMode === "tri-pane" || workspaceMode === "dual-ai") {
+      setWorkspaceMode("dual-code");
+    }
+  }, [mobileActiveTab, setMobileActiveTab, workspaceMode, setWorkspaceMode]);
+
   return (
     <div className="flex h-screen w-full overflow-hidden bg-canvas dark:bg-[#181715] text-ink dark:text-[#f3f2ef]">
       {/* 1. Left Navigation Taskbar (Optional if not wrapped in AppLayout) */}
@@ -653,12 +666,13 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
           onExportBundle={handleExportBundle}
           isAssistantOpen={isAssistantOpen}
           onToggleAssistant={() => {
-            const next = !isAssistantOpen;
-            setIsAssistantOpen(next);
-            if (typeof window !== "undefined" && window.innerWidth < 768) {
-              setMobileActiveTab(next ? "assistant" : "editor");
-            } else if (!next && (workspaceMode === "tri-pane" || workspaceMode === "dual-ai")) {
-              setWorkspaceMode("dual-code");
+            if (isAssistantOpen) {
+              closeAssistantDrawer();
+            } else {
+              setIsAssistantOpen(true);
+              if (typeof window !== "undefined" && window.innerWidth < 768) {
+                setMobileActiveTab("assistant");
+              }
             }
           }}
         />
@@ -830,12 +844,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
             <>
               <div
                 data-testid="writing-assistant-backdrop"
-                onClick={() => {
-                  setIsAssistantOpen(false);
-                  if (mobileActiveTab === "assistant") {
-                    setMobileActiveTab("editor");
-                  }
-                }}
+                onClick={closeAssistantDrawer}
                 className="fixed inset-0 bg-black/20 z-40 md:hidden backdrop-blur-2xs transition-opacity animate-in fade-in"
               />
               {/* Draggable Resizable Splitter 3: Workspace | AI Assistant (Desktop only) */}
@@ -877,15 +886,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                       applyWorkspaceSync(activeDraftId, sync);
                     }
                   }}
-                  onClose={() => {
-                    setIsAssistantOpen(false);
-                    if (mobileActiveTab === "assistant") {
-                      setMobileActiveTab("editor");
-                    }
-                    if (workspaceMode === "tri-pane") {
-                      setWorkspaceMode("dual-code");
-                    }
-                  }}
+                  onClose={closeAssistantDrawer}
                 />
               </div>
             </>
