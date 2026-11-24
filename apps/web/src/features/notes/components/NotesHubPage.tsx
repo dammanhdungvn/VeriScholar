@@ -551,10 +551,7 @@ export function NotesHubPage() {
       let targetThreadId = activeThreadIdRef.current;
       try {
         if (!targetThreadId) {
-          const initialTitle = messageText.trim().slice(0, 72) || "New Study Chat";
-          const created = await createThreadMutation.mutateAsync({
-            title: initialTitle,
-          });
+          const created = await createThreadMutation.mutateAsync({});
           targetThreadId = created.id;
           activeThreadIdRef.current = created.id;
           setActiveThreadId(created.id);
@@ -626,23 +623,34 @@ export function NotesHubPage() {
           {
             signal: controller.signal,
             onThinking: (ev) => {
-              accumulatedThinking = ev.content
-                ? accumulatedThinking
-                  ? `${accumulatedThinking}\n${ev.content}`
-                  : ev.content
-                : accumulatedThinking;
-              setMessagesByThread((prev) => ({
-                ...prev,
-                [tid]: (prev[tid] ?? []).map((m) =>
-                  m.id === assistantMsgId
-                    ? {
-                        ...m,
-                        thinkingStage: ev.content || ev.stage || m.thinkingStage,
-                        reasoning_trace: accumulatedThinking || m.reasoning_trace,
-                      }
-                    : m
-                ),
-              }));
+              if (ev.stage === "reasoning") {
+                if (ev.content) {
+                  accumulatedThinking += ev.content;
+                }
+                setMessagesByThread((prev) => ({
+                  ...prev,
+                  [tid]: (prev[tid] ?? []).map((m) =>
+                    m.id === assistantMsgId
+                      ? {
+                          ...m,
+                          reasoning_trace: accumulatedThinking || m.reasoning_trace,
+                        }
+                      : m
+                  ),
+                }));
+              } else {
+                setMessagesByThread((prev) => ({
+                  ...prev,
+                  [tid]: (prev[tid] ?? []).map((m) =>
+                    m.id === assistantMsgId
+                      ? {
+                          ...m,
+                          thinkingStage: ev.content || ev.stage || m.thinkingStage,
+                        }
+                      : m
+                  ),
+                }));
+              }
             },
             onToken: (ev) => {
               const delta = ev.token ?? "";
@@ -706,6 +714,9 @@ export function NotesHubPage() {
               }));
               void queryClient.invalidateQueries({
                 queryKey: STUDY_QUERY_KEYS.threads(),
+              });
+              void queryClient.invalidateQueries({
+                queryKey: STUDY_QUERY_KEYS.threadMessages(tid),
               });
             },
             onError: (err) => {
@@ -789,22 +800,31 @@ export function NotesHubPage() {
   }, []);
 
   const handleUpdateRevisingLesson = useCallback(
-    async (lesson: StudyLessonResponse, msg: StudyChatMessage) => {
-      await updateLessonMutation.mutateAsync({
-        lessonId: lesson.id,
-        data: {
-          markdown_content: msg.content,
-          source_attributions:
-            msg.source_attributions.length > 0
-              ? msg.source_attributions
-              : lesson.source_attributions,
-        },
-      });
+    async (lesson: StudyLessonResponse, msg: StudyChatMessage): Promise<boolean> => {
+      setStreamError(null);
+      try {
+        await updateLessonMutation.mutateAsync({
+          lessonId: lesson.id,
+          data: {
+            markdown_content: msg.content,
+            source_attributions:
+              msg.source_attributions.length > 0
+                ? msg.source_attributions
+                : lesson.source_attributions,
+          },
+        });
+        return true;
+      } catch (err) {
+        setStreamError(
+          err instanceof Error ? err.message : "Failed to update study lesson."
+        );
+        return false;
+      }
     },
     [updateLessonMutation]
   );
 
-  const handleSendToWriting = useCallback(
+  const createWritingDraft = useCallback(
     async (title: string, markdown: string) => {
       const created = await draftsApi.createDraft({
         title: title.trim() || "Study Lesson Draft",
@@ -814,6 +834,22 @@ export function NotesHubPage() {
       navigate(`/writing/${created.id}`);
     },
     [navigate]
+  );
+
+  const handleSendToWriting = useCallback(
+    async (title: string, markdown: string): Promise<boolean> => {
+      setStreamError(null);
+      try {
+        await createWritingDraft(title, markdown);
+        return true;
+      } catch (err) {
+        setStreamError(
+          err instanceof Error ? err.message : "Failed to create writing draft."
+        );
+        return false;
+      }
+    },
+    [createWritingDraft]
   );
 
   const handleOpenInReading = useCallback(
@@ -952,9 +988,9 @@ export function NotesHubPage() {
             onSelectLesson={handleSelectLesson}
             onOpenCreateLesson={handleOpenCreateBlankLesson}
             onOpenInReading={(note) => void handleOpenInReading(note)}
-            onSendLessonToWriting={(lesson) =>
-              handleSendToWriting(lesson.title, lesson.markdown_content)
-            }
+            onSendLessonToWriting={(lesson) => {
+              void handleSendToWriting(lesson.title, lesson.markdown_content);
+            }}
             onExportLessonMarkdown={(lesson) =>
               exportMarkdownFile(lesson.title, lesson.markdown_content)
             }
@@ -1050,7 +1086,7 @@ export function NotesHubPage() {
                 paperTitleById={paperTitleById}
                 onReviseWithAI={handleReviseWithAI}
                 onSendToWriting={(lesson) =>
-                  handleSendToWriting(lesson.title, lesson.markdown_content)
+                  createWritingDraft(lesson.title, lesson.markdown_content)
                 }
                 onExportMarkdown={(lesson) =>
                   exportMarkdownFile(lesson.title, lesson.markdown_content)

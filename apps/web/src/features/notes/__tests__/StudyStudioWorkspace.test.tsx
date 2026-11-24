@@ -7,6 +7,7 @@ import { StudyAssistantPane } from "../components/StudyAssistantPane";
 import { LessonDocumentPane } from "../components/LessonDocumentPane";
 import { notesApi } from "../api/notesApi";
 import { studyApi } from "../api/studyApi";
+import { STUDY_QUERY_KEYS } from "../hooks/useStudyQueries";
 import { foldersApi } from "@/features/library/api/foldersApi";
 import { documentsApi } from "@/features/documents/api/documentsApi";
 import { draftsApi } from "@/features/writing/api/draftsApi";
@@ -86,18 +87,21 @@ function renderStudyStudio(initialEntries: string[] = ["/notes"]) {
       mutations: { retry: false },
     },
   });
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={initialEntries}>
-        <Routes>
-          <Route path="/notes" element={<NotesHubPage />} />
-          <Route path="/writing/:draftId" element={<WritingRouteProbe />} />
-          <Route path="/reading" element={<ReadingRouteProbe />} />
-          <Route path="/reading/:sessionId" element={<ReadingRouteProbe />} />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>
-  );
+  return {
+    queryClient,
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={initialEntries}>
+          <Routes>
+            <Route path="/notes" element={<NotesHubPage />} />
+            <Route path="/writing/:draftId" element={<WritingRouteProbe />} />
+            <Route path="/reading" element={<ReadingRouteProbe />} />
+            <Route path="/reading/:sessionId" element={<ReadingRouteProbe />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    ),
+  };
 }
 
 const mockNotes: NoteListItemResponse[] = [
@@ -664,5 +668,304 @@ describe("Study Studio Workspace", () => {
         "/writing/draft-study-99"
       );
     });
+  });
+
+  it("test_reasoning_deltas_concatenate_without_newlines_and_retrieving_stage_does_not_pollute_reasoning_trace", async () => {
+    vi.mocked(studyApi.createThread).mockResolvedValue({
+      id: "thread-think-1",
+      user_id: "usr-1",
+      title: "New Study Chat",
+      workspace_type: "study",
+      message_count: 0,
+      created_at: "2026-11-24T12:00:00Z",
+      updated_at: "2026-11-24T12:00:00Z",
+    });
+
+    let releaseAfterRetrieving!: () => void;
+    const retrievingGate = new Promise<void>((resolve) => {
+      releaseAfterRetrieving = resolve;
+    });
+
+    vi.mocked(studyApi.streamThreadMessage).mockImplementation(
+      async (threadId, _payload, callbacks) => {
+        callbacks?.onThinking?.({
+          stage: "retrieving",
+          content: "Retrieving selected notes...",
+        });
+        await retrievingGate;
+        callbacks?.onThinking?.({ stage: "reasoning", content: "Scaled " });
+        callbacks?.onThinking?.({ stage: "reasoning", content: "dot-product " });
+        callbacks?.onThinking?.({ stage: "reasoning", content: "prevents saturation." });
+        callbacks?.onToken?.({
+          token: "Final grounded answer.",
+          content: "Final grounded answer.",
+        });
+        callbacks?.onDone?.({
+          thread_id: threadId,
+          message_id: "msg-think-1",
+          content: "Final grounded answer.",
+          reasoning_trace: null,
+          citations: [],
+          source_attributions: [],
+          follow_up_suggestions: [],
+          title: "Scaled Dot-Product Attention",
+          model: "gpt-6-luna",
+        });
+      }
+    );
+
+    renderStudyStudio();
+
+    const composer = screen.getByPlaceholderText(/Ask Study Assistant/i);
+    fireEvent.change(composer, { target: { value: "Explain attention scaling" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send message/i }));
+
+    // During stage: "retrieving", status label is shown in toggle without polluting reasoning content
+    await waitFor(() => {
+      expect(screen.getByTestId("reasoning-toggle")).toHaveTextContent(
+        "Retrieving selected notes..."
+      );
+    });
+    expect(screen.getByTestId("reasoning-content").textContent ?? "").not.toContain(
+      "Retrieving selected notes..."
+    );
+
+    // Release reasoning token deltas + done
+    releaseAfterRetrieving();
+
+    expect(await screen.findByText("Final grounded answer.")).toBeInTheDocument();
+
+    // Expand completed ThinkingBlock to inspect accumulated reasoning_trace
+    fireEvent.click(screen.getByTestId("reasoning-toggle"));
+    const reasoningContent = screen.getByTestId("reasoning-content");
+    expect(reasoningContent.textContent).toBe("Scaled dot-product prevents saturation.");
+    expect(reasoningContent.textContent).not.toContain("Retrieving selected notes...");
+    expect(reasoningContent.textContent).not.toContain("\n");
+  });
+
+  it("test_thread_creation_uses_empty_payload_for_auto_titling_and_onDone_invalidates_thread_messages", async () => {
+    vi.mocked(studyApi.createThread).mockResolvedValue({
+      id: "thread-auto-1",
+      user_id: "usr-1",
+      title: "New Study Chat",
+      workspace_type: "study",
+      message_count: 0,
+      created_at: "2026-11-24T12:00:00Z",
+      updated_at: "2026-11-24T12:00:00Z",
+    });
+
+    vi.mocked(studyApi.streamThreadMessage).mockImplementation(
+      async (threadId, _payload, callbacks) => {
+        callbacks?.onThinking?.({
+          stage: "retrieving",
+          content: "Retrieving selected notes...",
+        });
+        callbacks?.onToken?.({
+          token: "Synthesized explanation.",
+          content: "Synthesized explanation.",
+        });
+        callbacks?.onDone?.({
+          thread_id: threadId,
+          message_id: "msg-auto-1",
+          content: "Synthesized explanation.",
+          reasoning_trace: null,
+          citations: [],
+          source_attributions: [],
+          follow_up_suggestions: [],
+          title: "Attention Scaling Insights",
+          model: "gpt-6-luna",
+        });
+      }
+    );
+
+    const { queryClient } = renderStudyStudio();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    const composer = screen.getByPlaceholderText(/Ask Study Assistant/i);
+    fireEvent.change(composer, {
+      target: {
+        value:
+          "Compare scaled dot-product attention variance stabilization against selective state space models",
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Send message/i }));
+
+    expect(await screen.findByText("Synthesized explanation.")).toBeInTheDocument();
+
+    // Backend Turn-1 auto-titling requires creating the thread with {} (default placeholder)
+    expect(studyApi.createThread).toHaveBeenCalledWith({});
+
+    // Only retrieving stage occurred (no reasoning deltas), so reasoning accordion must not render
+    expect(screen.queryByTestId("reasoning-accordion")).not.toBeInTheDocument();
+
+    // onDone invalidates both threads list and this thread's messages query
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: STUDY_QUERY_KEYS.threads(),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: STUDY_QUERY_KEYS.threadMessages("thread-auto-1"),
+    });
+  });
+
+  it("test_update_lesson_and_send_to_writing_rejections_surface_alert_without_unhandled_rejection", async () => {
+    const unhandledRejections: unknown[] = [];
+    const onUnhandled = (event: PromiseRejectionEvent) => {
+      unhandledRejections.push(event.reason);
+    };
+    window.addEventListener("unhandledrejection", onUnhandled);
+
+    try {
+      const savedLesson: StudyLessonResponse = {
+        id: "lesson-err-1",
+        user_id: "usr-1",
+        folder_id: "lfolder-1",
+        folder_name: "Transformers",
+        title: "Attention Core Playbook",
+        format_type: "80_20_guide",
+        markdown_content: "# Attention Core Playbook\n\nInitial content.",
+        source_note_ids: ["note-1"],
+        source_document_ids: ["doc-1"],
+        source_attributions: [],
+        created_at: "2026-11-24T10:00:00Z",
+        updated_at: "2026-11-24T10:00:00Z",
+      };
+      const existingThread: StudyThreadResponse = {
+        id: "thread-err-1",
+        user_id: "usr-1",
+        title: "Revision Error Thread",
+        workspace_type: "study",
+        message_count: 2,
+        created_at: "2026-11-24T10:00:00Z",
+        updated_at: "2026-11-24T11:00:00Z",
+      };
+      const threadMessages: StudyMessageResponse[] = [
+        {
+          id: "msg-err-u1",
+          user_id: "usr-1",
+          thread_id: "thread-err-1",
+          role: "user",
+          content: "Revise my lesson",
+          reasoning_trace: null,
+          selected_note_ids: ["note-1"],
+          synthesis_config: null,
+          source_attributions: [],
+          follow_up_suggestions: [],
+          created_at: "2026-11-24T11:00:00Z",
+          updated_at: "2026-11-24T11:00:00Z",
+        },
+        {
+          id: "msg-err-a1",
+          user_id: "usr-1",
+          thread_id: "thread-err-1",
+          role: "assistant",
+          content: "# Attention Core Playbook\n\nUpdated derivation draft.",
+          reasoning_trace: null,
+          selected_note_ids: ["note-1"],
+          synthesis_config: null,
+          source_attributions: [],
+          follow_up_suggestions: [],
+          created_at: "2026-11-24T11:00:05Z",
+          updated_at: "2026-11-24T11:00:05Z",
+        },
+      ];
+
+      vi.mocked(studyApi.listLessons).mockResolvedValue([savedLesson]);
+      vi.mocked(studyApi.listThreads).mockResolvedValue([existingThread]);
+      vi.mocked(studyApi.listThreadMessages).mockResolvedValue(threadMessages);
+      vi.mocked(studyApi.updateLesson).mockRejectedValue(
+        new Error("Lesson save conflict on server")
+      );
+      vi.mocked(draftsApi.createDraft).mockRejectedValue(
+        new Error("Writing service temporarily unavailable")
+      );
+
+      renderStudyStudio();
+
+      // Open thread, then attach lesson via Lessons tab -> Revise with AI
+      fireEvent.click(await screen.findByText("Revision Error Thread"));
+      expect(await screen.findByText("Attention Core Playbook")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("tab", { name: /Lessons/i }));
+      fireEvent.click(await screen.findByTestId("lesson-card-lesson-err-1"));
+      fireEvent.click(screen.getByRole("button", { name: /Revise with AI/i }));
+
+      // Trigger Update Lesson rejection -> surfaces alert & does NOT falsely show "Lesson Updated"
+      fireEvent.click(screen.getByRole("button", { name: /Update Lesson/i }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Lesson save conflict on server"
+      );
+      expect(screen.queryByRole("button", { name: /Lesson Updated/i })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Update Lesson/i })).toBeInTheDocument();
+
+      // Trigger Send to Writing rejection -> surfaces alert & resets button state
+      fireEvent.click(screen.getByRole("button", { name: /Send to Writing/i }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Writing service temporarily unavailable"
+      );
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: /Send to Writing/i })).not.toBeDisabled();
+      });
+
+      // Also verify StudyAssistantPane's own defensive guard catches directly rejected callbacks
+      const { unmount } = render(
+        <StudyAssistantPane
+          threads={[]}
+          activeThreadId="t-direct"
+          messages={[
+            {
+              id: "m-direct-1",
+              role: "assistant",
+              content: "# Direct Guard Test\n\nContent.",
+              reasoning_trace: null,
+              selected_note_ids: [],
+              synthesis_config: null,
+              source_attributions: [],
+              follow_up_suggestions: [],
+              created_at: "2026-11-24T12:00:00Z",
+            },
+          ]}
+          isStreaming={false}
+          selectedNoteCount={0}
+          selectedPaperCount={0}
+          revisingLesson={savedLesson}
+          selectedModel="gpt-6-luna"
+          reasoningEffort="medium"
+          synthesisConfig={{ format_type: "80_20_guide", depth: "balanced", language: "auto" }}
+          onSelectModel={vi.fn()}
+          onChangeReasoningEffort={vi.fn()}
+          onChangeSynthesisConfig={vi.fn()}
+          onSendMessage={vi.fn()}
+          onStopStreaming={vi.fn()}
+          onNewThread={vi.fn()}
+          onSelectThread={vi.fn()}
+          onRenameThread={vi.fn()}
+          onDeleteThread={vi.fn()}
+          onClearSelection={vi.fn()}
+          onDetachRevisingLesson={vi.fn()}
+          onSaveMessageAsLesson={vi.fn()}
+          onUpdateRevisingLesson={vi.fn().mockRejectedValue(new Error("Direct update boom"))}
+          onSendToWriting={vi.fn().mockRejectedValue(new Error("Direct writing boom"))}
+          onCitationNavigate={vi.fn()}
+        />
+      );
+
+      const directPane = screen.getAllByTestId("study-assistant-pane")[1];
+      fireEvent.click(within(directPane).getByRole("button", { name: /Update Lesson/i }));
+      expect(await within(directPane).findByRole("alert")).toHaveTextContent(
+        "Direct update boom"
+      );
+
+      fireEvent.click(within(directPane).getByRole("button", { name: /Send to Writing/i }));
+      expect(await within(directPane).findByRole("alert")).toHaveTextContent(
+        "Direct writing boom"
+      );
+      unmount();
+
+      // Allow microtasks to settle before verifying zero unhandled rejections
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandledRejections).toHaveLength(0);
+    } finally {
+      window.removeEventListener("unhandledrejection", onUnhandled);
+    }
   });
 });

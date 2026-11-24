@@ -86,8 +86,11 @@ export interface StudyAssistantPaneProps {
   onUpdateRevisingLesson: (
     lesson: StudyLessonResponse,
     message: StudyChatMessage
-  ) => Promise<void> | void;
-  onSendToWriting: (title: string, markdown: string) => Promise<void> | void;
+  ) => Promise<boolean | void> | boolean | void;
+  onSendToWriting: (
+    title: string,
+    markdown: string
+  ) => Promise<boolean | void> | boolean | void;
   onCitationNavigate: (
     documentId: string,
     pageNumber: number,
@@ -254,11 +257,11 @@ const StudyAssistantMessageItem = React.memo(function StudyAssistantMessageItem(
     >
       {(msg.reasoning_trace || (msg.isStreaming && !msg.content)) && (
         <ThinkingBlock
-          thought={msg.reasoning_trace || msg.thinkingStage || ""}
+          thought={msg.reasoning_trace ?? ""}
           isStreaming={Boolean(msg.isStreaming)}
           hasAnswerStarted={Boolean(msg.content)}
           title={
-            msg.isStreaming && !msg.content
+            msg.isStreaming && !msg.content && !msg.reasoning_trace
               ? msg.thinkingStage || "Synthesizing grounded notes..."
               : undefined
           }
@@ -417,6 +420,7 @@ export function StudyAssistantPane({
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [updatedMessageId, setUpdatedMessageId] = useState<string | null>(null);
   const [sendingWritingId, setSendingWritingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -482,11 +486,19 @@ export function StudyAssistantPane({
   const handleUpdateLessonClick = useCallback(
     async (msg: StudyChatMessage) => {
       if (!revisingLesson) return;
-      await onUpdateRevisingLesson(revisingLesson, msg);
-      setUpdatedMessageId(msg.id);
-      window.setTimeout(() => {
-        setUpdatedMessageId((prev) => (prev === msg.id ? null : prev));
-      }, 2500);
+      setActionError(null);
+      try {
+        const result = await onUpdateRevisingLesson(revisingLesson, msg);
+        if (result === false) return;
+        setUpdatedMessageId(msg.id);
+        window.setTimeout(() => {
+          setUpdatedMessageId((prev) => (prev === msg.id ? null : prev));
+        }, 2500);
+      } catch (err) {
+        setActionError(
+          err instanceof Error ? err.message : "Failed to update study lesson."
+        );
+      }
     },
     [revisingLesson, onUpdateRevisingLesson]
   );
@@ -494,12 +506,17 @@ export function StudyAssistantPane({
   const handleSendToWritingClick = useCallback(
     async (msg: StudyChatMessage) => {
       setSendingWritingId(msg.id);
+      setActionError(null);
       try {
         const title = extractTitleFromMarkdown(
           msg.content,
           revisingLesson?.title || "Study Synthesis Draft"
         );
         await onSendToWriting(title, msg.content);
+      } catch (err) {
+        setActionError(
+          err instanceof Error ? err.message : "Failed to create writing draft."
+        );
       } finally {
         setSendingWritingId(null);
       }
@@ -697,20 +714,23 @@ export function StudyAssistantPane({
         )}
       </div>
 
-      {/* Stream Error Banner */}
-      {streamError && (
+      {/* Stream / Action Error Banner */}
+      {(streamError || actionError) && (
         <div
           role="alert"
           className="mx-4 mb-2 px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-between gap-2 text-xs text-rose-700 dark:text-rose-300 shrink-0"
         >
           <div className="flex items-center gap-2 min-w-0">
             <AlertCircle className="w-4 h-4 shrink-0" />
-            <span className="truncate">{streamError}</span>
+            <span className="truncate">{streamError || actionError}</span>
           </div>
-          {onDismissError && (
+          {(onDismissError || actionError) && (
             <button
               type="button"
-              onClick={onDismissError}
+              onClick={() => {
+                setActionError(null);
+                onDismissError?.();
+              }}
               aria-label="Dismiss error"
               className="p-0.5 rounded hover:bg-rose-500/15 cursor-pointer shrink-0"
             >
