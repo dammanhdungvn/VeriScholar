@@ -508,4 +508,191 @@ describe("Task 7: AlphaXiv Floating Rail, HighlightNotePopover, Paper Scratchpad
     });
     expect(screen.getByText("Positional Encoding Alternatives")).toBeInTheDocument();
   });
+
+  it("test_notes_panel_flushes_pending_scratchpad_on_unmount_and_document_switch", async () => {
+    const mutateAsync = vi.fn().mockResolvedValue({
+      id: "sp-1",
+      user_id: "u-1",
+      document_id: "doc-1",
+      content: "",
+      created_at: "2026-11-24T10:00:00Z",
+      updated_at: "2026-11-24T10:01:00Z",
+    });
+
+    vi.spyOn(studyHooks, "usePaperScratchpad").mockImplementation((docId) => ({
+      data:
+        docId === "doc-1"
+          ? {
+              id: "sp-1",
+              user_id: "u-1",
+              document_id: "doc-1",
+              content: "Initial doc-1 note",
+              created_at: "2026-11-24T10:00:00Z",
+              updated_at: "2026-11-24T10:00:00Z",
+            }
+          : {
+              // Simulate stale doc-1 payload briefly returned while doc-2 query settles
+              id: "sp-1",
+              user_id: "u-1",
+              document_id: "doc-1",
+              content: "Stale doc-1 payload that must not hydrate doc-2",
+              created_at: "2026-11-24T10:00:00Z",
+              updated_at: "2026-11-24T10:00:00Z",
+            },
+      isLoading: false,
+      isError: false,
+    }) as unknown as ReturnType<typeof studyHooks.usePaperScratchpad>);
+
+    vi.spyOn(studyHooks, "useUpdatePaperScratchpad").mockReturnValue({
+      mutateAsync,
+      isPending: false,
+    } as unknown as ReturnType<typeof studyHooks.useUpdatePaperScratchpad>);
+
+    vi.spyOn(noteHooks, "useNotesList").mockReturnValue({
+      data: { data: [], meta: { total: 0, page: 1, per_page: 200, total_pages: 1 }, links: {} },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof noteHooks.useNotesList>);
+    vi.spyOn(noteHooks, "useCreateNoteMutation").mockReturnValue({
+      mutateAsync: vi.fn(),
+    } as unknown as ReturnType<typeof noteHooks.useCreateNoteMutation>);
+    vi.spyOn(noteHooks, "useDeleteNoteMutation").mockReturnValue({
+      mutateAsync: vi.fn(),
+    } as unknown as ReturnType<typeof noteHooks.useDeleteNoteMutation>);
+
+    vi.useFakeTimers();
+    try {
+      // A. Unmount before 600ms debounce must immediately flush pending edit once
+      const firstMount = renderWithProviders(
+        <NotesPanelContainer documentId="doc-1" sessionId="session-1" sessionDocumentIds={["doc-1"]} />
+      );
+      const textareaA = screen.getByPlaceholderText(
+        "Write freeform notes for this paper..."
+      ) as HTMLTextAreaElement;
+      fireEvent.change(textareaA, { target: { value: "Unsaved before panel switch" } });
+      expect(mutateAsync).not.toHaveBeenCalled();
+
+      firstMount.unmount();
+      expect(mutateAsync).toHaveBeenCalledTimes(1);
+      expect(mutateAsync).toHaveBeenCalledWith({
+        documentId: "doc-1",
+        content: "Unsaved before panel switch",
+      });
+
+      // Advancing past 600ms after unmount must NOT double-fire
+      await act(async () => {
+        vi.advanceTimersByTime(800);
+      });
+      expect(mutateAsync).toHaveBeenCalledTimes(1);
+
+      // B. Switching documentId before 600ms must flush doc-1 edit and NOT hydrate doc-2 with stale doc-1 data
+      mutateAsync.mockClear();
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { rerender } = render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter>
+            <NotesPanelContainer
+              documentId="doc-1"
+              sessionId="session-1"
+              sessionDocumentIds={["doc-1", "doc-2"]}
+            />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+      const textareaB = screen.getByPlaceholderText(
+        "Write freeform notes for this paper..."
+      ) as HTMLTextAreaElement;
+      fireEvent.change(textareaB, { target: { value: "Unsaved before doc switch" } });
+
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter>
+            <NotesPanelContainer
+              documentId="doc-2"
+              sessionId="session-1"
+              sessionDocumentIds={["doc-1", "doc-2"]}
+            />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+
+      expect(mutateAsync).toHaveBeenCalledTimes(1);
+      expect(mutateAsync).toHaveBeenCalledWith({
+        documentId: "doc-1",
+        content: "Unsaved before doc switch",
+      });
+      expect(
+        (screen.getByPlaceholderText("Write freeform notes for this paper...") as HTMLTextAreaElement)
+          .value
+      ).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("test_highlight_note_popover_preserves_draft_and_refine_on_same_highlight_refetch", async () => {
+    let resolveRefine!: (value: string) => void;
+    const onRefine = vi.fn().mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveRefine = resolve;
+        })
+    );
+    const anchorRect = { left: 100, top: 150, width: 220, height: 22 };
+
+    const { rerender } = render(
+      <HighlightNotePopover
+        highlight={{
+          id: "hl-same",
+          page_number: 3,
+          highlight_color: "amber",
+          selected_text: "Residual connections ease optimization of deep networks.",
+          user_note: "First saved note",
+        }}
+        anchorRect={anchorRect}
+        onClose={vi.fn()}
+        onSave={vi.fn().mockResolvedValue(undefined)}
+        onRefine={onRefine}
+        onAskAI={vi.fn()}
+        onDelete={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+
+    const textarea = screen.getByRole("textbox", { name: /Highlight note/i }) as HTMLTextAreaElement;
+    // User types follow-up draft and clicks Refine while a background refetch of the same highlight arrives
+    fireEvent.change(textarea, { target: { value: "Follow-up draft typed right after save" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Refine$/i }));
+    expect(onRefine).toHaveBeenCalledWith("hl-same", "Follow-up draft typed right after save");
+
+    // Simulate post-save useNotesList refetch updating highlight.user_note & highlight_color for SAME id
+    rerender(
+      <HighlightNotePopover
+        highlight={{
+          id: "hl-same",
+          page_number: 3,
+          highlight_color: "emerald",
+          selected_text: "Residual connections ease optimization of deep networks.",
+          user_note: "Server echoed older saved note",
+        }}
+        anchorRect={anchorRect}
+        onClose={vi.fn()}
+        onSave={vi.fn().mockResolvedValue(undefined)}
+        onRefine={onRefine}
+        onAskAI={vi.fn()}
+        onDelete={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+
+    // Follow-up draft must NOT be overwritten
+    expect(textarea.value).toBe("Follow-up draft typed right after save");
+
+    // In-flight Refine must NOT have been cancelled by requestSeqRef bump
+    await act(async () => {
+      resolveRefine("Refined follow-up synthesis for residual connections.");
+    });
+    expect(
+      await screen.findByText("Refined follow-up synthesis for residual connections.")
+    ).toBeInTheDocument();
+  });
 });

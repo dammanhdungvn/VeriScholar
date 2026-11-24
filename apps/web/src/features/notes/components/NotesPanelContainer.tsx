@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from "react";
+import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { Link } from "react-router-dom";
 import {
   Search,
@@ -64,27 +64,58 @@ export function NotesPanelContainer({
 
   const [scratchpadText, setScratchpadText] = useState<string>("");
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  const lastLoadedDocRef = useRef<string | null>(null);
+  const lastLoadedDocRef = useRef<string | null>(normalizedDocId);
   const hasHydratedRef = useRef<boolean>(false);
   const isDirtyRef = useRef<boolean>(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSaveRef = useRef<{ documentId: string; content: string } | null>(null);
+  const mutateScratchpadRef = useRef(updateScratchpadMutation.mutateAsync);
+  mutateScratchpadRef.current = updateScratchpadMutation.mutateAsync;
+
+  const flushPendingSave = useCallback((updateState: boolean) => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = pendingSaveRef.current;
+    if (!pending) return;
+    pendingSaveRef.current = null;
+
+    const { documentId: targetDocId, content } = pending;
+    void mutateScratchpadRef
+      .current({ documentId: targetDocId, content })
+      .then(() => {
+        if (updateState && lastLoadedDocRef.current === targetDocId && !pendingSaveRef.current) {
+          isDirtyRef.current = false;
+          setSaveStatus("saved");
+        }
+      })
+      .catch(() => {
+        if (updateState && lastLoadedDocRef.current === targetDocId && !pendingSaveRef.current) {
+          setSaveStatus("error");
+        }
+      });
+  }, []);
 
   useEffect(() => {
     if (lastLoadedDocRef.current !== normalizedDocId) {
+      flushPendingSave(false);
       lastLoadedDocRef.current = normalizedDocId;
       hasHydratedRef.current = false;
       isDirtyRef.current = false;
       setScratchpadText("");
       setSaveStatus("idle");
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
     }
-  }, [normalizedDocId]);
+  }, [normalizedDocId, flushPendingSave]);
 
   useEffect(() => {
-    if (!normalizedDocId || scratchpadData === undefined) return;
+    if (
+      !normalizedDocId ||
+      !scratchpadData ||
+      scratchpadData.document_id !== normalizedDocId
+    ) {
+      return;
+    }
     if (!hasHydratedRef.current && !isDirtyRef.current) {
       hasHydratedRef.current = true;
       setScratchpadText(scratchpadData.content ?? "");
@@ -96,11 +127,9 @@ export function NotesPanelContainer({
 
   useEffect(() => {
     return () => {
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
-      }
+      flushPendingSave(false);
     };
-  }, []);
+  }, [flushPendingSave]);
 
   const handleScratchpadChange = (nextValue: string) => {
     setScratchpadText(nextValue);
@@ -110,27 +139,14 @@ export function NotesPanelContainer({
       return;
     }
 
+    pendingSaveRef.current = { documentId: normalizedDocId, content: nextValue };
     setSaveStatus("saving");
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
     }
 
-    const targetDocId = normalizedDocId;
     saveTimerRef.current = setTimeout(() => {
-      saveTimerRef.current = null;
-      void updateScratchpadMutation
-        .mutateAsync({ documentId: targetDocId, content: nextValue })
-        .then(() => {
-          if (lastLoadedDocRef.current === targetDocId) {
-            isDirtyRef.current = false;
-            setSaveStatus("saved");
-          }
-        })
-        .catch(() => {
-          if (lastLoadedDocRef.current === targetDocId) {
-            setSaveStatus("error");
-          }
-        });
+      flushPendingSave(true);
     }, 600);
   };
 
@@ -268,6 +284,7 @@ export function NotesPanelContainer({
             data-testid="paper-scratchpad-textarea"
             value={scratchpadText}
             onChange={(e) => handleScratchpadChange(e.target.value)}
+            onBlur={() => flushPendingSave(true)}
             placeholder="Write freeform notes for this paper..."
             aria-label="Paper scratchpad"
             rows={5}

@@ -36,6 +36,7 @@ export function HighlightNotePopover({
 }: HighlightNotePopoverProps) {
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const requestSeqRef = useRef<number>(0);
+  const prevHighlightIdRef = useRef<string>(highlight.id);
 
   const [selectedColor, setSelectedColor] = useState<HighlightColor>(
     highlight.highlight_color || "amber"
@@ -47,8 +48,11 @@ export function HighlightNotePopover({
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Reset all internal state cleanly whenever the active highlight changes (prevents stale state leak)
+  // Reset all internal state cleanly ONLY when switching to a different highlight
+  // (never wipe follow-up edits or cancel in-flight Refine on post-save prop refetches of the same highlight)
   useEffect(() => {
+    if (prevHighlightIdRef.current === highlight.id) return;
+    prevHighlightIdRef.current = highlight.id;
     requestSeqRef.current += 1;
     setSelectedColor(highlight.highlight_color || "amber");
     setDraft(highlight.user_note ?? "");
@@ -57,7 +61,8 @@ export function HighlightNotePopover({
     setIsSaving(false);
     setIsDeleting(false);
     setErrorMessage(null);
-  }, [highlight.id, highlight.highlight_color, highlight.user_note]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [highlight.id]);
 
   // Dismiss on outside mousedown (ignoring clicks inside popover or on persistent highlight elements) and Escape
   useEffect(() => {
