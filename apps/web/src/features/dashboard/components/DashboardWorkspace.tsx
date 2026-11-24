@@ -1190,12 +1190,15 @@ export function DashboardWorkspace({
     } else {
       setThreadMessages([]);
     }
-    setSearchParams((prev) => {
-      if (!prev.has("thread")) return prev;
-      const next = new URLSearchParams(prev);
-      next.delete("thread");
-      return next;
-    });
+    setSearchParams(
+      (prev) => {
+        if (!prev.has("thread")) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete("thread");
+        return next;
+      },
+      { replace: true }
+    );
     setComposerFocusTrigger((n) => n + 1);
   }, [effectiveSessionId, onResetChat, onThreadMessagesSync, setActiveRightTab, setSearchParams]);
 
@@ -1205,9 +1208,10 @@ export function DashboardWorkspace({
       options?: { quotes?: QueuedQuoteItem[]; images?: File[]; threadId?: string | null }
     ) => {
       let resolvedThreadId: string | null | undefined = options?.threadId ?? activeThreadId;
+      const isInLazyDraft = isDraftNewThreadRef.current || isDraftNewThread;
 
       if (
-        (isDraftNewThreadRef.current || isDraftNewThread || !resolvedThreadId) &&
+        isInLazyDraft &&
         effectiveSessionId &&
         typeof sessionsApi?.createSessionThread === "function"
       ) {
@@ -1235,21 +1239,25 @@ export function DashboardWorkspace({
             creatingThreadPromiseRef.current = pending;
           }
           const createdId = await pending;
-          if (createdId) {
-            resolvedThreadId = createdId;
-            isDraftNewThreadRef.current = false;
-            setIsDraftNewThread(false);
-            setActiveThreadId(createdId);
-            useDashboardStore.getState().setActiveReadingThreadId(createdId);
-            setThreadMessages(null);
-            queryClient.invalidateQueries({
-              queryKey: ["sessions", effectiveSessionId, "threads"],
-            });
+          if (!createdId) {
+            showToast("error", "Could not start a new conversation. Please try again.");
+            return;
           }
+          resolvedThreadId = createdId;
+          isDraftNewThreadRef.current = false;
+          setIsDraftNewThread(false);
+          setActiveThreadId(createdId);
+          useDashboardStore.getState().setActiveReadingThreadId(createdId);
+          setThreadMessages(null);
+          queryClient.invalidateQueries({
+            queryKey: ["sessions", effectiveSessionId, "threads"],
+          });
         } catch (err) {
           console.error("Failed to lazily create reading sub-thread:", err);
+          showToast("error", "Could not start a new conversation. Please try again.");
+          return;
         }
-      } else if (isDraftNewThreadRef.current || isDraftNewThread) {
+      } else if (isInLazyDraft) {
         isDraftNewThreadRef.current = false;
         setIsDraftNewThread(false);
         setThreadMessages(null);
@@ -1294,6 +1302,7 @@ export function DashboardWorkspace({
       onSend,
       queryClient,
       setSearchParams,
+      showToast,
     ]
   );
 

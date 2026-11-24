@@ -254,4 +254,129 @@ describe("Wave 4.5 Task 3: Zero-Spam Lazy Draft + New Chat", () => {
       );
     });
   });
+
+  it("test_failed_lazy_create_thread_shows_error_toast_and_does_not_call_onSend", async () => {
+    vi.spyOn(sessionsApi, "listSessionThreads").mockResolvedValue([
+      {
+        id: "thread-alpha",
+        session_id: "session-read-1",
+        title: "Scaled Dot-Product Attention",
+        turn_count: 1,
+        last_message_preview: "Existing question",
+        created_at: "2026-11-23T08:00:00Z",
+        updated_at: "2026-11-23T09:00:00Z",
+      },
+    ]);
+
+    const createThreadSpy = vi
+      .spyOn(sessionsApi, "createSessionThread")
+      .mockRejectedValueOnce(new Error("500 Internal Server Error"));
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const onSendSpy = vi.fn();
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/reading/session-read-1?thread=thread-alpha"]}>
+          <DashboardWorkspace
+            messages={[]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={onSendSpy}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-read-1"
+            initialAssistantOpen={true}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    // Enter Lazy Draft from Notes tab
+    fireEvent.click(screen.getByTestId("reading-new-thread-btn"));
+    expect(await screen.findByTestId("chat-empty-state")).toBeInTheDocument();
+
+    // Attempt to send first prompt while createSessionThread rejects
+    fireEvent.click(screen.getByTestId("empty-hint-chip-0"));
+
+    await waitFor(() => {
+      expect(createThreadSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("workspace-toast-banner")).toHaveTextContent(
+        "Could not start a new conversation. Please try again."
+      );
+    });
+    expect(onSendSpy).not.toHaveBeenCalled();
+
+    consoleErrorSpy.mockRestore();
+  });
+
+  it("test_sending_without_lazy_draft_while_active_thread_unresolved_does_not_fork_new_thread", async () => {
+    useWorkspaceStore.setState({
+      activeSessionId: "session-read-1",
+      activeDocumentId: "doc-1",
+      documentTitle: "Attention Is All You Need",
+      activeRightTab: "chat",
+      splitRatio: 50,
+      zenMode: "none",
+    });
+    useDashboardStore.setState({
+      activeSessionId: "session-read-1",
+      activeReadingThreadId: null,
+      activeBbox: null,
+    });
+
+    // Keep listSessionThreads pending so activeThreadId remains null before send
+    vi.spyOn(sessionsApi, "listSessionThreads").mockImplementation(
+      () => new Promise(() => {})
+    );
+    const createThreadSpy = vi.spyOn(sessionsApi, "createSessionThread");
+    const onSendSpy = vi.fn();
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/reading/session-read-1"]}>
+          <DashboardWorkspace
+            messages={[
+              {
+                id: "existing-turn-1",
+                session_id: "session-read-1",
+                role: "user",
+                content: "Existing question in default thread",
+                created_at: "2026-11-23T08:00:00Z",
+              },
+            ]}
+            inputText="Follow-up on Table 2"
+            onChangeText={vi.fn()}
+            onSend={onSendSpy}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-read-1"
+            initialAssistantOpen={true}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByText("Existing question in default thread")).toBeInTheDocument();
+    expect(useDashboardStore.getState().activeReadingThreadId).toBeNull();
+
+    // Send directly without clicking + New Chat
+    const sendBtn = screen.getByRole("button", { name: /Gửi câu hỏi/i });
+    fireEvent.click(sendBtn);
+
+    await waitFor(() => {
+      expect(onSendSpy).toHaveBeenCalledTimes(1);
+      expect(onSendSpy).toHaveBeenCalledWith("Follow-up on Table 2");
+    });
+    expect(createThreadSpy).not.toHaveBeenCalled();
+  });
 });
