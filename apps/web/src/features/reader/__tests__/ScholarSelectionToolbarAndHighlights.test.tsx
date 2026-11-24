@@ -291,7 +291,10 @@ describe("ScholarSelectionMenu English Toolbar, Inline Translate, Multi-Color Hi
     expect(textLayer?.className).toContain("z-[2]");
 
     fireEvent.click(overlay);
-    expect(onHighlightClick).toHaveBeenCalledWith("note-emerald-1");
+    expect(onHighlightClick).toHaveBeenCalledWith(
+      "note-emerald-1",
+      expect.objectContaining({ pageNumber: 1 })
+    );
 
     // Clicking on the .page container over the highlight box when selection is empty invokes onHighlightClick;
     // when text is selected, it does NOT invoke onHighlightClick.
@@ -311,7 +314,10 @@ describe("ScholarSelectionMenu English Toolbar, Inline Translate, Multi-Color Hi
     });
 
     fireEvent.click(pageBox, { clientX: 300, clientY: 240 });
-    expect(onHighlightClick).toHaveBeenCalledWith("note-emerald-1");
+    expect(onHighlightClick).toHaveBeenCalledWith(
+      "note-emerald-1",
+      expect.objectContaining({ pageNumber: 1 })
+    );
 
     onHighlightClick.mockClear();
     const getSelSpy = vi.spyOn(window, "getSelection").mockReturnValue({

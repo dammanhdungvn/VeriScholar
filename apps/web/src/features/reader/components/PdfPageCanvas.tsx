@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, memo } from "react";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { pdfjsLib } from "../lib/pdfjs-init";
 import { pdfRenderQueue, runWhenIdle } from "../lib/pdfRenderQueue";
+import { sortTextContentItemsReadingOrder } from "../lib/text-layer-order";
 import { BboxHighlightLayer } from "./BboxHighlightLayer";
 import { computeBoundingBoxStyle } from "@/lib/bounding-box-scaler";
 import type { BoundingBox } from "@/types/api";
@@ -18,12 +19,54 @@ export interface PdfHighlightItem {
   user_note?: string | null;
 }
 
+export interface HighlightAnchorRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  pageNumber: number;
+}
+
 const PERSISTENT_HIGHLIGHT_STYLES: Record<HighlightColor, string> = {
   amber: "bg-amber-400/25 hover:bg-amber-400/40 border-b-2 border-amber-500/75",
   emerald: "bg-emerald-400/25 hover:bg-emerald-400/40 border-b-2 border-emerald-500/75",
   sky: "bg-sky-400/25 hover:bg-sky-400/40 border-b-2 border-sky-500/75",
   rose: "bg-rose-400/25 hover:bg-rose-400/40 border-b-2 border-rose-500/75",
 };
+
+function computeHighlightAnchorRect(
+  el: HTMLElement,
+  box: BoundingBox,
+  pageNumber: number
+): HighlightAnchorRect {
+  const elRect = el.getBoundingClientRect();
+  if (elRect.width > 0 && elRect.height > 0) {
+    return {
+      left: elRect.left,
+      top: elRect.top,
+      width: elRect.width,
+      height: elRect.height,
+      pageNumber,
+    };
+  }
+  const pageRect = el.parentElement?.getBoundingClientRect();
+  if (pageRect && pageRect.width > 0 && pageRect.height > 0) {
+    return {
+      left: pageRect.left + box[0] * pageRect.width,
+      top: pageRect.top + box[1] * pageRect.height,
+      width: (box[2] - box[0]) * pageRect.width,
+      height: (box[3] - box[1]) * pageRect.height,
+      pageNumber,
+    };
+  }
+  return {
+    left: elRect.left,
+    top: elRect.top,
+    width: elRect.width,
+    height: elRect.height,
+    pageNumber,
+  };
+}
 
 /**
  * Clamp devicePixelRatio to [1, 2] so browser zoom-out (<100%, where DPR < 1)
@@ -105,7 +148,7 @@ interface PdfPageCanvasProps {
   searchQuery?: string;
   isActiveSearchPage?: boolean;
   highlights?: PdfHighlightItem[];
-  onHighlightClick?: (noteId: string) => void;
+  onHighlightClick?: (noteId: string, anchorRect?: HighlightAnchorRect) => void;
 }
 
 export const PdfPageCanvas = memo(function PdfPageCanvas({
@@ -405,13 +448,30 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
 
             const textContent = await page.getTextContent();
             if (!isCancelled && textLayerRef.current) {
+              const orderedTextContent = {
+                ...textContent,
+                items: sortTextContentItemsReadingOrder(
+                  textContent.items as Array<{
+                    str?: string;
+                    transform?: number[];
+                    width?: number;
+                    height?: number;
+                  }>,
+                  baseViewport.width
+                ) as typeof textContent.items,
+              };
               const textLayer = new pdfjsLib.TextLayer({
-                textContentSource: textContent,
+                textContentSource: orderedTextContent,
                 container: textLayerRef.current,
                 viewport: viewport,
               });
               await textLayer.render();
               if (!isCancelled && textLayerRef.current) {
+                if (!textLayerRef.current.querySelector(".endOfContent")) {
+                  const endOfContent = document.createElement("div");
+                  endOfContent.className = "endOfContent";
+                  textLayerRef.current.appendChild(endOfContent);
+                }
                 applyTextLayerSearchHighlights(textLayerRef.current, searchQueryRef.current);
               }
             }
@@ -438,6 +498,48 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
       pdfRenderQueue.cancel(taskId);
     };
   }, [pdfDoc, pageNumber, renderZoom, rotationDeg, isVisible, effectiveDpr, taskId]);
+
+  // Lock PDF.js textLayer selection during active drag so dragging past footnotes
+  // or margins does not snap upward into earlier DOM spans.
+  useEffect(() => {
+    const textLayerEl = textLayerRef.current;
+    if (!textLayerEl || typeof window === "undefined") return;
+
+    let isPointerDown = false;
+
+    const handleMouseDown = () => {
+      isPointerDown = true;
+      textLayerEl.classList.add("selecting");
+      textLayerEl.querySelector(".endOfContent")?.classList.add("active");
+    };
+
+    const clearSelecting = () => {
+      isPointerDown = false;
+      textLayerEl.classList.remove("selecting");
+      textLayerEl.querySelector(".endOfContent")?.classList.remove("active");
+    };
+
+    const handleSelectionChange = () => {
+      if (isPointerDown) return;
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) {
+        clearSelecting();
+      }
+    };
+
+    textLayerEl.addEventListener("mousedown", handleMouseDown);
+    window.addEventListener("mouseup", clearSelecting);
+    window.addEventListener("blur", clearSelecting);
+    document.addEventListener("selectionchange", handleSelectionChange);
+
+    return () => {
+      textLayerEl.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("mouseup", clearSelecting);
+      window.removeEventListener("blur", clearSelecting);
+      document.removeEventListener("selectionchange", handleSelectionChange);
+      clearSelecting();
+    };
+  }, []);
 
   // Re-apply search highlights reactively when searchQuery changes or page finishes rendering
   useEffect(() => {
@@ -490,7 +592,7 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
           const ny = (e.clientY - rect.top) / rect.height;
 
           for (const hl of highlights) {
-            const matched = (hl.bounding_boxes || []).some(
+            const matchedBox = (hl.bounding_boxes || []).find(
               (b) =>
                 Array.isArray(b) &&
                 b.length >= 4 &&
@@ -500,8 +602,15 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
                 ny >= b[1] &&
                 ny <= b[3]
             );
-            if (matched) {
-              onHighlightClick(hl.id);
+            if (matchedBox) {
+              const anchorRect: HighlightAnchorRect = {
+                left: rect.left + matchedBox[0] * rect.width,
+                top: rect.top + matchedBox[1] * rect.height,
+                width: (matchedBox[2] - matchedBox[0]) * rect.width,
+                height: (matchedBox[3] - matchedBox[1]) * rect.height,
+                pageNumber,
+              };
+              onHighlightClick(hl.id, anchorRect);
               break;
             }
           }
@@ -552,13 +661,13 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
                   typeof window !== "undefined" ? window.getSelection()?.toString().trim() : "";
                 if (selected) return;
                 e.stopPropagation();
-                onHighlightClick?.(hl.id);
+                onHighlightClick?.(hl.id, computeHighlightAnchorRect(e.currentTarget, box, pageNumber));
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   e.stopPropagation();
-                  onHighlightClick?.(hl.id);
+                  onHighlightClick?.(hl.id, computeHighlightAnchorRect(e.currentTarget, box, pageNumber));
                 }
               }}
               className={cn(
@@ -572,7 +681,7 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
         {/* PDF.js Text Layer: Transparent selectable text layer above canvas & highlight underlay */}
         <div
           ref={textLayerRef}
-          className="textLayer absolute inset-0 z-[2] select-text overflow-hidden opacity-100"
+          className="textLayer absolute inset-0 z-[2] select-none overflow-hidden opacity-100"
           style={{
             width: `${containerWidth}px`,
             height: `${containerHeight}px`,

@@ -317,3 +317,28 @@ html.dark {
   background-color: rgba(234, 179, 8, 0.65);
   box-shadow: 0 0 0 1px rgba(204, 120, 92, 0.65);
 }
+
+/* PDF.js Text Selection Containment & endOfContent Drag Lock */
+.page {
+  user-select: contain;
+  -webkit-user-select: contain;
+}
+.textLayer {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.textLayer :is(span, br) {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: -1;
+  cursor: default;
+  user-select: none;
+}
+.textLayer .endOfContent.active {
+  top: 0;
+}
