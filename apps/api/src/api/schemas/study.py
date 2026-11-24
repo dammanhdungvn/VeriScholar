@@ -17,6 +17,17 @@ LessonFormatType = Literal[
     "custom",
 ]
 
+SynthesisFormatType = Literal[
+    "80_20_guide",
+    "literature_matrix",
+    "math_breakdown",
+    "active_recall",
+    "research_gaps",
+]
+
+SynthesisDepth = Literal["concise", "balanced", "deep_technical"]
+SynthesisLanguage = Literal["auto", "en", "vi"]
+
 
 def _normalize_id_list(values: list[UUID | str]) -> list[str]:
     """Coerce UUID or string IDs to deduplicated string list preserving order."""
@@ -173,5 +184,111 @@ class StudyLessonResponse(BaseModel):
     source_note_ids: list[str] = Field(default_factory=list)
     source_document_ids: list[str] = Field(default_factory=list)
     source_attributions: list[dict[str, Any]] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+class SynthesisConfigRequest(BaseModel):
+    """Structured synthesis configuration for Study Studio Dual-Layer RAG generation."""
+
+    format_type: SynthesisFormatType = "80_20_guide"
+    depth: SynthesisDepth = "balanced"
+    language: SynthesisLanguage = "auto"
+    custom_focus: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("custom_focus")
+    @classmethod
+    def normalize_custom_focus(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class StudyChatStreamRequest(BaseModel):
+    """Payload to stream a Study Assistant response over selected notes and paper chunks."""
+
+    message: str = Field(..., min_length=1, max_length=16000)
+    selected_note_ids: list[str] = Field(default_factory=list)
+    active_lesson_id: UUID | None = None
+    synthesis_config: SynthesisConfigRequest | None = None
+    model: str | None = Field(default="gpt-6-luna", max_length=64)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
+
+    @field_validator("message")
+    @classmethod
+    def validate_message(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Message must not be empty.")
+        return cleaned
+
+    @field_validator("selected_note_ids", mode="before")
+    @classmethod
+    def coerce_selected_note_ids(cls, value: Any) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, list):
+            return _normalize_id_list(value)
+        return value
+
+
+class StudyThreadCreateRequest(BaseModel):
+    """Payload to create a new Study Studio chat thread."""
+
+    title: str | None = Field(default=None, max_length=255)
+
+    @field_validator("title")
+    @classmethod
+    def normalize_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class StudyThreadUpdateRequest(BaseModel):
+    """Payload to rename an existing Study Studio chat thread."""
+
+    title: str = Field(..., min_length=1, max_length=255)
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Thread title must not be empty.")
+        return cleaned
+
+
+class StudyThreadResponse(BaseModel):
+    """Response representation of a Study Studio chat thread."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    user_id: UUID
+    title: str
+    workspace_type: str = "notes"
+    message_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class StudyMessageResponse(BaseModel):
+    """Response representation of a persisted Study Studio chat message."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    user_id: UUID
+    thread_id: UUID
+    role: Literal["user", "assistant"]
+    content: str
+    reasoning_trace: str | None = None
+    selected_note_ids: list[str] = Field(default_factory=list)
+    synthesis_config: dict[str, Any] | None = None
+    source_attributions: list[dict[str, Any]] = Field(default_factory=list)
+    follow_up_suggestions: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
