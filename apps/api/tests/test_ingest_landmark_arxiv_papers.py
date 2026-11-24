@@ -597,3 +597,16 @@ async def test_default_arxiv_fetcher_handles_success_non_200_and_timeout(
 
     monkeypatch.setattr(httpx.AsyncClient, "get", mock_get_timeout)
     assert await script_mod._default_arxiv_fetcher("1810.04805") is None
+
+
+def test_chunk_extractor_strips_nul_bytes_from_pdf_text() -> None:
+    """PyMuPDFChunkExtractor strips 0x00 NUL bytes so PostgreSQL UTF8 inserts never fail."""
+    from api.adapters.chunk_extractor import PyMuPDFChunkExtractor
+
+    pdf_bytes = _make_valid_scholarly_pdf(
+        "FlashAttention\x00 IO-Aware Attention",
+        "memory-efficient\x00 tiling for transformers",
+    )
+    chunks = PyMuPDFChunkExtractor().extract_chunks(pdf_bytes, uuid4(), 512, 50)
+    assert len(chunks) > 0
+    assert all("\x00" not in chunk.content for chunk in chunks)

@@ -125,7 +125,7 @@ class PyMuPDFChunkExtractor(IChunkExtractorPort):
                     continue
 
                 bx0, by0, bx1, by1, raw_text, _, _ = b
-                text = raw_text.strip()
+                text = raw_text.replace("\x00", "").strip()
                 if not text:
                     continue
 

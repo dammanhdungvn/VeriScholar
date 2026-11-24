@@ -465,10 +465,15 @@ async def _ingest_validated_pdf(
     else:
         doc_title = extracted_title or fallback_title
 
-    doc_authors = meta.authors if (meta and meta.authors) else None
+    def _clean_text(val: str | None) -> str | None:
+        return val.replace("\x00", "") if isinstance(val, str) else val
+
+    doc_title = (_clean_text(doc_title) or fallback_title).strip()
+    doc_authors = _clean_text(meta.authors) if (meta and meta.authors) else None
     doc_year = meta.publication_year if meta else None
     fallback_doi = f"10.48550/arXiv.{arxiv_id}" if arxiv_id else None
-    doc_doi = meta.doi if (meta and meta.doi) else fallback_doi
+    doc_doi = _clean_text(meta.doi) if (meta and meta.doi) else fallback_doi
+    clean_filename = (_clean_text(filename) or "paper.pdf")[:255]
 
     domain_name = classify_paper_domain(doc_title, current_folder_name=domain_hint)
     target_folder_id = folder_by_name.get(domain_name)
@@ -486,7 +491,7 @@ async def _ingest_validated_pdf(
         user_id=user_id,
         blob_id=blob.id,
         folder_id=target_folder_id,
-        filename=filename[:255],
+        filename=clean_filename,
         title=doc_title,
         authors=doc_authors,
         publication_year=doc_year,
@@ -513,8 +518,8 @@ async def _ingest_validated_pdf(
                 document_id=doc_id,
                 chunk_index=ec.chunk_index,
                 page_number=ec.page_number,
-                content=ec.content,
-                bounding_boxes=ec.bounding_boxes_raw,
+                content=(_clean_text(ec.content) or ""),
+                bounding_boxes=_clean_text(ec.bounding_boxes_raw),
                 token_count=ec.token_count,
             )
         )

@@ -424,21 +424,20 @@ describe("Project -> Sub-threads Hierarchy: Taskbar, /sessions Hub, and /reading
     // Verify English Socratic Reading Companion empty state
     expect(await screen.findByText("Socratic Reading Companion")).toBeInTheDocument();
 
-    // Verify listSessionThreads was called
+    // Verify listSessionThreads was called and thread popover trigger is rendered
     await waitFor(() => {
       expect(listThreadsSpy).toHaveBeenCalledWith("session-read-1");
+      expect(useDashboardStore.getState().activeReadingThreadId).toBe("thread-alpha");
     });
 
-    const switcher = screen.getByTestId("reading-thread-switcher") as HTMLSelectElement;
-    expect(switcher).toBeInTheDocument();
-    await waitFor(() => {
-      expect(switcher.value).toBe("thread-alpha");
-    });
+    const switcherTrigger = screen.getByTestId("thread-switcher-trigger");
+    expect(switcherTrigger).toBeInTheDocument();
 
-    // Switch to thread-beta
-    fireEvent.change(switcher, { target: { value: "thread-beta" } });
+    // Switch to thread-beta via WorkspaceThreadSwitcher popover
+    fireEvent.click(switcherTrigger);
+    fireEvent.click(await screen.findByTestId("thread-item-thread-beta"));
     await waitFor(() => {
-      expect(switcher.value).toBe("thread-beta");
+      expect(useDashboardStore.getState().activeReadingThreadId).toBe("thread-beta");
       expect(screen.getByTestId("location-display")).toHaveTextContent("thread=thread-beta");
       expect(listMessagesSpy).toHaveBeenCalledWith(
         "session-read-1",
@@ -453,7 +452,7 @@ describe("Project -> Sub-threads Hierarchy: Taskbar, /sessions Hub, and /reading
 
     await waitFor(() => {
       expect(createThreadSpy).toHaveBeenCalledWith("session-read-1");
-      expect(switcher.value).toBe("thread-gamma");
+      expect(useDashboardStore.getState().activeReadingThreadId).toBe("thread-gamma");
       expect(screen.getByTestId("location-display")).toHaveTextContent("thread=thread-gamma");
     });
   });
@@ -604,11 +603,11 @@ describe("Project -> Sub-threads Hierarchy: Taskbar, /sessions Hub, and /reading
 
     expect(await screen.findByText("Old parent thread question")).toBeInTheDocument();
 
-    const switcher = screen.getByTestId("reading-thread-switcher") as HTMLSelectElement;
     await waitFor(() => {
-      expect(switcher.value).toBe("thread-alpha");
+      expect(useDashboardStore.getState().activeReadingThreadId).toBe("thread-alpha");
     });
-    fireEvent.change(switcher, { target: { value: "thread-beta" } });
+    fireEvent.click(screen.getByTestId("thread-switcher-trigger"));
+    fireEvent.click(await screen.findByTestId("thread-item-thread-beta"));
 
     expect(await screen.findByText("Beta thread answer")).toBeInTheDocument();
     expect(screen.queryByText("Old parent thread question")).not.toBeInTheDocument();
@@ -782,12 +781,12 @@ describe("Project -> Sub-threads Hierarchy: Taskbar, /sessions Hub, and /reading
       ["/reading/session-read-1"]
     );
 
-    const switcher = screen.getByTestId("reading-thread-switcher") as HTMLSelectElement;
     await waitFor(() => {
-      expect(switcher.value).toBe("thread-alpha");
+      expect(useDashboardStore.getState().activeReadingThreadId).toBe("thread-alpha");
     });
 
-    fireEvent.change(switcher, { target: { value: "thread-beta" } });
+    fireEvent.click(screen.getByTestId("thread-switcher-trigger"));
+    fireEvent.click(await screen.findByTestId("thread-item-thread-beta"));
     await waitFor(() => {
       expect(onThreadMessagesSync).toHaveBeenCalledWith(
         expect.arrayContaining([
@@ -900,7 +899,7 @@ describe("Project -> Sub-threads Hierarchy: Taskbar, /sessions Hub, and /reading
       expect(useWorkspaceStore.getState().activeRightTab).toBe("notes");
     });
 
-    const noteCard = await screen.findByTestId("note-card-note-target-99");
+    const noteCard = await screen.findByTestId("highlight-row-note-target-99");
     expect(noteCard.className).toContain("ring-2");
     await waitFor(() => {
       expect(scrollSpy).toHaveBeenCalledWith({ behavior: "smooth", block: "nearest" });
@@ -1029,10 +1028,12 @@ describe("Project -> Sub-threads Hierarchy: Taskbar, /sessions Hub, and /reading
       ["/reading/session-read-1"]
     );
 
-    const switcher = screen.getByTestId("reading-thread-switcher") as HTMLSelectElement;
-    await waitFor(() => expect(switcher.value).toBe("thread-alpha"));
+    await waitFor(() => {
+      expect(useDashboardStore.getState().activeReadingThreadId).toBe("thread-alpha");
+    });
 
-    fireEvent.change(switcher, { target: { value: "thread-beta" } });
+    fireEvent.click(screen.getByTestId("thread-switcher-trigger"));
+    fireEvent.click(await screen.findByTestId("thread-item-thread-beta"));
     await waitFor(() => {
       expect(onThreadMessagesSync).toHaveBeenCalledWith(
         expect.arrayContaining([
