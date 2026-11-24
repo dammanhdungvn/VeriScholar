@@ -445,3 +445,167 @@ async def test_translate_selection_endpoint_preserves_technical_terms(
     assert len(data["translated_text"].strip()) > 0
     assert "Transformer" in data["translated_text"]
     assert "self-attention" in data["translated_text"].lower()
+
+
+@pytest.mark.asyncio
+async def test_translate_selection_uses_responses_api_and_honors_byok_and_mock_gate(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SessionService.translate_selection uses client.responses.create and honors BYOK / mock gate."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from api.core.config import settings
+    from api.services.session_service import SessionService
+
+    res_reading = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={"title": "Translate Responses API Session", "workspace_type": "reading"},
+    )
+    assert res_reading.status_code == 201
+    session_id = UUID(res_reading.json()["data"]["id"])
+    sess_row = await db_session.get(ResearchSessionModel, session_id)
+    assert sess_row is not None
+
+    fake_client = MagicMock()
+    fake_client.responses = MagicMock()
+    fake_client.responses.create = AsyncMock(
+        return_value=SimpleNamespace(
+            output_text="Cơ chế tự chú ý (self-attention) chuẩn hóa trọng số.",
+            usage={"input_tokens": 18, "output_tokens": 14, "total_tokens": 32},
+        )
+    )
+    fake_client.chat = MagicMock()
+    fake_client.chat.completions = MagicMock()
+    fake_client.chat.completions.create = AsyncMock(
+        side_effect=AssertionError("chat.completions.create must never be called")
+    )
+
+    svc = SessionService(db=db_session)
+    req = SessionTranslateRequest(
+        text="Self-attention normalizes weights.",
+        target_language="Vietnamese",
+    )
+
+    # 1. Explicit client -> calls responses.create
+    res = await svc.translate_selection(
+        session_id=session_id,
+        user_id=sess_row.user_id,
+        payload=req,
+        openai_client=fake_client,
+    )
+    assert res.translated_text == "Cơ chế tự chú ý (self-attention) chuẩn hóa trọng số."
+    fake_client.responses.create.assert_awaited_once()
+    fake_client.chat.completions.create.assert_not_awaited()
+    assert fake_client.responses.create.call_args.kwargs["model"] == "gpt-6-luna"
+
+    # 2. BYOK key with LLM_PROVIDER=mock -> uses BYOK client via responses.create
+    fake_client.responses.create.reset_mock()
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "mock")
+    with (
+        patch(
+            "api.repositories.user_api_key_repository.UserApiKeyRepository.get_decrypted_key",
+            new=AsyncMock(return_value="sk-byok-translate-key"),
+        ),
+        patch(
+            "api.services.openai_client_factory.create_async_openai_client",
+            return_value=fake_client,
+        ) as mock_factory,
+    ):
+        res_byok = await svc.translate_selection(
+            session_id=session_id,
+            user_id=sess_row.user_id,
+            payload=req,
+        )
+        assert res_byok.translated_text == "Cơ chế tự chú ý (self-attention) chuẩn hóa trọng số."
+        mock_factory.assert_called_once()
+        assert mock_factory.call_args.kwargs["api_key"] == "sk-byok-translate-key"
+        fake_client.responses.create.assert_awaited_once()
+
+    # 3. No BYOK key + LLM_PROVIDER=mock -> deterministic fallback without OpenAI call
+    fake_client.responses.create.reset_mock()
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", None)
+    with (
+        patch(
+            "api.repositories.user_api_key_repository.UserApiKeyRepository.get_decrypted_key",
+            new=AsyncMock(return_value=None),
+        ),
+        patch(
+            "api.services.openai_client_factory.create_async_openai_client",
+            return_value=fake_client,
+        ) as mock_factory_none,
+    ):
+        res_mock = await svc.translate_selection(
+            session_id=session_id,
+            user_id=sess_row.user_id,
+            payload=req,
+        )
+        mock_factory_none.assert_not_called()
+        fake_client.responses.create.assert_not_awaited()
+        assert "self-attention" in res_mock.translated_text.lower()
+
+
+@pytest.mark.asyncio
+async def test_get_messages_without_thread_id_scopes_to_active_reading_thread(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+) -> None:
+    """GET /sessions/{id}/messages with no thread_id on a reading session does not mix turns across sub-threads."""
+    res_create = await async_client.post(
+        "/api/v1/sessions",
+        headers=auth_headers,
+        json={"title": "Scoped Initial Load Project", "workspace_type": "reading"},
+    )
+    assert res_create.status_code == 201
+    session_id = res_create.json()["data"]["id"]
+
+    res_threads = await async_client.get(
+        f"/api/v1/sessions/{session_id}/threads",
+        headers=auth_headers,
+    )
+    assert res_threads.status_code == 200
+    thread_1_id = res_threads.json()["data"][0]["id"]
+
+    res_chat_1 = await async_client.post(
+        f"/api/v1/sessions/{session_id}/chat",
+        headers=auth_headers,
+        json={
+            "question": "Thread One Question Only",
+            "thread_id": thread_1_id,
+            "stream": True,
+        },
+    )
+    assert res_chat_1.status_code == 200
+
+    res_t2 = await async_client.post(
+        f"/api/v1/sessions/{session_id}/threads",
+        headers=auth_headers,
+        json={"title": "Second Active Thread"},
+    )
+    assert res_t2.status_code == 201
+    thread_2_id = res_t2.json()["data"]["id"]
+
+    res_chat_2 = await async_client.post(
+        f"/api/v1/sessions/{session_id}/chat",
+        headers=auth_headers,
+        json={
+            "question": "Thread Two Question Only",
+            "thread_id": thread_2_id,
+            "stream": True,
+        },
+    )
+    assert res_chat_2.status_code == 200
+
+    # Calling /messages without ?thread_id must return ONLY turns from the latest active thread (thread_2)
+    res_unscoped = await async_client.get(
+        f"/api/v1/sessions/{session_id}/messages",
+        headers=auth_headers,
+    )
+    assert res_unscoped.status_code == 200
+    questions = [m["question"] for m in res_unscoped.json()["data"]]
+    assert questions == ["Thread Two Question Only"]

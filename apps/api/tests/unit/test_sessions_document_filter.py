@@ -17,6 +17,7 @@ from api.db.models.graph_message import GraphMessageModel
 from api.db.models.session import (
     ResearchSessionModel,
     SessionDocumentModel,
+    SessionThreadModel,
     SessionTurnModel,
 )
 from api.db.models.user import UserModel
@@ -67,6 +68,7 @@ def _create_sqlite_test_env() -> tuple[Any, Session, _AsyncSessionShim]:
         DocumentModel.__table__,
         DraftModel.__table__,
         ResearchSessionModel.__table__,
+        SessionThreadModel.__table__,
         SessionDocumentModel.__table__,
         SessionTurnModel.__table__,
         DraftMessageModel.__table__,

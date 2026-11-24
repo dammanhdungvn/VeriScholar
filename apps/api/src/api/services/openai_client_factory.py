@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import hashlib
 from typing import Any
+from uuid import UUID
 
 import httpx
 import structlog
+from api.adapters.mock_llm import resolve_openai_key_for_user, should_use_mock_llm
 from api.core.config import settings
 from openai import AsyncOpenAI, OpenAI
 
@@ -104,6 +106,47 @@ def create_async_openai_client(
     if use_pool and isinstance(http_client, httpx.AsyncClient):
         _ASYNC_CLIENTS[cache_key] = client
     return client
+
+
+async def resolve_user_async_openai_client(
+    *,
+    user_id: UUID | str | None = None,
+    db: Any = None,
+    explicit_client: Any = None,
+    explicit_key: str | None = None,
+    timeout: float = 120.0,
+) -> Any | None:
+    """Resolve an AsyncOpenAI client honoring explicit client, user BYOK key, and mock gate."""
+    if explicit_client is not None:
+        return explicit_client
+
+    effective_key = await resolve_openai_key_for_user(
+        user_id=user_id,
+        db=db,
+        explicit_key=explicit_key,
+    )
+    if should_use_mock_llm(effective_key):
+        return None
+
+    if effective_key:
+        is_test_dummy = (
+            getattr(settings, "ENVIRONMENT", "") == "test"
+            and effective_key == "sk-mock-key-for-unit-tests"
+        )
+        if not is_test_dummy:
+            try:
+                return create_async_openai_client(
+                    api_key=effective_key,
+                    base_url=getattr(settings, "OPENAI_BASE_URL", None),
+                    timeout=timeout,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "openai_client_resolve_failed",
+                    user_id=str(user_id) if user_id else None,
+                    error=str(exc),
+                )
+    return None
 
 
 def create_openai_client(

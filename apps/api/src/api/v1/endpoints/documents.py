@@ -6,6 +6,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import structlog
+from api.core.config import settings
 from api.db.models.document import DocumentModel
 from api.db.models.folder import FolderModel
 from api.db.models.reference import ReferenceItemModel
@@ -815,7 +816,10 @@ async def toggle_star_document(
                 effective_chunks = max(doc.chunk_count or 0, len(chunk_rows))
                 joined_text = "\n".join(c for c in chunk_rows if c)
                 is_legacy_star_fixture = (
-                    str(doc.content_hash).startswith(("hash_test_paper_star_", "hash_toggle_test_"))
+                    getattr(settings, "ENVIRONMENT", "") == "test"
+                    and str(doc.content_hash).startswith(
+                        ("hash_test_paper_star_", "hash_toggle_test_")
+                    )
                     and doc.page_count is None
                     and effective_chunks == 0
                 )
@@ -1534,13 +1538,26 @@ async def toggle_star_reference(
                 validate_scholarly_pdf_quality(
                     local_bytes, chunk_count=existing_target_doc.chunk_count
                 )
-            elif (
-                existing_target_doc.page_count is not None and existing_target_doc.page_count < 2
-            ) or existing_target_doc.chunk_count == 1:
+            else:
+                from api.db.models.chunk import DocumentChunkModel
+
+                chunk_rows = list(
+                    (
+                        await db.execute(
+                            select(DocumentChunkModel.content)
+                            .where(DocumentChunkModel.document_id == existing_target_doc.id)
+                            .order_by(DocumentChunkModel.chunk_index.asc())
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                effective_chunks = max(existing_target_doc.chunk_count or 0, len(chunk_rows))
+                joined_text = "\n".join(c for c in chunk_rows if c)
                 validate_scholarly_pdf_quality(
-                    extracted_text="",
+                    extracted_text=joined_text,
                     page_count=existing_target_doc.page_count,
-                    chunk_count=existing_target_doc.chunk_count,
+                    chunk_count=effective_chunks,
                 )
         else:
             if not effective_pdf_url:

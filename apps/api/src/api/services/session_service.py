@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import structlog
-from api.core.config import get_openai_dispatch_params, settings
+from api.agents.openai_reasoning import build_responses_reasoning_param
+from api.core.config import get_openai_dispatch_params
 from api.db.models.document import DocumentModel
 from api.db.models.draft import DraftModel
 from api.db.models.draft_message import DraftMessageModel
@@ -42,7 +43,7 @@ from api.services.ai_tracing_service import (
     extract_openai_usage,
     get_ai_tracing_service,
 )
-from api.services.openai_client_factory import create_async_openai_client
+from api.services.openai_client_factory import resolve_user_async_openai_client
 from core.domain.entities.reference import (
     ExtractedReference,
     ParsedReferenceInfo,
@@ -600,6 +601,36 @@ class SessionService:
             return found
         return default_thread
 
+    def _format_reading_thread_items(
+        self,
+        session_id: UUID,
+        threads: list[SessionThreadModel],
+        turns_by_thread: dict[UUID, list[SessionTurnModel]],
+    ) -> list[SessionThreadItem]:
+        """Format SessionThreadItem list from pre-grouped turns without extra DB queries."""
+        items: list[SessionThreadItem] = []
+        for t in threads:
+            t_turns = turns_by_thread.get(t.id, [])
+            preview: str | None = None
+            if t_turns:
+                last_turn = t_turns[-1]
+                raw_preview = (last_turn.question or last_turn.answer or "").strip()
+                preview = raw_preview[:160] if raw_preview else None
+            items.append(
+                SessionThreadItem(
+                    id=t.id,
+                    session_id=session_id,
+                    title=t.title,
+                    turn_count=len(t_turns),
+                    last_message_preview=preview,
+                    is_archived=False,
+                    target_route=f"/reading/{session_id}?thread={t.id}",
+                    created_at=t.created_at,
+                    updated_at=t.updated_at,
+                )
+            )
+        return items
+
     async def _build_reading_thread_items(
         self,
         session_id: UUID,
@@ -624,28 +655,7 @@ class SessionService:
             if turn.thread_id is not None:
                 turns_by_thread.setdefault(turn.thread_id, []).append(turn)
 
-        items: list[SessionThreadItem] = []
-        for t in threads:
-            t_turns = turns_by_thread.get(t.id, [])
-            preview: str | None = None
-            if t_turns:
-                last_turn = t_turns[-1]
-                raw_preview = (last_turn.question or last_turn.answer or "").strip()
-                preview = raw_preview[:160] if raw_preview else None
-            items.append(
-                SessionThreadItem(
-                    id=t.id,
-                    session_id=session_id,
-                    title=t.title,
-                    turn_count=len(t_turns),
-                    last_message_preview=preview,
-                    is_archived=False,
-                    target_route=f"/reading/{session_id}?thread={t.id}",
-                    created_at=t.created_at,
-                    updated_at=t.updated_at,
-                )
-            )
-        return items
+        return self._format_reading_thread_items(session_id, threads, turns_by_thread)
 
     async def _get_owned_session_or_404(
         self,
@@ -921,8 +931,6 @@ class SessionService:
         # 1. Reading Projects
         if reading_sessions:
             r_ids = [s.id for s in reading_sessions]
-            for s in reading_sessions:
-                await self.ensure_default_thread(s.id, user_id)
 
             doc_rows = (
                 await self.db.execute(
@@ -985,6 +993,66 @@ class SessionService:
             for t in all_threads:
                 threads_by_session.setdefault(t.session_id, []).append(t)
 
+            all_turns = list(
+                (
+                    await self.db.execute(
+                        select(SessionTurnModel)
+                        .where(SessionTurnModel.session_id.in_(r_ids))
+                        .order_by(SessionTurnModel.created_at.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            null_turns_by_session: dict[UUID, list[SessionTurnModel]] = {}
+            for turn in all_turns:
+                if turn.thread_id is None:
+                    null_turns_by_session.setdefault(turn.session_id, []).append(turn)
+
+            now = datetime.now(UTC)
+            created_default_threads: list[SessionThreadModel] = []
+            mutated_threads_or_turns = False
+            for sid in r_ids:
+                s_threads = threads_by_session.get(sid, [])
+                s_null_turns = null_turns_by_session.get(sid, [])
+                if not s_threads:
+                    created_ts = s_null_turns[0].created_at if s_null_turns else now
+                    updated_ts = s_null_turns[-1].created_at if s_null_turns else now
+                    default_thread = SessionThreadModel(
+                        id=uuid4(),
+                        session_id=sid,
+                        user_id=user_id,
+                        title="Main Discussion",
+                        created_at=created_ts,
+                        updated_at=updated_ts,
+                    )
+                    created_default_threads.append(default_thread)
+                    threads_by_session[sid] = [default_thread]
+                    target_default = default_thread
+                    mutated_threads_or_turns = True
+                else:
+                    target_default = min(
+                        s_threads,
+                        key=lambda t: (t.created_at or now, t.updated_at or now),
+                    )
+
+                if s_null_turns:
+                    for null_turn in s_null_turns:
+                        null_turn.thread_id = target_default.id
+                    mutated_threads_or_turns = True
+
+            if created_default_threads:
+                self.db.add_all(created_default_threads)
+            if mutated_threads_or_turns:
+                await self.db.commit()
+
+            turns_by_session_thread: dict[UUID, dict[UUID, list[SessionTurnModel]]] = {}
+            for turn in all_turns:
+                if turn.thread_id is not None:
+                    turns_by_session_thread.setdefault(turn.session_id, {}).setdefault(
+                        turn.thread_id, []
+                    ).append(turn)
+
             for s in reading_sessions:
                 s_docs = docs_by_session.get(s.id, [])
                 s_doc_ids = [did for did, _ in s_docs]
@@ -994,7 +1062,9 @@ class SessionService:
                     s_note_ids.update(notes_by_doc.get(did, set()))
 
                 s_thread_models = threads_by_session.get(s.id, [])
-                s_thread_items = await self._build_reading_thread_items(s.id, s_thread_models)
+                s_thread_items = self._format_reading_thread_items(
+                    s.id, s_thread_models, turns_by_session_thread.get(s.id, {})
+                )
 
                 if q_clean:
                     matches_project = q_clean in (s.title or "").lower()
@@ -1301,17 +1371,11 @@ class SessionService:
                 f"Excerpt to translate into {payload.target_language}:\n{payload.text.strip()}"
             )
 
-        raw_key = ""
-        if settings.OPENAI_API_KEY is not None:
-            raw_key = (
-                settings.OPENAI_API_KEY.get_secret_value().strip()
-                if hasattr(settings.OPENAI_API_KEY, "get_secret_value")
-                else str(settings.OPENAI_API_KEY).strip()
-            )
-        is_live = openai_client is not None or (
-            settings.ENVIRONMENT != "test"
-            and bool(raw_key)
-            and raw_key != "sk-mock-key-for-unit-tests"
+        client = await resolve_user_async_openai_client(
+            user_id=user_id,
+            db=self.db,
+            explicit_client=openai_client,
+            timeout=20.0,
         )
 
         with tracing.trace(
@@ -1340,28 +1404,33 @@ class SessionService:
                     "reasoning_effort": "low",
                 },
             ) as gen_span:
-                if is_live:
+                if client is not None:
                     try:
-                        client = openai_client or create_async_openai_client(
-                            api_key=raw_key,
-                            base_url=settings.OPENAI_BASE_URL,
-                            timeout=20.0,
-                        )
-                        dispatch_params = get_openai_dispatch_params(
-                            model, reasoning_effort="light"
-                        )
-                        resp = await client.chat.completions.create(
-                            model=model,
-                            messages=[
+                        resp_kwargs: dict[str, Any] = {
+                            "model": model,
+                            "input": [
                                 {"role": "developer", "content": developer_prompt},
                                 {"role": "user", "content": user_prompt},
                             ],
-                            **dispatch_params,
-                        )
+                        }
+                        reasoning_param = build_responses_reasoning_param(model, "light")
+                        if reasoning_param is not None:
+                            resp_kwargs["reasoning"] = reasoning_param
+                        else:
+                            dispatch_params = get_openai_dispatch_params(
+                                model, reasoning_effort="light"
+                            )
+                            if "temperature" in dispatch_params:
+                                resp_kwargs["temperature"] = dispatch_params["temperature"]
+
+                        resp = await client.responses.create(**resp_kwargs)
                         usage = extract_openai_usage(resp)
                         if hasattr(gen_span, "set_normalized_usage"):
                             gen_span.set_normalized_usage(usage)
-                        translated = (resp.choices[0].message.content or "").strip()
+                        raw_output = getattr(resp, "output_text", None)
+                        if not raw_output and isinstance(resp, dict):
+                            raw_output = resp.get("output_text")
+                        translated = (raw_output or "").strip()
                         if translated:
                             gen_span.set_output(translated)
                             trace_span.set_output({"translated_text": translated})

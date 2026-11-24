@@ -6,7 +6,8 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import structlog
-from api.core.config import get_openai_dispatch_params, settings
+from api.agents.openai_reasoning import build_responses_reasoning_param
+from api.core.config import get_openai_dispatch_params
 from api.db.models.chunk import DocumentChunkModel
 from api.db.models.document import DocumentModel
 from api.db.models.folder import FolderModel
@@ -30,7 +31,7 @@ from api.services.ai_tracing_service import (
     get_ai_tracing_service,
 )
 from api.services.folder_service import get_descendant_folder_ids
-from api.services.openai_client_factory import create_async_openai_client
+from api.services.openai_client_factory import resolve_user_async_openai_client
 from core.domain.exceptions import (
     ConcurrencyConflictError,
     EntityNotFoundError,
@@ -227,9 +228,7 @@ class NoteService:
         """Resolve highlight_color, session, and folder fields for a single note."""
         snapshot = note.frozen_snapshot if isinstance(note.frozen_snapshot, dict) else {}
         highlight_color = (
-            getattr(note, "highlight_color", None)
-            or snapshot.get("highlight_color")
-            or "amber"
+            getattr(note, "highlight_color", None) or snapshot.get("highlight_color") or "amber"
         )
 
         doc = getattr(note, "document", None)
@@ -627,9 +626,7 @@ class NoteService:
         for n in notes:
             snapshot = n.frozen_snapshot if isinstance(n.frozen_snapshot, dict) else {}
             h_color = (
-                getattr(n, "highlight_color", None)
-                or snapshot.get("highlight_color")
-                or "amber"
+                getattr(n, "highlight_color", None) or snapshot.get("highlight_color") or "amber"
             )
             resolved_fid = note_folder_ids.get(n.id)
             resolved_fname = folder_name_map.get(resolved_fid) if resolved_fid else None
@@ -934,17 +931,11 @@ class NoteService:
         )
 
         active_client = openai_client or self.openai_client
-        raw_key = ""
-        if settings.OPENAI_API_KEY is not None:
-            raw_key = (
-                settings.OPENAI_API_KEY.get_secret_value().strip()
-                if hasattr(settings.OPENAI_API_KEY, "get_secret_value")
-                else str(settings.OPENAI_API_KEY).strip()
-            )
-        is_live = active_client is not None or (
-            settings.ENVIRONMENT != "test"
-            and bool(raw_key)
-            and raw_key != "sk-mock-key-for-unit-tests"
+        client = await resolve_user_async_openai_client(
+            user_id=user_id,
+            db=self.db,
+            explicit_client=active_client,
+            timeout=20.0,
         )
 
         with tracing.trace(
@@ -975,28 +966,33 @@ class NoteService:
                     "reasoning_effort": "low",
                 },
             ) as gen_span:
-                if is_live:
+                if client is not None:
                     try:
-                        client = active_client or create_async_openai_client(
-                            api_key=raw_key,
-                            base_url=settings.OPENAI_BASE_URL,
-                            timeout=20.0,
-                        )
-                        dispatch_params = get_openai_dispatch_params(
-                            model, reasoning_effort="light"
-                        )
-                        resp = await client.chat.completions.create(
-                            model=model,
-                            messages=[
+                        resp_kwargs: dict[str, Any] = {
+                            "model": model,
+                            "input": [
                                 {"role": "developer", "content": developer_prompt},
                                 {"role": "user", "content": user_prompt},
                             ],
-                            **dispatch_params,
-                        )
+                        }
+                        reasoning_param = build_responses_reasoning_param(model, "light")
+                        if reasoning_param is not None:
+                            resp_kwargs["reasoning"] = reasoning_param
+                        else:
+                            dispatch_params = get_openai_dispatch_params(
+                                model, reasoning_effort="light"
+                            )
+                            if "temperature" in dispatch_params:
+                                resp_kwargs["temperature"] = dispatch_params["temperature"]
+
+                        resp = await client.responses.create(**resp_kwargs)
                         usage = extract_openai_usage(resp)
                         if hasattr(gen_span, "set_normalized_usage"):
                             gen_span.set_normalized_usage(usage)
-                        refined = (resp.choices[0].message.content or "").strip()
+                        raw_output = getattr(resp, "output_text", None)
+                        if not raw_output and isinstance(resp, dict):
+                            raw_output = resp.get("output_text")
+                        refined = (raw_output or "").strip()
                         if refined:
                             gen_span.set_output(refined)
                             trace_span.set_output({"refined_note": refined, "model": model})

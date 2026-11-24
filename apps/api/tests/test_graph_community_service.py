@@ -160,7 +160,11 @@ def test_custom_future_folder_synthesizes_distinct_contrastive_entity_labels():
         {"id": "qm1", "label": "Variational Quantum Eigensolver", "type": "Method"},
         {"id": "b1", "label": "Tendon-Driven Soft Robotic Gripper Actuation", "type": "Paper"},
         {"id": "bm1", "label": "Soft Robotic Actuation", "type": "Method"},
-        {"id": "n1", "label": "Spiking Neural Controller for Quadruped Locomotion", "type": "Paper"},
+        {
+            "id": "n1",
+            "label": "Spiking Neural Controller for Quadruped Locomotion",
+            "type": "Paper",
+        },
         {"id": "nm1", "label": "Quadruped Locomotion", "type": "Concept"},
     ]
     edges = [
@@ -174,4 +178,3 @@ def test_custom_future_folder_synthesizes_distinct_contrastive_entity_labels():
     assert any("Quantum" in lbl for lbl in labels)
     assert any("Soft Robotic" in lbl or "Actuation" in lbl for lbl in labels)
     assert any("Quadruped" in lbl or "Locomotion" in lbl for lbl in labels)
-

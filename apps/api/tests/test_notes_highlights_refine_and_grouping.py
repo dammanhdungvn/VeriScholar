@@ -254,3 +254,85 @@ async def test_refine_note_endpoint_polishes_rough_user_note(
     assert isinstance(data["refined_note"], str)
     assert len(data["refined_note"].strip()) > 0
     assert "gradient" in data["refined_note"].lower()
+
+
+@pytest.mark.asyncio
+async def test_refine_note_uses_responses_api_and_honors_byok_and_mock_gate(
+    current_user: UserModel,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """NoteService.refine_note uses client.responses.create (never chat.completions) and honors BYOK / mock gate."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from api.core.config import settings
+    from api.schemas.note import RefineNoteRequest
+    from api.services.note_service import NoteService
+
+    fake_client = MagicMock()
+    fake_client.responses = MagicMock()
+    fake_client.responses.create = AsyncMock(
+        return_value=SimpleNamespace(
+            output_text="• Refined via Responses API: scale by 1/sqrt(d_k).",
+            usage={"input_tokens": 20, "output_tokens": 12, "total_tokens": 32},
+        )
+    )
+    fake_client.chat = MagicMock()
+    fake_client.chat.completions = MagicMock()
+    fake_client.chat.completions.create = AsyncMock(
+        side_effect=AssertionError("chat.completions.create must never be called")
+    )
+
+    svc = NoteService(db=db_session)
+    req = RefineNoteRequest(
+        selected_text="Divide each dot product by sqrt(d_k).",
+        draft_note="chia sqrt dk de tranh gradient nho",
+    )
+
+    # 1. Explicit client -> calls responses.create
+    res = await svc.refine_note(user_id=current_user.id, req=req, openai_client=fake_client)
+    assert res.refined_note == "• Refined via Responses API: scale by 1/sqrt(d_k)."
+    fake_client.responses.create.assert_awaited_once()
+    fake_client.chat.completions.create.assert_not_awaited()
+    call_kwargs = fake_client.responses.create.call_args.kwargs
+    assert call_kwargs["model"] == "gpt-6-luna"
+    assert isinstance(call_kwargs["input"], list)
+
+    # 2. BYOK key lookup with mock LLM enabled -> bypasses mock gate and creates pooled client
+    fake_client.responses.create.reset_mock()
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "mock")
+    with (
+        patch(
+            "api.repositories.user_api_key_repository.UserApiKeyRepository.get_decrypted_key",
+            new=AsyncMock(return_value="sk-byok-user-note-key"),
+        ),
+        patch(
+            "api.services.openai_client_factory.create_async_openai_client",
+            return_value=fake_client,
+        ) as mock_factory,
+    ):
+        res_byok = await svc.refine_note(user_id=current_user.id, req=req)
+        assert res_byok.refined_note == "• Refined via Responses API: scale by 1/sqrt(d_k)."
+        mock_factory.assert_called_once()
+        assert mock_factory.call_args.kwargs["api_key"] == "sk-byok-user-note-key"
+        fake_client.responses.create.assert_awaited_once()
+
+    # 3. No BYOK key + LLM_PROVIDER=mock -> falls back deterministically without calling OpenAI
+    fake_client.responses.create.reset_mock()
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", None)
+    with (
+        patch(
+            "api.repositories.user_api_key_repository.UserApiKeyRepository.get_decrypted_key",
+            new=AsyncMock(return_value=None),
+        ),
+        patch(
+            "api.services.openai_client_factory.create_async_openai_client",
+            return_value=fake_client,
+        ) as mock_factory_none,
+    ):
+        res_mock = await svc.refine_note(user_id=current_user.id, req=req)
+        mock_factory_none.assert_not_called()
+        fake_client.responses.create.assert_not_awaited()
+        assert "sqrt" in res_mock.refined_note.lower()

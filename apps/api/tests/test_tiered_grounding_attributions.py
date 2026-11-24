@@ -803,10 +803,39 @@ async def test_open_reading_persists_to_library_with_folder_and_invalidates_grap
     assert bad_resp.status_code == 404
 
     # 2. Valid folder_id + is_persistent=True persists document & invalidates graph cache
-    with patch(
-        "api.v1.endpoints.discovery.invalidate_user_graph_cache",
-        new_callable=AsyncMock,
-    ) as mock_invalidate:
+    import hashlib
+
+    import fitz
+    from api.deps import get_storage
+
+    pdf_doc = fitz.open()
+    for page_idx in range(2):
+        page = pdf_doc.new_page()
+        page.insert_text(
+            (72, 72),
+            f"FlashAttention-3 Page {page_idx + 1}: " + ("Asynchronous Hopper GPU attention " * 35),
+        )
+    valid_pdf_bytes = pdf_doc.tobytes()
+    pdf_doc.close()
+    valid_hash = hashlib.sha256(valid_pdf_bytes).hexdigest()
+    storage = get_storage()
+
+    async def _bytes_stream():
+        yield valid_pdf_bytes
+
+    await storage.save_blob(_bytes_stream(), valid_hash)
+
+    with (
+        patch(
+            "api.services.document_service.DocumentService.ingest_pdf_from_url",
+            new_callable=AsyncMock,
+            return_value=(valid_hash, len(valid_pdf_bytes)),
+        ),
+        patch(
+            "api.v1.endpoints.discovery.invalidate_user_graph_cache",
+            new_callable=AsyncMock,
+        ) as mock_invalidate,
+    ):
         save_resp = await async_client.post(
             "/api/v1/discovery/open-reading",
             headers=auth_headers,
@@ -815,6 +844,7 @@ async def test_open_reading_persists_to_library_with_folder_and_invalidates_grap
                 "authors": ["Jay Shah", "Tri Dao"],
                 "publication_year": 2024,
                 "arxiv_id": "2407.08608",
+                "pdf_url": "https://arxiv.org/pdf/2407.08608.pdf",
                 "abstract": "Asynchronous attention on Hopper GPUs.",
                 "folder_id": folder_id,
                 "is_persistent": True,

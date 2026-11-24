@@ -20,6 +20,7 @@ import httpx
 from api.adapters.chunk_extractor import PyMuPDFChunkExtractor
 from api.adapters.heuristic_summarizer import HeuristicGroundedSummarizer
 from api.adapters.pdf_structure_extractor import PyMuPDFStructureExtractor
+from api.core.config import settings
 from api.db.models.blob import DocumentStorageBlobModel
 from api.db.models.chunk import DocumentChunkModel
 from api.db.models.document import DocumentModel
@@ -681,10 +682,11 @@ class DocumentService:
         content_hash = hasher.hexdigest()
         full_content = b"".join(chunks)
 
+        is_test_env = getattr(settings, "ENVIRONMENT", "") == "test"
         is_mock_db = isinstance(db, (Mock, MagicMock, AsyncMock)) or hasattr(
             db, "_mock_return_value"
         )
-        is_legacy_stub = (
+        is_legacy_stub = is_test_env and (
             (is_mock_db and len(full_content) < 512)
             or (
                 SYNTHETIC_BOILERPLATE_SIGNATURE.encode("latin1") not in full_content

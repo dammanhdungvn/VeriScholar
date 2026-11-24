@@ -8,10 +8,6 @@ from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import structlog
-from api.adapters.mock_llm import (
-    resolve_openai_key_for_user,
-    should_use_mock_llm,
-)
 from api.agents.openai_reasoning import build_responses_reasoning_param
 from api.core.config import get_openai_dispatch_params, resolve_openai_model, settings
 from api.db.models.note import ResearchNoteModel
@@ -27,7 +23,7 @@ from api.services.ai_tracing_service import (
     extract_openai_usage,
     get_ai_tracing_service,
 )
-from api.services.openai_client_factory import create_async_openai_client
+from api.services.openai_client_factory import resolve_user_async_openai_client
 from core.domain.exceptions import NoteNotFoundError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -347,30 +343,11 @@ class NoteSynthesisService:
         self.ai_tracing = ai_tracing or get_ai_tracing_service()
 
     async def _resolve_client(self, user_id: UUID) -> Any:
-        if self.openai_client is not None:
-            return self.openai_client
-
-        effective_key = await resolve_openai_key_for_user(user_id=user_id, db=self.db)
-        if should_use_mock_llm(effective_key):
-            return None
-
-        if effective_key:
-            is_test_dummy = getattr(settings, "ENVIRONMENT", "") == "test" and (
-                effective_key == "sk-mock-key-for-unit-tests"
-            )
-            if not is_test_dummy:
-                try:
-                    return create_async_openai_client(
-                        api_key=effective_key,
-                        base_url=getattr(settings, "OPENAI_BASE_URL", None),
-                    )
-                except Exception as exc:
-                    logger.warning(
-                        "note_synthesis_openai_client_init_failed",
-                        user_id=str(user_id),
-                        error=str(exc),
-                    )
-        return None
+        return await resolve_user_async_openai_client(
+            user_id=user_id,
+            db=self.db,
+            explicit_client=self.openai_client,
+        )
 
     async def synthesize_notes(
         self,

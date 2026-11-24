@@ -494,7 +494,8 @@ class SessionChatService:
             ResearchSessionModel.user_id == user_id,
         )
         s_res = await self.db.execute(session_stmt)
-        if not s_res.scalar_one_or_none():
+        session_obj = s_res.scalar_one_or_none()
+        if not session_obj:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={
@@ -504,22 +505,29 @@ class SessionChatService:
                 },
             )
 
-        if isinstance(self.db, AsyncSession) and thread_id is not None:
+        effective_thread_id = thread_id
+        if isinstance(self.db, AsyncSession) and (
+            thread_id is not None or getattr(session_obj, "workspace_type", "reading") == "reading"
+        ):
             from api.services.session_service import SessionService
 
-            await SessionService(self.db).ensure_default_thread(session_id, user_id)
+            resolved_thread = await SessionService(self.db).resolve_target_thread(
+                session_id, user_id, thread_id
+            )
+            if effective_thread_id is None:
+                effective_thread_id = resolved_thread.id
 
         count_stmt = select(func.count(SessionTurnModel.id)).where(
             SessionTurnModel.session_id == session_id
         )
-        if thread_id is not None:
-            count_stmt = count_stmt.where(SessionTurnModel.thread_id == thread_id)
+        if effective_thread_id is not None:
+            count_stmt = count_stmt.where(SessionTurnModel.thread_id == effective_thread_id)
         c_res = await self.db.execute(count_stmt)
         total = c_res.scalar_one() or 0
 
         stmt = select(SessionTurnModel).where(SessionTurnModel.session_id == session_id)
-        if thread_id is not None:
-            stmt = stmt.where(SessionTurnModel.thread_id == thread_id)
+        if effective_thread_id is not None:
+            stmt = stmt.where(SessionTurnModel.thread_id == effective_thread_id)
         stmt = (
             stmt.order_by(SessionTurnModel.created_at.asc())
             .offset((page - 1) * per_page)

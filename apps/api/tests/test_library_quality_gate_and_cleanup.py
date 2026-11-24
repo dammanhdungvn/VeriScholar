@@ -584,3 +584,79 @@ async def test_upload_document_persistent_rejects_1_page_while_session_upload_su
     )
     assert res_session.status_code == 202
     assert res_session.json()["data"]["is_persistent"] is False
+
+
+@pytest.mark.asyncio
+async def test_production_environment_blocks_legacy_stub_bypass_and_local_zero_chunk_star(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Outside ENVIRONMENT='test', corrupt/truncated %PDF- or test filenames never bypass quality gate, and __local__ without blob/chunks >= 2 is rejected."""
+    from api.core.config import settings
+
+    user = await _get_authenticated_user(auth_headers, db_session)
+
+    # 1. Production upload of truncated %PDF- or test filename -> 422 DOCUMENT_QUALITY_REJECTED
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    truncated_pdf = b"%PDF-1.4 truncated corrupt payload without eof or pages"
+    res_truncated = await async_client.post(
+        "/api/v1/documents/upload",
+        headers=auth_headers,
+        files={"file": ("grounding_test.pdf", truncated_pdf, "application/pdf")},
+    )
+    assert res_truncated.status_code == 422
+    err_trunc = res_truncated.json().get("error") or res_truncated.json().get("detail")
+    assert err_trunc["code"] == "DOCUMENT_QUALITY_REJECTED"
+
+    # 2. __local__ reference doc without blob and chunk_count == 0 -> 422 DOCUMENT_QUALITY_REJECTED
+    monkeypatch.setattr(settings, "ENVIRONMENT", "test")
+    valid_src = DocumentModel(
+        id=uuid4(),
+        user_id=user.id,
+        filename="src_parent.pdf",
+        title="Valid Parent Paper",
+        content_hash=f"hash_src_{uuid4().hex[:12]}",
+        file_size_bytes=50000,
+        page_count=6,
+        chunk_count=4,
+        status="completed",
+        access_status="open_access_pdf",
+    )
+    local_no_blob_no_chunks = DocumentModel(
+        id=uuid4(),
+        user_id=user.id,
+        filename="ghost_local.pdf",
+        title="Ghost Local Doc Without Blob Or Chunks",
+        content_hash=f"hash_ghost_{uuid4().hex[:12]}",
+        file_size_bytes=12345,
+        page_count=None,
+        chunk_count=0,
+        status="completed",
+        access_status="open_access_pdf",
+        is_starred=False,
+    )
+    db_session.add_all([valid_src, local_no_blob_no_chunks])
+    await db_session.flush()
+
+    ref_ghost = ReferenceItemModel(
+        id=uuid4(),
+        user_id=user.id,
+        document_id=valid_src.id,
+        ref_index=1,
+        raw_text="Ghost Author (2024). Ghost Local Doc Without Blob Or Chunks.",
+        parsed_title="Ghost Local Doc Without Blob Or Chunks",
+        access_status="open_access_pdf",
+        resolved_document_id=local_no_blob_no_chunks.id,
+    )
+    db_session.add(ref_ghost)
+    await db_session.commit()
+
+    res_ghost_star = await async_client.post(
+        f"/api/v1/documents/{valid_src.id}/references/1:toggle-star",
+        headers=auth_headers,
+    )
+    assert res_ghost_star.status_code == 422
+    err_ghost = res_ghost_star.json().get("error") or res_ghost_star.json().get("detail")
+    assert err_ghost["code"] == "DOCUMENT_QUALITY_REJECTED"

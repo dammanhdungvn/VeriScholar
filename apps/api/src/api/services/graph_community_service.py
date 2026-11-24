@@ -814,7 +814,6 @@ def _derive_contrastive_community_labels(
     return [assigned_labels[c_idx] for c_idx in range(num_comms)]
 
 
-
 class GraphCommunityService:
     """Service to partition knowledge graph nodes into deterministic communities.
 
