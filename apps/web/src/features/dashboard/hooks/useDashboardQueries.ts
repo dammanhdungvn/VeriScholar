@@ -91,6 +91,7 @@ export function useCreateSessionMutation() {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: DASHBOARD_QUERY_KEYS.allSessions });
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
     },
   });
 }
@@ -141,6 +142,7 @@ export function useUpdateSessionTitleMutation() {
     },
     onSettled: (_data, _error, variables) => {
       queryClient.invalidateQueries({ queryKey: DASHBOARD_QUERY_KEYS.allSessions });
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
       if (variables?.id) {
         queryClient.invalidateQueries({
           queryKey: DASHBOARD_QUERY_KEYS.sessionDetail(variables.id),
@@ -181,6 +183,7 @@ export function useDeleteSessionMutation() {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: DASHBOARD_QUERY_KEYS.allSessions });
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
     },
   });
 }

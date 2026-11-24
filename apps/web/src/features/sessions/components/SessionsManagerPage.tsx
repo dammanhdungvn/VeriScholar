@@ -160,6 +160,11 @@ export function SessionsManagerPage({
 
   // Delete modal state
   const [confirmDeleteIds, setConfirmDeleteIds] = useState<string[] | null>(null);
+  const [confirmDeleteThread, setConfirmDeleteThread] = useState<{
+    project: SessionHubProjectItem;
+    thread: SessionThreadItem;
+  } | null>(null);
+  const [isDeletingThread, setIsDeletingThread] = useState(false);
 
   // Debounce search query by 300ms
   useEffect(() => {
@@ -477,7 +482,7 @@ export function SessionsManagerPage({
     }
   };
 
-  const handleDeleteThread = async (
+  const handleDeleteThread = (
     project: SessionHubProjectItem,
     thread: SessionThreadItem
   ) => {
@@ -485,11 +490,27 @@ export function SessionsManagerPage({
       project.workspace_type === "reading" &&
       typeof sessionsApi.deleteSessionThread === "function"
     ) {
-      await sessionsApi.deleteSessionThread(project.id, thread.id);
-      queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEYS.lists() });
+      setConfirmDeleteThread({ project, thread });
       return;
     }
     setConfirmDeleteIds([thread.id]);
+  };
+
+  const handleConfirmDeleteThread = async () => {
+    if (!confirmDeleteThread) return;
+    setIsDeletingThread(true);
+    try {
+      await sessionsApi.deleteSessionThread(
+        confirmDeleteThread.project.id,
+        confirmDeleteThread.thread.id
+      );
+      queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEYS.lists() });
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+      setConfirmDeleteThread(null);
+    } finally {
+      setIsDeletingThread(false);
+    }
   };
 
   const handleRowArchive = async (item: { id: string; is_archived?: boolean }) => {
@@ -1092,7 +1113,7 @@ export function SessionsManagerPage({
                                     className="pl-11 pr-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[#f3eee4]/60 dark:hover:bg-[#23211d] transition-colors text-xs"
                                   >
                                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                      {isSelectionMode && (
+                                      {isSelectionMode && !isReading && (
                                         <div
                                           role="checkbox"
                                           aria-checked={isThreadSelected}
@@ -1548,6 +1569,59 @@ export function SessionsManagerPage({
           )}
         </div>
       </div>
+
+      {/* Delete Reading Sub-Thread Confirmation Dialog */}
+      {confirmDeleteThread && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-thread-dialog-title"
+          data-testid="confirm-delete-thread-dialog"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isDeletingThread) {
+              setConfirmDeleteThread(null);
+            }
+          }}
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#1f1d1a] border border-[#e5dfd4] dark:border-[#38332c] p-6 shadow-2xl space-y-4">
+            <div className="space-y-2">
+              <h3 id="delete-thread-dialog-title" className="font-serif font-bold text-base text-ink dark:text-zinc-100">
+                Delete Chat Thread
+              </h3>
+              <p className="text-xs sm:text-sm text-muted dark:text-zinc-400 leading-relaxed font-sans">
+                Are you sure you want to delete sub-thread{" "}
+                <span className="font-semibold text-ink dark:text-zinc-200">
+                  &ldquo;{confirmDeleteThread.thread.title}&rdquo;
+                </span>
+                ? This action cannot be undone.
+              </p>
+              <p className="text-xs text-muted/80 dark:text-zinc-500 italic">
+                Note: The parent Reading Project, its PDFs, and your notes remain safely preserved.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteThread(null)}
+                disabled={isDeletingThread}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-medium text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-[#f4efe6] dark:hover:bg-[#282521] transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-delete-thread-btn"
+                disabled={isDeletingThread}
+                onClick={() => void handleConfirmDeleteThread()}
+                className="px-4 py-1.5 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 transition-colors cursor-pointer shadow-xs disabled:opacity-50"
+              >
+                {isDeletingThread ? "Deleting..." : "Delete permanently"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Delete Confirmation Dialog */}
       {confirmDeleteIds && confirmDeleteIds.length > 0 && (

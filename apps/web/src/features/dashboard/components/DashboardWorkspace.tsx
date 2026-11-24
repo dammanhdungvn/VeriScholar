@@ -94,6 +94,7 @@ import { notesApi } from "@/features/notes/api/notesApi";
 import { documentsApi, type DocumentSummaryResponse } from "@/features/documents/api/documentsApi";
 import { discoveryApi, type ScholarlyPaper } from "@/features/discovery/api/discoveryApi";
 import { computeBoundingBoxStyle } from "@/lib/bounding-box-scaler";
+import { mapSessionTurnsToChatMessages } from "../hooks/useStreamingChat";
 import type { DocumentListItem } from "@/types/document";
 import { cn } from "@/lib/utils";
 
@@ -361,6 +362,53 @@ export function DashboardWorkspace({
   const [isChunksSheetOpen, setIsChunksSheetOpen] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const isRefModalOpen = searchParams.get("view") === "references";
+  const deepLinkDocId = searchParams.get("doc")?.trim() || null;
+  const deepLinkPageRaw = searchParams.get("page");
+  const deepLinkNoteId = searchParams.get("note")?.trim() || null;
+  const deepLinkTab = searchParams.get("tab")?.trim() || null;
+
+  const appliedDeepLinkUiRef = useRef<string | null>(null);
+  const appliedDeepLinkDocRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const hasUiParams = Boolean(deepLinkPageRaw || deepLinkNoteId || deepLinkTab);
+    if (!hasUiParams) return;
+    const key = `${effectiveSessionId}:${deepLinkPageRaw ?? ""}:${deepLinkNoteId ?? ""}:${deepLinkTab ?? ""}`;
+    if (appliedDeepLinkUiRef.current === key) return;
+    appliedDeepLinkUiRef.current = key;
+
+    if (
+      deepLinkTab === "notes" ||
+      deepLinkTab === "chat" ||
+      deepLinkTab === "summary" ||
+      deepLinkTab === "structure" ||
+      deepLinkTab === "references"
+    ) {
+      setActiveRightTab(deepLinkTab);
+      setIsAssistantOpen(true);
+      setMobileActiveView("workspace");
+    } else if (deepLinkNoteId) {
+      setActiveRightTab("notes");
+      setIsAssistantOpen(true);
+      setMobileActiveView("workspace");
+    }
+
+    if (deepLinkNoteId) {
+      setFocusedNoteId(deepLinkNoteId);
+    }
+
+    if (deepLinkPageRaw) {
+      const targetPage = Math.max(1, Number.parseInt(deepLinkPageRaw, 10) || 1);
+      navigateToPage(targetPage);
+    }
+  }, [
+    effectiveSessionId,
+    deepLinkPageRaw,
+    deepLinkNoteId,
+    deepLinkTab,
+    setActiveRightTab,
+    navigateToPage,
+  ]);
 
   const handleOpenReferences = useCallback(() => {
     setSearchParams((prev) => {
@@ -503,6 +551,32 @@ export function DashboardWorkspace({
     if (activeDocumentId && activeDocumentId !== "doc-default") return [activeDocumentId];
     return [];
   }, [openDocumentIds, activeDocumentId]);
+
+  useEffect(() => {
+    if (!deepLinkDocId) return;
+    const key = `${effectiveSessionId}:${deepLinkDocId}:${deepLinkPageRaw ?? ""}`;
+    if (appliedDeepLinkDocRef.current === key) return;
+    if (effectiveOpenIds.includes(deepLinkDocId)) {
+      appliedDeepLinkDocRef.current = key;
+      if (activeDocumentId !== deepLinkDocId) {
+        setActiveDocumentId(deepLinkDocId);
+        setDocument(deepLinkDocId, null);
+      }
+      if (deepLinkPageRaw) {
+        const targetPage = Math.max(1, Number.parseInt(deepLinkPageRaw, 10) || 1);
+        navigateToPage(targetPage);
+      }
+    }
+  }, [
+    effectiveSessionId,
+    deepLinkDocId,
+    deepLinkPageRaw,
+    effectiveOpenIds,
+    activeDocumentId,
+    setActiveDocumentId,
+    setDocument,
+    navigateToPage,
+  ]);
 
   const effectiveDocuments: DocumentListItem[] = useMemo(() => {
     if (effectiveOpenIds.length === 0) return [];
@@ -1063,24 +1137,7 @@ export function DashboardWorkspace({
             thread_id: nextThreadId,
           });
           if (res?.data && Array.isArray(res.data)) {
-            const mapped: ChatMessage[] = [];
-            for (const turn of res.data) {
-              mapped.push({
-                id: `${turn.id}-q`,
-                session_id: turn.session_id,
-                role: "user",
-                content: turn.question,
-                created_at: turn.created_at,
-              });
-              mapped.push({
-                id: turn.id,
-                turn_id: turn.id,
-                session_id: turn.session_id,
-                role: "assistant",
-                content: turn.answer,
-                created_at: turn.created_at,
-              });
-            }
+            const mapped = mapSessionTurnsToChatMessages(res.data);
             if (onThreadMessagesSync) {
               onThreadMessagesSync(mapped);
               setThreadMessages(null);
@@ -1153,14 +1210,44 @@ export function DashboardWorkspace({
       if (!effectiveSessionId || typeof sessionsApi?.deleteSessionThread !== "function") return;
       try {
         await sessionsApi.deleteSessionThread(effectiveSessionId, threadId);
-        setReadingThreads((prev) => {
-          const remaining = prev.filter((t) => t.id !== threadId);
-          if (activeThreadId === threadId) {
-            const nextId = remaining[0]?.id ?? null;
-            setActiveThreadId(nextId);
+        const remaining = readingThreads.filter((t) => t.id !== threadId);
+        setReadingThreads(remaining);
+
+        if (activeThreadId === threadId || urlThreadId === threadId) {
+          const nextId = remaining[0]?.id ?? null;
+          setActiveThreadId(nextId);
+          setSearchParams((prev) => {
+            const next = new URLSearchParams(prev);
+            if (nextId) {
+              next.set("thread", nextId);
+            } else {
+              next.delete("thread");
+            }
+            return next;
+          });
+
+          let nextMessages: ChatMessage[] = [];
+          if (nextId && typeof sessionsApi?.listSessionMessages === "function") {
+            try {
+              const res = await sessionsApi.listSessionMessages(effectiveSessionId, {
+                thread_id: nextId,
+              });
+              if (res?.data && Array.isArray(res.data)) {
+                nextMessages = mapSessionTurnsToChatMessages(res.data);
+              }
+            } catch {
+              nextMessages = [];
+            }
           }
-          return remaining;
-        });
+
+          if (onThreadMessagesSync) {
+            onThreadMessagesSync(nextMessages);
+            setThreadMessages(null);
+          } else {
+            setThreadMessages(nextMessages);
+          }
+        }
+
         queryClient.invalidateQueries({
           queryKey: ["sessions", effectiveSessionId, "threads"],
         });
@@ -1168,7 +1255,25 @@ export function DashboardWorkspace({
         console.error("Failed to delete reading sub-thread:", err);
       }
     },
-    [effectiveSessionId, activeThreadId, queryClient]
+    [
+      effectiveSessionId,
+      readingThreads,
+      activeThreadId,
+      urlThreadId,
+      setSearchParams,
+      onThreadMessagesSync,
+      queryClient,
+    ]
+  );
+
+  const handleHighlightClick = useCallback(
+    (noteId: string) => {
+      setFocusedNoteId(noteId);
+      setIsAssistantOpen(true);
+      setActiveRightTab("notes");
+      setMobileActiveView("workspace");
+    },
+    [setActiveRightTab]
   );
 
   const displayedMessages = useMemo(
@@ -1661,12 +1766,7 @@ export function DashboardWorkspace({
             }}
             onRefineNote={(payload) => notesApi.refineNote(payload)}
             highlights={activeDocHighlights}
-            onHighlightClick={(noteId) => {
-              setFocusedNoteId(noteId);
-              setIsAssistantOpen(true);
-              setActiveRightTab("notes");
-              setMobileActiveView("workspace");
-            }}
+            onHighlightClick={handleHighlightClick}
             isSearchOpen={isPdfSearchOpen}
             onSearchOpenChange={setIsPdfSearchOpen}
           />

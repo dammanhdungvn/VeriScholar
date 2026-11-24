@@ -9,6 +9,7 @@ import { documentsApi } from "@/features/documents/api/documentsApi";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 import { useAuthStore } from "@/features/auth/stores/useAuthStore";
+import type { NoteListItemResponse } from "@/types/note";
 
 vi.mock("../api/notesApi", () => ({
   notesApi: {
@@ -82,7 +83,7 @@ function renderNotesHub(initialEntries: string[] = ["/notes"]) {
   );
 }
 
-const sampleNotes = [
+const sampleNotes: NoteListItemResponse[] = [
   {
     id: "note-1",
     document_id: "doc-1",
@@ -289,6 +290,7 @@ describe("Task 8: NotesHub Project->Paper Grouping, Inspector, Controlled Reason
     vi.mocked(notesApi.updateNote).mockResolvedValue({
       data: {
         ...sampleNotes[0],
+        bounding_boxes: sampleNotes[0].bounding_boxes ?? [],
         user_note: "Softmax normalizes scaled attention logits across keys.",
         highlight_color: "rose",
         frozen_snapshot: {},
@@ -478,7 +480,7 @@ describe("Task 8: NotesHub Project->Paper Grouping, Inspector, Controlled Reason
   });
 
   it("preserves 'Note saved.' notice across same-note version refetch and clears it only on edit or note switch", async () => {
-    let currentNotes = [...sampleNotes];
+    let currentNotes: NoteListItemResponse[] = [...sampleNotes];
     vi.mocked(notesApi.listNotes).mockImplementation(async () => ({
       data: currentNotes,
       meta: { total: currentNotes.length, page: 1, per_page: 300, total_pages: 1, request_id: "r-save", timestamp: "" },
@@ -499,7 +501,7 @@ describe("Task 8: NotesHub Project->Paper Grouping, Inspector, Controlled Reason
       );
       const updated = currentNotes.find((n) => n.id === noteId)!;
       return {
-        data: { ...updated, frozen_snapshot: {} },
+        data: { ...updated, bounding_boxes: updated.bounding_boxes ?? [], frozen_snapshot: {} },
         headers: new Headers({ ETag: `"v${updated.version}"` }),
         etag: `"v${updated.version}"`,
       };

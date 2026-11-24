@@ -34,7 +34,7 @@ import { AvatarDropdownPopover } from "@/features/auth/components/AvatarDropdown
 import { getScholarInitials } from "@/features/auth/utils/avatarUtils";
 import { useTheme } from "@/hooks/useTheme";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
-import { QueryClientContext, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { QueryClientContext, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { SessionItem } from "@/types/dashboard";
 import { cn } from "@/lib/utils";
 
@@ -156,35 +156,9 @@ function DashboardTaskbarContent({
   const { sessions: fetchedSessions } = useDashboardSessions({
     includeArchived: recentsFilter === "archived",
   });
-  const { data: topLevelSessionsResult } = useQuery({
-    queryKey: [
-      "sessions",
-      "taskbar-recents",
-      {
-        include_archived: recentsFilter === "archived",
-        top_level_only: true,
-      },
-    ],
-    queryFn: () =>
-      sessionsApi.listSessions({
-        page: 1,
-        per_page: 50,
-        include_archived: recentsFilter === "archived",
-        top_level_only: true,
-      }),
-    enabled: propSessions === undefined && typeof sessionsApi.listSessions === "function",
-    staleTime: 30 * 1000,
-  });
-  const topLevelSessions = useMemo(
-    () => (topLevelSessionsResult?.data as unknown as SessionItem[] | undefined) ?? undefined,
-    [topLevelSessionsResult?.data]
-  );
   const sessions = useMemo(
-    () =>
-      propSessions ??
-      (topLevelSessions && topLevelSessions.length > 0 ? topLevelSessions : fetchedSessions) ??
-      [],
-    [propSessions, topLevelSessions, fetchedSessions]
+    () => propSessions ?? fetchedSessions ?? [],
+    [propSessions, fetchedSessions]
   );
   const isTopLevelOnlyMode = useMemo(
     () =>

@@ -41,7 +41,10 @@ describe("AddDocumentModal Server-Side Pagination & Total Count", () => {
               page: params.page ?? 1,
               per_page: params.per_page ?? 25,
               total_pages: 1,
+              request_id: "req-search",
+              timestamp: "2026-11-23T00:00:00Z",
             },
+            links: { first: "", prev: null, self: "", next: null, last: "" },
           };
         }
         if (params.page === 2) {
@@ -52,7 +55,10 @@ describe("AddDocumentModal Server-Side Pagination & Total Count", () => {
               page: 2,
               per_page: 25,
               total_pages: 5,
+              request_id: "req-p2",
+              timestamp: "2026-11-23T00:00:00Z",
             },
+            links: { first: "", prev: null, self: "", next: null, last: "" },
           };
         }
         return {
@@ -62,7 +68,10 @@ describe("AddDocumentModal Server-Side Pagination & Total Count", () => {
             page: 1,
             per_page: 25,
             total_pages: 5,
+            request_id: "req-p1",
+            timestamp: "2026-11-23T00:00:00Z",
           },
+          links: { first: "", prev: null, self: "", next: null, last: "" },
         };
       });
 
@@ -152,7 +161,10 @@ describe("AddDocumentModal Server-Side Pagination & Total Count", () => {
         page: 1,
         per_page: 25,
         total_pages: 1,
+        request_id: "req-dup",
+        timestamp: "2026-11-23T00:00:00Z",
       },
+      links: { first: "", prev: null, self: "", next: null, last: "" },
     });
 
     render(

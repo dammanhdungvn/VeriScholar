@@ -802,4 +802,342 @@ describe("Project -> Sub-threads Hierarchy: Taskbar, /sessions Hub, and /reading
       expect(onThreadMessagesSync).toHaveBeenCalledWith([]);
     });
   });
+
+  it("7. Deep-link ?doc=&page=&note=&tab=notes switches active doc, page, right tab, and scrolls focused NoteCard into view", async () => {
+    useWorkspaceStore.setState({
+      activeSessionId: "session-deep-1",
+      activeDocumentId: "doc-1",
+      documentTitle: "Paper One",
+      activeRightTab: "chat",
+      splitRatio: 50,
+      zenMode: "none",
+    });
+    useReaderStore.setState({
+      activeDocumentId: "doc-1",
+      openDocumentIds: ["doc-1", "doc-2"],
+      currentPage: 1,
+      totalPages: 12,
+      zoomRatio: 1.0,
+      rotationDeg: 0,
+    });
+
+    vi.spyOn(documentHooks, "useDocumentsList").mockReturnValue({
+      data: {
+        data: [
+          { id: "doc-1", filename: "p1.pdf", title: "Paper One", status: "completed", is_persistent: true, created_at: "2026-11-01T00:00:00Z" },
+          { id: "doc-2", filename: "p2.pdf", title: "Paper Two", status: "completed", is_persistent: true, created_at: "2026-11-01T00:00:00Z" },
+        ],
+        meta: { total: 2, page: 1, per_page: 10, total_pages: 1 },
+      },
+      isLoading: false,
+    } as unknown as ReturnType<typeof documentHooks.useDocumentsList>);
+    vi.spyOn(documentHooks, "useDocumentDetail").mockReturnValue({
+      data: { id: "doc-2", filename: "p2.pdf", title: "Paper Two", status: "completed", access_status: "open_access_pdf", file_size_bytes: 2048 },
+      isLoading: false,
+    } as unknown as ReturnType<typeof documentHooks.useDocumentDetail>);
+    vi.spyOn(documentHooks, "useDocumentStructure").mockReturnValue({ data: undefined } as unknown as ReturnType<typeof documentHooks.useDocumentStructure>);
+    vi.spyOn(documentHooks, "useDocumentReferences").mockReturnValue({ data: undefined } as unknown as ReturnType<typeof documentHooks.useDocumentReferences>);
+    vi.spyOn(documentHooks, "useDocumentSummary").mockReturnValue({ data: undefined } as unknown as ReturnType<typeof documentHooks.useDocumentSummary>);
+    vi.spyOn(documentHooks, "useDeleteDocumentMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof documentHooks.useDeleteDocumentMutation>);
+    vi.spyOn(sessionHooks, "useSessionDetail").mockReturnValue({
+      data: { data: { id: "session-deep-1", title: "Deep Link Project", version: 1, viewport_state: { page: 1, zoom_ratio: 1, scroll_top: 0 } } },
+      isLoading: false,
+    } as unknown as ReturnType<typeof sessionHooks.useSessionDetail>);
+    vi.spyOn(sessionHooks, "useAddSessionDocumentMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof sessionHooks.useAddSessionDocumentMutation>);
+    vi.spyOn(sessionHooks, "useUpdateSessionViewportMutation").mockReturnValue({ mutate: vi.fn(), mutateAsync: vi.fn() } as unknown as ReturnType<typeof sessionHooks.useUpdateSessionViewportMutation>);
+    vi.spyOn(sessionHooks, "useUpdateSessionMetadataMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof sessionHooks.useUpdateSessionMetadataMutation>);
+    vi.spyOn(sessionHooks, "useDeleteSessionMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof sessionHooks.useDeleteSessionMutation>);
+    vi.spyOn(noteHooks, "useCreateNoteMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof noteHooks.useCreateNoteMutation>);
+    vi.spyOn(noteHooks, "useUpdateNoteMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof noteHooks.useUpdateNoteMutation>);
+    vi.spyOn(noteHooks, "useDeleteNoteMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof noteHooks.useDeleteNoteMutation>);
+    vi.spyOn(noteHooks, "useNotesList").mockReturnValue({
+      data: {
+        data: [
+          {
+            id: "note-target-99",
+            document_id: "doc-2",
+            session_id: "session-deep-1",
+            selected_text: "Deep linked passage on page 7",
+            bounding_boxes: [[0.1, 0.2, 0.8, 0.3, 7]],
+            page_number: 7,
+            user_note: "Target deep-link note",
+            tags: ["deep"],
+            highlight_color: "sky",
+            is_source_detached: false,
+            version: 1,
+            created_at: "2026-11-23T00:00:00Z",
+            updated_at: "2026-11-23T00:00:00Z",
+          },
+        ],
+        meta: { total: 1, page: 1, per_page: 200, total_pages: 1, request_id: "r", timestamp: "" },
+        links: { first: "", prev: null, self: "", next: null, last: "" },
+      },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof noteHooks.useNotesList>);
+
+    const scrollSpy = vi.spyOn(window.HTMLElement.prototype, "scrollIntoView");
+
+    renderWithProviders(
+      <DashboardWorkspace
+        messages={[]}
+        inputText=""
+        onChangeText={vi.fn()}
+        onSend={vi.fn()}
+        isGenerating={false}
+        onStopGeneration={vi.fn()}
+        onResetChat={vi.fn()}
+        sessionId="session-deep-1"
+        initialAssistantOpen={true}
+      />,
+      ["/reading/session-deep-1?doc=doc-2&page=7&note=note-target-99&tab=notes"]
+    );
+
+    await waitFor(() => {
+      expect(useReaderStore.getState().activeDocumentId).toBe("doc-2");
+      expect(useReaderStore.getState().currentPage).toBe(7);
+      expect(useWorkspaceStore.getState().activeRightTab).toBe("notes");
+    });
+
+    const noteCard = await screen.findByTestId("note-card-note-target-99");
+    expect(noteCard.className).toContain("ring-2");
+    await waitFor(() => {
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: "smooth", block: "nearest" });
+    });
+    scrollSpy.mockRestore();
+  });
+
+  it("8. Switching threads preserves turn metadata (citations, quotes, attachments, feedback, followUps) and deleting active thread syncs URL & messages cleanly", async () => {
+    useWorkspaceStore.setState({
+      activeSessionId: "session-read-1",
+      activeDocumentId: "doc-read-1",
+      documentTitle: "Attention Is All You Need",
+      activeRightTab: "chat",
+    });
+    useReaderStore.setState({
+      activeDocumentId: "doc-read-1",
+      openDocumentIds: ["doc-read-1"],
+      currentPage: 1,
+      totalPages: 15,
+    });
+
+    vi.spyOn(documentHooks, "useDocumentsList").mockReturnValue({
+      data: {
+        data: [
+          { id: "doc-read-1", filename: "attention.pdf", title: "Attention Is All You Need", status: "completed", is_persistent: true, created_at: "2026-11-01T00:00:00Z" },
+        ],
+        meta: { total: 1, page: 1, per_page: 10, total_pages: 1 },
+      },
+      isLoading: false,
+    } as unknown as ReturnType<typeof documentHooks.useDocumentsList>);
+    vi.spyOn(documentHooks, "useDocumentDetail").mockReturnValue({
+      data: { id: "doc-read-1", filename: "attention.pdf", title: "Attention Is All You Need", status: "completed", access_status: "open_access_pdf", file_size_bytes: 20480, page_count: 15 },
+      isLoading: false,
+    } as unknown as ReturnType<typeof documentHooks.useDocumentDetail>);
+    vi.spyOn(documentHooks, "useDocumentStructure").mockReturnValue({ data: undefined } as unknown as ReturnType<typeof documentHooks.useDocumentStructure>);
+    vi.spyOn(documentHooks, "useDocumentReferences").mockReturnValue({ data: undefined } as unknown as ReturnType<typeof documentHooks.useDocumentReferences>);
+    vi.spyOn(documentHooks, "useDocumentSummary").mockReturnValue({ data: undefined } as unknown as ReturnType<typeof documentHooks.useDocumentSummary>);
+    vi.spyOn(documentHooks, "useDeleteDocumentMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof documentHooks.useDeleteDocumentMutation>);
+    vi.spyOn(sessionHooks, "useSessionDetail").mockReturnValue({
+      data: { data: { id: "session-read-1", title: "Attention Is All You Need", version: 1 } },
+    } as unknown as ReturnType<typeof sessionHooks.useSessionDetail>);
+    vi.spyOn(sessionHooks, "useAddSessionDocumentMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof sessionHooks.useAddSessionDocumentMutation>);
+    vi.spyOn(sessionHooks, "useUpdateSessionViewportMutation").mockReturnValue({ mutate: vi.fn(), mutateAsync: vi.fn() } as unknown as ReturnType<typeof sessionHooks.useUpdateSessionViewportMutation>);
+    vi.spyOn(sessionHooks, "useUpdateSessionMetadataMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof sessionHooks.useUpdateSessionMetadataMutation>);
+    vi.spyOn(sessionHooks, "useDeleteSessionMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof sessionHooks.useDeleteSessionMutation>);
+    vi.spyOn(noteHooks, "useCreateNoteMutation").mockReturnValue({ mutateAsync: vi.fn() } as unknown as ReturnType<typeof noteHooks.useCreateNoteMutation>);
+
+    vi.spyOn(sessionsApi, "listSessionThreads").mockResolvedValue([
+      { id: "thread-alpha", session_id: "session-read-1", title: "Main Discussion", turn_count: 1, last_message_preview: "", created_at: "2026-11-23T08:00:00Z", updated_at: "2026-11-23T09:00:00Z" },
+      { id: "thread-beta", session_id: "session-read-1", title: "Rich Turn Thread", turn_count: 1, last_message_preview: "", created_at: "2026-11-23T09:15:00Z", updated_at: "2026-11-23T09:30:00Z" },
+    ]);
+
+    vi.spyOn(sessionsApi, "listSessionMessages").mockImplementation(async (_sid, params) => {
+      if (params?.thread_id === "thread-beta") {
+        return {
+          data: [
+            {
+              id: "turn-rich-1",
+              session_id: "session-read-1",
+              question: "Explain scaled dot-product",
+              answer: "Softmax scales by sqrt(d_k).",
+              citations: [
+                {
+                  citation_id: "cit-1",
+                  document_id: "doc-read-1",
+                  document_title: "Attention Is All You Need",
+                  page_number: 4,
+                  bounding_boxes: [[0.1, 0.2, 0.5, 0.3, 4]],
+                  snippet: "We compute dot products...",
+                },
+              ],
+              quotes_metadata: [
+                { id: "q-1", text: "Divide by sqrt(d_k)", sourceLabel: "p.4", documentId: "doc-read-1", pageNumber: 4 },
+              ],
+              attachments_metadata: [
+                { id: "att-1", filename: "eq.png", mime_type: "image/png", size_bytes: 1200, url: "/api/v1/attachments/att-1" },
+              ],
+              feedback: { rating: "up", category: null, details: null } as unknown as null,
+              follow_up_suggestions: ["Compare with additive attention?"],
+              created_at: "2026-11-23T09:30:00Z",
+            },
+          ],
+          meta: { total: 1, page: 1, per_page: 50, total_pages: 1, request_id: "r1", timestamp: "" },
+          links: { first: "", prev: null, self: "", next: null, last: "" },
+        };
+      }
+      return {
+        data: [
+          {
+            id: "turn-alpha-1",
+            session_id: "session-read-1",
+            question: "Alpha question",
+            answer: "Alpha fallback answer",
+            citations: [],
+            created_at: "2026-11-23T08:30:00Z",
+          },
+        ],
+        meta: { total: 1, page: 1, per_page: 50, total_pages: 1, request_id: "r2", timestamp: "" },
+        links: { first: "", prev: null, self: "", next: null, last: "" },
+      };
+    });
+    const deleteThreadSpy = vi.spyOn(sessionsApi, "deleteSessionThread").mockResolvedValue(undefined);
+    const onThreadMessagesSync = vi.fn();
+
+    function LocationDisplay() {
+      const location = useLocation();
+      return <div data-testid="location-display-8">{location.pathname + location.search}</div>;
+    }
+
+    renderWithProviders(
+      <>
+        <DashboardWorkspace
+          messages={[]}
+          inputText=""
+          onChangeText={vi.fn()}
+          onSend={vi.fn()}
+          isGenerating={false}
+          onStopGeneration={vi.fn()}
+          onResetChat={vi.fn()}
+          onThreadMessagesSync={onThreadMessagesSync}
+          sessionId="session-read-1"
+          initialAssistantOpen={true}
+        />
+        <LocationDisplay />
+      </>,
+      ["/reading/session-read-1"]
+    );
+
+    const switcher = screen.getByTestId("reading-thread-switcher") as HTMLSelectElement;
+    await waitFor(() => expect(switcher.value).toBe("thread-alpha"));
+
+    fireEvent.change(switcher, { target: { value: "thread-beta" } });
+    await waitFor(() => {
+      expect(onThreadMessagesSync).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({
+            role: "user",
+            quotes: expect.arrayContaining([expect.objectContaining({ text: "Divide by sqrt(d_k)" })]),
+            attachments: expect.arrayContaining([expect.objectContaining({ id: "att-1" })]),
+          }),
+          expect.objectContaining({
+            role: "assistant",
+            citations: expect.arrayContaining([expect.objectContaining({ citation_id: "cit-1" })]),
+            followUpSuggestions: ["Compare with additive attention?"],
+          }),
+        ])
+      );
+    });
+
+    // Delete active thread-beta -> URL & messages must fall back to thread-alpha cleanly
+    fireEvent.click(screen.getByTestId("thread-switcher-trigger"));
+    fireEvent.click(await screen.findByTestId("delete-thread-btn-thread-beta"));
+    await waitFor(() => {
+      expect(deleteThreadSpy).toHaveBeenCalledWith("session-read-1", "thread-beta");
+      expect(screen.getByTestId("location-display-8")).toHaveTextContent("thread=thread-alpha");
+      expect(onThreadMessagesSync).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({ role: "assistant", content: "Alpha fallback answer" }),
+        ])
+      );
+    });
+  });
+
+  it("9. SessionsManagerPage hides checkboxes on reading sub-threads and requires confirmation dialog before deleting a reading sub-thread", async () => {
+    vi.spyOn(sessionsApi, "getSessionsHub").mockResolvedValue({
+      data: [
+        {
+          id: "proj-read-del",
+          workspace_type: "reading",
+          title: "Reading Deletion Project",
+          draft_id: null,
+          folder_id: null,
+          paper_count: 1,
+          note_count: 0,
+          thread_count: 1,
+          is_archived: false,
+          updated_at: "2026-11-22T10:00:00Z",
+          threads: [
+            {
+              id: "th-read-del-1",
+              session_id: "proj-read-del",
+              title: "Thread To Confirm Delete",
+              turn_count: 2,
+              last_message_preview: "Preview...",
+              created_at: "2026-11-22T09:00:00Z",
+              updated_at: "2026-11-22T10:00:00Z",
+            },
+          ],
+        },
+        {
+          id: "proj-write-sel",
+          workspace_type: "writing",
+          title: "Writing Selection Project",
+          draft_id: "draft-sel-1",
+          folder_id: null,
+          paper_count: 1,
+          note_count: 0,
+          thread_count: 1,
+          is_archived: false,
+          updated_at: "2026-11-22T11:00:00Z",
+          threads: [
+            {
+              id: "th-write-sel-1",
+              session_id: "th-write-sel-1",
+              title: "Selectable Writing Thread",
+              turn_count: 1,
+              last_message_preview: "Draft...",
+              created_at: "2026-11-22T10:00:00Z",
+              updated_at: "2026-11-22T11:00:00Z",
+            },
+          ],
+        },
+      ],
+      meta: { total: 2, page: 1, per_page: 20, total_pages: 1, request_id: "r-del", timestamp: "" },
+      links: { first: "", prev: null, self: "", next: null, last: "" },
+    });
+    const deleteThreadSpy = vi.spyOn(sessionsApi, "deleteSessionThread").mockResolvedValue(undefined);
+
+    renderWithProviders(<SessionsManagerPage />);
+
+    // Expand both projects
+    fireEvent.click(await screen.findByTestId("project-expand-proj-read-del"));
+    fireEvent.click(screen.getByTestId("project-expand-proj-write-sel"));
+
+    // Enable Selection Mode -> reading sub-thread has NO checkbox, writing sub-thread HAS checkbox
+    fireEvent.click(screen.getByRole("button", { name: /^Select$/i }));
+    expect(screen.queryByTestId("thread-checkbox-th-read-del-1")).toBeNull();
+    expect(screen.getByTestId("thread-checkbox-th-write-sel-1")).toBeInTheDocument();
+
+    // Clicking delete on reading sub-thread opens confirmation dialog instead of deleting immediately
+    fireEvent.click(screen.getByTestId("thread-delete-btn-th-read-del-1"));
+    expect(deleteThreadSpy).not.toHaveBeenCalled();
+    expect(await screen.findByTestId("confirm-delete-thread-dialog")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("confirm-delete-thread-btn"));
+    await waitFor(() => {
+      expect(deleteThreadSpy).toHaveBeenCalledWith("proj-read-del", "th-read-del-1");
+    });
+  });
 });

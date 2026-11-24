@@ -35,13 +35,12 @@ export const TRANSLATE_LANGUAGES = [
 export const HIGHLIGHT_SWATCHES: {
   color: HighlightColor;
   label: string;
-  hex: string;
   dotClass: string;
 }[] = [
-  { color: "amber", label: "Amber", hex: "#f59e0b", dotClass: "bg-amber-400" },
-  { color: "emerald", label: "Emerald", hex: "#10b981", dotClass: "bg-emerald-400" },
-  { color: "sky", label: "Sky", hex: "#0ea5e9", dotClass: "bg-sky-400" },
-  { color: "rose", label: "Rose", hex: "#f43f5e", dotClass: "bg-rose-400" },
+  { color: "amber", label: "Amber", dotClass: "bg-amber-400" },
+  { color: "emerald", label: "Emerald", dotClass: "bg-emerald-400" },
+  { color: "sky", label: "Sky", dotClass: "bg-sky-400" },
+  { color: "rose", label: "Rose", dotClass: "bg-rose-400" },
 ];
 
 export interface SaveHighlightOrNotePayload {

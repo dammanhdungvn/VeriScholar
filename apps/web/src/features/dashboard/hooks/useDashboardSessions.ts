@@ -1,19 +1,35 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import type { SessionItem } from "@/types/dashboard";
+import { useSessionsList } from "@/features/sessions/hooks/useSessionsQuery";
 import { useDashboardStore } from "../stores/useDashboardStore";
 import {
-  useSessionsQuery,
   useCreateSessionMutation,
   useDeleteSessionMutation,
-  useUpdateSessionTitleMutation
+  useUpdateSessionTitleMutation,
 } from "./useDashboardQueries";
 
 export function useDashboardSessions({
   includeArchived = false,
+  topLevelOnly = true,
+  enabled = true,
 }: {
   includeArchived?: boolean;
+  topLevelOnly?: boolean;
+  enabled?: boolean;
 } = {}) {
-  const { data: sessions = [], isLoading, error } = useSessionsQuery(1, 50, undefined, includeArchived);
+  const { data: listResult, isLoading, error } = useSessionsList(
+    {
+      page: 1,
+      per_page: 50,
+      include_archived: includeArchived,
+      top_level_only: topLevelOnly,
+    },
+    { enabled }
+  );
+  const sessions = useMemo(
+    () => (listResult?.data as unknown as SessionItem[] | undefined) ?? [],
+    [listResult?.data]
+  );
   const createMutation = useCreateSessionMutation();
   const deleteMutation = useDeleteSessionMutation();
   const updateTitleMutation = useUpdateSessionTitleMutation();

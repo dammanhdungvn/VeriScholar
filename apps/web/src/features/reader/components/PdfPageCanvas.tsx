@@ -478,6 +478,34 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
     >
       {/* Main Page Container */}
       <div
+        onClick={(e) => {
+          if (!onHighlightClick || highlights.length === 0) return;
+          const selected =
+            typeof window !== "undefined" ? window.getSelection()?.toString().trim() : "";
+          if (selected) return;
+
+          const rect = e.currentTarget.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) return;
+          const nx = (e.clientX - rect.left) / rect.width;
+          const ny = (e.clientY - rect.top) / rect.height;
+
+          for (const hl of highlights) {
+            const matched = (hl.bounding_boxes || []).some(
+              (b) =>
+                Array.isArray(b) &&
+                b.length >= 4 &&
+                (b[4] ?? hl.page_number) === pageNumber &&
+                nx >= b[0] &&
+                nx <= b[2] &&
+                ny >= b[1] &&
+                ny <= b[3]
+            );
+            if (matched) {
+              onHighlightClick(hl.id);
+              break;
+            }
+          }
+        }}
         className={cn(
           "page relative overflow-hidden select-none bg-white sm:shadow-[0_2px_14px_rgba(0,0,0,0.06),0_1px_3px_rgba(0,0,0,0.03)] dark:sm:shadow-[0_4px_24px_rgba(0,0,0,0.5)] border-y sm:border border-[#ded8cc] dark:border-[#2f2b26] sm:rounded-xs transition-colors duration-150 shrink-0",
           themeFilterClass,
@@ -500,17 +528,7 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
           }}
         />
 
-        {/* PDF.js Text Layer: Transparent selectable text layer on top of canvas */}
-        <div
-          ref={textLayerRef}
-          className="textLayer absolute inset-0 select-text overflow-hidden opacity-100"
-          style={{
-            width: `${containerWidth}px`,
-            height: `${containerHeight}px`,
-          }}
-        />
-
-        {/* Persistent Saved Highlight Overlays */}
+        {/* Persistent Saved Highlight Overlays (behind .textLayer so drag-selection is unobstructed) */}
         {highlights.map((hl) => {
           const color: HighlightColor = hl.highlight_color || "amber";
           const pageBoxes = (hl.bounding_boxes || []).filter(
@@ -530,6 +548,9 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
               title={hl.user_note || hl.selected_text || "Saved highlight"}
               style={computeBoundingBoxStyle(box)}
               onClick={(e) => {
+                const selected =
+                  typeof window !== "undefined" ? window.getSelection()?.toString().trim() : "";
+                if (selected) return;
                 e.stopPropagation();
                 onHighlightClick?.(hl.id);
               }}
@@ -541,12 +562,22 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
                 }
               }}
               className={cn(
-                "absolute z-10 rounded-[2px] pointer-events-auto cursor-pointer transition-colors",
+                "absolute z-[1] rounded-[2px] pointer-events-none transition-colors",
                 PERSISTENT_HIGHLIGHT_STYLES[color] ?? PERSISTENT_HIGHLIGHT_STYLES.amber
               )}
             />
           ));
         })}
+
+        {/* PDF.js Text Layer: Transparent selectable text layer above canvas & highlight underlay */}
+        <div
+          ref={textLayerRef}
+          className="textLayer absolute inset-0 z-[2] select-text overflow-hidden opacity-100"
+          style={{
+            width: `${containerWidth}px`,
+            height: `${containerHeight}px`,
+          }}
+        />
 
         {/* Spatial BoundingBox Highlight Layer for Visual Evidence Grounding */}
         <BboxHighlightLayer

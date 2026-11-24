@@ -23,7 +23,10 @@ export const SESSION_QUERY_KEYS = {
     [...SESSION_QUERY_KEYS.messages(id), params] as const,
 };
 
-export function useSessionsList(params: ListSessionsParams = {}) {
+export function useSessionsList(
+  params: ListSessionsParams = {},
+  options: { enabled?: boolean } = {}
+) {
   const normalizedParams = {
     ...params,
     archived_only: params.archived_only ?? params.archivedOnly,
@@ -33,6 +36,7 @@ export function useSessionsList(params: ListSessionsParams = {}) {
     queryFn: () => sessionsApi.listSessions(normalizedParams),
     staleTime: 1000 * 60, // 1 min
     placeholderData: (previousData) => previousData,
+    enabled: options.enabled,
   });
 }
 

@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { Search, Plus, BookOpen, AlertCircle, RefreshCw, Sparkles } from "lucide-react";
 import {
@@ -48,6 +48,8 @@ export function NotesPanelContainer({
 
   const setActiveCitation = useReaderStore((s) => s.setActiveCitation);
 
+  const noteRefsMap = useRef<Map<string, HTMLDivElement>>(new Map());
+
   const notes = useMemo(() => {
     const raw = notesData?.data || [];
     if (!sessionId) {
@@ -64,6 +66,14 @@ export function NotesPanelContainer({
       return true;
     });
   }, [notesData, sessionId, sessionDocumentIds]);
+
+  useEffect(() => {
+    if (!focusedNoteId) return;
+    const targetEl = noteRefsMap.current.get(focusedNoteId);
+    if (targetEl && typeof targetEl.scrollIntoView === "function") {
+      targetEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [focusedNoteId, notes]);
 
   const handleJumpToPage = (page: number, noteId: string) => {
     const note = notes.find((n) => n.id === noteId);
@@ -180,15 +190,25 @@ export function NotesPanelContainer({
         ) : (
           <div className="space-y-3">
             {notes.map((note) => (
-              <NoteCard
+              <div
                 key={note.id}
-                note={note}
-                onJumpToPage={handleJumpToPage}
-                onUpdateNote={handleUpdateNote}
-                onDeleteNote={handleDeleteNote}
-                onInspectNote={(id) => setInspectNoteId(id)}
-                isHighlighted={focusedNoteId === note.id}
-              />
+                ref={(el) => {
+                  if (el) {
+                    noteRefsMap.current.set(note.id, el);
+                  } else {
+                    noteRefsMap.current.delete(note.id);
+                  }
+                }}
+              >
+                <NoteCard
+                  note={note}
+                  onJumpToPage={handleJumpToPage}
+                  onUpdateNote={handleUpdateNote}
+                  onDeleteNote={handleDeleteNote}
+                  onInspectNote={(id) => setInspectNoteId(id)}
+                  isHighlighted={focusedNoteId === note.id}
+                />
+              </div>
             ))}
           </div>
         )}

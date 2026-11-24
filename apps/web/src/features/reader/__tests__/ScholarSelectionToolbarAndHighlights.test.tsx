@@ -283,9 +283,43 @@ describe("ScholarSelectionMenu English Toolbar, Inline Translate, Multi-Color Hi
     const overlay = await screen.findByTestId("pdf-persistent-highlight");
     expect(overlay).toBeInTheDocument();
     expect(overlay).toHaveAttribute("data-highlight-color", "emerald");
+    expect(overlay.className).toContain("pointer-events-none");
+    expect(overlay.className).toContain("z-[1]");
+
+    const textLayer = document.querySelector(".textLayer");
+    expect(textLayer).not.toBeNull();
+    expect(textLayer?.className).toContain("z-[2]");
 
     fireEvent.click(overlay);
     expect(onHighlightClick).toHaveBeenCalledWith("note-emerald-1");
+
+    // Clicking on the .page container over the highlight box when selection is empty invokes onHighlightClick;
+    // when text is selected, it does NOT invoke onHighlightClick.
+    onHighlightClick.mockClear();
+    const pageBox = overlay.closest(".page") as HTMLElement;
+    expect(pageBox).not.toBeNull();
+    vi.spyOn(pageBox, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 1000,
+      right: 1000,
+      bottom: 1000,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    fireEvent.click(pageBox, { clientX: 300, clientY: 240 });
+    expect(onHighlightClick).toHaveBeenCalledWith("note-emerald-1");
+
+    onHighlightClick.mockClear();
+    const getSelSpy = vi.spyOn(window, "getSelection").mockReturnValue({
+      toString: () => "selected text",
+    } as unknown as Selection);
+    fireEvent.click(pageBox, { clientX: 300, clientY: 240 });
+    expect(onHighlightClick).not.toHaveBeenCalled();
+    getSelSpy.mockRestore();
   });
 
   it("5. Right-clicking on the PDF area in DashboardWorkspace no longer renders data-testid='academic-context-menu'", () => {

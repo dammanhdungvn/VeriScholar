@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { fetchEventSource } from "@microsoft/fetch-event-source";
 import type { ChatMessage, CitationBadgeData } from "@/types/dashboard";
+import type { SessionTurnItem } from "@/types/session";
 import type {
   FeedbackContextPayload,
   FeedbackSummary,
@@ -82,6 +83,48 @@ function normalizeFollowUpSuggestions(raw: unknown): string[] | undefined {
     .map((item) => item.trim())
     .filter((item) => item.length > 0);
   return cleaned.length > 0 ? cleaned : undefined;
+}
+
+export function mapSessionTurnsToChatMessages(turns: SessionTurnItem[]): ChatMessage[] {
+  const mappedMessages: ChatMessage[] = [];
+  for (const turn of turns) {
+    const hydratedQuotes = normalizeQuotesMetadata(turn.quotes_metadata);
+    const hydratedAttachments = normalizeAttachmentsMetadata(
+      turn.attachments_metadata
+    );
+    mappedMessages.push({
+      id: `${turn.id}-q`,
+      session_id: turn.session_id,
+      role: "user",
+      content: turn.question,
+      ...(hydratedQuotes
+        ? { quotes: hydratedQuotes, quotes_metadata: hydratedQuotes }
+        : {}),
+      ...(hydratedAttachments
+        ? {
+            attachments: hydratedAttachments,
+            attachments_metadata: hydratedAttachments,
+          }
+        : {}),
+      created_at: turn.created_at,
+    });
+    const hydratedFollowUps = normalizeFollowUpSuggestions(
+      turn.follow_up_suggestions
+    );
+    mappedMessages.push({
+      id: turn.id,
+      turn_id: turn.id,
+      session_id: turn.session_id,
+      role: "assistant",
+      content: turn.answer,
+      citations: turn.citations?.map(normalizeCitation),
+      feedback: turn.feedback ?? null,
+      followUpSuggestions: hydratedFollowUps,
+      follow_up_suggestions: hydratedFollowUps,
+      created_at: turn.created_at,
+    });
+  }
+  return mappedMessages;
 }
 
 export function useStreamingChat({
@@ -620,45 +663,7 @@ export function useStreamingChat({
           threadId ? { thread_id: threadId } : {}
         );
         if (response.data && response.data.length > 0) {
-          const mappedMessages: ChatMessage[] = [];
-          for (const turn of response.data) {
-            const hydratedQuotes = normalizeQuotesMetadata(turn.quotes_metadata);
-            const hydratedAttachments = normalizeAttachmentsMetadata(
-              turn.attachments_metadata
-            );
-            mappedMessages.push({
-              id: `${turn.id}-q`,
-              session_id: turn.session_id,
-              role: "user",
-              content: turn.question,
-              ...(hydratedQuotes
-                ? { quotes: hydratedQuotes, quotes_metadata: hydratedQuotes }
-                : {}),
-              ...(hydratedAttachments
-                ? {
-                    attachments: hydratedAttachments,
-                    attachments_metadata: hydratedAttachments,
-                  }
-                : {}),
-              created_at: turn.created_at,
-            });
-            const hydratedFollowUps = normalizeFollowUpSuggestions(
-              turn.follow_up_suggestions
-            );
-            mappedMessages.push({
-              id: turn.id,
-              turn_id: turn.id,
-              session_id: turn.session_id,
-              role: "assistant",
-              content: turn.answer,
-              citations: turn.citations?.map(normalizeCitation),
-              feedback: turn.feedback ?? null,
-              followUpSuggestions: hydratedFollowUps,
-              follow_up_suggestions: hydratedFollowUps,
-              created_at: turn.created_at,
-            });
-          }
-          setMessages(mappedMessages);
+          setMessages(mapSessionTurnsToChatMessages(response.data));
           return;
         }
       } catch {

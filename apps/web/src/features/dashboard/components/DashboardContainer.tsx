@@ -197,19 +197,29 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
 
   // Synchronize document details when session details are loaded from API
   const syncedSessionIdRef = useRef<string | null>(null);
+  const appliedSessionDeepLinkRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (sessionDetailRes?.data) {
       const detail = sessionDetailRes.data;
       const docIds = detail.document_ids || [];
       const readerState = useReaderStore.getState();
+      const deepLinkKey =
+        deepLinkDocId || deepLinkPageRaw
+          ? `${detail.id}:${deepLinkDocId ?? ""}:${deepLinkPageRaw ?? ""}`
+          : null;
+      const shouldApplySessionDeepLink = Boolean(
+        deepLinkKey && appliedSessionDeepLinkRef.current !== deepLinkKey
+      );
 
       if (docIds.length > 0) {
         readerState.setOpenDocumentIds(docIds);
         const isFirstSessionSync = syncedSessionIdRef.current !== detail.id;
         const currentReaderActive = useReaderStore.getState().activeDocumentId;
         const activeDocId =
-          !isFirstSessionSync && currentReaderActive && docIds.includes(currentReaderActive)
+          shouldApplySessionDeepLink && deepLinkDocId && docIds.includes(deepLinkDocId)
+            ? deepLinkDocId
+            : !isFirstSessionSync && currentReaderActive && docIds.includes(currentReaderActive)
             ? currentReaderActive
             : detail.active_document_id && docIds.includes(detail.active_document_id)
             ? detail.active_document_id
@@ -224,21 +234,34 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
           useReaderStore.getState().setActiveDocumentId(activeDocId);
         }
 
+        if (shouldApplySessionDeepLink && deepLinkPageRaw) {
+          useReaderStore.getState().navigateToPage(parsedDeepLinkPage);
+        }
+
         if (isFirstSessionSync) {
           syncedSessionIdRef.current = detail.id;
-          const savedPage = detail.viewport_state?.page;
-          if (savedPage && savedPage > 1 && useReaderStore.getState().currentPage <= 1) {
-            useReaderStore.getState().navigateToPage(savedPage);
+          if (!deepLinkPageRaw) {
+            const savedPage = detail.viewport_state?.page;
+            if (savedPage && savedPage > 1 && useReaderStore.getState().currentPage <= 1) {
+              useReaderStore.getState().navigateToPage(savedPage);
+            }
           }
+        }
+        if (shouldApplySessionDeepLink) {
+          appliedSessionDeepLinkRef.current = deepLinkKey;
         }
       } else {
         syncedSessionIdRef.current = detail.id;
+        if (shouldApplySessionDeepLink && deepLinkPageRaw) {
+          useReaderStore.getState().navigateToPage(parsedDeepLinkPage);
+          appliedSessionDeepLinkRef.current = deepLinkKey;
+        }
         useReaderStore.getState().setOpenDocumentIds([]);
         useReaderStore.getState().setActiveDocumentId(null);
         useWorkspaceStore.getState().setDocument(null, "");
       }
     }
-  }, [sessionDetailRes?.data, setDocument]);
+  }, [sessionDetailRes?.data, setDocument, deepLinkDocId, deepLinkPageRaw, parsedDeepLinkPage]);
 
   // Synchronize document details if activeSession from cached list has documents
   useEffect(() => {
