@@ -24,6 +24,7 @@ JSONType = JSONB().with_variant(JSON(), "sqlite")
 if TYPE_CHECKING:
     from api.db.models.draft_message import DraftMessageModel
     from api.db.models.graph_message import GraphMessageModel
+    from api.db.models.study import StudyMessageModel
 
 
 class ResearchSessionModel(IdentifiableTimestampedModel):
@@ -75,10 +76,15 @@ class ResearchSessionModel(IdentifiableTimestampedModel):
         foreign_keys="GraphMessageModel.thread_id",
         cascade="all, delete-orphan",
     )
+    study_messages: Mapped[list["StudyMessageModel"]] = relationship(
+        "StudyMessageModel",
+        foreign_keys="StudyMessageModel.thread_id",
+        cascade="all, delete-orphan",
+    )
 
     __table_args__ = (
         CheckConstraint(
-            "workspace_type IN ('reading', 'writing', 'graph')",
+            "workspace_type IN ('reading', 'writing', 'graph', 'notes')",
             name="ck_research_sessions_workspace_type",
         ),
         Index("idx_sessions_user_archived", "user_id", "is_archived", "updated_at"),

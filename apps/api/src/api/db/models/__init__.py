@@ -1,4 +1,4 @@
-"""Database models re-export (22 PostgreSQL 16 + pgvector models)."""
+"""Database models re-export (PostgreSQL 16 + pgvector models)."""
 
 from api.db.models.academic_catalog import AcademicCatalogModel
 from api.db.models.assistant_message_feedback import AssistantMessageFeedbackModel
@@ -25,6 +25,12 @@ from api.db.models.session import (
     SessionDocumentModel,
     SessionThreadModel,
     SessionTurnModel,
+)
+from api.db.models.study import (
+    LessonFolderModel,
+    PaperScratchpadModel,
+    StudyLessonModel,
+    StudyMessageModel,
 )
 from api.db.models.summary import DocumentSummaryModel
 from api.db.models.user import UserModel
@@ -60,4 +66,8 @@ __all__ = [
     "DraftMessageModel",
     "GraphMessageModel",
     "WikiPageModel",
+    "PaperScratchpadModel",
+    "LessonFolderModel",
+    "StudyLessonModel",
+    "StudyMessageModel",
 ]

@@ -13,6 +13,7 @@ from api.v1.endpoints import (
     library,
     notes,
     sessions,
+    study,
 )
 from fastapi import APIRouter
 
@@ -23,6 +24,7 @@ api_v1_router.include_router(discovery.router)
 api_v1_router.include_router(documents.router)
 api_v1_router.include_router(sessions.router)
 api_v1_router.include_router(notes.router)
+api_v1_router.include_router(study.router)
 api_v1_router.include_router(drafts.router)
 api_v1_router.include_router(folders.router)
 api_v1_router.include_router(library.router)

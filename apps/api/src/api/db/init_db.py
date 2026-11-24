@@ -227,14 +227,11 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ADD COLUMN IF NOT EXISTS folder_id UUID
                             REFERENCES folders(id) ON DELETE SET NULL;
 
-                        IF NOT EXISTS (
-                            SELECT 1 FROM pg_constraint
-                            WHERE conname = 'ck_research_sessions_workspace_type'
-                        ) THEN
-                            ALTER TABLE research_sessions
+                        ALTER TABLE research_sessions
+                            DROP CONSTRAINT IF EXISTS ck_research_sessions_workspace_type;
+                        ALTER TABLE research_sessions
                             ADD CONSTRAINT ck_research_sessions_workspace_type
-                            CHECK (workspace_type IN ('reading', 'writing', 'graph'));
-                        END IF;
+                            CHECK (workspace_type IN ('reading', 'writing', 'graph', 'notes'));
 
                         CREATE INDEX IF NOT EXISTS idx_sessions_user_archived 
                         ON research_sessions (user_id, is_archived, updated_at);
@@ -441,6 +438,93 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         BEFORE UPDATE ON research_notes
                         FOR EACH ROW EXECUTE FUNCTION handle_note_source_detached();
                     END IF;
+
+                    -- Study Studio tables idempotent DDL
+                    CREATE TABLE IF NOT EXISTS paper_scratchpads (
+                        id UUID PRIMARY KEY,
+                        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+                        content TEXT NOT NULL DEFAULT '',
+                        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        CONSTRAINT uq_paper_scratchpads_user_document
+                            UNIQUE (user_id, document_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_paper_scratchpads_user_id
+                    ON paper_scratchpads (user_id);
+                    CREATE INDEX IF NOT EXISTS ix_paper_scratchpads_document_id
+                    ON paper_scratchpads (document_id);
+
+                    CREATE TABLE IF NOT EXISTS lesson_folders (
+                        id UUID PRIMARY KEY,
+                        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        name VARCHAR(120) NOT NULL,
+                        display_order INTEGER NOT NULL DEFAULT 0,
+                        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        CONSTRAINT uq_lesson_folders_user_name
+                            UNIQUE (user_id, name)
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_lesson_folders_user_id
+                    ON lesson_folders (user_id);
+                    CREATE INDEX IF NOT EXISTS idx_lesson_folders_user_order
+                    ON lesson_folders (user_id, display_order);
+
+                    CREATE TABLE IF NOT EXISTS study_lessons (
+                        id UUID PRIMARY KEY,
+                        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        folder_id UUID NULL REFERENCES lesson_folders(id) ON DELETE SET NULL,
+                        title VARCHAR(255) NOT NULL,
+                        format_type VARCHAR(32) NOT NULL DEFAULT 'custom',
+                        markdown_content TEXT NOT NULL DEFAULT '',
+                        source_note_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        source_document_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        source_attributions JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        CONSTRAINT ck_study_lessons_format_type
+                            CHECK (format_type IN (
+                                '80_20_guide', 'literature_matrix', 'math_breakdown',
+                                'active_recall', 'research_gaps', 'custom'
+                            ))
+                    );
+                    ALTER TABLE study_lessons
+                        DROP CONSTRAINT IF EXISTS ck_study_lessons_format_type;
+                    ALTER TABLE study_lessons
+                        ADD CONSTRAINT ck_study_lessons_format_type
+                        CHECK (format_type IN (
+                            '80_20_guide', 'literature_matrix', 'math_breakdown',
+                            'active_recall', 'research_gaps', 'custom'
+                        ));
+                    CREATE INDEX IF NOT EXISTS ix_study_lessons_user_id
+                    ON study_lessons (user_id);
+                    CREATE INDEX IF NOT EXISTS ix_study_lessons_folder_id
+                    ON study_lessons (folder_id);
+                    CREATE INDEX IF NOT EXISTS idx_study_lessons_user_folder
+                    ON study_lessons (user_id, folder_id, updated_at);
+
+                    CREATE TABLE IF NOT EXISTS study_messages (
+                        id UUID PRIMARY KEY,
+                        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        thread_id UUID NOT NULL REFERENCES research_sessions(id) ON DELETE CASCADE,
+                        role VARCHAR(20) NOT NULL,
+                        content TEXT NOT NULL,
+                        reasoning_trace TEXT NULL,
+                        selected_note_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        synthesis_config JSONB NULL,
+                        source_attributions JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        follow_up_suggestions JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        CONSTRAINT ck_study_messages_role
+                            CHECK (role IN ('user', 'assistant'))
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_study_messages_user_id
+                    ON study_messages (user_id);
+                    CREATE INDEX IF NOT EXISTS ix_study_messages_thread_id
+                    ON study_messages (thread_id);
+                    CREATE INDEX IF NOT EXISTS idx_study_messages_thread_time
+                    ON study_messages (thread_id, created_at);
                 END $$;
             """)
         )
