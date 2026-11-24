@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-route
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NotesHubPage } from "../components/NotesHubPage";
 import { notesApi } from "../api/notesApi";
+import { studyApi } from "../api/studyApi";
 import { foldersApi } from "@/features/library/api/foldersApi";
 import { documentsApi } from "@/features/documents/api/documentsApi";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
@@ -14,13 +15,31 @@ import type { NoteListItemResponse } from "@/types/note";
 vi.mock("../api/notesApi", () => ({
   notesApi: {
     listNotes: vi.fn(),
-    synthesizeNotes: vi.fn(),
     createNote: vi.fn(),
     getNoteDetail: vi.fn(),
     updateNote: vi.fn(),
     deleteNote: vi.fn(),
-    autoSeedNotes: vi.fn(),
     refineNote: vi.fn(),
+  },
+}));
+
+vi.mock("../api/studyApi", () => ({
+  studyApi: {
+    listFolders: vi.fn(),
+    createFolder: vi.fn(),
+    updateFolder: vi.fn(),
+    deleteFolder: vi.fn(),
+    listLessons: vi.fn(),
+    createLesson: vi.fn(),
+    getLesson: vi.fn(),
+    updateLesson: vi.fn(),
+    deleteLesson: vi.fn(),
+    listThreads: vi.fn(),
+    createThread: vi.fn(),
+    listThreadMessages: vi.fn(),
+    updateThread: vi.fn(),
+    deleteThread: vi.fn(),
+    streamThreadMessage: vi.fn(),
   },
 }));
 
@@ -141,28 +160,9 @@ const sampleNotes: NoteListItemResponse[] = [
     created_at: "2026-11-19T09:00:00Z",
     updated_at: "2026-11-19T09:00:00Z",
   },
-  {
-    id: "note-4",
-    document_id: null,
-    document_title: null,
-    session_id: null,
-    session_title: null,
-    folder_id: null,
-    folder_name: null,
-    highlight_color: "rose" as const,
-    selected_text: "Detached general research observation.",
-    bounding_boxes: [],
-    page_number: 1,
-    user_note: "General memo",
-    tags: [],
-    is_source_detached: true,
-    version: 1,
-    created_at: "2026-11-18T09:00:00Z",
-    updated_at: "2026-11-18T09:00:00Z",
-  },
 ];
 
-describe("Task 8: NotesHub Project->Paper Grouping, Inspector, Controlled ReasoningPopover, and Open in Session", () => {
+describe("Study Studio Paper Grouping, Inline Note Editor, Open in Reading, and Controlled ReasoningPopover", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
@@ -232,57 +232,38 @@ describe("Task 8: NotesHub Project->Paper Grouping, Inspector, Controlled Reason
 
     vi.mocked(notesApi.listNotes).mockResolvedValue({
       data: sampleNotes,
-      meta: { total: 4, page: 1, per_page: 300, total_pages: 1, request_id: "req-2", timestamp: "" },
+      meta: { total: 3, page: 1, per_page: 300, total_pages: 1, request_id: "req-2", timestamp: "" },
       links: { first: "", prev: null, self: "", next: null, last: "" },
     });
+
+    vi.mocked(studyApi.listFolders).mockResolvedValue([]);
+    vi.mocked(studyApi.listLessons).mockResolvedValue([]);
+    vi.mocked(studyApi.listThreads).mockResolvedValue([]);
+    vi.mocked(studyApi.listThreadMessages).mockResolvedValue([]);
   });
 
-  it("groups notes into collapsible Reading Project -> Paper accordions, places session-less notes in Standalone / Library Notes, and supports project & paper checkboxes", async () => {
+  it("groups notes flat by paper with paper-level checkboxes driving the contextual selection bar", async () => {
     renderNotesHub();
 
-    await waitFor(() => {
-      expect(notesApi.listNotes).toHaveBeenCalledWith(
-        expect.objectContaining({ per_page: 300 })
-      );
-    });
+    const doc1Group = await screen.findByTestId("paper-group-doc-1");
+    expect(within(doc1Group).getByText("Attention Is All You Need")).toBeInTheDocument();
+    expect(screen.getByTestId("paper-group-doc-2")).toBeInTheDocument();
+    expect(screen.getByTestId("paper-group-doc-3")).toBeInTheDocument();
 
-    // Project groups rendered
-    const projectAccordion = await screen.findByTestId("project-group-session-1");
-    expect(within(projectAccordion).getByText("Transformer Scaling Project")).toBeInTheDocument();
-    expect(within(projectAccordion).getByText("Attention Is All You Need")).toBeInTheDocument();
-    expect(within(projectAccordion).getByText("Scaling Laws for Neural Language Models")).toBeInTheDocument();
-
-    const standaloneAccordion = screen.getByTestId("project-group-standalone");
-    expect(within(standaloneAccordion).getByText("Standalone / Library Notes")).toBeInTheDocument();
-    expect(within(standaloneAccordion).getByText("Standalone Paper")).toBeInTheDocument();
-    expect(within(standaloneAccordion).getByText("General Notes")).toBeInTheDocument();
-
-    // Filter by All Projects dropdown
-    const projectSelect = screen.getByLabelText("Filter by project");
-    expect(within(projectSelect).getByRole("option", { name: "All Projects" })).toBeInTheDocument();
-    expect(within(projectSelect).getByRole("option", { name: "Standalone / Library Notes" })).toBeInTheDocument();
-
-    // Project checkbox selects all notes in that project
-    const projectCheckbox = within(projectAccordion).getByRole("checkbox", {
-      name: /Select all notes in project Transformer Scaling Project/i,
-    });
-    fireEvent.click(projectCheckbox);
-    expect(screen.getByText(/4 notes · 2 selected/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Synthesize \(2\)/i })).toBeInTheDocument();
-
-    // Clear selection, then use Paper checkbox for single paper
-    fireEvent.click(screen.getByRole("button", { name: /^Clear$/i }));
-    expect(screen.getByText(/4 notes · 0 selected/i)).toBeInTheDocument();
-
-    const paperCheckbox = within(projectAccordion).getByRole("checkbox", {
-      name: /Select all notes in paper Attention Is All You Need/i,
+    const paperCheckbox = within(doc1Group).getByRole("checkbox", {
+      name: /Select all notes in Attention Is All You Need/i,
     });
     fireEvent.click(paperCheckbox);
-    expect(screen.getByText(/4 notes · 1 selected/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Synthesize \(1\)/i })).toBeInTheDocument();
+
+    const selectionBar = screen.getByTestId("contextual-selection-bar");
+    expect(selectionBar).toHaveTextContent("1 note selected · 1 paper");
+    expect(within(selectionBar).getByTestId("synthesize-trigger-btn")).toBeInTheDocument();
+
+    fireEvent.click(within(selectionBar).getByRole("button", { name: /^Clear$/i }));
+    expect(screen.queryByTestId("contextual-selection-bar")).not.toBeInTheDocument();
   });
 
-  it("opens Note Inspector & Editor on card click when 0 notes checked, supports Refine + Save, and navigates on Open in Session", async () => {
+  it("expands inline note editor on click with Refine + Accept + Save and navigates on Open in Reading", async () => {
     vi.mocked(notesApi.refineNote).mockResolvedValue({
       refined_note: "Softmax normalizes scaled attention logits across keys.",
       model: "gpt-6-luna",
@@ -292,7 +273,6 @@ describe("Task 8: NotesHub Project->Paper Grouping, Inspector, Controlled Reason
         ...sampleNotes[0],
         bounding_boxes: sampleNotes[0].bounding_boxes ?? [],
         user_note: "Softmax normalizes scaled attention logits across keys.",
-        highlight_color: "rose",
         frozen_snapshot: {},
         version: 3,
       },
@@ -302,28 +282,15 @@ describe("Task 8: NotesHub Project->Paper Grouping, Inspector, Controlled Reason
 
     renderNotesHub();
 
-    // Crisp empty guidance when 0 notes checked and no note active
-    expect(
-      await screen.findByText(/Select a note on the left to inspect and refine it, or check 1\+ notes to synthesize across papers\./i)
-    ).toBeInTheDocument();
-
-    // Click note-1 card -> stays on /notes and opens inline Note Inspector & Editor
-    fireEvent.click(await screen.findByTestId("hub-note-card-note-1"));
+    // Expand note-1 inline accordion editor
+    fireEvent.click(await screen.findByTestId("note-row-body-note-1"));
     expect(screen.getByTestId("current-pathname")).toHaveTextContent("/notes");
 
-    const inspector = await screen.findByTestId("note-inspector-pane");
-    expect(within(inspector).getByText("Transformer Scaling Project")).toBeInTheDocument();
-    expect(within(inspector).getByText("Attention Is All You Need")).toBeInTheDocument();
-    expect(within(inspector).getByText("Page 4")).toBeInTheDocument();
-    expect(
-      within(inspector).getByText(/Scaled dot-product attention computes weights via softmax\./i)
-    ).toBeInTheDocument();
+    const editor = await screen.findByTestId("inline-note-editor-note-1");
+    const textarea = within(editor).getByLabelText(/Personal Note/i);
+    expect(textarea).toHaveValue("Rough note about softmax scaling");
 
-    // Refine with inline Accept / Discard
-    const noteTextarea = within(inspector).getByLabelText(/Personal Note/i);
-    expect(noteTextarea).toHaveValue("Rough note about softmax scaling");
-
-    fireEvent.click(within(inspector).getByRole("button", { name: /^Refine$/i }));
+    fireEvent.click(within(editor).getByRole("button", { name: /^Refine$/i }));
     await waitFor(() => {
       expect(notesApi.refineNote).toHaveBeenCalledWith({
         selected_text: "Scaled dot-product attention computes weights via softmax.",
@@ -332,35 +299,29 @@ describe("Task 8: NotesHub Project->Paper Grouping, Inspector, Controlled Reason
     });
 
     expect(
-      await within(inspector).findByText("Softmax normalizes scaled attention logits across keys.")
+      await within(editor).findByText("Softmax normalizes scaled attention logits across keys.")
     ).toBeInTheDocument();
-    fireEvent.click(within(inspector).getByRole("button", { name: /^Accept$/i }));
-    expect(noteTextarea).toHaveValue("Softmax normalizes scaled attention logits across keys.");
+    fireEvent.click(within(editor).getByRole("button", { name: /^Accept$/i }));
+    expect(textarea).toHaveValue("Softmax normalizes scaled attention logits across keys.");
 
-    // Switch highlight color swatch to Rose and Save
-    fireEvent.click(within(inspector).getByRole("button", { name: /Set Rose highlight/i }));
-    fireEvent.click(within(inspector).getByRole("button", { name: /^Save$/i }));
-
+    fireEvent.click(within(editor).getByRole("button", { name: /^Save$/i }));
     await waitFor(() => {
       expect(notesApi.updateNote).toHaveBeenCalledWith(
         "note-1",
         {
           user_note: "Softmax normalizes scaled attention logits across keys.",
-          tags: ["attention", "transformer"],
-          highlight_color: "rose",
         },
         '"v2"'
       );
     });
 
-    // Open in Session for note with existing session_id
-    fireEvent.click(within(inspector).getByRole("button", { name: /Open in Session/i }));
+    fireEvent.click(within(editor).getByRole("link", { name: /Open in Reading/i }));
     expect(await screen.findByTestId("reading-session-route")).toHaveTextContent(
       "/reading/session-1?doc=doc-1&page=4&note=note-1&tab=notes"
     );
   });
 
-  it("creates a dedicated Reading Session when Open in Session is clicked on a standalone note without session_id", async () => {
+  it("creates a dedicated Reading Session when Open in Reading is clicked on a standalone note without session_id", async () => {
     vi.mocked(sessionsApi.listSessions).mockResolvedValue({
       data: [],
       meta: { total: 0, page: 1, per_page: 20, total_pages: 0, request_id: "r1", timestamp: "" },
@@ -383,10 +344,10 @@ describe("Task 8: NotesHub Project->Paper Grouping, Inspector, Controlled Reason
     });
 
     renderNotesHub();
-    fireEvent.click(await screen.findByTestId("hub-note-card-note-3"));
+    fireEvent.click(await screen.findByTestId("note-row-body-note-3"));
 
-    const inspector = await screen.findByTestId("note-inspector-pane");
-    fireEvent.click(within(inspector).getByRole("button", { name: /Open in Session/i }));
+    const editor = await screen.findByTestId("inline-note-editor-note-3");
+    fireEvent.click(within(editor).getByRole("link", { name: /Open in Reading/i }));
 
     await waitFor(() => {
       expect(sessionsApi.listSessions).toHaveBeenCalledWith({
@@ -403,189 +364,69 @@ describe("Task 8: NotesHub Project->Paper Grouping, Inspector, Controlled Reason
     });
   });
 
-  it("switches to Cross-Paper Synthesis when >=1 notes checked, shows 1-line mode descriptions, and uses controlled ReasoningPopover without mutating useDashboardStore", async () => {
-    vi.mocked(notesApi.synthesizeNotes).mockResolvedValue({
-      id: "syn-ctrl-1",
-      title: "Controlled Synthesis",
-      mode: "research_gap",
-      language: "vi",
-      markdown_content: "## Open Gaps\n\nNeeds linear-time attention verification.",
-      interactive_badges: [],
-      source_note_ids: ["note-1", "note-2"],
-      created_at: "2026-11-23T00:00:00Z",
-      updated_at: "2026-11-23T00:00:00Z",
+  it("uses local controlled ReasoningPopover & ModelSelectorPopover in Study Assistant without mutating useDashboardStore", async () => {
+    vi.mocked(studyApi.createThread).mockResolvedValue({
+      id: "thread-ctrl-1",
+      user_id: "usr-1",
+      title: "Controlled Study Chat",
+      workspace_type: "study",
+      message_count: 0,
+      created_at: "2026-11-24T12:00:00Z",
+      updated_at: "2026-11-24T12:00:00Z",
     });
+    vi.mocked(studyApi.streamThreadMessage).mockImplementation(
+      async (threadId, payload, callbacks) => {
+        callbacks?.onDone?.({
+          thread_id: threadId,
+          message_id: "msg-ctrl-1",
+          content: "## Open Gaps\n\nNeeds linear-time attention verification.",
+          reasoning_trace: null,
+          citations: [],
+          source_attributions: [],
+          follow_up_suggestions: [],
+          title: "Controlled Study Chat",
+          model: payload.model || "gpt-6.1-sol",
+        });
+      }
+    );
 
     renderNotesHub();
-    await screen.findByTestId("hub-note-card-note-1");
+    await screen.findByTestId("note-row-note-1");
 
-    // Check 2 notes -> switches right pane to Synthesis workspace
-    fireEvent.click(screen.getByRole("button", { name: /Select Visible/i }));
-    const rightPane = screen.getByRole("region", { name: "Knowledge Synthesis Workspace" });
-
-    // Mode helper descriptions
-    expect(
-      within(rightPane).getByText(
-        "Structured conceptual breakdown with step-by-step explanations and formula intuition."
-      )
-    ).toBeInTheDocument();
-
-    fireEvent.click(within(rightPane).getByRole("button", { name: "Research Gaps" }));
-    expect(
-      within(rightPane).getByText(
-        "Critical analysis of unresolved limitations, contradictions, and open future directions."
-      )
-    ).toBeInTheDocument();
-
-    // Open controlled ReasoningPopover and pick Extra High + switch model to gpt-6.1-sol
-    const reasoningBtn = within(rightPane).getByTestId("notes-reasoning-btn");
+    const rightPane = screen.getByRole("region", { name: "Study Studio Workspace" });
+    const reasoningBtn = within(rightPane).getByTestId("study-reasoning-btn");
     expect(reasoningBtn).toHaveTextContent("Medium");
     fireEvent.click(reasoningBtn);
 
     const popover = screen.getByTestId("reasoning-popover");
-    expect(within(popover).getByTestId("reasoning-step-light")).toBeInTheDocument();
-    expect(within(popover).getByTestId("reasoning-step-medium")).toBeInTheDocument();
-    expect(within(popover).getByTestId("reasoning-step-high")).toBeInTheDocument();
-    expect(within(popover).getByTestId("reasoning-step-extra_high")).toBeInTheDocument();
-
     fireEvent.click(within(popover).getByTestId("reasoning-step-extra_high"));
     expect(reasoningBtn).toHaveTextContent("Extra High");
 
     fireEvent.click(within(popover).getByTestId("reasoning-model-trigger"));
     fireEvent.click(screen.getByTestId("model-option-gpt-6.1-sol"));
-    expect(within(rightPane).getByTestId("notes-model-selector-btn")).toHaveTextContent("GPT-6.1 Sol");
+    expect(within(rightPane).getByTestId("study-model-selector-btn")).toHaveTextContent(
+      "GPT-6.1 Sol"
+    );
 
     // CRITICAL: useDashboardStore must remain untouched!
     expect(useDashboardStore.getState().reasoningEffort).toBe("light");
     expect(useDashboardStore.getState().selectedModel).toBe("gpt-6-luna");
 
-    // Trigger synthesis and verify payload carries local reasoning_effort & model
-    fireEvent.click(within(rightPane).getByRole("button", { name: /Synthesize \(4\)/i }));
+    // Send a message and verify payload carries local reasoning_effort & model
+    const composer = within(rightPane).getByPlaceholderText(/Ask Study Assistant/i);
+    fireEvent.change(composer, { target: { value: "Identify open research gaps" } });
+    fireEvent.click(within(rightPane).getByRole("button", { name: /Send message/i }));
 
     await waitFor(() => {
-      expect(notesApi.synthesizeNotes).toHaveBeenCalledWith(
+      expect(studyApi.streamThreadMessage).toHaveBeenCalledWith(
+        "thread-ctrl-1",
         expect.objectContaining({
-          note_ids: ["note-1", "note-2", "note-3", "note-4"],
-          mode: "research_gap",
+          message: "Identify open research gaps",
           model: "gpt-6.1-sol",
           reasoning_effort: "extra_high",
-        })
+        }),
+        expect.any(Object)
       );
     });
-
-    expect(await screen.findByText("Open Gaps")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Copy Markdown/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Export \.md/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Send to Writing/i })).toBeInTheDocument();
-  });
-
-  it("preserves 'Note saved.' notice across same-note version refetch and clears it only on edit or note switch", async () => {
-    let currentNotes: NoteListItemResponse[] = [...sampleNotes];
-    vi.mocked(notesApi.listNotes).mockImplementation(async () => ({
-      data: currentNotes,
-      meta: { total: currentNotes.length, page: 1, per_page: 300, total_pages: 1, request_id: "r-save", timestamp: "" },
-      links: { first: "", prev: null, self: "", next: null, last: "" },
-    }));
-
-    vi.mocked(notesApi.updateNote).mockImplementation(async (noteId, payload) => {
-      currentNotes = currentNotes.map((n) =>
-        n.id === noteId
-          ? {
-              ...n,
-              user_note: payload.user_note ?? n.user_note,
-              tags: payload.tags ?? n.tags,
-              highlight_color: payload.highlight_color ?? n.highlight_color,
-              version: n.version + 1,
-            }
-          : n
-      );
-      const updated = currentNotes.find((n) => n.id === noteId)!;
-      return {
-        data: { ...updated, bounding_boxes: updated.bounding_boxes ?? [], frozen_snapshot: {} },
-        headers: new Headers({ ETag: `"v${updated.version}"` }),
-        etag: `"v${updated.version}"`,
-      };
-    });
-
-    renderNotesHub();
-
-    fireEvent.click(await screen.findByTestId("hub-note-card-note-1"));
-    const inspector = await screen.findByTestId("note-inspector-pane");
-    const textarea = within(inspector).getByLabelText(/Personal Note/i);
-    fireEvent.change(textarea, { target: { value: "Updated softmax note" } });
-    fireEvent.click(within(inspector).getByRole("button", { name: /^Save$/i }));
-
-    // Even after listNotes refetches with version: 3, "Note saved." remains visible!
-    expect(await within(inspector).findByText("Note saved.")).toBeInTheDocument();
-    await waitFor(() => {
-      expect(notesApi.listNotes).toHaveBeenCalledTimes(2);
-    });
-    expect(within(inspector).getByText("Note saved.")).toBeInTheDocument();
-
-    // Editing draft clears the notice
-    fireEvent.change(textarea, { target: { value: "Further edit" } });
-    expect(within(inspector).queryByText("Note saved.")).not.toBeInTheDocument();
-  });
-
-  it("ignores stale Refine and Save completions/errors after switching to another note", async () => {
-    let resolveRefine1!: (val: { refined_note: string; model: string }) => void;
-    const refinePromise1 = new Promise<{ refined_note: string; model: string }>((res) => {
-      resolveRefine1 = res;
-    });
-    vi.mocked(notesApi.refineNote).mockReturnValueOnce(refinePromise1);
-
-    let rejectSave1!: (err: Error) => void;
-    const savePromise1 = new Promise<never>((_res, rej) => {
-      rejectSave1 = rej;
-    });
-    vi.mocked(notesApi.updateNote).mockReturnValueOnce(savePromise1);
-
-    renderNotesHub();
-
-    // Start Refine and Save on note-1
-    fireEvent.click(await screen.findByTestId("hub-note-card-note-1"));
-    const inspector = await screen.findByTestId("note-inspector-pane");
-    fireEvent.click(within(inspector).getByRole("button", { name: /^Refine$/i }));
-    fireEvent.click(within(inspector).getByRole("button", { name: /^Save$/i }));
-
-    // Immediately switch to note-2 before note-1 async calls settle
-    fireEvent.click(screen.getByTestId("hub-note-card-note-2"));
-    expect(await within(inspector).findByText("Scaling Laws for Neural Language Models")).toBeInTheDocument();
-
-    // Resolve stale note-1 Refine and reject stale note-1 Save
-    resolveRefine1({ refined_note: "STALE NOTE 1 REFINED TEXT", model: "gpt-6-luna" });
-    rejectSave1(new Error("STALE NOTE 1 SAVE ERROR"));
-
-    await waitFor(() => {
-      expect(within(inspector).queryByText("STALE NOTE 1 REFINED TEXT")).not.toBeInTheDocument();
-      expect(within(inspector).queryByText("STALE NOTE 1 SAVE ERROR")).not.toBeInTheDocument();
-    });
-    expect(within(inspector).getByRole("button", { name: /^Refine$/i })).not.toBeDisabled();
-  });
-
-  it("prunes hidden selections when All Projects filter hides previously selected notes", async () => {
-    renderNotesHub();
-
-    const projectAccordion = await screen.findByTestId("project-group-session-1");
-    fireEvent.click(
-      within(projectAccordion).getByRole("checkbox", {
-        name: /Select all notes in project Transformer Scaling Project/i,
-      })
-    );
-    expect(screen.getByText(/4 notes · 2 selected/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Synthesize \(2\)/i })).toBeInTheDocument();
-
-    // Switch All Projects filter to Standalone / Library Notes -> note-1 & note-2 are hidden & pruned
-    fireEvent.change(screen.getByLabelText("Filter by project"), {
-      target: { value: "standalone" },
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText(/4 notes · 0 selected/i)).toBeInTheDocument();
-    });
-    expect(screen.queryByRole("button", { name: /Synthesize/i })).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/Select a note on the left to inspect and refine it, or check 1\+ notes to synthesize across papers\./i)
-    ).toBeInTheDocument();
   });
 });
