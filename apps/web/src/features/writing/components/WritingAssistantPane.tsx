@@ -1290,7 +1290,7 @@ export function WritingAssistantPane({
       className="w-full h-full flex flex-col bg-[#faf9f5] dark:bg-[#181715] overflow-hidden select-text shrink-0 font-anthropic-sans"
     >
       {/* 1. Header with Title, Thread Switcher, Undo & Close Button (Icon-only actions) */}
-      <div className="h-11 px-3 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f5f1e8] dark:bg-[#1e1c19] flex items-center justify-between text-xs font-semibold text-ink dark:text-zinc-200 shrink-0 gap-2">
+      <div className="h-11 px-3 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f5f1e8] dark:bg-[#1e1c19] flex items-center justify-between text-xs font-semibold text-ink dark:text-zinc-200 shrink-0 relative z-30 gap-2">
         <div className="flex items-center gap-2 min-w-0 font-sans">
           <div className="w-5 h-5 rounded-lg bg-coral-500/10 flex items-center justify-center text-coral-600 dark:text-coral-400 shrink-0">
             <Sparkles className="w-3.5 h-3.5" />

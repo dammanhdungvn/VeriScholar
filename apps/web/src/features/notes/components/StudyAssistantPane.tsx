@@ -535,7 +535,7 @@ export function StudyAssistantPane({
       className="flex flex-col h-full bg-canvas dark:bg-[#161513] overflow-hidden font-sans text-xs"
     >
       {/* Unified Study Assistant Header */}
-      <div className="h-11 px-4 border-b border-hairline dark:border-[#2b2824] flex items-center justify-between gap-2 shrink-0 bg-surface-soft/35 dark:bg-[#1a1917]">
+      <div className="h-11 px-4 border-b border-hairline dark:border-[#2b2824] flex items-center justify-between gap-2 shrink-0 relative z-30 bg-surface-soft/35 dark:bg-[#1a1917]">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-6 h-6 rounded-lg bg-[#cc785c]/12 text-[#cc785c] flex items-center justify-center shrink-0">
             <Sparkles className="w-3.5 h-3.5" />

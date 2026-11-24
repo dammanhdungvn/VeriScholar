@@ -1984,7 +1984,7 @@ export function DashboardWorkspace({
         {/* Assistant Header (Clean Minimalist Header) */}
         <header
           data-testid="assistant-header"
-          className="h-11 px-3 bg-white/80 dark:bg-[#1c1b18]/80 backdrop-blur-sm border-b border-[#e6dfd8] dark:border-[#2a2824] flex items-center justify-between select-none shrink-0 z-10 gap-2"
+          className="h-11 px-3 bg-white/80 dark:bg-[#1c1b18]/80 backdrop-blur-sm border-b border-[#e6dfd8] dark:border-[#2a2824] flex items-center justify-between select-none shrink-0 relative z-30 gap-2"
         >
           <div className="flex items-center gap-2 shrink-0">
             <div className="w-6 h-6 rounded-lg bg-[#cc785c]/15 text-[#cc785c] flex items-center justify-center">
@@ -2117,7 +2117,7 @@ export function DashboardWorkspace({
                   )}
 
                   {/* Empty state hint chips grid */}
-                  <div className="w-full pt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-left relative z-20 pointer-events-auto">
+                  <div className="w-full pt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-left relative z-0 pointer-events-auto">
                     {[
                       {
                         label: "Summarize Paper",
