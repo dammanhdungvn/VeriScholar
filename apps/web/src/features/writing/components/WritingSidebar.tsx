@@ -888,6 +888,11 @@ export function WritingSidebar({
           data-testid={testId}
           title={node.path}
         >
+          <span
+            data-testid="file-chevron-spacer"
+            className="w-3 shrink-0"
+            aria-hidden="true"
+          />
           {getFileIcon(node.name)}
           {isRenamingThis ? (
             <input
