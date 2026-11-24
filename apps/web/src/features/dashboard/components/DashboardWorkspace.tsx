@@ -18,6 +18,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Info,
+  NotebookPen,
 } from "lucide-react";
 import type { ChatMessage } from "@/types/dashboard";
 import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
@@ -57,6 +58,7 @@ import { DocumentGroundedSummaryCard } from "./DocumentGroundedSummaryCard";
 import { PresuppositionBanner } from "./PresuppositionBanner";
 import { SocraticThinkingBlock } from "./SocraticThinkingBlock";
 import { DashboardChatInputBox } from "./DashboardChatInputBox";
+import { VerticalEdgeDock } from "./VerticalEdgeDock";
 import { DocumentTabBar } from "@/features/reader/components/DocumentTabBar";
 import { ViewportControls } from "@/features/reader/components/ViewportControls";
 import { PdfCanvasViewer } from "@/features/reader/components/PdfCanvasViewer";
@@ -89,7 +91,12 @@ import {
   useUpdateSessionMetadataMutation,
   useDeleteSessionMutation,
 } from "@/features/sessions/hooks/useSessionsQuery";
-import { useNotesList, useCreateNoteMutation } from "@/features/notes/hooks/useNotesQuery";
+import {
+  useNotesList,
+  useCreateNoteMutation,
+  useUpdateNoteMutation,
+  useDeleteNoteMutation,
+} from "@/features/notes/hooks/useNotesQuery";
 import { notesApi } from "@/features/notes/api/notesApi";
 import { documentsApi, type DocumentSummaryResponse } from "@/features/documents/api/documentsApi";
 import { discoveryApi, type ScholarlyPaper } from "@/features/discovery/api/discoveryApi";
@@ -501,6 +508,8 @@ export function DashboardWorkspace({
   const deleteDocMutation = useDeleteDocumentMutation();
   const addSessionDocMutation = useAddSessionDocumentMutation();
   const createNoteMutation = useCreateNoteMutation();
+  const updateNoteMutation = useUpdateNoteMutation();
+  const deleteNoteMutation = useDeleteNoteMutation();
 
   const { data: activeDocNotesData } = useNotesList(
     {
@@ -1266,15 +1275,21 @@ export function DashboardWorkspace({
     ]
   );
 
-  const handleHighlightClick = useCallback(
-    (noteId: string) => {
-      setFocusedNoteId(noteId);
-      setIsAssistantOpen(true);
-      setActiveRightTab("notes");
-      setMobileActiveView("workspace");
-    },
-    [setActiveRightTab]
-  );
+  const handleHighlightClick = useCallback((noteId: string) => {
+    setFocusedNoteId(noteId);
+  }, []);
+
+  const recentEmptyStateChats: RecentChatItem[] = useMemo(() => {
+    if (readingThreads.length > 0) {
+      return readingThreads.map((t) => ({
+        id: t.id,
+        title: t.title,
+        updatedAt: t.updated_at,
+        messageCount: t.turn_count,
+      }));
+    }
+    return recentPaperChats;
+  }, [readingThreads, recentPaperChats]);
 
   const displayedMessages = useMemo(
     () => threadMessages ?? messages,
@@ -1767,6 +1782,25 @@ export function DashboardWorkspace({
             onRefineNote={(payload) => notesApi.refineNote(payload)}
             highlights={activeDocHighlights}
             onHighlightClick={handleHighlightClick}
+            onUpdateHighlight={async (noteId, content, color) => {
+              const existing = (activeDocNotesData?.data || []).find((n) => n.id === noteId);
+              const version = existing?.version ?? 1;
+              const tags = existing?.tags ?? [];
+              await updateNoteMutation.mutateAsync({
+                noteId,
+                data: {
+                  user_note: content,
+                  tags,
+                  highlight_color: color,
+                },
+                etag: `v${version}`,
+              });
+              showToast("success", "Highlight updated");
+            }}
+            onDeleteHighlight={async (noteId) => {
+              await deleteNoteMutation.mutateAsync(noteId);
+              showToast("success", "Highlight deleted");
+            }}
             isSearchOpen={isPdfSearchOpen}
             onSearchOpenChange={setIsPdfSearchOpen}
           />
@@ -1951,78 +1985,78 @@ export function DashboardWorkspace({
         >
           <div className="flex items-center gap-2 shrink-0">
             <div className="w-6 h-6 rounded-lg bg-[#cc785c]/15 text-[#cc785c] flex items-center justify-center">
-              <Sparkles className="w-3.5 h-3.5" />
+              {activeRightTab === "notes" ? (
+                <NotebookPen className="w-3.5 h-3.5" />
+              ) : activeRightTab === "summary" ? (
+                <Info className="w-3.5 h-3.5" />
+              ) : activeRightTab === "structure" ? (
+                <ListTree className="w-3.5 h-3.5" />
+              ) : activeRightTab === "references" ? (
+                <Quote className="w-3.5 h-3.5" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
             </div>
             <h2 className="font-serif font-bold text-xs sm:text-sm text-ink dark:text-[#f3f2ef] leading-tight">
-              Socratic Assistant
+              {activeRightTab === "notes"
+                ? "Notes"
+                : activeRightTab === "summary"
+                ? "Overview"
+                : activeRightTab === "structure"
+                ? "Structure"
+                : activeRightTab === "references"
+                ? "References"
+                : "Assistant"}
             </h2>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <select
-              data-testid="reading-thread-switcher"
-              aria-label="Select conversation thread"
-              value={activeThreadId ?? (readingThreads[0]?.id || effectiveSessionId || "")}
-              onChange={(e) => {
-                void handleSelectReadingThread(e.target.value);
-              }}
-              className="h-7 max-w-[160px] px-2 rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white/90 dark:bg-[#252320] text-xs font-sans text-ink dark:text-zinc-200 outline-none focus:border-coral-500 transition-colors cursor-pointer truncate"
-            >
-              {readingThreads.length > 0 ? (
-                readingThreads.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.title}
-                  </option>
-                ))
-              ) : (
-                <option value={effectiveSessionId || "default"}>
-                  {sessionTitle || "Main Discussion"}
-                </option>
-              )}
-            </select>
+            {activeRightTab === "chat" && (
+              <>
+                <button
+                  type="button"
+                  data-testid="reading-new-thread-btn"
+                  onClick={() => {
+                    void handleCreateReadingThread();
+                  }}
+                  className="inline-flex items-center justify-center h-7 px-2 rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white/90 dark:bg-[#252320] hover:bg-coral-500/10 hover:border-coral-500/40 text-xs font-sans font-medium text-coral-600 dark:text-coral-400 transition-colors cursor-pointer shrink-0"
+                >
+                  <span>+ New Chat</span>
+                </button>
 
-            <button
-              type="button"
-              data-testid="reading-new-thread-btn"
-              onClick={() => {
-                void handleCreateReadingThread();
-              }}
-              className="inline-flex items-center justify-center h-7 px-2 rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white/90 dark:bg-[#252320] hover:bg-coral-500/10 hover:border-coral-500/40 text-xs font-sans font-medium text-coral-600 dark:text-coral-400 transition-colors cursor-pointer shrink-0"
-            >
-              <span>+ New Chat</span>
-            </button>
+                <WorkspaceThreadSwitcher
+                  threads={
+                    readingThreads.length > 0
+                      ? readingThreads.map((t) => ({
+                          id: t.id,
+                          title: t.title,
+                          updatedAt: t.updated_at,
+                          messageCount: t.turn_count,
+                          workspaceType: "reading",
+                        }))
+                      : paperThreads
+                  }
+                  activeThreadId={activeThreadId || effectiveSessionId || null}
+                  onSelectThread={(threadId) => {
+                    if (readingThreads.some((t) => t.id === threadId)) {
+                      void handleSelectReadingThread(threadId);
+                    } else if (threadId && threadId !== effectiveSessionId) {
+                      navigate(`/reading/${threadId}`);
+                    }
+                  }}
+                  onNewThread={handleStartFreshThread}
+                  onRenameThread={handleRenameReadingThread}
+                  onDeleteThread={handleDeleteReadingThread}
+                  isLoading={isLoadingPaperSessions}
+                  newThreadLabel="New Conversation"
+                  placeholder="Chat History"
+                  triggerVariant="icon"
+                  popoverAlign="right"
+                />
+              </>
+            )}
 
-            <WorkspaceThreadSwitcher
-              threads={
-                readingThreads.length > 0
-                  ? readingThreads.map((t) => ({
-                      id: t.id,
-                      title: t.title,
-                      updatedAt: t.updated_at,
-                      messageCount: t.turn_count,
-                      workspaceType: "reading",
-                    }))
-                  : paperThreads
-              }
-              activeThreadId={activeThreadId || effectiveSessionId || null}
-              onSelectThread={(threadId) => {
-                if (readingThreads.some((t) => t.id === threadId)) {
-                  void handleSelectReadingThread(threadId);
-                } else if (threadId && threadId !== effectiveSessionId) {
-                  navigate(`/reading/${threadId}`);
-                }
-              }}
-              onNewThread={handleStartFreshThread}
-              onRenameThread={handleRenameReadingThread}
-              onDeleteThread={handleDeleteReadingThread}
-              isLoading={isLoadingPaperSessions}
-              newThreadLabel="New Conversation"
-              placeholder="Chat History"
-              triggerVariant="icon"
-              popoverAlign="right"
-            />
-
-            {/* Close Assistant Button (✕) */}
+            {/* Close Panel Button (✕) */}
             <button
               type="button"
               data-testid="close-assistant-btn"
@@ -2030,8 +2064,8 @@ export function DashboardWorkspace({
                 setIsAssistantOpen(false);
                 setMobileActiveView("reader");
               }}
-              aria-label="Close Assistant"
-              title="Close Assistant (✕)"
+              aria-label="Close panel"
+              title="Close (✕)"
               className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white/80 dark:bg-[#252320] hover:bg-[#f5f1ea] dark:hover:bg-[#2e2b26] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors cursor-pointer shadow-2xs"
             >
               <X className="w-3.5 h-3.5" />
@@ -2122,10 +2156,20 @@ export function DashboardWorkspace({
                   </div>
 
                   <ContextualRecentChats
-                    items={recentPaperChats}
-                    activeChatId={effectiveSessionId || null}
+                    items={recentEmptyStateChats}
+                    activeChatId={
+                      readingThreads.length > 0
+                        ? activeThreadId
+                        : effectiveSessionId || null
+                    }
                     maxItems={3}
-                    onSelect={(id) => navigate(`/reading/${id}`)}
+                    onSelect={(id) => {
+                      if (readingThreads.some((t) => t.id === id)) {
+                        void handleSelectReadingThread(id);
+                      } else {
+                        navigate(`/reading/${id}`);
+                      }
+                    }}
                   />
                 </div>
               )}
@@ -2580,7 +2624,7 @@ export function DashboardWorkspace({
                           href={arxivUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-mono"
+                          className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-sans tabular-nums"
                         >
                           <span>arXiv:{arxivId}</span>
                           <ExternalLink className="w-2.5 h-2.5" />
@@ -2591,7 +2635,7 @@ export function DashboardWorkspace({
                           href={doiUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] text-teal-600 dark:text-teal-400 hover:underline font-mono"
+                          className="inline-flex items-center gap-1 text-[11px] text-teal-600 dark:text-teal-400 hover:underline font-sans tabular-nums"
                         >
                           <span>DOI:{doi}</span>
                           <ExternalLink className="w-2.5 h-2.5" />
@@ -2690,23 +2734,49 @@ export function DashboardWorkspace({
         />
       )}
 
-      {/* Floating AI Assistant FAB (rendered when assistant is closed) */}
-      {!isAssistantOpen && (
-        <button
-          type="button"
-          data-testid="floating-assistant-fab"
-          onClick={() => {
+      {/* AlphaXiv Bottom-Right 3-Circle Floating Action Rail */}
+      <VerticalEdgeDock
+        activePanel={
+          !isAssistantOpen
+            ? "none"
+            : activeRightTab === "notes"
+            ? "notes"
+            : activeRightTab === "summary"
+            ? "info"
+            : "chat"
+        }
+        notesCount={activeDocNotesData?.data?.length ?? 0}
+        onToggleInfo={() => {
+          if (isAssistantOpen && activeRightTab === "summary") {
+            setIsAssistantOpen(false);
+            setMobileActiveView("reader");
+          } else {
+            setActiveRightTab("summary");
             setIsAssistantOpen(true);
             setMobileActiveView("workspace");
-          }}
-          aria-label="Mở Assistant"
-          title="Mở Assistant"
-          className="fixed bottom-6 right-6 z-40 flex items-center gap-2 px-4 py-3 rounded-full bg-[#cc785c] hover:bg-[#b8674d] text-white shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all cursor-pointer group"
-        >
-          <Sparkles className="w-5 h-5 transition-transform group-hover:rotate-12" />
-          <span className="text-xs font-semibold tracking-wide">Assistant</span>
-        </button>
-      )}
+          }
+        }}
+        onToggleNotes={() => {
+          if (isAssistantOpen && activeRightTab === "notes") {
+            setIsAssistantOpen(false);
+            setMobileActiveView("reader");
+          } else {
+            setActiveRightTab("notes");
+            setIsAssistantOpen(true);
+            setMobileActiveView("workspace");
+          }
+        }}
+        onToggleAssistant={() => {
+          if (isAssistantOpen && activeRightTab === "chat") {
+            setIsAssistantOpen(false);
+            setMobileActiveView("reader");
+          } else {
+            setActiveRightTab("chat");
+            setIsAssistantOpen(true);
+            setMobileActiveView("workspace");
+          }
+        }}
+      />
     </div>
   );
 }

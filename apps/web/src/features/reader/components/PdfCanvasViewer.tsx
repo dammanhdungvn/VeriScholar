@@ -12,13 +12,19 @@ import {
   X,
 } from "lucide-react";
 import { getCachedPdfDocument, clearCachedPdfDocument } from "../lib/pdfRenderQueue";
-import { PdfPageCanvas, type PdfHighlightItem } from "./PdfPageCanvas";
+import {
+  PdfPageCanvas,
+  type PdfHighlightItem,
+  type HighlightAnchorRect,
+} from "./PdfPageCanvas";
+import { HighlightNotePopover } from "./HighlightNotePopover";
 import { PdfThumbnailSidebar } from "./PdfThumbnailSidebar";
 import {
   ScholarSelectionMenu,
   type SaveHighlightOrNotePayload,
 } from "./ScholarSelectionMenu";
 import type { RefineNoteRequest, RefineNoteResponse } from "@/features/notes/api/notesApi";
+import type { HighlightColor } from "@/types/note";
 import { calculateSelectionBoundingBox } from "../lib/selection-bbox";
 import { useReaderStore } from "../stores/useReaderStore";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
@@ -47,7 +53,13 @@ interface PdfCanvasViewerProps {
   onSaveHighlightOrNote?: (payload: SaveHighlightOrNotePayload) => Promise<void> | void;
   onRefineNote?: (payload: RefineNoteRequest) => Promise<RefineNoteResponse>;
   highlights?: PdfHighlightItem[];
-  onHighlightClick?: (noteId: string) => void;
+  onHighlightClick?: (noteId: string, anchorRect?: HighlightAnchorRect) => void;
+  onUpdateHighlight?: (
+    noteId: string,
+    content: string,
+    color: HighlightColor
+  ) => Promise<void>;
+  onDeleteHighlight?: (noteId: string) => Promise<void>;
   isSearchOpen?: boolean;
   onSearchOpenChange?: (open: boolean) => void;
 }
@@ -75,6 +87,8 @@ export function PdfCanvasViewer({
   onRefineNote,
   highlights = [],
   onHighlightClick,
+  onUpdateHighlight,
+  onDeleteHighlight,
   isSearchOpen: propIsSearchOpen,
   onSearchOpenChange,
 }: PdfCanvasViewerProps) {
@@ -154,6 +168,43 @@ export function PdfCanvasViewer({
   const [selectionPlacement, setSelectionPlacement] = useState<"top" | "bottom">("top");
   const [selectionPage, setSelectionPage] = useState<number>(currentPage);
   const [selectionBbox, setSelectionBbox] = useState<BoundingBox | null>(null);
+
+  // Anchored HighlightNotePopover state (opened when clicking a saved highlight with empty selection)
+  const [activeHighlightPopover, setActiveHighlightPopover] = useState<{
+    id: string;
+    anchorRect: HighlightAnchorRect;
+  } | null>(null);
+  const activeHighlightPopoverRef = useRef(activeHighlightPopover);
+  activeHighlightPopoverRef.current = activeHighlightPopover;
+
+  const activeHighlightItem = useMemo(() => {
+    if (!activeHighlightPopover) return null;
+    return highlights.find((hl) => hl.id === activeHighlightPopover.id) ?? null;
+  }, [activeHighlightPopover, highlights]);
+
+  useEffect(() => {
+    setActiveHighlightPopover(null);
+  }, [documentId]);
+
+  useEffect(() => {
+    if (selectedText) {
+      setActiveHighlightPopover(null);
+    }
+  }, [selectedText]);
+
+  const handlePageHighlightClick = useCallback(
+    (noteId: string, anchorRect?: HighlightAnchorRect) => {
+      const selected =
+        typeof window !== "undefined" ? window.getSelection()?.toString().trim() ?? "" : "";
+      if (selected !== "") return;
+
+      onHighlightClick?.(noteId, anchorRect);
+      if (anchorRect) {
+        setActiveHighlightPopover({ id: noteId, anchorRect });
+      }
+    },
+    [onHighlightClick]
+  );
 
   // Floating Pagination HUD Auto-hide states (5s inactive timer)
   const [isHudVisible, setIsHudVisible] = useState(true);
@@ -417,6 +468,13 @@ export function PdfCanvasViewer({
         return;
       }
       if (e.key === "Escape") {
+        if (activeHighlightPopoverRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          setActiveHighlightPopover(null);
+          return;
+        }
         if (isSearchOpenRef.current) {
           e.preventDefault();
           e.stopPropagation();
@@ -1002,6 +1060,44 @@ export function PdfCanvasViewer({
           />
         )}
 
+        {/* Anchored HighlightNotePopover */}
+        {activeHighlightItem && activeHighlightPopover && (
+          <HighlightNotePopover
+            highlight={activeHighlightItem}
+            anchorRect={activeHighlightPopover.anchorRect}
+            onClose={() => setActiveHighlightPopover(null)}
+            onSave={async (noteId, content, color) => {
+              await onUpdateHighlight?.(noteId, content, color);
+            }}
+            onRefine={async (_noteId, draft) => {
+              if (!onRefineNote) return draft;
+              const res = await onRefineNote({
+                selected_text: activeHighlightItem.selected_text ?? "",
+                draft_note: draft,
+              });
+              return res.refined_note;
+            }}
+            onAskAI={(text, pageNum) => {
+              setActiveHighlightPopover(null);
+              if (onAddToChat) {
+                onAddToChat(
+                  text,
+                  pageNum,
+                  activeHighlightItem.bounding_boxes?.[0] ?? null
+                );
+              } else if (onAskChat) {
+                onAskChat(
+                  `Explain the meaning and key argument of this excerpt (Page ${pageNum}):\n\n"${text}"`
+                );
+              }
+            }}
+            onDelete={async (noteId) => {
+              await onDeleteHighlight?.(noteId);
+              setActiveHighlightPopover(null);
+            }}
+          />
+        )}
+
         {/* Pages Container: Stack for Continuous, Side-by-Side Book for Two-Page, Centered for Single */}
         <div
           className={cn(
@@ -1034,7 +1130,7 @@ export function PdfCanvasViewer({
                   searchQuery={isSearchOpen ? searchQuery : ""}
                   isActiveSearchPage={isSearchOpen && activeSearchPageNumber === pageNum}
                   highlights={highlights}
-                  onHighlightClick={onHighlightClick}
+                  onHighlightClick={handlePageHighlightClick}
                 />
               ))}
             </div>
@@ -1060,7 +1156,7 @@ export function PdfCanvasViewer({
                 searchQuery={isSearchOpen ? searchQuery : ""}
                 isActiveSearchPage={isSearchOpen && activeSearchPageNumber === pageNum}
                 highlights={highlights}
-                onHighlightClick={onHighlightClick}
+                onHighlightClick={handlePageHighlightClick}
               />
             ))
           )}
