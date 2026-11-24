@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NotesLeftPanel, type NotesLeftPanelProps } from "../components/NotesLeftPanel";
@@ -548,5 +548,87 @@ describe("NotesLeftPanel", () => {
     // Contextual + New button on Lessons tab calls onOpenCreateLesson
     fireEvent.click(screen.getByRole("button", { name: /New Lesson/i }));
     expect(props.onOpenCreateLesson).toHaveBeenCalledTimes(1);
+  });
+
+  it("test_keyboard_activation_does_not_swallow_nested_controls", async () => {
+    const { unmount } = renderPanel({ activeTab: "notes" });
+
+    // Space on nested note checkbox must NOT be prevented or expand the inline editor
+    const noteCheckbox = screen.getByTestId("note-checkbox-note-1");
+    const spaceEvent = new KeyboardEvent("keydown", {
+      key: " ",
+      bubbles: true,
+      cancelable: true,
+    });
+    noteCheckbox.dispatchEvent(spaceEvent);
+    expect(spaceEvent.defaultPrevented).toBe(false);
+    expect(screen.queryByTestId("inline-note-editor-note-1")).not.toBeInTheDocument();
+
+    // Direct Enter on the note card body DOES expand the inline editor
+    fireEvent.keyDown(screen.getByTestId("note-row-body-note-1"), { key: "Enter" });
+    expect(screen.getByTestId("inline-note-editor-note-1")).toBeInTheDocument();
+
+    unmount();
+
+    // On Lessons tab: Enter on nested ⋮ menu button must NOT be prevented or select the lesson
+    const { props } = renderPanel({ activeTab: "lessons" });
+    const menuTrigger = await screen.findByRole("button", {
+      name: /Lesson actions for Attention & Scaling 80\/20 Playbook/i,
+    });
+    const enterEvent = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    menuTrigger.dispatchEvent(enterEvent);
+    expect(enterEvent.defaultPrevented).toBe(false);
+    expect(props.onSelectLesson).not.toHaveBeenCalled();
+
+    // Direct Enter on lesson card DOES invoke onSelectLesson
+    fireEvent.keyDown(screen.getByTestId("lesson-card-lesson-2"), { key: "Enter" });
+    expect(props.onSelectLesson).toHaveBeenCalledWith("lesson-2");
+  });
+
+  it("test_async_refine_race_does_not_leak_into_another_note", async () => {
+    let resolveRefine!: (value: { refined_note: string; model: string }) => void;
+    const deferredRefine = new Promise<{ refined_note: string; model: string }>(
+      (resolve) => {
+        resolveRefine = resolve;
+      }
+    );
+    vi.mocked(notesApi.refineNote).mockReturnValueOnce(deferredRefine);
+
+    renderPanel({ activeTab: "notes" });
+
+    // Expand Note 1 and start Refine (stays pending)
+    fireEvent.click(screen.getByTestId("note-row-body-note-1"));
+    const editor1 = screen.getByTestId("inline-note-editor-note-1");
+    const refineBtn1 = within(editor1).getByRole("button", { name: /Refine/i });
+    fireEvent.click(refineBtn1);
+    expect(refineBtn1).toBeDisabled();
+
+    // Switch to Note 2 before Note 1's Refine resolves
+    fireEvent.click(screen.getByTestId("note-row-body-note-2"));
+    const editor2 = screen.getByTestId("inline-note-editor-note-2");
+    const refineBtn2 = within(editor2).getByRole("button", { name: /Refine/i });
+    expect(refineBtn2).not.toBeDisabled();
+    expect(within(editor2).queryByTestId("inline-refine-preview")).not.toBeInTheDocument();
+
+    // Resolve Note 1's stale Refine promise
+    await act(async () => {
+      resolveRefine({
+        refined_note: "STALE_REFINED_TEXT_FOR_NOTE_1",
+        model: "gpt-6-luna",
+      });
+      await Promise.resolve();
+    });
+
+    // Note 2 must never display Note 1's refined preview or loading state
+    expect(screen.queryByText("STALE_REFINED_TEXT_FOR_NOTE_1")).not.toBeInTheDocument();
+    expect(within(editor2).queryByTestId("inline-refine-preview")).not.toBeInTheDocument();
+    expect(within(editor2).getByRole("textbox", { name: /Personal Note/i })).toHaveValue(
+      "Parallel projections across h=8 heads"
+    );
+    expect(refineBtn2).not.toBeDisabled();
   });
 });
