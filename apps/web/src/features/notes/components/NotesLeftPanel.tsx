@@ -347,7 +347,7 @@ function NoteInlineEditor({
       await updateNoteMutation.mutateAsync({
         noteId: note.id,
         data: {
-          user_note: draftNote.trim() || null,
+          user_note: draftNote.trim(),
         },
         etag: `"v${note.version}"`,
       });

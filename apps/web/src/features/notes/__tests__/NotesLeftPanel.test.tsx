@@ -631,4 +631,30 @@ describe("NotesLeftPanel", () => {
     );
     expect(refineBtn2).not.toBeDisabled();
   });
+
+  it("test_clearing_existing_personal_note_sends_empty_string_never_null", async () => {
+    renderPanel({ activeTab: "notes" });
+
+    fireEvent.click(screen.getByTestId("note-row-body-note-1"));
+    const editor = await screen.findByTestId("inline-note-editor-note-1");
+    const textarea = within(editor).getByRole("textbox", { name: /Personal Note/i });
+    expect(textarea).toHaveValue("divide by sqrt dk so softmax does not saturate");
+
+    // Clear the existing personal note text and save
+    fireEvent.change(textarea, { target: { value: "" } });
+    fireEvent.click(within(editor).getByRole("button", { name: /^Save$/i }));
+
+    await waitFor(() => {
+      expect(notesApi.updateNote).toHaveBeenCalledWith(
+        "note-1",
+        { user_note: "" },
+        '"v1"'
+      );
+    });
+    expect(notesApi.updateNote).not.toHaveBeenCalledWith(
+      "note-1",
+      { user_note: null },
+      '"v1"'
+    );
+  });
 });

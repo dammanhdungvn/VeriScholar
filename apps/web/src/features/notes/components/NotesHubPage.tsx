@@ -255,6 +255,8 @@ export function NotesHubPage() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeThreadIdRef = useRef<string | null>(activeThreadId);
   activeThreadIdRef.current = activeThreadId;
+  const activeLessonIdRef = useRef<string | null>(activeLessonId);
+  activeLessonIdRef.current = activeLessonId;
 
   // Modals
   const [isCreateNoteOpen, setIsCreateNoteOpen] = useState(false);
@@ -470,13 +472,10 @@ export function NotesHubPage() {
   }, []);
 
   const handleLessonDeleted = useCallback((lessonId: string) => {
-    setActiveLessonId((prev) => {
-      if (prev === lessonId) {
-        setRightPaneMode("assistant");
-        return null;
-      }
-      return prev;
-    });
+    if (activeLessonIdRef.current === lessonId) {
+      setRightPaneMode("assistant");
+    }
+    setActiveLessonId((prev) => (prev === lessonId ? null : prev));
     setRevisingLessonId((prev) => (prev === lessonId ? null : prev));
   }, []);
 
