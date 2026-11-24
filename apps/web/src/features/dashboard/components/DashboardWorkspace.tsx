@@ -1760,10 +1760,13 @@ export function DashboardWorkspace({
               selectedText,
               pageNumber,
               bbox,
+              bboxes,
               highlightColor,
               userNote,
               tags,
             }) => {
+              const resolvedBoundingBoxes =
+                bboxes && bboxes.length > 0 ? bboxes : bbox ? [bbox] : undefined;
               await createNoteMutation.mutateAsync({
                 document_id:
                   activeDocumentId && activeDocumentId !== "doc-default"
@@ -1771,7 +1774,7 @@ export function DashboardWorkspace({
                     : undefined,
                 session_id: effectiveSessionId || undefined,
                 selected_text: selectedText,
-                bounding_boxes: bbox ? [bbox] : undefined,
+                bounding_boxes: resolvedBoundingBoxes,
                 page_number: pageNumber,
                 highlight_color: highlightColor,
                 user_note: userNote || undefined,

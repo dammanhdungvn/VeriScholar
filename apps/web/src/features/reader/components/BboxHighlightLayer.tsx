@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { computeBoundingBoxStyle } from "@/lib/bounding-box-scaler";
+import { computeBoundingBoxStyle, type PdfRotationDeg } from "@/lib/bounding-box-scaler";
 import type { BoundingBox } from "@/types/api";
 import { cn } from "@/lib/utils";
 
@@ -7,6 +7,7 @@ interface BboxHighlightLayerProps {
   bbox?: BoundingBox | null;
   bboxes?: BoundingBox[] | null;
   currentPage: number;
+  rotationDeg?: PdfRotationDeg;
   isActive?: boolean;
   label?: string;
   onClear?: () => void;
@@ -16,6 +17,7 @@ export function BboxHighlightLayer({
   bbox,
   bboxes,
   currentPage,
+  rotationDeg = 0,
   isActive = true,
   label,
   onClear,
@@ -106,7 +108,7 @@ export function BboxHighlightLayer({
   return (
     <>
       {resolvedBoxes.map((box, index) => {
-        const style = computeBoundingBoxStyle(box);
+        const style = computeBoundingBoxStyle(box, undefined, rotationDeg);
         return (
           <div
             key={`${box[0]}-${box[1]}-${box[2]}-${box[3]}-${index}`}

@@ -4,7 +4,11 @@ import { pdfjsLib } from "../lib/pdfjs-init";
 import { pdfRenderQueue, runWhenIdle } from "../lib/pdfRenderQueue";
 import { sortTextContentItemsReadingOrder } from "../lib/text-layer-order";
 import { BboxHighlightLayer } from "./BboxHighlightLayer";
-import { computeBoundingBoxStyle } from "@/lib/bounding-box-scaler";
+import {
+  computeBoundingBoxStyle,
+  rotateNormalizedBox,
+  type PdfRotationDeg,
+} from "@/lib/bounding-box-scaler";
 import type { BoundingBox } from "@/types/api";
 import type { HighlightColor } from "@/types/note";
 import type { ReaderColorTheme, ReadingMode } from "../stores/useReaderStore";
@@ -37,7 +41,8 @@ const PERSISTENT_HIGHLIGHT_STYLES: Record<HighlightColor, string> = {
 function computeHighlightAnchorRect(
   el: HTMLElement,
   box: BoundingBox,
-  pageNumber: number
+  pageNumber: number,
+  rotationDeg: PdfRotationDeg = 0
 ): HighlightAnchorRect {
   const elRect = el.getBoundingClientRect();
   if (elRect.width > 0 && elRect.height > 0) {
@@ -51,11 +56,12 @@ function computeHighlightAnchorRect(
   }
   const pageRect = el.parentElement?.getBoundingClientRect();
   if (pageRect && pageRect.width > 0 && pageRect.height > 0) {
+    const rotated = rotateNormalizedBox(box, rotationDeg);
     return {
-      left: pageRect.left + box[0] * pageRect.width,
-      top: pageRect.top + box[1] * pageRect.height,
-      width: (box[2] - box[0]) * pageRect.width,
-      height: (box[3] - box[1]) * pageRect.height,
+      left: pageRect.left + rotated[0] * pageRect.width,
+      top: pageRect.top + rotated[1] * pageRect.height,
+      width: (rotated[2] - rotated[0]) * pageRect.width,
+      height: (rotated[3] - rotated[1]) * pageRect.height,
       pageNumber,
     };
   }
@@ -337,14 +343,14 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
         const page: PDFPageProxy = await pdfDoc.getPage(pageNumber);
         if (isCancelled) return;
 
-        const baseViewport = page.getViewport({ scale: 1, rotation: rotationDeg });
-        if (baseViewport?.width > 0 && baseViewport?.height > 0) {
+        const unrotatedViewport = page.getViewport({ scale: 1, rotation: 0 });
+        if (unrotatedViewport?.width > 0 && unrotatedViewport?.height > 0) {
           setBaseSize((prev) =>
             prev &&
-            Math.abs(prev.width - baseViewport.width) < 0.5 &&
-            Math.abs(prev.height - baseViewport.height) < 0.5
+            Math.abs(prev.width - unrotatedViewport.width) < 0.5 &&
+            Math.abs(prev.height - unrotatedViewport.height) < 0.5
               ? prev
-              : { width: baseViewport.width, height: baseViewport.height }
+              : { width: unrotatedViewport.width, height: unrotatedViewport.height }
           );
         }
 
@@ -457,7 +463,7 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
                     width?: number;
                     height?: number;
                   }>,
-                  baseViewport.width
+                  unrotatedViewport.width
                 ) as typeof textContent.items,
               };
               const textLayer = new pdfjsLib.TextLayer({
@@ -547,9 +553,13 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
     applyTextLayerSearchHighlights(textLayerRef.current, searchQuery);
   }, [searchQuery, isRendered]);
 
-  // Compute CSS display box synchronously from zoomRatio so 0ms GPU scaling stays fluid
-  const aspectWidth = baseSize?.width ?? fallbackDimensions?.[0] ?? 595;
-  const aspectHeight = baseSize?.height ?? fallbackDimensions?.[1] ?? 842;
+  // Compute CSS display box synchronously from unrotated baseSize + rotationDeg + zoomRatio
+  // so rotating swaps width/height immediately with zero overlay aspect-ratio stretch
+  const unrotatedWidth = baseSize?.width ?? fallbackDimensions?.[0] ?? 595;
+  const unrotatedHeight = baseSize?.height ?? fallbackDimensions?.[1] ?? 842;
+  const isQuarterTurn = rotationDeg % 180 === 90;
+  const aspectWidth = isQuarterTurn ? unrotatedHeight : unrotatedWidth;
+  const aspectHeight = isQuarterTurn ? unrotatedWidth : unrotatedHeight;
   const containerWidth = Math.floor(aspectWidth * zoomRatio);
   const containerHeight = Math.floor(aspectHeight * zoomRatio);
 
@@ -592,22 +602,31 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
           const ny = (e.clientY - rect.top) / rect.height;
 
           for (const hl of highlights) {
-            const matchedBox = (hl.bounding_boxes || []).find(
-              (b) =>
+            let matchedRotatedBox: BoundingBox | null = null;
+            for (const b of hl.bounding_boxes || []) {
+              if (
                 Array.isArray(b) &&
                 b.length >= 4 &&
-                (b[4] ?? hl.page_number) === pageNumber &&
-                nx >= b[0] &&
-                nx <= b[2] &&
-                ny >= b[1] &&
-                ny <= b[3]
-            );
-            if (matchedBox) {
+                (b[4] ?? hl.page_number) === pageNumber
+              ) {
+                const rotated = rotateNormalizedBox(b, rotationDeg);
+                if (
+                  nx >= rotated[0] &&
+                  nx <= rotated[2] &&
+                  ny >= rotated[1] &&
+                  ny <= rotated[3]
+                ) {
+                  matchedRotatedBox = rotated;
+                  break;
+                }
+              }
+            }
+            if (matchedRotatedBox) {
               const anchorRect: HighlightAnchorRect = {
-                left: rect.left + matchedBox[0] * rect.width,
-                top: rect.top + matchedBox[1] * rect.height,
-                width: (matchedBox[2] - matchedBox[0]) * rect.width,
-                height: (matchedBox[3] - matchedBox[1]) * rect.height,
+                left: rect.left + matchedRotatedBox[0] * rect.width,
+                top: rect.top + matchedRotatedBox[1] * rect.height,
+                width: (matchedRotatedBox[2] - matchedRotatedBox[0]) * rect.width,
+                height: (matchedRotatedBox[3] - matchedRotatedBox[1]) * rect.height,
                 pageNumber,
               };
               onHighlightClick(hl.id, anchorRect);
@@ -655,19 +674,25 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
               data-highlight-color={color}
               aria-label={hl.selected_text || `Saved highlight on page ${pageNumber}`}
               title={hl.user_note || hl.selected_text || "Saved highlight"}
-              style={computeBoundingBoxStyle(box)}
+              style={computeBoundingBoxStyle(box, undefined, rotationDeg)}
               onClick={(e) => {
                 const selected =
                   typeof window !== "undefined" ? window.getSelection()?.toString().trim() : "";
                 if (selected) return;
                 e.stopPropagation();
-                onHighlightClick?.(hl.id, computeHighlightAnchorRect(e.currentTarget, box, pageNumber));
+                onHighlightClick?.(
+                  hl.id,
+                  computeHighlightAnchorRect(e.currentTarget, box, pageNumber, rotationDeg)
+                );
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   e.stopPropagation();
-                  onHighlightClick?.(hl.id, computeHighlightAnchorRect(e.currentTarget, box, pageNumber));
+                  onHighlightClick?.(
+                    hl.id,
+                    computeHighlightAnchorRect(e.currentTarget, box, pageNumber, rotationDeg)
+                  );
                 }
               }}
               className={cn(
@@ -693,6 +718,7 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
           bbox={activeBbox}
           bboxes={activeBboxes}
           currentPage={pageNumber}
+          rotationDeg={rotationDeg}
           onClear={onClearHighlight}
         />
       </div>

@@ -25,7 +25,7 @@ import {
 } from "./ScholarSelectionMenu";
 import type { RefineNoteRequest, RefineNoteResponse } from "@/features/notes/api/notesApi";
 import type { HighlightColor } from "@/types/note";
-import { calculateSelectionBoundingBox } from "../lib/selection-bbox";
+import { calculateSelectionBoundingBoxes } from "../lib/selection-bbox";
 import { useReaderStore } from "../stores/useReaderStore";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 import { useTheme } from "@/hooks/useTheme";
@@ -168,6 +168,7 @@ export function PdfCanvasViewer({
   const [selectionPlacement, setSelectionPlacement] = useState<"top" | "bottom">("top");
   const [selectionPage, setSelectionPage] = useState<number>(currentPage);
   const [selectionBbox, setSelectionBbox] = useState<BoundingBox | null>(null);
+  const [selectionBboxes, setSelectionBboxes] = useState<BoundingBox[]>([]);
 
   // Anchored HighlightNotePopover state (opened when clicking a saved highlight with empty selection)
   const [activeHighlightPopover, setActiveHighlightPopover] = useState<{
@@ -184,7 +185,7 @@ export function PdfCanvasViewer({
 
   useEffect(() => {
     setActiveHighlightPopover(null);
-  }, [documentId]);
+  }, [documentId, rotationDeg, zoomRatio]);
 
   useEffect(() => {
     if (selectedText) {
@@ -531,6 +532,7 @@ export function PdfCanvasViewer({
           setSelectedText("");
           setSelectionCoord(null);
           setSelectionBbox(null);
+          setSelectionBboxes([]);
           setSelectionPlacement("top");
           return;
         }
@@ -557,10 +559,36 @@ export function PdfCanvasViewer({
           const targetPageEl =
             matchedPageEl || document.getElementById(`pdf-page-${detectedPage}`);
 
-          // Calculate normalized BoundingBox: [x0, y0, x1, y1, page] using multi-rect column clamping
+          // Calculate per-line tight canonical 0° BoundingBoxes plus outer union for Ask AI
+          let calculatedBboxes: BoundingBox[] = [];
           let calculatedBbox: BoundingBox | null = null;
           if (targetPageEl && range) {
-            calculatedBbox = calculateSelectionBoundingBox(range, targetPageEl, detectedPage);
+            calculatedBboxes = calculateSelectionBoundingBoxes(
+              range,
+              targetPageEl,
+              detectedPage,
+              rotationDeg
+            );
+            if (calculatedBboxes.length > 0) {
+              let minX0 = calculatedBboxes[0][0];
+              let minY0 = calculatedBboxes[0][1];
+              let maxX1 = calculatedBboxes[0][2];
+              let maxY1 = calculatedBboxes[0][3];
+              for (let i = 1; i < calculatedBboxes.length; i += 1) {
+                const [x0, y0, x1, y1] = calculatedBboxes[i];
+                if (x0 < minX0) minX0 = x0;
+                if (y0 < minY0) minY0 = y0;
+                if (x1 > maxX1) maxX1 = x1;
+                if (y1 > maxY1) maxY1 = y1;
+              }
+              calculatedBbox = [
+                Number(minX0.toFixed(4)),
+                Number(minY0.toFixed(4)),
+                Number(maxX1.toFixed(4)),
+                Number(maxY1.toFixed(4)),
+                calculatedBboxes[0][4],
+              ];
+            }
           }
 
           const scrollLeft = container.scrollLeft || 0;
@@ -580,6 +608,7 @@ export function PdfCanvasViewer({
           setSelectedText(text);
           setSelectionPage(detectedPage);
           setSelectionBbox(calculatedBbox);
+          setSelectionBboxes(calculatedBboxes);
           setSelectionPlacement(placeBelow ? "bottom" : "top");
           setSelectionCoord({
             x: clampedX,
@@ -592,9 +621,10 @@ export function PdfCanvasViewer({
       setSelectedText("");
       setSelectionCoord(null);
       setSelectionBbox(null);
+      setSelectionBboxes([]);
       setSelectionPlacement("top");
     },
-    [currentPage]
+    [currentPage, rotationDeg]
   );
 
   useEffect(() => {
@@ -619,6 +649,7 @@ export function PdfCanvasViewer({
         setSelectedText("");
         setSelectionCoord(null);
         setSelectionBbox(null);
+        setSelectionBboxes([]);
         setSelectionPlacement("top");
       }
     };
@@ -631,6 +662,7 @@ export function PdfCanvasViewer({
     setSelectedText("");
     setSelectionCoord(null);
     setSelectionBbox(null);
+    setSelectionBboxes([]);
     window.getSelection()?.removeAllRanges();
   };
 
@@ -1047,6 +1079,7 @@ export function PdfCanvasViewer({
             placement={selectionPlacement}
             pageNumber={selectionPage}
             bbox={selectionBbox}
+            bboxes={selectionBboxes}
             documentTitle={documentDetail?.title || documentDetail?.filename}
             onAddToNote={(text, page, bbox) => {
               if (onAddToNote) onAddToNote(text, page, bbox);

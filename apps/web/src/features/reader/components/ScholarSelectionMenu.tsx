@@ -47,6 +47,7 @@ export interface SaveHighlightOrNotePayload {
   selectedText: string;
   pageNumber: number;
   bbox?: BoundingBox | null;
+  bboxes?: BoundingBox[] | null;
   highlightColor: HighlightColor;
   userNote: string;
   tags: string[];
@@ -58,6 +59,7 @@ export interface ScholarSelectionMenuProps {
   placement?: "top" | "bottom";
   pageNumber: number;
   bbox?: BoundingBox | null;
+  bboxes?: BoundingBox[] | null;
   documentTitle?: string;
   onAddToNote: (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => void;
   onAddToChat?: (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => void;
@@ -74,6 +76,7 @@ export function ScholarSelectionMenu({
   placement = "top",
   pageNumber,
   bbox,
+  bboxes,
   onAddToNote,
   onAddToChat,
   onAskChat,
@@ -234,6 +237,9 @@ export function ScholarSelectionMenu({
     }
   };
 
+  const resolvedSaveBboxes =
+    bboxes && bboxes.length > 0 ? bboxes : bbox ? [bbox] : null;
+
   const handleSaveTranslationToNote = async () => {
     if (!translatedText || isSavingNote) return;
     setIsSavingNote(true);
@@ -244,6 +250,7 @@ export function ScholarSelectionMenu({
           selectedText,
           pageNumber,
           bbox: bbox ?? null,
+          bboxes: resolvedSaveBboxes,
           highlightColor: selectedColor,
           userNote: `[${targetLang}] ${translatedText}`,
           tags: ["translation"],
@@ -278,6 +285,7 @@ export function ScholarSelectionMenu({
           selectedText,
           pageNumber,
           bbox: bbox ?? null,
+          bboxes: resolvedSaveBboxes,
           highlightColor: selectedColor,
           userNote: "",
           tags: [],
@@ -308,6 +316,7 @@ export function ScholarSelectionMenu({
           selectedText,
           pageNumber,
           bbox: bbox ?? null,
+          bboxes: resolvedSaveBboxes,
           highlightColor: selectedColor,
           userNote: trimmedNote,
           tags,
