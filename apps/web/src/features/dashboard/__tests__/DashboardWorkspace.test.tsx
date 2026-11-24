@@ -668,15 +668,16 @@ describe("DashboardWorkspace URL Synchronization (?view=references)", () => {
     fireEvent.click(screen.getByTestId("new-thread-btn"));
     expect(createSpy).not.toHaveBeenCalled();
 
-    // Once the active session has turns, header switcher creates a pre-attached reading session and navigates
+    // Once an active session has turns, header switcher New Conversation enters Lazy Draft
+    // inside the same Reading project instead of spawning a duplicate Reading session
     rerender(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/reading/session-1"]}>
+        <MemoryRouter initialEntries={["/reading/session-2"]}>
           <DashboardWorkspace
             messages={[
               {
                 id: "m-1",
-                session_id: "session-1",
+                session_id: "session-2",
                 role: "user",
                 content: "Summarize section 3",
                 created_at: "2026-11-21T11:55:00Z",
@@ -688,7 +689,7 @@ describe("DashboardWorkspace URL Synchronization (?view=references)", () => {
             isGenerating={false}
             onStopGeneration={vi.fn()}
             onResetChat={vi.fn()}
-            sessionId="session-1"
+            sessionId="session-2"
             initialAssistantOpen={true}
           />
           <LocationWatcher />
@@ -696,15 +697,14 @@ describe("DashboardWorkspace URL Synchronization (?view=references)", () => {
       </QueryClientProvider>
     );
 
+    expect(screen.getByText("Summarize section 3")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("thread-switcher-trigger"));
     fireEvent.click(screen.getByTestId("new-thread-btn"));
 
     await waitFor(() => {
-      expect(createSpy).toHaveBeenCalledWith({
-        workspace_type: "reading",
-        initial_document_ids: ["doc-1"],
-      });
-      expect(screen.getByTestId("test-location")).toHaveTextContent("/reading/session-fresh-99");
+      expect(createSpy).not.toHaveBeenCalled();
+      expect(screen.getByTestId("chat-empty-state")).toBeInTheDocument();
+      expect(screen.queryByText("Summarize section 3")).not.toBeInTheDocument();
     });
 
     listSpy.mockRestore();

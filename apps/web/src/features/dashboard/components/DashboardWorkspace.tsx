@@ -111,8 +111,8 @@ interface DashboardWorkspaceProps {
   onChangeText: (text: string) => void;
   onSend: (
     text?: string,
-    options?: { quotes?: QueuedQuoteItem[]; images?: File[] }
-  ) => void;
+    options?: { quotes?: QueuedQuoteItem[]; images?: File[]; threadId?: string | null }
+  ) => void | Promise<void>;
   isGenerating: boolean;
   onStopGeneration: () => void;
   onUploadFile?: (file: File) => void;
@@ -1077,6 +1077,9 @@ export function DashboardWorkspace({
   // Reading Sub-Threads State & Switcher (Project -> Sub-threads hierarchy)
   const urlThreadId = searchParams.get("thread")?.trim() || null;
   const [activeThreadId, setActiveThreadId] = useState<string | null>(urlThreadId);
+  const [isDraftNewThread, setIsDraftNewThread] = useState(false);
+  const isDraftNewThreadRef = useRef(false);
+  const creatingThreadPromiseRef = useRef<Promise<string | null> | null>(null);
   const [readingThreads, setReadingThreads] = useState<SessionThreadItem[]>([]);
   const [threadMessages, setThreadMessages] = useState<ChatMessage[] | null>(null);
 
@@ -1084,6 +1087,8 @@ export function DashboardWorkspace({
   useEffect(() => {
     if (prevSessionIdRef.current !== effectiveSessionId) {
       prevSessionIdRef.current = effectiveSessionId;
+      isDraftNewThreadRef.current = false;
+      setIsDraftNewThread(false);
       setActiveThreadId(urlThreadId);
       setReadingThreads([]);
       setThreadMessages(null);
@@ -1096,10 +1101,10 @@ export function DashboardWorkspace({
   }, [activeThreadId]);
 
   useEffect(() => {
-    if (urlThreadId && urlThreadId !== activeThreadId) {
+    if (urlThreadId && urlThreadId !== activeThreadId && !isDraftNewThread) {
       setActiveThreadId(urlThreadId);
     }
-  }, [urlThreadId, activeThreadId]);
+  }, [urlThreadId, activeThreadId, isDraftNewThread]);
 
   const canFetchReadingThreads = Boolean(
     isAssistantOpen &&
@@ -1125,16 +1130,22 @@ export function DashboardWorkspace({
         const localOnly = prev.filter((t) => !fetchedIds.has(t.id));
         return [...localOnly, ...fetchedReadingThreads];
       });
-      if (!activeThreadId) {
+      if (!activeThreadId && !isDraftNewThread) {
         setActiveThreadId(urlThreadId || fetchedReadingThreads[0].id);
       }
     }
-  }, [fetchedReadingThreads, activeThreadId, urlThreadId]);
+  }, [fetchedReadingThreads, activeThreadId, urlThreadId, isDraftNewThread]);
 
   const handleSelectReadingThread = useCallback(
     async (nextThreadId: string) => {
       if (!nextThreadId) return;
+      isDraftNewThreadRef.current = false;
+      setIsDraftNewThread(false);
+      setActiveRightTab("chat");
+      setIsAssistantOpen(true);
+      setMobileActiveView("workspace");
       setActiveThreadId(nextThreadId);
+      useDashboardStore.getState().setActiveReadingThreadId(nextThreadId);
       setSearchParams((prev) => {
         const next = new URLSearchParams(prev);
         next.set("thread", nextThreadId);
@@ -1159,40 +1170,132 @@ export function DashboardWorkspace({
         }
       }
     },
-    [effectiveSessionId, onThreadMessagesSync, setSearchParams]
+    [effectiveSessionId, onThreadMessagesSync, setActiveRightTab, setSearchParams]
   );
 
-  const handleCreateReadingThread = useCallback(async () => {
-    if (!effectiveSessionId || typeof sessionsApi?.createSessionThread !== "function") {
+  const handleCreateReadingThread = useCallback(() => {
+    setActiveRightTab("chat");
+    setIsAssistantOpen(true);
+    setMobileActiveView("workspace");
+    isDraftNewThreadRef.current = true;
+    setIsDraftNewThread(true);
+    setActiveThreadId(null);
+    useDashboardStore.getState().setActiveReadingThreadId(null);
+    if (!effectiveSessionId) {
       onResetChat();
-      return;
     }
-    try {
-      const res = await sessionsApi.createSessionThread(effectiveSessionId);
-      const created =
-        (res as unknown as { data?: SessionThreadItem })?.data ?? (res as SessionThreadItem);
-      if (created?.id) {
-        setReadingThreads((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
-        setActiveThreadId(created.id);
-        if (onThreadMessagesSync) {
-          onThreadMessagesSync([]);
-          setThreadMessages(null);
-        } else {
-          setThreadMessages([]);
+    if (onThreadMessagesSync) {
+      onThreadMessagesSync([]);
+      setThreadMessages(null);
+    } else {
+      setThreadMessages([]);
+    }
+    setSearchParams((prev) => {
+      if (!prev.has("thread")) return prev;
+      const next = new URLSearchParams(prev);
+      next.delete("thread");
+      return next;
+    });
+    setComposerFocusTrigger((n) => n + 1);
+  }, [effectiveSessionId, onResetChat, onThreadMessagesSync, setActiveRightTab, setSearchParams]);
+
+  const handleWorkspaceSend = useCallback(
+    async (
+      text?: string,
+      options?: { quotes?: QueuedQuoteItem[]; images?: File[]; threadId?: string | null }
+    ) => {
+      let resolvedThreadId: string | null | undefined = options?.threadId ?? activeThreadId;
+
+      if (
+        (isDraftNewThreadRef.current || isDraftNewThread || !resolvedThreadId) &&
+        effectiveSessionId &&
+        typeof sessionsApi?.createSessionThread === "function"
+      ) {
+        try {
+          let pending = creatingThreadPromiseRef.current;
+          if (!pending) {
+            pending = sessionsApi
+              .createSessionThread(effectiveSessionId)
+              .then((res) => {
+                const created =
+                  (res as unknown as { data?: SessionThreadItem })?.data ??
+                  (res as SessionThreadItem);
+                if (created?.id) {
+                  setReadingThreads((prev) => [
+                    created,
+                    ...prev.filter((t) => t.id !== created.id),
+                  ]);
+                  return created.id;
+                }
+                return null;
+              })
+              .finally(() => {
+                creatingThreadPromiseRef.current = null;
+              });
+            creatingThreadPromiseRef.current = pending;
+          }
+          const createdId = await pending;
+          if (createdId) {
+            resolvedThreadId = createdId;
+            isDraftNewThreadRef.current = false;
+            setIsDraftNewThread(false);
+            setActiveThreadId(createdId);
+            useDashboardStore.getState().setActiveReadingThreadId(createdId);
+            setThreadMessages(null);
+            queryClient.invalidateQueries({
+              queryKey: ["sessions", effectiveSessionId, "threads"],
+            });
+          }
+        } catch (err) {
+          console.error("Failed to lazily create reading sub-thread:", err);
         }
-        setSearchParams((prev) => {
-          const next = new URLSearchParams(prev);
-          next.set("thread", created.id);
-          return next;
-        });
+      } else if (isDraftNewThreadRef.current || isDraftNewThread) {
+        isDraftNewThreadRef.current = false;
+        setIsDraftNewThread(false);
+        setThreadMessages(null);
+      }
+
+      const sendOptions =
+        resolvedThreadId || options?.quotes || options?.images
+          ? {
+              ...(options ?? {}),
+              ...(resolvedThreadId ? { threadId: resolvedThreadId } : {}),
+            }
+          : undefined;
+
+      // Invoke onSend before mutating URL ?thread= so streaming starts cleanly
+      // before DashboardContainer observes the query-param transition.
+      const sendPromise = sendOptions ? onSend(text, sendOptions) : onSend(text);
+
+      if (resolvedThreadId && urlThreadId !== resolvedThreadId) {
+        setSearchParams(
+          (prev) => {
+            if (prev.get("thread") === resolvedThreadId) return prev;
+            const next = new URLSearchParams(prev);
+            next.set("thread", resolvedThreadId);
+            return next;
+          },
+          { replace: true }
+        );
+      }
+
+      await sendPromise;
+      if (effectiveSessionId) {
         queryClient.invalidateQueries({
           queryKey: ["sessions", effectiveSessionId, "threads"],
         });
       }
-    } catch (err) {
-      console.error("Failed to create reading sub-thread:", err);
-    }
-  }, [effectiveSessionId, onResetChat, onThreadMessagesSync, queryClient, setSearchParams]);
+    },
+    [
+      activeThreadId,
+      isDraftNewThread,
+      effectiveSessionId,
+      urlThreadId,
+      onSend,
+      queryClient,
+      setSearchParams,
+    ]
+  );
 
   const handleRenameReadingThread = useCallback(
     async (threadId: string, newTitle: string) => {
@@ -1292,62 +1395,9 @@ export function DashboardWorkspace({
   }, [readingThreads, recentPaperChats]);
 
   const displayedMessages = useMemo(
-    () => threadMessages ?? messages,
-    [messages, threadMessages]
+    () => (isDraftNewThread ? [] : threadMessages ?? messages),
+    [isDraftNewThread, messages, threadMessages]
   );
-
-  const handleStartFreshThread = useCallback(async () => {
-    if (messages.length === 0 && effectiveSessionId) {
-      return;
-    }
-
-    const docIdsToAttach =
-      isRealDocument && activeDocumentId
-        ? [
-            activeDocumentId,
-            ...effectiveOpenIds.filter(
-              (id) => id && id !== "doc-default" && id !== activeDocumentId
-            ),
-          ]
-        : effectiveOpenIds.filter((id) => id && id !== "doc-default");
-
-    if (docIdsToAttach.length === 0 && !effectiveSessionId) {
-      onResetChat();
-      return;
-    }
-
-    if (typeof sessionsApi?.createSession !== "function") {
-      onResetChat();
-      return;
-    }
-
-    try {
-      const created = await sessionsApi.createSession({
-        workspace_type: "reading",
-        initial_document_ids: docIdsToAttach.length > 0 ? docIdsToAttach : undefined,
-      });
-      const newSessionId = created?.data?.id;
-      if (newSessionId) {
-        useWorkspaceStore.getState().setSession(newSessionId);
-        queryClient.invalidateQueries({ queryKey: ["sessions"] });
-        queryClient.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
-        navigate(`/reading/${newSessionId}`);
-      }
-    } catch (err) {
-      console.error("Failed to create fresh reading thread:", err);
-      showToast("error", "Không thể tạo cuộc trò chuyện mới. Vui lòng thử lại.");
-    }
-  }, [
-    isRealDocument,
-    activeDocumentId,
-    effectiveOpenIds,
-    effectiveSessionId,
-    messages.length,
-    onResetChat,
-    queryClient,
-    navigate,
-    showToast,
-  ]);
 
   const isResolvingDocument = Boolean(
     isLoadingDocs ||
@@ -2014,50 +2064,48 @@ export function DashboardWorkspace({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {activeRightTab === "chat" && (
-              <>
-                <button
-                  type="button"
-                  data-testid="reading-new-thread-btn"
-                  onClick={() => {
-                    void handleCreateReadingThread();
-                  }}
-                  className="inline-flex items-center justify-center h-7 px-2 rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white/90 dark:bg-[#252320] hover:bg-coral-500/10 hover:border-coral-500/40 text-xs font-sans font-medium text-coral-600 dark:text-coral-400 transition-colors cursor-pointer shrink-0"
-                >
-                  <span>+ New Chat</span>
-                </button>
+            <button
+              type="button"
+              data-testid="reading-new-thread-btn"
+              onClick={() => {
+                handleCreateReadingThread();
+              }}
+              className="inline-flex items-center justify-center h-7 px-2 rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white/90 dark:bg-[#252320] hover:bg-coral-500/10 hover:border-coral-500/40 text-xs font-sans font-medium text-coral-600 dark:text-coral-400 transition-colors cursor-pointer shrink-0"
+            >
+              <span>+ New Chat</span>
+            </button>
 
-                <WorkspaceThreadSwitcher
-                  threads={
-                    readingThreads.length > 0
-                      ? readingThreads.map((t) => ({
-                          id: t.id,
-                          title: t.title,
-                          updatedAt: t.updated_at,
-                          messageCount: t.turn_count,
-                          workspaceType: "reading",
-                        }))
-                      : paperThreads
-                  }
-                  activeThreadId={activeThreadId || effectiveSessionId || null}
-                  onSelectThread={(threadId) => {
-                    if (readingThreads.some((t) => t.id === threadId)) {
-                      void handleSelectReadingThread(threadId);
-                    } else if (threadId && threadId !== effectiveSessionId) {
-                      navigate(`/reading/${threadId}`);
-                    }
-                  }}
-                  onNewThread={handleStartFreshThread}
-                  onRenameThread={handleRenameReadingThread}
-                  onDeleteThread={handleDeleteReadingThread}
-                  isLoading={isLoadingPaperSessions}
-                  newThreadLabel="New Conversation"
-                  placeholder="Chat History"
-                  triggerVariant="icon"
-                  popoverAlign="right"
-                />
-              </>
-            )}
+            <WorkspaceThreadSwitcher
+              threads={
+                readingThreads.length > 0
+                  ? readingThreads.map((t) => ({
+                      id: t.id,
+                      title: t.title,
+                      updatedAt: t.updated_at,
+                      messageCount: t.turn_count,
+                      workspaceType: "reading",
+                    }))
+                  : paperThreads
+              }
+              activeThreadId={
+                isDraftNewThread ? null : activeThreadId || effectiveSessionId || null
+              }
+              onSelectThread={(threadId) => {
+                if (readingThreads.some((t) => t.id === threadId)) {
+                  void handleSelectReadingThread(threadId);
+                } else if (threadId && threadId !== effectiveSessionId) {
+                  navigate(`/reading/${threadId}`);
+                }
+              }}
+              onNewThread={handleCreateReadingThread}
+              onRenameThread={handleRenameReadingThread}
+              onDeleteThread={handleDeleteReadingThread}
+              isLoading={isLoadingPaperSessions}
+              newThreadLabel="New Conversation"
+              placeholder="Chat History"
+              triggerVariant="icon"
+              popoverAlign="right"
+            />
 
             {/* Close Panel Button (✕) */}
             <button
@@ -2146,7 +2194,7 @@ export function DashboardWorkspace({
                         data-testid={`empty-hint-chip-${idx}`}
                         onClick={() => {
                           onChangeText(item.prompt);
-                          onSend(item.prompt);
+                          void handleWorkspaceSend(item.prompt);
                         }}
                         className="flex items-center gap-2 p-2.5 rounded-xl border border-[#e5dfd4] dark:border-[#38332c] bg-white dark:bg-[#201e1a] hover:border-coral-500/60 hover:bg-coral-500/5 transition-all cursor-pointer shadow-2xs text-left group active:scale-95 select-none"
                       >
@@ -2337,7 +2385,7 @@ export function DashboardWorkspace({
                                 message.id
                               );
                               if (precedingPrompt) {
-                                onSend(precedingPrompt);
+                                void handleWorkspaceSend(precedingPrompt);
                               }
                             }}
                             extraActions={
@@ -2442,7 +2490,9 @@ export function DashboardWorkspace({
               <DashboardChatInputBox
                 inputText={inputText}
                 onChangeText={onChangeText}
-                onSend={onSend}
+                onSend={(text, options) => {
+                  void handleWorkspaceSend(text, options);
+                }}
                 isGenerating={isGenerating}
                 onUploadFile={onUploadFile}
                 focusTrigger={composerFocusTrigger}

@@ -175,13 +175,13 @@ describe("DashboardAlphaXivLayout", () => {
 
     fireEvent.click(screen.getByTestId("edge-dock-notes-btn"));
     expect(screen.getByTestId("assistant-header")).toHaveTextContent("Notes");
-    expect(screen.queryByTestId("reading-new-thread-btn")).toBeNull();
+    expect(screen.getByTestId("reading-new-thread-btn")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("edge-dock-info-btn"));
     expect(screen.getByTestId("assistant-header")).toHaveTextContent("Overview");
-    expect(screen.queryByTestId("reading-new-thread-btn")).toBeNull();
+    expect(screen.getByTestId("reading-new-thread-btn")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("edge-dock-assistant-btn"));
+    fireEvent.click(screen.getByTestId("reading-new-thread-btn"));
     expect(screen.getByTestId("assistant-header")).toHaveTextContent("Assistant");
     expect(screen.getByTestId("reading-new-thread-btn")).toBeInTheDocument();
   });

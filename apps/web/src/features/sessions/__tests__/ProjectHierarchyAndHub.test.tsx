@@ -445,10 +445,19 @@ describe("Project -> Sub-threads Hierarchy: Taskbar, /sessions Hub, and /reading
       );
     });
 
-    // Click + New Chat button
+    // Click + New Chat button -> enters Lazy Draft with 0 API calls until first message send
     const newThreadBtn = screen.getByTestId("reading-new-thread-btn");
     expect(newThreadBtn).toBeInTheDocument();
     fireEvent.click(newThreadBtn);
+
+    await waitFor(() => {
+      expect(createThreadSpy).not.toHaveBeenCalled();
+      expect(useDashboardStore.getState().activeReadingThreadId).toBeNull();
+      expect(screen.getByTestId("location-display").textContent).not.toContain("thread=");
+    });
+
+    // Sending a prompt lazily creates/binds the fresh thread
+    fireEvent.click(screen.getByTestId("empty-hint-chip-0"));
 
     await waitFor(() => {
       expect(createThreadSpy).toHaveBeenCalledWith("session-read-1");
@@ -640,13 +649,13 @@ describe("Project -> Sub-threads Hierarchy: Taskbar, /sessions Hub, and /reading
       expect(screen.getByText("Socratic Reading Companion")).toBeInTheDocument();
       expect(screen.queryByText("Beta thread answer")).not.toBeInTheDocument();
       expect(screen.queryByText("Old parent thread question")).not.toBeInTheDocument();
-      expect(useDashboardStore.getState().activeReadingThreadId).toBe("thread-gamma");
+      expect(useDashboardStore.getState().activeReadingThreadId).toBeNull();
     });
 
-    // Sending / generating in new thread must also NOT revert to stale parent messages
+    // Sending / generating in new Lazy Draft thread must also NOT revert to stale parent messages
     rerender(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/reading/session-read-1?thread=thread-gamma"]}>
+        <MemoryRouter initialEntries={["/reading/session-read-1"]}>
           <DashboardWorkspace
             messages={oldMessages}
             inputText=""

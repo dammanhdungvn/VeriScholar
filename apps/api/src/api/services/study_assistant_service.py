@@ -595,7 +595,49 @@ class StudyAssistantService:
         user_id: UUID,
         title: str | None = None,
     ) -> StudyThreadResponse:
-        """Create a new Study Studio chat thread with default title 'New Study Chat'."""
+        """Create a new Study Studio chat thread with default title 'New Study Chat'.
+
+        When no explicit non-placeholder custom title is provided, reuses the most recent
+        existing 0-message placeholder-titled thread for this user instead of inserting
+        duplicate empty rows.
+        """
+        has_custom_title = bool(title and title.strip() and not is_placeholder_thread_title(title))
+        if not has_custom_title:
+            existing_stmt = (
+                select(ResearchSessionModel)
+                .where(
+                    ResearchSessionModel.user_id == user_id,
+                    ResearchSessionModel.workspace_type == "notes",
+                    ResearchSessionModel.is_archived.is_(False),
+                )
+                .order_by(
+                    ResearchSessionModel.updated_at.desc(),
+                    ResearchSessionModel.created_at.desc(),
+                )
+            )
+            existing_threads = list((await self.db.execute(existing_stmt)).scalars().all())
+            if existing_threads:
+                thread_ids = [t.id for t in existing_threads]
+                counts_stmt = (
+                    select(StudyMessageModel.thread_id, func.count(StudyMessageModel.id))
+                    .where(
+                        StudyMessageModel.user_id == user_id,
+                        StudyMessageModel.thread_id.in_(thread_ids),
+                    )
+                    .group_by(StudyMessageModel.thread_id)
+                )
+                msg_counts = {
+                    tid: int(cnt) for tid, cnt in (await self.db.execute(counts_stmt)).all()
+                }
+                for candidate in existing_threads:
+                    if msg_counts.get(candidate.id, 0) == 0 and is_placeholder_thread_title(
+                        candidate.title
+                    ):
+                        candidate.updated_at = datetime.now(UTC)
+                        await self.db.commit()
+                        await self.db.refresh(candidate)
+                        return self._to_thread_response(candidate, message_count=0)
+
         clean_title = (title or "").strip()[:255] or DEFAULT_THREAD_TITLES["notes"]
         thread = ResearchSessionModel(
             id=uuid4(),

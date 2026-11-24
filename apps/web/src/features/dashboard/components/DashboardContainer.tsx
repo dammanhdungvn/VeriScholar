@@ -118,12 +118,17 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
         loadedSessionIdRef.current !== routeSessionId ||
         loadedThreadIdRef.current !== urlThreadId
       ) {
+        const isSameSession = loadedSessionIdRef.current === routeSessionId;
         loadedSessionIdRef.current = routeSessionId;
         loadedThreadIdRef.current = urlThreadId;
         selectSession(routeSessionId);
         setSession(routeSessionId);
         setStatus("completed", 100);
-        loadExistingSession(routeSessionId, urlThreadId);
+        // Do not reload old thread messages when clearing ?thread= into Lazy Draft
+        // or while actively streaming a first message into a newly bound thread.
+        if (!(isSameSession && (urlThreadId === null || isGenerating))) {
+          loadExistingSession(routeSessionId, urlThreadId);
+        }
       }
       return;
     }
@@ -163,6 +168,7 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
     deepLinkDocId,
     parsedDeepLinkPage,
     activeSessionId,
+    isGenerating,
     selectSession,
     setSession,
     setDocument,

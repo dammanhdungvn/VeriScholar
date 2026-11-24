@@ -48,6 +48,7 @@ from api.services.thread_title_service import (
     DEFAULT_THREAD_TITLES,
     format_reading_session_title,
     is_generic_reading_session_title,
+    is_placeholder_thread_title,
 )
 from core.domain.entities.reference import (
     ExtractedReference,
@@ -721,9 +722,62 @@ class SessionService:
         user_id: UUID,
         title: str | None = None,
     ) -> SessionThreadItem:
-        """Create a new conversation sub-thread inside a Reading Project."""
+        """Create a new conversation sub-thread inside a Reading Project.
+
+        When no explicit non-placeholder custom title is provided, reuses the most recent
+        existing 0-turn placeholder-titled thread for this session instead of inserting
+        duplicate empty rows.
+        """
         await self._get_owned_session_or_404(session_id, user_id)
         await self.ensure_default_thread(session_id, user_id)
+
+        has_custom_title = bool(title and title.strip() and not is_placeholder_thread_title(title))
+        if not has_custom_title:
+            existing_stmt = (
+                select(SessionThreadModel)
+                .where(
+                    SessionThreadModel.session_id == session_id,
+                    SessionThreadModel.user_id == user_id,
+                )
+                .order_by(
+                    SessionThreadModel.updated_at.desc(),
+                    SessionThreadModel.created_at.desc(),
+                )
+            )
+            existing_threads = list((await self.db.execute(existing_stmt)).scalars().all())
+            if existing_threads:
+                thread_ids = [t.id for t in existing_threads]
+                counts_stmt = (
+                    select(SessionTurnModel.thread_id, func.count(SessionTurnModel.id))
+                    .where(
+                        SessionTurnModel.session_id == session_id,
+                        SessionTurnModel.thread_id.in_(thread_ids),
+                    )
+                    .group_by(SessionTurnModel.thread_id)
+                )
+                turn_counts = {
+                    tid: int(cnt)
+                    for tid, cnt in (await self.db.execute(counts_stmt)).all()
+                    if tid is not None
+                }
+                for candidate in existing_threads:
+                    if turn_counts.get(candidate.id, 0) == 0 and is_placeholder_thread_title(
+                        candidate.title
+                    ):
+                        candidate.updated_at = datetime.now(UTC)
+                        await self.db.commit()
+                        await self.db.refresh(candidate)
+                        return SessionThreadItem(
+                            id=candidate.id,
+                            session_id=session_id,
+                            title=candidate.title,
+                            turn_count=0,
+                            last_message_preview=None,
+                            is_archived=False,
+                            target_route=f"/reading/{session_id}?thread={candidate.id}",
+                            created_at=candidate.created_at,
+                            updated_at=candidate.updated_at,
+                        )
 
         resolved_title = (
             title.strip()[:255] if title and title.strip() else DEFAULT_THREAD_TITLES["reading_sub"]
