@@ -44,6 +44,7 @@ logger = structlog.get_logger("api.services.study_assistant")
 DEFAULT_STUDY_MODEL = "gpt-6-luna"
 MAX_LAYER2_CHUNKS = 6
 MAX_CANDIDATE_CHUNKS = 240
+MIN_CANDIDATE_CHUNKS_PER_DOC = 24
 MAX_HISTORY_MESSAGES = 10
 
 _TOKEN_RE = re.compile(
@@ -730,17 +731,37 @@ class StudyAssistantService:
         if not valid_owned_doc_ids:
             return context
 
-        chunks_stmt = (
-            select(DocumentChunkModel)
+        per_doc_cap = max(
+            MIN_CANDIDATE_CHUNKS_PER_DOC,
+            MAX_CANDIDATE_CHUNKS // max(1, len(valid_owned_doc_ids)),
+        )
+        ranked_chunk_ids = (
+            select(
+                DocumentChunkModel.id.label("chunk_id"),
+                func.row_number()
+                .over(
+                    partition_by=DocumentChunkModel.document_id,
+                    order_by=DocumentChunkModel.chunk_index.asc(),
+                )
+                .label("doc_row_num"),
+            )
             .where(
                 DocumentChunkModel.user_id == user_id,
                 DocumentChunkModel.document_id.in_(valid_owned_doc_ids),
             )
+            .subquery()
+        )
+        chunks_stmt = (
+            select(DocumentChunkModel)
+            .join(
+                ranked_chunk_ids,
+                DocumentChunkModel.id == ranked_chunk_ids.c.chunk_id,
+            )
+            .where(ranked_chunk_ids.c.doc_row_num <= per_doc_cap)
             .order_by(
                 DocumentChunkModel.document_id.asc(),
                 DocumentChunkModel.chunk_index.asc(),
             )
-            .limit(MAX_CANDIDATE_CHUNKS)
         )
         candidate_chunks = list((await db.execute(chunks_stmt)).scalars().all())
         if not candidate_chunks:
@@ -1016,6 +1037,15 @@ class StudyAssistantService:
                 },
             )
         except Exception as exc:
+            try:
+                await self.db.rollback()
+            except Exception as rollback_exc:
+                logger.warning(
+                    "study_assistant_stream_rollback_failed",
+                    user_id=str(user_id),
+                    thread_id=str(thread_id),
+                    error=str(rollback_exc),
+                )
             logger.exception(
                 "study_assistant_stream_failed",
                 user_id=str(user_id),

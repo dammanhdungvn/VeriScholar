@@ -597,3 +597,188 @@ async def test_study_thread_crud_and_cross_user_isolation(
         headers=auth_headers,
     )
     assert after_del.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_study_assistant_multi_paper_layer2_does_not_starve_later_papers(
+    db_session: AsyncSession,
+    current_user: UserModel,
+) -> None:
+    """Paper 2 and Paper 3 are not starved when Paper 1 has > 240 chunks and sorts first by UUID."""
+    doc_ids = sorted([uuid4(), uuid4(), uuid4()])
+    doc_1 = DocumentModel(
+        id=doc_ids[0],
+        user_id=current_user.id,
+        filename="long_survey.pdf",
+        title="Long Transformer Survey",
+        authors=["Alice"],
+        publication_year=2023,
+        content_hash=f"hash_{uuid4().hex[:12]}",
+        file_size_bytes=65536,
+        status="ready",
+        is_persistent=True,
+    )
+    doc_2 = DocumentModel(
+        id=doc_ids[1],
+        user_id=current_user.id,
+        filename="speculative_decoding.pdf",
+        title="Fast Inference via Speculative Decoding",
+        authors=["Yaniv Leviathan"],
+        publication_year=2023,
+        content_hash=f"hash_{uuid4().hex[:12]}",
+        file_size_bytes=8192,
+        status="ready",
+        is_persistent=True,
+    )
+    doc_3 = DocumentModel(
+        id=doc_ids[2],
+        user_id=current_user.id,
+        filename="rope_scaling.pdf",
+        title="RoPE Rotary Frequency Interpolation",
+        authors=["Jianlin Su"],
+        publication_year=2024,
+        content_hash=f"hash_{uuid4().hex[:12]}",
+        file_size_bytes=8192,
+        status="ready",
+        is_persistent=True,
+    )
+    db_session.add_all([doc_1, doc_2, doc_3])
+    await db_session.flush()
+
+    # Paper 1 has 260 chunks (> MAX_CANDIDATE_CHUNKS=240) and sorts first by document_id
+    paper1_chunks = [
+        DocumentChunkModel(
+            id=uuid4(),
+            user_id=current_user.id,
+            document_id=doc_1.id,
+            chunk_index=i,
+            page_number=(i // 4) + 1,
+            content=f"Background survey paragraph {i} covering general neural architectures.",
+            bounding_boxes=[[72.0, 100.0, 500.0, 140.0]],
+            token_count=12,
+        )
+        for i in range(260)
+    ]
+    paper2_chunk = DocumentChunkModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        document_id=doc_2.id,
+        chunk_index=0,
+        page_number=2,
+        content=(
+            "Speculative Decoding drafts K tokens with a small model and verifies them in "
+            "parallel using rejection sampling to guarantee identical target distribution."
+        ),
+        bounding_boxes=[[72.0, 150.0, 520.0, 200.0]],
+        token_count=26,
+    )
+    paper3_chunk = DocumentChunkModel(
+        id=uuid4(),
+        user_id=current_user.id,
+        document_id=doc_3.id,
+        chunk_index=0,
+        page_number=5,
+        content=(
+            "RoPE rotary frequency interpolation rescales positional angles to extend context "
+            "windows cleanly beyond pretraining length."
+        ),
+        bounding_boxes=[[72.0, 220.0, 520.0, 270.0]],
+        token_count=22,
+    )
+    db_session.add_all([*paper1_chunks, paper2_chunk, paper3_chunk])
+
+    notes = [
+        ResearchNoteModel(
+            id=uuid4(),
+            user_id=current_user.id,
+            document_id=doc_1.id,
+            selected_text="Survey overview of Transformer efficiency",
+            user_note="Baseline taxonomy",
+            page_number=1,
+            bounding_boxes=[],
+            tags=["survey"],
+            frozen_snapshot={"document_title": doc_1.title},
+            is_source_detached=False,
+        ),
+        ResearchNoteModel(
+            id=uuid4(),
+            user_id=current_user.id,
+            document_id=doc_2.id,
+            selected_text="Rejection sampling verifies drafted tokens losslessly",
+            user_note="Compare latency speedups",
+            page_number=2,
+            bounding_boxes=[],
+            tags=["decoding"],
+            frozen_snapshot={"document_title": doc_2.title},
+            is_source_detached=False,
+        ),
+        ResearchNoteModel(
+            id=uuid4(),
+            user_id=current_user.id,
+            document_id=doc_3.id,
+            selected_text="Frequency interpolation extends RoPE context length",
+            user_note="Long-context scaling",
+            page_number=5,
+            bounding_boxes=[],
+            tags=["rope"],
+            frozen_snapshot={"document_title": doc_3.title},
+            is_source_detached=False,
+        ),
+    ]
+    db_session.add_all(notes)
+    await db_session.commit()
+
+    service = StudyAssistantService(db=db_session)
+    context = await service._retrieve_dual_layer_context(
+        db=db_session,
+        user_id=current_user.id,
+        query="Compare Speculative Decoding rejection sampling and RoPE rotary frequency interpolation",
+        selected_note_ids=[str(n.id) for n in notes],
+    )
+
+    cited_doc_ids = {attr["document_id"] for attr in context.source_attributions}
+    assert str(doc_2.id) in cited_doc_ids
+    assert str(doc_3.id) in cited_doc_ids
+
+
+@pytest.mark.asyncio
+async def test_study_assistant_stream_calls_db_rollback_on_exception(
+    db_session: AsyncSession,
+    current_user: UserModel,
+) -> None:
+    """When streaming raises an exception, db.rollback() is called and error SSE frame is emitted."""
+    failing_client = SimpleNamespace(
+        responses=SimpleNamespace(
+            create=AsyncMock(side_effect=RuntimeError("Upstream Responses API failure"))
+        )
+    )
+    service = StudyAssistantService(db=db_session, openai_client=failing_client)
+    thread = await service.create_thread(user_id=current_user.id)
+
+    rollback_spy = AsyncMock(wraps=db_session.rollback)
+    with patch.object(db_session, "rollback", rollback_spy):
+        raw_events = [
+            chunk
+            async for chunk in service.stream_message(
+                user_id=current_user.id,
+                thread_id=thread.id,
+                payload=StudyChatStreamRequest(message="Trigger failure path"),
+            )
+        ]
+
+    parsed = _parse_sse_events(raw_events)
+    error_events = [data for name, data in parsed if name == "error"]
+    assert len(error_events) == 1
+    assert error_events[0]["code"] == "STUDY_STREAM_FAILED"
+    assert rollback_spy.await_count == 1
+
+
+def test_get_study_assistant_service_wires_embedding_service() -> None:
+    """FastAPI dependency wires embedding_service into StudyAssistantService."""
+    from api.v1.endpoints.study import get_study_assistant_service
+
+    fake_db = SimpleNamespace()
+    fake_embedding = SimpleNamespace(get_embedding=AsyncMock())
+    svc = get_study_assistant_service(db=fake_db, embedding_service=fake_embedding)  # type: ignore[arg-type]
+    assert svc.db is fake_db
+    assert svc.embedding_service is fake_embedding

@@ -6,7 +6,7 @@ from uuid import UUID
 
 from api.db.models.user import UserModel
 from api.db.session import get_db
-from api.deps import get_current_user
+from api.deps import get_current_user, get_embedding_service
 from api.schemas.envelope import SingleResponseEnvelope
 from api.schemas.error import ErrorResponse
 from api.schemas.study import (
@@ -25,6 +25,7 @@ from api.schemas.study import (
     StudyThreadResponse,
     StudyThreadUpdateRequest,
 )
+from api.services.embedding_service import EmbeddingService
 from api.services.study_assistant_service import StudyAssistantService
 from api.services.study_lesson_service import StudyLessonService
 from fastapi import APIRouter, Depends, Query, Response, status
@@ -43,9 +44,10 @@ def get_study_lesson_service(
 
 def get_study_assistant_service(
     db: AsyncSession = Depends(get_db),
+    embedding_service: EmbeddingService | None = Depends(get_embedding_service),
 ) -> StudyAssistantService:
     """Dependency providing StudyAssistantService bound to request database session."""
-    return StudyAssistantService(db=db)
+    return StudyAssistantService(db=db, embedding_service=embedding_service)
 
 
 # ==============================================================================
