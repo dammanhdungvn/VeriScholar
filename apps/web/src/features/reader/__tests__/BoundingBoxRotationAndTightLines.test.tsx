@@ -234,6 +234,49 @@ describe("Wave 4.5 Task 1: Rotation-Aware & Per-Line Tight Bounding Box Engine",
     expect(canonicalBoxes[0][4]).toBe(1);
   });
 
+  it("filters vertical multi-line wrapper rects on 90° rotated pages and keeps tight canonical per-line boxes", () => {
+    const rotatedPageEl = {
+      getBoundingClientRect: () => ({
+        left: 0,
+        top: 0,
+        right: 1000,
+        bottom: 1000,
+        width: 1000,
+        height: 1000,
+      }),
+      querySelector: () => null,
+    } as unknown as HTMLElement;
+
+    // On a 90° rotated page (x' = 1 - y, y' = x):
+    // - Canonical line 1 (y: 0.20..0.22): spans x: 0.10..0.30 & x: 0.31..0.60 -> x': 780..800, y': 100..300 & 310..600
+    // - Canonical line 2 (y: 0.24..0.26): short span x: 0.10..0.25 -> x': 740..760, y': 100..250
+    // - Vertical multi-line wrapper enclosing both lines -> x': 740..800 (width 60), y': 100..600 (height 500)
+    const rotatedMultiLineRects = [
+      { left: 740, top: 100, right: 800, bottom: 600, width: 60, height: 500 },
+      { left: 780, top: 100, right: 800, bottom: 300, width: 20, height: 200 },
+      { left: 780, top: 310, right: 800, bottom: 600, width: 20, height: 290 },
+      { left: 740, top: 100, right: 760, bottom: 250, width: 20, height: 150 },
+    ];
+
+    const rotatedRange = {
+      getClientRects: () => rotatedMultiLineRects as unknown as DOMRectList,
+      getBoundingClientRect: () => ({
+        left: 740,
+        top: 100,
+        right: 800,
+        bottom: 600,
+        width: 60,
+        height: 500,
+      }),
+    } as unknown as Range;
+
+    const boxes = calculateSelectionBoundingBoxes(rotatedRange, rotatedPageEl, 2, 90);
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]).toEqual([0.1, 0.2, 0.6, 0.22, 2]);
+    expect(boxes[1]).toEqual([0.1, 0.24, 0.25, 0.26, 2]);
+    expect(boxes[1][2]).toBeLessThan(boxes[0][2]);
+  });
+
   it("test_pdf_page_canvas_and_bbox_layer_apply_rotationDeg_to_overlays_and_hit_testing", async () => {
     const canonicalBox: BoundingBox = [0.1765, 0.7542, 0.824, 0.8683, 1];
     const onHighlightClick = vi.fn();

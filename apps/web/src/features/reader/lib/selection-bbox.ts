@@ -17,32 +17,38 @@ interface CanonicalFragment {
   y1: number;
 }
 
-function filterWrapperRects(rects: RectLike[], pageRect: RectLike): RectLike[] {
-  if (rects.length <= 1) {
-    return rects;
+function filterCanonicalWrapperRects(fragments: CanonicalFragment[]): CanonicalFragment[] {
+  if (fragments.length <= 1) {
+    return fragments;
   }
 
-  const sortedHeights = rects.map((r) => r.height).sort((a, b) => a - b);
+  const sortedHeights = fragments
+    .map((f) => f.y1 - f.y0)
+    .sort((a, b) => a - b);
   const medianHeight = sortedHeights[Math.floor(sortedHeights.length / 2)] || 0;
+  const enclosureEps = 0.004;
 
-  const filtered = rects.filter((rect, idx) => {
-    const coversMostOfPage =
-      rect.width > pageRect.width * 0.85 && rect.height > pageRect.height * 0.5;
+  const filtered = fragments.filter((frag, idx) => {
+    const width = frag.x1 - frag.x0;
+    const height = frag.y1 - frag.y0;
+
+    const coversMostOfPage = width > 0.85 && height > 0.5;
     if (coversMostOfPage) {
       return false;
     }
 
-    if (medianHeight > 0 && rect.height > medianHeight * 2.5) {
+    if (medianHeight > 0 && height > medianHeight * 2.5) {
       let enclosedCount = 0;
-      for (let j = 0; j < rects.length; j += 1) {
+      for (let j = 0; j < fragments.length; j += 1) {
         if (j === idx) continue;
-        const other = rects[j];
+        const other = fragments[j];
+        const otherHeight = other.y1 - other.y0;
         if (
-          other.left >= rect.left - 2 &&
-          other.right <= rect.right + 2 &&
-          other.top >= rect.top - 2 &&
-          other.bottom <= rect.bottom + 2 &&
-          other.height < rect.height * 0.65
+          other.x0 >= frag.x0 - enclosureEps &&
+          other.x1 <= frag.x1 + enclosureEps &&
+          other.y0 >= frag.y0 - enclosureEps &&
+          other.y1 <= frag.y1 + enclosureEps &&
+          otherHeight < height * 0.65
         ) {
           enclosedCount += 1;
           if (enclosedCount >= 2) {
@@ -55,7 +61,7 @@ function filterWrapperRects(rects: RectLike[], pageRect: RectLike): RectLike[] {
     return true;
   });
 
-  return filtered.length > 0 ? filtered : rects;
+  return filtered.length > 0 ? filtered : fragments;
 }
 
 function isSameVisualLine(a: CanonicalFragment, b: CanonicalFragment): boolean {
@@ -102,11 +108,9 @@ export function calculateSelectionBoundingBoxes(
   const normalizedPage = Math.max(1, detectedPage);
 
   // Extract valid individual line rects from range, filtering degenerate < 1px fragments
-  const rawClientRects: RectLike[] = Array.from(range.getClientRects?.() ?? []).filter(
+  let workingRects: RectLike[] = Array.from(range.getClientRects?.() ?? []).filter(
     (r) => r.width >= 1 && r.height >= 1
   );
-
-  let workingRects = filterWrapperRects(rawClientRects, pageRect);
 
   if (workingRects.length === 0) {
     const bounding = range.getBoundingClientRect?.();
@@ -117,7 +121,7 @@ export function calculateSelectionBoundingBoxes(
   }
 
   // Normalize relative to display pageRect, clip to [0..1], and unrotate into canonical 0° space
-  const canonicalFragments: CanonicalFragment[] = [];
+  const rawCanonicalFragments: CanonicalFragment[] = [];
   for (const rect of workingRects) {
     const rawX0 = (rect.left - pageRect.left) / pageRect.width;
     const rawY0 = (rect.top - pageRect.top) / pageRect.height;
@@ -139,9 +143,11 @@ export function calculateSelectionBoundingBoxes(
     );
 
     if (cx1 - cx0 > 1e-6 && cy1 - cy0 > 1e-6) {
-      canonicalFragments.push({ x0: cx0, y0: cy0, x1: cx1, y1: cy1 });
+      rawCanonicalFragments.push({ x0: cx0, y0: cy0, x1: cx1, y1: cy1 });
     }
   }
+
+  const canonicalFragments = filterCanonicalWrapperRects(rawCanonicalFragments);
 
   if (canonicalFragments.length === 0) {
     return [];
