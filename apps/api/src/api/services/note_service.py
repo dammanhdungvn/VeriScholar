@@ -137,29 +137,13 @@ def _extract_grounded_excerpt(content: str, min_len: int = 160, max_len: int = 4
 
 
 def _derive_seed_tags(folder_name: str | None, title: str | None) -> list[str]:
-    """Build deduplicated lowercase tags from folder slug and key title terms."""
-    tags: list[str] = ["auto-seeded"]
-    seen: set[str] = {"auto-seeded"}
-
+    """Build clean lowercase folder tag only; never emit '#auto-seeded' or title-word spam."""
+    del title  # Intentionally unused: never inject noisy title-word hashtags
     if folder_name and folder_name.strip():
         slug = re.sub(r"[\W_]+", "-", folder_name.strip().lower(), flags=re.UNICODE).strip("-")
-        if slug and slug not in seen:
-            seen.add(slug)
-            tags.append(slug)
-
-    if title and title.strip():
-        keyword_count = 0
-        for word in re.findall(r"[^\W_]+", title.lower(), flags=re.UNICODE):
-            if len(word) < 3 or word in _TAG_STOPWORDS or word.isdigit():
-                continue
-            if word not in seen:
-                seen.add(word)
-                tags.append(word)
-                keyword_count += 1
-                if keyword_count >= 3:
-                    break
-
-    return tags
+        if slug and slug != "auto-seeded":
+            return [slug]
+    return []
 
 
 def _build_document_snapshot(
@@ -914,16 +898,22 @@ class NoteService:
             )
         )
         developer_prompt = (
-            "You are VeriScholar's Academic Note Refiner. Restructure and polish the "
-            "researcher's rough draft reflection into clear, coherent academic prose or "
-            "concise bullet points.\n"
+            "You are VeriScholar's Academic Note Refiner. Polish and clarify the "
+            "researcher's rough draft note by grounding strictly in BOTH the "
+            "Researcher Draft Note AND the Selected Paper Excerpt.\n"
             "Rules:\n"
             f"1. {lang_directive}\n"
-            "2. Strictly preserve every technical claim, mathematical symbol, and "
-            "variable from the draft note.\n"
-            "3. Use the quoted paper excerpt only as grounding context; never fabricate "
-            "claims absent from the draft.\n"
-            "4. Return only the refined note text without meta-commentary."
+            "2. Preserve the researcher's core intent, critique, and every technical "
+            "claim from the draft note.\n"
+            "3. Clarify fragmented phrasing into clear, logical academic structure: "
+            "use a concise takeaway for brief notes, or structured micro-bullets "
+            "(**Core Idea**, **Mechanism**, **Takeaway**) for dense multi-point notes.\n"
+            "4. Restore exact technical terminology, variable names, and mathematical "
+            "symbols that explicitly appear in the Selected Paper Excerpt whenever the "
+            "draft abbreviates or paraphrases them vaguely.\n"
+            "5. Strictly forbid inventing external claims, citations, or facts absent "
+            "from both the draft note and the Selected Paper Excerpt.\n"
+            "6. Return only the refined note text without meta-commentary."
         )
         user_prompt = (
             f"Selected Paper Excerpt:\n{req.selected_text.strip() or '(none)'}\n\n"

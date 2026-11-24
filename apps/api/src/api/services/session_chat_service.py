@@ -44,8 +44,15 @@ from api.services.ai_tracing_service import (
 )
 from api.services.embedding_service import EmbeddingService
 from api.services.feedback_service import FeedbackService, build_retry_system_directive
-from api.services.openai_client_factory import create_async_openai_client
+from api.services.openai_client_factory import (
+    create_async_openai_client,
+    resolve_user_async_openai_client,
+)
 from api.services.semantic_reranker_service import SemanticRerankerService
+from api.services.thread_title_service import (
+    generate_concise_thread_title,
+    is_placeholder_thread_title,
+)
 from api.services.visual_inspection_service import (
     execute_vision_extraction,
     render_pdf_page_to_png_base64,
@@ -4473,6 +4480,7 @@ class SessionChatService:
             target_doc_ids = list(docs_res.scalars().all()) if docs_res else []
 
         active_thread_id: UUID | None = getattr(request, "thread_id", None)
+        resolved_thread: Any = None
         if isinstance(self.db, AsyncSession):
             try:
                 from api.services.session_service import SessionService
@@ -5680,6 +5688,39 @@ class SessionChatService:
                         logger.error("failed_to_persist_session_turn", error=str(db_err))
                         await self._safe_db_rollback()
                         persist_span.set_output({"status": "failed", "error": str(db_err)})
+
+                    if (
+                        resolved_thread is not None
+                        and len(history_turns) == 0
+                        and is_placeholder_thread_title(getattr(resolved_thread, "title", None))
+                    ):
+                        try:
+                            title_client = await resolve_user_async_openai_client(
+                                user_id=user_id,
+                                db=self.db,
+                                explicit_client=self.openai_client,
+                                timeout=15.0,
+                            )
+                            auto_title = await generate_concise_thread_title(
+                                request.question,
+                                final_answer[:400],
+                                client=title_client,
+                                model="gpt-6-luna",
+                            )
+                            resolved_thread.title = auto_title
+                            resolved_thread.updated_at = datetime.now(UTC)
+                            await self._safe_db_commit()
+                        except Exception as title_err:
+                            logger.warning(
+                                "reading_thread_autoname_failed",
+                                thread_id=str(active_thread_id),
+                                error=str(title_err),
+                            )
+
+                    if active_thread_id is not None:
+                        done_payload["thread_id"] = str(active_thread_id)
+                    if resolved_thread is not None and getattr(resolved_thread, "title", None):
+                        done_payload["thread_title"] = resolved_thread.title
 
                 closing_span.set_output({"status": "completed"})
 

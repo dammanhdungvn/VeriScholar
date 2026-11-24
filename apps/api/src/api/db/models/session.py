@@ -137,7 +137,7 @@ class SessionThreadModel(IdentifiableTimestampedModel):
     title: Mapped[str] = mapped_column(
         String(255),
         nullable=False,
-        default="Main Discussion",
+        default="New Chat",
     )
 
     __table_args__ = (

@@ -319,7 +319,8 @@ async def test_auto_seed_notes_creates_grounded_notes_from_real_chunks(
         assert len(note.bounding_boxes) >= 1
         assert 30 <= len(note.selected_text) <= 420
         assert note.user_note and note.user_note.startswith("Key excerpt from ")
-        assert "auto-seeded" in note.tags
+        assert "auto-seeded" not in note.tags
+        assert "need" not in note.tags
         assert "llm-systems" in note.tags
         assert all(t == t.lower() for t in note.tags)
         assert len(note.tags) == len(set(note.tags))

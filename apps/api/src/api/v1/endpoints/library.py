@@ -47,6 +47,10 @@ from api.services.graph_cache_service import get_graph_cache_service
 from api.services.graph_community_service import GraphCommunityService
 from api.services.graph_rag_router import GraphRAGRouter
 from api.services.graph_rag_service import GraphRAGService
+from api.services.thread_title_service import (
+    DEFAULT_THREAD_TITLES,
+    is_placeholder_thread_title,
+)
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -934,7 +938,7 @@ async def create_graph_thread(
                 },
             )
 
-    clean_title = (request.title or "").strip() or "Knowledge Graph Inquiry"
+    clean_title = (request.title or "").strip() or DEFAULT_THREAD_TITLES["graph"]
     thread = ResearchSessionModel(
         id=uuid4(),
         user_id=current_user.id,
@@ -1100,7 +1104,7 @@ async def stream_graph_chat(
                     },
                 )
     else:
-        thread_title = f"Graph Chat — {request.message[:48]}"
+        thread_title = DEFAULT_THREAD_TITLES["graph"]
         thread = ResearchSessionModel(
             id=uuid4(),
             user_id=current_user.id,
@@ -1336,6 +1340,23 @@ async def stream_graph_chat(
                     if hasattr(db, "commit"):
                         await db.commit()
                 persisted_ok = True
+                if (
+                    not hydrated_history
+                    and not is_mock
+                    and is_placeholder_thread_title(getattr(thread, "title", None))
+                    and hasattr(graph_rag_service, "maybe_autoname_graph_thread")
+                ):
+                    try:
+                        await graph_rag_service.maybe_autoname_graph_thread(
+                            db=db,
+                            thread=thread,
+                            user_id=current_user.id,
+                            user_prompt=request.message,
+                            assistant_excerpt=buffered_content,
+                            is_first_turn=True,
+                        )
+                    except Exception as title_exc:
+                        logger.warning("graph_thread_autoname_failed", error=str(title_exc))
                 return True
             except Exception as db_exc:
                 logger.warning("graph_chat_persistence_failed", error=str(db_exc))
@@ -1415,6 +1436,8 @@ async def stream_graph_chat(
                     ev_data["attachments_metadata"] = persisted_attachments_metadata
                     if persist_ok:
                         ev_data["message_id"] = str(assistant_msg_id)
+                    ev_data["thread_id"] = str(thread.id)
+                    ev_data["thread_title"] = thread.title
                 elif ev_name == "tool_call":
                     tool_calls.append(ev_data)
                 elif ev_name == "graph_spotlight":

@@ -29,6 +29,11 @@ from api.db.models.graph import FolderCommunitySummaryModel, GraphEdgeModel, Gra
 from api.services.ai_tracing_service import AITracingService
 from api.services.embedding_service import EmbeddingService
 from api.services.graph_community_service import GraphCommunityService
+from api.services.openai_client_factory import resolve_user_async_openai_client
+from api.services.thread_title_service import (
+    generate_concise_thread_title,
+    is_placeholder_thread_title,
+)
 from fastapi import HTTPException, status
 from sqlalchemy import delete, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -326,6 +331,51 @@ class GraphRAGService:
         from api.services.ai_tracing_service import get_ai_tracing_service
 
         self.ai_tracing = ai_tracing or get_ai_tracing_service()
+
+    async def maybe_autoname_graph_thread(
+        self,
+        *,
+        db: AsyncSession,
+        thread: Any,
+        user_id: UUID,
+        user_prompt: str,
+        assistant_excerpt: str,
+        is_first_turn: bool = True,
+        explicit_client: Any = None,
+        model: str = "gpt-6-luna",
+    ) -> str:
+        """Auto-name a /graph thread after turn 1 when its title is still a placeholder."""
+        current_title = str(getattr(thread, "title", "") or "")
+        if not is_first_turn or thread is None or not is_placeholder_thread_title(current_title):
+            return current_title
+
+        client = await resolve_user_async_openai_client(
+            user_id=user_id,
+            db=db,
+            explicit_client=explicit_client or self.openai_client,
+            timeout=15.0,
+        )
+        new_title = await generate_concise_thread_title(
+            user_prompt,
+            assistant_excerpt[:400],
+            client=client,
+            model=model,
+        )
+        thread.title = new_title
+        thread.updated_at = datetime.now(timezone.utc)
+
+        is_mock_db = isinstance(db, (Mock, MagicMock)) or hasattr(db, "_mock_return_value")
+        if not is_mock_db:
+            try:
+                if hasattr(db, "commit"):
+                    await db.commit()
+            except Exception as exc:
+                logger.warning(
+                    "graph_thread_autoname_commit_failed",
+                    thread_id=str(getattr(thread, "id", "")),
+                    error=str(exc),
+                )
+        return new_title
 
     async def query_graph(
         self,

@@ -113,7 +113,7 @@ async def test_lazy_backfill_legacy_turns_into_main_discussion_thread(
     db_session.add_all([turn1, turn2])
     await db_session.commit()
 
-    # Listing threads must lazily create "Main Discussion" and bind both legacy turns to it
+    # Listing threads must lazily create default "New Chat" thread and bind both legacy turns to it
     res_threads = await async_client.get(
         f"/api/v1/sessions/{session_id}/threads",
         headers=auth_headers,
@@ -122,7 +122,7 @@ async def test_lazy_backfill_legacy_turns_into_main_discussion_thread(
     threads = res_threads.json()["data"]
     assert len(threads) == 1
     main_thread = threads[0]
-    assert main_thread["title"] == "Main Discussion"
+    assert main_thread["title"] == "New Chat"
     assert main_thread["turn_count"] == 2
     assert main_thread["last_message_preview"] is not None
     main_thread_id = UUID(main_thread["id"])

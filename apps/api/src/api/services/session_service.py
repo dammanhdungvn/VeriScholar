@@ -44,6 +44,11 @@ from api.services.ai_tracing_service import (
     get_ai_tracing_service,
 )
 from api.services.openai_client_factory import resolve_user_async_openai_client
+from api.services.thread_title_service import (
+    DEFAULT_THREAD_TITLES,
+    format_reading_session_title,
+    is_generic_reading_session_title,
+)
 from core.domain.entities.reference import (
     ExtractedReference,
     ParsedReferenceInfo,
@@ -216,24 +221,36 @@ class SessionService:
                         "Khả năng hỏi đáp AI có thể bị hạn chế cho đến khi bóc tách xong."
                     )
 
-        if title is not None and title.strip():
+        if (
+            workspace_type == "reading"
+            and cleaned_doc_ids
+            and (title is None or not title.strip() or is_generic_reading_session_title(title))
+        ):
+            doc_titles = [
+                (docs_by_id[did].title or docs_by_id[did].filename or "").strip()
+                for did in cleaned_doc_ids
+            ]
+            resolved_title = format_reading_session_title(doc_titles)
+        elif title is not None and title.strip():
             resolved_title = title.strip()
         elif cleaned_doc_ids:
-            first_doc = docs_by_id[cleaned_doc_ids[0]]
-            doc_label = first_doc.title or first_doc.filename
-            resolved_title = f"Nghiên cứu: {doc_label}"[:255]
+            doc_titles = [
+                (docs_by_id[did].title or docs_by_id[did].filename or "").strip()
+                for did in cleaned_doc_ids
+            ]
+            resolved_title = format_reading_session_title(doc_titles)
         elif workspace_type == "writing" and draft:
-            resolved_title = f"Viết: {draft.title}"[:255]
-        elif workspace_type == "graph" and folder:
-            resolved_title = f"Đồ thị: {folder.name}"[:255]
+            resolved_title = draft.title[:255]
+        elif workspace_type == "graph":
+            resolved_title = DEFAULT_THREAD_TITLES["graph"]
+        elif workspace_type == "notes":
+            resolved_title = DEFAULT_THREAD_TITLES["notes"]
         else:
             now_str = datetime.now(UTC).strftime("%d/%m/%Y %H:%M")
             if workspace_type == "writing":
                 resolved_title = f"Phiên viết {now_str}"
-            elif workspace_type == "graph":
-                resolved_title = f"Phiên đồ thị {now_str}"
             else:
-                resolved_title = f"Phiên nghiên cứu {now_str}"
+                resolved_title = "New Reading Session"
 
         session_id = uuid4()
         active_doc_id = cleaned_doc_ids[0] if cleaned_doc_ids else None
@@ -550,7 +567,7 @@ class SessionService:
                 id=uuid4(),
                 session_id=session_id,
                 user_id=user_id,
-                title="Main Discussion",
+                title=DEFAULT_THREAD_TITLES["reading_sub"],
                 created_at=created_ts,
                 updated_at=updated_ts,
             )
@@ -708,15 +725,8 @@ class SessionService:
         await self._get_owned_session_or_404(session_id, user_id)
         await self.ensure_default_thread(session_id, user_id)
 
-        count_stmt = select(func.count(SessionThreadModel.id)).where(
-            SessionThreadModel.session_id == session_id,
-            SessionThreadModel.user_id == user_id,
-        )
-        existing_count = (await self.db.execute(count_stmt)).scalar_one() or 0
         resolved_title = (
-            title.strip()[:255]
-            if title and title.strip()
-            else ("Main Discussion" if existing_count == 0 else f"Chat {existing_count + 1}")
+            title.strip()[:255] if title and title.strip() else DEFAULT_THREAD_TITLES["reading_sub"]
         )
 
         now = datetime.now(UTC)
@@ -1022,7 +1032,7 @@ class SessionService:
                         id=uuid4(),
                         session_id=sid,
                         user_id=user_id,
-                        title="Main Discussion",
+                        title=DEFAULT_THREAD_TITLES["reading_sub"],
                         created_at=created_ts,
                         updated_at=updated_ts,
                     )
@@ -1833,6 +1843,29 @@ class SessionService:
         )
         return SessionBatchActionResponse(affected_count=len(owned_ids), ids=owned_ids)
 
+    async def sync_reading_session_title_if_generic(
+        self,
+        session: ResearchSessionModel,
+    ) -> bool:
+        """Upgrade generic Reading session titles to paper title format once docs are attached."""
+        if session.workspace_type != "reading" or not is_generic_reading_session_title(
+            session.title
+        ):
+            return False
+
+        docs_stmt = (
+            select(DocumentModel.title, DocumentModel.filename)
+            .join(SessionDocumentModel, SessionDocumentModel.document_id == DocumentModel.id)
+            .where(SessionDocumentModel.session_id == session.id)
+            .order_by(SessionDocumentModel.display_order.asc())
+        )
+        rows = (await self.db.execute(docs_stmt)).all()
+        doc_titles = [(r[0] or r[1] or "").strip() for r in rows]
+        if not doc_titles:
+            return False
+        session.title = format_reading_session_title(doc_titles)
+        return True
+
     async def add_document_to_session(
         self,
         session_id: UUID,
@@ -2009,9 +2042,12 @@ class SessionService:
             display_order=len(current_doc_ids),
         )
         self.db.add(new_link)
+        await self.db.flush()
 
         if session.active_document_id is None:
             session.active_document_id = target_doc_id
+
+        await self.sync_reading_session_title_if_generic(session)
 
         session.version += 1
         session.updated_at = datetime.now(UTC)
@@ -2364,6 +2400,8 @@ class SessionService:
                 )
             )
 
+        await self.db.flush()
+        await self.sync_reading_session_title_if_generic(session)
         await self.db.commit()
 
         final_count_res = await self.db.execute(count_stmt)
