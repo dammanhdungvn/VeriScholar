@@ -82,7 +82,7 @@ describe("Assistant Header Popover Stacking Context (All 4 Workspaces)", () => {
         selectedNoteCount={0}
         selectedPaperCount={0}
         revisingLesson={null}
-        selectedModel="gemini-2.5-pro"
+        selectedModel="gpt-6-luna"
         reasoningEffort="medium"
         synthesisConfig={{
           format_type: "80_20_guide",

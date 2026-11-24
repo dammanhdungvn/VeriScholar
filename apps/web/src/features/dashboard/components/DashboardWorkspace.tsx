@@ -1174,6 +1174,9 @@ export function DashboardWorkspace({
   );
 
   const handleCreateReadingThread = useCallback(() => {
+    if (isGenerating) {
+      onStopGeneration();
+    }
     setActiveRightTab("chat");
     setIsAssistantOpen(true);
     setMobileActiveView("workspace");
@@ -1200,13 +1203,22 @@ export function DashboardWorkspace({
       { replace: true }
     );
     setComposerFocusTrigger((n) => n + 1);
-  }, [effectiveSessionId, onResetChat, onThreadMessagesSync, setActiveRightTab, setSearchParams]);
+  }, [
+    isGenerating,
+    onStopGeneration,
+    effectiveSessionId,
+    onResetChat,
+    onThreadMessagesSync,
+    setActiveRightTab,
+    setSearchParams,
+  ]);
 
   const handleWorkspaceSend = useCallback(
     async (
       text?: string,
       options?: { quotes?: QueuedQuoteItem[]; images?: File[]; threadId?: string | null }
     ) => {
+      if (isGenerating) return;
       let resolvedThreadId: string | null | undefined = options?.threadId ?? activeThreadId;
       const isInLazyDraft = isDraftNewThreadRef.current || isDraftNewThread;
 
@@ -1295,6 +1307,7 @@ export function DashboardWorkspace({
       }
     },
     [
+      isGenerating,
       activeThreadId,
       isDraftNewThread,
       effectiveSessionId,
@@ -2201,11 +2214,12 @@ export function DashboardWorkspace({
                         key={idx}
                         type="button"
                         data-testid={`empty-hint-chip-${idx}`}
+                        disabled={isGenerating}
                         onClick={() => {
                           onChangeText(item.prompt);
                           void handleWorkspaceSend(item.prompt);
                         }}
-                        className="flex items-center gap-2 p-2.5 rounded-xl border border-[#e5dfd4] dark:border-[#38332c] bg-white dark:bg-[#201e1a] hover:border-coral-500/60 hover:bg-coral-500/5 transition-all cursor-pointer shadow-2xs text-left group active:scale-95 select-none"
+                        className="flex items-center gap-2 p-2.5 rounded-xl border border-[#e5dfd4] dark:border-[#38332c] bg-white dark:bg-[#201e1a] hover:border-coral-500/60 hover:bg-coral-500/5 transition-all cursor-pointer shadow-2xs text-left group active:scale-95 select-none disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <Sparkles className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400 shrink-0" />
                         <span className="text-xs font-semibold text-ink dark:text-zinc-200 group-hover:text-coral-600 dark:group-hover:text-coral-400">

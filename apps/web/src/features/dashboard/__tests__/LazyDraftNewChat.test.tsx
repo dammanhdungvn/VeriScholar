@@ -379,4 +379,64 @@ describe("Wave 4.5 Task 3: Zero-Spam Lazy Draft + New Chat", () => {
     });
     expect(createThreadSpy).not.toHaveBeenCalled();
   });
+
+  it("test_mid_stream_new_chat_stops_generation_and_disables_empty_hint_chips", async () => {
+    vi.spyOn(sessionsApi, "listSessionThreads").mockResolvedValue([
+      {
+        id: "thread-alpha",
+        session_id: "session-read-1",
+        title: "Scaled Dot-Product Attention",
+        turn_count: 1,
+        last_message_preview: "Streaming response...",
+        created_at: "2026-11-23T08:00:00Z",
+        updated_at: "2026-11-23T09:00:00Z",
+      },
+    ]);
+
+    const createThreadSpy = vi.spyOn(sessionsApi, "createSessionThread");
+    const onStopGenerationSpy = vi.fn();
+    const onSendSpy = vi.fn();
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/reading/session-read-1?thread=thread-alpha"]}>
+          <DashboardWorkspace
+            messages={[
+              {
+                id: "streaming-msg-1",
+                session_id: "session-read-1",
+                role: "user",
+                content: "Explain attention heads",
+                created_at: "2026-11-24T08:00:00Z",
+              },
+            ]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={onSendSpy}
+            isGenerating={true}
+            onStopGeneration={onStopGenerationSpy}
+            onResetChat={vi.fn()}
+            sessionId="session-read-1"
+            initialAssistantOpen={true}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    // (a) Clicking + New Chat while isGenerating={true} stops the active stream first
+    fireEvent.click(screen.getByTestId("reading-new-thread-btn"));
+    expect(onStopGenerationSpy).toHaveBeenCalledTimes(1);
+
+    // (b) While isGenerating remains true, empty-hint-chip-0 is disabled and cannot trigger lazy thread creation
+    const firstHintChip = await screen.findByTestId("empty-hint-chip-0");
+    expect(firstHintChip).toBeDisabled();
+    fireEvent.click(firstHintChip);
+
+    expect(createThreadSpy).not.toHaveBeenCalled();
+    expect(onSendSpy).not.toHaveBeenCalled();
+  });
 });
