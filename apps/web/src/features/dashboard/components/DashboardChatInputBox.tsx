@@ -16,7 +16,6 @@ import {
   Loader2,
   FileText,
   ChevronDown,
-  ImagePlus,
 } from "lucide-react";
 import { useDashboardStore } from "../stores/useDashboardStore";
 import type { ActiveContextChip } from "../stores/useWorkspaceStore";
@@ -27,7 +26,6 @@ import {
   type QueuedQuoteItem,
 } from "@/components/shared/chat";
 import {
-  IMAGE_ACCEPT_ATTRIBUTE,
   appendStagedImages,
   extractImageFilesFromClipboard,
   isValidImageFile,
@@ -86,7 +84,6 @@ export function DashboardChatInputBox({
 }: DashboardChatInputBoxProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const imageInputRef = useRef<HTMLInputElement>(null);
   const prevQuotesCountRef = useRef(0);
 
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
@@ -186,15 +183,6 @@ export function DashboardChatInputBox({
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       stageMixedFiles(Array.from(e.target.files));
-    }
-    e.target.value = "";
-  };
-
-  const handleImageFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-      setStagedImages((prev) =>
-        appendStagedImages(prev, Array.from(e.target.files!))
-      );
     }
     e.target.value = "";
   };
@@ -391,31 +379,11 @@ export function DashboardChatInputBox({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                title="Đính kèm bài báo PDF hoặc tác vụ (+ Do anything)"
+                title="Attach PDF or image (+)"
                 className="w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span className="sr-only">+ Do anything</span>
-              </button>
-              <input
-                ref={imageInputRef}
-                data-testid="composer-image-input"
-                type="file"
-                multiple
-                accept={IMAGE_ACCEPT_ATTRIBUTE}
-                className="hidden"
-                aria-label="Attach image or formula"
-                onChange={handleImageFileChange}
-              />
-              <button
-                type="button"
-                data-testid="attach-image-btn"
-                aria-label="Attach image or formula"
-                title="Attach image or formula"
-                onClick={() => imageInputRef.current?.click()}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
-              >
-                <ImagePlus className="w-4 h-4" />
+                <span className="sr-only">+ Attach file</span>
               </button>
             </div>
           ) : (

@@ -58,7 +58,6 @@ import { DocumentGroundedSummaryCard } from "./DocumentGroundedSummaryCard";
 import { PresuppositionBanner } from "./PresuppositionBanner";
 import { SocraticThinkingBlock } from "./SocraticThinkingBlock";
 import { DashboardChatInputBox } from "./DashboardChatInputBox";
-import { VerticalEdgeDock } from "./VerticalEdgeDock";
 import { DocumentTabBar } from "@/features/reader/components/DocumentTabBar";
 import { ViewportControls } from "@/features/reader/components/ViewportControls";
 import { PdfCanvasViewer } from "@/features/reader/components/PdfCanvasViewer";
@@ -354,6 +353,16 @@ export function DashboardWorkspace({
 
   // Active Bbox Synchronization
   const activeBbox = activeBboxStore || activeBboxReader;
+
+  // Clear stale bounding box whenever switching Reading sessions
+  const prevBboxSessionRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (prevBboxSessionRef.current !== null && prevBboxSessionRef.current !== effectiveSessionId) {
+      setActiveBboxStore(null);
+      setActiveCitation(null, null);
+    }
+    prevBboxSessionRef.current = effectiveSessionId;
+  }, [effectiveSessionId, setActiveBboxStore, setActiveCitation]);
 
   // Local Modal States
   const [isAddDocOpen, setIsAddDocOpen] = useState(false);
@@ -2062,8 +2071,6 @@ export function DashboardWorkspace({
             <div className="w-6 h-6 rounded-lg bg-[#cc785c]/15 text-[#cc785c] flex items-center justify-center">
               {activeRightTab === "notes" ? (
                 <NotebookPen className="w-3.5 h-3.5" />
-              ) : activeRightTab === "summary" ? (
-                <Info className="w-3.5 h-3.5" />
               ) : activeRightTab === "structure" ? (
                 <ListTree className="w-3.5 h-3.5" />
               ) : activeRightTab === "references" ? (
@@ -2075,8 +2082,6 @@ export function DashboardWorkspace({
             <h2 className="font-serif font-bold text-xs sm:text-sm text-ink dark:text-[#f3f2ef] leading-tight">
               {activeRightTab === "notes"
                 ? "Notes"
-                : activeRightTab === "summary"
-                ? "Overview"
                 : activeRightTab === "structure"
                 ? "Structure"
                 : activeRightTab === "references"
@@ -2086,6 +2091,35 @@ export function DashboardWorkspace({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <div className="inline-flex items-center rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-[#f5f1ea]/80 dark:bg-[#201e1b] p-0.5">
+              <button
+                type="button"
+                data-testid="reading-tab-chat-btn"
+                onClick={() => setActiveRightTab("chat")}
+                className={cn(
+                  "px-2 py-0.5 rounded-md text-[11px] font-sans font-medium transition-colors cursor-pointer",
+                  activeRightTab !== "notes"
+                    ? "bg-white dark:bg-[#2c2925] text-ink dark:text-zinc-100 shadow-2xs"
+                    : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
+                )}
+              >
+                Chat
+              </button>
+              <button
+                type="button"
+                data-testid="reading-tab-notes-btn"
+                onClick={() => setActiveRightTab("notes")}
+                className={cn(
+                  "px-2 py-0.5 rounded-md text-[11px] font-sans font-medium transition-colors cursor-pointer",
+                  activeRightTab === "notes"
+                    ? "bg-white dark:bg-[#2c2925] text-ink dark:text-zinc-100 shadow-2xs"
+                    : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
+                )}
+              >
+                Notes
+              </button>
+            </div>
+
             <button
               type="button"
               data-testid="reading-new-thread-btn"
@@ -2809,50 +2843,6 @@ export function DashboardWorkspace({
           onDeleteSession={handleDeleteSession}
         />
       )}
-
-      {/* AlphaXiv Bottom-Right 3-Circle Floating Action Rail */}
-      <VerticalEdgeDock
-        activePanel={
-          !isAssistantOpen
-            ? "none"
-            : activeRightTab === "notes"
-            ? "notes"
-            : activeRightTab === "summary"
-            ? "info"
-            : "chat"
-        }
-        notesCount={activeDocNotesData?.data?.length ?? 0}
-        onToggleInfo={() => {
-          if (isAssistantOpen && activeRightTab === "summary") {
-            setIsAssistantOpen(false);
-            setMobileActiveView("reader");
-          } else {
-            setActiveRightTab("summary");
-            setIsAssistantOpen(true);
-            setMobileActiveView("workspace");
-          }
-        }}
-        onToggleNotes={() => {
-          if (isAssistantOpen && activeRightTab === "notes") {
-            setIsAssistantOpen(false);
-            setMobileActiveView("reader");
-          } else {
-            setActiveRightTab("notes");
-            setIsAssistantOpen(true);
-            setMobileActiveView("workspace");
-          }
-        }}
-        onToggleAssistant={() => {
-          if (isAssistantOpen && activeRightTab === "chat") {
-            setIsAssistantOpen(false);
-            setMobileActiveView("reader");
-          } else {
-            setActiveRightTab("chat");
-            setIsAssistantOpen(true);
-            setMobileActiveView("workspace");
-          }
-        }}
-      />
     </div>
   );
 }

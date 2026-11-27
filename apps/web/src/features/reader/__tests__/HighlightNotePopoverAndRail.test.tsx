@@ -494,8 +494,8 @@ describe("Task 7: AlphaXiv Floating Rail, HighlightNotePopover, Paper Scratchpad
     expect(screen.queryByTestId("reading-thread-switcher")).toBeNull();
     expect(screen.queryByText("Main Discussion")).toBeNull();
 
-    // 2. Bottom-right VerticalEdgeDock is rendered (and old single FAB is gone)
-    expect(screen.getByTestId("vertical-edge-dock")).toBeInTheDocument();
+    // 2. Bottom-right VerticalEdgeDock and old FAB are both removed
+    expect(screen.queryByTestId("vertical-edge-dock")).toBeNull();
     expect(screen.queryByTestId("floating-assistant-fab")).toBeNull();
 
     // 3. Header title shows "Assistant" in chat mode

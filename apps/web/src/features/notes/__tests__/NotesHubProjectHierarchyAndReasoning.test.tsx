@@ -413,7 +413,7 @@ describe("Study Studio Paper Grouping, Inline Note Editor, Open in Reading, and 
     expect(useDashboardStore.getState().selectedModel).toBe("gpt-6-luna");
 
     // Send a message and verify payload carries local reasoning_effort & model
-    const composer = within(rightPane).getByPlaceholderText(/Ask Study Assistant/i);
+    const composer = within(rightPane).getByLabelText("Ask Study Assistant");
     fireEvent.change(composer, { target: { value: "Identify open research gaps" } });
     fireEvent.click(within(rightPane).getByRole("button", { name: /Send message/i }));
 

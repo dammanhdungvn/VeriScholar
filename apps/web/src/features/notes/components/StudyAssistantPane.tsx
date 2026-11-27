@@ -1,8 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import {
   Sparkles,
-  Plus,
-  Send,
+  ArrowUp,
   Square,
   ChevronDown,
   Brain,
@@ -534,13 +533,13 @@ export function StudyAssistantPane({
       data-testid="study-assistant-pane"
       className="flex flex-col h-full bg-canvas dark:bg-[#161513] overflow-hidden font-sans text-xs"
     >
-      {/* Unified Study Assistant Header */}
-      <div className="h-11 px-4 border-b border-hairline dark:border-[#2b2824] flex items-center justify-between gap-2 shrink-0 relative z-30 bg-surface-soft/35 dark:bg-[#1a1917]">
+      {/* Unified Study Assistant Header (aligned with /reading Assistant) */}
+      <div className="h-11 px-3 border-b border-[#e6dfd8] dark:border-[#2a2824] flex items-center justify-between gap-2 shrink-0 relative z-30 bg-white/80 dark:bg-[#1c1b18]/80 backdrop-blur-sm">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="w-6 h-6 rounded-lg bg-[#cc785c]/12 text-[#cc785c] flex items-center justify-center shrink-0">
+          <div className="w-6 h-6 rounded-lg bg-[#cc785c]/15 text-[#cc785c] flex items-center justify-center shrink-0">
             <Sparkles className="w-3.5 h-3.5" />
           </div>
-          <h2 className="font-serif font-semibold text-sm text-ink dark:text-zinc-100 truncate">
+          <h2 className="font-serif font-bold text-xs sm:text-sm text-ink dark:text-[#f3f2ef] leading-tight truncate">
             Study Assistant
           </h2>
         </div>
@@ -549,10 +548,9 @@ export function StudyAssistantPane({
           <button
             type="button"
             onClick={onNewThread}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-hairline dark:border-[#34302a] bg-white dark:bg-[#22201d] hover:border-[#cc785c]/60 text-xs font-medium text-ink dark:text-zinc-200 transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center h-7 px-2 rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white/90 dark:bg-[#252320] hover:bg-coral-500/10 hover:border-coral-500/40 text-xs font-sans font-medium text-coral-600 dark:text-coral-400 transition-colors cursor-pointer shrink-0"
           >
-            <Plus className="w-3.5 h-3.5 text-[#cc785c]" />
-            <span>New Chat</span>
+            <span>+ New Chat</span>
           </button>
 
           <WorkspaceThreadSwitcher
@@ -798,10 +796,10 @@ export function StudyAssistantPane({
           </div>
         )}
 
-        {/* Unified Assistant Composer Box */}
+        {/* Unified Assistant Composer Box (aligned with /reading) */}
         <form
           onSubmit={handleSubmit}
-          className="rounded-2xl bg-white dark:bg-[#1e1d1a] border border-hairline dark:border-[#34302a] focus-within:border-[#cc785c]/70 shadow-2xs transition-colors"
+          className="rounded-2xl bg-white dark:bg-[#212120] border border-[#e5dfd4] dark:border-[#38342e] focus-within:border-[#cc785c]/70 shadow-sm transition-colors"
         >
           <textarea
             ref={composerRef}
@@ -817,15 +815,17 @@ export function StudyAssistantPane({
             placeholder={
               revisingLesson
                 ? `Ask Study Assistant to revise "${revisingLesson.title}"...`
-                : "Ask Study Assistant about your notes, papers, or lessons..."
+                : "How can I help you?"
             }
             aria-label="Ask Study Assistant"
-            className="w-full px-3.5 pt-3 pb-1.5 bg-transparent outline-none resize-none text-xs sm:text-sm font-sans text-ink dark:text-zinc-100 placeholder:text-muted/70 leading-relaxed"
+            className="w-full px-4 pt-3.5 pb-1 bg-transparent outline-none resize-none text-sm text-ink dark:text-[#f5f3ed] placeholder:text-muted/70 leading-relaxed font-anthropic-sans"
           />
 
-          <div className="px-2.5 pb-2 pt-1 flex items-center justify-between gap-2">
-            {/* Model & Reasoning Popover Triggers */}
-            <div className="flex items-center gap-1.5">
+          <div className="px-3 pb-2.5 pt-0.5 flex items-center justify-between gap-2">
+            <div />
+
+            {/* Right Controls: Model Selector, Reasoning Brain Icon, Send/Stop */}
+            <div className="flex items-center gap-1.5 sm:gap-2 relative">
               <div className="relative">
                 <button
                   type="button"
@@ -834,7 +834,7 @@ export function StudyAssistantPane({
                     setIsReasoningPopoverOpen(false);
                     setIsModelPopoverOpen((prev) => !prev);
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-muted-strong dark:text-zinc-300 hover:text-ink dark:hover:text-zinc-100 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                  className="h-8 px-2.5 rounded-full flex items-center gap-1 text-xs font-medium bg-black/[0.04] dark:bg-white/[0.05] text-muted dark:text-zinc-300 hover:bg-black/[0.08] dark:hover:bg-white/[0.08] hover:text-ink dark:hover:text-white transition-colors cursor-pointer"
                 >
                   <span>{getModelDisplayName(selectedModel)}</span>
                   <ChevronDown className="w-3 h-3 opacity-60" />
@@ -844,7 +844,7 @@ export function StudyAssistantPane({
                   onClose={() => setIsModelPopoverOpen(false)}
                   selectedModel={selectedModel}
                   onSelectModel={onSelectModel}
-                  align="left"
+                  align="right"
                   position="top"
                 />
               </div>
@@ -857,16 +857,32 @@ export function StudyAssistantPane({
                     setIsModelPopoverOpen(false);
                     setIsReasoningPopoverOpen((prev) => !prev);
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-muted-strong dark:text-zinc-300 hover:text-ink dark:hover:text-zinc-100 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                  aria-label={`Configure reasoning (${getReasoningLabel(reasoningEffort)})`}
+                  title={`Reasoning: ${getReasoningLabel(reasoningEffort)}`}
+                  className={cn(
+                    "w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer relative",
+                    reasoningEffort !== "light" && reasoningEffort !== "off"
+                      ? "bg-sky-500/15 dark:bg-sky-400/20 text-sky-600 dark:text-sky-300 ring-1 ring-sky-400/40 shadow-2xs"
+                      : "bg-black/[0.04] dark:bg-white/[0.05] text-muted dark:text-zinc-500 hover:bg-black/[0.08] dark:hover:bg-white/[0.08]"
+                  )}
                 >
-                  <Brain className="w-3 h-3 text-[#cc785c]" />
-                  <span>{getReasoningLabel(reasoningEffort)}</span>
-                  <ChevronDown className="w-3 h-3 opacity-60" />
+                  <Brain
+                    className={cn(
+                      "w-4 h-4 transition-transform",
+                      reasoningEffort !== "light" && reasoningEffort !== "off"
+                        ? "text-sky-600 dark:text-sky-400 scale-105"
+                        : "text-muted dark:text-zinc-500"
+                    )}
+                  />
+                  {reasoningEffort !== "light" && reasoningEffort !== "off" && (
+                    <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-sky-500 dark:bg-sky-400 ring-2 ring-white dark:ring-[#212120]" />
+                  )}
+                  <span className="sr-only">{getReasoningLabel(reasoningEffort)}</span>
                 </button>
                 <ReasoningPopover
                   isOpen={isReasoningPopoverOpen}
                   onClose={() => setIsReasoningPopoverOpen(false)}
-                  align="left"
+                  align="right"
                   position="top"
                   value={reasoningEffort}
                   onChange={onChangeReasoningEffort}
@@ -874,29 +890,33 @@ export function StudyAssistantPane({
                   onSelectModel={onSelectModel}
                 />
               </div>
-            </div>
 
-            {/* Send / Stop CTA */}
-            {isStreaming ? (
-              <button
-                type="button"
-                onClick={onStopStreaming}
-                aria-label="Stop generating"
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 dark:bg-zinc-200 dark:hover:bg-white text-white dark:text-zinc-900 text-xs font-medium cursor-pointer transition-colors"
-              >
-                <Square className="w-3 h-3 fill-current" />
-                <span>Stop</span>
-              </button>
-            ) : (
-              <button
-                type="submit"
-                aria-label="Send message"
-                disabled={!composerText.trim()}
-                className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-[#cc785c] hover:bg-[#b86245] text-white disabled:opacity-40 cursor-pointer transition-colors shadow-2xs"
-              >
-                <Send className="w-3.5 h-3.5" />
-              </button>
-            )}
+              {/* Send / Stop CTA */}
+              {isStreaming ? (
+                <button
+                  type="button"
+                  onClick={onStopStreaming}
+                  aria-label="Stop generating"
+                  className="w-8 h-8 rounded-full inline-flex items-center justify-center bg-ink dark:bg-white text-white dark:text-black cursor-pointer transition-colors"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  aria-label="Send message"
+                  disabled={!composerText.trim()}
+                  className={cn(
+                    "w-8 h-8 rounded-full inline-flex items-center justify-center transition-all duration-200",
+                    composerText.trim()
+                      ? "bg-ink dark:bg-white text-white dark:text-black shadow-sm hover:scale-105 active:scale-95 cursor-pointer"
+                      : "bg-black/10 dark:bg-white/10 text-muted/40 dark:text-zinc-600 cursor-not-allowed"
+                  )}
+                >
+                  <ArrowUp className="w-4 h-4 stroke-[2.5]" />
+                </button>
+              )}
+            </div>
           </div>
         </form>
       </div>

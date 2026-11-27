@@ -612,7 +612,7 @@ describe("Study Studio Workspace", () => {
     expect(screen.getByText("Synthesize my attention notes into an 80/20 guide.")).toBeInTheDocument();
 
     // Send a revision prompt -> MUST use the SAME preserved thread ID ("thread-loop-1") AND active_lesson_id ("lesson-saved-1")!
-    const composer = screen.getByPlaceholderText(/Ask Study Assistant/i);
+    const composer = screen.getByLabelText("Ask Study Assistant");
     fireEvent.change(composer, { target: { value: "Add a variance derivation proof" } });
     fireEvent.click(screen.getByRole("button", { name: /Send message/i }));
 
@@ -716,7 +716,7 @@ describe("Study Studio Workspace", () => {
 
     renderStudyStudio();
 
-    const composer = screen.getByPlaceholderText(/Ask Study Assistant/i);
+    const composer = screen.getByLabelText("Ask Study Assistant");
     fireEvent.change(composer, { target: { value: "Explain attention scaling" } });
     fireEvent.click(screen.getByRole("button", { name: /Send message/i }));
 
@@ -781,7 +781,7 @@ describe("Study Studio Workspace", () => {
     const { queryClient } = renderStudyStudio();
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
-    const composer = screen.getByPlaceholderText(/Ask Study Assistant/i);
+    const composer = screen.getByLabelText("Ask Study Assistant");
     fireEvent.change(composer, {
       target: {
         value:

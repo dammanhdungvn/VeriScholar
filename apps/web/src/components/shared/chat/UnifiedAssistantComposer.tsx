@@ -14,7 +14,7 @@ import {
   Brain,
   Sparkles,
   X,
-  ImagePlus,
+  Plus,
 } from "lucide-react";
 import {
   ModelSelectorPopover,
@@ -656,14 +656,14 @@ export function UnifiedAssistantComposer({
             />
             <button
               type="button"
-              data-testid="attach-image-btn"
+              data-testid="composer-plus-attach-btn"
               aria-label="Attach image or formula"
-              title="Attach image or formula"
+              title="Attach image or formula (+)"
               disabled={disabled}
               onClick={() => imageInputRef.current?.click()}
               className="w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              <ImagePlus className="w-4 h-4" />
+              <Plus className="w-4 h-4" />
             </button>
             {leftToolbarSlot}
           </div>
