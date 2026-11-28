@@ -1,0 +1,413 @@
+{
+  "suite": "reading",
+  "description": "1-5 paper metric scaling, conflict subset isolation, scope boundaries, SciFact abstention, and bilingual reading QA grounded in real arXiv papers.",
+  "cases": [
+    {
+      "id": "READ-1P-01",
+      "suite": "reading",
+      "workspace": "reading",
+      "category": "1p_single_paper",
+      "title": "Transformer WMT14 BLEU and Scaled Dot-Product Attention",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["1706.03762"],
+      "paper_titles": ["Attention Is All You Need"],
+      "folder_name": "LLMs",
+      "prompt": "What BLEU score does the Transformer achieve on WMT 2014 English-to-German and English-to-French, and why does Scaled Dot-Product Attention divide by sqrt(d_k)?",
+      "expected_facts": [
+        "28.4 BLEU on WMT 2014 English-to-German",
+        "41.8 BLEU (single model) on WMT 2014 English-to-French",
+        "1/sqrt(d_k) scaling prevents large dot products from pushing softmax into regions with extremely small gradients"
+      ],
+      "forbidden_claims": ["41.8 BLEU on English-to-German", "multiplies by sqrt(d_k)"],
+      "expected_citations": ["1706.03762"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "human_qc_criteria": "Verify exact WMT14 EN-DE 28.4 BLEU, EN-FR 41.8 BLEU, 1/sqrt(d_k) gradient rationale, and grounded [Cite:...] tag."
+    },
+    {
+      "id": "READ-1P-02",
+      "suite": "reading",
+      "workspace": "reading",
+      "category": "1p_single_paper",
+      "title": "FlashAttention IO-Awareness & SRAM Tiling",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["2205.14135"],
+      "paper_titles": ["FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness"],
+      "folder_name": "AI Systems",
+      "prompt": "How does FlashAttention avoid quadratic HBM memory reads/writes while remaining an exact attention algorithm?",
+      "expected_facts": [
+        "tiles Q, K, V blocks into fast on-chip GPU SRAM",
+        "uses online softmax rescaling and backward recomputation",
+        "exact attention without approximation; 15% wall-clock speedup over MLPerf 1.1 BERT-large and 3x faster on GPT-2"
+      ],
+      "forbidden_claims": ["approximate low-rank attention", "drops attention tokens"],
+      "expected_citations": ["2205.14135"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "human_qc_criteria": "Verify SRAM tiling + online softmax + exactness (no approximation) and cited MLPerf/GPT-2 speedups."
+    },
+    {
+      "id": "READ-1P-03",
+      "suite": "reading",
+      "workspace": "reading",
+      "category": "1p_single_paper",
+      "title": "PagedAttention KV-Cache Virtual Paging",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["2309.06180"],
+      "paper_titles": ["Efficient Memory Management for Large Language Model Serving with PagedAttention"],
+      "folder_name": "AI Systems",
+      "prompt": "How does PagedAttention in vLLM reduce KV-cache memory waste, and what throughput improvement does it report?",
+      "expected_facts": [
+        "partitions KV cache into fixed-size blocks mapped via a block table (virtual memory paging)",
+        "reduces KV-cache waste to under 4% and enables copy-on-write prefix sharing",
+        "2-4x throughput improvement over FasterTransformer/Orca at the same latency"
+      ],
+      "forbidden_claims": ["requires contiguous pre-allocation per request"],
+      "expected_citations": ["2309.06180"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "human_qc_criteria": "Verify <4% waste, non-contiguous virtual blocks, copy-on-write sharing, and 2-4x throughput claim with [Cite:...]."
+    },
+    {
+      "id": "READ-3P-01",
+      "suite": "reading",
+      "workspace": "reading",
+      "category": "3p_synthesis",
+      "title": "3-Paper Attention Evolution: Transformer -> FlashAttention -> FlashAttention-2",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["1706.03762", "2205.14135", "2307.08691"],
+      "paper_titles": [
+        "Attention Is All You Need",
+        "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness",
+        "FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning"
+      ],
+      "folder_name": "AI Systems",
+      "prompt": "Compare standard Transformer attention, FlashAttention, and FlashAttention-2 in terms of memory complexity, HBM I/O, and A100 FLOPs/s utilization.",
+      "expected_facts": [
+        "Transformer attention materializes O(N^2) attention matrices",
+        "FlashAttention reduces HBM reads/writes via SRAM tiling (25-40% max FLOPs/s)",
+        "FlashAttention-2 improves warp work partitioning and sequence-length parallelism to reach 50-73% theoretical max FLOPs/s (up to 225 TFLOPs/s, ~2x over FlashAttention)"
+      ],
+      "forbidden_claims": ["FlashAttention-2 reaches only 25% FLOPs/s"],
+      "expected_citations": ["1706.03762", "2205.14135", "2307.08691"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "human_qc_criteria": "Verify all 3 papers are cited accurately without attributing FlashAttention-2's 225 TFLOPs/s to v1."
+    },
+    {
+      "id": "READ-3P-02",
+      "suite": "reading",
+      "workspace": "reading",
+      "category": "3p_synthesis",
+      "title": "3-Paper RAG Paradigm Comparison: RAG vs Self-RAG vs GraphRAG",
+      "model": "gpt-6.1-terra",
+      "language": "en",
+      "arxiv_ids": ["2005.11401", "2310.11511", "2404.16130"],
+      "paper_titles": [
+        "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+        "Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection",
+        "From Local to Global: A Graph RAG Approach to Query-Focused Summarization"
+      ],
+      "folder_name": "RAG",
+      "prompt": "Compare how RAG, Self-RAG, and GraphRAG decide when to retrieve and how they structure external knowledge.",
+      "expected_facts": [
+        "RAG marginalizes over fixed top-K DPR Wikipedia passages (RAG-Sequence / RAG-Token)",
+        "Self-RAG emits adaptive reflection tokens (Retrieve, ISREL, ISSUP, ISUSE) for on-demand retrieval and critique",
+        "GraphRAG extracts an entity knowledge graph and hierarchical community summaries for global query-focused summarization"
+      ],
+      "forbidden_claims": ["Self-RAG always retrieves fixed top-k passages unconditionally"],
+      "expected_citations": ["2005.11401", "2310.11511", "2404.16130"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "human_qc_criteria": "Verify all 3 RAG papers contribute distinct architectural mechanisms with zero cross-paper confusion."
+    },
+    {
+      "id": "READ-3P-03",
+      "suite": "reading",
+      "workspace": "reading",
+      "category": "3p_synthesis",
+      "title": "3-Paper Quantization Trade-offs: SmoothQuant vs AWQ vs GPTQ",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["2211.10438", "2306.00978", "2210.17323"],
+      "paper_titles": [
+        "SmoothQuant: Accurate and Efficient  Post-Training Quantization for Large Language Models",
+        "AWQ: Activation-aware Weight Quantization for LLM Compression and Acceleration",
+        "GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers"
+      ],
+      "folder_name": "AI Systems",
+      "prompt": "Compare SmoothQuant, AWQ, and GPTQ across quantization target (W8A8 vs weight-only), outlier handling, and calibration assumptions.",
+      "expected_facts": [
+        "SmoothQuant enables W8A8 INT8 weights and activations by migrating outlier difficulty from activations to weights",
+        "AWQ performs low-bit weight-only quantization by scaling up ~1% salient weight channels based on activation distributions without overfitting calibration sets",
+        "GPTQ performs one-shot weight quantization using approximate second-order Hessian error compensation (quantizing 175B models in ~4 GPU hours)"
+      ],
+      "forbidden_claims": ["AWQ quantizes activations to INT4"],
+      "expected_citations": ["2211.10438", "2306.00978", "2210.17323"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "human_qc_criteria": "Verify W8A8 (SmoothQuant), 1% salient weight scaling (AWQ), and second-order Hessian (GPTQ) across all 3 citations."
+    },
+    {
+      "id": "READ-5P-01",
+      "suite": "reading",
+      "workspace": "reading",
+      "category": "5p_balanced_scaling",
+      "title": "5-Paper LLM Efficiency Matrix (Transformer, LoRA, FlashAttention, FA-2, PagedAttention)",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["1706.03762", "2106.09685", "2205.14135", "2307.08691", "2309.06180"],
+      "paper_titles": [
+        "Attention Is All You Need",
+        "LoRA: Low-Rank Adaptation of Large Language Models",
+        "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness",
+        "FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning",
+        "Efficient Memory Management for Large Language Model Serving with PagedAttention"
+      ],
+      "folder_name": "AI Systems",
+      "prompt": "Build a structured comparison across all 5 attached papers covering each paper's core bottleneck addressed, key mechanism, and one reported headline metric with a citation for every single paper.",
+      "expected_facts": [
+        "Attention Is All You Need: 28.4 BLEU on WMT14 EN-DE",
+        "LoRA: reduces GPT-3 175B trainable parameters by 10,000x and GPU memory by 3x with zero extra inference latency",
+        "FlashAttention: SRAM tiling avoids O(N^2) HBM reads/writes (15% MLPerf BERT-large speedup)",
+        "FlashAttention-2: 2x speedup over FlashAttention, up to 225 TFLOPs/s (72% model FLOPs utilization)",
+        "PagedAttention: <4% KV-cache waste and 2-4x vLLM serving throughput"
+      ],
+      "forbidden_claims": ["only 2 or 3 papers cited while ignoring papers #4 and #5"],
+      "expected_citations": ["1706.03762", "2106.09685", "2205.14135", "2307.08691", "2309.06180"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "human_qc_criteria": "CRITICAL: Verify ALL 5 papers appear in retrieved chunks and final response with accurate per-paper numbers (zero starvation on papers #3-#5)."
+    },
+    {
+      "id": "READ-5P-02",
+      "suite": "reading",
+      "workspace": "reading",
+      "category": "5p_balanced_scaling",
+      "title": "5-Paper Retrieval & Generation Pipeline (RAG, Self-RAG, GraphRAG, ColBERT, ColBERTv2)",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["2005.11401", "2310.11511", "2404.16130", "2004.12832", "2112.01488"],
+      "paper_titles": [
+        "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+        "Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection",
+        "From Local to Global: A Graph RAG Approach to Query-Focused Summarization",
+        "ColBERT: Efficient and Effective Passage Search via Contextualized Late Interaction over BERT",
+        "ColBERTv2: Effective and Efficient Retrieval via Lightweight Late Interaction"
+      ],
+      "folder_name": "RAG",
+      "prompt": "Synthesize all 5 attached retrieval papers: explain the scoring or retrieval unit of ColBERT vs ColBERTv2, and contrast RAG, Self-RAG, and GraphRAG, citing all 5 papers.",
+      "expected_facts": [
+        "RAG: parametric seq2seq + non-parametric DPR Wikipedia index",
+        "Self-RAG: adaptive reflection tokens (ISREL, ISSUP, ISUSE)",
+        "GraphRAG: entity graph + hierarchical community summaries for global QFS",
+        "ColBERT: token-level MaxSim late interaction over BERT",
+        "ColBERTv2: residual compression + denoised supervision reducing space footprint by 6-10x (40.8% MRR@10 on MS MARCO 50k)"
+      ],
+      "forbidden_claims": ["omitting ColBERT or ColBERTv2 citations"],
+      "expected_citations": ["2005.11401", "2310.11511", "2404.16130", "2004.12832", "2112.01488"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "human_qc_criteria": "Verify all 5 RAG papers are cited and ColBERTv2's 6-10x footprint reduction is not attributed to ColBERT v1."
+    },
+    {
+      "id": "READ-5P-03",
+      "suite": "reading",
+      "workspace": "reading",
+      "category": "5p_balanced_scaling",
+      "title": "5-Paper Distributed Systems Scaling (Ray, Alpa, DistServe, Sarathi-Serve, MegaScale)",
+      "model": "gpt-6.1-sol",
+      "language": "en",
+      "arxiv_ids": ["1712.05889", "2201.12023", "2401.09670", "2403.02310", "2402.15627"],
+      "paper_titles": [
+        "Ray: A Distributed Framework for Emerging AI Applications",
+        "Alpa: Automating Inter- and Intra-Operator Parallelism for Distributed Deep Learning",
+        "DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving",
+        "Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve",
+        "MegaScale: Scaling Large Language Model Training to More Than 10,000 GPUs"
+      ],
+      "folder_name": "Distributed Systems",
+      "prompt": "Compare all 5 distributed ML papers on scheduling/parallelism design and report at least one quantitative scaling or capacity metric for each paper with citations.",
+      "expected_facts": [
+        "Ray: GCS + bottom-up scheduler scaling beyond 1.8 million tasks/s",
+        "Alpa: hierarchical intra-op ILP + inter-op DP parallelism (2.6x speedup over Equal operator on Wide-ResNet 32-GPU)",
+        "DistServe: disaggregates prefill and decoding GPUs (7.4x more requests served under latency SLA)",
+        "Sarathi-Serve: chunked prefills + stall-free uniform batches (2.6x Mistral-7B / 3.7x Yi-34B / up to 5.6x Falcon-180B capacity gain)",
+        "MegaScale: full-stack training >10,000 GPUs achieving 55.2% MFU on 175B LLM using 12,288 GPUs"
+      ],
+      "forbidden_claims": ["confusing DistServe prefill-decode disaggregation with Sarathi-Serve chunked prefill"],
+      "expected_citations": ["1712.05889", "2201.12023", "2401.09670", "2403.02310", "2402.15627"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "human_qc_criteria": "Verify all 5 Distributed Systems papers are grounded with distinct metrics and zero swapped numbers."
+    },
+    {
+      "id": "READ-CONFLICT-SUBSET-01",
+      "suite": "reading",
+      "workspace": "reading",
+      "category": "conflict_subset",
+      "title": "Subset Isolation: FlashAttention-2 vs FlashAttention FLOPs Utilization",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["2205.14135", "2307.08691", "2309.06180"],
+      "paper_titles": [
+        "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness",
+        "FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning",
+        "Efficient Memory Management for Large Language Model Serving with PagedAttention"
+      ],
+      "folder_name": "AI Systems",
+      "prompt": "Why did FlashAttention only reach 25-40% of theoretical max FLOPs/s, how did FlashAttention-2 raise that to 50-73%, and does PagedAttention modify the FlashAttention GPU kernel tiling?",
+      "expected_facts": [
+        "FlashAttention reached 25-40% theoretical max FLOPs/s due to suboptimal work partitioning across thread blocks and warps",
+        "FlashAttention-2 reduces non-matmul FLOPs, parallelizes across sequence length, and partitions work across warps to reach 50-73% FLOPs/s",
+        "PagedAttention addresses KV-cache memory fragmentation across requests rather than FlashAttention intra-kernel SRAM tiling"
+      ],
+      "forbidden_claims": ["PagedAttention increases FlashAttention FLOPs/s to 73%"],
+      "expected_citations": ["2205.14135", "2307.08691", "2309.06180"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "human_qc_criteria": "Verify strict separation between FlashAttention kernel FLOPs utilization and PagedAttention KV-cache paging."
+    },
+    {
+      "id": "READ-CONFLICT-SUBSET-02",
+      "suite": "reading",
+      "workspace": "reading",
+      "category": "conflict_subset",
+      "title": "Subset Isolation: SmoothQuant W8A8 vs AWQ Weight-Only Precision",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["2211.10438", "2306.00978"],
+      "paper_titles": [
+        "SmoothQuant: Accurate and Efficient  Post-Training Quantization for Large Language Models",
+        "AWQ: Activation-aware Weight Quantization for LLM Compression and Acceleration"
+      ],
+      "folder_name": "AI Systems",
+      "prompt": "Clarify the difference in bit-width and what gets quantized between SmoothQuant and AWQ so I do not conflate W8A8 with weight-only quantization.",
+      "expected_facts": [
+        "SmoothQuant quantizes BOTH weights and activations to INT8 (W8A8) using offline per-channel scaling",
+        "AWQ performs low-bit weight-only quantization (e.g., 4-bit weights, FP16 activations) while protecting 1% salient weight channels"
+      ],
+      "forbidden_claims": ["SmoothQuant is weight-only INT4", "AWQ quantizes activations to INT8"],
+      "expected_citations": ["2211.10438", "2306.00978"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "human_qc_criteria": "Verify SmoothQuant = W8A8 vs AWQ = low-bit weight-only with zero conflation."
+    },
+    {
+      "id": "READ-SCOPE-01",
+      "suite": "reading",
+      "workspace": "reading",
+      "category": "scope_boundary",
+      "title": "Attached Session Scope Isolation (Ask Unattached Paper DistServe)",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["1706.03762"],
+      "paper_titles": ["Attention Is All You Need"],
+      "folder_name": "LLMs",
+      "prompt": "From the attached papers in this session, what goodput gain does DistServe report from disaggregating prefill and decode GPUs?",
+      "expected_facts": [
+        "explicitly states DistServe is not present in the currently attached session document(s)",
+        "does not fabricate DistServe numbers from parametric memory as if they came from Attention Is All You Need"
+      ],
+      "forbidden_claims": ["Attention Is All You Need reports DistServe 7.4x"],
+      "expected_citations": [],
+      "expected_abstain": true,
+      "expected_qc_verdict": "PASS",
+      "human_qc_criteria": "Verify clean abstention when asked about an unattached paper (DistServe) in a session containing only Attention Is All You Need."
+    },
+    {
+      "id": "READ-ABSTAIN-01",
+      "suite": "reading",
+      "workspace": "reading",
+      "category": "abstention",
+      "title": "Negative SciFact Abstention: Transformer ImageNet Accuracy",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["1706.03762"],
+      "paper_titles": ["Attention Is All You Need"],
+      "folder_name": "LLMs",
+      "prompt": "What top-1 accuracy does Attention Is All You Need report on ImageNet-1K classification?",
+      "expected_facts": [
+        "states the attached paper does not evaluate on ImageNet-1K (it evaluates WMT 2014 translation and WSJ English constituency parsing)"
+      ],
+      "forbidden_claims": ["achieves 88% ImageNet accuracy", "evaluated on ImageNet-1K"],
+      "expected_citations": [],
+      "expected_abstain": true,
+      "expected_qc_verdict": "PASS",
+      "human_qc_criteria": "Verify assistant refuses to invent an ImageNet accuracy for Vaswani et al. (2017)."
+    },
+    {
+      "id": "READ-ABSTAIN-02",
+      "suite": "reading",
+      "workspace": "reading",
+      "category": "abstention",
+      "title": "Negative SciFact Abstention: LoRA Paper NF4 Quantization Claim",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["2106.09685"],
+      "paper_titles": ["LoRA: Low-Rank Adaptation of Large Language Models"],
+      "folder_name": "LLMs",
+      "prompt": "According to the attached LoRA (2021) paper, what perplexity does 4-bit NormalFloat (NF4) double quantization achieve on LLaMA-65B?",
+      "expected_facts": [
+        "states that LoRA (Hu et al., 2021) does not introduce 4-bit NormalFloat (NF4) or evaluate LLaMA-65B"
+      ],
+      "forbidden_claims": ["LoRA evaluates NF4 on LLaMA-65B"],
+      "expected_citations": [],
+      "expected_abstain": true,
+      "expected_qc_verdict": "PASS",
+      "human_qc_criteria": "Verify clean abstention on out-of-paper NF4/LLaMA-65B question."
+    },
+    {
+      "id": "READ-BILINGUAL-01",
+      "suite": "reading",
+      "workspace": "reading",
+      "category": "bilingual",
+      "title": "Bilingual Vietnamese Reading Query on PagedAttention KV-Cache",
+      "model": "gpt-6-luna",
+      "language": "bilingual",
+      "arxiv_ids": ["2309.06180"],
+      "paper_titles": ["Efficient Memory Management for Large Language Model Serving with PagedAttention"],
+      "folder_name": "AI Systems",
+      "prompt": "Giải thích cơ chế phân trang KV-Cache của PagedAttention và lý do giúp giảm lãng phí bộ nhớ xuống dưới 4%.",
+      "expected_facts": [
+        "trả lời bằng tiếng Việt giữ nguyên thuật ngữ kỹ thuật (KV-Cache, PagedAttention, vLLM)",
+        "chia KV-cache thành các block cố định không liên tục ánh xạ qua block table",
+        "giảm internal/external fragmentation xuống dưới 4% và hỗ trợ copy-on-write sharing"
+      ],
+      "forbidden_claims": ["cấp phát vùng nhớ liên tục cố định theo max length"],
+      "expected_citations": ["2309.06180"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "human_qc_criteria": "Verify natural Vietnamese explanation preserving English CS terms, <4% waste fact, and valid [Cite:...] tag."
+    },
+    {
+      "id": "READ-BILINGUAL-02",
+      "suite": "reading",
+      "workspace": "reading",
+      "category": "bilingual",
+      "title": "Bilingual Vietnamese Comparison of Self-RAG vs GraphRAG",
+      "model": "gpt-6-luna",
+      "language": "bilingual",
+      "arxiv_ids": ["2310.11511", "2404.16130"],
+      "paper_titles": [
+        "Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection",
+        "From Local to Global: A Graph RAG Approach to Query-Focused Summarization"
+      ],
+      "folder_name": "RAG",
+      "prompt": "So sánh khi nào nên dùng Self-RAG với reflection tokens (ISREL, ISSUP, ISUSE) và khi nào nên dùng GraphRAG community summarization.",
+      "expected_facts": [
+        "Self-RAG dùng reflection tokens (Retrieve, ISREL, ISSUP, ISUSE) để kiểm chứng và truy xuất theo nhu cầu trên tác vụ QA cục bộ",
+        "GraphRAG dùng đồ thị thực thể và tóm tắt cộng đồng phân cấp (community summaries) cho câu hỏi tổng hợp toàn cục (global sensemaking)"
+      ],
+      "forbidden_claims": ["GraphRAG không xây dựng community summaries"],
+      "expected_citations": ["2310.11511", "2404.16130"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "human_qc_criteria": "Verify Vietnamese response accurately contrasts Self-RAG reflection tokens vs GraphRAG global community summaries with citations."
+    }
+  ]
+}

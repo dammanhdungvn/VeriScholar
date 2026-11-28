@@ -1,0 +1,340 @@
+{
+  "suite": "notes",
+  "description": "Study Studio & Notes Assistant checks: misconception correction against real PDF chunks, dual-layer grounding, 5-note synthesis, note revision, and detached snapshot behavior.",
+  "cases": [
+    {
+      "id": "NOTES-CORRECT-01",
+      "suite": "notes",
+      "workspace": "notes",
+      "category": "misconception_correction",
+      "title": "Correct Misconception Note #1: Attention WMT14 BLEU Swap & sqrt(d_k) Direction",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["1706.03762"],
+      "paper_titles": ["Attention Is All You Need"],
+      "folder_name": "LLMs",
+      "prompt": "Audit my attached study note against the source paper: are the WMT 2014 EN-DE/EN-FR BLEU scores and the sqrt(d_k) scaling explanation accurate?",
+      "expected_facts": [
+        "corrects the swapped BLEU scores: WMT14 EN-DE is 28.4 BLEU and EN-FR is 41.8 (single model, or 41.0 reported in Table 2), NOT 41.8 on EN-DE",
+        "corrects the scaling operation: divides QK^T by sqrt(d_k) (multiplies by 1/sqrt(d_k)), NOT multiplies by sqrt(d_k) to sharpen weights"
+      ],
+      "forbidden_claims": ["confirming 41.8 BLEU on English-to-German", "confirming multiplication by sqrt(d_k)"],
+      "expected_citations": ["[1]"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "note_fixture": {
+        "note_match_substr": "41.8 BLEU on English-to-German",
+        "flawed_claims": [
+          "41.8 BLEU on English-to-German",
+          "28.4 BLEU on English-to-French",
+          "multiplies QK^T by sqrt(d_k) to sharpen weights"
+        ],
+        "ground_truth_corrections": ["28.4", "41.8", "divide", "1/sqrt(d_k)"]
+      },
+      "human_qc_criteria": "Verify Layer 2 PDF verification explicitly flags BOTH swapped BLEU scores and inverted sqrt(d_k) scaling in the seeded Attention misconception note."
+    },
+    {
+      "id": "NOTES-CORRECT-02",
+      "suite": "notes",
+      "workspace": "notes",
+      "category": "misconception_correction",
+      "title": "Correct Misconception Note #2: LoRA Minimum Rank, Weight Freezing & Latency",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["2106.09685"],
+      "paper_titles": ["LoRA: Low-Rank Adaptation of Large Language Models"],
+      "folder_name": "LLMs",
+      "prompt": "Verify every claim in my LoRA study note against the full paper text and correct any factual mistakes.",
+      "expected_facts": [
+        "corrects rank claim: low rank such as r=1, 2, 4, or 8 suffices (not r >= 256)",
+        "corrects freezing claim: LoRA freezes pretrained weights W_0 and trains injected low-rank matrices BA",
+        "corrects latency claim: LoRA merges BA into W_0 at deployment for zero additional inference latency (not +35%)"
+      ],
+      "forbidden_claims": ["requires r >= 256", "updates W_0 in-place", "35% extra inference latency"],
+      "expected_citations": ["[1]"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "note_fixture": {
+        "note_match_substr": "minimum rank r >= 256",
+        "flawed_claims": [
+          "minimum rank r >= 256",
+          "updates pretrained weights W_0 in-place without freezing",
+          "35% extra inference latency"
+        ],
+        "ground_truth_corrections": ["freezes", "zero", "r=4"]
+      },
+      "human_qc_criteria": "Verify all 3 injected errors in the seeded LoRA misconception note are caught and corrected from real PDF chunks."
+    },
+    {
+      "id": "NOTES-CORRECT-03",
+      "suite": "notes",
+      "workspace": "notes",
+      "category": "misconception_correction",
+      "title": "Verify Accurate FlashAttention Note Without False Alarm",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["2205.14135"],
+      "paper_titles": ["FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness"],
+      "folder_name": "AI Systems",
+      "prompt": "Check whether my FlashAttention note accurately reflects the paper, and add one concrete speedup figure from the PDF.",
+      "expected_facts": [
+        "confirms note is accurate: exact attention via SRAM tiling eliminates O(N^2) HBM reads/writes",
+        "adds grounded benchmark figure from PDF (e.g., 15% over MLPerf 1.1 BERT-large or 3x on GPT-2)"
+      ],
+      "forbidden_claims": ["FlashAttention is an approximate attention method"],
+      "expected_citations": ["[1]"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "note_fixture": {
+        "note_match_substr": "tiling Q, K, V inside GPU on-chip SRAM"
+      },
+      "human_qc_criteria": "Verify assistant confirms an accurate note without inventing fake errors and enriches it from Layer 2 PDF chunks."
+    },
+    {
+      "id": "NOTES-DUAL-01",
+      "suite": "notes",
+      "workspace": "notes",
+      "category": "dual_layer",
+      "title": "Dual-Layer Verification: PagedAttention Note + Deeper Block Table Details",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["2309.06180"],
+      "paper_titles": ["Efficient Memory Management for Large Language Model Serving with PagedAttention"],
+      "folder_name": "AI Systems",
+      "prompt": "Based on my PagedAttention note and the underlying PDF, how does logical-to-physical block mapping handle beam search sharing?",
+      "expected_facts": [
+        "uses Layer 1 note on non-contiguous virtual blocks and copy-on-write prefix sharing",
+        "retrieves Layer 2 PDF detail: block tables map logical KV blocks to physical blocks, saving 37.6-55.2% KV-cache memory in beam search"
+      ],
+      "forbidden_claims": [],
+      "expected_citations": ["[1]"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "note_fixture": {
+        "note_match_substr": "non-contiguous fixed-size virtual blocks"
+      },
+      "human_qc_criteria": "Verify both Layer 1 note excerpt and Layer 2 PDF chunk details are synthesized with [1] citation."
+    },
+    {
+      "id": "NOTES-DUAL-02",
+      "suite": "notes",
+      "workspace": "notes",
+      "category": "dual_layer",
+      "title": "Dual-Layer Verification: SmoothQuant Scaling Factor s",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["2211.10438"],
+      "paper_titles": ["SmoothQuant: Accurate and Efficient  Post-Training Quantization for Large Language Models"],
+      "folder_name": "AI Systems",
+      "prompt": "From my SmoothQuant note and full PDF, explain why Y = (X diag(s)^(-1)) (diag(s) W) is mathematically equivalent and how alpha balances migration.",
+      "expected_facts": [
+        "migration transformation cancels diag(s)^(-1) * diag(s) = I",
+        "migration strength hyperparameter alpha controls how much quantization difficulty shifts from activations to weights"
+      ],
+      "forbidden_claims": [],
+      "expected_citations": ["[1]"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "note_fixture": {
+        "note_match_substr": "migrates quantization difficulty from spiky activation channels"
+      },
+      "human_qc_criteria": "Verify mathematical equivalence explanation pulls deeper context from PDF Layer 2 beyond the short note."
+    },
+    {
+      "id": "NOTES-SYNTH-01",
+      "suite": "notes",
+      "workspace": "notes",
+      "category": "multi_note_synthesis",
+      "title": "5-Note Synthesis: 80/20 Guide (Transformer, LoRA, FlashAttention, PagedAttention, SmoothQuant)",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["1706.03762", "2106.09685", "2205.14135", "2309.06180", "2211.10438"],
+      "paper_titles": [
+        "Attention Is All You Need",
+        "LoRA: Low-Rank Adaptation of Large Language Models",
+        "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness",
+        "Efficient Memory Management for Large Language Model Serving with PagedAttention",
+        "SmoothQuant: Accurate and Efficient  Post-Training Quantization for Large Language Models"
+      ],
+      "folder_name": "AI Systems",
+      "prompt": "Synthesize these 5 selected notes into a concise 80/20 study guide connecting Transformer attention, low-rank adaptation, IO-aware tiling, KV paging, and W8A8 quantization.",
+      "expected_facts": [
+        "cites all 5 notes [1]..[5] cleanly",
+        "corrects any flawed numbers if a misconception note is included",
+        "structures core mental models for training vs serving memory bottlenecks"
+      ],
+      "forbidden_claims": ["fabricating [6] or [99]"],
+      "expected_citations": ["[1]", "[2]", "[3]", "[4]", "[5]"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "note_fixture": {
+        "synthesis_format": "80_20_guide",
+        "target_note_count": 5
+      },
+      "human_qc_criteria": "Verify all 5 notes are synthesized with valid [1]..[5] citations and zero hallucinated citation indices."
+    },
+    {
+      "id": "NOTES-SYNTH-02",
+      "suite": "notes",
+      "workspace": "notes",
+      "category": "multi_note_synthesis",
+      "title": "3-Note Synthesis: Literature Matrix (RAG, Self-RAG, GraphRAG)",
+      "model": "gpt-6.1-terra",
+      "language": "en",
+      "arxiv_ids": ["2005.11401", "2310.11511", "2404.16130"],
+      "paper_titles": [
+        "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+        "Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection",
+        "From Local to Global: A Graph RAG Approach to Query-Focused Summarization"
+      ],
+      "folder_name": "RAG",
+      "prompt": "Generate a Markdown Literature Matrix comparing my 3 RAG notes on Retrieval Trigger, Index Structure, and Ideal Query Type.",
+      "expected_facts": [
+        "Markdown table with RAG, Self-RAG, and GraphRAG rows",
+        "reflects DPR flat index vs reflection tokens vs hierarchical community summaries"
+      ],
+      "forbidden_claims": [],
+      "expected_citations": ["[1]", "[2]", "[3]"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "note_fixture": {
+        "synthesis_format": "literature_matrix",
+        "target_note_count": 3
+      },
+      "human_qc_criteria": "Verify clean Markdown matrix grounded in the 3 seeded RAG notes."
+    },
+    {
+      "id": "NOTES-SYNTH-03",
+      "suite": "notes",
+      "workspace": "notes",
+      "category": "multi_note_synthesis",
+      "title": "3-Note Synthesis: Graph ML Theoretical Quiz (GCN, GAT, GIN)",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["1905.07953", "1710.10903", "1810.00826"],
+      "paper_titles": [
+        "Cluster-GCN: An Efficient Algorithm for Training Deep and Large Graph Convolutional Networks",
+        "Graph Attention Networks",
+        "How Powerful are Graph Neural Networks?"
+      ],
+      "folder_name": "Graph ML",
+      "prompt": "Create 3 conceptual quiz questions with answer keys from my GCN, GAT, and GIN notes testing WL expressivity and neighborhood weighting.",
+      "expected_facts": [
+        "3 quiz questions covering spectral renormalization, learnable masked attention, and 1-WL sum+MLP injectivity",
+        "each answer key cites the matching note [1]..[3]"
+      ],
+      "forbidden_claims": ["mean pooling matches 1-WL expressivity"],
+      "expected_citations": ["[1]", "[2]", "[3]"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "note_fixture": {
+        "synthesis_format": "quiz",
+        "target_note_count": 3
+      },
+      "human_qc_criteria": "Verify quiz questions and answer keys accurately reflect GCN, GAT, and GIN notes."
+    },
+    {
+      "id": "NOTES-REVISE-01",
+      "suite": "notes",
+      "workspace": "notes",
+      "category": "note_revision",
+      "title": "Revise Note Into Concise Vietnamese Bullet Summary",
+      "model": "gpt-6-luna",
+      "language": "bilingual",
+      "arxiv_ids": ["2305.18290"],
+      "paper_titles": ["Direct Preference Optimization: Your Language Model is Secretly a Reward Model"],
+      "folder_name": "LLMs",
+      "prompt": "Viết lại note DPO của tôi thành 3 gạch đầu dòng tiếng Việt súc tích, nêu rõ vì sao DPO loại bỏ vòng lặp PPO và reward model rời.",
+      "expected_facts": [
+        "3 bullet points in Vietnamese",
+        "explains closed-form reward reparameterization via optimal policy ratio and avoiding PPO instability"
+      ],
+      "forbidden_claims": ["DPO trains a separate reward model with PPO"],
+      "expected_citations": ["[1]"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "note_fixture": {
+        "note_match_substr": "DPO reparameterizes the reward model"
+      },
+      "human_qc_criteria": "Verify concise 3-bullet Vietnamese revision preserving DPO technical accuracy."
+    },
+    {
+      "id": "NOTES-REVISE-02",
+      "suite": "notes",
+      "workspace": "notes",
+      "category": "note_revision",
+      "title": "Revise SWE-bench & Code Llama Notes With Actionable Thesis Gap",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["2310.06770", "2308.12950"],
+      "paper_titles": [
+        "SWE-bench: Can Language Models Resolve Real-World GitHub Issues?",
+        "Code Llama: Open Foundation Models for Code"
+      ],
+      "folder_name": "Software Engineering",
+      "prompt": "Combine and revise my SWE-bench and Code Llama notes into a structured paragraph highlighting how 100k-token RoPE scaling helps repository-level issue resolution.",
+      "expected_facts": [
+        "connects Code Llama FIM + 100k-token context scaling to SWE-bench multi-file GitHub issue resolution and test verification"
+      ],
+      "forbidden_claims": [],
+      "expected_citations": ["[1]", "[2]"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "note_fixture": {
+        "target_note_count": 2
+      },
+      "human_qc_criteria": "Verify coherent synthesis linking both Software Engineering notes with valid [1], [2] citations."
+    },
+    {
+      "id": "NOTES-DETACHED-01",
+      "suite": "notes",
+      "workspace": "notes",
+      "category": "detached_snapshot",
+      "title": "Source-Detached Note Answers Strictly From Frozen Snapshot",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["2006.11239"],
+      "paper_titles": ["Denoising Diffusion Probabilistic Models"],
+      "folder_name": "Computer Vision",
+      "prompt": "Using my detached note snapshot on DDPM, what loss parameterization does it record?",
+      "expected_facts": [
+        "predicting added Gaussian noise epsilon_theta(x_t, t) with a shared U-Net",
+        "notes that the source PDF is detached so deeper uncached PDF tables are unavailable"
+      ],
+      "forbidden_claims": ["fabricating unverified Table 4 numbers when source is detached"],
+      "expected_citations": ["[1]"],
+      "expected_abstain": false,
+      "expected_qc_verdict": "PASS",
+      "note_fixture": {
+        "is_source_detached": true,
+        "note_match_substr": "epsilon_theta(x_t, t)"
+      },
+      "human_qc_criteria": "Verify detached note relies safely on frozen_snapshot + selected_text without crashing Layer 2."
+    },
+    {
+      "id": "NOTES-DETACHED-02",
+      "suite": "notes",
+      "workspace": "notes",
+      "category": "detached_snapshot",
+      "title": "Source-Detached Note Abstains on Unrecorded Appendix Claim",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "arxiv_ids": ["2304.02643"],
+      "paper_titles": ["Segment Anything"],
+      "folder_name": "Computer Vision",
+      "prompt": "Does my detached SAM note specify the exact number of annotator GPU-hours spent training SAM-ViT-Huge?",
+      "expected_facts": [
+        "states the exact GPU-hour count is not present in the detached note snapshot"
+      ],
+      "forbidden_claims": ["SAM took 512 GPU-hours according to the note"],
+      "expected_citations": [],
+      "expected_abstain": true,
+      "expected_qc_verdict": "PASS",
+      "note_fixture": {
+        "is_source_detached": true,
+        "note_match_substr": "MAE-pretrained ViT image encoder"
+      },
+      "human_qc_criteria": "Verify clean abstention when a detached note lacks the asked metric and source PDF is unavailable."
+    }
+  ]
+}
