@@ -121,3 +121,7 @@ docs/superpowers/
 .worktrees/
 worktrees/
 
+
+# Keep prebuilt zero-dependency runtime bundles for local agy-fast plugin across worktrees
+!.agents/plugins/agy-fast/dist/
+!.agents/plugins/agy-fast/dist/**
