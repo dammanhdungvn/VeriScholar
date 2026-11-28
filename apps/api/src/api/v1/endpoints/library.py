@@ -64,7 +64,7 @@ from api.services.feedback_service import (
 from api.services.graph_cache_service import get_graph_cache_service
 from api.services.graph_community_service import GraphCommunityService
 from api.services.graph_rag_router import GraphRAGRouter
-from api.services.graph_rag_service import GraphRAGService
+from api.services.graph_rag_service import GraphRAGService, condense_graph_followup_query
 from api.services.thread_title_service import (
     DEFAULT_THREAD_TITLES,
     is_placeholder_thread_title,
@@ -1485,6 +1485,15 @@ async def stream_graph_chat(
                             all_prior_turns=all_prior_turns,
                             workspace_anchors_count=1 if effective_folder_id else 0,
                         )
+                    elif all_prior_turns:
+                        memory_bundle = MemoryContextBundle(
+                            memory_mode="short_term_only",
+                            short_term_turns=list(all_prior_turns[-SHORT_TERM_TURNS:]),
+                            short_term_preview=[],
+                            long_term_digest=None,
+                            long_term_digest_used=False,
+                            total_prior_turns=len(all_prior_turns),
+                        )
                     stage1_span.set_metadata(
                         {
                             "memory_mode": memory_bundle.memory_mode,
@@ -1516,7 +1525,8 @@ async def stream_graph_chat(
                     },
                     as_type="span",
                 ) as stage2_span:
-                    normalized_query = " ".join((request.message or "").split()).strip()
+                    raw_normalized = " ".join((request.message or "").split()).strip()
+                    normalized_query = condense_graph_followup_query(raw_normalized, memory_bundle)
                     if effective_folder_id is not None and not is_mock:
                         from api.services.folder_service import get_descendant_folder_ids
 
@@ -1534,6 +1544,7 @@ async def stream_graph_chat(
                     stage2_span.set_output(
                         {
                             "normalized_query": normalized_query,
+                            "coref_rewritten": normalized_query != raw_normalized,
                             "model": canonical_model,
                             "reasoning_effort": request.reasoning_effort or "medium",
                             "scoped_folders_count": (
@@ -1623,11 +1634,18 @@ async def stream_graph_chat(
                             "quotes": requested_quotes or None,
                         }
                         stream_sig = inspect.signature(agent.stream_chat)
-                        if "memory_bundle" in stream_sig.parameters or any(
+                        has_var_kw = any(
                             p.kind == inspect.Parameter.VAR_KEYWORD
                             for p in stream_sig.parameters.values()
-                        ):
+                        )
+                        if "memory_bundle" in stream_sig.parameters or has_var_kw:
                             stream_kwargs["memory_bundle"] = memory_bundle
+                        if "resolved_query" in stream_sig.parameters or has_var_kw:
+                            stream_kwargs["resolved_query"] = normalized_query
+                        if "stage3_nodes" in stream_sig.parameters or has_var_kw:
+                            stream_kwargs["stage3_nodes"] = stage3_nodes
+                        if "stage3_evidence" in stream_sig.parameters or has_var_kw:
+                            stream_kwargs["stage3_evidence"] = stage3_evidence
 
                         async for ev in agent.stream_chat(**stream_kwargs):
                             ev_name = ev.get("event") or ev.get("type", "message")
@@ -1683,6 +1701,22 @@ async def stream_graph_chat(
 
                                     source_attributions = extract_graph_attributions(
                                         tool_observations
+                                    )
+                                elif stage3_nodes or stage3_evidence:
+                                    from api.services.source_attribution_helper import (
+                                        extract_graph_attributions,
+                                    )
+
+                                    source_attributions = extract_graph_attributions(
+                                        [
+                                            {
+                                                "name": "search_knowledge_graph",
+                                                "result": {
+                                                    "subgraph": {"nodes": stage3_nodes},
+                                                    "evidence_chunks": stage3_evidence,
+                                                },
+                                            }
+                                        ]
                                     )
                                 raw_followups = ev_data.get("follow_up_suggestions")
                                 if isinstance(raw_followups, list) and raw_followups:

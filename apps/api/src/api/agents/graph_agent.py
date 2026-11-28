@@ -94,9 +94,11 @@ DEFAULT_GRAPH_AGENT_SYSTEM = (
     "evidence chunks.\n\n"
     "TIERED GROUNDING & WORKFLOW GUIDELINES:\n"
     "1. TIER 1 FIRST (Personal Knowledge Graph): ALWAYS call `search_knowledge_graph` (or "
-    "`search_formula_in_graph` for equations/formulas) first. If personal graph search returns "
-    "relevant nodes or evidence chunks, ground your answer exclusively in those library hits and "
-    "DO NOT call `search_academic_web_arxiv` or `search_arxiv`.\n"
+    "`search_formula_in_graph` for equations/formulas) first, using any `[RESOLVED COREFERENCE "
+    "SEARCH QUERY]` entity anchor rather than unresolved pronouns. If personal graph search or "
+    "pre-retrieved Stage-3 context returns relevant nodes or evidence chunks, ground your answer "
+    "exclusively in those library hits and DO NOT call `search_academic_web_arxiv` or "
+    "`search_arxiv`.\n"
     "2. 2-STEP FORMULA SEARCH PIPELINE: When a user uploads a formula/equation image or asks "
     "about an equation/formula, FIRST decode/extract the formula into normalized LaTeX and "
     "mathematical symbols (Step 1), then call `search_formula_in_graph(query, latex_expression)` "
@@ -108,6 +110,14 @@ DEFAULT_GRAPH_AGENT_SYSTEM = (
     "evolution and call `spotlight_canvas_subgraph` with the chronological `path_order`.\n"
     "5. Synthesize unified scholarly narratives rather than disjointed bullet lists, and NEVER "
     "fabricate citations, paper titles, arXiv IDs, or empirical claims.\n"
+    "6. CONTEXT-ONLY EMPIRICAL LOCK: Every quantitative metric, speedup, percentage, dataset "
+    "split, hardware spec, author year, or ablation number you state MUST appear verbatim in the "
+    "retrieved `evidence_chunks` or `subgraph` node descriptions of this session. NEVER add "
+    "metrics, baseline numbers, or paper details from pretraining memory that are absent from the "
+    "retrieved evidence. If a queried paper or metric is not in the retrieved evidence, abstain "
+    "cleanly in 1–2 sentences without volunteering tangential metrics about other papers. Never "
+    "claim that nodes were spotlighted on the canvas unless `spotlight_canvas_subgraph` was "
+    "called and succeeded with non-empty `node_ids`.\n"
 )
 
 
@@ -625,14 +635,26 @@ class GraphAgent:
         path_order: list[str] | None = None,
     ) -> dict[str, Any]:
         """Spotlight nodes and path on the knowledge graph canvas."""
+        clean_node_ids = [str(nid) for nid in (node_ids or []) if str(nid).strip()]
+        if not clean_node_ids:
+            return {
+                "status": "skipped",
+                "spotlighted": False,
+                "node_ids": [],
+                "edge_ids": [],
+                "path_order": path_order,
+                "message": "No nodes spotlighted because node_ids was empty.",
+            }
         effective_edge_ids = edge_ids or []
         return {
             "status": "success",
-            "node_ids": node_ids,
+            "spotlighted": True,
+            "node_ids": clean_node_ids,
             "edge_ids": effective_edge_ids,
             "path_order": path_order,
             "message": (
-                f"Spotlighted {len(node_ids)} nodes and {len(effective_edge_ids)} edges on canvas."
+                f"Spotlighted {len(clean_node_ids)} nodes and "
+                f"{len(effective_edge_ids)} edges on canvas."
             ),
         }
 
@@ -718,6 +740,9 @@ class GraphAgent:
         current_turn_images: list[dict[str, Any]] | None = None,
         quotes: list[dict[str, Any]] | None = None,
         memory_bundle: Any | None = None,
+        resolved_query: str | None = None,
+        stage3_nodes: list[dict[str, Any]] | None = None,
+        stage3_evidence: list[dict[str, Any]] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute ReAct synthesis turns yielding SSE events for canvas navigation."""
         client = self.openai_client
@@ -773,6 +798,9 @@ class GraphAgent:
                     current_turn_images=current_turn_images,
                     quotes=quotes,
                     memory_bundle=memory_bundle,
+                    resolved_query=resolved_query,
+                    stage3_nodes=stage3_nodes,
+                    stage3_evidence=stage3_evidence,
                 ):
                     yield ev
                 return
@@ -806,6 +834,9 @@ class GraphAgent:
             current_turn_images=current_turn_images,
             quotes=quotes,
             memory_bundle=memory_bundle,
+            resolved_query=resolved_query,
+            stage3_nodes=stage3_nodes,
+            stage3_evidence=stage3_evidence,
         ):
             yield ev
 
@@ -987,12 +1018,17 @@ class GraphAgent:
         duration_ms = max(0, round((time.perf_counter() - t0) * 1000))
         out_tool_res[0] = tool_res
 
-        if t_name == "spotlight_canvas_subgraph" and not is_error:
+        if (
+            t_name == "spotlight_canvas_subgraph"
+            and not is_error
+            and isinstance(tool_res, dict)
+            and bool(tool_res.get("node_ids"))
+        ):
             yield {
                 "type": "graph_spotlight",
                 "event": "graph_spotlight",
                 "data": {
-                    "node_ids": t_args.get("node_ids", []),
+                    "node_ids": tool_res.get("node_ids", []),
                     "edge_ids": t_args.get("edge_ids", []),
                     "path_order": t_args.get("path_order"),
                 },
@@ -1029,6 +1065,114 @@ class GraphAgent:
             "data": finalized_item,
         }
 
+    def _build_user_turn_prompt_content(
+        self,
+        *,
+        message: str,
+        quotes: list[dict[str, Any]] | None,
+        folder_id: UUID | str | None,
+        retry_directive: str | None = None,
+        resolved_query: str | None = None,
+        stage3_nodes: list[dict[str, Any]] | None = None,
+        stage3_evidence: list[dict[str, Any]] | None = None,
+    ) -> str:
+        """Build trailing user turn text with quotes, coreference, Stage-3 hits, and scope."""
+        from api.services.chat_attachment_service import format_quotes_context
+
+        quotes_block = format_quotes_context(quotes)
+        parts: list[str] = []
+        if quotes_block:
+            parts.append(quotes_block)
+        parts.append(message)
+
+        clean_resolved = " ".join((resolved_query or "").split()).strip()
+        clean_msg = " ".join((message or "").split()).strip()
+        if clean_resolved and clean_resolved.lower() != clean_msg.lower():
+            parts.append(f"[RESOLVED COREFERENCE SEARCH QUERY: {clean_resolved}]")
+
+        if stage3_nodes or stage3_evidence:
+            normalized_stage3 = self._normalize_graph_search_result(
+                {
+                    "subgraph": {"nodes": stage3_nodes or [], "edges": []},
+                    "evidence_chunks": stage3_evidence or [],
+                },
+                query=clean_resolved or clean_msg,
+                mode="hybrid",
+            )
+            stage3_payload = {
+                "nodes": normalized_stage3.get("nodes", [])[:15],
+                "evidence_chunks": normalized_stage3.get("evidence_chunks", [])[:12],
+            }
+            parts.append(
+                "[PRE-RETRIEVED STAGE-3 GRAPH EVIDENCE]\n"
+                + json.dumps(stage3_payload, ensure_ascii=False)
+            )
+
+        if folder_id is not None:
+            parts.append(
+                "[STRICT FOLDER SCOPE ACTIVE: You are restricted exclusively to papers inside "
+                "the selected folder. If search_knowledge_graph or search_formula_in_graph return "
+                "0 matching papers/nodes/chunks for the requested work or metric, you MUST cleanly "
+                "abstain and state that no matching paper was found in the selected folder. NEVER "
+                "search outside the folder and NEVER supply figures or claims from general memory.]"
+            )
+        if retry_directive:
+            parts.append(retry_directive)
+
+        return "\n\n".join(parts)
+
+    @staticmethod
+    def _build_initial_memory_messages(
+        *,
+        memory_bundle: Any | None,
+        conversation_history: list[dict[str, Any]] | None,
+        digest_role: str,
+        history_limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Assemble memory contract, long-term digest, and short-term verbatim turns."""
+        msgs: list[dict[str, Any]] = []
+        if memory_bundle is not None:
+            from api.services.conversation_memory_service import (
+                ACTIVE_SESSION_MEMORY_CONTRACT,
+                MemoryContextBundle,
+                _has_active_constraints,
+            )
+
+            if isinstance(memory_bundle, MemoryContextBundle) and _has_active_constraints(
+                memory_bundle
+            ):
+                msgs.append({"role": digest_role, "content": ACTIVE_SESSION_MEMORY_CONTRACT})
+
+        if (
+            memory_bundle is not None
+            and getattr(memory_bundle, "long_term_digest_used", False)
+            and getattr(memory_bundle, "long_term_digest", None)
+        ):
+            msgs.append(
+                {
+                    "role": digest_role,
+                    "content": (
+                        "### Long-Term Session Memory Digest\n"
+                        f"{str(memory_bundle.long_term_digest).strip()}"
+                    ),
+                }
+            )
+            for st_turn in getattr(memory_bundle, "short_term_turns", []) or []:
+                if getattr(st_turn, "question", None):
+                    msgs.append({"role": "user", "content": str(st_turn.question)})
+                if getattr(st_turn, "answer", None):
+                    msgs.append({"role": "assistant", "content": str(st_turn.answer)})
+        elif conversation_history:
+            hist_slice = (
+                conversation_history[-history_limit:] if history_limit else conversation_history
+            )
+            for item in hist_slice:
+                r = item.get("role")
+                c = item.get("content")
+                if r in ("user", "assistant") and c is not None:
+                    msgs.append({"role": r, "content": str(c)})
+        return msgs
+
     async def _run_responses_loop(
         self,
         client: Any,
@@ -1044,12 +1188,12 @@ class GraphAgent:
         current_turn_images: list[dict[str, Any]] | None = None,
         quotes: list[dict[str, Any]] | None = None,
         memory_bundle: Any | None = None,
+        resolved_query: str | None = None,
+        stage3_nodes: list[dict[str, Any]] | None = None,
+        stage3_evidence: list[dict[str, Any]] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute turns via OpenAI Responses API."""
-        from api.services.chat_attachment_service import (
-            build_responses_user_message,
-            format_quotes_context,
-        )
+        from api.services.chat_attachment_service import build_responses_user_message
 
         tools = self.get_responses_tool_definitions(folder_id=folder_id)
         reasoning_param = build_responses_reasoning_param(canonical_model, effective_reasoning)
@@ -1059,47 +1203,21 @@ class GraphAgent:
         # dynamic per-turn retry directive into the trailing `user` message.
         initial_inputs: list[dict[str, Any]] = [
             {"role": "developer", "content": instructions},
+            *self._build_initial_memory_messages(
+                memory_bundle=memory_bundle,
+                conversation_history=conversation_history,
+                digest_role="developer",
+                history_limit=12,
+            ),
         ]
-        if (
-            memory_bundle is not None
-            and getattr(memory_bundle, "long_term_digest_used", False)
-            and getattr(memory_bundle, "long_term_digest", None)
-        ):
-            initial_inputs.append(
-                {
-                    "role": "developer",
-                    "content": (
-                        "### Long-Term Session Memory Digest\n"
-                        f"{str(memory_bundle.long_term_digest).strip()}"
-                    ),
-                }
-            )
-            for st_turn in getattr(memory_bundle, "short_term_turns", []) or []:
-                if getattr(st_turn, "question", None):
-                    initial_inputs.append({"role": "user", "content": str(st_turn.question)})
-                if getattr(st_turn, "answer", None):
-                    initial_inputs.append({"role": "assistant", "content": str(st_turn.answer)})
-        elif conversation_history:
-            for item in conversation_history[-12:]:
-                r = item.get("role")
-                c = item.get("content")
-                if r in ("user", "assistant") and c is not None:
-                    initial_inputs.append({"role": r, "content": str(c)})
-        quotes_block = format_quotes_context(quotes)
-        base_msg = f"{quotes_block}\n\n{message}" if quotes_block else message
-        scope_guard = (
-            "\n\n[STRICT FOLDER SCOPE ACTIVE: You are restricted exclusively to papers inside "
-            "the selected folder. If search_knowledge_graph or search_formula_in_graph return "
-            "0 matching papers/nodes/chunks for the requested work or metric, you MUST cleanly "
-            "abstain and state that no matching paper was found in the selected folder. NEVER "
-            "search outside the folder and NEVER supply figures or claims from general memory.]"
-            if folder_id is not None
-            else ""
-        )
-        user_content = (
-            f"{base_msg}{scope_guard}\n\n{retry_directive}"
-            if retry_directive
-            else f"{base_msg}{scope_guard}"
+        user_content = self._build_user_turn_prompt_content(
+            message=message,
+            quotes=quotes,
+            folder_id=folder_id,
+            retry_directive=retry_directive,
+            resolved_query=resolved_query,
+            stage3_nodes=stage3_nodes,
+            stage3_evidence=stage3_evidence,
         )
         initial_inputs.append(build_responses_user_message(user_content, current_turn_images))
         current_input: Any = initial_inputs
@@ -1484,7 +1602,20 @@ class GraphAgent:
         )
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
-        source_attributions = self._build_source_attributions(tool_observations, client)
+        attr_observations = tool_observations or (
+            [
+                {
+                    "name": "search_knowledge_graph",
+                    "result": {
+                        "subgraph": {"nodes": stage3_nodes or []},
+                        "evidence_chunks": stage3_evidence or [],
+                    },
+                }
+            ]
+            if (stage3_nodes or stage3_evidence)
+            else []
+        )
+        source_attributions = self._build_source_attributions(attr_observations, client)
         from api.services.follow_up_service import build_follow_up_suggestions
 
         follow_up_suggestions = build_follow_up_suggestions(
@@ -1520,12 +1651,12 @@ class GraphAgent:
         current_turn_images: list[dict[str, Any]] | None = None,
         quotes: list[dict[str, Any]] | None = None,
         memory_bundle: Any | None = None,
+        resolved_query: str | None = None,
+        stage3_nodes: list[dict[str, Any]] | None = None,
+        stage3_evidence: list[dict[str, Any]] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Fallback turn loop via OpenAI Chat Completions API."""
-        from api.services.chat_attachment_service import (
-            build_chat_completions_user_message,
-            format_quotes_context,
-        )
+        from api.services.chat_attachment_service import build_chat_completions_user_message
 
         create_fn = None
         if client is not None:
@@ -1542,37 +1673,20 @@ class GraphAgent:
         )
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": instructions},
+            *self._build_initial_memory_messages(
+                memory_bundle=memory_bundle,
+                conversation_history=conversation_history,
+                digest_role="system",
+            ),
         ]
-
-        if (
-            memory_bundle is not None
-            and getattr(memory_bundle, "long_term_digest_used", False)
-            and getattr(memory_bundle, "long_term_digest", None)
-        ):
-            messages.append(
-                {
-                    "role": "system",
-                    "content": (
-                        "### Long-Term Session Memory Digest\n"
-                        f"{str(memory_bundle.long_term_digest).strip()}"
-                    ),
-                }
-            )
-            for st_turn in getattr(memory_bundle, "short_term_turns", []) or []:
-                if getattr(st_turn, "question", None):
-                    messages.append({"role": "user", "content": str(st_turn.question)})
-                if getattr(st_turn, "answer", None):
-                    messages.append({"role": "assistant", "content": str(st_turn.answer)})
-        elif conversation_history:
-            for item in conversation_history:
-                messages.append(
-                    {
-                        "role": item.get("role", "user"),
-                        "content": item.get("content", ""),
-                    }
-                )
-        quotes_block = format_quotes_context(quotes)
-        user_text = f"{quotes_block}\n\n{message}" if quotes_block else message
+        user_text = self._build_user_turn_prompt_content(
+            message=message,
+            quotes=quotes,
+            folder_id=folder_id,
+            resolved_query=resolved_query,
+            stage3_nodes=stage3_nodes,
+            stage3_evidence=stage3_evidence,
+        )
         messages.append(build_chat_completions_user_message(user_text, current_turn_images))
 
         final_answer_tokens: list[str] = []
@@ -1744,7 +1858,20 @@ class GraphAgent:
         )
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
-        source_attributions = self._build_source_attributions(tool_observations, client)
+        attr_observations = tool_observations or (
+            [
+                {
+                    "name": "search_knowledge_graph",
+                    "result": {
+                        "subgraph": {"nodes": stage3_nodes or []},
+                        "evidence_chunks": stage3_evidence or [],
+                    },
+                }
+            ]
+            if (stage3_nodes or stage3_evidence)
+            else []
+        )
+        source_attributions = self._build_source_attributions(attr_observations, client)
         from api.services.follow_up_service import build_follow_up_suggestions
 
         follow_up_suggestions = build_follow_up_suggestions(

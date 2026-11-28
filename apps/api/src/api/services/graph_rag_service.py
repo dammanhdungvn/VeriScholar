@@ -16,7 +16,7 @@ import re
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
 
@@ -30,6 +30,9 @@ from api.services.ai_tracing_service import AITracingService, get_active_trace_c
 from api.services.embedding_service import EmbeddingService
 from api.services.graph_community_service import GraphCommunityService
 from api.services.openai_client_factory import resolve_user_async_openai_client
+
+if TYPE_CHECKING:
+    from api.services.conversation_memory_service import MemoryContextBundle
 from api.services.thread_title_service import (
     generate_concise_thread_title,
     is_placeholder_thread_title,
@@ -347,6 +350,359 @@ def _build_cross_vocab_alias_regex(query: str) -> str | None:
     if not expanded:
         return None
     return r"\y(?:" + "|".join(expanded) + r")\y"
+
+
+_GRAPH_QUANTITATIVE_CHUNK_PG_REGEX = (
+    r"(\yTable\s+\d+|\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?\s*"
+    r"(%|×|x\y|BLEU|TFLOPs|FLOPs|MFU|MRR|pass@\d+|GB/s|tok/s|tokens/s|tasks/s|ms|GB|MB))"
+)
+_GRAPH_QUANTITATIVE_QUERY_RE = re.compile(
+    r"(%|phần trăm|bao nhiêu|tốc độ|tăng tốc|thông lượng|hiệu năng|lãng phí|phân mảnh|"
+    r"độ chính xác|độ trễ|\bbảng\b|\bđiểm\b|\bpercent(?:age)?\b|\bbleu\b|\btflops\b|\bflops\b|"
+    r"\bmfu\b|\bmrr(?:@\d+)?\b|\bpass@\d+\b|\bspeedup\b|\bthroughput\b|\blatency\b|\bgoodput\b|"
+    r"\bwaste\b|\bfragmentation\b|\baccuracy\b|\bperplexity\b|\bppl\b|\btable\b|\bbenchmark\b|"
+    r"\bscore\b|\bgain\b|\brate\b|\bratio\b|\breduction\b|\butilization\b|\bcapacity\b|"
+    r"\bfootprint\b|\bcompression\b|\bmetrics?\b|gb/s|tok/s|tokens/s|tasks/s|"
+    r"\bhow\s+(?:much|many|fast)\b|\d+(?:\.\d+)?\s*(?:%|×|x\b))",
+    re.IGNORECASE,
+)
+
+_GRAPH_COREF_RE = re.compile(
+    r"(?:"
+    r"\b(?:it|its|they|their|them|that\s+paper|this\s+paper|that\s+method|this\s+method|"
+    r"that\s+model|this\s+model|that\s+approach|this\s+approach|that\s+system|this\s+system|"
+    r"that\s+work|this\s+work)\b"
+    r"|\bthe\s+(?:paper|method|model|approach|system|work|authors)\b"
+    r"(?!\s+(?:of|in|from|by|proposed\s+by|introduced\s+in)\b)"
+    r"|\b(?:bài\s+đó|bài\s+này|bài\s+báo\s+đó|bài\s+báo\s+này|phương\s+pháp\s+đó|"
+    r"phương\s+pháp\s+này|mô\s+hình\s+đó|mô\s+hình\s+này|hệ\s+thống\s+đó|hệ\s+thống\s+này|"
+    r"thuật\s+toán\s+đó|thuật\s+toán\s+này|nghiên\s+cứu\s+đó|nghiên\s+cứu\s+này|"
+    r"của\s+nó|nó|họ)\b"
+    r")",
+    re.IGNORECASE | re.UNICODE,
+)
+
+_GRAPH_ENTITY_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "a",
+        "about",
+        "accuracy",
+        "ai",
+        "an",
+        "and",
+        "answer",
+        "api",
+        "approach",
+        "arxiv",
+        "as",
+        "assistant",
+        "at",
+        "bài",
+        "bạn",
+        "báo",
+        "benchmark",
+        "between",
+        "bf16",
+        "budget",
+        "by",
+        "các",
+        "cho",
+        "citation",
+        "compare",
+        "context",
+        "cpu",
+        "của",
+        "dataset",
+        "describe",
+        "did",
+        "do",
+        "does",
+        "dùng",
+        "dưới",
+        "english",
+        "explain",
+        "figure",
+        "find",
+        "first",
+        "for",
+        "format",
+        "fp16",
+        "fp32",
+        "from",
+        "giải",
+        "give",
+        "gpu",
+        "graph",
+        "hardware",
+        "hãy",
+        "hệ",
+        "how",
+        "in",
+        "int4",
+        "int8",
+        "into",
+        "is",
+        "it",
+        "its",
+        "không",
+        "kv",
+        "kv-cache",
+        "language",
+        "latency",
+        "list",
+        "llm",
+        "llms",
+        "memory",
+        "method",
+        "mô",
+        "more",
+        "most",
+        "một",
+        "ngân",
+        "nghiên",
+        "những",
+        "nlp",
+        "no",
+        "none",
+        "notation",
+        "note",
+        "of",
+        "on",
+        "or",
+        "over",
+        "paper",
+        "papers",
+        "pdf",
+        "phân",
+        "phương",
+        "please",
+        "question",
+        "rag",
+        "ram",
+        "second",
+        "section",
+        "show",
+        "sota",
+        "summarize",
+        "system",
+        "table",
+        "tell",
+        "than",
+        "that",
+        "the",
+        "their",
+        "theo",
+        "there",
+        "these",
+        "they",
+        "third",
+        "this",
+        "those",
+        "throughput",
+        "thuật",
+        "tiếng",
+        "to",
+        "tôi",
+        "tóm",
+        "trên",
+        "trình",
+        "trong",
+        "turn",
+        "under",
+        "user",
+        "using",
+        "việt",
+        "với",
+        "vram",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "why",
+        "with",
+        "yes",
+    }
+)
+
+_TITLE_CONNECTOR_WORDS: frozenset[str] = frozenset(
+    {
+        "is",
+        "all",
+        "you",
+        "need",
+        "for",
+        "of",
+        "in",
+        "on",
+        "to",
+        "with",
+        "and",
+        "the",
+        "by",
+        "from",
+        "via",
+        "as",
+        "at",
+        "a",
+        "an",
+    }
+)
+
+
+def _is_quantitative_graph_query(query: str) -> bool:
+    """Return True when a graph query seeks empirical metrics, percentages, speedups, or tables."""
+    if not query or not query.strip():
+        return False
+    return bool(_GRAPH_QUANTITATIVE_QUERY_RE.search(query))
+
+
+def _is_valid_entity_candidate(candidate: str) -> bool:
+    clean = candidate.strip(" .,:;?!()[]{}\"'`")
+    if len(clean) < 2 or len(clean) > 90:
+        return False
+    low = clean.lower()
+    if low in _GRAPH_ENTITY_STOPWORDS:
+        return False
+    words = clean.split()
+    if all(w.lower() in _GRAPH_ENTITY_STOPWORDS for w in words):
+        return False
+    return True
+
+
+def _extract_first_entity_from_text(text: str) -> str | None:
+    """Extract the most prominent paper/method entity or arXiv ID from a turn string."""
+    if not text or not text.strip():
+        return None
+
+    # 1. Quoted or bolded paper/method titles (first valid match)
+    for m in re.finditer(r'(?:"([^"\n]{3,90})"|“([^”\n]{3,90})”|\*\*([^*]{3,90})\*\*)', text):
+        raw = next((g for g in m.groups() if g), "").strip()
+        if _is_valid_entity_candidate(raw) and len(raw.split()) <= 10:
+            return raw
+
+    # 2. Scan technical identifiers and multi-word Title-Case phrases in order of appearance
+    candidates: list[tuple[int, str]] = []
+    tech_re = re.compile(
+        r"(?<![A-Za-z0-9_])("
+        r"[A-Z][a-z]+[A-Z][A-Za-z0-9-]*"
+        r"|[a-z]+[A-Z][A-Za-z0-9-]*"
+        r"|[A-Z][A-Za-z0-9]*-[A-Za-z0-9-]+"
+        r"|[A-Z]{2,}[a-z]+[A-Za-z0-9]*"
+        r")(?![A-Za-z0-9_])"
+    )
+    for m in tech_re.finditer(text):
+        cand = m.group(1).strip()
+        if _is_valid_entity_candidate(cand):
+            candidates.append((m.start(), cand))
+
+    phrase_re = re.compile(
+        r"\b([A-Z][A-Za-z0-9-]+(?:\s+(?:(?:Is|All|You|Need|For|Of|In|On|To|With|And|The|By|From|Via|As|At|A|An)|[A-Z][A-Za-z0-9-]+)){1,7})\b"
+    )
+    for m in phrase_re.finditer(text):
+        words = m.group(1).split()
+        while words and words[0].lower() in _GRAPH_ENTITY_STOPWORDS:
+            words.pop(0)
+        while words and words[-1].lower() in _TITLE_CONNECTOR_WORDS:
+            words.pop()
+        if len(words) >= 2:
+            phrase = " ".join(words)
+            if _is_valid_entity_candidate(phrase):
+                candidates.append((m.start(), phrase))
+
+    single_cap_re = re.compile(r"\b([A-Z][A-Za-z0-9]{2,})\b")
+    for m in single_cap_re.finditer(text):
+        cand = m.group(1).strip()
+        if _is_valid_entity_candidate(cand):
+            candidates.append((m.start(), cand))
+
+    if candidates:
+        # Sort by earliest position; break ties in favor of multi-word/longer specific entity
+        candidates.sort(key=lambda item: (item[0], -len(item[1])))
+        return candidates[0][1]
+
+    arxiv_match = re.search(r"\b(?:arXiv:)?(\d{4}\.\d{4,5}(?:v\d+)?)\b", text, re.IGNORECASE)
+    if arxiv_match:
+        raw_match = arxiv_match.group(0).strip()
+        return raw_match if raw_match.lower().startswith("arxiv:") else f"arXiv:{raw_match}"
+    return None
+
+
+def _extract_primary_graph_entity(memory_bundle: MemoryContextBundle | Any | None) -> str | None:
+    """Resolve the most recently discussed paper/entity from short-term turns or [Target Scope]."""
+    if memory_bundle is None:
+        return None
+
+    short_turns = getattr(memory_bundle, "short_term_turns", None) or []
+    for turn in reversed(short_turns):
+        q_txt = (getattr(turn, "question", None) or "").strip()
+        a_txt = (getattr(turn, "answer", None) or "").strip()
+        q_has_coref = bool(q_txt and _GRAPH_COREF_RE.search(q_txt))
+        if q_txt and not q_has_coref:
+            ent = _extract_first_entity_from_text(q_txt)
+            if ent:
+                return ent
+            ent = _extract_first_entity_from_text(a_txt)
+            if ent:
+                return ent
+        else:
+            ent = _extract_first_entity_from_text(a_txt)
+            if ent:
+                return ent
+
+    digest = (getattr(memory_bundle, "long_term_digest", None) or "").strip()
+    if digest:
+        in_scope = False
+        fallback_sections: list[str] = []
+        for raw_line in digest.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line.startswith("[") and line.endswith("]"):
+                in_scope = line == "[Target Scope]"
+                continue
+            cleaned = re.sub(r"^[-*•]\s*", "", line).strip()
+            if not cleaned or cleaned.lower() in {"none", "none.", "none recorded yet."}:
+                continue
+            if in_scope:
+                return cleaned
+            fallback_sections.append(cleaned)
+        for fb in reversed(fallback_sections):
+            ent = _extract_first_entity_from_text(fb)
+            if ent:
+                return ent
+
+    return None
+
+
+def condense_graph_followup_query(
+    message: str,
+    memory_bundle: MemoryContextBundle | Any | None,
+) -> str:
+    """Rewrite coreference follow-up queries to anchor on the primary paper/entity from memory."""
+    normalized = " ".join((message or "").split()).strip()
+    if not normalized or memory_bundle is None:
+        return normalized
+
+    has_short = bool(getattr(memory_bundle, "short_term_turns", None))
+    has_digest = bool(
+        getattr(memory_bundle, "long_term_digest_used", False)
+        and getattr(memory_bundle, "long_term_digest", None)
+    )
+    if not has_short and not has_digest:
+        return normalized
+
+    if not _GRAPH_COREF_RE.search(normalized):
+        return normalized
+
+    primary_entity = _extract_primary_graph_entity(memory_bundle)
+    if not primary_entity:
+        return normalized
+
+    if primary_entity.lower() in normalized.lower():
+        return normalized
+
+    return f"{primary_entity}: {normalized}"
 
 
 class EpistemicRelationType(str, Enum):
@@ -1946,6 +2302,9 @@ class GraphRAGService:
         pattern = f"%{clean_query}%" if len(clean_query) >= 2 else None
         alias_regex = _build_cross_vocab_alias_regex(clean_query)
         candidate_pool_limit = max(top_k * 4, 24)
+        per_doc_cap = 4 if top_k >= 8 else 3
+        is_quant_query = _is_quantitative_graph_query(clean_query)
+        quant_bonus = 0.02 if is_quant_query else 0.0
 
         hop_edges_body = """
                 hop1_edges AS (
@@ -2046,71 +2405,190 @@ class GraphRAGService:
                 ),
         """
 
+        def _build_evidence_chunks_cte(*, include_vec: bool) -> str:
+            vec_branch = (
+                """
+                        SELECT
+                            chunk_id,
+                            document_id,
+                            document_title,
+                            page_number,
+                            chunk_text,
+                            bbox,
+                            score
+                        FROM matched_vec_chunks
+                        WHERE document_id IN (
+                            SELECT DISTINCT document_id
+                            FROM anchor_nodes
+                            WHERE document_id IS NOT NULL
+                        )
+                        UNION ALL
+                """
+                if include_vec
+                else ""
+            )
+            return f"""
+                evidence_chunks AS (
+                    SELECT
+                        chunk_id,
+                        document_id,
+                        document_title,
+                        page_number,
+                        chunk_text,
+                        bbox,
+                        score
+                    FROM (
+                        SELECT DISTINCT ON (chunk_id)
+                            chunk_id,
+                            document_id,
+                            document_title,
+                            page_number,
+                            chunk_text,
+                            bbox,
+                            score
+                        FROM (
+                            {vec_branch}
+                            SELECT
+                                chunk_id,
+                                document_id,
+                                document_title,
+                                page_number,
+                                chunk_text,
+                                bbox,
+                                score
+                            FROM matched_kw_chunks
+                            WHERE chunk_doc_rank <= :per_doc_chunk_cap
+                              AND document_id IN (
+                                SELECT DISTINCT document_id
+                                FROM anchor_nodes
+                                WHERE document_id IS NOT NULL
+                            )
+                            UNION ALL
+                            SELECT
+                                c.id AS chunk_id,
+                                c.document_id,
+                                d.title AS document_title,
+                                c.page_number,
+                                c.content AS chunk_text,
+                                c.bounding_boxes AS bbox,
+                                (
+                                    CAST(0.95 AS float)
+                                    + CASE
+                                        WHEN CAST(:quant_bonus AS float) > 0
+                                             AND COALESCE(c.content, '')
+                                                ~* CAST(:quant_regex AS text)
+                                        THEN CAST(:quant_bonus AS float)
+                                        ELSE CAST(0.0 AS float)
+                                      END
+                                ) AS score
+                            FROM document_chunks c
+                            LEFT JOIN documents d ON d.id = c.document_id
+                            WHERE c.user_id = :user_id
+                              AND COALESCE(d.is_persistent, TRUE) IS TRUE
+                              AND (
+                                  (CAST(:folder_ids AS uuid[]) IS NULL)
+                                  OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
+                              )
+                              AND c.id IN (
+                                SELECT evidence_chunk_id
+                                FROM connected_edges
+                                WHERE evidence_chunk_id IS NOT NULL
+                              )
+                        ) all_ev
+                        ORDER BY chunk_id, score DESC
+                    ) deduped_ev
+                    ORDER BY score DESC, page_number ASC NULLS LAST
+                )
+            """
+
         matched_kw_chunks_cte = """
                 matched_kw_chunks AS (
-                    SELECT DISTINCT ON (c.document_id)
-                        c.id AS chunk_id,
-                        c.document_id,
-                        d.title AS document_title,
-                        c.page_number,
-                        c.content AS chunk_text,
-                        c.bounding_boxes AS bbox,
-                        CASE
-                            WHEN CAST(:pattern AS text) IS NOT NULL
-                                 AND (
-                                     COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
-                                 ) ILIKE CAST(:pattern AS text)
-                            THEN 1.00
-                            WHEN CAST(:alias_regex AS text) IS NOT NULL
-                                 AND (
-                                     COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
-                                 ) ~* CAST(:alias_regex AS text)
-                            THEN 0.96
-                            ELSE 0.80 + 0.03 * LEAST(
-                                6,
-                                (
-                                    SELECT COUNT(*)
-                                    FROM unnest(CAST(:token_patterns AS text[])) AS tp
-                                    WHERE (
-                                        COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
-                                    ) ILIKE tp
-                                )
-                            )
-                        END AS score
-                    FROM document_chunks c
-                    JOIN documents d ON d.id = c.document_id
-                    WHERE c.user_id = :user_id
-                      AND d.user_id = :user_id
-                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
-                      AND (
-                          (CAST(:folder_ids AS uuid[]) IS NULL)
-                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
-                      )
-                      AND (
-                          (
-                              CAST(:pattern AS text) IS NOT NULL
-                              AND (
-                                  COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
-                              ) ILIKE CAST(:pattern AS text)
+                    SELECT
+                        chunk_id,
+                        document_id,
+                        document_title,
+                        page_number,
+                        chunk_text,
+                        bbox,
+                        score,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY document_id
+                            ORDER BY score DESC, chunk_index ASC
+                        ) AS chunk_doc_rank
+                    FROM (
+                        SELECT
+                            c.id AS chunk_id,
+                            c.document_id,
+                            d.title AS document_title,
+                            c.page_number,
+                            c.chunk_index,
+                            c.content AS chunk_text,
+                            c.bounding_boxes AS bbox,
+                            (
+                                CASE
+                                    WHEN CAST(:pattern AS text) IS NOT NULL
+                                         AND (
+                                             COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
+                                         ) ILIKE CAST(:pattern AS text)
+                                    THEN CAST(1.00 AS float)
+                                    WHEN CAST(:alias_regex AS text) IS NOT NULL
+                                         AND (
+                                             COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
+                                         ) ~* CAST(:alias_regex AS text)
+                                    THEN CAST(0.96 AS float)
+                                    ELSE CAST(0.80 AS float) + CAST(0.03 AS float) * LEAST(
+                                        6,
+                                        (
+                                            SELECT COUNT(*)
+                                            FROM unnest(CAST(:token_patterns AS text[])) AS tp
+                                            WHERE (
+                                                COALESCE(d.title, '') || ' '
+                                                || COALESCE(c.content, '')
+                                            ) ILIKE tp
+                                        )
+                                    )
+                                END
+                                + CASE
+                                    WHEN CAST(:quant_bonus AS float) > 0
+                                         AND COALESCE(c.content, '') ~* CAST(:quant_regex AS text)
+                                    THEN CAST(:quant_bonus AS float)
+                                    ELSE CAST(0.0 AS float)
+                                  END
+                            ) AS score
+                        FROM document_chunks c
+                        JOIN documents d ON d.id = c.document_id
+                        WHERE c.user_id = :user_id
+                          AND d.user_id = :user_id
+                          AND COALESCE(d.is_persistent, TRUE) IS TRUE
+                          AND (
+                              (CAST(:folder_ids AS uuid[]) IS NULL)
+                              OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
                           )
-                          OR (
-                              CAST(:min_hits AS int) > 0
-                              AND (
-                                  SELECT COUNT(*)
-                                  FROM unnest(CAST(:token_patterns AS text[])) AS tp
-                                  WHERE (
+                          AND (
+                              (
+                                  CAST(:pattern AS text) IS NOT NULL
+                                  AND (
                                       COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
-                                  ) ILIKE tp
-                              ) >= :min_hits
+                                  ) ILIKE CAST(:pattern AS text)
+                              )
+                              OR (
+                                  CAST(:min_hits AS int) > 0
+                                  AND (
+                                      SELECT COUNT(*)
+                                      FROM unnest(CAST(:token_patterns AS text[])) AS tp
+                                      WHERE (
+                                          COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
+                                      ) ILIKE tp
+                                  ) >= :min_hits
+                              )
+                              OR (
+                                  CAST(:alias_regex AS text) IS NOT NULL
+                                  AND (
+                                      COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
+                                  ) ~* CAST(:alias_regex AS text)
+                              )
                           )
-                          OR (
-                              CAST(:alias_regex AS text) IS NOT NULL
-                              AND (
-                                  COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
-                              ) ~* CAST(:alias_regex AS text)
-                          )
-                      )
-                    ORDER BY c.document_id, score DESC, c.chunk_index ASC
+                    ) kw_scored
                 ),
                 kw_node_candidates AS (
                     SELECT
@@ -2194,7 +2672,9 @@ class GraphRAGService:
                             FROM graph_nodes n
                             LEFT JOIN documents d ON d.id = n.document_id
                             LEFT JOIN matched_kw_chunks kc
-                                ON kc.document_id = n.document_id AND n.node_type = 'Paper'
+                                ON kc.document_id = n.document_id
+                               AND n.node_type = 'Paper'
+                               AND kc.chunk_doc_rank = 1
                             WHERE n.user_id = :user_id
                               AND n.node_type != 'Formula'
                               AND COALESCE(d.is_persistent, TRUE) IS TRUE
@@ -2241,7 +2721,7 @@ class GraphRAGService:
                               )
                         ) scored_kw
                     ) capped_kw
-                    WHERE cand_doc_rank <= 3
+                    WHERE cand_doc_rank <= :per_doc_cand_cap
                     ORDER BY score DESC, CASE WHEN node_type = 'Paper' THEN 0 ELSE 1 END, id
                     LIMIT :pool_limit
                 ),
@@ -2255,6 +2735,10 @@ class GraphRAGService:
             "alias_regex": alias_regex,
             "top_k": top_k,
             "pool_limit": candidate_pool_limit,
+            "per_doc_cand_cap": per_doc_cap,
+            "per_doc_chunk_cap": per_doc_cap,
+            "quant_bonus": quant_bonus,
+            "quant_regex": _GRAPH_QUANTITATIVE_CHUNK_PG_REGEX,
             "folder_id": folder_id,
             "folder_ids": effective_folder_ids,
         }
@@ -2288,26 +2772,60 @@ class GraphRAGService:
                     LIMIT :pool_limit
                 ),
                 matched_vec_chunks AS (
-                    SELECT DISTINCT ON (c.document_id)
-                        c.id AS chunk_id,
-                        c.document_id,
-                        d.title AS document_title,
-                        c.page_number,
-                        c.content AS chunk_text,
-                        c.bounding_boxes AS bbox,
-                        1 - (c.embedding <=> CAST(:query_vec AS vector)) AS score
-                    FROM document_chunks c
-                    JOIN documents d ON d.id = c.document_id
-                    WHERE c.user_id = :user_id
-                      AND d.user_id = :user_id
-                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
-                      AND c.embedding IS NOT NULL
-                      AND (
-                          (CAST(:folder_ids AS uuid[]) IS NULL)
-                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
-                      )
-                      AND (1 - (c.embedding <=> CAST(:query_vec AS vector))) >= :min_similarity
-                    ORDER BY c.document_id, c.embedding <=> CAST(:query_vec AS vector)
+                    SELECT
+                        chunk_id,
+                        document_id,
+                        document_title,
+                        page_number,
+                        chunk_text,
+                        bbox,
+                        score,
+                        chunk_doc_rank
+                    FROM (
+                        SELECT
+                            chunk_id,
+                            document_id,
+                            document_title,
+                            page_number,
+                            chunk_text,
+                            bbox,
+                            score,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY document_id
+                                ORDER BY score DESC, chunk_index ASC
+                            ) AS chunk_doc_rank
+                        FROM (
+                            SELECT
+                                c.id AS chunk_id,
+                                c.document_id,
+                                d.title AS document_title,
+                                c.page_number,
+                                c.chunk_index,
+                                c.content AS chunk_text,
+                                c.bounding_boxes AS bbox,
+                                (1 - (c.embedding <=> CAST(:query_vec AS vector)))
+                                + CASE
+                                    WHEN CAST(:quant_bonus AS float) > 0
+                                         AND COALESCE(c.content, '') ~* CAST(:quant_regex AS text)
+                                    THEN CAST(:quant_bonus AS float)
+                                    ELSE CAST(0.0 AS float)
+                                  END AS score
+                            FROM document_chunks c
+                            JOIN documents d ON d.id = c.document_id
+                            WHERE c.user_id = :user_id
+                              AND d.user_id = :user_id
+                              AND COALESCE(d.is_persistent, TRUE) IS TRUE
+                              AND c.embedding IS NOT NULL
+                              AND (
+                                  (CAST(:folder_ids AS uuid[]) IS NULL)
+                                  OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
+                              )
+                              AND (
+                                  1 - (c.embedding <=> CAST(:query_vec AS vector))
+                              ) >= :min_similarity
+                        ) vec_scored
+                    ) vec_ranked
+                    WHERE chunk_doc_rank <= :per_doc_chunk_cap
                 ),
                 vec_chunk_candidates AS (
                     SELECT
@@ -2337,11 +2855,13 @@ class GraphRAGService:
                                     n.id
                             ) AS cand_doc_rank
                         FROM graph_nodes n
-                        JOIN matched_vec_chunks mc ON mc.document_id = n.document_id
+                        JOIN matched_vec_chunks mc
+                          ON mc.document_id = n.document_id
+                         AND mc.chunk_doc_rank = 1
                         WHERE n.user_id = :user_id
                           AND n.node_type != 'Formula'
                     ) capped_vc
-                    WHERE cand_doc_rank <= 3
+                    WHERE cand_doc_rank <= :per_doc_cand_cap
                     ORDER BY score DESC, CASE WHEN node_type = 'Paper' THEN 0 ELSE 1 END, id
                     LIMIT :pool_limit
                 ),
@@ -2449,54 +2969,8 @@ class GraphRAGService:
                 ),
                 """
                 + hop_edges_body
+                + _build_evidence_chunks_cte(include_vec=True)
                 + """
-                evidence_chunks AS (
-                    SELECT DISTINCT ON (chunk_id)
-                        chunk_id,
-                        document_id,
-                        document_title,
-                        page_number,
-                        chunk_text,
-                        bbox
-                    FROM (
-                        SELECT chunk_id, document_id, document_title, page_number, chunk_text, bbox
-                        FROM matched_vec_chunks
-                        WHERE document_id IN (
-                            SELECT DISTINCT document_id
-                            FROM anchor_nodes
-                            WHERE document_id IS NOT NULL
-                        )
-                        UNION ALL
-                        SELECT chunk_id, document_id, document_title, page_number, chunk_text, bbox
-                        FROM matched_kw_chunks
-                        WHERE document_id IN (
-                            SELECT DISTINCT document_id
-                            FROM anchor_nodes
-                            WHERE document_id IS NOT NULL
-                        )
-                        UNION ALL
-                        SELECT
-                            c.id AS chunk_id,
-                            c.document_id,
-                            d.title AS document_title,
-                            c.page_number,
-                            c.content AS chunk_text,
-                            c.bounding_boxes AS bbox
-                        FROM document_chunks c
-                        LEFT JOIN documents d ON d.id = c.document_id
-                        WHERE c.user_id = :user_id
-                          AND COALESCE(d.is_persistent, TRUE) IS TRUE
-                          AND (
-                              (CAST(:folder_ids AS uuid[]) IS NULL)
-                              OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
-                          )
-                          AND c.id IN (
-                            SELECT evidence_chunk_id
-                            FROM connected_edges
-                            WHERE evidence_chunk_id IS NOT NULL
-                          )
-                    ) all_ev
-                )
                 SELECT
                     COALESCE((SELECT json_agg(a.*) FROM anchor_nodes a), '[]'::json)
                         AS anchors,
@@ -2555,46 +3029,8 @@ class GraphRAGService:
                 ),
                 """
                 + hop_edges_body
+                + _build_evidence_chunks_cte(include_vec=False)
                 + """
-                evidence_chunks AS (
-                    SELECT DISTINCT ON (chunk_id)
-                        chunk_id,
-                        document_id,
-                        document_title,
-                        page_number,
-                        chunk_text,
-                        bbox
-                    FROM (
-                        SELECT chunk_id, document_id, document_title, page_number, chunk_text, bbox
-                        FROM matched_kw_chunks
-                        WHERE document_id IN (
-                            SELECT DISTINCT document_id
-                            FROM anchor_nodes
-                            WHERE document_id IS NOT NULL
-                        )
-                        UNION ALL
-                        SELECT
-                            c.id AS chunk_id,
-                            c.document_id,
-                            d.title AS document_title,
-                            c.page_number,
-                            c.content AS chunk_text,
-                            c.bounding_boxes AS bbox
-                        FROM document_chunks c
-                        LEFT JOIN documents d ON d.id = c.document_id
-                        WHERE c.user_id = :user_id
-                          AND COALESCE(d.is_persistent, TRUE) IS TRUE
-                          AND (
-                              (CAST(:folder_ids AS uuid[]) IS NULL)
-                              OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
-                          )
-                          AND c.id IN (
-                            SELECT evidence_chunk_id
-                            FROM connected_edges
-                            WHERE evidence_chunk_id IS NOT NULL
-                          )
-                    ) all_ev
-                )
                 SELECT
                     COALESCE((SELECT json_agg(a.*) FROM anchor_nodes a), '[]'::json)
                         AS anchors,
@@ -2752,16 +3188,17 @@ class GraphRAGService:
         # Format evidence chunks
         formatted_evidence = []
         for ev in evidence_list:
-            formatted_evidence.append(
-                {
-                    "chunk_id": str(ev.get("chunk_id") or ev.get("id")),
-                    "document_id": str(ev["document_id"]) if ev.get("document_id") else None,
-                    "document_title": ev.get("document_title"),
-                    "page_number": ev.get("page_number"),
-                    "chunk_text": ev.get("chunk_text") or "",
-                    "bbox": ev.get("bbox") or [],
-                }
-            )
+            ev_item: dict[str, Any] = {
+                "chunk_id": str(ev.get("chunk_id") or ev.get("id")),
+                "document_id": str(ev["document_id"]) if ev.get("document_id") else None,
+                "document_title": ev.get("document_title"),
+                "page_number": ev.get("page_number"),
+                "chunk_text": ev.get("chunk_text") or "",
+                "bbox": ev.get("bbox") or [],
+            }
+            if ev.get("score") is not None:
+                ev_item["score"] = float(ev["score"])
+            formatted_evidence.append(ev_item)
 
         return {
             "nodes": formatted_nodes,
