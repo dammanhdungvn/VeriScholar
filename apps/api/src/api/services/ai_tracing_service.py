@@ -151,6 +151,8 @@ ALLOWLISTED_TECHNICAL_KEYS: frozenset[str] = frozenset(
         "route",
         "request_id",
         "session_id",
+        "thread_id",
+        "research_session_id",
         "document_id",
         "draft_id",
         "folder_id",
@@ -159,6 +161,7 @@ ALLOWLISTED_TECHNICAL_KEYS: frozenset[str] = frozenset(
         "reasoning_effort",
         "status",
         "error_code",
+        "provider_error_code",
         "tool_name",
         "stage",
         "language",
@@ -169,6 +172,8 @@ ALLOWLISTED_TECHNICAL_KEYS: frozenset[str] = frozenset(
         "tags",
         "provider",
         "mode",
+        "memory_mode",
+        "turn_number",
         "cache_status",
         "rerank_id",
         "app_id",
@@ -178,8 +183,333 @@ ALLOWLISTED_TECHNICAL_KEYS: frozenset[str] = frozenset(
         "version",
         "as_type",
         "category",
+        "level",
+        "qc_verdict",
+        "qc_error_category",
+        "qc_failed_stage",
+        "qc_failure_location",
+        "qc_action_hint",
+        "grounding_status",
+        "detected_intent",
     }
 )
+
+
+QC_STAGE_1_LOAD_MEMORY = "1. Load Memory (Short & Long Term)"
+QC_STAGE_2_NORMALIZE_QUESTION = "2. Normalize & Understand Question"
+QC_STAGE_3_RETRIEVE_EVIDENCE = "3. Retrieve Evidence"
+QC_STAGE_4_GENERATE_ANSWER = "4. Generate Answer & Tools"
+QC_STAGE_5_VERIFY_AND_SAVE = "5. Verify Quality & Save Memory"
+
+QC_ERROR_CATEGORIES: frozenset[str] = frozenset(
+    {
+        "AUTH_API_KEY_INVALID_OR_EXPIRED",
+        "BILLING_QUOTA_EXHAUSTED",
+        "RATE_LIMIT_TRANSIENT",
+        "UPSTREAM_TIMEOUT_OR_NETWORK",
+        "CONTEXT_OR_MODEL_INVALID",
+        "EMPTY_EVIDENCE_RETRIEVAL",
+        "FOLDER_ISOLATION_LEAK",
+        "HALLUCINATION_OR_UNGROUNDED",
+        "CITATION_MISMATCH_OR_FABRICATED",
+        "MEMORY_LOST_ACROSS_TURNS",
+        "LATEX_COMPILE_ERROR",
+        "TOOL_EXECUTION_ERROR",
+        "INTERNAL_EXCEPTION",
+    }
+)
+
+
+@dataclass(frozen=True)
+class QCErrorDiagnosis:
+    """Structured non-coder-friendly QC failure or degradation attribution."""
+
+    qc_verdict: Literal["PASS", "WARN_DEGRADED", "FAIL"] | str
+    qc_failed_stage: str
+    qc_error_category: str
+    qc_failure_location: str
+    qc_human_diagnosis: str
+    qc_action_hint: str
+    level: Literal["DEFAULT", "WARNING", "ERROR"] | str = "ERROR"
+    http_status: int | None = None
+    provider_error_code: str | None = None
+
+    def to_metadata(self) -> dict[str, Any]:
+        """Serialize diagnosis into a scrubbed Langfuse metadata dictionary."""
+        meta: dict[str, Any] = {
+            "qc_verdict": self.qc_verdict,
+            "qc_failed_stage": self.qc_failed_stage,
+            "qc_error_category": self.qc_error_category,
+            "qc_failure_location": self.qc_failure_location,
+            "qc_human_diagnosis": scrub_sensitive_text(self.qc_human_diagnosis),
+            "qc_action_hint": self.qc_action_hint,
+        }
+        if self.http_status is not None:
+            meta["http_status"] = self.http_status
+        if self.provider_error_code:
+            meta["provider_error_code"] = self.provider_error_code
+        return meta
+
+
+def _extract_http_status(exc: Exception) -> int | None:
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int) and not isinstance(status, bool):
+        return status
+    response = getattr(exc, "response", None)
+    if response is not None:
+        resp_status = getattr(response, "status_code", None)
+        if isinstance(resp_status, int) and not isinstance(resp_status, bool):
+            return resp_status
+    return None
+
+
+def _extract_provider_error_code(exc: Exception) -> str | None:
+    code = getattr(exc, "code", None)
+    if isinstance(code, str) and code.strip():
+        return code.strip()
+    body = getattr(exc, "body", None)
+    if isinstance(body, Mapping):
+        body_code = body.get("code")
+        if isinstance(body_code, str) and body_code.strip():
+            return body_code.strip()
+        err_obj = body.get("error")
+        if isinstance(err_obj, Mapping):
+            nested_code = err_obj.get("code") or err_obj.get("type")
+            if isinstance(nested_code, str) and nested_code.strip():
+                return nested_code.strip()
+        body_type = body.get("type")
+        if isinstance(body_type, str) and body_type.strip():
+            return body_type.strip()
+    err_attr = getattr(exc, "error", None)
+    if isinstance(err_attr, Mapping):
+        attr_code = err_attr.get("code") or err_attr.get("type")
+        if isinstance(attr_code, str) and attr_code.strip():
+            return attr_code.strip()
+    return None
+
+
+def classify_ai_pipeline_error(
+    exc: Exception | None,
+    *,
+    stage: str,
+    component: str,
+    fallback_category: str = "INTERNAL_EXCEPTION",
+) -> QCErrorDiagnosis:
+    """Classify an AI pipeline exception into the standardized QC error taxonomy."""
+    location = f"{stage} -> {component}"
+    safe_fallback = (
+        fallback_category if fallback_category in QC_ERROR_CATEGORIES else "INTERNAL_EXCEPTION"
+    )
+    if exc is None:
+        is_warn = safe_fallback in {"EMPTY_EVIDENCE_RETRIEVAL", "RATE_LIMIT_TRANSIENT"}
+        return QCErrorDiagnosis(
+            qc_verdict="WARN_DEGRADED" if is_warn else "FAIL",
+            qc_failed_stage=stage,
+            qc_error_category=safe_fallback,
+            qc_failure_location=location,
+            qc_human_diagnosis=f"Pipeline issue flagged at {location} ({safe_fallback}).",
+            qc_action_hint="Inspect span inputs, outputs, and stage metadata in Langfuse.",
+            level="WARNING" if is_warn else "ERROR",
+        )
+
+    exc_type = type(exc).__name__
+    clean_msg = scrub_sensitive_text(str(exc) or exc_type)
+    http_status = _extract_http_status(exc)
+    provider_code = _extract_provider_error_code(exc)
+    body_repr = repr(getattr(exc, "body", ""))
+    lower_blob = f"{exc_type} {clean_msg} {provider_code or ''} {body_repr}".lower()
+
+    if (
+        exc_type in {"AuthenticationError", "PermissionDeniedError"}
+        or http_status in {401, 403}
+        or any(
+            token in lower_blob
+            for token in (
+                "invalid_api_key",
+                "incorrect api key",
+                "authenticationerror",
+                "missing openai api key",
+                "api key is invalid",
+                "unauthorized",
+            )
+        )
+    ):
+        status_label = http_status or 401
+        return QCErrorDiagnosis(
+            qc_verdict="FAIL",
+            qc_failed_stage=stage,
+            qc_error_category="AUTH_API_KEY_INVALID_OR_EXPIRED",
+            qc_failure_location=location,
+            qc_human_diagnosis=(
+                f"OpenAI API key is invalid, revoked, or expired (HTTP {status_label}): {clean_msg}"
+            ),
+            qc_action_hint="Verify user BYOK or server OPENAI_API_KEY configuration.",
+            level="ERROR",
+            http_status=status_label,
+            provider_error_code=provider_code,
+        )
+
+    if (
+        "insufficient_quota" in lower_blob
+        or "billing_hard_limit_reached" in lower_blob
+        or "exceeded your current quota" in lower_blob
+        or "quota exceeded" in lower_blob
+        or http_status == 402
+        or provider_code in {"insufficient_quota", "billing_hard_limit_reached"}
+    ):
+        return QCErrorDiagnosis(
+            qc_verdict="FAIL",
+            qc_failed_stage=stage,
+            qc_error_category="BILLING_QUOTA_EXHAUSTED",
+            qc_failure_location=location,
+            qc_human_diagnosis=(
+                f"OpenAI account credit/billing quota exhausted (insufficient_quota): {clean_msg}"
+            ),
+            qc_action_hint="Top up OpenAI billing credits or switch to an active workspace key.",
+            level="ERROR",
+            http_status=http_status or 429,
+            provider_error_code=provider_code or "insufficient_quota",
+        )
+
+    if (
+        exc_type == "RateLimitError"
+        or http_status == 429
+        or "rate_limit_exceeded" in lower_blob
+        or "rate limit" in lower_blob
+        or "too many requests" in lower_blob
+    ):
+        return QCErrorDiagnosis(
+            qc_verdict="WARN_DEGRADED",
+            qc_failed_stage=stage,
+            qc_error_category="RATE_LIMIT_TRANSIENT",
+            qc_failure_location=location,
+            qc_human_diagnosis=(
+                f"OpenAI temporary RPM/TPM rate limit reached during {stage}: {clean_msg}"
+            ),
+            qc_action_hint="Retry after a short backoff or reduce request concurrency.",
+            level="WARNING",
+            http_status=http_status or 429,
+            provider_error_code=provider_code or "rate_limit_exceeded",
+        )
+
+    if (
+        exc_type
+        in {
+            "APITimeoutError",
+            "APIConnectionError",
+            "TimeoutError",
+            "ReadTimeout",
+            "ConnectTimeout",
+            "ConnectError",
+            "NetworkError",
+        }
+        or isinstance(exc, TimeoutError)
+        or any(
+            token in lower_blob
+            for token in (
+                "timeout",
+                "timed out",
+                "connection reset",
+                "connection error",
+                "apiconnectionerror",
+                "apitimeouterror",
+            )
+        )
+    ):
+        return QCErrorDiagnosis(
+            qc_verdict="FAIL",
+            qc_failed_stage=stage,
+            qc_error_category="UPSTREAM_TIMEOUT_OR_NETWORK",
+            qc_failure_location=location,
+            qc_human_diagnosis=(
+                f"Network timeout or connection failure calling upstream API in "
+                f"{stage}: {clean_msg}"
+            ),
+            qc_action_hint="Check network connectivity and OpenAI API availability, then retry.",
+            level="ERROR",
+            http_status=http_status,
+            provider_error_code=provider_code,
+        )
+
+    if (
+        exc_type in {"BadRequestError", "NotFoundError"}
+        or http_status in {400, 404}
+        or provider_code in {"context_length_exceeded", "model_not_found", "invalid_model"}
+        or any(
+            token in lower_blob
+            for token in (
+                "context_length_exceeded",
+                "model_not_found",
+                "maximum context length",
+            )
+        )
+    ):
+        return QCErrorDiagnosis(
+            qc_verdict="FAIL",
+            qc_failed_stage=stage,
+            qc_error_category="CONTEXT_OR_MODEL_INVALID",
+            qc_failure_location=location,
+            qc_human_diagnosis=(
+                f"Prompt exceeded context limit or model ID was rejected in {stage}: {clean_msg}"
+            ),
+            qc_action_hint="Reduce prompt/chunk budget or select a valid GPT-6 model.",
+            level="ERROR",
+            http_status=http_status or 400,
+            provider_error_code=provider_code,
+        )
+
+    comp_lower = component.lower()
+    if (
+        "clsi" in exc_type.lower()
+        or "latex" in exc_type.lower()
+        or "clsi" in lower_blob
+        or "pdflatex" in lower_blob
+        or "xelatex" in lower_blob
+        or "latexmk" in lower_blob
+        or (
+            ("latex" in lower_blob or "compile_latex" in comp_lower)
+            and any(
+                token in lower_blob
+                for token in ("compile", "syntax", "undefined", "error", "failed", "exit")
+            )
+        )
+    ):
+        return QCErrorDiagnosis(
+            qc_verdict="FAIL",
+            qc_failed_stage=stage,
+            qc_error_category="LATEX_COMPILE_ERROR",
+            qc_failure_location=location,
+            qc_human_diagnosis=f"LaTeX compilation failed in {component}: {clean_msg}",
+            qc_action_hint="Inspect LaTeX compiler log lines, repair syntax/macros, and recompile.",
+            level="ERROR",
+            http_status=http_status,
+            provider_error_code=provider_code,
+        )
+
+    if "folder_isolation" in lower_blob or "cross_folder" in lower_blob:
+        return QCErrorDiagnosis(
+            qc_verdict="FAIL",
+            qc_failed_stage=stage,
+            qc_error_category="FOLDER_ISOLATION_LEAK",
+            qc_failure_location=location,
+            qc_human_diagnosis=f"Cross-folder scope leak detected in {stage}: {clean_msg}",
+            qc_action_hint="Enforce active folder_id filter on node and chunk queries.",
+            level="ERROR",
+            http_status=http_status,
+            provider_error_code=provider_code,
+        )
+
+    return QCErrorDiagnosis(
+        qc_verdict="FAIL",
+        qc_failed_stage=stage,
+        qc_error_category=safe_fallback,
+        qc_failure_location=location,
+        qc_human_diagnosis=f"Unhandled {exc_type} in {stage} ({component}): {clean_msg}",
+        qc_action_hint="Inspect server logs and failing child span details in Langfuse.",
+        level="ERROR",
+        http_status=http_status,
+        provider_error_code=provider_code,
+    )
 
 
 def scrub_sensitive_text(text: str | None, *, scrub_pii: bool = False) -> str:
@@ -578,6 +908,9 @@ class BaseTraceSpan(AbstractContextManager, AbstractAsyncContextManager):
     def record_exception(self, exc: Exception) -> None:
         pass
 
+    def record_qc_failure(self, diagnosis: QCErrorDiagnosis) -> None:
+        pass
+
     def end(self) -> None:
         pass
 
@@ -957,6 +1290,20 @@ class LangfuseTraceSpan(BaseTraceSpan):
             self._raw_span.update(level="ERROR", status_message=sanitized)
         except Exception as ex:
             logger.debug("record_exception_failed", error=str(ex))
+
+    def record_qc_failure(self, diagnosis: QCErrorDiagnosis) -> None:
+        """Record structured QC failure or degradation attribution on this span."""
+        scrub_pii = self.content_mode != "full"
+        clean_diag = scrub_sensitive_text(diagnosis.qc_human_diagnosis, scrub_pii=scrub_pii)
+        meta = diagnosis.to_metadata()
+        meta["qc_human_diagnosis"] = clean_diag
+        if diagnosis.qc_error_category:
+            meta["error_code"] = diagnosis.qc_error_category
+        self.update(
+            level=diagnosis.level,
+            status_message=clean_diag,
+            metadata=meta,
+        )
 
     def update(
         self,
@@ -2144,5 +2491,401 @@ def build_reasoning_trace_metadata(
     return meta
 
 
-# Alias for case-insensitive import conventions
+def _build_diagnosis_from_stage_outcomes(
+    stage_outcomes: Mapping[str, Any],
+) -> tuple[QCErrorDiagnosis | None, QCErrorDiagnosis | None, str | None, str | None, bool]:
+    """Inspect stage_outcomes for explicit failures, warnings, and skipped Stage 3."""
+    specific_fail: QCErrorDiagnosis | None = None
+    specific_warn: QCErrorDiagnosis | None = None
+    generic_fail_stage: str | None = None
+    generic_warn_stage: str | None = None
+    stage3_skipped = False
+
+    for raw_stage, outcome in stage_outcomes.items():
+        stage = str(raw_stage)
+        if isinstance(outcome, QCErrorDiagnosis):
+            if outcome.qc_verdict == "FAIL" or outcome.level == "ERROR":
+                if specific_fail is None:
+                    specific_fail = outcome
+            elif outcome.qc_verdict == "WARN_DEGRADED" or outcome.level == "WARNING":
+                if specific_warn is None:
+                    specific_warn = outcome
+            continue
+
+        if isinstance(outcome, str):
+            low = outcome.strip().lower()
+            if stage == QC_STAGE_3_RETRIEVE_EVIDENCE and low in {"skipped", "not_applicable"}:
+                stage3_skipped = True
+            elif low in {"error", "fail", "failed"} and generic_fail_stage is None:
+                generic_fail_stage = stage
+            elif low in {"warning", "warn", "degraded"} and generic_warn_stage is None:
+                generic_warn_stage = stage
+            continue
+
+        if not isinstance(outcome, Mapping):
+            continue
+
+        nested_diag = outcome.get("diagnosis")
+        if isinstance(nested_diag, QCErrorDiagnosis):
+            if nested_diag.qc_verdict == "FAIL" or nested_diag.level == "ERROR":
+                if specific_fail is None:
+                    specific_fail = nested_diag
+            elif nested_diag.qc_verdict == "WARN_DEGRADED" or nested_diag.level == "WARNING":
+                if specific_warn is None:
+                    specific_warn = nested_diag
+            continue
+
+        status_low = str(outcome.get("status") or "").strip().lower()
+        verdict_up = str(outcome.get("qc_verdict") or "").strip().upper()
+        if stage == QC_STAGE_3_RETRIEVE_EVIDENCE and status_low in {"skipped", "not_applicable"}:
+            stage3_skipped = True
+
+        isolated_count = outcome.get("isolated_cross_folder_count", 0)
+        has_folder_leak = outcome.get("folder_isolation_ok") is False or (
+            isinstance(isolated_count, (int, float))
+            and not isinstance(isolated_count, bool)
+            and isolated_count > 0
+        )
+        if has_folder_leak and specific_fail is None:
+            specific_fail = QCErrorDiagnosis(
+                qc_verdict="FAIL",
+                qc_failed_stage=stage,
+                qc_error_category="FOLDER_ISOLATION_LEAK",
+                qc_failure_location=str(
+                    outcome.get("qc_failure_location") or f"{stage} -> scope_guard"
+                ),
+                qc_human_diagnosis=str(
+                    outcome.get("qc_human_diagnosis")
+                    or (
+                        f"Scope leak detected: retrieved document(s) outside active "
+                        f"folder in {stage}."
+                    )
+                ),
+                qc_action_hint=str(
+                    outcome.get("qc_action_hint")
+                    or "Enforce active folder_id filter on all vector and graph queries."
+                ),
+                level="ERROR",
+            )
+            continue
+
+        if outcome.get("compile_passed") is False and specific_fail is None:
+            specific_fail = QCErrorDiagnosis(
+                qc_verdict="FAIL",
+                qc_failed_stage=stage,
+                qc_error_category="LATEX_COMPILE_ERROR",
+                qc_failure_location=str(
+                    outcome.get("qc_failure_location") or f"{stage} -> tool.compile_latex"
+                ),
+                qc_human_diagnosis=str(
+                    outcome.get("qc_human_diagnosis") or f"LaTeX compilation failed during {stage}."
+                ),
+                qc_action_hint=str(
+                    outcome.get("qc_action_hint")
+                    or "Inspect LaTeX compiler log lines and fix syntax or macro errors."
+                ),
+                level="ERROR",
+            )
+            continue
+
+        grounding_status = str(outcome.get("grounding_status") or "").strip().lower()
+        if grounding_status == "hallucination_or_unverified" and specific_fail is None:
+            specific_fail = QCErrorDiagnosis(
+                qc_verdict="FAIL",
+                qc_failed_stage=stage,
+                qc_error_category="HALLUCINATION_OR_UNGROUNDED",
+                qc_failure_location=str(
+                    outcome.get("qc_failure_location") or f"{stage} -> grounding_verifier"
+                ),
+                qc_human_diagnosis=str(
+                    outcome.get("qc_human_diagnosis")
+                    or (
+                        "Hallucination detected: answer asserted unsupported claims "
+                        "or failed abstention."
+                    )
+                ),
+                qc_action_hint=str(
+                    outcome.get("qc_action_hint")
+                    or "Restrict claims strictly to retrieved evidence or abstain cleanly."
+                ),
+                level="ERROR",
+            )
+            continue
+        if grounding_status == "citation_mismatch" and specific_fail is None:
+            specific_fail = QCErrorDiagnosis(
+                qc_verdict="FAIL",
+                qc_failed_stage=stage,
+                qc_error_category="CITATION_MISMATCH_OR_FABRICATED",
+                qc_failure_location=str(
+                    outcome.get("qc_failure_location") or f"{stage} -> citation_verifier"
+                ),
+                qc_human_diagnosis=str(
+                    outcome.get("qc_human_diagnosis")
+                    or "Invalid or fabricated citation target detected."
+                ),
+                qc_action_hint=str(
+                    outcome.get("qc_action_hint")
+                    or "Emit citations only for verified retrieved documents/pages/bibkeys."
+                ),
+                level="ERROR",
+            )
+            continue
+
+        err_cat = outcome.get("qc_error_category")
+        has_explicit_cat = isinstance(err_cat, str) and err_cat in QC_ERROR_CATEGORIES
+        if (
+            verdict_up == "FAIL"
+            or status_low in {"error", "fail", "failed"}
+            or (has_explicit_cat and verdict_up != "WARN_DEGRADED" and status_low != "warning")
+        ):
+            if has_explicit_cat and specific_fail is None:
+                specific_fail = QCErrorDiagnosis(
+                    qc_verdict="FAIL",
+                    qc_failed_stage=str(outcome.get("qc_failed_stage") or stage),
+                    qc_error_category=str(err_cat),
+                    qc_failure_location=str(
+                        outcome.get("qc_failure_location") or f"{stage} -> {err_cat}"
+                    ),
+                    qc_human_diagnosis=str(
+                        outcome.get("qc_human_diagnosis") or f"Stage {stage} failed with {err_cat}."
+                    ),
+                    qc_action_hint=str(
+                        outcome.get("qc_action_hint")
+                        or "Inspect failing stage observation in Langfuse."
+                    ),
+                    level="ERROR",
+                    http_status=outcome.get("http_status")
+                    if isinstance(outcome.get("http_status"), int)
+                    else None,
+                    provider_error_code=str(outcome["provider_error_code"])
+                    if outcome.get("provider_error_code")
+                    else None,
+                )
+            elif generic_fail_stage is None:
+                generic_fail_stage = stage
+        elif verdict_up == "WARN_DEGRADED" or status_low in {"warning", "warn", "degraded"}:
+            if has_explicit_cat and specific_warn is None:
+                specific_warn = QCErrorDiagnosis(
+                    qc_verdict="WARN_DEGRADED",
+                    qc_failed_stage=str(outcome.get("qc_failed_stage") or stage),
+                    qc_error_category=str(err_cat),
+                    qc_failure_location=str(
+                        outcome.get("qc_failure_location") or f"{stage} -> {err_cat}"
+                    ),
+                    qc_human_diagnosis=str(
+                        outcome.get("qc_human_diagnosis") or f"Stage {stage} degraded ({err_cat})."
+                    ),
+                    qc_action_hint=str(
+                        outcome.get("qc_action_hint")
+                        or "Review warning details on the stage observation."
+                    ),
+                    level="WARNING",
+                    http_status=outcome.get("http_status")
+                    if isinstance(outcome.get("http_status"), int)
+                    else None,
+                    provider_error_code=str(outcome["provider_error_code"])
+                    if outcome.get("provider_error_code")
+                    else None,
+                )
+            elif generic_warn_stage is None:
+                generic_warn_stage = stage
+
+    return specific_fail, specific_warn, generic_fail_stage, generic_warn_stage, stage3_skipped
+
+
+def finalize_qc_trace_verdict(
+    root_span: BaseTraceSpan,
+    *,
+    stage_outcomes: dict[str, Any],
+    retrieval_count: int = 0,
+    citation_verified_ratio: float | None = None,
+    memory_retained: bool | None = None,
+    tool_error_count: int = 0,
+    abstained_cleanly: bool = False,
+    answer_preview: str | None = None,
+) -> dict[str, Any]:
+    """Compute final PASS/WARN_DEGRADED/FAIL QC verdict, update root_span, and score trace."""
+    (
+        specific_fail,
+        specific_warn,
+        generic_fail_stage,
+        generic_warn_stage,
+        stage3_skipped,
+    ) = _build_diagnosis_from_stage_outcomes(stage_outcomes or {})
+
+    diagnosis: QCErrorDiagnosis | None = None
+    if specific_fail is not None:
+        diagnosis = specific_fail
+    elif citation_verified_ratio is not None and citation_verified_ratio < 1.0:
+        stage_5 = (
+            generic_fail_stage
+            if generic_fail_stage and "5." in generic_fail_stage
+            else QC_STAGE_5_VERIFY_AND_SAVE
+        )
+        diagnosis = QCErrorDiagnosis(
+            qc_verdict="FAIL",
+            qc_failed_stage=stage_5,
+            qc_error_category="CITATION_MISMATCH_OR_FABRICATED",
+            qc_failure_location=f"{stage_5} -> citation_verifier",
+            qc_human_diagnosis=(
+                f"Invalid or fabricated citation(s) detected "
+                f"(citation_verified_ratio={citation_verified_ratio:.2f})."
+            ),
+            qc_action_hint=(
+                "Ensure emitted citations match verified retrieved document/bibkey targets."
+            ),
+            level="ERROR",
+        )
+    elif memory_retained is False:
+        diagnosis = QCErrorDiagnosis(
+            qc_verdict="FAIL",
+            qc_failed_stage=QC_STAGE_5_VERIFY_AND_SAVE,
+            qc_error_category="MEMORY_LOST_ACROSS_TURNS",
+            qc_failure_location=f"{QC_STAGE_5_VERIFY_AND_SAVE} -> memory_audit",
+            qc_human_diagnosis=(
+                "Session memory regression: active constraint/context was not retained."
+            ),
+            qc_action_hint="Inspect Stage 1 memory loading and Stage 5 compaction digest.",
+            level="ERROR",
+        )
+    elif tool_error_count > 0:
+        fail_stage = generic_fail_stage or QC_STAGE_4_GENERATE_ANSWER
+        diagnosis = QCErrorDiagnosis(
+            qc_verdict="FAIL",
+            qc_failed_stage=fail_stage,
+            qc_error_category="TOOL_EXECUTION_ERROR",
+            qc_failure_location=f"{fail_stage} -> tool_execution",
+            qc_human_diagnosis=f"{tool_error_count} tool execution error(s) occurred during turn.",
+            qc_action_hint="Inspect failing tool.* child spans inside Stage 4.",
+            level="ERROR",
+        )
+    elif generic_fail_stage is not None:
+        diagnosis = QCErrorDiagnosis(
+            qc_verdict="FAIL",
+            qc_failed_stage=generic_fail_stage,
+            qc_error_category="INTERNAL_EXCEPTION",
+            qc_failure_location=f"{generic_fail_stage} -> pipeline",
+            qc_human_diagnosis=f"Stage '{generic_fail_stage}' reported an execution failure.",
+            qc_action_hint="Inspect the failing stage child span in Langfuse.",
+            level="ERROR",
+        )
+    elif specific_warn is not None:
+        diagnosis = specific_warn
+    elif retrieval_count <= 0 and not abstained_cleanly and not stage3_skipped:
+        diagnosis = QCErrorDiagnosis(
+            qc_verdict="WARN_DEGRADED",
+            qc_failed_stage=QC_STAGE_3_RETRIEVE_EVIDENCE,
+            qc_error_category="EMPTY_EVIDENCE_RETRIEVAL",
+            qc_failure_location=f"{QC_STAGE_3_RETRIEVE_EVIDENCE} -> retriever",
+            qc_human_diagnosis=(
+                "No chunks, notes, or graph entities matched the query in active scope "
+                "and assistant did not abstain."
+            ),
+            qc_action_hint="Check attached document/folder scope, embeddings, or query keywords.",
+            level="WARNING",
+        )
+    elif generic_warn_stage is not None:
+        diagnosis = QCErrorDiagnosis(
+            qc_verdict="WARN_DEGRADED",
+            qc_failed_stage=generic_warn_stage,
+            qc_error_category="INTERNAL_EXCEPTION",
+            qc_failure_location=f"{generic_warn_stage} -> pipeline",
+            qc_human_diagnosis=f"Stage '{generic_warn_stage}' completed with warnings.",
+            qc_action_hint="Inspect stage warning metadata in Langfuse.",
+            level="WARNING",
+        )
+
+    if diagnosis is None:
+        qc_verdict = "PASS"
+        level = "DEFAULT"
+        qc_passed = 1.0
+        qc_failed_stage = None
+        qc_error_category = None
+        qc_failure_location = None
+        qc_human_diagnosis = "All pipeline stages completed cleanly with grounded evidence."
+        qc_action_hint = None
+    else:
+        qc_verdict = diagnosis.qc_verdict
+        level = diagnosis.level
+        qc_passed = 0.0
+        qc_failed_stage = diagnosis.qc_failed_stage
+        qc_error_category = diagnosis.qc_error_category
+        qc_failure_location = diagnosis.qc_failure_location
+        qc_human_diagnosis = scrub_sensitive_text(diagnosis.qc_human_diagnosis)
+        qc_action_hint = diagnosis.qc_action_hint
+
+    clean_preview = scrub_sensitive_text(answer_preview[:300]) if answer_preview else None
+    summary: dict[str, Any] = {
+        "qc_verdict": qc_verdict,
+        "qc_passed": qc_passed,
+        "qc_failed_stage": qc_failed_stage,
+        "qc_error_category": qc_error_category,
+        "qc_failure_location": qc_failure_location,
+        "qc_human_diagnosis": qc_human_diagnosis,
+        "qc_action_hint": qc_action_hint,
+        "level": level,
+        "retrieval_chunk_count": retrieval_count,
+        "citation_verified_ratio": citation_verified_ratio,
+        "memory_retained": memory_retained,
+        "tool_error_count": tool_error_count,
+        "abstained_cleanly": abstained_cleanly,
+        "stage_outcomes": dict(stage_outcomes or {}),
+    }
+    if clean_preview is not None:
+        summary["answer_preview"] = clean_preview
+
+    root_meta: dict[str, Any] = {
+        "qc_verdict": qc_verdict,
+        "retrieval_chunk_count": retrieval_count,
+        "tool_error_count": tool_error_count,
+        "abstained_cleanly": abstained_cleanly,
+    }
+    if qc_failed_stage:
+        root_meta["qc_failed_stage"] = qc_failed_stage
+    if qc_error_category:
+        root_meta["qc_error_category"] = qc_error_category
+        root_meta["error_code"] = qc_error_category
+    if qc_failure_location:
+        root_meta["qc_failure_location"] = qc_failure_location
+    if qc_action_hint:
+        root_meta["qc_action_hint"] = qc_action_hint
+
+    try:
+        root_span.update(
+            output=summary,
+            level=level,
+            status_message=qc_human_diagnosis,
+            metadata=root_meta,
+        )
+        root_span.score_trace(
+            name="qc_passed",
+            value=qc_passed,
+            comment=qc_human_diagnosis,
+        )
+        root_span.score_trace(
+            name="retrieval_chunk_count",
+            value=float(retrieval_count),
+        )
+        root_span.score_trace(
+            name="tool_error_count",
+            value=float(tool_error_count),
+        )
+        if citation_verified_ratio is not None:
+            root_span.score_trace(
+                name="citation_verified_ratio",
+                value=float(citation_verified_ratio),
+            )
+        if memory_retained is not None:
+            root_span.score_trace(
+                name="memory_retained_flag",
+                value=1.0 if memory_retained else 0.0,
+            )
+    except Exception as ex:
+        logger.debug("finalize_qc_trace_verdict_failed", error=scrub_sensitive_text(str(ex)))
+
+    return summary
+
+
+# Aliases for canonical import conventions
+TraceSpan = BaseTraceSpan
 AiTracingService = AITracingService

@@ -31,17 +31,30 @@ Every AI feature change MUST satisfy all 6 invariants before commit:
 
 ---
 
-## 2. Standard Trace Taxonomy
+## 2. Standard Trace Taxonomy & 5-Stage QC Contract
 
-| Workspace | Root Trace Name | Child Observations |
+Every interactive AI assistant turn emits **one root trace** with `session_id = str(thread_id)` (grouping Turn 1..N inside Langfuse Sessions) and wraps **actual execution** inside the **5 uniform QC-readable stages**:
+
+1. `"1. Load Memory (Short & Long Term)"` (`SPAN`) — wraps `ConversationMemoryService.load_turn_memory` and emits `memory_mode` (`"first_turn" | "short_term_only" | "short_and_long_term"`), `short_term_turns_count`, `long_term_digest_used`, `workspace_anchors_count`.
+2. `"2. Normalize & Understand Question"` (`SPAN`) — wraps query normalization/coreference resolution; emits child `GENERATION` `"llm.query_rewrite"` **only** when LLM rewrite executes (never 0ms theater spans).
+3. `"3. Retrieve Evidence"` (`RETRIEVER`) — wraps vector/graph/note retrieval + child `EMBEDDING` `"rag.query_embedding"` when embedding runs; emits `evidence_count`, `papers_matched`, `isolated_cross_folder_count`, `retrieval_empty`.
+4. `"4. Generate Answer & Tools"` (`CHAIN`) — wraps real `GENERATION` (`"llm.response.<model>"`) + real `TOOL` spans (`"tool.<name>"`); captures normalized usage via `extract_openai_usage` and upstream errors via `classify_ai_pipeline_error`.
+5. `"5. Verify Quality & Save Memory"` (`SPAN`) — wraps citation/grounding/compile/folder-isolation checks + DB commit + optional `"llm.memory_compaction"` `GENERATION` (Turn 6+), then calls `finalize_qc_trace_verdict(...)` on the root trace.
+
+| Workspace | Root Trace Name | Stage 4 Core Observations |
 | :--- | :--- | :--- |
-| `/reading` | `reading.chat.turn` | `rag.query_rewrite`, `rag.hybrid_retrieve` (`retriever`), `rag.rerank_and_expand`, `agent.socratic.step_<n>` (`generation`), `tool.<name>` (`tool`), `verification.citations` (`guardrail`) |
-| `/writing` | `writing.coauthor.turn`, `writing.inline.assist` | `agent.latex_coauthor.step_<n>` (`generation`), `tool.<name>` (`tool`), `sandbox.latex_compile` (`tool`) |
-| `/graph` | `graph.assistant.turn`, `graph.extraction.document`, `graph.delta.compute` | `graph.retrieve_subgraph` (`retriever`), `agent.graph.step_<n>` (`generation`), `tool.<name>` (`tool`), `graph.llm_extract` (`generation`) |
+| `/reading` | `reading.chat.turn` | `llm.response.<model>` (`generation`), `tool.<name>` (`tool`), `verification.citations` (in Stage 5) |
+| `/notes` | `notes.study.turn` | `llm.response.<model>` (`generation`), dual-layer citation/fact check (in Stage 5) |
+| `/graph` | `graph.assistant.turn`, `graph.extraction.document`, `graph.delta.compute` | `llm.response.<model>` (`generation`), `tool.<name>` (`tool`), `graph.llm_extract` (`generation`) |
+| `/writing` | `writing.coauthor.turn`, `writing.inline.assist` | `llm.response.<model>` (`generation`), `tool.<name>` (`tool`), `tool.compile_latex` (`tool`) |
 | `/discovery` | `discovery.search.query` | `tool.exa_search` (`tool`), `tool.openalex_search` (`tool`), `discovery.ranker` |
-| `/notes` | `notes.synthesize`, `notes.summary` | `notes.llm_generate` (`generation`) |
 | Ingestion | `ingestion.document.pipeline` | `ingestion.parse_layout`, `ingestion.chunk`, `ingestion.embed` (`embedding`), `ingestion.metadata_extract` (`generation`), `ingestion.graph_extract` |
 | Eval | `eval.benchmark.run` | `eval.item.<id>`, `eval.llm_judge` (`generation`) |
+
+### QC Failure Attribution & Root Scores (`classify_ai_pipeline_error` + `finalize_qc_trace_verdict`)
+- Any caught OpenAI/tool/LaTeX/quality fault MUST pass through `classify_ai_pipeline_error(exc, stage=..., component=...)` and call `span.record_qc_failure(diagnosis)`.
+- Canonical `QC_ERROR_CATEGORIES`: `AUTH_API_KEY_INVALID_OR_EXPIRED` (401/403), `BILLING_QUOTA_EXHAUSTED` (429 `insufficient_quota` / 402), `RATE_LIMIT_TRANSIENT` (429 RPM/TPM), `UPSTREAM_TIMEOUT_OR_NETWORK`, `CONTEXT_OR_MODEL_INVALID`, `EMPTY_EVIDENCE_RETRIEVAL`, `FOLDER_ISOLATION_LEAK`, `HALLUCINATION_OR_UNGROUNDED`, `CITATION_MISMATCH_OR_FABRICATED`, `MEMORY_LOST_ACROSS_TURNS`, `LATEX_COMPILE_ERROR`, `TOOL_EXECUTION_ERROR`, `INTERNAL_EXCEPTION`.
+- Every assistant root trace MUST finish with `finalize_qc_trace_verdict(root_span, ...)` setting `qc_verdict` (`PASS` | `WARN_DEGRADED` | `FAIL`), `level` (`DEFAULT` | `WARNING` | `ERROR`), scrubbed `status_message`, and `score_trace` values for `qc_passed`, `citation_verified_ratio`, `retrieval_chunk_count`, `tool_error_count`, `memory_retained_flag`.
 
 ### Standard Tags (`build_trace_tags`)
 - `env:<verischolar-dev|verischolar-prod|test>`
@@ -51,7 +64,7 @@ Every AI feature change MUST satisfy all 6 invariants before commit:
 - `cache:<hit|miss|na>`
 
 ### Standard Metadata Keys (Never Redacted in Any Mode)
-`workspace`, `feature`, `route`, `request_id`, `prompt_name`, `prompt_version`, `reasoning_effort`, `document_count`, `tool_calls_count`, `fallback_triggered`, `error_code`, `ttfb_ms`, `cache_hit_ratio`, `retrieval_chunk_count`, `citation_verified_ratio`.
+`workspace`, `feature`, `route`, `request_id`, `session_id`, `thread_id`, `research_session_id`, `turn_number`, `memory_mode`, `prompt_name`, `prompt_version`, `reasoning_effort`, `document_count`, `tool_calls_count`, `fallback_triggered`, `error_code`, `provider_error_code`, `qc_verdict`, `qc_error_category`, `qc_failed_stage`, `qc_failure_location`, `qc_action_hint`, `ttfb_ms`, `cache_hit_ratio`, `retrieval_chunk_count`, `citation_verified_ratio`.
 
 ---
 
