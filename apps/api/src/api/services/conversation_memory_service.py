@@ -32,11 +32,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 logger = structlog.get_logger("api.services.conversation_memory")
 
 SHORT_TERM_TURNS = 5
+MAX_FINDING_ANCHORS = 15
 
 SECTION_CONSTRAINTS = "[User Constraints & Preferences]"
 SECTION_FINDINGS = "[Established Findings & Numbers]"
 SECTION_SCOPE = "[Target Scope]"
 SECTION_DIRECTION = "[Open Thread Direction]"
+
+ACTIVE_SESSION_MEMORY_CONTRACT = (
+    "ACTIVE SESSION MEMORY CONTRACT:\n"
+    "(1) Frame your answer explicitly under every active item in [User Constraints & Preferences] "
+    "(mentioning active hardware/precision budget, notation, format, and language where relevant, "
+    "distinguishing paper benchmark hardware from user target hardware rather than refusing); "
+    "if a recent turn updates a constraint, apply the latest value.\n"
+    "(2) Never revert to superseded constraints.\n"
+    "(3) Preserve exact numbers from [Established Findings & Numbers] in session summaries."
+)
 
 DIGEST_SECTIONS: tuple[str, ...] = (
     SECTION_CONSTRAINTS,
@@ -57,14 +68,14 @@ _SLOT_LABELS: dict[str, str] = {
 
 _REVISION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"(?:change|switch|update|move|convert|revise|modify|đổi|chuyển|cập nhật|sửa)"
+        r"(?:change|switch|update|move|convert|revise|modify|đổi|thay đổi|chuyển|cập nhật|sửa)"
         r"(?:\s+[^,.;\n]{1,50}?)?\s+(?:from|từ)\s+([^,.;\n]+?)\s+"
         r"(?:to|sang|thành|into)\s+([^,.;\n]+?)"
         r"(?=(?:[,.;\n]|\s+(?:and|và|while|nhưng|giữ|keep)\b|$))",
         re.IGNORECASE,
     ),
     re.compile(
-        r"(?:replace|thay)\s+([^,.;\n]+?)\s+(?:with|by|bằng)\s+([^,.;\n]+?)"
+        r"(?:replace|overwrite|thay)\s+([^,.;\n]+?)\s+(?:with|by|bằng)\s+([^,.;\n]+?)"
         r"(?=(?:[,.;\n]|\s+(?:and|và|while|nhưng|giữ|keep)\b|$))",
         re.IGNORECASE,
     ),
@@ -119,7 +130,10 @@ _CONSTRAINT_CUE_RE = re.compile(
 )
 
 _FINDING_CUE_RE = re.compile(
-    r"(?:\[Cite:[^\]]+\]|\[\d+\]|\\cite\{[^}]+\}|\d+(?:\.\d+)?\s*(?:%|x|gb|mb|ms|s|tflops|bleu|f1|acc|gb/s)|"
+    r"(?:\[Cite:[^\]]+\]|\[\d+\]|\\cite\{[^}]+\}|"
+    r"\d+(?:\.\d+)?\s*(?:%|x|×|gb|mb|ms|s|tflops(?:/s)?|mfu|bleu|f1|acc|gb/s)|"
+    r"(?:under\s+\d+|<\s*\d+)(?:\.\d+)?\s*%|"
+    r"\b(?:mrr@\d+|pass@\d+|mfu)\b|"
     r"=\s*[^\s]+|O\([^)]+\))",
     re.IGNORECASE,
 )
@@ -253,6 +267,210 @@ def _contains_ci(haystack: str, needle: str) -> bool:
     if not needle or len(needle.strip()) < 2:
         return False
     return needle.strip().lower() in haystack.lower()
+
+
+def _is_superseded(text: str, superseded_values: list[str]) -> bool:
+    return any(_contains_ci(text, old_v) for old_v in superseded_values)
+
+
+def _strip_scope_prefix(text: str) -> str:
+    if ": " not in text:
+        return text
+    prefix, rest = text.split(": ", 1)
+    if _SCOPE_TOKEN_RE.fullmatch(prefix.strip()):
+        return rest.strip()
+    return text
+
+
+def _finding_already_covered(candidate: str, existing_list: list[str]) -> bool:
+    cand_full = candidate.strip().lower()
+    cand_core = _strip_scope_prefix(candidate).strip().lower()
+    cand_cues = [m.group(0).strip().lower() for m in _FINDING_CUE_RE.finditer(candidate)]
+    cand_scopes = {m.group(0).strip().lower() for m in _SCOPE_TOKEN_RE.finditer(candidate)}
+
+    for existing in existing_list:
+        item_full = existing.strip().lower()
+        item_core = _strip_scope_prefix(existing).strip().lower()
+        if cand_full == item_full or cand_core == item_core:
+            return True
+        if cand_core in item_full or item_core in cand_full:
+            return True
+        if cand_cues and all(cue in item_full for cue in cand_cues):
+            item_scopes = {m.group(0).strip().lower() for m in _SCOPE_TOKEN_RE.finditer(existing)}
+            if not cand_scopes or not item_scopes or (cand_scopes & item_scopes):
+                return True
+    return False
+
+
+def extract_quantitative_anchors(
+    turns: list[TurnPair],
+    superseded_values: list[str] | None = None,
+    max_items: int = MAX_FINDING_ANCHORS,
+) -> list[str]:
+    """Extract verbatim quantitative anchors from turns while pruning superseded values."""
+    superseded = [s.strip() for s in (superseded_values or []) if s and s.strip()]
+    anchors: list[str] = []
+    seen_lower: set[str] = set()
+
+    for turn in turns:
+        q_text = (turn.question or "").strip()
+        a_text = (turn.answer or "").strip()
+        scope_matches = [
+            m.group(0).strip() for m in _SCOPE_TOKEN_RE.finditer(f"{q_text}\n{a_text}")
+        ]
+        default_scope = scope_matches[0] if scope_matches else None
+
+        for source_role, text_part in (("user", q_text), ("assistant", a_text)):
+            if not text_part:
+                continue
+            for raw_sent in re.split(r"(?<=[.!?])\s+|\n+", text_part):
+                cand = raw_sent.strip().lstrip("-•* ").strip()
+                if not cand or len(cand) < 8:
+                    continue
+                if _is_superseded(cand, superseded):
+                    continue
+                cues = [m.group(0) for m in _FINDING_CUE_RE.finditer(cand)]
+                if not cues:
+                    continue
+                is_pure_hw_directive = (
+                    source_role == "user"
+                    and _CONSTRAINT_CUE_RE.search(cand) is not None
+                    and all(
+                        re.fullmatch(r"\d+(?:\.\d+)?\s*(?:gb|mb|ms|s)", c.strip(), re.I)
+                        for c in cues
+                    )
+                )
+                if is_pure_hw_directive:
+                    continue
+                if default_scope and not _SCOPE_TOKEN_RE.search(cand):
+                    cand = f"{default_scope}: {cand}"
+                clipped = _clip(cand, 220)
+                key = clipped.lower()
+                if key not in seen_lower:
+                    seen_lower.add(key)
+                    anchors.append(clipped)
+                    if len(anchors) >= max_items:
+                        return anchors
+    return anchors
+
+
+def _collect_revisions_and_slots(
+    turns: list[TurnPair],
+    existing_constraints: list[str] | None = None,
+) -> tuple[list[str], dict[str, str], list[str]]:
+    """Collect superseded values, latest slot assignments, and general updates across turns."""
+    superseded_values: list[str] = []
+    superseded_seen: set[str] = set()
+    updated_slots: dict[str, str] = {}
+    general_updates: list[str] = []
+
+    def _add_superseded(val: str) -> None:
+        clean = val.strip()
+        if len(clean) >= 2 and clean.lower() not in superseded_seen:
+            superseded_seen.add(clean.lower())
+            superseded_values.append(clean)
+
+    for bullet in existing_constraints or []:
+        slot = _detect_constraint_slot(bullet)
+        if slot is not None:
+            updated_slots[slot] = _format_slot_bullet(slot, bullet)
+
+    for turn in turns:
+        q_text = (turn.question or "").strip()
+        for pat in _REVISION_PATTERNS:
+            for match in pat.finditer(q_text):
+                old_val = match.group(1).strip().strip("\"'`.,;")
+                new_val = match.group(2).strip().strip("\"'`.,;")
+                if not old_val or not new_val or old_val.lower() == new_val.lower():
+                    continue
+                _add_superseded(old_val)
+                rev_slot = _detect_constraint_slot(f"{q_text} {old_val} {new_val}")
+                if rev_slot is not None:
+                    prev = updated_slots.get(rev_slot)
+                    if prev and ":" in prev:
+                        prev_val = prev.split(":", 1)[1].strip()
+                        if prev_val and not _contains_ci(new_val, prev_val):
+                            _add_superseded(prev_val)
+                    updated_slots[rev_slot] = _format_slot_bullet(rev_slot, new_val)
+                else:
+                    new_bullet = f"Updated preference: {new_val}"
+                    if new_bullet not in general_updates:
+                        general_updates.append(new_bullet)
+
+        for clause in _split_clauses(q_text):
+            if _KEEP_REFERENCE_RE.search(clause):
+                continue
+            if any(pat.search(clause) for pat in _REVISION_PATTERNS):
+                continue
+            if not _CONSTRAINT_CUE_RE.search(clause):
+                continue
+            if clause.rstrip().endswith("?") and not _detect_constraint_slot(clause):
+                continue
+            slot = _detect_constraint_slot(clause)
+            if slot is not None:
+                val = _extract_slot_value(slot, clause)
+                formatted = _format_slot_bullet(slot, val)
+                prev = updated_slots.get(slot)
+                if prev and ":" in prev:
+                    prev_val = prev.split(":", 1)[1].strip()
+                    if prev_val and not _contains_ci(formatted, prev_val):
+                        _add_superseded(prev_val)
+                updated_slots[slot] = formatted
+
+    return superseded_values, updated_slots, general_updates
+
+
+def _merge_quantitative_findings(
+    *,
+    llm_findings: list[str],
+    existing_findings: list[str],
+    new_anchors: list[str],
+    superseded_values: list[str],
+    max_items: int = MAX_FINDING_ANCHORS,
+) -> list[str]:
+    """Merge non-superseded LLM findings, prior quantitative findings, and new anchors."""
+    llm_clean = [f for f in llm_findings if not _is_superseded(f, superseded_values)]
+    existing_quant = [
+        f
+        for f in existing_findings
+        if _FINDING_CUE_RE.search(f) and not _is_superseded(f, superseded_values)
+    ]
+
+    merged: list[str] = []
+    for source in (llm_clean, existing_quant, new_anchors):
+        for item in source:
+            if _is_superseded(item, superseded_values):
+                continue
+            if not _finding_already_covered(item, merged):
+                merged.append(item)
+
+    if len(merged) <= max_items:
+        return merged
+
+    quant_first = [f for f in merged if _FINDING_CUE_RE.search(f)]
+    non_quant = [f for f in merged if not _FINDING_CUE_RE.search(f)]
+    return (quant_first + non_quant)[:max_items]
+
+
+def _has_active_constraints(bundle: MemoryContextBundle) -> bool:
+    """Return True when active constraints exist in digest or short-term turns."""
+    if bundle.long_term_digest_used and bundle.long_term_digest:
+        parsed = _parse_existing_digest(bundle.long_term_digest)
+        if parsed[SECTION_CONSTRAINTS]:
+            return True
+
+    for turn in bundle.short_term_turns:
+        for clause in _split_clauses(turn.question):
+            slot = _detect_constraint_slot(clause)
+            if slot is None:
+                continue
+            if (
+                _CONSTRAINT_CUE_RE.search(clause)
+                or any(pat.search(clause) for pat in _REVISION_PATTERNS)
+                or not clause.rstrip().endswith("?")
+            ):
+                return True
+    return False
 
 
 def _extract_response_text(response: Any) -> str:
@@ -431,8 +649,11 @@ class ConversationMemoryService:
         )
 
     def build_prompt_blocks(self, bundle: MemoryContextBundle) -> str:
-        """Render memory in order: Long-Term Digest -> Anchors -> Short-Term Turns."""
+        """Render memory: Active Contract (if constraints) -> Digest -> Anchors -> Short-Term."""
         blocks: list[str] = []
+
+        if _has_active_constraints(bundle):
+            blocks.append(ACTIVE_SESSION_MEMORY_CONTRACT)
 
         if bundle.long_term_digest_used and bundle.long_term_digest:
             blocks.append(f"### Long-Term Session Memory Digest\n{bundle.long_term_digest.strip()}")
@@ -592,7 +813,7 @@ class ConversationMemoryService:
             try:
                 req_kwargs: dict[str, Any] = {
                     "model": model,
-                    "max_output_tokens": 700,
+                    "max_output_tokens": 1200,
                     "input": [
                         {"role": "developer", "content": developer_prompt},
                         {"role": "user", "content": user_payload},
@@ -618,9 +839,14 @@ class ConversationMemoryService:
                 raw_text = _extract_response_text(response)
                 normalized = self._normalize_llm_digest(raw_text)
                 if normalized:
+                    enriched = self._merge_and_scrub_llm_digest(
+                        normalized=normalized,
+                        existing_summary=existing_summary,
+                        newly_aged_turns=newly_aged_turns,
+                    )
                     if hasattr(gen_span, "set_output"):
-                        gen_span.set_output(normalized)
-                    return normalized
+                        gen_span.set_output(enriched)
+                    return enriched
                 if hasattr(gen_span, "mark_fallback"):
                     gen_span.mark_fallback(
                         reason=(
@@ -671,6 +897,77 @@ class ConversationMemoryService:
             findings=parsed[SECTION_FINDINGS],
             scope=parsed[SECTION_SCOPE],
             direction=parsed[SECTION_DIRECTION],
+        )
+
+    def _merge_and_scrub_llm_digest(
+        self,
+        *,
+        normalized: str,
+        existing_summary: str | None,
+        newly_aged_turns: list[TurnPair],
+    ) -> str:
+        """Deterministically pin quantitative anchors and scrub superseded values post-LLM."""
+        llm_parsed = _parse_existing_digest(normalized)
+        existing_parsed = _parse_existing_digest(existing_summary)
+
+        superseded_values, updated_slots, general_updates = _collect_revisions_and_slots(
+            newly_aged_turns,
+            existing_constraints=existing_parsed[SECTION_CONSTRAINTS],
+        )
+
+        # Scrub superseded constraints and deduplicate per-slot (latest value wins)
+        slot_constraints: dict[str, str] = {}
+        general_constraints: list[str] = []
+        for bullet in llm_parsed[SECTION_CONSTRAINTS]:
+            if _is_superseded(bullet, superseded_values):
+                continue
+            slot = _detect_constraint_slot(bullet)
+            if slot is not None:
+                slot_constraints[slot] = _format_slot_bullet(slot, bullet)
+            elif bullet not in general_constraints:
+                general_constraints.append(bullet)
+
+        for slot, formatted_val in updated_slots.items():
+            current = slot_constraints.get(slot)
+            new_val_part = (
+                formatted_val.split(":", 1)[1].strip() if ":" in formatted_val else formatted_val
+            )
+            if current is None or not _contains_ci(current, new_val_part):
+                slot_constraints[slot] = formatted_val
+
+        for bullet in general_updates:
+            if not _is_superseded(bullet, superseded_values) and bullet not in general_constraints:
+                general_constraints.append(bullet)
+
+        new_anchors = extract_quantitative_anchors(
+            newly_aged_turns,
+            superseded_values=superseded_values,
+            max_items=MAX_FINDING_ANCHORS,
+        )
+        merged_findings = _merge_quantitative_findings(
+            llm_findings=llm_parsed[SECTION_FINDINGS],
+            existing_findings=existing_parsed[SECTION_FINDINGS],
+            new_anchors=new_anchors,
+            superseded_values=superseded_values,
+            max_items=MAX_FINDING_ANCHORS,
+        )
+
+        direction_items = [
+            d for d in llm_parsed[SECTION_DIRECTION] if not _is_superseded(d, superseded_values)
+        ]
+        if not direction_items and newly_aged_turns:
+            last_q = (newly_aged_turns[-1].question or "").strip()
+            if last_q and not _is_superseded(last_q, superseded_values):
+                direction_items = [_clip(last_q, 200)]
+
+        ordered_constraints = list(slot_constraints.values()) + [
+            c for c in general_constraints if not _is_superseded(c, superseded_values)
+        ]
+        return self._render_digest(
+            constraints=ordered_constraints[:8],
+            findings=merged_findings,
+            scope=llm_parsed[SECTION_SCOPE][:10],
+            direction=direction_items[-2:],
         )
 
     def _deterministic_compact(
@@ -743,23 +1040,25 @@ class ConversationMemoryService:
                 if slot is not None:
                     val = _extract_slot_value(slot, clause)
                     formatted = _format_slot_bullet(slot, val)
+                    prev = slot_constraints.get(slot)
+                    if prev and ":" in prev:
+                        prev_val = prev.split(":", 1)[1].strip()
+                        if prev_val and not _contains_ci(formatted, prev_val):
+                            superseded_values.append(prev_val)
                     slot_constraints[slot] = formatted
                 else:
                     cleaned_clause = _clip(clause.rstrip(".,;"), 160)
                     if cleaned_clause and cleaned_clause not in general_constraints:
                         general_constraints.append(cleaned_clause)
 
-            # 3. Extract established findings, numbers, equations, and citations from answer
-            for sent in re.split(r"(?<=[.!?])\s+|\n+", a_text):
-                cand = sent.strip().lstrip("-•* ").strip()
-                if not cand or len(cand) < 8:
-                    continue
-                if any(_contains_ci(cand, old_v) for old_v in superseded_values):
-                    continue
-                if _FINDING_CUE_RE.search(cand):
-                    clipped = _clip(cand, 200)
-                    if clipped not in findings:
-                        findings.append(clipped)
+            # 3. Extract established findings, numbers, equations, and citations from turn
+            for anchor in extract_quantitative_anchors(
+                [turn],
+                superseded_values=superseded_values,
+                max_items=MAX_FINDING_ANCHORS,
+            ):
+                if not _finding_already_covered(anchor, findings):
+                    findings.append(anchor)
 
             # 4. Extract target scope tokens (papers, files, arXiv IDs)
             for scope_match in _SCOPE_TOKEN_RE.finditer(combined):
@@ -785,25 +1084,17 @@ class ConversationMemoryService:
         # Final purge pass for any stale superseded values across all sections
         if superseded_values:
             general_constraints = [
-                c
-                for c in general_constraints
-                if not any(_contains_ci(c, old_v) for old_v in superseded_values)
+                c for c in general_constraints if not _is_superseded(c, superseded_values)
             ]
-            findings = [
-                f
-                for f in findings
-                if not any(_contains_ci(f, old_v) for old_v in superseded_values)
-            ]
+            findings = [f for f in findings if not _is_superseded(f, superseded_values)]
             direction_items = [
-                d
-                for d in direction_items
-                if not any(_contains_ci(d, old_v) for old_v in superseded_values)
+                d for d in direction_items if not _is_superseded(d, superseded_values)
             ]
 
         ordered_constraints = list(slot_constraints.values()) + general_constraints
         return self._render_digest(
             constraints=ordered_constraints[:8],
-            findings=findings[-8:],
+            findings=findings[:MAX_FINDING_ANCHORS],
             scope=scope_items[:10],
             direction=direction_items[-2:],
         )
