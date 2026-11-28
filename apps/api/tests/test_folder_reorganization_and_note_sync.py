@@ -76,6 +76,8 @@ def test_classify_paper_domain_covers_known_misplacements() -> None:
         ("Text and Code Embeddings by Contrastive Pre-Training", None, "RAG"),
         ("From Local to Global: A Graph RAG Approach to Query-Focused Summarization", None, "RAG"),
         ("QLoRA: Efficient Finetuning of Quantized LLMs", None, "LLMs"),
+        ("X-Ray Vision Transformers for Medical Screening", "Computer Vision", "Computer Vision"),
+        ("Ray: A Distributed Framework for Emerging AI Applications", None, "Distributed Systems"),
     ]
     for title, current_folder, expected in expected_cases:
         assert classify_paper_domain(title, current_folder) == expected, (

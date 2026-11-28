@@ -2114,104 +2114,135 @@ class GraphRAGService:
                 ),
                 kw_node_candidates AS (
                     SELECT
-                        n.id,
-                        n.node_type,
-                        n.canonical_name,
-                        n.display_name,
-                        n.description,
-                        n.metadata_json,
-                        n.document_id,
-                        CASE
-                            WHEN CAST(:pattern AS text) IS NOT NULL
-                                 AND (
-                                     n.canonical_name ILIKE CAST(:pattern AS text)
-                                     OR n.display_name ILIKE CAST(:pattern AS text)
-                                 )
-                            THEN 1.05
-                            WHEN CAST(:min_hits AS int) > 0
-                                 AND (
-                                     SELECT COUNT(*)
-                                     FROM unnest(CAST(:token_patterns AS text[])) AS tp
-                                     WHERE (
-                                         n.canonical_name ILIKE tp
-                                         OR n.display_name ILIKE tp
-                                         OR COALESCE(n.description, '') ILIKE tp
-                                         OR COALESCE(CAST(n.metadata_json AS text), '') ILIKE tp
-                                     )
-                                 ) >= :min_hits
-                            THEN 0.84 + 0.04 * LEAST(
-                                6,
-                                (
-                                    SELECT COUNT(*)
-                                    FROM unnest(CAST(:token_patterns AS text[])) AS tp
-                                    WHERE (
-                                        n.canonical_name ILIKE tp
-                                        OR n.display_name ILIKE tp
-                                        OR COALESCE(n.description, '') ILIKE tp
-                                        OR COALESCE(CAST(n.metadata_json AS text), '') ILIKE tp
+                        id,
+                        node_type,
+                        canonical_name,
+                        display_name,
+                        description,
+                        metadata_json,
+                        document_id,
+                        score
+                    FROM (
+                        SELECT
+                            scored_kw.*,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY COALESCE(scored_kw.document_id, scored_kw.id)
+                                ORDER BY
+                                    scored_kw.score DESC,
+                                    CASE WHEN scored_kw.node_type = 'Paper' THEN 0 ELSE 1 END,
+                                    scored_kw.id
+                            ) AS cand_doc_rank
+                        FROM (
+                            SELECT
+                                n.id,
+                                n.node_type,
+                                n.canonical_name,
+                                n.display_name,
+                                n.description,
+                                n.metadata_json,
+                                n.document_id,
+                                CASE
+                                    WHEN CAST(:pattern AS text) IS NOT NULL
+                                         AND (
+                                             n.canonical_name ILIKE CAST(:pattern AS text)
+                                             OR n.display_name ILIKE CAST(:pattern AS text)
+                                         )
+                                    THEN 1.05
+                                    WHEN CAST(:min_hits AS int) > 0
+                                         AND (
+                                             SELECT COUNT(*)
+                                             FROM unnest(CAST(:token_patterns AS text[])) AS tp
+                                             WHERE (
+                                                 n.canonical_name ILIKE tp
+                                                 OR n.display_name ILIKE tp
+                                                 OR COALESCE(n.description, '') ILIKE tp
+                                                 OR COALESCE(
+                                                     CAST(n.metadata_json AS text), ''
+                                                 ) ILIKE tp
+                                             )
+                                         ) >= :min_hits
+                                    THEN 0.84 + 0.04 * LEAST(
+                                        6,
+                                        (
+                                            SELECT COUNT(*)
+                                            FROM unnest(CAST(:token_patterns AS text[])) AS tp
+                                            WHERE (
+                                                n.canonical_name ILIKE tp
+                                                OR n.display_name ILIKE tp
+                                                OR COALESCE(n.description, '') ILIKE tp
+                                                OR COALESCE(
+                                                    CAST(n.metadata_json AS text), ''
+                                                ) ILIKE tp
+                                            )
+                                        )
                                     )
-                                )
-                            )
-                            WHEN kc.document_id IS NOT NULL
-                            THEN kc.score
-                            WHEN CAST(:alias_regex AS text) IS NOT NULL
-                                 AND (
-                                     n.canonical_name ~* CAST(:alias_regex AS text)
-                                     OR n.display_name ~* CAST(:alias_regex AS text)
-                                     OR COALESCE(n.description, '') ~* CAST(:alias_regex AS text)
-                                     OR COALESCE(
-                                         CAST(n.metadata_json AS text), ''
-                                     ) ~* CAST(:alias_regex AS text)
-                                 )
-                            THEN 0.93
-                            ELSE 0.85
-                        END AS score
-                    FROM graph_nodes n
-                    LEFT JOIN documents d ON d.id = n.document_id
-                    LEFT JOIN matched_kw_chunks kc
-                        ON kc.document_id = n.document_id AND n.node_type = 'Paper'
-                    WHERE n.user_id = :user_id
-                      AND n.node_type != 'Formula'
-                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
-                      AND (
-                          (CAST(:folder_ids AS uuid[]) IS NULL)
-                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
-                      )
-                      AND (
-                          (
-                              CAST(:pattern AS text) IS NOT NULL
+                                    WHEN kc.document_id IS NOT NULL
+                                    THEN kc.score
+                                    WHEN CAST(:alias_regex AS text) IS NOT NULL
+                                         AND (
+                                             n.canonical_name ~* CAST(:alias_regex AS text)
+                                             OR n.display_name ~* CAST(:alias_regex AS text)
+                                             OR COALESCE(n.description, '')
+                                                ~* CAST(:alias_regex AS text)
+                                             OR COALESCE(
+                                                 CAST(n.metadata_json AS text), ''
+                                             ) ~* CAST(:alias_regex AS text)
+                                         )
+                                    THEN 0.93
+                                    ELSE 0.85
+                                END AS score
+                            FROM graph_nodes n
+                            LEFT JOIN documents d ON d.id = n.document_id
+                            LEFT JOIN matched_kw_chunks kc
+                                ON kc.document_id = n.document_id AND n.node_type = 'Paper'
+                            WHERE n.user_id = :user_id
+                              AND n.node_type != 'Formula'
+                              AND COALESCE(d.is_persistent, TRUE) IS TRUE
                               AND (
-                                  n.canonical_name ILIKE CAST(:pattern AS text)
-                                  OR n.display_name ILIKE CAST(:pattern AS text)
+                                  (CAST(:folder_ids AS uuid[]) IS NULL)
+                                  OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
                               )
-                          )
-                          OR (
-                              CAST(:min_hits AS int) > 0
                               AND (
-                                  SELECT COUNT(*)
-                                  FROM unnest(CAST(:token_patterns AS text[])) AS tp
-                                  WHERE (
-                                      n.canonical_name ILIKE tp
-                                      OR n.display_name ILIKE tp
-                                      OR COALESCE(n.description, '') ILIKE tp
-                                      OR COALESCE(CAST(n.metadata_json AS text), '') ILIKE tp
+                                  (
+                                      CAST(:pattern AS text) IS NOT NULL
+                                      AND (
+                                          n.canonical_name ILIKE CAST(:pattern AS text)
+                                          OR n.display_name ILIKE CAST(:pattern AS text)
+                                      )
                                   )
-                              ) >= :min_hits
-                          )
-                          OR (
-                              CAST(:alias_regex AS text) IS NOT NULL
-                              AND (
-                                  n.canonical_name ~* CAST(:alias_regex AS text)
-                                  OR n.display_name ~* CAST(:alias_regex AS text)
-                                  OR COALESCE(n.description, '') ~* CAST(:alias_regex AS text)
-                                  OR COALESCE(
-                                      CAST(n.metadata_json AS text), ''
-                                  ) ~* CAST(:alias_regex AS text)
+                                  OR (
+                                      CAST(:min_hits AS int) > 0
+                                      AND (
+                                          SELECT COUNT(*)
+                                          FROM unnest(CAST(:token_patterns AS text[])) AS tp
+                                          WHERE (
+                                              n.canonical_name ILIKE tp
+                                              OR n.display_name ILIKE tp
+                                              OR COALESCE(n.description, '') ILIKE tp
+                                              OR COALESCE(
+                                                  CAST(n.metadata_json AS text), ''
+                                              ) ILIKE tp
+                                          )
+                                      ) >= :min_hits
+                                  )
+                                  OR (
+                                      CAST(:alias_regex AS text) IS NOT NULL
+                                      AND (
+                                          n.canonical_name ~* CAST(:alias_regex AS text)
+                                          OR n.display_name ~* CAST(:alias_regex AS text)
+                                          OR COALESCE(n.description, '')
+                                             ~* CAST(:alias_regex AS text)
+                                          OR COALESCE(
+                                              CAST(n.metadata_json AS text), ''
+                                          ) ~* CAST(:alias_regex AS text)
+                                      )
+                                  )
+                                  OR (kc.document_id IS NOT NULL)
                               )
-                          )
-                          OR (kc.document_id IS NOT NULL)
-                      )
-                    ORDER BY score DESC, CASE WHEN n.node_type = 'Paper' THEN 0 ELSE 1 END, n.id
+                        ) scored_kw
+                    ) capped_kw
+                    WHERE cand_doc_rank <= 3
+                    ORDER BY score DESC, CASE WHEN node_type = 'Paper' THEN 0 ELSE 1 END, id
                     LIMIT :pool_limit
                 ),
         """
@@ -2280,19 +2311,38 @@ class GraphRAGService:
                 ),
                 vec_chunk_candidates AS (
                     SELECT
-                        n.id,
-                        n.node_type,
-                        n.canonical_name,
-                        n.display_name,
-                        n.description,
-                        n.metadata_json,
-                        n.document_id,
-                        mc.score
-                    FROM graph_nodes n
-                    JOIN matched_vec_chunks mc ON mc.document_id = n.document_id
-                    WHERE n.user_id = :user_id
-                      AND n.node_type != 'Formula'
-                    ORDER BY mc.score DESC, CASE WHEN n.node_type = 'Paper' THEN 0 ELSE 1 END, n.id
+                        id,
+                        node_type,
+                        canonical_name,
+                        display_name,
+                        description,
+                        metadata_json,
+                        document_id,
+                        score
+                    FROM (
+                        SELECT
+                            n.id,
+                            n.node_type,
+                            n.canonical_name,
+                            n.display_name,
+                            n.description,
+                            n.metadata_json,
+                            n.document_id,
+                            mc.score,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY COALESCE(n.document_id, n.id)
+                                ORDER BY
+                                    mc.score DESC,
+                                    CASE WHEN n.node_type = 'Paper' THEN 0 ELSE 1 END,
+                                    n.id
+                            ) AS cand_doc_rank
+                        FROM graph_nodes n
+                        JOIN matched_vec_chunks mc ON mc.document_id = n.document_id
+                        WHERE n.user_id = :user_id
+                          AND n.node_type != 'Formula'
+                    ) capped_vc
+                    WHERE cand_doc_rank <= 3
+                    ORDER BY score DESC, CASE WHEN node_type = 'Paper' THEN 0 ELSE 1 END, id
                     LIMIT :pool_limit
                 ),
                 """

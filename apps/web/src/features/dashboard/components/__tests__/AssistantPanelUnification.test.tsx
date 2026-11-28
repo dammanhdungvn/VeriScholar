@@ -37,18 +37,15 @@ describe("Assistant Panel Header and Floating Bubble Unification", () => {
     expect(screen.queryByText(/Socratic Copilot/i)).toBeNull();
   });
 
-  it("renders bottom-right 3-circle VerticalEdgeDock instead of legacy single corner FAB", () => {
+  it("does not render bottom-right VerticalEdgeDock or legacy corner FAB when assistant is closed", () => {
     renderWithClient(<DashboardWorkspace initialAssistantOpen={false} />);
 
-    const dock = screen.getByTestId("vertical-edge-dock");
-    expect(dock).toBeDefined();
-    expect(dock.className).toContain("fixed");
-    expect(dock.className).toContain("bottom-5");
-    expect(dock.className).toContain("right-5");
-    expect(screen.getByTestId("edge-dock-info-btn")).toBeDefined();
-    expect(screen.getByTestId("edge-dock-notes-btn")).toBeDefined();
-    expect(screen.getByTestId("edge-dock-assistant-btn")).toBeDefined();
+    expect(screen.queryByTestId("vertical-edge-dock")).toBeNull();
+    expect(screen.queryByTestId("edge-dock-info-btn")).toBeNull();
+    expect(screen.queryByTestId("edge-dock-notes-btn")).toBeNull();
+    expect(screen.queryByTestId("edge-dock-assistant-btn")).toBeNull();
     expect(screen.queryByTestId("floating-assistant-fab")).toBeNull();
+    expect(screen.getByTestId("paper-reader-container")).toHaveStyle({ width: "100%" });
   });
 
   it("renders Assistant in sticky header and removes duplicate scroll badge", () => {

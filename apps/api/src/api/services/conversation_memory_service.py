@@ -235,7 +235,10 @@ def _parse_existing_digest(digest: str | None) -> dict[str, list[str]]:
         line = raw_line.strip()
         if not line:
             continue
-        matched_header = next((sec for sec in DIGEST_SECTIONS if line.startswith(sec)), None)
+        normalized_line = re.sub(r"^[#*\-\s]+", "", line).strip()
+        matched_header = next(
+            (sec for sec in DIGEST_SECTIONS if normalized_line.startswith(sec)), None
+        )
         if matched_header is not None:
             current_sec = matched_header
             continue
@@ -492,7 +495,9 @@ class ConversationMemoryService:
             return False
 
         newly_aged_turns = (
-            older_turns[existing_turn_count:] if existing_turn_count > 0 else older_turns
+            older_turns[existing_turn_count:]
+            if (existing_turn_count > 0 and existing_summary)
+            else older_turns
         )
         if not newly_aged_turns:
             return False

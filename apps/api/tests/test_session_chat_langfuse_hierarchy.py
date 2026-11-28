@@ -49,7 +49,7 @@ from api.services.session_chat_service import (
     SessionChatService,
 )
 from pydantic import SecretStr
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 LEGACY_BANNED_SPAN_NAMES: frozenset[str] = frozenset(
@@ -1217,3 +1217,11 @@ async def test_reading_classifies_401_auth_error_and_scrubs_api_key(
     assert gen_spans[0].qc_failures[0].qc_error_category == "AUTH_API_KEY_INVALID_OR_EXPIRED"
     assert "sk-proj-reading-secret-1234567890abcdef" not in (gen_spans[0].status_message or "")
     assert "OPENAI_AUTH_FAILED" in "".join(events)
+
+    # Failed 401 turns must never pollute session_turns or trigger compaction
+    persisted_turn_count = await db_session.scalar(
+        select(func.count(SessionTurnModel.id)).where(SessionTurnModel.thread_id == thread.id)
+    )
+    assert persisted_turn_count == 0
+    await db_session.refresh(thread)
+    assert thread.memory_summary is None

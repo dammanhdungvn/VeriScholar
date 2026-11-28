@@ -537,9 +537,95 @@ def test_audit_langfuse_trace_v2_respects_retry_after_and_exponential_backoff_on
     assert res.passed is True
     assert attempts["count"] == 4
     assert sleeps[0] == pytest.approx(4.0)
-    # Exponential backoff without Retry-After grows across attempts (not flat 2.5s)
-    assert sleeps[1] > 2.5
+    # Exponential backoff without Retry-After starts >= 5.0s and grows across attempts
+    assert sleeps[1] >= 5.0
     assert sleeps[2] > sleeps[1]
+
+
+def test_audit_langfuse_trace_v2_enforces_min_interval_across_polls() -> None:
+    from scripts.run_4ai_live_eval import (
+        LANGFUSE_AUDIT_MIN_INTERVAL_SECONDS,
+        audit_langfuse_trace_v2,
+    )
+
+    assert LANGFUSE_AUDIT_MIN_INTERVAL_SECONDS >= 2.2
+    obs = _make_valid_5_stage_observations(trace_id="trace-poll-pace", session_id="sess-poll-pace")
+    attempts = {"count": 0}
+    sleeps: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(200, json={"data": obs})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        res = audit_langfuse_trace_v2(
+            trace_id="trace-poll-pace",
+            session_id="sess-poll-pace",
+            expected_memory_mode="short_and_long_term",
+            expected_long_term_digest_used=True,
+            max_retries=4,
+            retry_delay_seconds=0.5,
+            min_request_interval_seconds=2.2,
+            sleep_fn=sleeps.append,
+            http_client=client,
+            langfuse_host="https://example.langfuse.local",
+            public_key="pk-test",
+            secret_key="sk-test",
+        )
+
+    assert res.passed is True
+    assert attempts["count"] == 2
+    assert sum(sleeps) >= 2.2
+
+
+@pytest.mark.asyncio
+async def test_evaluate_with_llm_judge_closes_own_async_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from evals.dataset_loader import GoldenEvalCase
+    from scripts.run_4ai_live_eval import evaluate_with_llm_judge
+
+    mock_resp = MagicMock()
+    mock_resp.output_text = json.dumps(
+        {
+            "faithfulness": 1.0,
+            "answer_relevance": 1.0,
+            "memory_retention": None,
+            "verdict": "PASS",
+            "missing_facts": [],
+            "violated_forbidden_claims": [],
+            "rationale": "Grounded.",
+        }
+    )
+    own_client = MagicMock()
+    own_client.responses = MagicMock()
+    own_client.responses.create = AsyncMock(return_value=mock_resp)
+    own_client.close = AsyncMock()
+    monkeypatch.setattr(
+        "scripts.run_4ai_live_eval.create_async_openai_client",
+        MagicMock(return_value=own_client),
+    )
+
+    case = GoldenEvalCase(
+        id="READ-CLOSE-01",
+        suite="reading",
+        workspace="reading",
+        category="1p_single_paper",
+        title="Close test",
+        model="gpt-6-luna",
+        prompt="Test prompt",
+        expected_facts=["fact"],
+        human_qc_criteria="Check close.",
+    )
+    res = await evaluate_with_llm_judge(
+        case=case,
+        answer="fact",
+        retrieved_evidence="fact",
+    )
+    assert res.verdict == "PASS"
+    own_client.close.assert_awaited_once()
 
 
 def test_audit_pending_traces_paces_burst_requests() -> None:

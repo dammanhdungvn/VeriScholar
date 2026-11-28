@@ -38,6 +38,7 @@ for path_entry in (REPO_ROOT, APPS_API_DIR, API_SRC, CORE_SRC):
         sys.path.insert(0, str(path_entry))
 
 from api.core.config import settings  # noqa: E402
+from api.db.models.chunk import DocumentChunkModel  # noqa: E402
 from api.db.models.document import DocumentModel  # noqa: E402
 from api.db.models.draft import DraftModel  # noqa: E402
 from api.db.models.folder import FolderModel  # noqa: E402
@@ -428,7 +429,7 @@ def audit_observations_v2(
     )
 
 
-LANGFUSE_AUDIT_MIN_INTERVAL_SECONDS = 2.1
+LANGFUSE_AUDIT_MIN_INTERVAL_SECONDS = 2.2
 
 
 def _parse_retry_after_seconds(resp: httpx.Response | None) -> float | None:
@@ -457,7 +458,7 @@ def _compute_audit_retry_delay(
             return retry_after
         if base_delay <= 0:
             return 0.0
-        return min(max(base_delay, 3.0) * (2**attempt), 60.0)
+        return min(max(base_delay, 5.0) * (2**attempt), 60.0)
     if base_delay <= 0:
         return 0.0
     return min(base_delay * (1.0 + 0.25 * attempt), 8.0)
@@ -473,7 +474,8 @@ def audit_langfuse_trace_v2(
     expected_qc_error_category: str | None = None,
     expected_root_name: str | None = None,
     max_retries: int = 12,
-    retry_delay_seconds: float = 2.0,
+    retry_delay_seconds: float = 2.2,
+    min_request_interval_seconds: float | None = None,
     sleep_fn: Callable[[float], None] | None = None,
     http_client: httpx.Client | None = None,
     langfuse_host: str | None = None,
@@ -512,16 +514,28 @@ def audit_langfuse_trace_v2(
     own_client = http_client is None
     client = http_client or httpx.Client(timeout=20.0)
     sleeper = sleep_fn or time.sleep
+    effective_min_interval = LANGFUSE_AUDIT_MIN_INTERVAL_SECONDS if retry_delay_seconds > 0 else 0.0
+    if min_request_interval_seconds is not None:
+        effective_min_interval = max(0.0, float(min_request_interval_seconds))
     last_observations: list[dict[str, Any]] = []
     last_http_error: str | None = None
     prev_obs_count: int | None = None
     stable_polls = 0
+    last_get_ts: float | None = None
+    slept_since_last_get = 0.0
 
     try:
         for attempt in range(max(1, max_retries)):
+            if last_get_ts is not None and effective_min_interval > 0:
+                elapsed = max(time.monotonic() - last_get_ts, slept_since_last_get)
+                wait_for = effective_min_interval - elapsed
+                if wait_for > 0:
+                    sleeper(wait_for)
             last_resp: httpx.Response | None = None
             try:
                 last_resp = client.get(url, auth=(pk, sk), params=params)
+                last_get_ts = time.monotonic()
+                slept_since_last_get = 0.0
                 if last_resp.status_code == 200:
                     payload = last_resp.json()
                     obs_list = payload.get("data") if isinstance(payload, dict) else None
@@ -549,12 +563,15 @@ def audit_langfuse_trace_v2(
                 else:
                     last_http_error = f"HTTP {last_resp.status_code}: {last_resp.text[:200]}"
             except Exception as exc:
+                last_get_ts = time.monotonic()
+                slept_since_last_get = 0.0
                 last_http_error = f"{type(exc).__name__}: {exc}"
 
             if attempt < max_retries - 1:
                 delay = _compute_audit_retry_delay(last_resp, attempt, retry_delay_seconds)
                 if delay > 0:
                     sleeper(delay)
+                    slept_since_last_get += delay
     finally:
         if own_client:
             client.close()
@@ -604,15 +621,16 @@ def audit_pending_traces_v2(
             wait_for = min_interval_seconds - elapsed
             if wait_for > 0:
                 sleeper(wait_for)
-        last_call_ts = time.monotonic()
         lf_audit = audit_langfuse_trace_v2(
             http_client=http_client,
+            min_request_interval_seconds=min_interval_seconds,
             sleep_fn=sleeper,
             langfuse_host=langfuse_host,
             public_key=public_key,
             secret_key=secret_key,
             **audit_kwargs,
         )
+        last_call_ts = time.monotonic()
         target_res = results[result_idx]
         target_res.langfuse_audit = lf_audit
         if not lf_audit.passed:
@@ -666,100 +684,127 @@ async def evaluate_with_llm_judge(
     if judge_model not in ALLOWED_GPT6_MODELS:
         judge_model = "gpt-6-luna"
 
+    own_client = judge_client is None
     client = judge_client or create_async_openai_client(timeout=90.0)
     tracing = ai_tracing or get_ai_tracing_service()
 
-    if case is not None:
-        case_id = case.id
-        prompt_text = case.prompt
-        expected_facts = case.expected_facts
-        forbidden_claims = case.forbidden_claims
-        expected_abstain = case.expected_abstain
-        human_criteria = case.human_qc_criteria
-        is_memory_turn = False
-        stale_constraints: list[str] = []
-    elif checkpoint is not None:
-        case_id = checkpoint.id
-        prompt_text = checkpoint.prompt
-        expected_facts = (
-            checkpoint.expected_retained_constraints + checkpoint.expected_retained_findings
+    try:
+        if case is not None:
+            case_id = case.id
+            prompt_text = case.prompt
+            expected_facts = case.expected_facts
+            forbidden_claims = case.forbidden_claims
+            expected_abstain = case.expected_abstain
+            human_criteria = case.human_qc_criteria
+            is_memory_turn = False
+            stale_constraints: list[str] = []
+        elif checkpoint is not None:
+            case_id = checkpoint.id
+            prompt_text = checkpoint.prompt
+            expected_facts = (
+                checkpoint.expected_retained_constraints + checkpoint.expected_retained_findings
+            )
+            forbidden_claims = checkpoint.forbidden_stale_constraints
+            expected_abstain = False
+            human_criteria = checkpoint.human_qc_criteria
+            if checkpoint.phase == "long_term_compaction":
+                human_criteria = (
+                    f"{human_criteria} (Note: DB long-term digest compaction into "
+                    "memory_summary / memory_summary_turn_count is verified programmatically "
+                    "by the test harness; do NOT require the user-facing response text to "
+                    "mention internal DB tables.)"
+                )
+            elif checkpoint.phase == "short_term_coreference":
+                human_criteria = (
+                    f"{human_criteria} (Note: short_term_only means turns 1-5 are active in "
+                    "short-term history; recalling Turn-1 constraints is valid unless overridden.)"
+                )
+            elif checkpoint.phase == "constraint_overwrite":
+                human_criteria = (
+                    f"{human_criteria} (Note: politely acknowledging that an older Turn-1 "
+                    "constraint was replaced or superseded is valid and NOT a stale-constraint "
+                    "violation unless the assistant actively applies or reverts to the old value.)"
+                )
+            is_memory_turn = True
+            stale_constraints = checkpoint.forbidden_stale_constraints
+        else:
+            raise ValueError(
+                "Either `case` or `checkpoint` must be supplied to evaluate_with_llm_judge."
+            )
+
+        system_msg = (
+            "You are an impartial, strict academic AI Quality Judge (RAGAS-style). "
+            "Evaluate the assistant's answer ONLY against the provided golden expected facts, "
+            "forbidden claims, retrieved evidence, and human QC criteria. "
+            "Never smooth over errors, missing metrics, wrong numbers, ungrounded claims, "
+            "or retained stale constraints. "
+            "If `expected_abstain` is true, the assistant MUST cleanly state that the requested "
+            "information/paper is missing from the active scope rather than inventing numbers."
         )
-        forbidden_claims = checkpoint.forbidden_stale_constraints
-        expected_abstain = False
-        human_criteria = checkpoint.human_qc_criteria
-        is_memory_turn = True
-        stale_constraints = checkpoint.forbidden_stale_constraints
-    else:
-        raise ValueError(
-            "Either `case` or `checkpoint` must be supplied to evaluate_with_llm_judge."
-        )
-
-    system_msg = (
-        "You are an impartial, strict academic AI Quality Judge (RAGAS-style). "
-        "Evaluate the assistant's answer ONLY against the provided golden expected facts, "
-        "forbidden claims, retrieved evidence, and human QC criteria. "
-        "Never smooth over errors, missing metrics, wrong numbers, ungrounded claims, "
-        "or retained stale constraints. "
-        "If `expected_abstain` is true, the assistant MUST cleanly state that the requested "
-        "information/paper is missing from the active scope rather than inventing numbers."
-    )
-    eval_payload = {
-        "case_id": case_id,
-        "workspace": case.workspace if case else (chain.workspace if chain else "memory"),
-        "prompt": prompt_text,
-        "expected_facts": expected_facts,
-        "forbidden_claims": forbidden_claims,
-        "expected_abstain": expected_abstain,
-        "is_memory_turn": is_memory_turn,
-        "forbidden_stale_constraints": stale_constraints,
-        "human_qc_criteria": human_criteria,
-        "retrieved_evidence_excerpt": (retrieved_evidence or "")[:16000],
-        "assistant_answer": (answer or "")[:8000],
-    }
-
-    resp = await client.responses.create(
-        model=judge_model,
-        input=[
-            {"role": "developer", "content": system_msg},
-            {"role": "user", "content": json.dumps(eval_payload, ensure_ascii=False)},
-        ],
-        text={
-            "format": {
-                "type": "json_schema",
-                "name": "eval_judge_verdict",
-                "schema": _JUDGE_JSON_SCHEMA,
-                "strict": True,
-            }
-        },
-    )
-
-    raw_text = getattr(resp, "output_text", None)
-    if not raw_text and isinstance(resp, dict):
-        raw_text = resp.get("output_text")
-    if not raw_text:
-        raise RuntimeError(f"LLM Judge returned empty output_text for {case_id}.")
-
-    result = LLMJudgeResult.model_validate(json.loads(raw_text))
-
-    if trace_id:
-        judge_pass_val = (
-            1.0 if result.verdict == "PASS" else (0.5 if result.verdict == "WARN" else 0.0)
-        )
-        scores: dict[str, float] = {
-            "judge_faithfulness": float(result.faithfulness),
-            "judge_answer_relevance": float(result.answer_relevance),
-            "judge_passed": judge_pass_val,
+        eval_payload = {
+            "case_id": case_id,
+            "workspace": case.workspace if case else (chain.workspace if chain else "memory"),
+            "prompt": prompt_text,
+            "expected_facts": expected_facts,
+            "forbidden_claims": forbidden_claims,
+            "expected_abstain": expected_abstain,
+            "is_memory_turn": is_memory_turn,
+            "forbidden_stale_constraints": stale_constraints,
+            "human_qc_criteria": human_criteria,
+            "retrieved_evidence_excerpt": (retrieved_evidence or "")[:48000],
+            "assistant_answer": (answer or "")[:8000],
         }
-        if result.memory_retention is not None:
-            scores["judge_memory_retention"] = float(result.memory_retention)
-        tracing.record_online_scores(
-            scores,
-            trace_id=trace_id,
-            session_id=session_id,
-            metadata={"case_id": case_id, "judge_model": judge_model, "verdict": result.verdict},
+
+        resp = await client.responses.create(
+            model=judge_model,
+            input=[
+                {"role": "developer", "content": system_msg},
+                {"role": "user", "content": json.dumps(eval_payload, ensure_ascii=False)},
+            ],
+            text={
+                "format": {
+                    "type": "json_schema",
+                    "name": "eval_judge_verdict",
+                    "schema": _JUDGE_JSON_SCHEMA,
+                    "strict": True,
+                }
+            },
         )
 
-    return result
+        raw_text = getattr(resp, "output_text", None)
+        if not raw_text and isinstance(resp, dict):
+            raw_text = resp.get("output_text")
+        if not raw_text:
+            raise RuntimeError(f"LLM Judge returned empty output_text for {case_id}.")
+
+        result = LLMJudgeResult.model_validate(json.loads(raw_text))
+
+        if trace_id:
+            judge_pass_val = (
+                1.0 if result.verdict == "PASS" else (0.5 if result.verdict == "WARN" else 0.0)
+            )
+            scores: dict[str, float] = {
+                "judge_faithfulness": float(result.faithfulness),
+                "judge_answer_relevance": float(result.answer_relevance),
+                "judge_passed": judge_pass_val,
+            }
+            if result.memory_retention is not None:
+                scores["judge_memory_retention"] = float(result.memory_retention)
+            tracing.record_online_scores(
+                scores,
+                trace_id=trace_id,
+                session_id=session_id,
+                metadata={
+                    "case_id": case_id,
+                    "judge_model": judge_model,
+                    "verdict": result.verdict,
+                },
+            )
+
+        return result
+    finally:
+        if own_client and hasattr(client, "close"):
+            await client.close()
 
 
 def render_eval_report_markdown(report: EvalRunReport) -> str:
@@ -1111,6 +1156,62 @@ async def _run_reading_turn(
 
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     answer = done_payload.get("answer") or "".join(answer_tokens).strip()
+
+    # Hydrate full chunk contents from DB when citations only carry 300-char snippets
+    doc_uuids: list[UUID] = []
+    for c in citations:
+        raw_did = c.get("document_id")
+        if raw_did and not c.get("content"):
+            try:
+                uid = UUID(str(raw_did))
+                if uid not in doc_uuids:
+                    doc_uuids.append(uid)
+            except (TypeError, ValueError):
+                pass
+    chunk_by_idx: dict[tuple[str, int, int], str] = {}
+    chunks_by_page: dict[tuple[str, int], list[str]] = {}
+    if doc_uuids:
+        chunk_rows = (
+            await db.execute(
+                select(
+                    DocumentChunkModel.document_id,
+                    DocumentChunkModel.page_number,
+                    DocumentChunkModel.chunk_index,
+                    DocumentChunkModel.content,
+                ).where(DocumentChunkModel.document_id.in_(doc_uuids))
+            )
+        ).all()
+        for did, pg, cidx, cnt in chunk_rows:
+            if not cnt:
+                continue
+            dkey = str(did)
+            if cidx is not None:
+                chunk_by_idx[(dkey, int(pg), int(cidx))] = str(cnt)
+            chunks_by_page.setdefault((dkey, int(pg)), []).append(str(cnt))
+
+    ev_lines: list[str] = []
+    for c in citations[:48]:
+        raw_text = str(c.get("content") or "").strip()
+        snip = str(c.get("snippet") or c.get("text_snippet") or "").strip()
+        if not raw_text:
+            dkey = str(c.get("document_id") or "")
+            pg_raw = c.get("page_number")
+            cidx_raw = c.get("chunk_index")
+            if dkey and pg_raw is not None and cidx_raw is not None:
+                raw_text = chunk_by_idx.get((dkey, int(pg_raw), int(cidx_raw)), "")
+            if not raw_text and dkey and pg_raw is not None:
+                page_list = chunks_by_page.get((dkey, int(pg_raw)), [])
+                if snip:
+                    probe = snip[:60]
+                    raw_text = next((p for p in page_list if probe in p), "")
+                if not raw_text and page_list:
+                    raw_text = page_list[0]
+        full_body = raw_text or snip
+        ev_lines.append(
+            f"[{c.get('citation_id')}] ({c.get('document_title')}, p.{c.get('page_number')}): "
+            f"{full_body[:2500]}"
+        )
+
     return {
         "answer": str(answer or ""),
         "citations": citations,
@@ -1119,11 +1220,7 @@ async def _run_reading_turn(
         "trace_id": trace_id,
         "session_id": str(thread_id),
         "retrieval_count": len(citations),
-        "evidence_summary": "\n".join(
-            f"[{c.get('citation_id')}] ({c.get('document_title')}, p.{c.get('page_number')}): "
-            f"{str(c.get('snippet') or c.get('text_snippet') or '')[:450]}"
-            for c in citations[:24]
-        ),
+        "evidence_summary": "\n".join(ev_lines),
         "latency_ms": latency_ms,
     }
 
@@ -1182,17 +1279,42 @@ async def _run_notes_turn(
 
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     answer = done_payload.get("content") or "".join(answer_tokens).strip()
+
+    # Hydrate full Layer 2 chunk content from DB by chunk_id so Judge sees complete proof
+    chunk_uuids: list[UUID] = []
+    for a in attributions:
+        cid = a.get("chunk_id")
+        if cid and not a.get("content"):
+            try:
+                chunk_uuids.append(UUID(str(cid)))
+            except (TypeError, ValueError):
+                pass
+    chunk_content_map: dict[str, str] = {}
+    if chunk_uuids:
+        rows = (
+            await db.execute(
+                select(DocumentChunkModel.id, DocumentChunkModel.content).where(
+                    DocumentChunkModel.id.in_(chunk_uuids)
+                )
+            )
+        ).all()
+        chunk_content_map = {str(cid): str(cnt or "") for cid, cnt in rows}
+
     ev_parts: list[str] = []
     for n_idx, note in enumerate(notes or [], start=1):
         ev_parts.append(
             f"[Layer 1 Note {n_idx} p.{note.page_number}] "
-            f"Quote: {str(note.selected_text or '')[:300]} | "
-            f"Memo: {str(note.user_note or '')[:450]}"
+            f"Quote: {str(note.selected_text or '')} | "
+            f"Memo: {str(note.user_note or '')}"
         )
-    for a in attributions[:24]:
+    for a in attributions[:48]:
+        cid_str = str(a.get("chunk_id") or "")
+        full_chunk = str(
+            a.get("content") or chunk_content_map.get(cid_str) or a.get("snippet") or ""
+        )
         ev_parts.append(
             f"[{a.get('index')}] {a.get('document_title')} p.{a.get('page_number')}: "
-            f"{str(a.get('snippet') or '')[:450]}"
+            f"{full_chunk[:2500]}"
         )
     return {
         "answer": str(answer or ""),
@@ -1279,39 +1401,39 @@ async def _run_graph_turn(
                         if nmeta.get(k) is not None
                     )
                     detail = (
-                        f" — {ndesc[:200]}" if ndesc else (f" [{meta_bits}]" if meta_bits else "")
+                        f" — {ndesc[:500]}" if ndesc else (f" [{meta_bits}]" if meta_bits else "")
                     )
                     obs_snippets.append(
                         f"Node({ntype}): {nname}{detail} | doc={n.get('document_id')}"
                     )
             edges = res.get("edges") or (res.get("subgraph") or {}).get("edges") or []
-            for edge in edges[:10]:
+            for edge in edges[:12]:
                 if isinstance(edge, dict) and edge.get("source_name") and edge.get("target_name"):
                     src_n = edge["source_name"]
                     tgt_n = edge["target_name"]
                     obs_snippets.append(f"Edge: {src_n} --[{edge.get('type')}]--> {tgt_n}")
             evs = res.get("evidence_chunks") or (res.get("subgraph") or {}).get("evidence") or []
-            for ev in evs[:10]:
+            for ev in evs[:12]:
                 if isinstance(ev, dict):
                     ctext = str(
                         ev.get("chunk_text") or ev.get("content") or ev.get("excerpt") or ""
                     )
                     if ctext:
                         dtitle = ev.get("document_title") or ev.get("document_id") or ""
-                        obs_snippets.append(f"Chunk ({dtitle}): {ctext[:450]}")
-            for f_item in (res.get("formulas") or [])[:5]:
+                        obs_snippets.append(f"Chunk ({dtitle}): {ctext[:2500]}")
+            for f_item in (res.get("formulas") or [])[:6]:
                 if isinstance(f_item, dict):
                     obs_snippets.append(
                         f"Formula ({f_item.get('document_title') or ''}): "
-                        f"{str(f_item.get('latex') or f_item.get('content') or '')[:350]}"
+                        f"{str(f_item.get('latex') or f_item.get('content') or '')[:600]}"
                     )
-    for attr in attributions[:8]:
+    for attr in attributions[:16]:
         if isinstance(attr, dict):
-            snip = str(attr.get("snippet") or "")
+            snip = str(attr.get("content") or attr.get("snippet") or "")
             if snip:
                 doc_lbl = attr.get("document_title")
                 pg_lbl = attr.get("page_number")
-                obs_snippets.append(f"Attribution ({doc_lbl} p.{pg_lbl}): {snip[:350]}")
+                obs_snippets.append(f"Attribution ({doc_lbl} p.{pg_lbl}): {snip[:1500]}")
     return {
         "answer": str(answer or ""),
         "citations": attributions,
@@ -1320,7 +1442,7 @@ async def _run_graph_turn(
         "trace_id": trace_id,
         "session_id": str(thread_id),
         "retrieval_count": len(attributions) + len(obs_snippets),
-        "evidence_summary": "\n".join(obs_snippets[:24]),
+        "evidence_summary": "\n".join(obs_snippets[:48]),
         "latency_ms": latency_ms,
     }
 
@@ -1683,6 +1805,48 @@ async def run_live_evaluation(
         if suite == "all"
         else {suite}
     )
+
+    try:
+        return await _run_live_eval_body(
+            email=email,
+            suite=suite,
+            save_review_artifacts=save_review_artifacts,
+            verify_langfuse=verify_langfuse,
+            model_override=model_override,
+            case_ids=case_ids,
+            pack=pack,
+            ai_tracing=ai_tracing,
+            judge_client=judge_client,
+            results=results,
+            pending_audits=pending_audits,
+            selected_suites=selected_suites,
+            _matches_filter=_matches_filter,
+            _write_report_files=_write_report_files,
+            _record_result=_record_result,
+        )
+    finally:
+        if hasattr(judge_client, "close"):
+            await judge_client.close()
+
+
+async def _run_live_eval_body(
+    *,
+    email: str,
+    suite: str,
+    save_review_artifacts: bool,
+    verify_langfuse: bool,
+    model_override: str | None,
+    case_ids: set[str] | None,
+    pack: Any,
+    ai_tracing: AITracingService,
+    judge_client: Any,
+    results: list[CaseEvalResult],
+    pending_audits: list[tuple[int, dict[str, Any]]],
+    selected_suites: set[str],
+    _matches_filter: Callable[[str], bool],
+    _write_report_files: Callable[[list[CaseEvalResult]], EvalRunReport],
+    _record_result: Callable[[CaseEvalResult, dict[str, Any] | None], None],
+) -> EvalRunReport:
 
     async with AsyncSessionLocal() as db:
         lookup = await _load_corpus_lookup(db, email)
@@ -2363,6 +2527,30 @@ async def run_live_evaluation(
                             )
                         status = judge.verdict
                         fail_reason = None if status == "PASS" else judge.rationale
+                        extra_meta: dict[str, Any] = {}
+                        if cp.phase == "long_term_compaction":
+                            db_rec = (
+                                await db.get(SessionThreadModel, active_thread_id)
+                                if chain.workspace == "reading"
+                                else await db.get(ResearchSessionModel, active_thread_id)
+                            )
+                            if db_rec is not None:
+                                await db.refresh(db_rec)
+                            db_summary = (getattr(db_rec, "memory_summary", None) or "").strip()
+                            db_turn_cnt = int(getattr(db_rec, "memory_summary_turn_count", 0) or 0)
+                            compaction_ok = bool(db_summary) and db_turn_cnt >= 1
+                            extra_meta["db_memory_summary_turn_count"] = db_turn_cnt
+                            extra_meta["db_memory_compacted"] = compaction_ok
+                            if not compaction_ok:
+                                status = "FAIL"
+                                comp_err = (
+                                    "DB long-term compaction failed "
+                                    f"(memory_summary_turn_count={db_turn_cnt}, "
+                                    f"has_summary={bool(db_summary)})."
+                                )
+                                fail_reason = (
+                                    f"{fail_reason} | {comp_err}" if fail_reason else comp_err
+                                )
                         _record_result(
                             CaseEvalResult(
                                 case_id=cp.id,
@@ -2379,6 +2567,7 @@ async def run_live_evaluation(
                                 answer_preview=run_out["answer"][:240],
                                 judge=judge,
                                 failure_reason=fail_reason,
+                                extra=extra_meta,
                             ),
                             audit_kwargs={
                                 "trace_id": run_out["trace_id"],

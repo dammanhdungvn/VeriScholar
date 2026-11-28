@@ -123,15 +123,23 @@ def _extract_bib_keys_from_text(bib_text: str) -> set[str]:
     }
 
 
+def _strip_latex_comments(tex_text: str) -> str:
+    """Strip unescaped % LaTeX comments while preserving escaped \\% literals."""
+    if not tex_text:
+        return ""
+    return re.sub(r"(?<!\\)((?:\\\\)*)%.*$", r"\1", tex_text, flags=re.MULTILINE)
+
+
 def _extract_cited_keys_from_text(tex_text: str) -> list[str]:
     if not tex_text:
         return []
+    stripped_tex = _strip_latex_comments(tex_text)
     keys: list[str] = []
     cite_re = re.compile(
         r"\\(?:cite|citep|citet|citeauthor|citeyear|autocite|textcite|parencite)\*?"
         r"(?:\s*\[[^\]]*\])*\s*\{([^}]+)\}"
     )
-    for match in cite_re.finditer(tex_text):
+    for match in cite_re.finditer(stripped_tex):
         for raw_key in match.group(1).split(","):
             cleaned = raw_key.strip()
             if cleaned and cleaned not in keys:
@@ -139,11 +147,23 @@ def _extract_cited_keys_from_text(tex_text: str) -> list[str]:
     return keys
 
 
+def _extract_input_tex_refs(tex_text: str) -> list[str]:
+    """Extract relative file paths referenced via \\input{...} or \\include{...}."""
+    stripped_tex = _strip_latex_comments(tex_text)
+    refs: list[str] = []
+    for match in re.finditer(r"\\(?:input|include)\s*\{([^}]+)\}", stripped_tex):
+        raw_ref = match.group(1).strip()
+        if raw_ref and raw_ref not in refs:
+            refs.append(raw_ref)
+    return refs
+
+
 def _collect_workspace_bib_and_cited_keys(
     work_dir_path: Path,
     final_main_tex: str,
     final_bib_content: str,
     answer_text: str,
+    touched_tex_paths: set[str] | list[str] | None = None,
 ) -> tuple[set[str], list[str]]:
     bib_keys = _extract_bib_keys_from_text(final_bib_content)
     cited_keys: list[str] = []
@@ -163,11 +183,43 @@ def _collect_workspace_bib_and_cited_keys(
                 bib_keys.update(_extract_bib_keys_from_text(bib_text))
             except OSError:
                 pass
-        for tex_file in work_dir_path.rglob("*.tex"):
-            try:
-                _add_cited(tex_file.read_text(encoding="utf-8", errors="replace"))
-            except OSError:
-                pass
+
+        resolved_root = work_dir_path.resolve()
+        queue: list[str] = _extract_input_tex_refs(final_main_tex)
+        if touched_tex_paths:
+            for touched in touched_tex_paths:
+                cleaned = str(touched).strip().lstrip("./")
+                if cleaned and cleaned not in queue:
+                    queue.append(cleaned)
+
+        visited: set[Path] = set()
+        while queue:
+            rel_ref = queue.pop(0).strip().lstrip("./")
+            if not rel_ref or rel_ref == "main.tex":
+                continue
+            candidates = [rel_ref]
+            if not rel_ref.lower().endswith(".tex"):
+                candidates.append(f"{rel_ref}.tex")
+            for cand in candidates:
+                try:
+                    target_path = (work_dir_path / cand).resolve()
+                    if not target_path.is_relative_to(resolved_root):
+                        continue
+                except (OSError, ValueError, RuntimeError):
+                    continue
+                if target_path in visited or not target_path.is_file():
+                    continue
+                if target_path.suffix.lower() != ".tex":
+                    continue
+                visited.add(target_path)
+                try:
+                    sub_text = target_path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                _add_cited(sub_text)
+                for nested_ref in _extract_input_tex_refs(sub_text):
+                    if nested_ref not in queue:
+                        queue.append(nested_ref)
 
     return bib_keys, cited_keys
 
@@ -1870,6 +1922,7 @@ class DraftService:
                 accumulated_timeline_events: list[dict[str, Any]] = []
                 accumulated_source_attributions: list[dict[str, Any]] = []
                 tool_observations: list[dict[str, Any]] = []
+                touched_tex_paths: set[str] = set()
                 thought_duration_seconds: float | None = None
                 worked_seconds: float | None = None
                 pdf_cache_updated_from_obs = False
@@ -1921,9 +1974,15 @@ class DraftService:
                                     final_main_tex = content
                                 elif target_file == "references.bib":
                                     final_bib_content = content
+                                if str(target_file).lower().endswith(".tex"):
+                                    touched_tex_paths.add(str(target_file))
                                 _draft_pdf_cache.pop(draft_id, None)
                                 pdf_cache_updated_from_obs = False
                             elif ev_type == "workspace_sync":
+                                for f_key in ("created_files", "updated_files"):
+                                    for fpath in ev_data.get(f_key) or []:
+                                        if str(fpath).lower().endswith(".tex"):
+                                            touched_tex_paths.add(str(fpath))
                                 _draft_pdf_cache.pop(draft_id, None)
                                 pdf_cache_updated_from_obs = False
                             elif ev_type == "observation":
@@ -1946,7 +2005,22 @@ class DraftService:
                                                 pass
                                 else:
                                     if isinstance(obs_res, dict):
-                                        if obs_res.get("success") is False:
+                                        is_recoverable_diag = (
+                                            obs_name
+                                            in {
+                                                "run_latex_compiler",
+                                                "read_file",
+                                                "edit_file_block",
+                                                "inspect_compiler_log",
+                                                "list_dir",
+                                                "grep_search",
+                                            }
+                                            and obs_res.get("recoverable", True) is not False
+                                        )
+                                        if (
+                                            obs_res.get("success") is False
+                                            and not is_recoverable_diag
+                                        ):
                                             failed_tool_keys.add(obs_name)
                                         elif obs_res.get("success") is True:
                                             failed_tool_keys.discard(obs_name)
@@ -2192,6 +2266,7 @@ class DraftService:
                         final_main_tex,
                         final_bib_content,
                         effective_answer,
+                        touched_tex_paths=touched_tex_paths,
                     )
                     missing_bib_keys = [k for k in cited_keys if k not in valid_bib_keys]
                     if cited_keys:

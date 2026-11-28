@@ -715,3 +715,234 @@ async def test_graph_rag_100_paper_needle_and_cross_vocab_alias_retrieval(
     )
     alias_doc_ids = {n.get("document_id") for n in alias_res["subgraph"]["nodes"]}
     assert str(alias_doc_id) in alias_doc_ids
+
+
+@pytest.mark.asyncio
+async def test_graph_rag_pre_limit_per_doc_cap_prevents_entity_dense_paper_starvation(
+    db_session: AsyncSession,
+    graph_user: UserModel,
+) -> None:
+    """1 entity-dense paper with 35 nodes must not fill candidate pool_limit before diversified_anchors."""
+    folder = FolderModel(id=uuid4(), user_id=graph_user.id, name="Dense Pool Guard")
+    db_session.add(folder)
+    await db_session.flush()
+
+    v_query = _unit_vec(1536, 4)
+    dense_doc = DocumentModel(
+        id=uuid4(),
+        user_id=graph_user.id,
+        folder_id=folder.id,
+        title="Entity Dense Monograph",
+        filename="dense.pdf",
+        status="ready",
+        content_hash=f"hash_dense_{uuid4().hex[:6]}",
+        file_size_bytes=1024,
+        is_persistent=True,
+    )
+    target_doc = DocumentModel(
+        id=uuid4(),
+        user_id=graph_user.id,
+        folder_id=folder.id,
+        title="Target Needle Paper",
+        filename="target.pdf",
+        status="ready",
+        content_hash=f"hash_target_{uuid4().hex[:6]}",
+        file_size_bytes=1024,
+        is_persistent=True,
+    )
+    db_session.add_all([dense_doc, target_doc])
+    await db_session.flush()
+
+    nodes: list[GraphNodeModel] = [
+        GraphNodeModel(
+            id=uuid4(),
+            user_id=graph_user.id,
+            document_id=dense_doc.id,
+            node_type="Paper",
+            canonical_name="entity_dense_monograph",
+            display_name="Entity Dense Monograph",
+            embedding=v_query,
+        ),
+        GraphNodeModel(
+            id=uuid4(),
+            user_id=graph_user.id,
+            document_id=target_doc.id,
+            node_type="Paper",
+            canonical_name="target_needle_paper_densetoken",
+            display_name="Target Needle Paper DenseToken",
+            embedding=_unit_vec(1536, 5),
+        ),
+    ]
+    for k in range(35):
+        nodes.append(
+            GraphNodeModel(
+                id=uuid4(),
+                user_id=graph_user.id,
+                document_id=dense_doc.id,
+                node_type="Method",
+                canonical_name=f"densetoken_component_{k}",
+                display_name=f"DenseToken Component {k}",
+                embedding=v_query,
+            )
+        )
+
+    chunks = [
+        DocumentChunkModel(
+            id=uuid4(),
+            user_id=graph_user.id,
+            document_id=dense_doc.id,
+            chunk_index=0,
+            page_number=1,
+            content="DenseToken baseline overview across 35 components.",
+            embedding=v_query,
+            bounding_boxes=[[10.0, 10.0, 100.0, 20.0]],
+            token_count=10,
+        ),
+        DocumentChunkModel(
+            id=uuid4(),
+            user_id=graph_user.id,
+            document_id=target_doc.id,
+            chunk_index=0,
+            page_number=4,
+            content="Target Needle Paper reports DenseToken latency reduction of 3.2x.",
+            embedding=v_query,
+            bounding_boxes=[[10.0, 10.0, 100.0, 20.0]],
+            token_count=12,
+        ),
+    ]
+    db_session.add_all(nodes)
+    db_session.add_all(chunks)
+    await db_session.commit()
+
+    embedder = _DeterministicEmbedder({"densetoken": v_query})
+    svc = GraphRAGService(embedding_service=embedder)  # type: ignore[arg-type]
+    res = await svc.query_graph(
+        db=db_session,
+        user_id=graph_user.id,
+        query="DenseToken",
+        mode="local",
+        folder_id=folder.id,
+        top_k=5,
+        synthesize=False,
+    )
+    surfaced_doc_ids = {n.get("document_id") for n in res["subgraph"]["nodes"]}
+    assert str(target_doc.id) in surfaced_doc_ids
+
+
+@pytest.mark.asyncio
+async def test_graph_stage3_clean_abstention_and_recovered_tool_retry_emit_pass(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    graph_user: UserModel,
+    db_session: AsyncSession,
+) -> None:
+    """Clean abstention with 0 retrieval hits and recovered tool retry must both emit qc_verdict=PASS."""
+    folder = FolderModel(id=uuid4(), user_id=graph_user.id, name="Abstain & Retry Folder")
+    db_session.add(folder)
+    await db_session.commit()
+
+    from api.deps import get_ai_tracing_service as dep_tracing
+    from api.deps import get_graph_rag_service as dep_rag
+    from api.main import app
+
+    # 1. Clean abstention when Stage 3 + tools return 0 nodes/chunks
+    async def _abstain_stream(*args: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
+        yield {
+            "event": "delta",
+            "data": {"content": "No matching papers found in the active folder scope."},
+        }
+        yield {
+            "event": "done",
+            "data": {
+                "answer": "No matching papers found in the active folder scope.",
+                "status": "completed",
+            },
+        }
+
+    fake_lf_abs = _FakeLangfuseClient()
+    tracer_abs = AITracingService(enabled=False, content_mode="full")
+    tracer_abs.client = fake_lf_abs
+    rag_abs = GraphRAGService(embedding_service=None, ai_tracing=tracer_abs)
+    app.dependency_overrides[dep_tracing] = lambda: tracer_abs
+    app.dependency_overrides[dep_rag] = lambda: rag_abs
+    try:
+        with (
+            patch.object(
+                rag_abs,
+                "query_graph",
+                AsyncMock(return_value={"subgraph": {"nodes": []}, "evidence_chunks": []}),
+            ),
+            patch("api.agents.graph_agent.GraphAgent.stream_chat", side_effect=_abstain_stream),
+        ):
+            async with async_client.stream(
+                "POST",
+                "/api/v1/library/graph/chat:stream",
+                headers=auth_headers,
+                json={"message": "Find nonexistent paper", "folder_id": str(folder.id)},
+            ) as resp:
+                assert resp.status_code == 200
+                await resp.aread()
+    finally:
+        app.dependency_overrides.pop(dep_tracing, None)
+        app.dependency_overrides.pop(dep_rag, None)
+
+    abs_meta = fake_lf_abs.spans[0].updates[-1]["metadata"]
+    assert abs_meta["qc_verdict"] == "PASS"
+
+    # 2. Tool error followed by successful retry of the same tool clears failed_tool_keys
+    async def _retry_stream(*args: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
+        yield {
+            "event": "observation",
+            "data": {
+                "name": "search_knowledge_graph",
+                "result": {"status": "error", "error": "retry"},
+            },
+        }
+        yield {
+            "event": "observation",
+            "data": {
+                "name": "search_knowledge_graph",
+                "result": {
+                    "status": "success",
+                    "nodes": [{"id": str(uuid4()), "type": "Concept", "name": "RoPE"}],
+                    "edges": [],
+                    "evidence_chunks": [],
+                },
+            },
+        }
+        yield {"event": "delta", "data": {"content": "Found RoPE after retrying."}}
+        yield {
+            "event": "done",
+            "data": {"answer": "Found RoPE after retrying.", "status": "completed"},
+        }
+
+    fake_lf_retry = _FakeLangfuseClient()
+    tracer_retry = AITracingService(enabled=False, content_mode="full")
+    tracer_retry.client = fake_lf_retry
+    rag_retry = GraphRAGService(embedding_service=None, ai_tracing=tracer_retry)
+    app.dependency_overrides[dep_tracing] = lambda: tracer_retry
+    app.dependency_overrides[dep_rag] = lambda: rag_retry
+    try:
+        with (
+            patch.object(
+                rag_retry,
+                "query_graph",
+                AsyncMock(return_value={"subgraph": {"nodes": []}, "evidence_chunks": []}),
+            ),
+            patch("api.agents.graph_agent.GraphAgent.stream_chat", side_effect=_retry_stream),
+        ):
+            async with async_client.stream(
+                "POST",
+                "/api/v1/library/graph/chat:stream",
+                headers=auth_headers,
+                json={"message": "Explain RoPE", "folder_id": str(folder.id)},
+            ) as resp:
+                assert resp.status_code == 200
+                await resp.aread()
+    finally:
+        app.dependency_overrides.pop(dep_tracing, None)
+        app.dependency_overrides.pop(dep_rag, None)
+
+    retry_meta = fake_lf_retry.spans[0].updates[-1]["metadata"]
+    assert retry_meta["qc_verdict"] == "PASS"
+    assert retry_meta["tool_error_count"] == 0

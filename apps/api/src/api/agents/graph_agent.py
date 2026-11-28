@@ -963,8 +963,11 @@ class GraphAgent:
                 )
                 if isinstance(tool_res, dict) and tool_res.get("status") == "error":
                     is_error = True
+                    tool_err = str(
+                        tool_res.get("error") or tool_res.get("message") or f"Tool {t_name} failed"
+                    )
                     diag = classify_ai_pipeline_error(
-                        None,
+                        RuntimeError(tool_err),
                         stage=QC_STAGE_4_GENERATE_ANSWER,
                         component=f"tool.{t_name}",
                         fallback_category="TOOL_EXECUTION_ERROR",

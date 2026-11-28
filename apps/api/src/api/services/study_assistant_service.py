@@ -60,7 +60,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 logger = structlog.get_logger("api.services.study_assistant")
 
 DEFAULT_STUDY_MODEL = "gpt-6-luna"
-MAX_LAYER2_CHUNKS = 8
+MAX_LAYER2_CHUNKS = 12
 MAX_CANDIDATE_CHUNKS = 1400
 MIN_CANDIDATE_CHUNKS_PER_DOC = 250
 MAX_HISTORY_MESSAGES = 10
@@ -343,9 +343,11 @@ def _score_chunk(
         score += 0.35 * query_overlap
 
     if note_tokens:
-        note_overlap = len(note_tokens & chunk_tokens)
-        score += 1.5 * (note_overlap / max(1, len(note_tokens)))
-        score += 0.15 * min(note_overlap, 12)
+        informative_note_tokens = {tok for tok in note_tokens if not tok.isdigit()}
+        if informative_note_tokens:
+            note_overlap = len(informative_note_tokens & chunk_tokens)
+            score += 1.5 * (note_overlap / max(1, len(informative_note_tokens)))
+            score += 0.15 * min(note_overlap, 12)
 
     # Exact short phrase boost
     if len(query_lower) >= 6 and query_lower in content_lower:
@@ -403,9 +405,13 @@ def _build_developer_prompt(synthesis_config: SynthesisConfigRequest | None) -> 
         "focus and personal synthesis context.\n"
         "2. Use Layer 2 (Retrieved Paper Passages [1]..[k]) as ground truth to verify details, "
         "fill missing context, and cite claims inline with exact numbered markers "
-        "[1], [2], ..., [k]. Always cross-check Layer 1 user notes against Layer 2 passages: "
-        "whenever a user note contains a factual, numeric, or formula inaccuracy or "
-        "unsupported claim, gently flag and correct it using the exact Layer 2 evidence.\n"
+        "[1], [2], ..., [k]. Always cross-check Layer 1 user notes claim-by-claim against "
+        "Layer 2 passages: whenever a user note contains a factual, numeric, task/language-pair "
+        "swap, or formula inaccuracy or unsupported claim, explicitly flag the flawed claim, "
+        "contrast it against Layer 2, and state the exact ground-truth numbers, ranks, freezing/"
+        "latency mechanics, or equations from Layer 2 (never validate a swapped score or inverted "
+        "formula). Conversely, if a Layer 1 note's claim IS supported by Layer 2, confirm it is "
+        "accurate without inventing false corrections.\n"
         "3. Never fabricate citations, metrics, equations, or claims unsupported by context.\n"
         "4. Output clean GitHub-Flavored Markdown with LaTeX math ($...$, $$...$$) "
         "where helpful.\n\n"
@@ -880,7 +886,7 @@ class StudyAssistantService:
         effective_top_k = (
             min(15, max(top_k, len(valid_owned_doc_ids) * 3))
             if len(valid_owned_doc_ids) > 1
-            else max(1, top_k)
+            else max(12, top_k)
         )
         if len(valid_owned_doc_ids) > 1:
             # Guarantee per-document Layer 2 coverage via round-robin before global top-score fill

@@ -483,3 +483,47 @@ async def test_turn_5_constraint_revision_supersedes_stale_value_and_retains_unc
     assert "FP16 24GB" not in fresh_thread.memory_summary
     assert r"\mathbf{Q}, \mathbf{K}, \mathbf{V}" in fresh_thread.memory_summary
     assert "tiếng Việt" in fresh_thread.memory_summary
+
+
+@pytest.mark.asyncio
+async def test_parse_existing_digest_markdown_headers_and_empty_summary_guard(
+    db_session: AsyncSession,
+    test_user: UserModel,
+) -> None:
+    """_parse_existing_digest strips leading Markdown markers and compaction ignores stale turn_count when summary is None."""
+    from api.services.conversation_memory_service import _parse_existing_digest
+
+    md_digest = (
+        "### [User Constraints & Preferences]\n"
+        "- GPU: INT8 16GB\n"
+        "**[Established Findings & Numbers]**\n"
+        "- BLEU: 28.4\n"
+    )
+    parsed = _parse_existing_digest(md_digest)
+    assert parsed["[User Constraints & Preferences]"] == ["GPU: INT8 16GB"]
+    assert parsed["[Established Findings & Numbers]"] == ["BLEU: 28.4"]
+
+    corrupted_thread = ResearchSessionModel(
+        id=uuid4(),
+        user_id=test_user.id,
+        title="Corrupted Turn Count Thread",
+        workspace_type="graph",
+        memory_summary=None,
+        memory_summary_turn_count=3,
+    )
+    db_session.add(corrupted_thread)
+    await db_session.commit()
+
+    svc = ConversationMemoryService()
+    turns_6 = [_make_turn(i) for i in range(1, 7)]
+    compacted = await svc.refresh_long_term_memory_if_needed(
+        db_session,
+        workspace="graph",
+        thread_id=corrupted_thread.id,
+        all_turns=turns_6,
+        openai_client=None,
+    )
+    assert compacted is True
+    await db_session.refresh(corrupted_thread)
+    assert corrupted_thread.memory_summary is not None
+    assert corrupted_thread.memory_summary_turn_count == 1

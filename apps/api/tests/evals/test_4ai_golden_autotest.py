@@ -38,12 +38,9 @@ from api.services.session_chat_service import SessionChatService
 from sqlalchemy.ext.asyncio import AsyncSession
 
 APPS_API_DIR = Path(__file__).resolve().parents[2]
-REPO_ROOT = Path(__file__).resolve().parents[4]
 EVALS_DIR = APPS_API_DIR / "evals"
 if str(APPS_API_DIR) not in sys.path:
     sys.path.insert(0, str(APPS_API_DIR))
-if str(REPO_ROOT / "apps" / "api") not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT / "apps" / "api"))
 
 from evals.dataset_loader import (  # noqa: E402
     ALLOWED_GPT6_MODELS,
@@ -827,11 +824,15 @@ def test_qc_fault_and_hallucination_probes_deterministic() -> None:
                 "FOLDER_ISOLATION_LEAK",
                 "LATEX_COMPILE_ERROR",
             }:
+                classify_kwargs: dict[str, object] = {
+                    "stage": probe.expected_qc_failed_stage or QC_STAGE_5_VERIFY_AND_SAVE,
+                    "component": str(spec.get("component", "qc_verifier")),
+                }
+                if cat == "HALLUCINATION_OR_UNGROUNDED":
+                    classify_kwargs["fallback_category"] = cat
                 diag = classify_ai_pipeline_error(
                     RuntimeError(str(spec.get("message", cat))),
-                    stage=probe.expected_qc_failed_stage or QC_STAGE_5_VERIFY_AND_SAVE,
-                    component=str(spec.get("component", "qc_verifier")),
-                    fallback_category=cat,
+                    **classify_kwargs,  # type: ignore[arg-type]
                 )
                 target_stage = probe.expected_qc_failed_stage or QC_STAGE_5_VERIFY_AND_SAVE
                 stage_outcomes[target_stage] = diag

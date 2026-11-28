@@ -182,7 +182,7 @@ describe("Vision Image / Formula Upload UI Across /reading, /graph, /writing", (
       />
     );
 
-    const attachBtn = screen.getByTestId("attach-image-btn");
+    const attachBtn = screen.getByTestId("composer-plus-attach-btn");
     expect(attachBtn).toHaveAttribute("aria-label", "Attach image or formula");
 
     const fileInput = screen.getByTestId("composer-image-input") as HTMLInputElement;
@@ -247,8 +247,9 @@ describe("Vision Image / Formula Upload UI Across /reading, /graph, /writing", (
       />
     );
 
-    // Attach image via attach-image-btn input
-    const imageInput = screen.getByTestId("composer-image-input") as HTMLInputElement;
+    // Attach image via unified + attachment file input
+    const imageInput = screen.getByLabelText("Đính kèm bài báo PDF") as HTMLInputElement;
+    expect(imageInput).toHaveAttribute("accept", expect.stringContaining("image/png"));
     const formulaImg = makePngFile("loss-curve.png");
     fireEvent.change(imageInput, { target: { files: [formulaImg] } });
 

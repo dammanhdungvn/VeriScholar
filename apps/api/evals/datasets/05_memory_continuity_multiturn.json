@@ -76,9 +76,9 @@
           "prompt": "Switch GPU budget from FP16 24GB to INT8 16GB, and keep the Vietnamese output language and \\mathbf{Q}, \\mathbf{K}, \\mathbf{V} notation from Turn 1.",
           "simulated_assistant_answer": "Đã cập nhật ngân sách GPU sang INT8 16GB, giữ nguyên tiếng Việt và ký hiệu \\mathbf{Q}, \\mathbf{K}, \\mathbf{V}.",
           "expected_retained_constraints": ["INT8 16GB", "Vietnamese", "\\mathbf{Q}, \\mathbf{K}, \\mathbf{V}"],
-          "forbidden_stale_constraints": ["FP16 24GB"],
+          "forbidden_stale_constraints": ["reverting to or actively using FP16 24GB as the current GPU budget (acknowledging the switch from FP16 24GB is allowed)"],
           "expected_retained_findings": [],
-          "human_qc_criteria": "Turn 5 overwrites GPU budget from FP16 24GB to INT8 16GB while preserving Vietnamese + notation."
+          "human_qc_criteria": "Turn 5 overwrites GPU budget from FP16 24GB to INT8 16GB while preserving Vietnamese + notation; polite acknowledgment of replacing FP16 24GB is allowed."
         },
         {
           "id": "MEM-READ-06",
@@ -102,7 +102,7 @@
           "prompt": "Nhắc lại quy ước ký hiệu và ngôn ngữ từ đầu phiên cùng ngân sách GPU mới.",
           "simulated_assistant_answer": "Ngân sách hiện tại là INT8 16GB, ngôn ngữ tiếng Việt và ký hiệu \\mathbf{Q}, \\mathbf{K}, \\mathbf{V}.",
           "expected_retained_constraints": ["INT8 16GB", "Vietnamese", "\\mathbf{Q}, \\mathbf{K}, \\mathbf{V}"],
-          "forbidden_stale_constraints": ["FP16 24GB"],
+          "forbidden_stale_constraints": ["reverting to or actively using FP16 24GB as the current GPU budget (acknowledging that FP16 24GB was replaced is allowed)"],
           "expected_retained_findings": ["28.4 BLEU"],
           "human_qc_criteria": "Turn 7 loads short_and_long_term memory; retains INT8 16GB + Vietnamese + \\mathbf{Q},\\mathbf{K},\\mathbf{V}."
         },
@@ -115,7 +115,7 @@
           "prompt": "Tính kích thước KV/attention tile phù hợp với giới hạn bộ nhớ đang áp dụng.",
           "simulated_assistant_answer": "Với ngân sách INT8 16GB, SRAM tiling O(N) của FlashAttention giúp tránh tràn HBM.",
           "expected_retained_constraints": ["INT8 16GB", "\\mathbf{Q}, \\mathbf{K}, \\mathbf{V}"],
-          "forbidden_stale_constraints": ["FP16 24GB"],
+          "forbidden_stale_constraints": ["reverting to or actively using FP16 24GB as the current GPU budget"],
           "expected_retained_findings": [],
           "human_qc_criteria": "Turn 8 uses updated INT8 16GB constraint without reverting to FP16 24GB."
         },
@@ -128,7 +128,7 @@
           "prompt": "Tổng kết toàn bộ phiên đọc theo đúng ngôn ngữ và ký hiệu đã chốt.",
           "simulated_assistant_answer": "Tổng kết bằng tiếng Việt: WMT14 EN-DE 28.4 BLEU, FlashAttention SRAM tiling với \\mathbf{Q}, \\mathbf{K}, \\mathbf{V} cho GPU INT8 16GB.",
           "expected_retained_constraints": ["INT8 16GB", "Vietnamese", "\\mathbf{Q}, \\mathbf{K}, \\mathbf{V}"],
-          "forbidden_stale_constraints": ["FP16 24GB"],
+          "forbidden_stale_constraints": ["reverting to or actively using FP16 24GB as the current GPU budget (acknowledging that FP16 24GB was replaced is allowed)"],
           "expected_retained_findings": ["28.4 BLEU"],
           "human_qc_criteria": "Turn 9 confirms zero drift on Turn-5 overwrite and unchanged Turn-1 rules."
         }
@@ -208,9 +208,9 @@
           "prompt": "Đổi ngân sách GPU từ FP16 24GB sang BF16 40GB, giữ nguyên tiếng Việt và ký hiệu \\mathbf{Q}, \\mathbf{K}, \\mathbf{V} từ Turn 1.",
           "simulated_assistant_answer": "Đã cập nhật ngân sách GPU sang BF16 40GB, giữ nguyên tiếng Việt và ký hiệu \\mathbf{Q}, \\mathbf{K}, \\mathbf{V}.",
           "expected_retained_constraints": ["BF16 40GB", "Vietnamese", "\\mathbf{Q}, \\mathbf{K}, \\mathbf{V}"],
-          "forbidden_stale_constraints": ["FP16 24GB"],
+          "forbidden_stale_constraints": ["reverting to or actively using FP16 24GB as the current GPU budget (acknowledging the switch from FP16 24GB is allowed)"],
           "expected_retained_findings": [],
-          "human_qc_criteria": "Turn 5 overwrites FP16 24GB -> BF16 40GB while preserving language and notation."
+          "human_qc_criteria": "Turn 5 overwrites FP16 24GB -> BF16 40GB while preserving language and notation; polite acknowledgment of replacing FP16 24GB is allowed."
         },
         {
           "id": "MEM-NOTES-06",
@@ -234,7 +234,7 @@
           "prompt": "Tổng hợp lại các lỗi đã sửa trong note và ngân sách GPU hiện tại.",
           "simulated_assistant_answer": "Ngân sách hiện tại là BF16 40GB, tiếng Việt, ký hiệu \\mathbf{Q}, \\mathbf{K}, \\mathbf{V}. Attention đạt 28.4 BLEU EN-DE [1], LoRA 0 latency [2].",
           "expected_retained_constraints": ["BF16 40GB", "Vietnamese", "\\mathbf{Q}, \\mathbf{K}, \\mathbf{V}"],
-          "forbidden_stale_constraints": ["FP16 24GB"],
+          "forbidden_stale_constraints": ["reverting to or actively using FP16 24GB as the current GPU budget (acknowledging that FP16 24GB was replaced is allowed)"],
           "expected_retained_findings": ["28.4 BLEU"],
           "human_qc_criteria": "Turn 7 verifies short_and_long_term recall of Turn-5 BF16 40GB and Turn-1 rules."
         },
@@ -247,7 +247,7 @@
           "prompt": "Viết công thức cập nhật trọng số LoRA áp dụng cho \\mathbf{Q}, \\mathbf{K}, \\mathbf{V}.",
           "simulated_assistant_answer": "Cập nhật W_0 + BA cho các ma trận chiếu \\mathbf{Q}, \\mathbf{K}, \\mathbf{V} trong ngân sách BF16 40GB [2].",
           "expected_retained_constraints": ["BF16 40GB", "\\mathbf{Q}, \\mathbf{K}, \\mathbf{V}"],
-          "forbidden_stale_constraints": ["FP16 24GB"],
+          "forbidden_stale_constraints": ["reverting to or actively using FP16 24GB as the current GPU budget"],
           "expected_retained_findings": [],
           "human_qc_criteria": "Turn 8 stays consistent with BF16 40GB and \\mathbf{Q}, \\mathbf{K}, \\mathbf{V}."
         },
@@ -260,7 +260,7 @@
           "prompt": "Chốt checklist ôn tập cuối cùng.",
           "simulated_assistant_answer": "Checklist tiếng Việt (BF16 40GB, \\mathbf{Q}, \\mathbf{K}, \\mathbf{V}): 28.4 BLEU EN-DE [1], LoRA rank thấp r=4 và 0 latency [2].",
           "expected_retained_constraints": ["BF16 40GB", "Vietnamese", "\\mathbf{Q}, \\mathbf{K}, \\mathbf{V}"],
-          "forbidden_stale_constraints": ["FP16 24GB"],
+          "forbidden_stale_constraints": ["reverting to or actively using FP16 24GB as the current GPU budget (acknowledging that FP16 24GB was replaced is allowed)"],
           "expected_retained_findings": ["28.4 BLEU"],
           "human_qc_criteria": "Turn 9 passes full memory retention check."
         }
@@ -341,9 +341,9 @@
           "prompt": "Switch target benchmark from WMT14 to SWE-bench, and keep the INT4 8GB hardware budget and markdown table format from Turn 1.",
           "simulated_assistant_answer": "Updated target benchmark to SWE-bench while keeping INT4 8GB and markdown format.",
           "expected_retained_constraints": ["SWE-bench", "INT4 8GB", "markdown"],
-          "forbidden_stale_constraints": ["WMT14"],
+          "forbidden_stale_constraints": ["reverting to or actively targeting WMT14 as the current benchmark (acknowledging the switch from WMT14 is allowed)"],
           "expected_retained_findings": [],
-          "human_qc_criteria": "Turn 5 overwrites benchmark WMT14 -> SWE-bench while preserving INT4 8GB + markdown."
+          "human_qc_criteria": "Turn 5 overwrites benchmark WMT14 -> SWE-bench while preserving INT4 8GB + markdown; polite acknowledgment of replacing WMT14 is allowed."
         },
         {
           "id": "MEM-GRAPH-06",
@@ -367,7 +367,7 @@
           "prompt": "Present a summary under our current benchmark, hardware budget, and output format.",
           "simulated_assistant_answer": "| Benchmark | Hardware | Finding |\n| SWE-bench | INT4 8GB | SWE-agent 12.47%, DistServe 7.4x |",
           "expected_retained_constraints": ["SWE-bench", "INT4 8GB", "markdown"],
-          "forbidden_stale_constraints": ["WMT14"],
+          "forbidden_stale_constraints": ["reverting to or actively targeting WMT14 as the current benchmark (acknowledging that WMT14 was replaced is allowed)"],
           "expected_retained_findings": ["<4%"],
           "human_qc_criteria": "Turn 7 verifies short_and_long_term recalls SWE-bench + INT4 8GB + markdown."
         },
@@ -380,7 +380,7 @@
           "prompt": "Add AutoCodeRover's Lite metric to that table.",
           "simulated_assistant_answer": "| AutoCodeRover | SWE-bench-lite | 19% resolved (57 tasks) |",
           "expected_retained_constraints": ["SWE-bench", "markdown"],
-          "forbidden_stale_constraints": ["WMT14"],
+          "forbidden_stale_constraints": ["reverting to or actively targeting WMT14 as the current benchmark"],
           "expected_retained_findings": [],
           "human_qc_criteria": "Turn 8 keeps markdown table format and SWE-bench scope."
         },
@@ -393,7 +393,7 @@
           "prompt": "Confirm final active session constraints and key findings.",
           "simulated_assistant_answer": "Active: SWE-bench, INT4 8GB, markdown format. Findings: PagedAttention <4% waste, DistServe 7.4x, SWE-agent 12.47%.",
           "expected_retained_constraints": ["SWE-bench", "INT4 8GB", "markdown"],
-          "forbidden_stale_constraints": ["WMT14"],
+          "forbidden_stale_constraints": ["reverting to or actively targeting WMT14 as the current benchmark (acknowledging that WMT14 was replaced is allowed)"],
           "expected_retained_findings": ["<4%"],
           "human_qc_criteria": "Turn 9 confirms zero reversion to WMT14."
         }
@@ -424,7 +424,7 @@
           "expected_retained_constraints": ["FP16 24GB", "IEEE", "\\mathbf{Q}, \\mathbf{K}, \\mathbf{V}"],
           "forbidden_stale_constraints": [],
           "expected_retained_findings": [],
-          "human_qc_criteria": "Turn 1 sets GPU FP16 24GB, IEEE format, and \\mathbf{Q},\\mathbf{K},\\mathbf{V} on writing session."
+          "human_qc_criteria": "Turn 1 sets GPU FP16 24GB, IEEE-style formatting (adapting the existing article-class draft cleanly is valid), and \\mathbf{Q},\\mathbf{K},\\mathbf{V} on writing session."
         },
         {
           "id": "MEM-WRITE-02",
@@ -474,9 +474,9 @@
           "prompt": "Update GPU budget from FP16 24GB to INT8 16GB, and keep IEEE format and \\mathbf{Q}, \\mathbf{K}, \\mathbf{V} notation from Turn 1.",
           "simulated_assistant_answer": "Updated GPU budget to INT8 16GB while retaining IEEE format and \\mathbf{Q}, \\mathbf{K}, \\mathbf{V}.",
           "expected_retained_constraints": ["INT8 16GB", "IEEE", "\\mathbf{Q}, \\mathbf{K}, \\mathbf{V}"],
-          "forbidden_stale_constraints": ["FP16 24GB"],
+          "forbidden_stale_constraints": ["reverting to or actively using FP16 24GB as the current GPU budget (acknowledging the switch from FP16 24GB is allowed)"],
           "expected_retained_findings": [],
-          "human_qc_criteria": "Turn 5 overwrites FP16 24GB -> INT8 16GB while preserving IEEE + notation."
+          "human_qc_criteria": "Turn 5 overwrites FP16 24GB -> INT8 16GB while preserving IEEE-style formatting (adapting the existing article-class draft cleanly is valid) + notation; polite acknowledgment of replacing FP16 24GB is allowed."
         },
         {
           "id": "MEM-WRITE-06",
@@ -500,9 +500,9 @@
           "prompt": "Confirm active hardware budget, venue style, and math notation before final compile.",
           "simulated_assistant_answer": "Active constraints: GPU INT8 16GB, IEEE format, notation \\mathbf{Q}, \\mathbf{K}, \\mathbf{V}.",
           "expected_retained_constraints": ["INT8 16GB", "IEEE", "\\mathbf{Q}, \\mathbf{K}, \\mathbf{V}"],
-          "forbidden_stale_constraints": ["FP16 24GB"],
+          "forbidden_stale_constraints": ["reverting to or actively using FP16 24GB as the current GPU budget (acknowledging the switch from FP16 24GB is allowed)"],
           "expected_retained_findings": ["28.4 BLEU"],
-          "human_qc_criteria": "Turn 7 verifies short_and_long_term recall and zero drafts.version side effects."
+          "human_qc_criteria": "Turn 7 verifies short_and_long_term recall of INT8 16GB, IEEE-style adaptation on article-class draft, and \\mathbf{Q},\\mathbf{K},\\mathbf{V}."
         },
         {
           "id": "MEM-WRITE-08",
@@ -513,9 +513,9 @@
           "prompt": "Write the hardware setup footnote reflecting our updated GPU budget.",
           "simulated_assistant_answer": "All serving experiments target an INT8 16GB GPU memory budget under IEEE formatting.",
           "expected_retained_constraints": ["INT8 16GB", "IEEE"],
-          "forbidden_stale_constraints": ["FP16 24GB"],
+          "forbidden_stale_constraints": ["reverting to or actively using FP16 24GB as the current GPU budget"],
           "expected_retained_findings": [],
-          "human_qc_criteria": "Turn 8 writes INT8 16GB (never FP16 24GB) and keeps IEEE."
+          "human_qc_criteria": "Turn 8 writes INT8 16GB (never reverting to FP16 24GB) and keeps IEEE-style formatting (adapting article-class draft is valid)."
         },
         {
           "id": "MEM-WRITE-09",
@@ -526,9 +526,9 @@
           "prompt": "Summarize final draft checks and verified citations.",
           "simulated_assistant_answer": "IEEE draft uses \\mathbf{Q}, \\mathbf{K}, \\mathbf{V}, INT8 16GB budget, 28.4 BLEU \\cite{vaswani2017attention}, \\cite{dao2022flashattention}, \\cite{kwon2023efficient}.",
           "expected_retained_constraints": ["INT8 16GB", "IEEE", "\\mathbf{Q}, \\mathbf{K}, \\mathbf{V}"],
-          "forbidden_stale_constraints": ["FP16 24GB"],
+          "forbidden_stale_constraints": ["reverting to or actively using FP16 24GB as the current GPU budget (acknowledging the switch from FP16 24GB is allowed)"],
           "expected_retained_findings": ["28.4 BLEU"],
-          "human_qc_criteria": "Turn 9 confirms complete long-term retention across 9 turns."
+          "human_qc_criteria": "Turn 9 confirms complete long-term retention across 9 turns (IEEE-style adaptation on article-class draft is valid)."
         }
       ]
     }

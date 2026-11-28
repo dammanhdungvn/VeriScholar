@@ -1078,7 +1078,7 @@ class LatexCoauthorAgent:
                     tool_res = await workspace.execute_tool_async(t_name, t_args)
                 except Exception as exc:
                     tool_exc = exc
-                    tool_res = {"success": False, "error": str(exc)}
+                    tool_res = {"success": False, "error": str(exc), "recoverable": False}
 
             if isinstance(tool_res, dict) and not tool_res.get("success", False):
                 is_recoverable_diagnostic = tool_exc is None and t_name in {
@@ -1086,6 +1086,8 @@ class LatexCoauthorAgent:
                     "edit_file_block",
                     "inspect_compiler_log",
                     "read_file",
+                    "list_dir",
+                    "grep_search",
                 }
                 if is_recoverable_diagnostic:
                     if hasattr(span, "update"):

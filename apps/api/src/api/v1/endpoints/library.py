@@ -1257,6 +1257,7 @@ async def stream_graph_chat(
         current_stage = QC_STAGE_1_LOAD_MEMORY
         retrieval_count = 0
         tool_error_count = 0
+        failed_tool_keys: set[str] = set()
         memory_retained: bool | None = None
         abstained_cleanly = False
         stage3_nodes: list[dict[str, Any]] = []
@@ -1696,8 +1697,14 @@ async def stream_graph_chat(
                                 obs_name = ev_data.get("name", "")
                                 obs_res = ev_data.get("result")
                                 tool_observations.append({"name": obs_name, "result": obs_res})
-                                if isinstance(obs_res, dict) and obs_res.get("status") == "error":
-                                    tool_error_count += 1
+                                if isinstance(obs_res, dict):
+                                    if obs_res.get("status") == "error":
+                                        failed_tool_keys.add(obs_name)
+                                    elif obs_res.get("status") in {"success", "ok"} or (
+                                        obs_res.get("status") is None and "error" not in obs_res
+                                    ):
+                                        failed_tool_keys.discard(obs_name)
+                                    tool_error_count = len(failed_tool_keys)
                                 if obs_name in ("search_academic_web_arxiv", "search_arxiv"):
                                     if (
                                         isinstance(obs_res, dict)
@@ -1792,9 +1799,12 @@ async def stream_graph_chat(
                         == "pending_agent_tools"
                     ):
                         stage_outcomes[QC_STAGE_3_RETRIEVE_EVIDENCE] = {
-                            "status": "ok" if retrieval_count > 0 else "warning",
+                            "status": (
+                                "ok" if (retrieval_count > 0 or abstained_cleanly) else "warning"
+                            ),
                             "nodes_count": len(stage3_nodes) + len(tool_nodes),
                             "evidence_count": len(stage3_evidence) + len(tool_evidence),
+                            "abstained_cleanly": abstained_cleanly,
                         }
 
                     # FOLDER_ISOLATION_LEAK audit when folder_id is scoped

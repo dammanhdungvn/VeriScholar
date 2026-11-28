@@ -314,7 +314,7 @@ _DOMAIN_KEYWORD_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
 _CV_WORD_RE = re.compile(r"\bclip\b", re.IGNORECASE)
 _RAG_WORD_RE = re.compile(r"\brag\b", re.IGNORECASE)
 _DISTRIBUTED_WORD_RE = re.compile(
-    r"\b(?:ray|alpa|horovod|orca|sarathi-serve|sarathi|distserve|gpipe|flexgen)\b",
+    r"\b(?:(?<!x-)(?<!x\s)ray|alpa|horovod|orca|sarathi-serve|sarathi|distserve|gpipe|flexgen)\b",
     re.IGNORECASE,
 )
 

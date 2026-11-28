@@ -29,7 +29,11 @@ from api.services.ai_tracing_service import (
 )
 from api.services.auth_service import AuthService
 from api.services.conversation_memory_service import ConversationMemoryService, TurnPair
-from api.services.draft_service import DraftService
+from api.services.draft_service import (
+    DraftService,
+    _collect_workspace_bib_and_cited_keys,
+    _extract_cited_keys_from_text,
+)
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -747,3 +751,190 @@ async def test_writing_coauthor_recovered_compile_and_edit_errors_do_not_contrad
         u for sp in fake_lf.spans for u in sp.updates if str(u.get("level", "")).upper() == "ERROR"
     ]
     assert error_updates == []
+
+
+@pytest.mark.asyncio
+async def test_writing_coauthor_recoverable_diagnostic_misses_and_unrecoverable_tool_errors(
+    db_session: AsyncSession,
+    writing_env: tuple[UserModel, DraftModel, ResearchSessionModel],
+) -> None:
+    """Recoverable non-exception read_file/list_dir misses emit PASS, whereas recoverable=False emits FAIL."""
+    user, draft, thread = writing_env
+
+    # 1. Recoverable non-exception misses (read_file on missing path, grep_search miss) without retrying same tool
+    async def _step1_read_miss() -> AsyncIterator[Any]:
+        yield SimpleNamespace(
+            type="response.output_item.done",
+            output_index=0,
+            item={
+                "id": "fc_read_miss",
+                "type": "function_call",
+                "call_id": "call_read_miss",
+                "name": "read_file",
+                "arguments": json.dumps({"path": "sections/nonexistent.tex"}),
+            },
+        )
+        yield SimpleNamespace(
+            type="response.output_item.done",
+            output_index=1,
+            item={
+                "id": "fc_comp_ok",
+                "type": "function_call",
+                "call_id": "call_comp_ok",
+                "name": "run_latex_compiler",
+                "arguments": "{}",
+            },
+        )
+        yield SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(
+                id="resp_rec_1",
+                usage=SimpleNamespace(input_tokens=100, output_tokens=20, total_tokens=120),
+            ),
+        )
+
+    async def _step2_done() -> AsyncIterator[Any]:
+        yield SimpleNamespace(
+            type="response.output_text.delta",
+            delta="Compiled main.tex cleanly after probing sections/nonexistent.tex.",
+        )
+        yield SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(
+                id="resp_rec_2",
+                usage=SimpleNamespace(input_tokens=120, output_tokens=15, total_tokens=135),
+            ),
+        )
+
+    idx = 0
+
+    async def _create_rec(**kwargs: Any) -> Any:
+        nonlocal idx
+        idx += 1
+        return _step1_read_miss() if idx == 1 else _step2_done()
+
+    client_rec = SimpleNamespace(
+        responses=SimpleNamespace(create=AsyncMock(side_effect=_create_rec))
+    )
+    fake_compiler = MagicMock()
+    fake_compiler.compile = AsyncMock(
+        return_value={"success": True, "pdf_path": None, "diagnostics": []}
+    )
+    fake_lf_rec = _FakeLangfuseClient()
+    tracer_rec = AITracingService(enabled=False, content_mode="full")
+    tracer_rec.client = fake_lf_rec
+
+    svc_rec = DraftService(
+        db=db_session,
+        clsi_compiler=fake_compiler,
+        ai_tracing=tracer_rec,
+        openai_client=client_rec,
+    )
+    events = [
+        ev
+        async for ev in svc_rec.stream_chat_assist(
+            user_id=user.id,
+            draft_id=draft.id,
+            thread_id=thread.id,
+            thread=thread,
+            message="Inspect and compile",
+        )
+    ]
+    assert any((e.get("event") or e.get("type")) == "done" for e in events)
+    rec_meta = fake_lf_rec.spans[0].updates[-1]["metadata"]
+    assert rec_meta["qc_verdict"] == "PASS"
+    assert rec_meta["tool_error_count"] == 0
+
+    # 2. Python exception inside tool execution (recoverable=False) still flags TOOL_EXECUTION_ERROR
+    fake_lf_err = _FakeLangfuseClient()
+    tracer_err = AITracingService(enabled=False, content_mode="full")
+    tracer_err.client = fake_lf_err
+
+    async def _failing_agent_stream(**kwargs: Any) -> AsyncIterator[dict[str, Any]]:
+        yield {
+            "type": "observation",
+            "event": "observation",
+            "data": {
+                "name": "read_file",
+                "result": {"success": False, "error": "disk I/O crash", "recoverable": False},
+            },
+        }
+        yield {
+            "type": "done",
+            "event": "done",
+            "data": {"final_answer": "Encountered disk crash."},
+        }
+
+    svc_err = DraftService(
+        db=db_session,
+        clsi_compiler=fake_compiler,
+        ai_tracing=tracer_err,
+        openai_client=client_rec,
+    )
+    with patch(
+        "api.agents.latex_coauthor_agent.LatexCoauthorAgent.run_stream",
+        side_effect=_failing_agent_stream,
+    ):
+        async for _ in svc_err.stream_chat_assist(
+            user_id=user.id,
+            draft_id=draft.id,
+            thread_id=thread.id,
+            thread=thread,
+            message="Trigger unrecoverable error",
+        ):
+            pass
+
+    err_meta = fake_lf_err.spans[0].updates[-1]["metadata"]
+    assert err_meta["qc_verdict"] == "FAIL"
+    assert err_meta["qc_error_category"] == "TOOL_EXECUTION_ERROR"
+    assert err_meta["tool_error_count"] == 1
+
+
+def test_writing_coauthor_strips_latex_comments_and_scopes_citation_audit(tmp_path: Path) -> None:
+    """Comments (% \\cite{ghost}) and unrelated workspace .tex files must be excluded from citation audit."""
+    main_tex = (
+        "\\documentclass{article}\n"
+        "\\begin{document}\n"
+        "Achieves 50\\% speedup \\cite{vaswani2017}.\n"
+        "% \\cite{commented_ghost_key}\n"
+        "\\input{sections/method}\n"
+        "\\end{document}\n"
+    )
+    bib_text = "@inproceedings{vaswani2017, title={Attention}, year={2017}}\n"
+
+    assert _extract_cited_keys_from_text(main_tex) == ["vaswani2017"]
+
+    (tmp_path / "sections").mkdir()
+    (tmp_path / "sections" / "method.tex").write_text(
+        "% \\cite{subfile_comment_ghost}\nMethod uses \\cite{dao2022}.\n",
+        encoding="utf-8",
+    )
+    # Unrelated pre-existing .tex file not referenced by \input and not touched
+    (tmp_path / "scratch").mkdir()
+    (tmp_path / "scratch" / "unused_notes.tex").write_text(
+        "Old draft \\cite{unrelated_unused_key}.\n",
+        encoding="utf-8",
+    )
+
+    valid_bib, cited = _collect_workspace_bib_and_cited_keys(
+        tmp_path,
+        main_tex,
+        bib_text,
+        "Updated section.",
+    )
+    assert valid_bib == {"vaswani2017"}
+    assert "vaswani2017" in cited
+    assert "dao2022" in cited
+    assert "commented_ghost_key" not in cited
+    assert "subfile_comment_ghost" not in cited
+    assert "unrelated_unused_key" not in cited
+
+    # Touched subfile IS included when explicitly edited in the turn
+    _, cited_with_touched = _collect_workspace_bib_and_cited_keys(
+        tmp_path,
+        main_tex,
+        bib_text,
+        "Updated scratch.",
+        touched_tex_paths={"scratch/unused_notes.tex"},
+    )
+    assert "unrelated_unused_key" in cited_with_touched

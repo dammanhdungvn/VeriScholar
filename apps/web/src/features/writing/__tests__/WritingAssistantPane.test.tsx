@@ -51,7 +51,8 @@ describe("WritingAssistantPane", () => {
     expect(undoBtn.textContent).toBe("");
 
     const newBtn = screen.getByTestId("standby-new-thread-btn");
-    expect(newBtn).toHaveAttribute("aria-label", "New Conversation");
+    expect(newBtn).toHaveAttribute("aria-label", "New Chat");
+    expect(newBtn).toHaveTextContent("+ New Chat");
     expect(newBtn).not.toHaveAttribute("title");
 
     const historyBtn = screen.getByTestId("thread-switcher-trigger");

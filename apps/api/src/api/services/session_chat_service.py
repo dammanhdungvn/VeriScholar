@@ -5277,6 +5277,7 @@ class SessionChatService:
             stream_usage: dict[str, int] | None = None
             final_answer = ""
             done_payload: dict[str, Any] = {}
+            stage4_hard_failed = False
 
             with self.ai_tracing.span(
                 name=QC_STAGE_4_GENERATE_ANSWER,
@@ -5513,6 +5514,7 @@ class SessionChatService:
                                         diag.qc_error_category == "AUTH_API_KEY_INVALID_OR_EXPIRED"
                                         or _is_auth_error(err_msg)
                                     ):
+                                        stage4_hard_failed = True
                                         answer_parts.append(auth_diagnostic_msg)
                                         tok_evt = emit("token", {"token": auth_diagnostic_msg})
                                         if tok_evt:
@@ -5565,6 +5567,7 @@ class SessionChatService:
                                 diag.qc_error_category == "AUTH_API_KEY_INVALID_OR_EXPIRED"
                                 or _is_auth_error(e)
                             ):
+                                stage4_hard_failed = True
                                 answer_parts.append(auth_diagnostic_msg)
                                 tok_evt = emit("token", {"token": auth_diagnostic_msg})
                                 if tok_evt:
@@ -5846,94 +5849,99 @@ class SessionChatService:
                 done_payload["quotes_metadata"] = persisted_quotes_metadata
                 done_payload["attachments_metadata"] = updated_attachments_metadata
 
-                turn_model = SessionTurnModel(
-                    id=turn_id,
-                    user_id=user_id,
-                    session_id=session_id,
-                    thread_id=active_thread_id,
-                    question=request.question,
-                    answer=final_answer,
-                    citations=persisted_citations,
-                    prompt_tokens=done_payload["prompt_tokens"],
-                    completion_tokens=done_payload["completion_tokens"],
-                    latency_ms=int(done_payload["latency_ms"]),
-                    finish_reason=finish_reason,
-                    trace_id=active_trace_id
-                    or resolve_active_trace_id(ai_tracing=self.ai_tracing, span=trace_span),
-                    quotes_metadata=persisted_quotes_metadata,
-                    attachments_metadata=updated_attachments_metadata,
-                    follow_up_suggestions=follow_up_suggestions,
-                    created_at=datetime.now(UTC),
-                )
-                await self._safe_db_add(turn_model)
                 persisted_ok = False
-                try:
-                    await self._safe_db_commit()
-                    persisted_ok = True
-                except Exception as db_err:
-                    logger.error("failed_to_persist_session_turn", error=str(db_err))
-                    await self._safe_db_rollback()
-
-                if (
-                    resolved_thread is not None
-                    and len(history_turns) == 0
-                    and is_placeholder_thread_title(getattr(resolved_thread, "title", None))
-                ):
-                    try:
-                        title_client = await resolve_user_async_openai_client(
-                            user_id=user_id,
-                            db=self.db,
-                            explicit_client=self.openai_client,
-                            timeout=15.0,
-                        )
-                        auto_title = await generate_concise_thread_title(
-                            request.question,
-                            final_answer[:400],
-                            client=title_client,
-                            model="gpt-6-luna",
-                        )
-                        resolved_thread.title = auto_title
-                        resolved_thread.updated_at = datetime.now(UTC)
-                        await self._safe_db_commit()
-                    except Exception as title_err:
-                        logger.warning(
-                            "reading_thread_autoname_failed",
-                            thread_id=str(active_thread_id),
-                            error=str(title_err),
-                        )
-
-                all_turns_after = [
-                    *all_prior_turns,
-                    TurnPair(
+                memory_compacted = False
+                if not stage4_hard_failed:
+                    turn_model = SessionTurnModel(
+                        id=turn_id,
+                        user_id=user_id,
+                        session_id=session_id,
+                        thread_id=active_thread_id,
                         question=request.question,
                         answer=final_answer,
-                        turn_number=len(all_prior_turns) + 1,
-                    ),
-                ]
-                memory_compacted = False
-                if active_thread_id is not None and db_is_async:
-                    compaction_client = (
-                        client
-                        if (has_llm_key or self.openai_client is not None)
-                        and hasattr(client, "responses")
-                        and type(client).__name__ != "LocalMockOpenAIClient"
-                        else None
+                        citations=persisted_citations,
+                        prompt_tokens=done_payload["prompt_tokens"],
+                        completion_tokens=done_payload["completion_tokens"],
+                        latency_ms=int(done_payload["latency_ms"]),
+                        finish_reason=finish_reason,
+                        trace_id=active_trace_id
+                        or resolve_active_trace_id(ai_tracing=self.ai_tracing, span=trace_span),
+                        quotes_metadata=persisted_quotes_metadata,
+                        attachments_metadata=updated_attachments_metadata,
+                        follow_up_suggestions=follow_up_suggestions,
+                        created_at=datetime.now(UTC),
                     )
+                    await self._safe_db_add(turn_model)
                     try:
-                        memory_compacted = await memory_svc.refresh_long_term_memory_if_needed(
-                            self.db,
-                            workspace="reading",
-                            thread_id=active_thread_id,
-                            all_turns=all_turns_after,
-                            openai_client=compaction_client,
-                            model=resolved_model,
-                            trace_span=trace_span,
-                        )
-                    except Exception as comp_err:
-                        logger.warning("reading_memory_compaction_failed", error=str(comp_err))
+                        await self._safe_db_commit()
+                        persisted_ok = True
+                    except Exception as db_err:
+                        logger.error("failed_to_persist_session_turn", error=str(db_err))
+                        await self._safe_db_rollback()
 
-                if len(all_turns_after) > SHORT_TERM_TURNS:
-                    memory_retained = bool(memory_compacted or memory_bundle.long_term_digest_used)
+                    if (
+                        resolved_thread is not None
+                        and len(history_turns) == 0
+                        and is_placeholder_thread_title(getattr(resolved_thread, "title", None))
+                    ):
+                        try:
+                            title_client = await resolve_user_async_openai_client(
+                                user_id=user_id,
+                                db=self.db,
+                                explicit_client=self.openai_client,
+                                timeout=15.0,
+                            )
+                            auto_title = await generate_concise_thread_title(
+                                request.question,
+                                final_answer[:400],
+                                client=title_client,
+                                model="gpt-6-luna",
+                            )
+                            resolved_thread.title = auto_title
+                            resolved_thread.updated_at = datetime.now(UTC)
+                            await self._safe_db_commit()
+                        except Exception as title_err:
+                            logger.warning(
+                                "reading_thread_autoname_failed",
+                                thread_id=str(active_thread_id),
+                                error=str(title_err),
+                            )
+
+                    all_turns_after = [
+                        *all_prior_turns,
+                        TurnPair(
+                            question=request.question,
+                            answer=final_answer,
+                            turn_number=len(all_prior_turns) + 1,
+                        ),
+                    ]
+                    if active_thread_id is not None and db_is_async:
+                        compaction_client = (
+                            client
+                            if (has_llm_key or self.openai_client is not None)
+                            and hasattr(client, "responses")
+                            and type(client).__name__ != "LocalMockOpenAIClient"
+                            else None
+                        )
+                        try:
+                            memory_compacted = await memory_svc.refresh_long_term_memory_if_needed(
+                                self.db,
+                                workspace="reading",
+                                thread_id=active_thread_id,
+                                all_turns=all_turns_after,
+                                openai_client=compaction_client,
+                                model=resolved_model,
+                                trace_span=trace_span,
+                            )
+                        except Exception as comp_err:
+                            logger.warning("reading_memory_compaction_failed", error=str(comp_err))
+
+                    if len(all_turns_after) > SHORT_TERM_TURNS:
+                        memory_retained = bool(
+                            memory_compacted or memory_bundle.long_term_digest_used
+                        )
+                    else:
+                        memory_retained = True
                 else:
                     memory_retained = True
 
@@ -5942,7 +5950,13 @@ class SessionChatService:
                 if resolved_thread is not None and getattr(resolved_thread, "title", None):
                     done_payload["thread_title"] = resolved_thread.title
 
-                if not out_guard.is_grounded and out_guard.hallucinated_citations:
+                if stage4_hard_failed:
+                    stage_outcomes[QC_STAGE_5_VERIFY_AND_SAVE] = {
+                        "status": "skipped",
+                        "reason": "stage4_hard_failed",
+                        "persisted": False,
+                    }
+                elif not out_guard.is_grounded and out_guard.hallucinated_citations:
                     stage_outcomes[QC_STAGE_5_VERIFY_AND_SAVE] = {
                         "status": "error",
                         "grounding_status": "citation_mismatch",
