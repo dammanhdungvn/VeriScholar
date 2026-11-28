@@ -30,6 +30,37 @@ export function AbstractOnlyViewer({
     ((document.status === "processing" || document.status === "parsing") &&
       document.file_size_bytes === 0);
 
+  const isImportingOrProcessing =
+    isBackgroundDownloading || isResolvingPdf || isUploading;
+
+  const importStageIndex = isUploading
+    ? 1
+    : document.status === "parsing" || document.status === "processing"
+      ? 1
+      : 0;
+
+  const importProgressValue = isUploading
+    ? 48
+    : document.status === "parsing" || document.status === "processing"
+      ? 72
+      : isResolvingPdf
+        ? 28
+        : 36;
+
+  const importStatusMessage = isUploading
+    ? "Đang tải lên và xử lý..."
+    : document.status === "parsing" || document.status === "processing"
+      ? "Đang trích xuất nội dung và lập chỉ mục tài liệu... Hệ thống sẽ tự mở trình đọc ngay khi hoàn tất."
+      : isResolvingPdf
+        ? "Đang tự động tìm và tải bản PDF từ nguồn mở (arXiv / OpenAlex / Exa)..."
+        : "Đang tự động tìm và tải bản PDF từ nguồn mở (OA / Exa)... Hệ thống sẽ tự mở trình đọc ngay khi hoàn tất.";
+
+  const importStages = [
+    "Tìm & tải bản PDF",
+    "Trích xuất bố cục & văn bản",
+    "Lập chỉ mục tìm kiếm",
+  ];
+
   const title = document.title || document.filename;
   const authorsText = document.authors && document.authors.length > 0 ? document.authors.join(", ") : null;
   const publicationYear = document.publication_year;
@@ -199,15 +230,66 @@ export function AbstractOnlyViewer({
 
         {/* Abstract Content Block */}
         <section className="space-y-3">
-          {isBackgroundDownloading && (
+          {isImportingOrProcessing && (
             <div
+              data-testid="pdf-import-progress"
               role="status"
-              className="flex items-center gap-2.5 p-3.5 rounded-lg border border-amber-300/70 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-xs"
+              className="rounded-xl border border-[#c15f3e]/30 dark:border-[#c15f3e]/40 bg-[#c15f3e]/5 dark:bg-[#c15f3e]/10 p-4 space-y-3"
             >
-              <Loader2 className="w-4 h-4 animate-spin shrink-0 text-amber-600 dark:text-amber-400" />
-              <span>
-                Đang tự động tìm và tải bản PDF từ nguồn mở (OA / Exa)... Hệ thống sẽ tự mở trình đọc ngay khi hoàn tất.
-              </span>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[#c15f3e]" />
+                  <span className="text-xs font-medium text-ink dark:text-zinc-100">
+                    {importStatusMessage}
+                  </span>
+                </div>
+                <span className="text-[11px] font-sans tabular-nums text-[#c15f3e] shrink-0">
+                  {importProgressValue}%
+                </span>
+              </div>
+
+              <div
+                role="progressbar"
+                aria-label="Tiến trình nhập bản PDF"
+                aria-valuenow={importProgressValue}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="h-1.5 w-full rounded-full bg-black/10 dark:bg-white/10 overflow-hidden"
+              >
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#c15f3e] to-amber-500 transition-all duration-500 animate-pulse"
+                  style={{ width: `${importProgressValue}%` }}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-0.5">
+                {importStages.map((stageLabel, idx) => {
+                  const isDone = idx < importStageIndex;
+                  const isActive = idx === importStageIndex;
+                  return (
+                    <div
+                      key={stageLabel}
+                      className={cn(
+                        "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] border",
+                        isActive
+                          ? "border-[#c15f3e]/40 bg-white/80 dark:bg-[#1f1d1a] text-ink dark:text-zinc-100 font-medium"
+                          : isDone
+                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                            : "border-black/5 dark:border-white/5 bg-black/[0.02] dark:bg-white/[0.02] text-zinc-500 dark:text-zinc-400"
+                      )}
+                    >
+                      {isDone ? (
+                        <CheckCircle2 className="w-3 h-3 shrink-0 text-emerald-500" />
+                      ) : isActive ? (
+                        <Loader2 className="w-3 h-3 shrink-0 animate-spin text-[#c15f3e]" />
+                      ) : (
+                        <span className="w-1.5 h-1.5 rounded-full bg-zinc-400/60 shrink-0 ml-0.5" />
+                      )}
+                      <span className="truncate">{stageLabel}</span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -215,22 +297,18 @@ export function AbstractOnlyViewer({
             <h3 className="text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
               Tóm tắt bài báo
             </h3>
-            <button
-              type="button"
-              onClick={handleAutoResolvePdf}
-              disabled={isResolvingPdf || isUploading}
-              title="Tự động tra cứu bản PDF miễn phí từ arXiv, OpenAlex hoặc Exa"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#c15f3e] hover:bg-[#a94f32] text-white shadow-2xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {isResolvingPdf ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
+            {!isImportingOrProcessing && (
+              <button
+                type="button"
+                onClick={handleAutoResolvePdf}
+                disabled={isResolvingPdf || isUploading}
+                title="Tự động tra cứu bản PDF miễn phí từ arXiv, OpenAlex hoặc Exa"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#c15f3e] hover:bg-[#a94f32] text-white shadow-2xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
                 <Search className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {isResolvingPdf ? "Đang tìm bản PDF..." : "Tự động tìm bản PDF miễn phí"}
-              </span>
-            </button>
+                <span>Tự động tìm bản PDF miễn phí</span>
+              </button>
+            )}
           </div>
 
           {resolveFeedback && (
@@ -260,63 +338,54 @@ export function AbstractOnlyViewer({
           </div>
         </section>
 
-        {/* Attachment Upload Area */}
-        <section className="space-y-3">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf,application/pdf"
-            className="hidden"
-            data-testid="pdf-upload-input"
-            onChange={handleFileInputChange}
-            disabled={isUploading}
-          />
+        {/* Attachment Upload Area — hidden while PDF is actively importing/downloading/uploading */}
+        {!isImportingOrProcessing && (
+          <section className="space-y-3">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,application/pdf"
+              className="hidden"
+              data-testid="pdf-upload-input"
+              onChange={handleFileInputChange}
+              disabled={isUploading}
+            />
 
-          <div
-            data-testid="pdf-dropzone"
-            onClick={() => !isUploading && fileInputRef.current?.click()}
-            onDragOver={handleDragOver}
-            onDragLeave={handleDragLeave}
-            onDrop={handleDrop}
-            className={cn(
-              "border-2 border-dashed rounded-lg p-6 sm:p-8 text-center transition-colors cursor-pointer flex flex-col items-center justify-center space-y-3",
-              isDragOver
-                ? "border-primary bg-primary/5 dark:bg-primary/10"
-                : "border-zinc-300 dark:border-zinc-700 bg-white/50 dark:bg-[#1a1917]/50 hover:border-zinc-400 dark:hover:border-zinc-500",
-              isUploading && "pointer-events-none opacity-80"
-            )}
-          >
-            {isUploading ? (
-              <div className="flex flex-col items-center space-y-2 py-2">
-                <Loader2 className="w-7 h-7 text-primary animate-spin" />
+            <div
+              data-testid="pdf-dropzone"
+              onClick={() => !isUploading && fileInputRef.current?.click()}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              className={cn(
+                "border-2 border-dashed rounded-lg p-6 sm:p-8 text-center transition-colors cursor-pointer flex flex-col items-center justify-center space-y-3",
+                isDragOver
+                  ? "border-primary bg-primary/5 dark:bg-primary/10"
+                  : "border-zinc-300 dark:border-zinc-700 bg-white/50 dark:bg-[#1a1917]/50 hover:border-zinc-400 dark:hover:border-zinc-500",
+                isUploading && "pointer-events-none opacity-80"
+              )}
+            >
+              <div className="w-10 h-10 rounded-full bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-600 dark:text-zinc-300">
+                <Upload className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
                 <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                  Đang tải lên và xử lý...
+                  Đính kèm bản PDF đầy đủ
+                </p>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  Kéo thả hoặc nhấn để chọn tệp PDF
                 </p>
               </div>
-            ) : (
-              <>
-                <div className="w-10 h-10 rounded-full bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-600 dark:text-zinc-300">
-                  <Upload className="w-5 h-5" />
-                </div>
-                <div className="space-y-1">
-                  <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                    Đính kèm bản PDF đầy đủ
-                  </p>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Kéo thả hoặc nhấn để chọn tệp PDF
-                  </p>
-                </div>
-              </>
-            )}
-          </div>
-
-          {uploadError && (
-            <div className="flex items-center gap-2 text-xs text-amber-600 dark:text-amber-500 pt-1">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{uploadError}</span>
             </div>
-          )}
-        </section>
+
+            {uploadError && (
+              <div className="flex items-center gap-2 text-xs text-amber-600 dark:text-amber-500 pt-1">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{uploadError}</span>
+              </div>
+            )}
+          </section>
+        )}
       </div>
     </div>
   );

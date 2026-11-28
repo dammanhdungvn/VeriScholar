@@ -176,7 +176,7 @@ describe("DashboardContainer Session Document Lifecycle", () => {
       </QueryClientProvider>
     );
 
-    expect(mockLoadExistingSession).toHaveBeenCalledWith("session-switch-target");
+    expect(mockLoadExistingSession).toHaveBeenCalledWith("session-switch-target", null);
   });
 
   it("preserves user-selected activeDocumentId when open document list syncs or refetches", () => {

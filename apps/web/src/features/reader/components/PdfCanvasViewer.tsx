@@ -1,11 +1,31 @@
 import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { AlertCircle, RefreshCw, Eye, ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  AlertCircle,
+  RefreshCw,
+  Eye,
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  ChevronUp,
+  ChevronDown,
+  X,
+} from "lucide-react";
 import { getCachedPdfDocument, clearCachedPdfDocument } from "../lib/pdfRenderQueue";
-import { PdfPageCanvas } from "./PdfPageCanvas";
+import {
+  PdfPageCanvas,
+  type PdfHighlightItem,
+  type HighlightAnchorRect,
+} from "./PdfPageCanvas";
+import { HighlightNotePopover } from "./HighlightNotePopover";
 import { PdfThumbnailSidebar } from "./PdfThumbnailSidebar";
-import { ScholarSelectionMenu } from "./ScholarSelectionMenu";
-import { calculateSelectionBoundingBox } from "../lib/selection-bbox";
+import {
+  ScholarSelectionMenu,
+  type SaveHighlightOrNotePayload,
+} from "./ScholarSelectionMenu";
+import type { RefineNoteRequest, RefineNoteResponse } from "@/features/notes/api/notesApi";
+import type { HighlightColor } from "@/types/note";
+import { calculateSelectionBoundingBoxes } from "../lib/selection-bbox";
 import { useReaderStore } from "../stores/useReaderStore";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 import { useTheme } from "@/hooks/useTheme";
@@ -29,6 +49,19 @@ interface PdfCanvasViewerProps {
   onAddToNote?: (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => void;
   onAddToChat?: (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => void;
   onAskChat?: (prompt: string) => void;
+  onTranslate?: (selectedText: string, targetLanguage: string) => Promise<string>;
+  onSaveHighlightOrNote?: (payload: SaveHighlightOrNotePayload) => Promise<void> | void;
+  onRefineNote?: (payload: RefineNoteRequest) => Promise<RefineNoteResponse>;
+  highlights?: PdfHighlightItem[];
+  onHighlightClick?: (noteId: string, anchorRect?: HighlightAnchorRect) => void;
+  onUpdateHighlight?: (
+    noteId: string,
+    content: string,
+    color: HighlightColor
+  ) => Promise<void>;
+  onDeleteHighlight?: (noteId: string) => Promise<void>;
+  isSearchOpen?: boolean;
+  onSearchOpenChange?: (open: boolean) => void;
 }
 
 export const BASE_PDF_RENDER_SCALE = 1.44;
@@ -49,6 +82,15 @@ export function PdfCanvasViewer({
   onAddToNote,
   onAddToChat,
   onAskChat,
+  onTranslate,
+  onSaveHighlightOrNote,
+  onRefineNote,
+  highlights = [],
+  onHighlightClick,
+  onUpdateHighlight,
+  onDeleteHighlight,
+  isSearchOpen: propIsSearchOpen,
+  onSearchOpenChange,
 }: PdfCanvasViewerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [scrollContainer, setScrollContainer] = useState<HTMLDivElement | null>(null);
@@ -90,11 +132,80 @@ export function PdfCanvasViewer({
   const storeActiveBboxes = useReaderStore((s) => s.activeBboxes);
   const effectiveBboxes = activeBboxes !== undefined ? activeBboxes : storeActiveBboxes;
 
+  // In-PDF Search (Ctrl+F) state
+  const [localIsSearchOpen, setLocalIsSearchOpen] = useState(false);
+  const isSearchOpen =
+    propIsSearchOpen !== undefined ? propIsSearchOpen : localIsSearchOpen;
+  const isSearchOpenRef = useRef(isSearchOpen);
+  isSearchOpenRef.current = isSearchOpen;
+  const onSearchOpenChangeRef = useRef(onSearchOpenChange);
+  onSearchOpenChangeRef.current = onSearchOpenChange;
+  const propIsSearchOpenRef = useRef(propIsSearchOpen);
+  propIsSearchOpenRef.current = propIsSearchOpen;
+
+  const setSearchOpen = useCallback((next: boolean) => {
+    if (propIsSearchOpenRef.current === undefined) {
+      setLocalIsSearchOpen(next);
+    }
+    onSearchOpenChangeRef.current?.(next);
+  }, []);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchMatches, setSearchMatches] = useState<
+    Array<{ pageNumber: number; matchIndexOnPage: number }>
+  >([]);
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  const pageTextCacheRef = useRef<Map<string, string[]>>(new Map());
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const currentPageRef = useRef(currentPage);
+  currentPageRef.current = currentPage;
+  const activeBboxRef = useRef(activeBbox);
+  activeBboxRef.current = activeBbox;
+
   // Text selection state
   const [selectedText, setSelectedText] = useState("");
   const [selectionCoord, setSelectionCoord] = useState<{ x: number; y: number } | null>(null);
+  const [selectionPlacement, setSelectionPlacement] = useState<"top" | "bottom">("top");
   const [selectionPage, setSelectionPage] = useState<number>(currentPage);
   const [selectionBbox, setSelectionBbox] = useState<BoundingBox | null>(null);
+  const [selectionBboxes, setSelectionBboxes] = useState<BoundingBox[]>([]);
+
+  // Anchored HighlightNotePopover state (opened when clicking a saved highlight with empty selection)
+  const [activeHighlightPopover, setActiveHighlightPopover] = useState<{
+    id: string;
+    anchorRect: HighlightAnchorRect;
+  } | null>(null);
+  const activeHighlightPopoverRef = useRef(activeHighlightPopover);
+  activeHighlightPopoverRef.current = activeHighlightPopover;
+
+  const activeHighlightItem = useMemo(() => {
+    if (!activeHighlightPopover) return null;
+    return highlights.find((hl) => hl.id === activeHighlightPopover.id) ?? null;
+  }, [activeHighlightPopover, highlights]);
+
+  useEffect(() => {
+    setActiveHighlightPopover(null);
+  }, [documentId, rotationDeg, zoomRatio]);
+
+  useEffect(() => {
+    if (selectedText) {
+      setActiveHighlightPopover(null);
+    }
+  }, [selectedText]);
+
+  const handlePageHighlightClick = useCallback(
+    (noteId: string, anchorRect?: HighlightAnchorRect) => {
+      const selected =
+        typeof window !== "undefined" ? window.getSelection()?.toString().trim() ?? "" : "";
+      if (selected !== "") return;
+
+      onHighlightClick?.(noteId, anchorRect);
+      if (anchorRect) {
+        setActiveHighlightPopover({ id: noteId, anchorRect });
+      }
+    },
+    [onHighlightClick]
+  );
 
   // Floating Pagination HUD Auto-hide states (5s inactive timer)
   const [isHudVisible, setIsHudVisible] = useState(true);
@@ -155,6 +266,7 @@ export function PdfCanvasViewer({
     const timeoutId = window.setTimeout(() => {
       if (isCancelled) return;
       console.warn("[PDF.js] Load timeout exceeded (12s) for:", fileUrl);
+      setPdfDoc(null);
       setLoadError(
         "Đã quá thời gian nạp tài liệu PDF (12s). Vui lòng thử tải lại hoặc kiểm tra kết nối mạng."
       );
@@ -176,6 +288,7 @@ export function PdfCanvasViewer({
         if (isCancelled) return;
         window.clearTimeout(timeoutId);
         console.error("[PDF.js] Failed to load document:", err);
+        setPdfDoc(null);
         setLoadError(
           err instanceof Error
             ? err.message
@@ -256,16 +369,131 @@ export function PdfCanvasViewer({
     }
   }, [updateCurrentPageFromScroll]);
 
+  // Focus search input when search bar opens
+  useEffect(() => {
+    if (isSearchOpen && searchInputRef.current) {
+      searchInputRef.current.focus();
+      searchInputRef.current.select();
+    }
+  }, [isSearchOpen]);
+
+  // Execute case-insensitive in-PDF search across all pages with per-document text cache
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!pdfDoc || loadedUrl !== fileUrl || loadError || !trimmed) {
+      setSearchMatches([]);
+      setActiveMatchIdx(0);
+      return;
+    }
+
+    let cancelled = false;
+    const needle = trimmed.toLowerCase();
+    const cacheKey = `${documentId}::${fileUrl}`;
+
+    const runSearch = async () => {
+      let pagesText = pageTextCacheRef.current.get(cacheKey);
+      if (!pagesText || pagesText.length !== pdfDoc.numPages) {
+        const collected: string[] = [];
+        for (let p = 1; p <= pdfDoc.numPages; p++) {
+          if (cancelled) return;
+          try {
+            const page = await pdfDoc.getPage(p);
+            const textContent = await page.getTextContent();
+            const pageStr = (textContent.items as Array<{ str?: string }>)
+              .map((item) => item.str ?? "")
+              .join(" ");
+            collected.push(pageStr);
+          } catch {
+            collected.push("");
+          }
+        }
+        if (cancelled) return;
+        pagesText = collected;
+        pageTextCacheRef.current.set(cacheKey, pagesText);
+      }
+
+      const matches: Array<{ pageNumber: number; matchIndexOnPage: number }> = [];
+      for (let idx = 0; idx < pagesText.length; idx++) {
+        const haystack = pagesText[idx].toLowerCase();
+        let pos = 0;
+        let matchIndexOnPage = 0;
+        while (pos <= haystack.length - needle.length) {
+          const found = haystack.indexOf(needle, pos);
+          if (found === -1) break;
+          matches.push({ pageNumber: idx + 1, matchIndexOnPage });
+          matchIndexOnPage += 1;
+          pos = found + Math.max(1, needle.length);
+        }
+      }
+
+      if (cancelled) return;
+      setSearchMatches(matches);
+      setActiveMatchIdx(0);
+      if (matches.length > 0 && matches[0].pageNumber !== currentPageRef.current) {
+        navigateToPage(matches[0].pageNumber);
+      }
+    };
+
+    void runSearch();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfDoc, loadedUrl, fileUrl, loadError, documentId, searchQuery, navigateToPage]);
+
+  const jumpToMatch = useCallback(
+    (nextIndex: number) => {
+      if (searchMatches.length === 0) return;
+      const wrapped =
+        ((nextIndex % searchMatches.length) + searchMatches.length) %
+        searchMatches.length;
+      setActiveMatchIdx(wrapped);
+      const match = searchMatches[wrapped];
+      if (match) {
+        navigateToPage(match.pageNumber);
+      }
+    },
+    [searchMatches, navigateToPage]
+  );
+
+  const activeSearchPageNumber =
+    searchMatches.length > 0 ? (searchMatches[activeMatchIdx]?.pageNumber ?? null) : null;
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSearchOpen(true);
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
       if (e.key === "Escape") {
+        if (activeHighlightPopoverRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          setActiveHighlightPopover(null);
+          return;
+        }
+        if (isSearchOpenRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          setSearchOpen(false);
+          return;
+        }
+        if (activeBboxRef.current || useDashboardStore.getState().activeBbox) {
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+        }
         onClearHighlight?.();
         useDashboardStore.getState().setActiveBbox(null);
       }
     };
-    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, { capture: true });
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keydown", handleKeyDown, { capture: true });
       if (scrollRafRef.current !== null) {
         cancelAnimationFrame(scrollRafRef.current);
       }
@@ -276,62 +504,165 @@ export function PdfCanvasViewer({
         clearTimeout(programmaticScrollTimeoutRef.current);
       }
     };
-  }, [onClearHighlight]);
+  }, [onClearHighlight, setSearchOpen]);
 
   // 2. Handle Text Selection in PDF Text Layer with Normalized BoundingBox Calculation
-  const handleMouseUp = () => {
-    const selection = window.getSelection();
-    const text = selection?.toString().trim();
-
-    if (text && text.length > 2) {
-      const range = selection?.getRangeAt(0);
-      const rect = range?.getBoundingClientRect();
-      const containerRect = containerRef.current?.getBoundingClientRect();
-
-      if (rect && containerRect) {
-        // Find which page the selection is on by traversing up
-        let node: Node | null = range?.startContainer ?? null;
-        let detectedPage = currentPage;
-        let matchedPageEl: HTMLElement | null = null;
-
-        while (node && node !== containerRef.current) {
-          if (node instanceof HTMLElement && node.dataset?.pageNumber) {
-            detectedPage = Number(node.dataset.pageNumber);
-            matchedPageEl = node;
-            break;
-          }
-          node = node.parentNode;
-        }
-
-        const targetPageEl =
-          matchedPageEl || document.getElementById(`pdf-page-${detectedPage}`);
-
-        // Calculate normalized BoundingBox: [x0, y0, x1, y1, page] using multi-rect column clamping
-        let calculatedBbox: BoundingBox | null = null;
-        if (targetPageEl && range) {
-          calculatedBbox = calculateSelectionBoundingBox(range, targetPageEl, detectedPage);
-        }
-
-        setSelectedText(text);
-        setSelectionPage(detectedPage);
-        setSelectionBbox(calculatedBbox);
-        setSelectionCoord({
-          x: rect.left - containerRect.left + rect.width / 2,
-          y: rect.top - containerRect.top - 8,
-        });
+  const handleMouseUp = useCallback(
+    (event?: MouseEvent | React.MouseEvent) => {
+      if (
+        event?.target instanceof Element &&
+        event.target.closest('[data-testid="scholar-selection-menu"]')
+      ) {
         return;
       }
-    }
 
-    setSelectedText("");
-    setSelectionCoord(null);
-    setSelectionBbox(null);
-  };
+      const container = containerRef.current;
+      const selection = window.getSelection();
+      const text = selection?.toString().trim();
+
+      if (text && text.length > 2 && selection && selection.rangeCount > 0 && container) {
+        const anchorInside = selection.anchorNode
+          ? container.contains(selection.anchorNode)
+          : false;
+        const focusInside = selection.focusNode
+          ? container.contains(selection.focusNode)
+          : false;
+
+        if (!anchorInside && !focusInside) {
+          setSelectedText("");
+          setSelectionCoord(null);
+          setSelectionBbox(null);
+          setSelectionBboxes([]);
+          setSelectionPlacement("top");
+          return;
+        }
+
+        const range = selection.getRangeAt(0);
+        const rect = range?.getBoundingClientRect();
+        const containerRect = container.getBoundingClientRect();
+
+        if (rect && containerRect && (rect.width > 0 || rect.height > 0)) {
+          // Find which page the selection is on by traversing up
+          let node: Node | null = range?.startContainer ?? null;
+          let detectedPage = currentPage;
+          let matchedPageEl: HTMLElement | null = null;
+
+          while (node && node !== container) {
+            if (node instanceof HTMLElement && node.dataset?.pageNumber) {
+              detectedPage = Number(node.dataset.pageNumber);
+              matchedPageEl = node;
+              break;
+            }
+            node = node.parentNode;
+          }
+
+          const targetPageEl =
+            matchedPageEl || document.getElementById(`pdf-page-${detectedPage}`);
+
+          // Calculate per-line tight canonical 0° BoundingBoxes plus outer union for Ask AI
+          let calculatedBboxes: BoundingBox[] = [];
+          let calculatedBbox: BoundingBox | null = null;
+          if (targetPageEl && range) {
+            calculatedBboxes = calculateSelectionBoundingBoxes(
+              range,
+              targetPageEl,
+              detectedPage,
+              rotationDeg
+            );
+            if (calculatedBboxes.length > 0) {
+              let minX0 = calculatedBboxes[0][0];
+              let minY0 = calculatedBboxes[0][1];
+              let maxX1 = calculatedBboxes[0][2];
+              let maxY1 = calculatedBboxes[0][3];
+              for (let i = 1; i < calculatedBboxes.length; i += 1) {
+                const [x0, y0, x1, y1] = calculatedBboxes[i];
+                if (x0 < minX0) minX0 = x0;
+                if (y0 < minY0) minY0 = y0;
+                if (x1 > maxX1) maxX1 = x1;
+                if (y1 > maxY1) maxY1 = y1;
+              }
+              calculatedBbox = [
+                Number(minX0.toFixed(4)),
+                Number(minY0.toFixed(4)),
+                Number(maxX1.toFixed(4)),
+                Number(maxY1.toFixed(4)),
+                calculatedBboxes[0][4],
+              ];
+            }
+          }
+
+          const scrollLeft = container.scrollLeft || 0;
+          const scrollTop = container.scrollTop || 0;
+          const rawX = rect.left - containerRect.left + scrollLeft + rect.width / 2;
+          const maxScrollWidth = container.scrollWidth || containerRect.width;
+          const minPadding = Math.min(120, maxScrollWidth / 2);
+          const clampedX = Math.min(
+            Math.max(rawX, minPadding),
+            Math.max(minPadding, maxScrollWidth - minPadding)
+          );
+          const placeBelow = rect.top - containerRect.top < 56;
+          const y = placeBelow
+            ? rect.bottom - containerRect.top + scrollTop + 8
+            : rect.top - containerRect.top + scrollTop - 8;
+
+          setSelectedText(text);
+          setSelectionPage(detectedPage);
+          setSelectionBbox(calculatedBbox);
+          setSelectionBboxes(calculatedBboxes);
+          setSelectionPlacement(placeBelow ? "bottom" : "top");
+          setSelectionCoord({
+            x: clampedX,
+            y,
+          });
+          return;
+        }
+      }
+
+      setSelectedText("");
+      setSelectionCoord(null);
+      setSelectionBbox(null);
+      setSelectionBboxes([]);
+      setSelectionPlacement("top");
+    },
+    [currentPage, rotationDeg]
+  );
+
+  useEffect(() => {
+    const onDocumentMouseUp = (event: MouseEvent) => {
+      const container = containerRef.current;
+      if (!container) return;
+      if (event.target instanceof Node && container.contains(event.target)) {
+        return;
+      }
+
+      const selection = window.getSelection();
+      const text = selection?.toString().trim();
+      const insidePdf = Boolean(
+        selection &&
+          ((selection.anchorNode && container.contains(selection.anchorNode)) ||
+            (selection.focusNode && container.contains(selection.focusNode)))
+      );
+
+      if (text && text.length > 2 && insidePdf) {
+        handleMouseUp(event);
+      } else {
+        setSelectedText("");
+        setSelectionCoord(null);
+        setSelectionBbox(null);
+        setSelectionBboxes([]);
+        setSelectionPlacement("top");
+      }
+    };
+
+    document.addEventListener("mouseup", onDocumentMouseUp);
+    return () => document.removeEventListener("mouseup", onDocumentMouseUp);
+  }, [handleMouseUp]);
 
   const handleClearSelection = () => {
     setSelectedText("");
     setSelectionCoord(null);
     setSelectionBbox(null);
+    setSelectionBboxes([]);
     window.getSelection()?.removeAllRanges();
   };
 
@@ -596,7 +927,7 @@ export function PdfCanvasViewer({
         <h4 className="text-xs font-serif font-semibold text-ink dark:text-zinc-200 mb-1">
           Đang nạp bài báo khoa học...
         </h4>
-        <p className="text-[11px] text-muted font-mono animate-pulse">
+        <p className="text-[11px] text-muted font-sans tabular-nums animate-pulse">
           Trang {currentPage} • Phân giải cao & trích xuất tầng văn bản (PDF.js Engine)
         </p>
       </div>
@@ -641,6 +972,72 @@ export function PdfCanvasViewer({
 
   return (
     <div className="flex-1 flex w-full h-full overflow-hidden relative select-none">
+      {/* Floating In-PDF Search Bar (Ctrl+F) */}
+      {isSearchOpen && (
+        <div
+          data-testid="pdf-search-bar"
+          className="absolute top-3 right-3 z-40 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/95 dark:bg-[#201e1b]/95 backdrop-blur-md border border-[#e2ded6] dark:border-[#38332c] shadow-lg text-xs select-none"
+        >
+          <Search className="w-3.5 h-3.5 text-muted shrink-0" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                jumpToMatch(e.shiftKey ? activeMatchIdx - 1 : activeMatchIdx + 1);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setSearchOpen(false);
+              }
+            }}
+            placeholder="Search in PDF..."
+            aria-label="Search in PDF"
+            className="w-40 sm:w-48 bg-transparent text-xs text-ink dark:text-zinc-100 placeholder:text-muted/70 focus:outline-none font-sans"
+          />
+          <span
+            data-testid="pdf-search-counter"
+            className="font-sans tabular-nums text-[11px] text-muted dark:text-zinc-400 px-1 min-w-[38px] text-center"
+          >
+            {searchMatches.length > 0
+              ? `${activeMatchIdx + 1} / ${searchMatches.length}`
+              : "0 / 0"}
+          </span>
+          <button
+            type="button"
+            onClick={() => jumpToMatch(activeMatchIdx - 1)}
+            disabled={searchMatches.length === 0}
+            aria-label="Previous match"
+            title="Previous match (Shift+Enter)"
+            className="p-1 rounded-md hover:bg-surface-soft dark:hover:bg-[#2a2723] disabled:opacity-30 disabled:pointer-events-none text-ink dark:text-zinc-200 cursor-pointer"
+          >
+            <ChevronUp className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => jumpToMatch(activeMatchIdx + 1)}
+            disabled={searchMatches.length === 0}
+            aria-label="Next match"
+            title="Next match (Enter)"
+            className="p-1 rounded-md hover:bg-surface-soft dark:hover:bg-[#2a2723] disabled:opacity-30 disabled:pointer-events-none text-ink dark:text-zinc-200 cursor-pointer"
+          >
+            <ChevronDown className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setSearchOpen(false)}
+            aria-label="Close PDF search"
+            title="Close (Esc)"
+            className="p-1 rounded-md hover:bg-surface-soft dark:hover:bg-[#2a2723] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* 1. Left Thumbnail Sidebar Drawer */}
       <PdfThumbnailSidebar
         isOpen={isThumbnailsOpen}
@@ -679,15 +1076,58 @@ export function PdfCanvasViewer({
           <ScholarSelectionMenu
             selectedText={selectedText}
             coord={selectionCoord}
+            placement={selectionPlacement}
             pageNumber={selectionPage}
             bbox={selectionBbox}
+            bboxes={selectionBboxes}
             documentTitle={documentDetail?.title || documentDetail?.filename}
             onAddToNote={(text, page, bbox) => {
               if (onAddToNote) onAddToNote(text, page, bbox);
             }}
             onAddToChat={onAddToChat}
             onAskChat={onAskChat}
+            onTranslate={onTranslate}
+            onSaveHighlightOrNote={onSaveHighlightOrNote}
+            onRefineNote={onRefineNote}
             onClearSelection={handleClearSelection}
+          />
+        )}
+
+        {/* Anchored HighlightNotePopover */}
+        {activeHighlightItem && activeHighlightPopover && (
+          <HighlightNotePopover
+            highlight={activeHighlightItem}
+            anchorRect={activeHighlightPopover.anchorRect}
+            onClose={() => setActiveHighlightPopover(null)}
+            onSave={async (noteId, content, color) => {
+              await onUpdateHighlight?.(noteId, content, color);
+            }}
+            onRefine={async (_noteId, draft) => {
+              if (!onRefineNote) return draft;
+              const res = await onRefineNote({
+                selected_text: activeHighlightItem.selected_text ?? "",
+                draft_note: draft,
+              });
+              return res.refined_note;
+            }}
+            onAskAI={(text, pageNum) => {
+              setActiveHighlightPopover(null);
+              if (onAddToChat) {
+                onAddToChat(
+                  text,
+                  pageNum,
+                  activeHighlightItem.bounding_boxes?.[0] ?? null
+                );
+              } else if (onAskChat) {
+                onAskChat(
+                  `Explain the meaning and key argument of this excerpt (Page ${pageNum}):\n\n"${text}"`
+                );
+              }
+            }}
+            onDelete={async (noteId) => {
+              await onDeleteHighlight?.(noteId);
+              setActiveHighlightPopover(null);
+            }}
           />
         )}
 
@@ -720,6 +1160,10 @@ export function PdfCanvasViewer({
                   positionInSpread={idx === 0 ? "left" : "right"}
                   currentPageNumber={currentPage}
                   scrollRoot={scrollContainer}
+                  searchQuery={isSearchOpen ? searchQuery : ""}
+                  isActiveSearchPage={isSearchOpen && activeSearchPageNumber === pageNum}
+                  highlights={highlights}
+                  onHighlightClick={handlePageHighlightClick}
                 />
               ))}
             </div>
@@ -742,6 +1186,10 @@ export function PdfCanvasViewer({
                 readingMode={readingMode}
                 positionInSpread="single"
                 scrollRoot={scrollContainer}
+                searchQuery={isSearchOpen ? searchQuery : ""}
+                isActiveSearchPage={isSearchOpen && activeSearchPageNumber === pageNum}
+                highlights={highlights}
+                onHighlightClick={handlePageHighlightClick}
               />
             ))
           )}
@@ -768,7 +1216,7 @@ export function PdfCanvasViewer({
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <span className="font-mono font-medium text-ink dark:text-zinc-200 text-xs px-1">
+              <span className="font-sans tabular-nums font-medium text-ink dark:text-zinc-200 text-xs px-1">
                 Trang {currentPage} / {totalPages}
               </span>
               <button
@@ -805,7 +1253,7 @@ export function PdfCanvasViewer({
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <span className="font-mono font-medium text-ink dark:text-zinc-200 text-xs px-1">
+              <span className="font-sans tabular-nums font-medium text-ink dark:text-zinc-200 text-xs px-1">
                 Trang {pagesToRender[0]}{pagesToRender[1] ? ` - ${pagesToRender[1]}` : ""} / {totalPages}
               </span>
               <button

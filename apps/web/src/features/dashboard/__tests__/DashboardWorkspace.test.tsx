@@ -524,4 +524,332 @@ describe("DashboardWorkspace URL Synchronization (?view=references)", () => {
     fireEvent.pointerUp(window);
     expect(readerPane.className).toContain("transition-[width]");
   });
+
+  it("fetches paper-scoped recent chats in empty state, navigates on click, and creates a pre-attached reading session from header switcher", async () => {
+    const { sessionsApi } = await import("@/features/sessions/api/sessionsApi");
+    const listSpy = vi.spyOn(sessionsApi, "listSessions").mockResolvedValue({
+      data: [
+        {
+          id: "session-1",
+          title: "Current Session",
+          document_count: 1,
+          active_tab: "chat",
+          is_archived: false,
+          workspace_type: "reading",
+          message_count: 2,
+          created_at: "2026-11-21T08:00:00Z",
+          updated_at: "2026-11-21T11:50:00Z",
+        },
+        {
+          id: "session-prev-1",
+          title: "Deep Dive: Self-Attention",
+          document_count: 1,
+          active_tab: "chat",
+          is_archived: false,
+          workspace_type: "reading",
+          message_count: 4,
+          created_at: "2026-11-21T07:00:00Z",
+          updated_at: "2026-11-21T11:00:00Z",
+        },
+        {
+          id: "session-empty-paper-default",
+          title: "Nghiên cứu: Sample Paper",
+          document_count: 1,
+          active_tab: "chat",
+          is_archived: false,
+          workspace_type: "reading",
+          message_count: 0,
+          created_at: "2026-11-21T06:00:00Z",
+          updated_at: "2026-11-21T10:30:00Z",
+        },
+        {
+          id: "session-prev-2",
+          title: "Positional Encoding Check",
+          document_count: 1,
+          active_tab: "chat",
+          is_archived: false,
+          workspace_type: "reading",
+          message_count: 3,
+          created_at: "2026-11-21T05:00:00Z",
+          updated_at: "2026-11-21T09:00:00Z",
+        },
+        {
+          id: "session-prev-3",
+          title: "Decoder Masking Notes",
+          document_count: 1,
+          active_tab: "chat",
+          is_archived: false,
+          workspace_type: "reading",
+          message_count: 1,
+          created_at: "2026-11-21T04:00:00Z",
+          updated_at: "2026-11-21T08:00:00Z",
+        },
+        {
+          id: "session-prev-4",
+          title: "Overflow Older Thread",
+          document_count: 1,
+          active_tab: "chat",
+          is_archived: false,
+          workspace_type: "reading",
+          message_count: 5,
+          created_at: "2026-11-21T03:00:00Z",
+          updated_at: "2026-11-21T07:00:00Z",
+        },
+      ],
+      meta: { total: 6, page: 1, per_page: 10, total_pages: 1, request_id: "req-1", timestamp: "2026-11-21T12:00:00Z" },
+      links: { first: "", prev: null, self: "", next: null, last: "" },
+    });
+    const createSpy = vi.spyOn(sessionsApi, "createSession").mockResolvedValue({
+      data: {
+        id: "session-fresh-99",
+        title: "Nghiên cứu: Sample Paper",
+        document_ids: ["doc-1"],
+        active_document_id: "doc-1",
+        viewport_state: { page: 1, zoom_ratio: 1, scroll_top: 0 },
+        active_tab: "chat",
+        is_archived: false,
+        version: 1,
+        workspace_type: "reading",
+        created_at: "2026-11-21T12:00:00Z",
+        updated_at: "2026-11-21T12:00:00Z",
+      },
+      headers: new Headers(),
+      etag: '"v1"',
+    });
+
+    function LocationWatcher() {
+      const location = useLocation();
+      return <div data-testid="test-location">{location.pathname}</div>;
+    }
+
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/reading/session-1"]}>
+          <DashboardWorkspace
+            messages={[]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={vi.fn()}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-1"
+            initialAssistantOpen={true}
+          />
+          <LocationWatcher />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledWith({
+        document_id: "doc-1",
+        workspace_type: "reading",
+        per_page: 10,
+      });
+    });
+
+    expect(await screen.findByText("Continue a recent chat")).toBeInTheDocument();
+    const recentItems = screen.getAllByTestId("recent-chat-item");
+    expect(recentItems).toHaveLength(3);
+    expect(recentItems[0]).toHaveTextContent("Deep Dive: Self-Attention");
+    expect(recentItems[1]).toHaveTextContent("Positional Encoding Check");
+    expect(recentItems[2]).toHaveTextContent("Decoder Masking Notes");
+    expect(screen.queryByText("Overflow Older Thread")).toBeNull();
+    expect(screen.queryByText("Nghiên cứu: Sample Paper")).toBeNull();
+
+    // Clicking a recent chat navigates to /reading/{id}
+    fireEvent.click(recentItems[0]);
+    expect(screen.getByTestId("test-location")).toHaveTextContent("/reading/session-prev-1");
+
+    // Clicking New Conversation while already on a 0-turn active session short-circuits duplicate empty-session creation
+    expect(screen.queryByText("New Chat")).toBeNull();
+    fireEvent.click(screen.getByTestId("thread-switcher-trigger"));
+    fireEvent.click(screen.getByTestId("new-thread-btn"));
+    expect(createSpy).not.toHaveBeenCalled();
+
+    // Once an active session has turns, header switcher New Conversation enters Lazy Draft
+    // inside the same Reading project instead of spawning a duplicate Reading session
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/reading/session-2"]}>
+          <DashboardWorkspace
+            messages={[
+              {
+                id: "m-1",
+                session_id: "session-2",
+                role: "user",
+                content: "Summarize section 3",
+                created_at: "2026-11-21T11:55:00Z",
+              },
+            ]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={vi.fn()}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-2"
+            initialAssistantOpen={true}
+          />
+          <LocationWatcher />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByText("Summarize section 3")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("thread-switcher-trigger"));
+    fireEvent.click(screen.getByTestId("new-thread-btn"));
+
+    await waitFor(() => {
+      expect(createSpy).not.toHaveBeenCalled();
+      expect(screen.getByTestId("chat-empty-state")).toBeInTheDocument();
+      expect(screen.queryByText("Summarize section 3")).not.toBeInTheDocument();
+    });
+
+    listSpy.mockRestore();
+    createSpy.mockRestore();
+  });
+
+  it("renders tab-synced color-coded citation pills and switches activeDocumentId + page + bbox on click", () => {
+    useReaderStore.setState({
+      activeDocumentId: "doc-1",
+      openDocumentIds: ["doc-1", "doc-2"],
+      currentPage: 1,
+      totalPages: 5,
+    });
+
+    vi.spyOn(documentHooks, "useDocumentDetail").mockImplementation((docId) => {
+      if (docId === "doc-2") {
+        return {
+          data: {
+            id: "doc-2",
+            filename: "bert.pdf",
+            title: "BERT: Pre-training of Deep Bidirectional Transformers",
+            file_size_bytes: 2048,
+            status: "completed",
+            is_persistent: true,
+            page_count: 16,
+            pages_metadata: [],
+            created_at: new Date().toISOString(),
+          },
+          isLoading: false,
+        } as any;
+      }
+      return {
+        data: {
+          id: "doc-1",
+          filename: "attention.pdf",
+          title: "Attention Is All You Need",
+          file_size_bytes: 1024,
+          status: "completed",
+          is_persistent: true,
+          page_count: 15,
+          pages_metadata: [],
+          created_at: new Date().toISOString(),
+        },
+        isLoading: false,
+      } as any;
+    });
+
+    vi.spyOn(sessionHooks, "useSessionDetail").mockReturnValue({
+      data: {
+        data: {
+          id: "session-1",
+          title: "Multi-Paper Session",
+          viewport_state: { page: 1 },
+          documents: [
+            {
+              id: "doc-1",
+              title: "Attention Is All You Need",
+              filename: "attention.pdf",
+              status: "completed",
+              file_size_bytes: 1024,
+              added_at: new Date().toISOString(),
+              display_order: 0,
+            },
+            {
+              id: "doc-2",
+              title: "BERT: Pre-training of Deep Bidirectional Transformers",
+              filename: "bert.pdf",
+              status: "completed",
+              file_size_bytes: 2048,
+              added_at: new Date().toISOString(),
+              display_order: 1,
+            },
+          ],
+        },
+      },
+    } as any);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/reading/session-1"]}>
+          <DashboardWorkspace
+            messages={[
+              {
+                id: "m-multi",
+                session_id: "session-1",
+                role: "assistant",
+                content: "Compare [Cite:1|Self-Attention] with [Cite:2].",
+                created_at: new Date().toISOString(),
+                citations: [
+                  {
+                    citation_id: "cit_1",
+                    document_id: "doc-1",
+                    paper_title: "Attention Is All You Need",
+                    page_number: 3,
+                    concept_name: "Self-Attention",
+                    bbox: [0.1, 0.2, 0.8, 0.3, 3],
+                    snippet: "Self-attention relates different positions...",
+                  },
+                  {
+                    citation_id: "cit_2",
+                    document_id: "doc-2",
+                    paper_title: "BERT: Pre-training of Deep Bidirectional Transformers",
+                    page_number: 9,
+                    bbox: [0.15, 0.25, 0.85, 0.35, 9],
+                    snippet: "BERT uses masked language models...",
+                  },
+                ],
+              },
+            ]}
+            inputText=""
+            onChangeText={vi.fn()}
+            onSend={vi.fn()}
+            isGenerating={false}
+            onStopGeneration={vi.fn()}
+            onResetChat={vi.fn()}
+            sessionId="session-1"
+            initialAssistantOpen={true}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const tabDots = screen.getAllByTestId("tab-paper-color-dot");
+    expect(tabDots).toHaveLength(2);
+
+    const pillDots = screen.getAllByTestId("citation-paper-dot");
+    expect(pillDots).toHaveLength(2);
+    expect((pillDots[0] as HTMLElement).style.backgroundColor).toBe(
+      (tabDots[0] as HTMLElement).style.backgroundColor
+    );
+    expect((pillDots[1] as HTMLElement).style.backgroundColor).toBe(
+      (tabDots[1] as HTMLElement).style.backgroundColor
+    );
+
+    const pills = screen.getAllByTestId("concept-pill");
+    expect(pills[0].textContent).toContain("Attention ·");
+    expect(pills[0].textContent).toContain("Self-Attention");
+    expect(pills[1].textContent).toContain("BERT");
+    expect(pills[1].textContent).not.toContain("Page 9");
+
+    // Clicking pill for doc-2 switches active tab, sets page 9 (not clamped to doc-1's 5), and highlights bbox
+    fireEvent.click(pills[1]);
+    const readerState = useReaderStore.getState();
+    expect(readerState.activeDocumentId).toBe("doc-2");
+    expect(readerState.currentPage).toBe(9);
+    expect(readerState.activeBbox).toEqual([0.15, 0.25, 0.85, 0.35, 9]);
+  });
 });

@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { sessionsApi } from "../api/sessionsApi";
@@ -93,6 +93,12 @@ function renderWithClient(ui: React.ReactElement) {
 }
 
 describe("SessionsManagerPage (/sessions)", () => {
+  beforeAll(() => {
+    if (typeof window !== "undefined") {
+      window.HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue(null) as any;
+    }
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.spyOn(sessionsApi, "listSessions").mockResolvedValue({
@@ -594,5 +600,56 @@ describe("SessionsManagerPage (/sessions)", () => {
 
     const retryBtn = screen.getByTestId("sessions-retry-btn");
     expect(retryBtn).toBeInTheDocument();
+  });
+
+  it("13. omits draft_title and folder_name tag pills in Session column and mounts DashboardAmbientBackground", async () => {
+    vi.spyOn(sessionsApi, "listSessions").mockResolvedValue({
+      data: [
+        {
+          id: "s-writing-pill",
+          title: "Writing Session Without Pill",
+          document_count: 1,
+          active_tab: "draft",
+          is_archived: false,
+          workspace_type: "writing",
+          draft_id: "d-1",
+          draft_title: "Hidden Draft Pill",
+          created_at: "2026-11-10T10:00:00Z",
+          updated_at: "2026-11-10T10:00:00Z",
+          message_count: 2,
+        },
+        {
+          id: "s-graph-pill",
+          title: "Graph Session Without Pill",
+          document_count: 2,
+          active_tab: "graph",
+          is_archived: false,
+          workspace_type: "graph",
+          folder_id: "f-1",
+          folder_name: "Hidden Folder Pill",
+          created_at: "2026-11-10T11:00:00Z",
+          updated_at: "2026-11-10T11:00:00Z",
+          message_count: 1,
+        },
+      ],
+      meta: {
+        total: 2,
+        page: 1,
+        per_page: 15,
+        total_pages: 1,
+        request_id: "req-pills",
+        timestamp: "2026-11-10T11:00:00Z",
+      },
+      links: { first: "", prev: null, self: "", next: null, last: "" },
+    });
+
+    renderWithClient(<SessionsManagerPage />);
+
+    expect(await screen.findByText("Writing Session Without Pill")).toBeInTheDocument();
+    expect(screen.getByText("Graph Session Without Pill")).toBeInTheDocument();
+    expect(screen.queryByText("Hidden Draft Pill")).not.toBeInTheDocument();
+    expect(screen.queryByText("Hidden Folder Pill")).not.toBeInTheDocument();
+    expect(screen.getByTestId("dashboard-ambient-bg")).toBeInTheDocument();
+    expect(screen.getByTestId("dashboard-celestial-beam")).toBeInTheDocument();
   });
 });

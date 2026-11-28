@@ -219,7 +219,7 @@ export function PaperInspectionDrawer({
           <span className="text-xs font-semibold text-ink dark:text-zinc-100 font-anthropic-serif">
             Chi tiết Thực thể / Khái niệm
           </span>
-          <span className="px-2 py-0.5 rounded text-[10px] font-mono font-medium uppercase tracking-wider bg-[#e8e4dc] dark:bg-[#2e2b26] text-ink dark:text-zinc-300">
+          <span className="px-2 py-0.5 rounded text-[10px] font-sans font-medium uppercase tracking-wider bg-[#e8e4dc] dark:bg-[#2e2b26] text-ink dark:text-zinc-300">
             {node.type}
           </span>
           {node.community_label && (
@@ -252,7 +252,7 @@ export function PaperInspectionDrawer({
                 <span>{year}</span>
               </div>
             )}
-            <div className="flex items-center gap-1 font-mono">
+            <div className="flex items-center gap-1 font-sans tabular-nums">
               <GitFork className="w-3 h-3" />
               <span>{citations} citations</span>
             </div>
@@ -299,7 +299,7 @@ export function PaperInspectionDrawer({
                       {f.prerequisites.map((p, pIdx) => (
                         <span
                           key={pIdx}
-                          className="px-1.5 py-0.2 rounded bg-[#ece8df] dark:bg-[#282622] text-ink dark:text-zinc-300 font-mono"
+                          className="px-1.5 py-0.2 rounded bg-[#ece8df] dark:bg-[#282622] text-ink dark:text-zinc-300 font-sans"
                         >
                           {p}
                         </span>
@@ -332,8 +332,8 @@ export function PaperInspectionDrawer({
                   {benchmarks.map((b, idx) => (
                     <tr key={idx} className="hover:bg-[#faf8f4] dark:hover:bg-[#25231f]">
                       <td className="py-1.5 px-2.5 text-ink dark:text-zinc-200 font-medium">{b.dataset}</td>
-                      <td className="py-1.5 px-2.5 text-muted dark:text-zinc-400 font-mono text-[10px]">{b.metric}</td>
-                      <td className="py-1.5 px-2.5 text-right font-mono font-semibold text-[#c15f3e] dark:text-amber-500">
+                      <td className="py-1.5 px-2.5 text-muted dark:text-zinc-400 font-sans text-[10px]">{b.metric}</td>
+                      <td className="py-1.5 px-2.5 text-right font-sans tabular-nums font-semibold text-[#c15f3e] dark:text-amber-500">
                         {b.score}
                         {b.unit ? ` ${b.unit}` : ""}
                       </td>
@@ -369,7 +369,7 @@ export function PaperInspectionDrawer({
                     <span className="truncate pr-2 font-medium text-ink dark:text-zinc-200">
                       {p.label}
                     </span>
-                    <span className="text-[10px] text-muted font-mono">{p.type}</span>
+                    <span className="text-[10px] text-muted font-sans">{p.type}</span>
                   </button>
                 ))}
               </div>

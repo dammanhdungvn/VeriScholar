@@ -30,10 +30,17 @@ from api.schemas.session import (
     SessionChatMessageRequest,
     SessionCreateRequest,
     SessionHistoryEnvelope,
+    SessionHubEnvelope,
     SessionIngestReferencesRequest,
     SessionReferenceIngestEnvelope,
     SessionReferenceIngestResponseData,
     SessionSingleEnvelope,
+    SessionThreadCreateRequest,
+    SessionThreadListEnvelope,
+    SessionThreadSingleEnvelope,
+    SessionThreadUpdateRequest,
+    SessionTranslateEnvelope,
+    SessionTranslateRequest,
     SessionTurnListEnvelope,
     SessionUpdateMetadataRequest,
     SessionUpdateViewportRequest,
@@ -313,6 +320,8 @@ theo định dạng Server-Sent Events (`text/event-stream`).
     các bài trong phiên) hoặc `"active_paper"` (chỉ bài báo đang mở).
   - `interactive_response` (dict, Tùy chọn): Dữ liệu phản hồi tùy chọn khi người dùng tương tác
     với thẻ chẩn đoán (`persona_id`, `quiz_answers`, `action_id`) từ AT-CoT Options.
+  - `feedback_context` (object, Tùy chọn): Ngữ cảnh phản hồi tiêu cực (`category`, `details`,
+    `reference_message_id`) chỉ đưa vào system prompt cho lượt thử lại, không lưu vào câu hỏi.
 
 📤 **Đầu ra & Cấu trúc Luồng Sự kiện SSE chuẩn SOTA (`text/event-stream`):**
 Mọi sự kiện SSE được định danh tuần tự bằng `id: <seq_id>`:
@@ -353,7 +362,7 @@ toàn bộ câu hỏi, câu trả lời, và danh sách trích dẫn dẫn chứ
 
 📤 **Đầu ra & Dữ liệu phản hồi:**
 - `HTTP 200 OK`: `SessionTurnListEnvelope` chứa danh sách các lượt hỏi đáp theo thứ tự thời
-  gian tăng dần kèm đầy đủ trích dẫn và toạ độ Bounding Boxes.
+  gian tăng dần kèm đầy đủ trích dẫn, toạ độ Bounding Boxes, và trạng thái phản hồi `feedback`.
 
 🤖 **Chỉ dẫn tự động hóa cho AI Agent:**
 Gọi endpoint này để nạp lại toàn bộ ngữ cảnh hội thoại trước đó khi tiếp tục phiên làm việc
@@ -494,6 +503,14 @@ async def list_sessions(
     ),
     draft_id: UUID | None = Query(None, description="Lọc theo UUID bản thảo liên kết"),
     folder_id: UUID | None = Query(None, description="Lọc theo UUID thư mục liên kết"),
+    document_id: UUID | None = Query(None, description="Filter sessions containing this document"),
+    top_level_only: bool = Query(
+        False,
+        description=(
+            "Return only top-level Reading and deduplicated Writing projects "
+            "(excludes Graph threads)"
+        ),
+    ),
     current_user: UserModel = Depends(get_current_user),
     session_service: SessionService = Depends(get_session_service),
 ) -> SessionHistoryEnvelope:
@@ -508,6 +525,8 @@ async def list_sessions(
         workspace_type=workspace_type,
         draft_id=draft_id,
         folder_id=folder_id,
+        document_id=document_id,
+        top_level_only=top_level_only,
     )
     total_pages = (total + per_page - 1) // per_page if total > 0 else 0
 
@@ -528,6 +547,59 @@ async def list_sessions(
         last=f"/api/v1/sessions?page={max(1, total_pages)}&per_page={per_page}",
     )
     return SessionHistoryEnvelope(data=items, meta=meta, links=links)
+
+
+# ==============================================================================
+# 46b. GET /api/v1/sessions/hub (Project -> Sub-threads Accordion Hub)
+# ==============================================================================
+@router.get(
+    "/hub",
+    response_model=SessionHubEnvelope,
+    summary="List top-level Projects with nested sub-threads for /sessions Hub",
+    responses={200: {"description": "Paginated list of Projects and their child sub-threads."}},
+)
+async def list_sessions_hub(
+    page: int = Query(1, ge=1, description="1-indexed page number"),
+    per_page: int = Query(20, ge=1, le=100, description="Items per page"),
+    include_archived: bool = Query(False, description="Include archived sessions"),
+    archived_only: bool = Query(False, description="Only return archived sessions"),
+    q: str | None = Query(
+        None, description="Search project titles, paper titles, and thread titles"
+    ),
+    workspace_type: Literal["all", "reading", "writing", "graph"] = Query(
+        "all", description="Filter by workspace type"
+    ),
+    current_user: UserModel = Depends(get_current_user),
+    session_service: SessionService = Depends(get_session_service),
+) -> SessionHubEnvelope:
+    """List top-level Reading, Writing, and Graph Scope projects with nested sub-threads."""
+    items, total = await session_service.list_sessions_hub(
+        user_id=current_user.id,
+        workspace_type=workspace_type,
+        include_archived=include_archived,
+        archived_only=archived_only,
+        query=q,
+        page=page,
+        per_page=per_page,
+    )
+    total_pages = (total + per_page - 1) // per_page if total > 0 else 0
+    base_url = f"/api/v1/sessions/hub?page={page}&per_page={per_page}"
+    meta = PaginationMeta(
+        total=total,
+        page=page,
+        per_page=per_page,
+        total_pages=total_pages,
+    )
+    links = PaginationLinks(
+        first=f"/api/v1/sessions/hub?page=1&per_page={per_page}",
+        prev=f"/api/v1/sessions/hub?page={page - 1}&per_page={per_page}" if page > 1 else None,
+        self=base_url,
+        next=f"/api/v1/sessions/hub?page={page + 1}&per_page={per_page}"
+        if page < total_pages
+        else None,
+        last=f"/api/v1/sessions/hub?page={max(1, total_pages)}&per_page={per_page}",
+    )
+    return SessionHubEnvelope(data=items, meta=meta, links=links)
 
 
 # ==============================================================================
@@ -627,13 +699,143 @@ async def batch_archive_sessions(
 async def get_session(
     id: UUID,
     response: Response,
+    thread_id: UUID | None = Query(None, description="Optional sub-thread UUID filter"),
     current_user: UserModel = Depends(get_current_user),
     session_service: SessionService = Depends(get_session_service),
 ) -> SessionSingleEnvelope:
     """Restore complete state of a research session (Snapshot, Tabs, Viewport)."""
-    data = await session_service.get_session_detail(session_id=id, user_id=current_user.id)
+    data = await session_service.get_session_detail(
+        session_id=id,
+        user_id=current_user.id,
+        thread_id=thread_id,
+    )
     response.headers["ETag"] = f'"v{data.version}"'
     return SessionSingleEnvelope(data=data, meta=ResponseMeta())
+
+
+# ==============================================================================
+# 47b. Sub-thread CRUD & Selection Translate for Reading Projects
+# ==============================================================================
+@router.get(
+    "/{session_id}/threads",
+    response_model=SessionThreadListEnvelope,
+    summary="List conversation sub-threads for a Reading Project session",
+    responses={
+        200: {"description": "Ordered list of sub-threads in this Reading Project."},
+        404: {"model": ErrorResponse, "description": "Session not found."},
+    },
+)
+async def list_session_threads(
+    session_id: UUID,
+    current_user: UserModel = Depends(get_current_user),
+    session_service: SessionService = Depends(get_session_service),
+) -> SessionThreadListEnvelope:
+    """List conversation sub-threads for a Reading Project, lazily backfilling legacy turns."""
+    threads = await session_service.list_threads(
+        session_id=session_id,
+        user_id=current_user.id,
+    )
+    return SessionThreadListEnvelope(data=threads, meta=ResponseMeta())
+
+
+@router.post(
+    "/{session_id}/threads",
+    status_code=status.HTTP_201_CREATED,
+    response_model=SessionThreadSingleEnvelope,
+    summary="Create a new conversation sub-thread in a Reading Project",
+    responses={
+        201: {"description": "Sub-thread created."},
+        404: {"model": ErrorResponse, "description": "Session not found."},
+    },
+)
+async def create_session_thread(
+    session_id: UUID,
+    payload: SessionThreadCreateRequest | None = None,
+    current_user: UserModel = Depends(get_current_user),
+    session_service: SessionService = Depends(get_session_service),
+) -> SessionThreadSingleEnvelope:
+    """Create a fresh sub-thread inside a Reading Project session."""
+    title = payload.title if payload else None
+    thread = await session_service.create_thread(
+        session_id=session_id,
+        user_id=current_user.id,
+        title=title,
+    )
+    return SessionThreadSingleEnvelope(data=thread, meta=ResponseMeta())
+
+
+@router.patch(
+    "/{session_id}/threads/{thread_id}",
+    response_model=SessionThreadSingleEnvelope,
+    summary="Rename a conversation sub-thread in a Reading Project",
+    responses={
+        200: {"description": "Sub-thread updated."},
+        404: {"model": ErrorResponse, "description": "Session or thread not found."},
+    },
+)
+async def update_session_thread(
+    session_id: UUID,
+    thread_id: UUID,
+    payload: SessionThreadUpdateRequest,
+    current_user: UserModel = Depends(get_current_user),
+    session_service: SessionService = Depends(get_session_service),
+) -> SessionThreadSingleEnvelope:
+    """Rename an existing sub-thread inside a Reading Project session."""
+    thread = await session_service.update_thread(
+        session_id=session_id,
+        thread_id=thread_id,
+        user_id=current_user.id,
+        title=payload.title,
+    )
+    return SessionThreadSingleEnvelope(data=thread, meta=ResponseMeta())
+
+
+@router.delete(
+    "/{session_id}/threads/{thread_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a conversation sub-thread in a Reading Project",
+    responses={
+        204: {"description": "Sub-thread deleted."},
+        404: {"model": ErrorResponse, "description": "Session or thread not found."},
+    },
+)
+async def delete_session_thread(
+    session_id: UUID,
+    thread_id: UUID,
+    current_user: UserModel = Depends(get_current_user),
+    session_service: SessionService = Depends(get_session_service),
+) -> Response:
+    """Delete a sub-thread and its turns from a Reading Project session."""
+    await session_service.delete_thread(
+        session_id=session_id,
+        thread_id=thread_id,
+        user_id=current_user.id,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{session_id}/translate",
+    response_model=SessionTranslateEnvelope,
+    summary="Translate selected academic excerpt into target_language via gpt-6-luna",
+    responses={
+        200: {"description": "Translated passage preserving technical terms."},
+        404: {"model": ErrorResponse, "description": "Session not found."},
+    },
+)
+async def translate_session_selection(
+    session_id: UUID,
+    payload: SessionTranslateRequest,
+    current_user: UserModel = Depends(get_current_user),
+    session_service: SessionService = Depends(get_session_service),
+) -> SessionTranslateEnvelope:
+    """Translate a selected academic passage preserving English technical terms in parentheses."""
+    result = await session_service.translate_selection(
+        session_id=session_id,
+        user_id=current_user.id,
+        payload=payload,
+    )
+    return SessionTranslateEnvelope(data=result, meta=ResponseMeta())
 
 
 # ==============================================================================
@@ -838,6 +1040,10 @@ async def add_document_to_session(
             "model": ErrorResponse,
             "description": "Phiên hoặc tài liệu không tồn tại trong phiên.",
         },
+        409: {
+            "model": ErrorResponse,
+            "description": "Không thể gỡ bài báo cuối cùng còn lại trong phiên đọc.",
+        },
     },
 )
 async def remove_document_from_session(
@@ -880,6 +1086,7 @@ async def post_session_message(
     id: UUID,
     payload: SessionChatMessageRequest,
     request: Request,
+    thread_id: UUID | None = Query(None, description="Optional sub-thread UUID"),
     last_event_id: str | None = Header(
         None,
         alias="Last-Event-ID",
@@ -889,11 +1096,22 @@ async def post_session_message(
     chat_service: SessionChatService = Depends(get_session_chat_service),
 ) -> StreamingResponse:
     """Stream chat Q&A using Cross-Document Context Namespacing, Reasoning, and Disconnect Guard."""
+    if payload.thread_id is None and thread_id is not None:
+        payload.thread_id = thread_id
     request_id = (
         (getattr(request.state, "request_id", None) if request else None)
         or (request.headers.get("x-request-id") if request else None)
         or str(uuid4())
     )
+    stream_kwargs = {}
+    if getattr(payload, "attachment_ids", None):
+        from api.services.chat_attachment_service import ChatAttachmentService
+
+        stream_kwargs[
+            "preloaded_image_inputs"
+        ] = await ChatAttachmentService().build_current_turn_image_inputs(
+            chat_service.db, current_user.id, payload.attachment_ids
+        )
     generator = chat_service.stream_chat(
         session_id=id,
         user_id=current_user.id,
@@ -901,6 +1119,7 @@ async def post_session_message(
         is_disconnected=request.is_disconnected,
         last_event_id=last_event_id,
         request_id=request_id,
+        **stream_kwargs,
     )
     return StreamingResponse(
         generator,
@@ -924,10 +1143,16 @@ async def post_session_message(
     description=SESSION_GET_MESSAGES_DESCRIPTION,
     responses={200: {"description": "Lịch sử hội thoại theo trình tự thời gian."}},
 )
+@router.get(
+    "/{id}/turns",
+    response_model=SessionTurnListEnvelope,
+    include_in_schema=False,
+)
 async def get_session_messages(
     id: UUID,
     page: int = Query(1, ge=1, description="Chỉ số trang (1-indexed)"),
     per_page: int = Query(50, ge=1, le=100, description="Số lượng lượt trên mỗi trang"),
+    thread_id: UUID | None = Query(None, description="Optional sub-thread UUID filter"),
     current_user: UserModel = Depends(get_current_user),
     chat_service: SessionChatService = Depends(get_session_chat_service),
 ) -> SessionTurnListEnvelope:
@@ -937,6 +1162,7 @@ async def get_session_messages(
         user_id=current_user.id,
         page=page,
         per_page=per_page,
+        thread_id=thread_id,
     )
     total_pages = (total + per_page - 1) // per_page if total > 0 else 0
     base_url = f"/api/v1/sessions/{id}/messages?page={page}&per_page={per_page}"
@@ -970,13 +1196,23 @@ async def get_session_messages(
     description=SESSION_DELETE_MESSAGES_DESCRIPTION,
     responses={204: {"description": "Đã xóa sạch lịch sử tin nhắn."}},
 )
+@router.delete(
+    "/{id}/turns",
+    status_code=status.HTTP_204_NO_CONTENT,
+    include_in_schema=False,
+)
 async def delete_session_messages(
     id: UUID,
+    thread_id: UUID | None = Query(None, description="Optional sub-thread UUID filter"),
     current_user: UserModel = Depends(get_current_user),
     chat_service: SessionChatService = Depends(get_session_chat_service),
 ) -> Response:
     """Clear all conversation history in the session (Idempotent 204)."""
-    await chat_service.clear_messages(session_id=id, user_id=current_user.id)
+    await chat_service.clear_messages(
+        session_id=id,
+        user_id=current_user.id,
+        thread_id=thread_id,
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

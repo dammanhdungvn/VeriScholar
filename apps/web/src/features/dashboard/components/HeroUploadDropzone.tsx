@@ -184,7 +184,7 @@ export function HeroUploadDropzone({ onIngest }: HeroUploadDropzoneProps) {
                 >
                   {statusStage || "Đang xử lý..."}
                 </span>
-                <span className="font-mono font-semibold text-[#cc785c] shrink-0">
+                <span className="font-sans tabular-nums font-semibold text-[#cc785c] shrink-0">
                   {uploadProgress}%
                 </span>
               </div>

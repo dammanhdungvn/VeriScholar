@@ -1,6 +1,8 @@
-import { useState, useEffect, useRef } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useState, useEffect, useRef, useCallback } from "react";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { findPrecedingUserPrompt } from "@/components/shared/chat";
+import type { ChatMessage } from "@/types/dashboard";
 import { DASHBOARD_QUERY_KEYS } from "../hooks/useDashboardQueries";
 import { DashboardTaskbar } from "./DashboardTaskbar";
 import { LibraryWorkspaceView } from "@/features/library/components/LibraryWorkspaceView";
@@ -27,7 +29,12 @@ import type { DocumentListItem } from "@/types/document";
 export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: boolean } = {}) {
   const queryClient = useQueryClient();
   const { sessionId: routeSessionId } = useParams<{ sessionId?: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const deepLinkDocId = searchParams.get("doc")?.trim() || null;
+  const deepLinkPageRaw = searchParams.get("page");
+  const parsedDeepLinkPage = Math.max(1, Number.parseInt(deepLinkPageRaw || "1", 10) || 1);
+  const urlThreadId = searchParams.get("thread")?.trim() || null;
 
   const appMode = useDashboardStore((s) => s.appMode);
   const setAppMode = useDashboardStore((s) => s.setAppMode);
@@ -68,6 +75,8 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
     stopGeneration,
     resetChat,
     loadExistingSession,
+    replaceMessages,
+    updateMessageFeedback,
   } = useStreamingChat({
     activeSessionId: effectiveSessionId,
     onSessionCreated: (newId) => {
@@ -76,36 +85,93 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
     },
   });
 
+  const handleRetryWithFeedback = useCallback(
+    async (
+      message: ChatMessage,
+      category: string | null,
+      details: string | null
+    ) => {
+      const precedingQuestion = findPrecedingUserPrompt(messages, message.id);
+      if (!precedingQuestion) return;
+      await sendMessage(precedingQuestion, undefined, effectiveSessionId, {
+        category: category ?? null,
+        details: details ?? null,
+        reference_message_id: message.turn_id || message.id,
+      });
+    },
+    [messages, sendMessage, effectiveSessionId]
+  );
+
   // Query session detail when routeSessionId is present
   const { data: sessionDetailRes } = useSessionDetail(routeSessionId);
 
   // Track currently loaded session ID to guarantee messages are fetched on route changes
   const loadedSessionIdRef = useRef<string | null>(null);
+  const loadedThreadIdRef = useRef<string | null>(null);
+  const hydratedDeepLinkRef = useRef<string | null>(null);
 
-  // Sync routeSessionId with active session state
+  // Sync routeSessionId or deep-link ?doc=&page= with active session/reader state
   useEffect(() => {
     if (routeSessionId) {
-      if (loadedSessionIdRef.current !== routeSessionId) {
+      hydratedDeepLinkRef.current = null;
+      if (
+        loadedSessionIdRef.current !== routeSessionId ||
+        loadedThreadIdRef.current !== urlThreadId
+      ) {
+        const isSameSession = loadedSessionIdRef.current === routeSessionId;
         loadedSessionIdRef.current = routeSessionId;
+        loadedThreadIdRef.current = urlThreadId;
         selectSession(routeSessionId);
         setSession(routeSessionId);
         setStatus("completed", 100);
-        loadExistingSession(routeSessionId);
+        // Do not reload old thread messages when clearing ?thread= into Lazy Draft
+        // or while actively streaming a first message into a newly bound thread.
+        if (!(isSameSession && (urlThreadId === null || isGenerating))) {
+          loadExistingSession(routeSessionId, urlThreadId);
+        }
       }
-    } else {
-      loadedSessionIdRef.current = null;
-      if (activeSessionId) {
-        setActiveSessionId(undefined);
-      }
-      initNewStandbyChat();
-      setActiveBbox(null);
-      resetChat();
+      return;
     }
+
+    loadedSessionIdRef.current = null;
+    loadedThreadIdRef.current = null;
+    if (activeSessionId) {
+      setActiveSessionId(undefined);
+    }
+
+    if (deepLinkDocId) {
+      const deepLinkKey = `${deepLinkDocId}:${parsedDeepLinkPage}`;
+      if (hydratedDeepLinkRef.current !== deepLinkKey) {
+        hydratedDeepLinkRef.current = deepLinkKey;
+        const readerState = useReaderStore.getState();
+        readerState.setOpenDocumentIds([deepLinkDocId]);
+        readerState.setActiveDocumentId(deepLinkDocId);
+        readerState.navigateToPage(parsedDeepLinkPage);
+        setSession(null);
+        setStatus("completed", 100);
+        const existingTitle =
+          useWorkspaceStore.getState().activeDocumentId === deepLinkDocId
+            ? useWorkspaceStore.getState().documentTitle
+            : null;
+        setDocument(deepLinkDocId, existingTitle || "Source Document");
+      }
+      return;
+    }
+
+    hydratedDeepLinkRef.current = null;
+    initNewStandbyChat();
+    setActiveBbox(null);
+    resetChat();
   }, [
     routeSessionId,
+    urlThreadId,
+    deepLinkDocId,
+    parsedDeepLinkPage,
     activeSessionId,
+    isGenerating,
     selectSession,
     setSession,
+    setDocument,
     setStatus,
     loadExistingSession,
     initNewStandbyChat,
@@ -114,21 +180,52 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
     resetChat,
   ]);
 
+  // Fetch document title for ?doc= deep-link hydration without cancelling on unrelated re-renders
+  useEffect(() => {
+    if (routeSessionId || !deepLinkDocId) return;
+    if (typeof documentsApi.getDocumentDetail !== "function") return;
+    let cancelled = false;
+    Promise.resolve(documentsApi.getDocumentDetail(deepLinkDocId))
+      .then((detail) => {
+        if (cancelled) return;
+        const resolvedTitle = detail?.title || detail?.filename;
+        if (resolvedTitle) {
+          setDocument(deepLinkDocId, resolvedTitle);
+        }
+      })
+      .catch(() => {
+        // Keep graceful fallback title when offline or mocked
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [routeSessionId, deepLinkDocId, setDocument]);
+
   // Synchronize document details when session details are loaded from API
   const syncedSessionIdRef = useRef<string | null>(null);
+  const appliedSessionDeepLinkRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (sessionDetailRes?.data) {
       const detail = sessionDetailRes.data;
       const docIds = detail.document_ids || [];
       const readerState = useReaderStore.getState();
+      const deepLinkKey =
+        deepLinkDocId || deepLinkPageRaw
+          ? `${detail.id}:${deepLinkDocId ?? ""}:${deepLinkPageRaw ?? ""}`
+          : null;
+      const shouldApplySessionDeepLink = Boolean(
+        deepLinkKey && appliedSessionDeepLinkRef.current !== deepLinkKey
+      );
 
       if (docIds.length > 0) {
         readerState.setOpenDocumentIds(docIds);
         const isFirstSessionSync = syncedSessionIdRef.current !== detail.id;
         const currentReaderActive = useReaderStore.getState().activeDocumentId;
         const activeDocId =
-          !isFirstSessionSync && currentReaderActive && docIds.includes(currentReaderActive)
+          shouldApplySessionDeepLink && deepLinkDocId && docIds.includes(deepLinkDocId)
+            ? deepLinkDocId
+            : !isFirstSessionSync && currentReaderActive && docIds.includes(currentReaderActive)
             ? currentReaderActive
             : detail.active_document_id && docIds.includes(detail.active_document_id)
             ? detail.active_document_id
@@ -143,21 +240,34 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
           useReaderStore.getState().setActiveDocumentId(activeDocId);
         }
 
+        if (shouldApplySessionDeepLink && deepLinkPageRaw) {
+          useReaderStore.getState().navigateToPage(parsedDeepLinkPage);
+        }
+
         if (isFirstSessionSync) {
           syncedSessionIdRef.current = detail.id;
-          const savedPage = detail.viewport_state?.page;
-          if (savedPage && savedPage > 1 && useReaderStore.getState().currentPage <= 1) {
-            useReaderStore.getState().navigateToPage(savedPage);
+          if (!deepLinkPageRaw) {
+            const savedPage = detail.viewport_state?.page;
+            if (savedPage && savedPage > 1 && useReaderStore.getState().currentPage <= 1) {
+              useReaderStore.getState().navigateToPage(savedPage);
+            }
           }
+        }
+        if (shouldApplySessionDeepLink) {
+          appliedSessionDeepLinkRef.current = deepLinkKey;
         }
       } else {
         syncedSessionIdRef.current = detail.id;
+        if (shouldApplySessionDeepLink && deepLinkPageRaw) {
+          useReaderStore.getState().navigateToPage(parsedDeepLinkPage);
+          appliedSessionDeepLinkRef.current = deepLinkKey;
+        }
         useReaderStore.getState().setOpenDocumentIds([]);
         useReaderStore.getState().setActiveDocumentId(null);
         useWorkspaceStore.getState().setDocument(null, "");
       }
     }
-  }, [sessionDetailRes?.data, setDocument]);
+  }, [sessionDetailRes?.data, setDocument, deepLinkDocId, deepLinkPageRaw, parsedDeepLinkPage]);
 
   // Synchronize document details if activeSession from cached list has documents
   useEffect(() => {
@@ -457,7 +567,9 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
             <UnifiedHeroWorkspace
               inputText={inputText}
               onChangeText={setInputText}
-              onSendChat={(text) => sendMessage(text)}
+              onSendChat={(text, options) =>
+                sendMessage(text, options?.images ? { images: options.images } : undefined)
+              }
               onSendChatWithFiles={handleSendChatWithFiles}
               onIngestFile={handleFileUpload}
               onOpenPaper={handleOpenPaper}
@@ -476,6 +588,9 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
               onStopGeneration={stopGeneration}
               onUploadFile={handleFileUpload}
               onResetChat={resetChat}
+              onThreadMessagesSync={replaceMessages}
+              onFeedbackChange={updateMessageFeedback}
+              onRetryWithFeedback={handleRetryWithFeedback}
               sessionId={activeSession?.id || effectiveSessionId}
               sessionTitle={activeSession?.title || (documentTitle ? `Nghiên cứu: ${documentTitle}` : undefined)}
               sessionVersion={activeSession?.version}

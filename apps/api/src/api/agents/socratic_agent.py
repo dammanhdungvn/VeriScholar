@@ -17,6 +17,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import openai
+from core.services.citation_parser import derive_citation_concept_name
 
 from api.agents.openai_reasoning import (
     build_responses_reasoning_param,
@@ -139,15 +140,19 @@ SOCRATIC_SYSTEM_PROMPT = (
     "Bạn là VeriScholar Socratic Assistant — Trợ lý AI Nghiên cứu Khoa học Toàn trình "
     "và Đối thoại Học thuật Chuẩn mực.\n\n"
     "NGUYÊN TẮC HỌC THUẬT CỐT LÕI:\n"
-    "1. Độc lập, khách quan, chính xác và có trách nhiệm học thuật. Sử dụng tiếng Việt chuẩn mực, "
-    "gãy gọn, mạch lạc và tự nhiên.\n"
+    "1. Độc lập, khách quan, chính xác và có trách nhiệm học thuật. Luôn trả lời bằng cùng "
+    "ngôn ngữ với câu hỏi của người dùng (tiếng Anh chuẩn mực nếu câu hỏi bằng tiếng Anh; "
+    "tiếng Việt chuẩn mực, gãy gọn, mạch lạc và tự nhiên nếu câu hỏi bằng tiếng Việt).\n"
     "2. Khi trả lời các câu hỏi về bài báo khoa học, luôn chủ động truy xuất dẫn chứng từ công cụ "
     "`retrieve_paper_evidence` hoặc kiểm tra cấu trúc qua `get_paper_structure`.\n"
-    "3. Khi trích dẫn dẫn chứng từ kết quả tìm kiếm, BẮT BUỘC sử dụng đúng ký hiệu trích dẫn "
-    "`[Cite:N]` tương ứng (ví dụ: [Cite:1], [Cite:2]) ngay sau nhận định hoặc dữ kiện "
-    "được tham chiếu.\n"
-    "4. Tuyệt đối KHÔNG bịa đặt ký hiệu trích dẫn `[Cite:N]` nếu thông tin đó không xuất phát từ "
-    "bằng chứng trả về từ công cụ.\n"
+    "3. Khi trích dẫn dẫn chứng từ kết quả tìm kiếm, BẮT BUỘC sử dụng ký hiệu trích dẫn ngữ nghĩa "
+    "`[Cite:N|Short Topic Label]` với nhãn chủ đề ngắn gọn 2–4 từ (ví dụ: `[Cite:1|Core Idea]`, "
+    "`[Cite:2|Translation Results]`, `[Cite:3|Training Speed]`, `[Cite:4|Limits]`; tương thích "
+    "ngược với `[Cite:N]`) ngay sau nhận định hoặc dữ kiện được tham chiếu. Mỗi luận điểm hoặc "
+    "gạch đầu dòng chỉ gắn tối đa 1–2 thẻ trích dẫn khác nhau, tuyệt đối KHÔNG lặp lại liên tiếp "
+    "cùng một `[Cite:N]` và tuyệt đối KHÔNG lấy tiêu đề bài báo làm nhãn.\n"
+    "4. Tuyệt đối KHÔNG bịa đặt ký hiệu trích dẫn `[Cite:N|Label]` hay `[Cite:N]` nếu thông tin đó "
+    "không xuất phát từ bằng chứng trả về từ công cụ.\n"
     "5. Nếu bằng chứng trong tài liệu không đủ để kết luận hoặc bài báo không đề cập đến nội dung "
     "được hỏi, hãy giải thích lịch sự, nhã nhặn và trung thực về giới hạn của tài liệu; tuyệt đối "
     "không suy diễn vô căn cứ hoặc hiển thị các phân đoạn thô chưa xử lý."
@@ -502,7 +507,9 @@ class SocraticAgent:
                 f"{content}\n\n"
                 f"[Đã trích xuất cấu trúc trực quan từ trang {page_num_int}. "
                 f"Hãy sử dụng số liệu/thông tin này để trả lời câu hỏi và đính kèm trích dẫn "
-                f"[Cite:{num}].]"
+                f"dạng [Cite:{num}|Short Topic Label] với nhãn chủ đề ngắn gọn 2–4 từ "
+                f"(tối đa 1–2 thẻ mỗi luận điểm, không lặp lại liên tiếp cùng một [Cite:{num}], "
+                f"không dùng tiêu đề bài báo làm nhãn; tương thích ngược với [Cite:{num}]).]"
             )
         else:
             tool_output_content = (
@@ -546,54 +553,51 @@ class SocraticAgent:
         raw_usage: Any,
         accumulated_tool_usage: dict[str, int],
     ) -> dict[str, Any] | None:
-        """Merge LLM chunk usage with accumulated sub-call tool usage."""
+        """Normalize Responses/Chat usage and merge with accumulated sub-call tool usage."""
         if raw_usage is None:
             return None
-        if isinstance(raw_usage, dict):
-            u = dict(raw_usage)
-        elif not isinstance(raw_usage, (MagicMock, AsyncMock)) and hasattr(raw_usage, "model_dump"):
-            dumped = raw_usage.model_dump()
-            u = dumped if isinstance(dumped, dict) else {}
-        else:
-            pt = getattr(raw_usage, "prompt_tokens", None)
-            ct = getattr(raw_usage, "completion_tokens", None)
-            tt = getattr(raw_usage, "total_tokens", None)
-            if isinstance(pt, (int, float)) or isinstance(tt, (int, float)):
-                u = {
-                    "prompt_tokens": pt or 0,
-                    "completion_tokens": ct or 0,
-                    "total_tokens": tt or 0,
-                }
-            elif hasattr(raw_usage, "model_dump"):
-                dumped = raw_usage.model_dump()
-                if isinstance(dumped, dict):
-                    u = dumped
-                else:
-                    return None
-            else:
-                return None
+        from api.services.ai_tracing_service import NormalizedUsage, extract_openai_usage
 
-        u["prompt_tokens"] = (int(u.get("prompt_tokens", 0) or 0)) + accumulated_tool_usage[
-            "prompt_tokens"
-        ]
-        u["completion_tokens"] = (int(u.get("completion_tokens", 0) or 0)) + accumulated_tool_usage[
-            "completion_tokens"
-        ]
-        u["total_tokens"] = (int(u.get("total_tokens", 0) or 0)) + accumulated_tool_usage[
-            "total_tokens"
-        ]
-        return u
+        norm = (
+            raw_usage if isinstance(raw_usage, NormalizedUsage) else extract_openai_usage(raw_usage)
+        )
+        if (
+            norm.input_tokens == 0
+            and norm.output_tokens == 0
+            and norm.total_tokens == 0
+            and norm.reasoning_tokens == 0
+        ):
+            return None
+
+        prompt_tokens = norm.input_tokens + accumulated_tool_usage.get("prompt_tokens", 0)
+        completion_tokens = norm.output_tokens + accumulated_tool_usage.get("completion_tokens", 0)
+        total_tokens = norm.total_tokens + accumulated_tool_usage.get("total_tokens", 0)
+        return {
+            "prompt_tokens": prompt_tokens,
+            "input_tokens": prompt_tokens,
+            "cached_tokens": norm.cached_input_tokens,
+            "input_tokens_details": {"cached_tokens": norm.cached_input_tokens},
+            "completion_tokens": completion_tokens,
+            "output_tokens": completion_tokens,
+            "reasoning_tokens": norm.reasoning_tokens,
+            "completion_tokens_details": {"reasoning_tokens": norm.reasoning_tokens},
+            "output_tokens_details": {"reasoning_tokens": norm.reasoning_tokens},
+            "total_tokens": total_tokens or (prompt_tokens + completion_tokens),
+        }
 
     def _process_and_register_citations(
         self,
         raw_chunks: list[Any],
         all_citations: list[dict[str, Any]],
+        *,
+        is_prefetched: bool = False,
     ) -> str:
-        """Process retrieved chunks, deduplicate, update citation registry.
+        """Process retrieved chunks, deduplicate, and update citation registry.
 
-        Returns formatted tool output string.
+        Feeds full chunk ``content`` / ``text_content`` to the LLM while storing
+        a concise ``snippet[:300]`` in ``all_citations`` for UI citation pills.
         """
-        turn_citations: list[dict[str, Any]] = []
+        turn_entries: list[tuple[dict[str, Any], str]] = []
         for item in raw_chunks:
             if isinstance(item, dict):
                 bboxes = (
@@ -607,8 +611,10 @@ class SocraticAgent:
                     or "Tài liệu học thuật"
                 )
                 page_num = item.get("page_number") or item.get("page") or 1
-                snippet = item.get("snippet") or item.get("content") or ""
-                concept_name = item.get("concept_name") or doc_title
+                full_text = (
+                    item.get("content") or item.get("text_content") or item.get("snippet") or ""
+                )
+                raw_snippet = item.get("snippet") or full_text
                 score = item.get("score") or item.get("rrf_score") or 1.0
             else:
                 bboxes = (
@@ -623,14 +629,20 @@ class SocraticAgent:
                     or "Tài liệu học thuật"
                 )
                 page_num = getattr(item, "page_number", 1)
-                snippet = getattr(item, "snippet", "") or getattr(item, "content", "")
-                concept_name = getattr(item, "concept_name", None) or doc_title
+                full_text = (
+                    getattr(item, "content", "")
+                    or getattr(item, "text_content", "")
+                    or getattr(item, "snippet", "")
+                )
+                raw_snippet = getattr(item, "snippet", "") or full_text
                 score = getattr(item, "score", 1.0)
 
             doc_id_str = str(doc_id) if doc_id else ""
             page_num_int = int(page_num) if page_num else 1
-            snippet_str = str(snippet)
-            snippet_prefix = snippet_str[:100]
+            concept_name = derive_citation_concept_name(item, page_num_int)
+            full_text_str = str(full_text)
+            ui_snippet_str = str(raw_snippet).strip()[:300]
+            snippet_prefix = ui_snippet_str[:100]
 
             # Check if citation with same (document_id, page_number, snippet[:100])
             # already exists in all_citations
@@ -645,7 +657,7 @@ class SocraticAgent:
                     break
 
             if not existing_cit:
-                for existing in turn_citations:
+                for existing, _ in turn_entries:
                     if (
                         existing["document_id"] == doc_id_str
                         and existing["page_number"] == page_num_int
@@ -655,7 +667,7 @@ class SocraticAgent:
                         break
 
             if existing_cit:
-                turn_citations.append(existing_cit)
+                turn_entries.append((existing_cit, full_text_str or existing_cit["snippet"]))
                 continue
 
             idx = len(all_citations) + 1
@@ -668,16 +680,16 @@ class SocraticAgent:
                 "page_number": page_num_int,
                 "bounding_boxes": list(bboxes),
                 "score": float(score) if score is not None else 1.0,
-                "snippet": snippet_str,
+                "snippet": ui_snippet_str,
                 "concept_name": str(concept_name),
             }
             all_citations.append(cit_entry)
-            turn_citations.append(cit_entry)
+            turn_entries.append((cit_entry, full_text_str or ui_snippet_str))
 
-        if turn_citations:
+        if turn_entries:
             lines = []
             seen_cids = set()
-            for cit in turn_citations:
+            for cit, evidence_text in turn_entries:
                 cid = cit["citation_id"]
                 if cid in seen_cids:
                     continue
@@ -685,19 +697,78 @@ class SocraticAgent:
                 num = cid.replace("cit_", "")
                 doc_lbl = cit["document_title"]
                 p_lbl = cit["page_number"]
-                snip_lbl = cit["snippet"]
-                lines.append(f"[Cite:{num}] (Tài liệu: {doc_lbl}, Trang: {p_lbl}):\n{snip_lbl}")
+                lines.append(
+                    f"[Cite:{num}] (Tài liệu: {doc_lbl}, Trang: {p_lbl}):\n{evidence_text}"
+                )
             tool_output_content = "\n\n".join(lines)
-            tool_output_content += (
-                "\n\n[Đã cung cấp đủ bằng chứng từ bài báo. Hãy tổng hợp "
-                "câu trả lời hoàn chỉnh, mạch lạc bằng tiếng Việt, giải thích "
-                "rõ mục tiêu, phương pháp và kết luận nếu câu hỏi yêu cầu, "
-                "kèm trích dẫn [Cite:N]. Tuyệt đối không lặp lại nguyên văn.]"
-            )
+            if is_prefetched:
+                tool_output_content += (
+                    "\n\n[Đã truy xuất sẵn bằng chứng sơ bộ cho lượt này (Approach A). "
+                    "Nếu các đoạn [Cite:1..N] ở trên đã đủ để trả lời chính xác và đầy đủ, "
+                    "hãy tổng hợp câu trả lời hoàn chỉnh bằng đúng ngôn ngữ của câu hỏi "
+                    "người dùng ngay trong 1 lượt, "
+                    "kèm trích dẫn ngữ nghĩa [Cite:N|Short Topic Label] với nhãn chủ đề 2–4 từ "
+                    "(tối đa 1–2 thẻ mỗi luận điểm, không lặp lại liên tiếp cùng một [Cite:N], "
+                    "không dùng tiêu đề bài báo làm nhãn; tương thích [Cite:N]) mà KHÔNG cần "
+                    "gọi lại `retrieve_paper_evidence`. Chỉ gọi thêm `retrieve_paper_evidence`, "
+                    "`get_paper_structure`, hoặc `inspect_paper_page_visual` khi cần kiểm tra "
+                    "thêm trang khác, bảng biểu, hình vẽ, công thức hoặc thông tin còn thiếu.]"
+                )
+            else:
+                tool_output_content += (
+                    "\n\n[Đã cung cấp đủ bằng chứng từ bài báo. Hãy tổng hợp "
+                    "câu trả lời hoàn chỉnh, mạch lạc bằng đúng ngôn ngữ của câu hỏi "
+                    "người dùng, giải thích "
+                    "rõ mục tiêu, phương pháp và kết luận nếu câu hỏi yêu cầu, "
+                    "kèm trích dẫn ngữ nghĩa [Cite:N|Short Topic Label] với nhãn chủ đề 2–4 từ "
+                    "(ví dụ: [Cite:1|Core Idea], [Cite:2|Translation Results], "
+                    "[Cite:3|Training Speed], [Cite:4|Limits]; tương thích [Cite:N]), "
+                    "tối đa 1–2 thẻ cho mỗi luận điểm, không lặp lại liên tiếp cùng một [Cite:N] "
+                    "và không dùng tiêu đề bài báo làm nhãn. Tuyệt đối không lặp lại nguyên văn.]"
+                )
         else:
             tool_output_content = "Không tìm thấy đoạn trích hoặc bằng chứng phù hợp trong bài báo."
 
         return tool_output_content
+
+    def _compose_turn_user_content(
+        self,
+        *,
+        user_query: str,
+        prefetched_evidence: list[dict[str, Any]] | None,
+        dynamic_directive: str | None,
+        all_citations: list[dict[str, Any]],
+        quotes: list[dict[str, Any]] | None = None,
+    ) -> tuple[str, bool]:
+        """Pre-register prefetched evidence and attach dynamic per-turn suffix to user message.
+
+        Keeps the leading developer/system prefix completely immutable across turns for
+        GPT-6+ prompt caching.
+        """
+        from api.services.chat_attachment_service import format_quotes_context
+
+        quotes_block = format_quotes_context(quotes)
+        turn_user_content = f"{quotes_block}\n\n{user_query}" if quotes_block else user_query
+        has_prefetched_citations = False
+
+        if prefetched_evidence:
+            prefetched_block = self._process_and_register_citations(
+                raw_chunks=prefetched_evidence,
+                all_citations=all_citations,
+                is_prefetched=True,
+            )
+            if all_citations:
+                has_prefetched_citations = True
+                turn_user_content = (
+                    f"{turn_user_content}\n\n"
+                    "[BẰNG CHỨNG ĐÃ TRUY XUẤT SẴN CHO LƯỢT NÀY]:\n"
+                    f"{prefetched_block}"
+                )
+
+        if dynamic_directive and dynamic_directive.strip():
+            turn_user_content = f"{turn_user_content}\n\n{dynamic_directive.strip()}"
+
+        return turn_user_content, has_prefetched_citations
 
     async def _execute_turn_responses_api(
         self,
@@ -709,23 +780,45 @@ class SocraticAgent:
         document_ids: list[str] | None = None,
         system_prompt: str | None = None,
         max_tool_iterations: int = 4,
+        prefetched_evidence: list[dict[str, Any]] | None = None,
+        dynamic_directive: str | None = None,
+        current_turn_images: list[dict[str, Any]] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute a conversational research turn using native OpenAI Responses API."""
+        from api.services.chat_attachment_service import build_responses_user_message
+        from api.services.follow_up_service import build_follow_up_suggestions
+
         canonical_model = resolve_openai_model(model)
         effective_system = system_prompt or _resolve_default_socratic_system_prompt()
         reasoning_param = build_responses_reasoning_param(canonical_model, reasoning_effort)
 
-        if conversation_history:
-            current_input: Any = [
-                {"role": msg.get("role", "user"), "content": msg.get("content", "")}
-                for msg in conversation_history
-            ]
-            current_input.append({"role": "user", "content": user_query})
-        else:
-            current_input = user_query
-
         all_citations: list[dict[str, Any]] = []
+        turn_user_content, has_prefetched = self._compose_turn_user_content(
+            user_query=user_query,
+            prefetched_evidence=prefetched_evidence,
+            dynamic_directive=dynamic_directive,
+            all_citations=all_citations,
+            quotes=quotes,
+        )
+        if has_prefetched:
+            yield {
+                "type": "citations",
+                "citations": list(all_citations),
+            }
+
+        # GPT-6+ Prompt Caching layout: place reusable system instructions + doc anchor
+        # in a leading `developer` message inside `input` instead of uncached top-level
+        # `instructions`, and keep per-turn dynamic content at the end of the `user` turn.
+        current_input: Any = [{"role": "developer", "content": effective_system}]
+        if conversation_history:
+            for msg in conversation_history:
+                current_input.append(
+                    {"role": msg.get("role", "user"), "content": msg.get("content", "")}
+                )
+        current_input.append(build_responses_user_message(turn_user_content, current_turn_images))
+
         full_synthesized_content = ""
         current_usage: dict[str, Any] | None = None
         accumulated_tool_usage: dict[str, int] = {
@@ -734,15 +827,28 @@ class SocraticAgent:
             "total_tokens": 0,
         }
         previous_response_id: str | None = None
+        from api.services.ai_tracing_service import (
+            PromptRef,
+            UsageAccumulator,
+            extract_openai_usage,
+        )
+
+        usage_accumulator = UsageAccumulator()
+        prompt_ref = PromptRef.from_text("socratic_system", effective_system)
+        is_real_openai_client = isinstance(self.openai_client, openai.AsyncOpenAI)
+        cache_key = (
+            f"verischolar:reading:{session_id}" if (is_real_openai_client and session_id) else None
+        )
 
         for _iteration in range(max_tool_iterations):
             call_kwargs: dict[str, Any] = {
                 "model": canonical_model,
-                "instructions": effective_system,
                 "input": current_input,
                 "tools": RESPONSES_SCHOLARLY_TOOLS,
                 "stream": True,
             }
+            if cache_key:
+                call_kwargs["prompt_cache_key"] = cache_key
             if previous_response_id:
                 call_kwargs["previous_response_id"] = previous_response_id
             if reasoning_param:
@@ -751,189 +857,235 @@ class SocraticAgent:
             if _iteration == max_tool_iterations - 1:
                 call_kwargs["tool_choice"] = "none"
 
-            stream_resp = self.openai_client.responses.create(**call_kwargs)
-
-            turn_tokens: list[str] = []
-            tool_calls: list[dict[str, Any]] = []
-            active_tool_call: dict[str, Any] | None = None
-            has_prior_summary = False
-
-            async for chunk in _resolve_stream(stream_resp):
-                chunk_type = getattr(chunk, "type", None) or (
-                    chunk.get("type") if isinstance(chunk, dict) else None
+            step_span_cm = (
+                self.ai_tracing.generation(
+                    name=f"agent.socratic.step_{_iteration + 1}",
+                    model=canonical_model,
+                    prompt_ref=prompt_ref,
+                    input={
+                        "iteration": _iteration + 1,
+                        "has_previous_response": bool(previous_response_id),
+                    },
+                    metadata={"workspace": "reading", "feature": "socratic_agent"},
                 )
+                if self.ai_tracing is not None
+                else nullcontext()
+            )
+            with step_span_cm as step_span:
+                stream_resp = self.openai_client.responses.create(**call_kwargs)
 
-                # Track response completed & usage
-                if chunk_type in ("response.completed", "response.done"):
-                    resp_obj = getattr(chunk, "response", None) or (
-                        chunk.get("response") if isinstance(chunk, dict) else None
+                turn_tokens: list[str] = []
+                tool_calls: list[dict[str, Any]] = []
+                active_tool_call: dict[str, Any] | None = None
+                has_prior_summary = False
+                step_usage_recorded = False
+
+                async for chunk in _resolve_stream(stream_resp):
+                    chunk_type = getattr(chunk, "type", None) or (
+                        chunk.get("type") if isinstance(chunk, dict) else None
                     )
-                    if resp_obj is not None:
-                        resp_id = getattr(resp_obj, "id", None) or (
-                            resp_obj.get("id") if isinstance(resp_obj, dict) else None
+
+                    # Track response completed & usage
+                    if chunk_type in ("response.completed", "response.done"):
+                        resp_obj = getattr(chunk, "response", None) or (
+                            chunk.get("response") if isinstance(chunk, dict) else None
                         )
-                        if resp_id:
-                            previous_response_id = resp_id
-
-                        usage_cand = getattr(resp_obj, "usage", None) or (
-                            resp_obj.get("usage") if isinstance(resp_obj, dict) else None
-                        )
-                        if usage_cand is not None:
-                            merged = self._merge_llm_usage(usage_cand, accumulated_tool_usage)
-                            if merged is not None:
-                                current_usage = merged
-
-                # Check direct usage or ID on chunk
-                c_id = getattr(chunk, "id", None) or (
-                    chunk.get("id") if isinstance(chunk, dict) else None
-                )
-                if c_id and not previous_response_id:
-                    previous_response_id = c_id
-
-                usage_direct = getattr(chunk, "usage", None) or (
-                    chunk.get("usage") if isinstance(chunk, dict) else None
-                )
-                if usage_direct is not None and current_usage is None:
-                    merged = self._merge_llm_usage(usage_direct, accumulated_tool_usage)
-                    if merged is not None:
-                        current_usage = merged
-
-                # Reasoning & text deltas
-                deltas = iter_responses_reasoning_and_text_deltas(chunk, has_prior_summary)
-                for d in deltas:
-                    if d["type"] == "reasoning":
-                        has_prior_summary = True
-                        yield {"type": "reasoning", "content": d["text"]}
-                    elif d["type"] == "delta":
-                        turn_tokens.append(d["text"])
-                        yield {"type": "token", "content": d["text"]}
-
-                # Tool calling events
-                if chunk_type == "response.output_item.added":
-                    item = (
-                        getattr(chunk, "item", None)
-                        or (chunk.get("item") if isinstance(chunk, dict) else None)
-                        or getattr(chunk, "output_item", None)
-                    )
-                    if item:
-                        item_type = getattr(item, "type", None) or (
-                            item.get("type") if isinstance(item, dict) else None
-                        )
-                        if item_type == "function_call":
-                            raw_cid = getattr(item, "call_id", None) or (
-                                item.get("call_id") if isinstance(item, dict) else None
+                        if resp_obj is not None:
+                            resp_id = getattr(resp_obj, "id", None) or (
+                                resp_obj.get("id") if isinstance(resp_obj, dict) else None
                             )
-                            call_id = (
-                                raw_cid
-                                if isinstance(raw_cid, str) and raw_cid
-                                else f"call_{uuid.uuid4().hex[:8]}"
+                            if resp_id:
+                                previous_response_id = resp_id
+
+                            usage_cand = getattr(resp_obj, "usage", None) or (
+                                resp_obj.get("usage") if isinstance(resp_obj, dict) else None
                             )
-                            raw_name = getattr(item, "name", None) or (
-                                item.get("name") if isinstance(item, dict) else None
-                            )
-                            name = (
-                                raw_name
-                                if isinstance(raw_name, str)
-                                else (
-                                    getattr(item, "_mock_name", "")
-                                    if getattr(item, "_mock_name", None)
-                                    not in ("MagicMock", "mock", None)
-                                    else ""
+                            if usage_cand is not None:
+                                step_norm = extract_openai_usage(usage_cand)
+                                usage_accumulator.add(step_norm)
+                                step_usage_recorded = True
+                                if step_span is not None and hasattr(
+                                    step_span, "set_normalized_usage"
+                                ):
+                                    step_span.set_normalized_usage(step_norm)
+                                merged = self._merge_llm_usage(
+                                    usage_accumulator.to_normalized_usage(),
+                                    accumulated_tool_usage,
                                 )
-                            )
-                            raw_args = getattr(item, "arguments", None) or (
-                                item.get("arguments") if isinstance(item, dict) else None
-                            )
-                            args = raw_args if isinstance(raw_args, str) else ""
-                            active_tool_call = {
-                                "call_id": call_id,
-                                "name": name,
-                                "arguments": args,
-                            }
-                            tool_calls.append(active_tool_call)
+                                if merged is not None:
+                                    current_usage = merged
 
-                elif chunk_type == "response.function_call_arguments.delta":
-                    raw_delta = getattr(chunk, "delta", None) or (
-                        chunk.get("delta") if isinstance(chunk, dict) else None
+                    # Check direct usage or ID on chunk
+                    c_id = getattr(chunk, "id", None) or (
+                        chunk.get("id") if isinstance(chunk, dict) else None
                     )
-                    delta = raw_delta if isinstance(raw_delta, str) else ""
-                    if delta:
-                        target_tc = None
-                        cid = getattr(chunk, "call_id", None) or getattr(chunk, "item_id", None)
-                        if isinstance(cid, str) and cid:
-                            target_tc = next((t for t in tool_calls if t["call_id"] == cid), None)
-                        if not target_tc:
-                            target_tc = active_tool_call
-                        if target_tc:
-                            target_tc["arguments"] += delta
+                    if c_id and not previous_response_id:
+                        previous_response_id = c_id
 
-                elif chunk_type == "response.function_call_arguments.done":
-                    raw_args = getattr(chunk, "arguments", None) or (
-                        chunk.get("arguments") if isinstance(chunk, dict) else None
+                    usage_direct = getattr(chunk, "usage", None) or (
+                        chunk.get("usage") if isinstance(chunk, dict) else None
                     )
-                    if isinstance(raw_args, str) and raw_args:
-                        target_tc = None
-                        cid = getattr(chunk, "call_id", None) or getattr(chunk, "item_id", None)
-                        if isinstance(cid, str) and cid:
-                            target_tc = next((t for t in tool_calls if t["call_id"] == cid), None)
-                        if not target_tc:
-                            target_tc = active_tool_call
-                        if target_tc:
-                            target_tc["arguments"] = raw_args
-
-                elif chunk_type == "response.output_item.done":
-                    item = (
-                        getattr(chunk, "item", None)
-                        or (chunk.get("item") if isinstance(chunk, dict) else None)
-                        or getattr(chunk, "output_item", None)
-                    )
-                    if item:
-                        item_type = getattr(item, "type", None) or (
-                            item.get("type") if isinstance(item, dict) else None
+                    if usage_direct is not None and not step_usage_recorded:
+                        step_norm = extract_openai_usage(usage_direct)
+                        usage_accumulator.add(step_norm)
+                        step_usage_recorded = True
+                        if step_span is not None and hasattr(step_span, "set_normalized_usage"):
+                            step_span.set_normalized_usage(step_norm)
+                        merged = self._merge_llm_usage(
+                            usage_accumulator.to_normalized_usage(),
+                            accumulated_tool_usage,
                         )
-                        if item_type == "function_call":
-                            raw_cid = getattr(item, "call_id", None) or (
-                                item.get("call_id") if isinstance(item, dict) else None
-                            )
-                            cid = raw_cid if isinstance(raw_cid, str) else ""
-                            raw_name = getattr(item, "name", None) or (
-                                item.get("name") if isinstance(item, dict) else None
-                            )
-                            name = (
-                                raw_name
-                                if isinstance(raw_name, str)
-                                else (
-                                    getattr(item, "_mock_name", "")
-                                    if getattr(item, "_mock_name", None)
-                                    not in ("MagicMock", "mock", None)
-                                    else ""
-                                )
-                            )
-                            raw_args = getattr(item, "arguments", None) or (
-                                item.get("arguments") if isinstance(item, dict) else None
-                            )
-                            args = raw_args if isinstance(raw_args, str) else ""
+                        if merged is not None:
+                            current_usage = merged
 
+                    # Reasoning & text deltas
+                    deltas = iter_responses_reasoning_and_text_deltas(chunk, has_prior_summary)
+                    for d in deltas:
+                        if d["type"] == "reasoning":
+                            has_prior_summary = True
+                            yield {"type": "reasoning", "content": d["text"]}
+                        elif d["type"] == "delta":
+                            turn_tokens.append(d["text"])
+                            yield {"type": "token", "content": d["text"]}
+
+                    # Tool calling events
+                    if chunk_type == "response.output_item.added":
+                        item = (
+                            getattr(chunk, "item", None)
+                            or (chunk.get("item") if isinstance(chunk, dict) else None)
+                            or getattr(chunk, "output_item", None)
+                        )
+                        if item:
+                            item_type = getattr(item, "type", None) or (
+                                item.get("type") if isinstance(item, dict) else None
+                            )
+                            if item_type == "function_call":
+                                raw_cid = getattr(item, "call_id", None) or (
+                                    item.get("call_id") if isinstance(item, dict) else None
+                                )
+                                call_id = (
+                                    raw_cid
+                                    if isinstance(raw_cid, str) and raw_cid
+                                    else f"call_{uuid.uuid4().hex[:8]}"
+                                )
+                                raw_name = getattr(item, "name", None) or (
+                                    item.get("name") if isinstance(item, dict) else None
+                                )
+                                name = (
+                                    raw_name
+                                    if isinstance(raw_name, str)
+                                    else (
+                                        getattr(item, "_mock_name", "")
+                                        if getattr(item, "_mock_name", None)
+                                        not in ("MagicMock", "mock", None)
+                                        else ""
+                                    )
+                                )
+                                raw_args = getattr(item, "arguments", None) or (
+                                    item.get("arguments") if isinstance(item, dict) else None
+                                )
+                                args = raw_args if isinstance(raw_args, str) else ""
+                                active_tool_call = {
+                                    "call_id": call_id,
+                                    "name": name,
+                                    "arguments": args,
+                                }
+                                tool_calls.append(active_tool_call)
+
+                    elif chunk_type == "response.function_call_arguments.delta":
+                        raw_delta = getattr(chunk, "delta", None) or (
+                            chunk.get("delta") if isinstance(chunk, dict) else None
+                        )
+                        delta = raw_delta if isinstance(raw_delta, str) else ""
+                        if delta:
                             target_tc = None
-                            if cid:
+                            cid = getattr(chunk, "call_id", None) or getattr(chunk, "item_id", None)
+                            if isinstance(cid, str) and cid:
                                 target_tc = next(
                                     (t for t in tool_calls if t["call_id"] == cid), None
                                 )
-                            if not target_tc and active_tool_call:
+                            if not target_tc:
                                 target_tc = active_tool_call
                             if target_tc:
-                                if name:
-                                    target_tc["name"] = name
-                                if args:
-                                    target_tc["arguments"] = args
-                            elif cid or name:
-                                tool_calls.append(
-                                    {
-                                        "call_id": cid or f"call_{uuid.uuid4().hex[:8]}",
-                                        "name": name or "",
-                                        "arguments": args,
-                                    }
+                                target_tc["arguments"] += delta
+
+                    elif chunk_type == "response.function_call_arguments.done":
+                        raw_args = getattr(chunk, "arguments", None) or (
+                            chunk.get("arguments") if isinstance(chunk, dict) else None
+                        )
+                        if isinstance(raw_args, str) and raw_args:
+                            target_tc = None
+                            cid = getattr(chunk, "call_id", None) or getattr(chunk, "item_id", None)
+                            if isinstance(cid, str) and cid:
+                                target_tc = next(
+                                    (t for t in tool_calls if t["call_id"] == cid), None
                                 )
+                            if not target_tc:
+                                target_tc = active_tool_call
+                            if target_tc:
+                                target_tc["arguments"] = raw_args
+
+                    elif chunk_type == "response.output_item.done":
+                        item = (
+                            getattr(chunk, "item", None)
+                            or (chunk.get("item") if isinstance(chunk, dict) else None)
+                            or getattr(chunk, "output_item", None)
+                        )
+                        if item:
+                            item_type = getattr(item, "type", None) or (
+                                item.get("type") if isinstance(item, dict) else None
+                            )
+                            if item_type == "function_call":
+                                raw_cid = getattr(item, "call_id", None) or (
+                                    item.get("call_id") if isinstance(item, dict) else None
+                                )
+                                cid = raw_cid if isinstance(raw_cid, str) else ""
+                                raw_name = getattr(item, "name", None) or (
+                                    item.get("name") if isinstance(item, dict) else None
+                                )
+                                name = (
+                                    raw_name
+                                    if isinstance(raw_name, str)
+                                    else (
+                                        getattr(item, "_mock_name", "")
+                                        if getattr(item, "_mock_name", None)
+                                        not in ("MagicMock", "mock", None)
+                                        else ""
+                                    )
+                                )
+                                raw_args = getattr(item, "arguments", None) or (
+                                    item.get("arguments") if isinstance(item, dict) else None
+                                )
+                                args = raw_args if isinstance(raw_args, str) else ""
+
+                                target_tc = None
+                                if cid:
+                                    target_tc = next(
+                                        (t for t in tool_calls if t["call_id"] == cid), None
+                                    )
+                                if not target_tc and active_tool_call:
+                                    target_tc = active_tool_call
+                                if target_tc:
+                                    if name:
+                                        target_tc["name"] = name
+                                    if args:
+                                        target_tc["arguments"] = args
+                                elif cid or name:
+                                    tool_calls.append(
+                                        {
+                                            "call_id": cid or f"call_{uuid.uuid4().hex[:8]}",
+                                            "name": name or "",
+                                            "arguments": args,
+                                        }
+                                    )
+
+                if step_span is not None and hasattr(step_span, "set_output"):
+                    step_span.set_output(
+                        {
+                            "text_chars": len("".join(turn_tokens)),
+                            "tool_calls_count": len(tool_calls),
+                        }
+                    )
 
             turn_text = "".join(turn_tokens)
             full_synthesized_content += turn_text
@@ -946,6 +1098,9 @@ class SocraticAgent:
                     "full_content": full_synthesized_content,
                     "citations": list(all_citations),
                     "usage": current_usage,
+                    "follow_up_suggestions": build_follow_up_suggestions(
+                        user_query, full_synthesized_content, workspace_type="reading"
+                    ),
                 }
                 return
 
@@ -1047,16 +1202,29 @@ class SocraticAgent:
 
         if not full_synthesized_content and all_citations:
             try:
+                synth_prompt = (
+                    "Dựa trên các bằng chứng tài liệu học thuật đã trích xuất ở trên, "
+                    "hãy tổng hợp câu trả lời mạch lạc, hoàn chỉnh bằng đúng ngôn ngữ của "
+                    "câu hỏi người dùng, "
+                    "kèm các trích dẫn ngữ nghĩa [Cite:N|Short Topic Label] với nhãn 2–4 từ "
+                    "(tối đa 1–2 thẻ mỗi luận điểm, không dùng tiêu đề bài báo; "
+                    "tương thích [Cite:N])."
+                )
+                synth_input: Any = (
+                    synth_prompt
+                    if previous_response_id
+                    else [
+                        {"role": "developer", "content": effective_system},
+                        {"role": "user", "content": synth_prompt},
+                    ]
+                )
                 synth_kwargs: dict[str, Any] = {
                     "model": canonical_model,
-                    "instructions": effective_system,
-                    "input": (
-                        "Dựa trên các bằng chứng tài liệu học thuật đã trích xuất ở trên, "
-                        "hãy tổng hợp câu trả lời mạch lạc, hoàn chỉnh bằng tiếng Việt, "
-                        "kèm các trích dẫn [Cite:N] tương ứng."
-                    ),
+                    "input": synth_input,
                     "stream": True,
                 }
+                if cache_key:
+                    synth_kwargs["prompt_cache_key"] = cache_key
                 if previous_response_id:
                     synth_kwargs["previous_response_id"] = previous_response_id
                 if reasoning_param:
@@ -1086,6 +1254,9 @@ class SocraticAgent:
             "full_content": full_synthesized_content,
             "citations": list(all_citations),
             "usage": current_usage,
+            "follow_up_suggestions": build_follow_up_suggestions(
+                user_query, full_synthesized_content, workspace_type="reading"
+            ),
         }
 
     async def _execute_turn_chat_completions(
@@ -1098,15 +1269,36 @@ class SocraticAgent:
         document_ids: list[str] | None = None,
         system_prompt: str | None = None,
         max_tool_iterations: int = 4,
+        prefetched_evidence: list[dict[str, Any]] | None = None,
+        dynamic_directive: str | None = None,
+        current_turn_images: list[dict[str, Any]] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute a conversational research turn using Chat Completions API with tool calling."""
+        from api.services.chat_attachment_service import build_chat_completions_user_message
+        from api.services.follow_up_service import build_follow_up_suggestions
+
         canonical_model = resolve_openai_model(model)
         dispatch_params = get_openai_dispatch_params(
             canonical_model, reasoning_effort=reasoning_effort
         )
 
         effective_system = system_prompt or _resolve_default_socratic_system_prompt()
+        all_citations: list[dict[str, Any]] = []
+        turn_user_content, has_prefetched = self._compose_turn_user_content(
+            user_query=user_query,
+            prefetched_evidence=prefetched_evidence,
+            dynamic_directive=dynamic_directive,
+            all_citations=all_citations,
+            quotes=quotes,
+        )
+        if has_prefetched:
+            yield {
+                "type": "citations",
+                "citations": list(all_citations),
+            }
+
         messages: list[dict[str, Any]] = [{"role": "system", "content": effective_system}]
 
         if conversation_history:
@@ -1115,7 +1307,7 @@ class SocraticAgent:
                 content = msg.get("content", "")
                 messages.append({"role": role, "content": content})
 
-        messages.append({"role": "user", "content": user_query})
+        messages.append(build_chat_completions_user_message(turn_user_content, current_turn_images))
 
         create_fn = None
         if hasattr(self.openai_client, "chat") and hasattr(self.openai_client.chat, "completions"):
@@ -1128,7 +1320,6 @@ class SocraticAgent:
         if create_fn is None:
             raise RuntimeError("OpenAI client missing chat.completions.create capability.")
 
-        all_citations: list[dict[str, Any]] = []
         full_synthesized_content = ""
         current_usage: dict[str, Any] | None = None
         accumulated_tool_usage: dict[str, int] = {
@@ -1144,6 +1335,8 @@ class SocraticAgent:
                 "tools": SCHOLARLY_TOOLS,
                 "stream": True,
             }
+            if isinstance(self.openai_client, openai.AsyncOpenAI):
+                call_kwargs["stream_options"] = {"include_usage": True}
             # On the final iteration, prevent further tool calls and force synthesis
             if _iteration == max_tool_iterations - 1:
                 call_kwargs["tool_choice"] = "none"
@@ -1252,6 +1445,9 @@ class SocraticAgent:
                     "full_content": full_synthesized_content,
                     "citations": list(all_citations),
                     "usage": current_usage,
+                    "follow_up_suggestions": build_follow_up_suggestions(
+                        user_query, full_synthesized_content, workspace_type="reading"
+                    ),
                 }
                 return
 
@@ -1390,8 +1586,11 @@ class SocraticAgent:
                         "role": "user",
                         "content": (
                             "Dựa trên các bằng chứng tài liệu học thuật đã trích xuất ở trên, "
-                            "hãy tổng hợp câu trả lời mạch lạc, hoàn chỉnh bằng tiếng Việt, "
-                            "kèm các trích dẫn [Cite:N] tương ứng."
+                            "hãy tổng hợp câu trả lời mạch lạc, hoàn chỉnh bằng đúng ngôn ngữ "
+                            "của câu hỏi người dùng, "
+                            "kèm các trích dẫn ngữ nghĩa [Cite:N|Short Topic Label] với nhãn "
+                            "2–4 từ (tối đa 1–2 thẻ mỗi luận điểm, không dùng tiêu đề bài báo; "
+                            "tương thích [Cite:N])."
                         ),
                     }
                 )
@@ -1427,6 +1626,9 @@ class SocraticAgent:
             "full_content": full_synthesized_content,
             "citations": list(all_citations),
             "usage": current_usage,
+            "follow_up_suggestions": build_follow_up_suggestions(
+                user_query, full_synthesized_content, workspace_type="reading"
+            ),
         }
 
     async def execute_turn(
@@ -1439,6 +1641,10 @@ class SocraticAgent:
         document_ids: list[str] | None = None,
         system_prompt: str | None = None,
         max_tool_iterations: int = 4,
+        prefetched_evidence: list[dict[str, Any]] | None = None,
+        dynamic_directive: str | None = None,
+        current_turn_images: list[dict[str, Any]] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[dict[str, Any]]:
         """Execute a conversational research turn with tool calling and SSE streaming."""
@@ -1473,6 +1679,10 @@ class SocraticAgent:
                         document_ids=document_ids,
                         system_prompt=system_prompt,
                         max_tool_iterations=max_tool_iterations,
+                        prefetched_evidence=prefetched_evidence,
+                        dynamic_directive=dynamic_directive,
+                        current_turn_images=current_turn_images,
+                        quotes=quotes,
                         **kwargs,
                     ):
                         yield event
@@ -1501,6 +1711,10 @@ class SocraticAgent:
                             document_ids=document_ids,
                             system_prompt=system_prompt,
                             max_tool_iterations=max_tool_iterations,
+                            prefetched_evidence=prefetched_evidence,
+                            dynamic_directive=dynamic_directive,
+                            current_turn_images=current_turn_images,
+                            quotes=quotes,
                             **kwargs,
                         ):
                             yield event
@@ -1516,6 +1730,10 @@ class SocraticAgent:
                 document_ids=document_ids,
                 system_prompt=system_prompt,
                 max_tool_iterations=max_tool_iterations,
+                prefetched_evidence=prefetched_evidence,
+                dynamic_directive=dynamic_directive,
+                current_turn_images=current_turn_images,
+                quotes=quotes,
                 **kwargs,
             ):
                 yield event

@@ -101,6 +101,7 @@ async def paper_vaswani(
         page_count=15,
         chunk_count=10,
         is_starred=True,
+        is_persistent=True,
     )
     db_session.add(doc)
     await db_session.flush()
@@ -123,6 +124,7 @@ async def paper_vit(
         page_count=22,
         chunk_count=14,
         is_starred=True,
+        is_persistent=True,
     )
     db_session.add(doc)
     await db_session.flush()
@@ -529,6 +531,7 @@ async def test_global_scan_strict_folder_scoping_no_method_dataset_leak(
         status="ready",
         content_hash=f"hash_resnet_{uuid4().hex[:6]}",
         file_size_bytes=1024,
+        is_persistent=True,
     )
     # Node in folder_2 (Method)
     node_method_cv = GraphNodeModel(
@@ -556,6 +559,7 @@ async def test_global_scan_strict_folder_scoping_no_method_dataset_leak(
         status="ready",
         content_hash=f"hash_trans_{uuid4().hex[:6]}",
         file_size_bytes=1024,
+        is_persistent=True,
     )
     node_method_nlp.document_id = doc_nlp.id
 
@@ -823,3 +827,141 @@ async def test_query_graph_model_selector_reasoning_effort_and_byok(
     assert write_res["meta"]["model_used"] == "o3-mini"
     assert write_res["meta"]["reasoning_effort"] == "medium"
     assert "reasoning_trace" in write_res
+
+
+@pytest.mark.asyncio
+async def test_cold_start_out_of_domain_query_returns_empty_in_hybrid_and_local_modes(
+    db_session: AsyncSession,
+    user_a: UserModel,
+    test_folder: FolderModel,
+    paper_vaswani: DocumentModel,
+) -> None:
+    """Out-of-domain Cold-Start query must return 0 nodes/chunks so Tier 2 ArXiv Live triggers cleanly."""
+    v_vaswani = make_unit_vector(1536, 1)
+    v_cold = make_unit_vector(1536, 99)
+    mock_embeddings = MockEmbeddingService(
+        {
+            "attention": v_vaswani,
+            "quantum topological": v_cold,
+        }
+    )
+
+    doc_code = DocumentModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        folder_id=test_folder.id,
+        title="CodeBERT: A Pre-Trained Model for Programming and Natural Languages",
+        filename="codebert.pdf",
+        status="ready",
+        content_hash=f"hash_codebert_{uuid4().hex[:6]}",
+        file_size_bytes=1024,
+        is_persistent=True,
+    )
+    db_session.add(doc_code)
+    await db_session.flush()
+
+    chunk = DocumentChunkModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        document_id=paper_vaswani.id,
+        chunk_index=0,
+        page_number=2,
+        content="Attention mechanisms allow modeling of dependencies without regard to distance.",
+        embedding=v_vaswani,
+        token_count=15,
+    )
+    summary = FolderCommunitySummaryModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        folder_id=test_folder.id,
+        summary_text="Transformer attention mechanisms and sequence transduction.",
+        key_findings=["Self-attention replaces recurrence"],
+        embedding=v_vaswani,
+    )
+    node_paper = GraphNodeModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        document_id=paper_vaswani.id,
+        node_type="Paper",
+        canonical_name="attention is all you need",
+        display_name="Attention Is All You Need",
+        embedding=v_vaswani,
+    )
+    node_codebert_unembedded = GraphNodeModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        document_id=doc_code.id,
+        node_type="Paper",
+        canonical_name="codebert",
+        display_name="CodeBERT: A Pre-Trained Model for Code",
+        embedding=None,
+    )
+    node_hub = GraphNodeModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        document_id=paper_vaswani.id,
+        node_type="Method",
+        canonical_name="multi-head attention",
+        display_name="Multi-Head Attention",
+        embedding=v_vaswani,
+    )
+    db_session.add_all([chunk, summary, node_paper, node_codebert_unembedded, node_hub])
+    await db_session.flush()
+
+    edge = GraphEdgeModel(
+        id=uuid4(),
+        user_id=user_a.id,
+        document_id=paper_vaswani.id,
+        source_node_id=node_paper.id,
+        target_node_id=node_hub.id,
+        edge_type="PROPOSES",
+        evidence_chunk_id=chunk.id,
+        page_number=2,
+    )
+    db_session.add(edge)
+    await db_session.flush()
+
+    service = GraphRAGService(embedding_service=mock_embeddings)  # type: ignore[arg-type]
+
+    cold_query = (
+        "Find papers on Quantum Topological Surface Code Error Decoding 2026 "
+        "in my graph or fallback to ArXiv Live."
+    )
+    hybrid_cold = await service.query_graph(
+        db=db_session,
+        user_id=user_a.id,
+        query=cold_query,
+        mode="hybrid",
+        synthesize=False,
+    )
+    assert hybrid_cold["subgraph"]["nodes"] == []
+    assert hybrid_cold["subgraph"]["edges"] == []
+    assert hybrid_cold["evidence_chunks"] == []
+
+    local_cold = await service.query_graph(
+        db=db_session,
+        user_id=user_a.id,
+        query=cold_query,
+        mode="local",
+        synthesize=False,
+    )
+    assert local_cold["subgraph"]["nodes"] == []
+    assert local_cold["evidence_chunks"] == []
+
+    writing_cold = await service.retrieve_writing_evidence(
+        db=db_session,
+        user_id=user_a.id,
+        query=cold_query,
+        top_k=5,
+    )
+    assert writing_cold == []
+
+    # Verify in-domain query still retrieves grounded library results
+    hybrid_warm = await service.query_graph(
+        db=db_session,
+        user_id=user_a.id,
+        query="Attention",
+        mode="hybrid",
+        synthesize=False,
+    )
+    assert len(hybrid_warm["subgraph"]["nodes"]) >= 1

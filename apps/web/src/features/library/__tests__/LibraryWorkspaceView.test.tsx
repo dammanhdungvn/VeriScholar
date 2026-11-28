@@ -469,4 +469,48 @@ describe("LibraryWorkspaceView Persistence & Minimalist Icons (Task 5)", () => {
     expect(docBadge).toBeInTheDocument();
     expect(docBadge.className).toContain("bg-[#c15f3e]/10");
   });
+
+  it("opens styled ConfirmModal instead of native window.confirm when deleting a document", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockImplementation(() => true);
+    const deleteDocSpy = vi.spyOn(documentsApi, "deleteDocument").mockResolvedValue(undefined as any);
+    vi.spyOn(documentsApi, "listDocuments").mockResolvedValue({
+      data: [
+        {
+          id: "doc-del-1",
+          filename: "paper_to_delete.pdf",
+          title: "Paper To Delete",
+          status: "completed",
+          is_persistent: true,
+          created_at: "2026-10-25T10:00:00Z",
+        },
+      ],
+      meta: {
+        total: 1,
+        page: 1,
+        per_page: 15,
+        total_pages: 1,
+        request_id: "req-del-modal",
+        timestamp: "2026-10-25T10:00:00Z",
+      },
+      links: mockLinks,
+    });
+
+    renderWithProviders(<LibraryWorkspaceView />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Paper To Delete")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTitle("Xóa tài liệu"));
+
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Delete Document" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Document" }));
+
+    await waitFor(() => {
+      expect(deleteDocSpy).toHaveBeenCalledWith("doc-del-1");
+    });
+  });
 });

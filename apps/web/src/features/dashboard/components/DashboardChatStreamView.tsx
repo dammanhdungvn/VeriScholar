@@ -1,23 +1,51 @@
-import { useRef, useEffect, useState } from "react";
-import { Copy, Check, ThumbsUp, ThumbsDown, Square, Sparkles, User } from "lucide-react";
-import type { ChatMessage } from "@/types/dashboard";
+import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { Square, Sparkles, User } from "lucide-react";
+import type { BoundingBox, ChatMessage } from "@/types/dashboard";
+import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { TypingWaveIndicator } from "@/components/shared/TypingWaveIndicator";
-import { ThinkingBlock } from "@/components/shared/chat";
+import {
+  AttachmentChipsBar,
+  findPrecedingUserPrompt,
+  FollowUpSuggestionsBar,
+  MessageActionBar,
+  normalizeQuotesMetadata,
+  QuoteChipsBar,
+  ThinkingBlock,
+  type QueuedQuoteItem,
+} from "@/components/shared/chat";
+import { normalizeAttachmentsMetadata } from "@/features/attachments/api/attachmentsApi";
 import { PresuppositionBanner } from "./PresuppositionBanner";
 import { DashboardChatInputBox } from "./DashboardChatInputBox";
 import { useDashboardStore } from "../stores/useDashboardStore";
 import { useReaderStore } from "@/features/reader/stores/useReaderStore";
+import {
+  getSessionPaperMeta,
+  type PaperTabMeta,
+  type SessionPaperDescriptor,
+} from "@/features/reader/utils/paperColorPalette";
 
 interface DashboardChatStreamViewProps {
   messages: ChatMessage[];
   inputText: string;
   onChangeText: (text: string) => void;
-  onSend: (text?: string) => void;
+  onSend: (
+    text?: string,
+    options?: { quotes?: QueuedQuoteItem[]; images?: File[] }
+  ) => void;
   isGenerating: boolean;
   onStopGeneration: () => void;
   onUploadFile?: (file: File) => void;
   onOpenReferences?: () => void;
+  onFeedbackChange?: (messageId: string, feedback: FeedbackSummary | null) => void;
+  onRetryWithFeedback?: (
+    message: ChatMessage,
+    category: string | null,
+    details: string | null
+  ) => void | Promise<void>;
+  documentMetaById?: Record<string, PaperTabMeta>;
+  isMultiPaper?: boolean;
+  documents?: SessionPaperDescriptor[];
 }
 
 export function DashboardChatStreamView({
@@ -29,10 +57,34 @@ export function DashboardChatStreamView({
   onStopGeneration,
   onUploadFile,
   onOpenReferences: _onOpenReferences,
+  onFeedbackChange,
+  onRetryWithFeedback,
+  documentMetaById,
+  isMultiPaper,
+  documents = [],
 }: DashboardChatStreamViewProps) {
   const setActiveBbox = useDashboardStore((s) => s.setActiveBbox);
+  const openDocumentIds = useReaderStore((s) => s.openDocumentIds);
+  const activeDocumentId = useReaderStore((s) => s.activeDocumentId);
+  const setActiveDocumentId = useReaderStore((s) => s.setActiveDocumentId);
+  const setTotalPages = useReaderStore((s) => s.setTotalPages);
+  const setActiveCitation = useReaderStore((s) => s.setActiveCitation);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [composerFocusTrigger, setComposerFocusTrigger] = useState(0);
+
+  const handleSelectFollowUp = useCallback(
+    (suggestion: string) => {
+      onChangeText(suggestion);
+      setComposerFocusTrigger((n) => n + 1);
+    },
+    [onChangeText]
+  );
+
+  const resolvedDocumentMetaById = useMemo(
+    () => documentMetaById ?? getSessionPaperMeta(openDocumentIds, documents),
+    [documentMetaById, openDocumentIds, documents]
+  );
+  const effectiveIsMultiPaper = isMultiPaper ?? openDocumentIds.length >= 2;
 
   // Auto scroll to bottom when messages update
   useEffect(() => {
@@ -40,12 +92,6 @@ export function DashboardChatStreamView({
       scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
     }
   }, [messages, isGenerating]);
-
-  const handleCopy = (msgId: string, text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedMsgId(msgId);
-    setTimeout(() => setCopiedMsgId(null), 2000);
-  };
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#faf9f5] dark:bg-[#181715] select-text relative">
@@ -112,17 +158,37 @@ export function DashboardChatStreamView({
           </div>
         )}
 
-        {messages.map((message) => {
+        {messages.map((message, msgIdx) => {
           const isUser = message.role === "user";
 
           if (isUser) {
+            const bubbleQuotes = normalizeQuotesMetadata(
+              message.quotes ?? message.quotes_metadata
+            );
+            const bubbleAttachments = normalizeAttachmentsMetadata(
+              message.attachments ?? message.attachments_metadata
+            );
             return (
               <div key={message.id} className="flex justify-end">
                 <div className="max-w-2xl px-4 sm:px-5 py-3 rounded-2xl rounded-tr-xs bg-white dark:bg-[#252320] border border-[#e8e4dc] dark:border-[#38332c] text-ink dark:text-zinc-100 text-xs sm:text-sm font-anthropic-sans shadow-xs">
-                  <div className="flex items-center gap-1.5 text-3xs font-mono text-muted dark:text-zinc-400 mb-1.5">
+                  <div className="flex items-center gap-1.5 text-3xs font-sans text-muted dark:text-zinc-400 mb-1.5">
                     <User className="w-3 h-3 text-coral-600 dark:text-coral-400" />
                     <span className="font-medium">Học giả</span>
                   </div>
+                  {bubbleAttachments && bubbleAttachments.length > 0 && (
+                    <AttachmentChipsBar
+                      variant="bubble"
+                      attachments={bubbleAttachments}
+                      className="mb-2"
+                    />
+                  )}
+                  {bubbleQuotes && bubbleQuotes.length > 0 && (
+                    <QuoteChipsBar
+                      quotes={bubbleQuotes}
+                      variant="bubble"
+                      className="mb-2"
+                    />
+                  )}
                   <div className="leading-relaxed whitespace-pre-wrap">{message.content}</div>
                 </div>
               </div>
@@ -138,7 +204,7 @@ export function DashboardChatStreamView({
 
               {/* Assistant Message Body */}
               <div className="flex-1 space-y-3 min-w-0">
-                <div className="text-3xs font-mono font-medium text-muted dark:text-zinc-500 flex items-center gap-2">
+                <div className="text-3xs font-sans font-medium text-muted dark:text-zinc-500 flex items-center gap-2">
                   <span className="font-semibold text-ink dark:text-zinc-300 font-anthropic-sans">Socratic</span>
                 </div>
 
@@ -169,6 +235,8 @@ export function DashboardChatStreamView({
                   content={message.content}
                   isStreaming={message.is_streaming}
                   citations={message.citations}
+                  documentMetaById={resolvedDocumentMetaById}
+                  isMultiPaper={effectiveIsMultiPaper}
                   onCitationClick={(citationOrId, maybeCitId) => {
                     const citId = typeof citationOrId === "string" ? citationOrId : (maybeCitId || "");
                     let matched = typeof citationOrId === "object" ? citationOrId : null;
@@ -189,47 +257,64 @@ export function DashboardChatStreamView({
                         matched = message.citations[0];
                       }
                     }
-                    if (matched?.bbox) {
-                      const targetPage = matched.bbox[4] || matched.page || 1;
+                    if (!matched) return;
+                    const docId = matched.document_id || matched.paper_id;
+                    const bboxes = matched.bounding_boxes || (matched.bbox ? [matched.bbox] : []);
+                    const primaryBox = (bboxes[0] || matched.bbox || null) as BoundingBox | null;
+                    const targetPage = matched.page_number || matched.page || primaryBox?.[4] || 1;
+                    const resolvedCitId = matched.citation_id || citId || null;
+
+                    if (docId && docId !== activeDocumentId && openDocumentIds.includes(docId)) {
+                      setTotalPages(0);
+                      setActiveDocumentId(docId);
+                    }
+
+                    if (primaryBox) {
+                      setActiveBbox(primaryBox);
+                      setActiveCitation(resolvedCitId, primaryBox, targetPage, [primaryBox]);
                       useReaderStore.getState().setCurrentPage(targetPage);
-                      setActiveBbox(matched.bbox);
-                    } else if (matched?.page) {
-                      useReaderStore.getState().setCurrentPage(matched.page);
+                    } else if (targetPage) {
+                      setActiveCitation(resolvedCitId, null, targetPage, null);
+                      useReaderStore.getState().setCurrentPage(targetPage);
                     }
                   }}
                 />
 
                 {/* Action Toolbar */}
-                {!message.is_streaming && (
-                  <div className="flex items-center gap-1.5 pt-1.5 text-muted dark:text-zinc-500 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(message.id, message.content)}
-                      title="Sao chép câu trả lời"
-                      className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#252320] border border-transparent hover:border-[#e5dfd4] dark:hover:border-[#38332c] hover:text-ink dark:hover:text-zinc-200 transition-all cursor-pointer"
-                    >
-                      {copiedMsgId === message.id ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-500" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      title="Hữu ích"
-                      className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#252320] border border-transparent hover:border-[#e5dfd4] dark:hover:border-[#38332c] hover:text-ink dark:hover:text-zinc-200 transition-all cursor-pointer"
-                    >
-                      <ThumbsUp className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title="Chưa chính xác"
-                      className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#252320] border border-transparent hover:border-[#e5dfd4] dark:hover:border-[#38332c] hover:text-ink dark:hover:text-zinc-200 transition-all cursor-pointer"
-                    >
-                      <ThumbsDown className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                {!message.is_streaming && Boolean(message.content) && (
+                  <MessageActionBar
+                    messageId={message.turn_id || message.id}
+                    content={message.content}
+                    targetType="session_turn"
+                    initialFeedback={message.feedback ?? null}
+                    enableRetryOnDislike={true}
+                    onFeedbackChange={onFeedbackChange}
+                    onRetryWithFeedback={async (category, details) => {
+                      if (onRetryWithFeedback) {
+                        await onRetryWithFeedback(message, category, details);
+                        return;
+                      }
+                      const precedingPrompt = findPrecedingUserPrompt(
+                        messages,
+                        message.id
+                      );
+                      if (precedingPrompt) {
+                        onSend(precedingPrompt);
+                      }
+                    }}
+                  />
                 )}
+
+                {/* Dynamic Follow-up Suggestions (fill-only on latest non-streaming assistant message) */}
+                {msgIdx === messages.length - 1 &&
+                  !message.is_streaming &&
+                  !isGenerating &&
+                  (message.followUpSuggestions ?? message.follow_up_suggestions)?.length ? (
+                  <FollowUpSuggestionsBar
+                    suggestions={message.followUpSuggestions ?? message.follow_up_suggestions}
+                    onSelectSuggestion={handleSelectFollowUp}
+                  />
+                ) : null}
               </div>
             </div>
           );
@@ -254,52 +339,13 @@ export function DashboardChatStreamView({
           </div>
         )}
 
-        {/* Prompt Suggestions Pills above input box */}
-        {messages.length === 0 && !isGenerating && (
-          <div className="w-full max-w-3xl md:max-w-4xl mx-auto px-4 mb-2.5 relative z-20 pointer-events-auto">
-            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none flex-nowrap touch-pan-x py-1">
-              {[
-                {
-                  label: "Tóm tắt paper",
-                  prompt: "Hãy tóm tắt ngắn gọn và toàn diện nội dung bài báo này (mục tiêu, phương pháp chính và kết luận).",
-                },
-                {
-                  label: "Đóng góp chính",
-                  prompt: "Những đóng góp và điểm mới cốt lõi (key contributions) của nghiên cứu này là gì?",
-                },
-                {
-                  label: "Phương pháp & Kiến trúc",
-                  prompt: "Giải thích chi tiết phương pháp nghiên cứu và kiến trúc mô hình được đề xuất trong bài báo.",
-                },
-                {
-                  label: "Hạn chế & Thách thức",
-                  prompt: "Những hạn chế và thách thức chính của nghiên cứu này là gì, và các tác giả gợi ý hướng phát triển ra sao?",
-                },
-              ].map((item, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  data-testid={`bottom-hint-chip-${idx}`}
-                  onClick={() => {
-                    onChangeText(item.prompt);
-                    onSend(item.prompt);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-sans border border-[#e5dfd4] dark:border-[#38342e] bg-white/90 dark:bg-[#22211e] text-ink-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-100 hover:border-coral-500/50 hover:bg-[#f6f2ea] dark:hover:bg-[#2b2722] transition-all cursor-pointer shrink-0 shadow-2xs whitespace-nowrap active:scale-95 select-none"
-                >
-                  <Sparkles className="w-3 h-3 text-coral-500 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
         <DashboardChatInputBox
           inputText={inputText}
           onChangeText={onChangeText}
           onSend={onSend}
           isGenerating={isGenerating}
           onUploadFile={onUploadFile}
+          focusTrigger={composerFocusTrigger}
         />
       </div>
     </div>

@@ -199,7 +199,7 @@ function MermaidRendererComponent({ chart, className }: MermaidRendererProps) {
 
   if (renderError) {
     return (
-      <div className="my-3 rounded-xl border border-rose-300 dark:border-rose-900/60 bg-rose-50/50 dark:bg-rose-950/20 p-3 text-xs font-mono text-rose-700 dark:text-rose-300">
+      <div className="my-3 rounded-xl border border-rose-300 dark:border-rose-900/60 bg-rose-50/50 dark:bg-rose-950/20 p-3 text-xs font-sans text-rose-700 dark:text-rose-300">
         <div className="flex items-center justify-between mb-1.5 font-sans font-semibold">
           <span>Lỗi kết xuất sơ đồ Mermaid</span>
           <button
@@ -212,7 +212,7 @@ function MermaidRendererComponent({ chart, className }: MermaidRendererProps) {
             <span>{copied ? "Đã chép" : "Sao chép mã"}</span>
           </button>
         </div>
-        <pre className="overflow-x-auto text-2xs whitespace-pre-wrap">{chart}</pre>
+        <pre className="overflow-x-auto text-2xs font-mono whitespace-pre-wrap">{chart}</pre>
       </div>
     );
   }

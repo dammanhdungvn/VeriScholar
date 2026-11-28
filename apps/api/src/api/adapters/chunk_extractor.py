@@ -40,6 +40,33 @@ _MATH_BLOCK_PATTERN = re.compile(
     r"(?:=|\b(?:arg\s*min|arg\s*max|log|ln|sin|cos|softmax|exp)\b|[∑∫√≤≥≈])",
     re.IGNORECASE,
 )
+_NUMERIC_METRIC_PATTERN = re.compile(r"\d")
+_STANDARD_SECTION_HEADINGS = frozenset(
+    {"abstract", "references", "acknowledgements", "acknowledgments"}
+)
+_NUMBERED_SECTION_HEADING_PATTERN = re.compile(r"^(?:[1-9]|1\d|20)(?:\.\d+)*\.?\s+[A-Za-z]")
+
+
+def _is_section_heading(cleaned: str) -> bool:
+    """Detect academic section headings while rejecting numeric table/metric cells."""
+    words = cleaned.split()
+    if not words or len(words) > 9:
+        return False
+
+    normalized = cleaned.lower().rstrip(".:")
+    if normalized in _STANDARD_SECTION_HEADINGS:
+        return True
+
+    if _NUMBERED_SECTION_HEADING_PATTERN.match(cleaned) and not cleaned.endswith((".", ",", ";")):
+        return True
+
+    alpha_count = sum(1 for ch in cleaned if ch.isalpha())
+    return (
+        cleaned.isupper()
+        and alpha_count >= 5
+        and not any(ch.isdigit() for ch in cleaned)
+        and not cleaned.endswith((".", ",", ";"))
+    )
 
 
 def _formula_to_latex_like(text: str) -> str:
@@ -98,7 +125,7 @@ class PyMuPDFChunkExtractor(IChunkExtractorPort):
                     continue
 
                 bx0, by0, bx1, by1, raw_text, _, _ = b
-                text = raw_text.strip()
+                text = raw_text.replace("\x00", "").strip()
                 if not text:
                     continue
 
@@ -130,12 +157,14 @@ class PyMuPDFChunkExtractor(IChunkExtractorPort):
                 if is_edge_margin and len(words) <= 4:
                     continue
 
-                # Filter isolated single-word diagram scatter (e.g. heatmap diagram labels)
+                # Filter isolated non-numeric diagram scatter (e.g. heatmap labels)
+                # while preserving short numeric table/metric cells (28.4, 41.8, 512, 0.1, 8x)
                 if (
                     len(words) <= 2
                     and len(text) < 15
                     and (bx1 - bx0) < 60
                     and not _MATH_BLOCK_PATTERN.search(text)
+                    and not _NUMERIC_METRIC_PATTERN.search(text)
                 ):
                     continue
 
@@ -149,10 +178,15 @@ class PyMuPDFChunkExtractor(IChunkExtractorPort):
             all_ordered_blocks.extend(ordered_page_blocks)
 
         # 3. Assemble continuous paragraphs across blocks and pages
+        target_max_tokens = max(1, min(chunk_size, _TARGET_MAX_CHUNK_TOKENS))
+        effective_overlap = (
+            max(0, min(chunk_overlap, target_max_tokens - 1)) if target_max_tokens > 1 else 0
+        )
         return self._assemble_chunks_across_document(
             all_blocks=all_ordered_blocks,
             document_id=document_id,
-            target_max_tokens=min(chunk_size, _TARGET_MAX_CHUNK_TOKENS),
+            target_max_tokens=target_max_tokens,
+            chunk_overlap=effective_overlap,
         )
 
     def _order_page_blocks(
@@ -210,11 +244,99 @@ class PyMuPDFChunkExtractor(IChunkExtractorPort):
 
         return spans_top + left_col + right_col + spans_bottom + others
 
+    def _extract_overlap_sentences(self, text: str, max_overlap_words: int) -> str:
+        """Return trailing complete sentence(s) up to ~max_overlap_words from prose text."""
+        if max_overlap_words <= 0 or not text:
+            return ""
+        stripped = text.strip()
+        if not stripped:
+            return ""
+        trimmed_end = stripped.rstrip("\"'”’)]}")
+        if not trimmed_end or trimmed_end[-1] not in {".", "!", "?"}:
+            return ""
+
+        sentences = [s.strip() for s in self.SENTENCE_SPLIT_REGEX.split(stripped) if s.strip()]
+        if not sentences:
+            return ""
+
+        selected: list[str] = []
+        total_words = 0
+        max_sentences = len(sentences) - 1 if len(sentences) > 1 else 1
+        for sent in reversed(sentences):
+            if len(selected) >= max_sentences:
+                break
+            sent_words = len(sent.split())
+            if total_words + sent_words <= max_overlap_words:
+                selected.append(sent)
+                total_words += sent_words
+            else:
+                break
+
+        if not selected:
+            last_sent = sentences[-1]
+            last_words = last_sent.split()
+            if len(last_words) <= int(max_overlap_words * 1.5):
+                return last_sent
+            return " ".join(last_words[-max_overlap_words:])
+
+        selected.reverse()
+        return " ".join(selected)
+
+    def _split_text_into_segments(
+        self,
+        text: str,
+        max_tokens: int,
+        overlap_tokens: int,
+    ) -> list[str]:
+        """Split oversized prose text on sentence boundaries without altering short paragraphs."""
+        words = text.split()
+        if len(words) <= max_tokens:
+            return [text]
+
+        sentences = [s.strip() for s in self.SENTENCE_SPLIT_REGEX.split(text) if s.strip()]
+        if len(sentences) <= 1:
+            step = max(1, max_tokens - overlap_tokens) if overlap_tokens > 0 else max_tokens
+            return [" ".join(words[idx : idx + max_tokens]) for idx in range(0, len(words), step)]
+
+        segments: list[str] = []
+        current_sents: list[str] = []
+        current_words = 0
+        follow_up_budget = max(1, max_tokens - overlap_tokens) if overlap_tokens > 0 else max_tokens
+
+        for sent in sentences:
+            sent_words = len(sent.split())
+            budget = max_tokens if not segments else follow_up_budget
+            if current_sents and current_words + sent_words > budget:
+                segments.append(" ".join(current_sents))
+                current_sents = [sent]
+                current_words = sent_words
+            else:
+                current_sents.append(sent)
+                current_words += sent_words
+
+        if current_sents:
+            segments.append(" ".join(current_sents))
+        return segments
+
+    @staticmethod
+    def _strip_leading_heading(text: str, section_heading: str | None) -> str:
+        """Remove a leading section heading before computing trailing overlap sentences."""
+        if not section_heading or not text:
+            return text
+        lower_text = text.lower()
+        lower_heading = section_heading.lower()
+        idx = lower_text.find(lower_heading)
+        if 0 <= idx <= 80:
+            remainder = text[idx + len(section_heading) :].lstrip(" -:\n\t")
+            return remainder
+        return text
+
     def _assemble_chunks_across_document(
         self,
         all_blocks: Sequence[tuple[float, float, float, float, str, int, float, float]],
         document_id: UUID,
         target_max_tokens: int,
+        chunk_overlap: int = 0,
     ) -> list[DocumentChunk]:
         """Assemble flowing blocks across pages into semantic chunks."""
         chunks: list[DocumentChunk] = []
@@ -222,53 +344,122 @@ class PyMuPDFChunkExtractor(IChunkExtractorPort):
         pending_boxes: list[BoundingBox] = []
         pending_page = 1
         pending_is_heading = False
+        pending_had_heading = False
+        pending_section: str | None = None
+        pending_is_meta = False
+        current_section_heading: str | None = None
+        prev_prose_body: str | None = None
         counter = 0
 
-        # Buffer for holding a paragraph from page P waiting for lowercase continuation on page P+1
-        cross_page_buffer: tuple[str, list[BoundingBox], int] | None = None
+        # Buffer holding a paragraph from page P waiting for lowercase continuation on page P+1
+        cross_page_buffer: tuple[str, list[BoundingBox], int, str | None, bool, bool] | None = None
+
+        def emit_prose_chunk(
+            raw_text: str,
+            boxes: list[BoundingBox],
+            page: int,
+            section_heading: str | None,
+            started_with_heading: bool,
+            is_meta: bool,
+        ) -> None:
+            nonlocal counter, prev_prose_body
+            clean_chunk_text = raw_text.rstrip("-").strip()
+            if not clean_chunk_text:
+                return
+
+            if is_meta:
+                chunks.append(
+                    DocumentChunk(
+                        id=uuid4(),
+                        document_id=document_id,
+                        chunk_index=counter,
+                        page_number=page,
+                        content=clean_chunk_text,
+                        bounding_boxes=list(boxes),
+                        token_count=max(1, len(clean_chunk_text.split())),
+                    )
+                )
+                counter += 1
+                return
+
+            segments = self._split_text_into_segments(
+                clean_chunk_text,
+                max_tokens=target_max_tokens,
+                overlap_tokens=chunk_overlap,
+            )
+            for seg_idx, segment in enumerate(segments):
+                seg_started_with_heading = started_with_heading and seg_idx == 0
+                overlap_text = ""
+                if chunk_overlap > 0 and prev_prose_body and not seg_started_with_heading:
+                    overlap_text = self._extract_overlap_sentences(prev_prose_body, chunk_overlap)
+
+                body_with_overlap = f"{overlap_text} {segment}".strip() if overlap_text else segment
+
+                final_content = body_with_overlap
+                if section_heading:
+                    prefix_tag = f"[Section: {section_heading}]"
+                    already_anchored = (
+                        seg_started_with_heading
+                        or body_with_overlap.lower().startswith(section_heading.lower())
+                        or body_with_overlap.startswith(prefix_tag)
+                    )
+                    if not already_anchored:
+                        final_content = f"{prefix_tag}\n{body_with_overlap}"
+
+                chunks.append(
+                    DocumentChunk(
+                        id=uuid4(),
+                        document_id=document_id,
+                        chunk_index=counter,
+                        page_number=page,
+                        content=final_content,
+                        bounding_boxes=list(boxes),
+                        token_count=max(1, len(final_content.split())),
+                    )
+                )
+                counter += 1
+
+                overlap_source = (
+                    self._strip_leading_heading(segment, section_heading)
+                    if seg_started_with_heading
+                    else segment
+                )
+                prev_prose_body = overlap_source.strip() or None
 
         def flush_pending() -> None:
-            nonlocal pending_text, pending_boxes, pending_page, pending_is_heading, counter
+            nonlocal pending_text, pending_boxes, pending_page
+            nonlocal pending_is_heading, pending_had_heading, pending_section, pending_is_meta
             if not pending_text:
                 return
-            clean_chunk_text = pending_text.rstrip("-").strip()
-            tokens = len(clean_chunk_text.split())
-            chunks.append(
-                DocumentChunk(
-                    id=uuid4(),
-                    document_id=document_id,
-                    chunk_index=counter,
-                    page_number=pending_page,
-                    content=clean_chunk_text,
-                    bounding_boxes=pending_boxes,
-                    token_count=max(1, tokens),
-                )
+            emit_prose_chunk(
+                raw_text=pending_text,
+                boxes=pending_boxes,
+                page=pending_page,
+                section_heading=pending_section,
+                started_with_heading=pending_had_heading,
+                is_meta=pending_is_meta,
             )
-            counter += 1
             pending_text = ""
             pending_boxes = []
             pending_is_heading = False
+            pending_had_heading = False
+            pending_section = None
+            pending_is_meta = False
 
         def flush_cross_page() -> None:
-            nonlocal cross_page_buffer, counter
+            nonlocal cross_page_buffer
             if not cross_page_buffer:
                 return
-            t, boxes, p = cross_page_buffer
-            clean_chunk_text = t.rstrip("-").strip()
-            tokens = len(clean_chunk_text.split())
-            chunks.append(
-                DocumentChunk(
-                    id=uuid4(),
-                    document_id=document_id,
-                    chunk_index=counter,
-                    page_number=p,
-                    content=clean_chunk_text,
-                    bounding_boxes=boxes,
-                    token_count=max(1, tokens),
-                )
-            )
-            counter += 1
+            t, boxes, p, sec, had_heading, is_meta = cross_page_buffer
             cross_page_buffer = None
+            emit_prose_chunk(
+                raw_text=t,
+                boxes=boxes,
+                page=p,
+                section_heading=sec,
+                started_with_heading=had_heading,
+                is_meta=is_meta,
+            )
 
         for bx0, by0, bx1, by1, raw_text, page_num, width, height in all_blocks:
             cleaned = self.DEHYPHEN_REGEX.sub(r"\1\2", raw_text)
@@ -291,11 +482,7 @@ class PyMuPDFChunkExtractor(IChunkExtractorPort):
                 any(p.search(cleaned) for p in _EQUATION_PATTERNS)
                 or ("=" in cleaned and any(sym in cleaned for sym in _MATH_SYMBOLS))
             )
-            is_heading = len(cleaned.split()) <= 7 and (
-                cleaned.lower() in ["abstract", "abstract.", "references", "acknowledgements"]
-                or cleaned.split()[0].replace(".", "").isdigit()
-                or cleaned.isupper()
-            )
+            is_heading = _is_section_heading(cleaned)
             is_metadata = bool(
                 re.search(r"[\w\.-]+@[\w\.-]+\.\w+", cleaned)
                 or "Equal contribution" in cleaned
@@ -304,12 +491,23 @@ class PyMuPDFChunkExtractor(IChunkExtractorPort):
 
             # Move pending text from earlier page to cross_page_buffer if incomplete
             if page_num > pending_page and pending_text:
-                if pending_text[-1] not in _SENTENCE_TERMINATORS:
-                    cross_page_buffer = (pending_text, pending_boxes, pending_page)
+                if pending_is_heading or pending_text[-1] in _SENTENCE_TERMINATORS:
+                    flush_pending()
+                else:
+                    cross_page_buffer = (
+                        pending_text,
+                        pending_boxes,
+                        pending_page,
+                        pending_section,
+                        pending_had_heading,
+                        pending_is_meta,
+                    )
                     pending_text = ""
                     pending_boxes = []
-                else:
-                    flush_pending()
+                    pending_is_heading = False
+                    pending_had_heading = False
+                    pending_section = None
+                    pending_is_meta = False
 
             # Check if this block continues the cross_page_buffer
             is_cross_cont = (
@@ -320,13 +518,16 @@ class PyMuPDFChunkExtractor(IChunkExtractorPort):
                 and not is_heading
             )
             if is_cross_cont and cross_page_buffer is not None:
-                t, boxes, p = cross_page_buffer
+                t, boxes, p, sec, had_heading, is_meta = cross_page_buffer
                 if t.endswith("-"):
                     pending_text = t[:-1] + cleaned
                 else:
                     pending_text = t + " " + cleaned
                 pending_boxes = boxes + [bbox]
                 pending_page = p
+                pending_section = sec
+                pending_had_heading = had_heading
+                pending_is_meta = is_meta
                 cross_page_buffer = None
                 continue
 
@@ -347,6 +548,7 @@ class PyMuPDFChunkExtractor(IChunkExtractorPort):
                     )
                 )
                 counter += 1
+                prev_prose_body = None
                 continue
 
             # 2. Section Headings: Combine consecutive headings or flush preceding text
@@ -354,13 +556,20 @@ class PyMuPDFChunkExtractor(IChunkExtractorPort):
                 if pending_is_heading and page_num == pending_page:
                     pending_text = pending_text + " - " + cleaned
                     pending_boxes.append(bbox)
+                    current_section_heading = cleaned
+                    pending_section = cleaned
                     continue
                 flush_cross_page()
                 flush_pending()
+                current_section_heading = cleaned
+                prev_prose_body = None
                 pending_text = cleaned
                 pending_boxes = [bbox]
                 pending_page = page_num
                 pending_is_heading = True
+                pending_had_heading = True
+                pending_section = cleaned
+                pending_is_meta = False
                 continue
 
             # 3. Regular body prose or metadata grouping within the same page
@@ -394,11 +603,16 @@ class PyMuPDFChunkExtractor(IChunkExtractorPort):
                 else:
                     pending_text = pending_text + " " + cleaned
                 pending_boxes.append(bbox)
+                pending_is_meta = pending_is_meta and is_metadata
             else:
                 flush_pending()
                 pending_text = cleaned
                 pending_boxes = [bbox]
                 pending_page = page_num
+                pending_is_heading = False
+                pending_had_heading = False
+                pending_section = current_section_heading
+                pending_is_meta = is_metadata
 
         flush_cross_page()
         flush_pending()

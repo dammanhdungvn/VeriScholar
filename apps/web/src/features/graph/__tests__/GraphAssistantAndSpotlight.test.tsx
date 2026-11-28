@@ -498,4 +498,156 @@ describe("GraphAssistantPane & Spotlight Integration", () => {
     // Send button should be back to idle (not stop generation button)
     expect(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i })).toBeInTheDocument();
   });
+
+  it("projects non-Paper graph_spotlight entity IDs onto connected visible Paper nodes instead of dimming canvas", async () => {
+    window.history.replaceState({}, "", "/");
+    vi.spyOn(libraryApi, "getLibraryGraph").mockResolvedValue({
+      nodes: [
+        {
+          id: "paper_hu_2021",
+          label: "LoRA: Low-Rank Adaptation of Large Language Models",
+          type: "Paper",
+          degree: 2,
+          group: "paper",
+          citation_count: 15,
+          metadata: { paper_id: "doc-hu-2021", document_id: "doc-hu-2021" },
+        },
+        {
+          id: "paper_dettmers_2023",
+          label: "QLoRA: Efficient Finetuning of Quantized LLMs",
+          type: "Paper",
+          degree: 1,
+          group: "paper",
+          citation_count: 9,
+          metadata: { paper_id: "doc-dettmers-2023", document_id: "doc-dettmers-2023" },
+        },
+        {
+          id: "node_lora",
+          label: "LoRA",
+          type: "Method",
+          degree: 2,
+          group: "method",
+          metadata: { document_id: "doc-hu-2021" },
+        },
+      ],
+      edges: [
+        {
+          source: "paper_hu_2021",
+          target: "node_lora",
+          relation: "PROPOSES",
+          label: "proposes",
+          weight: 1.0,
+        },
+        {
+          source: "paper_dettmers_2023",
+          target: "paper_hu_2021",
+          relation: "EXTENDS",
+          label: "extends",
+          weight: 1.0,
+        },
+      ],
+      communities: [],
+      total_nodes: 3,
+      total_edges: 2,
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: any) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.includes("/library/graph/chat:stream")) {
+        return createSSEStreamResponse([
+          {
+            event: "graph_spotlight",
+            data: {
+              node_ids: ["node_lora"],
+              edge_ids: [],
+              path_order: ["node_lora"],
+            },
+          },
+          {
+            event: "delta",
+            data: { content: "Highlighted LoRA paper." },
+          },
+          { event: "done", data: { status: "completed" } },
+        ]);
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    renderWithProviders(<KnowledgeGraphWorkspaceView />);
+
+    fireEvent.click(screen.getByTestId("assistant-toggle-btn"));
+    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask about knowledge graph|Hỏi về đồ thị tri thức/i);
+    fireEvent.change(input, { target: { value: "Highlight LoRA" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
+
+    await waitFor(() => {
+      const canvasEl = screen.getByTestId("knowledge-graph-canvas");
+      expect(canvasEl).toHaveAttribute("data-spotlight-nodes", "paper_hu_2021");
+    });
+  });
+
+  it("resolveCanvasSpotlight maps document_id, non-Paper entities, pathOrder, and auto-includes visible edges", async () => {
+    const mod = await import("../components/KnowledgeGraphWorkspaceView");
+    const resolveCanvasSpotlight = (mod as any).resolveCanvasSpotlight;
+    expect(typeof resolveCanvasSpotlight).toBe("function");
+
+    const rawNodes = [
+      {
+        id: "paper_hu_2021",
+        label: "LoRA Paper",
+        type: "Paper",
+        degree: 2,
+        group: "paper",
+        metadata: { paper_id: "doc-hu", document_id: "doc-hu" },
+      },
+      {
+        id: "paper_dettmers_2023",
+        label: "QLoRA Paper",
+        type: "Paper",
+        degree: 1,
+        group: "paper",
+        metadata: { paper_id: "doc-qlora", document_id: "doc-qlora" },
+      },
+      {
+        id: "node_lora",
+        label: "LoRA",
+        type: "Method",
+        degree: 1,
+        group: "method",
+        metadata: { document_id: "doc-hu" },
+      },
+    ];
+    const rawEdges = [
+      {
+        id: "e-lora",
+        source: "paper_hu_2021",
+        target: "node_lora",
+        relation: "PROPOSES",
+        label: "proposes",
+        weight: 1,
+      },
+      {
+        id: "e-extends",
+        source: "paper_dettmers_2023",
+        target: "paper_hu_2021",
+        relation: "EXTENDS",
+        label: "extends",
+        weight: 1,
+      },
+    ];
+
+    const resolved = resolveCanvasSpotlight(
+      {
+        node_ids: ["node_lora", "doc-qlora"],
+        edge_ids: [],
+        path_order: ["node_lora", "doc-qlora"],
+      },
+      rawNodes,
+      rawEdges
+    );
+
+    expect(resolved.nodeIds).toEqual(["paper_hu_2021", "paper_dettmers_2023"]);
+    expect(resolved.pathOrder).toEqual(["paper_hu_2021", "paper_dettmers_2023"]);
+    expect(resolved.edgeIds).toContain("e-extends");
+  });
 });

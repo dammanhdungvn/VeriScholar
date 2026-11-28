@@ -61,7 +61,10 @@ vi.mock("@/features/sessions/hooks/useSessionsQuery", () => ({
 }));
 
 vi.mock("@/features/notes/hooks/useNotesQuery", () => ({
+  useNotesList: () => ({ data: { data: [] }, isLoading: false, isError: false, refetch: vi.fn() }),
   useCreateNoteMutation: () => ({ mutateAsync: vi.fn() }),
+  useUpdateNoteMutation: () => ({ mutateAsync: vi.fn() }),
+  useDeleteNoteMutation: () => ({ mutateAsync: vi.fn() }),
 }));
 
 // Mock child reader components

@@ -1,30 +1,146 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { pdfjsLib } from "./pdfjs-init";
-import { useAuthStore, AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
+import {
+  useAuthStore,
+  AUTH_TOKEN_STORAGE_KEY,
+  registerLogoutCleanup,
+} from "@/features/auth/stores/useAuthStore";
 
 export const PDF_CACHE_NAME = "verischolar-pdfs-v1";
+export const PDF_LRU_META_KEY = "verischolar-pdf-lru-v1";
+export const MAX_PDF_CACHE_ENTRIES = 15;
+export const MAX_PDF_CACHE_BYTES = 25 * 1024 * 1024;
 
-/**
- * Retrieve or download and cache PDF binary using the browser CacheStorage API.
- * Provides 0ms instant reload across browser sessions, tabs, and page reloads.
- */
-export async function loadPdfBinaryWithCache(
-  url: string,
-  token?: string | null
-): Promise<Uint8Array | null> {
-  if (typeof window === "undefined" || !("caches" in window)) {
-    return null;
+let cacheGeneration = 0;
+const warmingInFlight = new Map<string, Promise<void>>();
+
+function isCachesAvailable(): boolean {
+  return typeof window !== "undefined" && "caches" in window && Boolean(window.caches);
+}
+
+function isCacheablePdfUrl(url: string): boolean {
+  // CacheStorage only supports http(s) and same-origin path requests (skip blob:, data:, etc.)
+  return url.startsWith("http://") || url.startsWith("https://") || url.startsWith("/");
+}
+
+function readLruManifest(): Record<string, number> {
+  if (typeof window === "undefined" || typeof localStorage === "undefined") {
+    return {};
+  }
+  try {
+    const raw = localStorage.getItem(PDF_LRU_META_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const manifest: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "number" && Number.isFinite(v)) {
+        manifest[k] = v;
+      }
+    }
+    return manifest;
+  } catch {
+    return {};
+  }
+}
+
+function writeLruManifest(manifest: Record<string, number>): void {
+  if (typeof window === "undefined" || typeof localStorage === "undefined") {
+    return;
+  }
+  try {
+    localStorage.setItem(PDF_LRU_META_KEY, JSON.stringify(manifest));
+  } catch {
+    // Ignore storage write errors (e.g., private mode / quota)
+  }
+}
+
+function nextLruTimestamp(manifest: Record<string, number>): number {
+  let maxTs = 0;
+  for (const ts of Object.values(manifest)) {
+    if (ts > maxTs) maxTs = ts;
+  }
+  return Math.max(Date.now(), maxTs + 1);
+}
+
+function touchLruEntry(url: string): void {
+  const manifest = readLruManifest();
+  manifest[url] = nextLruTimestamp(manifest);
+  writeLruManifest(manifest);
+}
+
+function removeLruEntry(url: string): void {
+  const manifest = readLruManifest();
+  if (url in manifest) {
+    delete manifest[url];
+    writeLruManifest(manifest);
+  }
+}
+
+async function recordAndEvictLru(cache: Cache, url: string): Promise<void> {
+  const manifest = readLruManifest();
+  manifest[url] = nextLruTimestamp(manifest);
+
+  const entries = Object.entries(manifest);
+  if (entries.length > MAX_PDF_CACHE_ENTRIES) {
+    entries.sort((a, b) => a[1] - b[1]);
+    const excessCount = entries.length - MAX_PDF_CACHE_ENTRIES;
+    for (let i = 0; i < excessCount; i++) {
+      const oldestUrl = entries[i][0];
+      if (oldestUrl === url) continue;
+      delete manifest[oldestUrl];
+      await cache.delete(oldestUrl).catch(() => {});
+    }
   }
 
-  // CacheStorage only supports http and https requests (skip blob:, data:, etc.)
-  if (!url.startsWith("http://") && !url.startsWith("https://") && !url.startsWith("/")) {
+  writeLruManifest(manifest);
+}
+
+/**
+ * Check browser CacheStorage for a warm cached PDF binary without performing network fetch.
+ * Updates LRU access metadata on hit.
+ */
+export async function readCachedPdfBinary(url: string): Promise<Uint8Array | null> {
+  if (!isCachesAvailable() || !isCacheablePdfUrl(url)) {
     return null;
   }
 
   try {
     const cache = await window.caches.open(PDF_CACHE_NAME);
     const cachedResponse = await cache.match(url);
+    if (!cachedResponse) {
+      return null;
+    }
+    touchLruEntry(url);
+    const buffer = await cachedResponse.arrayBuffer();
+    return new Uint8Array(buffer);
+  } catch (err) {
+    console.warn("[CacheStorage] Error in readCachedPdfBinary:", err);
+    return null;
+  }
+}
+
+/**
+ * Retrieve or download and cache PDF binary using the browser CacheStorage API.
+ * Enforces MAX_PDF_CACHE_BYTES and MAX_PDF_CACHE_ENTRIES LRU eviction.
+ */
+export async function loadPdfBinaryWithCache(
+  url: string,
+  token?: string | null
+): Promise<Uint8Array | null> {
+  if (!isCachesAvailable() || !isCacheablePdfUrl(url)) {
+    return null;
+  }
+
+  const gen = cacheGeneration;
+
+  try {
+    const cache = await window.caches.open(PDF_CACHE_NAME);
+    const cachedResponse = await cache.match(url);
     if (cachedResponse) {
+      touchLruEntry(url);
       const buffer = await cachedResponse.arrayBuffer();
       return new Uint8Array(buffer);
     }
@@ -37,12 +153,25 @@ export async function loadPdfBinaryWithCache(
 
     const response = await fetch(url, { headers });
     if (response.ok) {
-      try {
-        await cache.put(url, response.clone());
-      } catch (cachePutErr) {
-        console.warn("[CacheStorage] Failed storing PDF in cache:", cachePutErr);
-      }
+      const contentLengthHeader = response.headers?.get?.("content-length");
+      const declaredLength = contentLengthHeader ? Number(contentLengthHeader) : NaN;
+      const exceedsDeclaredCap =
+        Number.isFinite(declaredLength) && declaredLength > MAX_PDF_CACHE_BYTES;
+      const responseClone = exceedsDeclaredCap ? null : response.clone();
+
       const buffer = await response.arrayBuffer();
+      if (
+        responseClone &&
+        buffer.byteLength <= MAX_PDF_CACHE_BYTES &&
+        gen === cacheGeneration
+      ) {
+        try {
+          await cache.put(url, responseClone);
+          await recordAndEvictLru(cache, url);
+        } catch (cachePutErr) {
+          console.warn("[CacheStorage] Failed storing PDF in cache:", cachePutErr);
+        }
+      }
       return new Uint8Array(buffer);
     }
   } catch (err) {
@@ -50,6 +179,51 @@ export async function loadPdfBinaryWithCache(
   }
 
   return null;
+}
+
+/**
+ * Fire-and-forget guarded background cache warming for HTTP(S) PDF URLs.
+ * Skips blob:/data: URLs, already-cached entries, and logged-out sessions.
+ */
+export async function warmPdfCacheInBackground(
+  url: string,
+  token?: string | null
+): Promise<void> {
+  if (!isCachesAvailable() || !isCacheablePdfUrl(url)) {
+    return;
+  }
+
+  const effectiveToken =
+    token ||
+    (typeof window !== "undefined" ? localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) : null) ||
+    useAuthStore.getState().token;
+  if (!effectiveToken) {
+    return;
+  }
+
+  const existingPromise = warmingInFlight.get(url);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const gen = cacheGeneration;
+  const warmPromise = (async () => {
+    try {
+      const cache = await window.caches.open(PDF_CACHE_NAME);
+      const alreadyCached = await cache.match(url);
+      if (alreadyCached || gen !== cacheGeneration) {
+        return;
+      }
+      await loadPdfBinaryWithCache(url, effectiveToken);
+    } catch {
+      // Ignore network errors silently during background cache warming
+    } finally {
+      warmingInFlight.delete(url);
+    }
+  })();
+
+  warmingInFlight.set(url, warmPromise);
+  return warmPromise;
 }
 
 /**
@@ -67,10 +241,11 @@ export function getCachedPdfDocument(url: string): Promise<PDFDocumentProxy> {
   const storedToken =
     typeof window !== "undefined" ? localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) : null;
   const token = storedToken || useAuthStore.getState().token;
+  const gen = cacheGeneration;
 
   const docPromise = (async () => {
-    // 1. Try browser CacheStorage for 0ms instant reload
-    const cachedBinary = await loadPdfBinaryWithCache(url, token);
+    // 1. Try browser CacheStorage for 0ms instant reload on warm hits
+    const cachedBinary = await readCachedPdfBinary(url);
     if (cachedBinary) {
       const loadingTask = pdfjsLib.getDocument({
         data: cachedBinary,
@@ -78,13 +253,35 @@ export function getCachedPdfDocument(url: string): Promise<PDFDocumentProxy> {
       return await loadingTask.promise;
     }
 
-    // 2. Direct network / streaming PDF.js loader fallback
+    // 2. Local blob: / data: URLs bypass CacheStorage & Range headers
+    if (url.startsWith("blob:") || url.startsWith("data:")) {
+      const loadingTask = pdfjsLib.getDocument({ url });
+      return await loadingTask.promise;
+    }
+
+    // 3. Cold miss: stream via HTTP Range chunks immediately without blocking full fetch
     const loadingTask = pdfjsLib.getDocument({
       url,
       httpHeaders: token ? { Authorization: `Bearer ${token}` } : {},
       withCredentials: false,
+      rangeChunkSize: 262144,
+      disableAutoFetch: false,
+      disableStream: false,
     });
-    return await loadingTask.promise;
+    const doc = await loadingTask.promise;
+
+    if (token && docCache.has(url) && gen === cacheGeneration) {
+      setTimeout(() => {
+        const activeToken =
+          (typeof window !== "undefined" ? localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) : null) ||
+          useAuthStore.getState().token;
+        if (activeToken && docCache.has(url) && gen === cacheGeneration) {
+          void warmPdfCacheInBackground(url, activeToken);
+        }
+      }, 0);
+    }
+
+    return doc;
   })();
 
   docCache.set(url, docPromise);
@@ -97,10 +294,9 @@ export function getCachedPdfDocument(url: string): Promise<PDFDocumentProxy> {
   return docPromise;
 }
 
-export function clearCachedPdfDocument(url: string): void {
-  const existing = docCache.get(url);
-  if (existing) {
-    existing.then((doc) => {
+function destroyDocProxy(docPromise: Promise<PDFDocumentProxy>): void {
+  docPromise
+    .then((doc) => {
       try {
         if ("destroy" in doc && typeof (doc as { destroy?: () => void }).destroy === "function") {
           (doc as { destroy: () => void }).destroy();
@@ -108,16 +304,56 @@ export function clearCachedPdfDocument(url: string): void {
       } catch {
         // ignore
       }
-    }).catch(() => {});
+    })
+    .catch(() => {});
+}
+
+export function clearCachedPdfDocument(url: string): void {
+  const existing = docCache.get(url);
+  if (existing) {
+    destroyDocProxy(existing);
     docCache.delete(url);
   }
 
+  removeLruEntry(url);
+
   // Also purge from CacheStorage
-  if (typeof window !== "undefined" && "caches" in window) {
+  if (isCachesAvailable()) {
     window.caches
       .open(PDF_CACHE_NAME)
       .then((cache) => cache.delete(url))
       .catch(() => {});
+  }
+}
+
+/**
+ * Destroy all in-memory PDFDocumentProxy instances, clear LRU metadata,
+ * and delete the persistent CacheStorage bucket (e.g. on user logout).
+ */
+export async function clearAllPdfCaches(): Promise<void> {
+  cacheGeneration++;
+  warmingInFlight.clear();
+
+  const entries = Array.from(docCache.values());
+  docCache.clear();
+  for (const docPromise of entries) {
+    destroyDocProxy(docPromise);
+  }
+
+  if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
+    try {
+      localStorage.removeItem(PDF_LRU_META_KEY);
+    } catch {
+      // ignore
+    }
+  }
+
+  if (isCachesAvailable()) {
+    try {
+      await window.caches.delete(PDF_CACHE_NAME);
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -242,6 +478,10 @@ class PdfRenderQueue {
 }
 
 export const pdfRenderQueue = new PdfRenderQueue();
+
+registerLogoutCleanup(() => {
+  void clearAllPdfCaches();
+});
 
 /**
  * Schedule low-priority work when browser is idle (used for TextLayer DOM injection)

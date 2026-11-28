@@ -7,6 +7,7 @@ import {
   ChevronRight,
   LayoutGrid,
   SlidersHorizontal,
+  Search,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -34,6 +35,8 @@ interface ViewportControlsProps {
   onOpenNotes?: () => void;
   isBookmarked?: boolean;
   onToggleBookmark?: () => void;
+  isSearchOpen?: boolean;
+  onToggleSearch?: () => void;
 }
 
 export function ViewportControls({
@@ -55,6 +58,8 @@ export function ViewportControls({
   onOpenNotes,
   isBookmarked,
   onToggleBookmark,
+  isSearchOpen,
+  onToggleSearch,
 }: ViewportControlsProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = useState<number>(() => {
@@ -139,7 +144,7 @@ export function ViewportControls({
           <ChevronLeft className="w-4 h-4" />
         </button>
 
-        <div className="flex items-center gap-1 font-mono text-muted dark:text-zinc-400 px-1 text-xs">
+        <div className="flex items-center gap-1 font-sans tabular-nums text-muted dark:text-zinc-400 px-1 text-xs">
           <span className="font-semibold text-ink dark:text-zinc-100">{currentPage}</span>
           <span>/</span>
           <span>{totalPages || 1}</span>
@@ -176,7 +181,7 @@ export function ViewportControls({
             onClick={onResetZoom}
             aria-label="Đặt lại kích thước 100%"
             title="Đặt lại 100%"
-            className="px-1.5 py-0.5 rounded-md font-mono font-medium hover:bg-surface-soft dark:hover:bg-[#252320] transition-colors cursor-pointer text-xs text-ink dark:text-zinc-200"
+            className="px-1.5 py-0.5 rounded-md font-sans tabular-nums font-medium hover:bg-surface-soft dark:hover:bg-[#252320] transition-colors cursor-pointer text-xs text-ink dark:text-zinc-200"
           >
             {zoomPercent}%
           </button>
@@ -206,8 +211,25 @@ export function ViewportControls({
         </div>
       )}
 
-      {/* 3. Right Cluster: [Tùy chọn] */}
+      {/* 3. Right Cluster: [Search] [Tùy chọn] */}
       <div className="relative z-30 shrink-0 flex items-center gap-1.5">
+        <button
+          type="button"
+          data-testid="viewport-search-btn"
+          onClick={() => onToggleSearch?.()}
+          aria-label="Search in PDF"
+          title="Search in PDF (Ctrl+F)"
+          aria-pressed={Boolean(isSearchOpen)}
+          className={cn(
+            "p-1.5 min-w-[32px] min-h-[32px] flex items-center justify-center rounded-md transition-colors cursor-pointer",
+            isSearchOpen
+              ? "bg-primary text-white"
+              : "text-muted hover:text-ink hover:bg-surface-soft dark:hover:bg-[#252320]"
+          )}
+        >
+          <Search className="w-3.5 h-3.5" />
+        </button>
+
         <button
           type="button"
           data-testid="viewport-overflow-menu-btn"

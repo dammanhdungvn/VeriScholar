@@ -81,7 +81,7 @@ export function InteractiveDemo() {
             </div>
 
             {/* Dynamic Document Name Pill */}
-            <div className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 rounded-full bg-[#f6f3ed] dark:bg-[#1f1d19] border border-[#dcd7cc] dark:border-[#383229] text-2xs sm:text-xs font-mono text-[#3d3a35] dark:text-zinc-300 transition-colors duration-300 truncate max-w-[200px] sm:max-w-sm">
+            <div className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 rounded-full bg-[#f6f3ed] dark:bg-[#1f1d19] border border-[#dcd7cc] dark:border-[#383229] text-2xs sm:text-xs font-sans text-[#3d3a35] dark:text-zinc-300 transition-colors duration-300 truncate max-w-[200px] sm:max-w-sm">
               <span className="w-1.5 h-1.5 rounded-full bg-[#d97757] shrink-0" />
               <span className="truncate">{activePaper.title}</span>
             </div>

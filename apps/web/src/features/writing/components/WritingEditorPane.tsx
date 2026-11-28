@@ -18,14 +18,33 @@ import {
   Image as ImageIcon,
   Loader2,
 } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { draftsApi } from "../api/draftsApi";
 import { useWritingStore } from "../stores/useWritingStore";
 import { buildSelectionContextBuffer } from "../lib/contextBuffer";
+import {
+  buildCiteKeyFromPaper,
+  buildBibtexEntryFromPaper,
+  upsertBibtexEntry,
+  insertCitationCommandIntoTex,
+} from "../lib/bibtexUtils";
+import {
+  CitationPickerPopover,
+  type CitationPickerPaper,
+} from "./CitationPickerPopover";
 import { WritingSelectionPopover } from "./WritingSelectionPopover";
+import {
+  formatWritingQuoteSourceLabel,
+  type QueuedQuoteItem,
+} from "@/components/shared/chat";
 import { cn } from "@/lib/utils";
 
 interface WritingEditorPaneProps {
-  onSelectionAddToChat?: (contextBuffer: string) => void;
+  onSelectionAddToChat?: (
+    contextBuffer: string,
+    quote?: QueuedQuoteItem,
+    options?: { askAi?: boolean }
+  ) => void;
   scrollToLine?: number | null;
   onSave?: () => Promise<void> | void;
 }
@@ -77,11 +96,37 @@ export function WritingEditorPane({
     isFileTreeOpen,
     toggleFileTree,
     lastCompileResult,
+    storeSelectionRange,
     setSelectionRange: setStoreSelectionRange,
-  } = useWritingStore();
+  } = useWritingStore(
+    useShallow((s) => ({
+      activeDraftId: s.activeDraftId,
+      editorContent: s.editorContent,
+      editorBibContent: s.editorBibContent,
+      fileContents: s.fileContents,
+      setWorkspaceFileContent: s.setWorkspaceFileContent,
+      activeFile: s.activeFile,
+      setActiveFile: s.setActiveFile,
+      openFiles: s.openFiles,
+      closeWorkspaceTab: s.closeWorkspaceTab,
+      dirtyFiles: s.dirtyFiles,
+      diskModifiedFiles: s.diskModifiedFiles,
+      reloadWorkspaceFileFromDisk: s.reloadWorkspaceFileFromDisk,
+      keepLocalWorkspaceFile: s.keepLocalWorkspaceFile,
+      pendingScrollTarget: s.pendingScrollTarget,
+      clearPendingScrollTarget: s.clearPendingScrollTarget,
+      isFileTreeOpen: s.isFileTreeOpen,
+      toggleFileTree: s.toggleFileTree,
+      lastCompileResult: s.lastCompileResult,
+      storeSelectionRange: s.selectionRange,
+      setSelectionRange: s.setSelectionRange,
+    }))
+  );
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const editorBodyRef = useRef<HTMLDivElement>(null);
+  const citeButtonRef = useRef<HTMLButtonElement>(null);
+  const [isCitePickerOpen, setIsCitePickerOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [isCopiedCompileLog, setIsCopiedCompileLog] = useState(false);
   const [selectedText, setSelectedText] = useState("");
@@ -289,6 +334,52 @@ export function WritingEditorPane({
     }, 10);
   };
 
+  const handleInsertCitationFromPaper = (paper: CitationPickerPaper) => {
+    const citeKey = buildCiteKeyFromPaper(paper);
+    const bibEntry = buildBibtexEntryFromPaper(paper, citeKey);
+
+    const latestState = useWritingStore.getState();
+    const currentBib =
+      latestState.fileContents["references.bib"] ??
+      latestState.editorBibContent ??
+      "";
+    const { bibContent: nextBib, inserted } = upsertBibtexEntry(
+      currentBib,
+      citeKey,
+      bibEntry
+    );
+    if (inserted) {
+      setWorkspaceFileContent("references.bib", nextBib);
+    }
+
+    const activeRange = textareaRef.current
+      ? {
+          start: textareaRef.current.selectionStart,
+          end: textareaRef.current.selectionEnd,
+        }
+      : storeSelectionRange;
+
+    const { texContent, nextCursor } = insertCitationCommandIntoTex(
+      currentContent,
+      citeKey,
+      activeRange
+    );
+    setWorkspaceFileContent(activeFile, texContent);
+    setStoreSelectionRange({ start: nextCursor, end: nextCursor });
+    setIsCitePickerOpen(false);
+
+    setTimeout(() => {
+      if (textareaRef.current) {
+        textareaRef.current.focus();
+        textareaRef.current.setSelectionRange(nextCursor, nextCursor);
+      }
+    }, 0);
+  };
+
+  useEffect(() => {
+    setIsCitePickerOpen(false);
+  }, [activeFile]);
+
   const handleAddToChatClick = (askAi = false) => {
     if (!onSelectionAddToChat) return;
 
@@ -299,6 +390,27 @@ export function WritingEditorPane({
       end = start !== -1 ? start + selectedText.length : 0;
     }
 
+    const lineStart =
+      start >= 0 ? currentContent.slice(0, start).split("\n").length : 1;
+    const rawEndSlice =
+      end > start
+        ? currentContent.slice(0, end)
+        : currentContent.slice(0, Math.max(0, start));
+    let lineEnd = rawEndSlice.split("\n").length;
+    if (end > start && currentContent[end - 1] === "\n" && lineEnd > lineStart) {
+      lineEnd -= 1;
+    }
+    lineEnd = Math.max(lineStart, lineEnd);
+
+    const quoteItem: QueuedQuoteItem = {
+      id: `wq-${Date.now()}-${activeFile}-${lineStart}-${lineEnd}`,
+      text: selectedText,
+      sourceLabel: formatWritingQuoteSourceLabel(activeFile, lineStart, lineEnd),
+      filePath: activeFile,
+      lineStart,
+      lineEnd,
+    };
+
     let contextBuffer =
       start !== -1
         ? buildSelectionContextBuffer(currentContent, start, end)
@@ -308,7 +420,7 @@ export function WritingEditorPane({
       contextBuffer = `${contextBuffer}\n\nPlease review, analyze, or explain this selected section.`;
     }
 
-    onSelectionAddToChat(contextBuffer);
+    onSelectionAddToChat(contextBuffer, quoteItem, { askAi });
   };
 
   const errors = lastCompileResult?.errors || [];
@@ -348,7 +460,7 @@ export function WritingEditorPane({
                 data-testid={tabTestId}
                 onClick={() => setActiveFile(file)}
                 className={cn(
-                  "px-2.5 py-1 rounded-t-lg font-mono text-xs flex items-center gap-1.5 transition-colors cursor-pointer border-t-2 shrink-0 group",
+                  "px-2.5 py-1 rounded-t-lg font-sans text-xs flex items-center gap-1.5 transition-colors cursor-pointer border-t-2 shrink-0 group",
                   isActive
                     ? isMain
                       ? "bg-white dark:bg-[#1a1917] text-coral-600 dark:text-coral-400 font-semibold border-coral-500 shadow-2xs"
@@ -446,89 +558,124 @@ export function WritingEditorPane({
 
       {/* 2. Overleaf-style Rich Formatting Toolbar - only on .tex files */}
       {activeFile.endsWith(".tex") && (
-        <div className="h-8 px-3 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#fbf9f5] dark:bg-[#1c1b18] flex items-center justify-between text-xs text-muted dark:text-zinc-400 select-none overflow-x-auto">
-          <div className="flex items-center gap-1">
-            {/* Bold */}
-            <button
-              type="button"
-              data-testid="format-bold-btn"
-              onClick={() => handleInsertFormat("\\textbf{", "}", "văn bản in đậm")}
-              className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#252320] text-ink dark:text-zinc-200 cursor-pointer"
-              title="Định dạng in đậm \\textbf{...}"
-            >
-              <Bold className="w-3.5 h-3.5" />
-            </button>
+        <div className="relative shrink-0">
+          <div className="h-8 px-3 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#fbf9f5] dark:bg-[#1c1b18] flex items-center justify-between text-xs text-muted dark:text-zinc-400 select-none overflow-x-auto">
+            <div className="flex items-center gap-1">
+              {/* Bold */}
+              <button
+                type="button"
+                data-testid="format-bold-btn"
+                onClick={() => handleInsertFormat("\\textbf{", "}", "văn bản in đậm")}
+                className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#252320] text-ink dark:text-zinc-200 cursor-pointer"
+                title="Định dạng in đậm \\textbf{...}"
+              >
+                <Bold className="w-3.5 h-3.5" />
+              </button>
 
-            {/* Italic */}
-            <button
-              type="button"
-              onClick={() =>
-                handleInsertFormat("\\textit{", "}", "văn bản in nghiêng")
-              }
-              className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#252320] text-ink dark:text-zinc-200 cursor-pointer"
-              title="Định dạng in nghiêng \\textit{...}"
-            >
-              <Italic className="w-3.5 h-3.5" />
-            </button>
+              {/* Italic */}
+              <button
+                type="button"
+                onClick={() =>
+                  handleInsertFormat("\\textit{", "}", "văn bản in nghiêng")
+                }
+                className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#252320] text-ink dark:text-zinc-200 cursor-pointer"
+                title="Định dạng in nghiêng \\textit{...}"
+              >
+                <Italic className="w-3.5 h-3.5" />
+              </button>
 
-            {/* Table */}
-            <button
-              type="button"
-              onClick={() =>
-                handleInsertFormat(
-                  "\\begin{table}[h]\n\\centering\n\\begin{tabular}{|c|c|}\n\\hline\n",
-                  "\n\\hline\n\\end{tabular}\n\\caption{Tiêu đề bảng}\n\\label{tab:sample}\n\\end{table}",
-                  "Cột 1 & Cột 2 \\\\"
-                )
-              }
-              className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#252320] text-ink dark:text-zinc-200 cursor-pointer"
-              title="Chèn bảng \\begin{table}"
-            >
-              <TableIcon className="w-3.5 h-3.5" />
-            </button>
+              {/* Table */}
+              <button
+                type="button"
+                onClick={() =>
+                  handleInsertFormat(
+                    "\\begin{table}[h]\n\\centering\n\\begin{tabular}{|c|c|}\n\\hline\n",
+                    "\n\\hline\n\\end{tabular}\n\\caption{Tiêu đề bảng}\n\\label{tab:sample}\n\\end{table}",
+                    "Cột 1 & Cột 2 \\\\"
+                  )
+                }
+                className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#252320] text-ink dark:text-zinc-200 cursor-pointer"
+                title="Chèn bảng \\begin{table}"
+              >
+                <TableIcon className="w-3.5 h-3.5" />
+              </button>
 
-            {/* Unordered List */}
-            <button
-              type="button"
-              onClick={() =>
-                handleInsertFormat(
-                  "\\begin{itemize}\n  \\item ",
-                  "\n\\end{itemize}",
-                  "mục danh sách"
-                )
-              }
-              className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#252320] text-ink dark:text-zinc-200 cursor-pointer"
-              title="Chèn danh sách \\begin{itemize}"
-            >
-              <ListIcon className="w-3.5 h-3.5" />
-            </button>
+              {/* Unordered List */}
+              <button
+                type="button"
+                onClick={() =>
+                  handleInsertFormat(
+                    "\\begin{itemize}\n  \\item ",
+                    "\n\\end{itemize}",
+                    "mục danh sách"
+                  )
+                }
+                className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#252320] text-ink dark:text-zinc-200 cursor-pointer"
+                title="Chèn danh sách \\begin{itemize}"
+              >
+                <ListIcon className="w-3.5 h-3.5" />
+              </button>
 
-            {/* Ordered List */}
-            <button
-              type="button"
-              onClick={() =>
-                handleInsertFormat(
-                  "\\begin{enumerate}\n  \\item ",
-                  "\n\\end{enumerate}",
-                  "mục số thứ tự"
-                )
-              }
-              className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#252320] text-ink dark:text-zinc-200 cursor-pointer"
-              title="Chèn danh sách số \\begin{enumerate}"
-            >
-              <ListOrdered className="w-3.5 h-3.5" />
-            </button>
+              {/* Ordered List */}
+              <button
+                type="button"
+                onClick={() =>
+                  handleInsertFormat(
+                    "\\begin{enumerate}\n  \\item ",
+                    "\n\\end{enumerate}",
+                    "mục số thứ tự"
+                  )
+                }
+                className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#252320] text-ink dark:text-zinc-200 cursor-pointer"
+                title="Chèn danh sách số \\begin{enumerate}"
+              >
+                <ListOrdered className="w-3.5 h-3.5" />
+              </button>
 
-            {/* Heading / Section */}
-            <button
-              type="button"
-              onClick={() => handleInsertFormat("\\section{", "}", "Tiêu đề mục mới")}
-              className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#252320] text-ink dark:text-zinc-200 cursor-pointer"
-              title="Chèn đề mục \\section{...}"
-            >
-              <Heading className="w-3.5 h-3.5" />
-            </button>
+              {/* Heading / Section */}
+              <button
+                type="button"
+                onClick={() => handleInsertFormat("\\section{", "}", "Tiêu đề mục mới")}
+                className="p-1 rounded hover:bg-[#eae4d9] dark:hover:bg-[#252320] text-ink dark:text-zinc-200 cursor-pointer"
+                title="Chèn đề mục \\section{...}"
+              >
+                <Heading className="w-3.5 h-3.5" />
+              </button>
+
+              <div className="w-px h-4 bg-[#e4ded4] dark:bg-[#2e2b26] mx-1 shrink-0" />
+
+              {/* Insert Citation */}
+              <button
+                ref={citeButtonRef}
+                type="button"
+                data-testid="insert-cite-btn"
+                aria-expanded={isCitePickerOpen}
+                aria-haspopup="dialog"
+                onClick={() => setIsCitePickerOpen((prev) => !prev)}
+                className={cn(
+                  "px-2 py-0.5 rounded flex items-center gap-1 font-sans text-xs font-medium transition-colors cursor-pointer shrink-0",
+                  isCitePickerOpen
+                    ? "bg-coral-500/15 text-coral-700 dark:text-coral-300"
+                    : "hover:bg-[#eae4d9] dark:hover:bg-[#252320] text-ink dark:text-zinc-200"
+                )}
+                title="Insert citation from library"
+              >
+                <BookMarked className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400 shrink-0" />
+                <span>Cite</span>
+              </button>
+            </div>
           </div>
+
+          {isCitePickerOpen && (
+            <CitationPickerPopover
+              triggerRef={citeButtonRef}
+              onSelectPaper={handleInsertCitationFromPaper}
+              onClose={() => {
+                setIsCitePickerOpen(false);
+                textareaRef.current?.focus();
+              }}
+            />
+          )}
         </div>
       )}
 
@@ -538,7 +685,7 @@ export function WritingEditorPane({
           data-testid="image-asset-viewer"
           className="flex-1 flex flex-col items-center justify-center p-6 bg-[#fbf9f5] dark:bg-[#1a1917] overflow-auto select-none"
         >
-          <div className="mb-4 px-3 py-1 rounded-full bg-black/5 dark:bg-white/10 text-xs font-mono text-ink dark:text-zinc-200 border border-black/10 dark:border-white/10">
+          <div className="mb-4 px-3 py-1 rounded-full bg-black/5 dark:bg-white/10 text-xs font-sans text-ink dark:text-zinc-200 border border-black/10 dark:border-white/10">
             {activeFile.split("/").pop()}
           </div>
           {imageLoading ? (
@@ -564,7 +711,7 @@ export function WritingEditorPane({
           className="flex-1 flex flex-col items-center justify-center p-6 text-center bg-[#fbf9f5] dark:bg-[#1a1917] text-muted dark:text-zinc-400 select-none"
         >
           <FileCode className="w-10 h-10 mb-3 text-zinc-400 opacity-60" />
-          <div className="mb-1 font-mono text-xs font-semibold text-ink dark:text-zinc-200">
+          <div className="mb-1 font-sans text-xs font-semibold text-ink dark:text-zinc-200">
             {activeFile.split("/").pop()}
           </div>
           <p className="text-xs max-w-sm">

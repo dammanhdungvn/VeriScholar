@@ -51,6 +51,7 @@ from api.schemas.envelope import (
 )
 from api.schemas.error import ErrorResponse
 from api.services.draft_service import DraftService
+from api.services.feedback_service import FeedbackService
 from api.services.writing_workspace_manager import WritingWorkspaceManager
 from core.domain.entities.draft import can_call_costly_ai
 from core.domain.exceptions import (
@@ -1019,6 +1020,16 @@ async def chat_stream(
                     },
                 )
 
+    stream_extra_kwargs: dict[str, Any] = {}
+    if request.attachment_ids:
+        from api.services.chat_attachment_service import ChatAttachmentService
+
+        stream_extra_kwargs[
+            "preloaded_image_inputs"
+        ] = await ChatAttachmentService().build_current_turn_image_inputs(
+            draft_service.db, current_user.id, request.attachment_ids
+        )
+
     async def sse_generator() -> AsyncIterator[str]:
         try:
             async for ev in draft_service.stream_chat_assist(
@@ -1036,6 +1047,9 @@ async def chat_stream(
                 create_new_thread=request.create_new_thread,
                 active_skill=request.active_skill,
                 mentions=request.mentions,
+                attachment_ids=request.attachment_ids,
+                quotes=request.quotes,
+                **stream_extra_kwargs,
             ):
                 ev_name = ev.get("event") or ev.get("type", "message")
                 ev_data = ev.get("data", {})
@@ -1216,7 +1230,24 @@ async def list_draft_thread_messages(
                 "message": str(exc),
             },
         )
-    return SingleResponseEnvelope(data=[DraftMessageItem.model_validate(m) for m in messages])
+    assistant_ids = [m.id for m in messages if m.role == "assistant"]
+    feedback_map = (
+        await FeedbackService.get_feedback_map(
+            draft_service.db,
+            current_user.id,
+            "draft_message",
+            assistant_ids,
+        )
+        if assistant_ids
+        else {}
+    )
+    items = [
+        DraftMessageItem.model_validate(m).model_copy(
+            update={"feedback": feedback_map.get(m.id) if m.role == "assistant" else None}
+        )
+        for m in messages
+    ]
+    return SingleResponseEnvelope(data=items)
 
 
 # ==============================================================================

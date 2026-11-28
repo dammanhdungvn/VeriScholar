@@ -256,6 +256,8 @@ class Settings(BaseSettings):
     LANGFUSE_BASE_URL: str | None = None
     LANGFUSE_SAMPLE_RATE: float = 1.0
     LANGFUSE_MASK_INPUT_OUTPUT: bool = False
+    LANGFUSE_CONTENT_MODE: Literal["full", "redacted", "metadata_only"] | None = None
+    LANGFUSE_REDACTED_SNIPPET_CHARS: int = 500
     LANGFUSE_ENVIRONMENT: str | None = None
 
     # System Monitoring & Alerting settings
@@ -296,6 +298,15 @@ class Settings(BaseSettings):
                 self.LANGFUSE_ENVIRONMENT = "test"
         if "LANGFUSE_MASK_INPUT_OUTPUT" not in self.model_fields_set:
             self.LANGFUSE_MASK_INPUT_OUTPUT = False
+        if self.LANGFUSE_CONTENT_MODE is None:
+            if self.LANGFUSE_MASK_INPUT_OUTPUT:
+                self.LANGFUSE_CONTENT_MODE = "metadata_only"
+            elif self.ENVIRONMENT == "production":
+                self.LANGFUSE_CONTENT_MODE = "redacted"
+            else:
+                self.LANGFUSE_CONTENT_MODE = "full"
+        elif "LANGFUSE_MASK_INPUT_OUTPUT" not in self.model_fields_set:
+            self.LANGFUSE_MASK_INPUT_OUTPUT = self.LANGFUSE_CONTENT_MODE == "metadata_only"
         return self
 
     @property

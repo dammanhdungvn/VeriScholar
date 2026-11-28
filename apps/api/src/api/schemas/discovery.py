@@ -33,6 +33,8 @@ class OpenReadingRequest(BaseModel):
     pdf_url: str | None = Field(
         default=None, max_length=1000, description="Direct URL to open-access PDF"
     )
+    folder_id: UUID | None = Field(default=None, description="Optional target folder ID")
+    is_persistent: bool = Field(default=False, description="Persist paper in personal library")
 
 
 class OpenReadingResponse(BaseModel):

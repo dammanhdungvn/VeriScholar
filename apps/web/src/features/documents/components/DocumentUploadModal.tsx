@@ -162,11 +162,11 @@ export function DocumentUploadModal({
             <div className="flex items-center justify-between p-3 rounded-lg border border-hairline bg-white dark:bg-[#201f1b]">
               <div className="flex items-center gap-2.5 overflow-hidden">
                 <FileText className="w-4 h-4 text-muted shrink-0" />
-                <span className="text-xs font-mono text-ink dark:text-zinc-200 truncate">
+                <span className="text-xs font-sans text-ink dark:text-zinc-200 truncate">
                   {selectedFile.name}
                 </span>
               </div>
-              <span className="text-[11px] font-mono text-muted shrink-0 ml-2">
+              <span className="text-[11px] font-sans tabular-nums text-muted shrink-0 ml-2">
                 {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB
               </span>
             </div>
@@ -175,7 +175,7 @@ export function DocumentUploadModal({
           {/* Upload Progress Bar */}
           {isUploading && (
             <div className="space-y-1.5">
-              <div className="flex justify-between text-[11px] font-mono text-muted">
+              <div className="flex justify-between text-[11px] font-sans tabular-nums text-muted">
                 <span>Đang tải lên và tính hàm băm...</span>
                 <span>{uploadProgress}%</span>
               </div>

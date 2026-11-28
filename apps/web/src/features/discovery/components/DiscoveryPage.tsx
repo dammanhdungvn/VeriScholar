@@ -245,7 +245,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
               <h1 className="text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100 flex items-center gap-2">
                 Discovery
                 {hasResults && (
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-muted dark:text-zinc-400 font-normal">
+                  <span className="text-[10px] font-sans tabular-nums px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-muted dark:text-zinc-400 font-normal">
                     {searchResults.length}
                   </span>
                 )}
@@ -493,7 +493,7 @@ export function DiscoveryPage({ hideTaskbar = false }: { hideTaskbar?: boolean }
                             <span className="inline-flex items-center px-2 py-0.5 rounded-md font-medium bg-[#c15f3e]/10 text-[#c15f3e] dark:text-coral-300 border border-[#c15f3e]/20">
                               {paper.tag}
                             </span>
-                            <span className="font-mono text-muted">
+                            <span className="font-sans tabular-nums text-muted">
                               {paper.venue || paper.publication_year}
                             </span>
                           </div>

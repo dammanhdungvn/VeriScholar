@@ -77,7 +77,7 @@ export function DemoPaperViewer() {
         </div>
 
         {/* Clean Minimalist Page Counter */}
-        <div className="flex items-center gap-1.5 text-[11px] font-mono text-zinc-600 dark:text-zinc-400">
+        <div className="flex items-center gap-1.5 text-[11px] font-sans tabular-nums text-zinc-600 dark:text-zinc-400">
           <span className="w-1.5 h-1.5 rounded-full bg-[#5db872]" />
           <span>Trang 1 &amp; 6</span>
         </div>
@@ -106,7 +106,7 @@ export function DemoPaperViewer() {
               <span>Łukasz Kaiser*</span>
               <span>Illia Polosukhin* ‡</span>
             </div>
-            <p className="text-[10px] text-zinc-500 dark:text-zinc-400 font-mono mt-1">
+            <p className="text-[10px] text-zinc-500 dark:text-zinc-400 font-sans mt-1">
               Google Brain • Google Research • University of Toronto
             </p>
           </div>
@@ -159,7 +159,7 @@ export function DemoPaperViewer() {
 
               {/* Clean Non-overlapping Margin Chip */}
               {activeCitationId === "cite-pos-enc" && (
-                <div className="flex items-center gap-1.5 pb-1 mb-1.5 border-b border-[#d97757]/25 dark:border-[#d97757]/35 text-[#c25e3e] dark:text-[#e8a55a] font-mono text-[10.5px]">
+                <div className="flex items-center gap-1.5 pb-1 mb-1.5 border-b border-[#d97757]/25 dark:border-[#d97757]/35 text-[#c25e3e] dark:text-[#e8a55a] font-sans tabular-nums text-[10.5px]">
                   <CheckCircle2 className="w-3 h-3 text-[#d97757] shrink-0" />
                   <span className="font-semibold">Mục 3.5 • Tr. 6</span>
                 </div>
@@ -227,7 +227,7 @@ export function DemoPaperViewer() {
               )}
 
               {activeCitationId === "cite-attention-formula" && (
-                <div className="flex items-center gap-1.5 pb-1 mb-1.5 border-b border-[#d97757]/25 dark:border-[#d97757]/35 text-[#c25e3e] dark:text-[#e8a55a] font-mono text-[10.5px]">
+                <div className="flex items-center gap-1.5 pb-1 mb-1.5 border-b border-[#d97757]/25 dark:border-[#d97757]/35 text-[#c25e3e] dark:text-[#e8a55a] font-sans tabular-nums text-[10.5px]">
                   <CheckCircle2 className="w-3 h-3 text-[#d97757] shrink-0" />
                   <span className="font-semibold">Mục 3.2.1 • Tr. 4</span>
                 </div>

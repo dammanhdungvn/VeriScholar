@@ -59,6 +59,20 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
             """)
         )
 
+        await conn.execute(
+            text("""
+                CREATE OR REPLACE FUNCTION document_chunks_tsv_update()
+                RETURNS TRIGGER AS $$
+                BEGIN
+                    NEW.content_tsv :=
+                        to_tsvector('english', COALESCE(NEW.content, '')) ||
+                        to_tsvector('simple', COALESCE(NEW.content, ''));
+                    RETURN NEW;
+                END;
+                $$ LANGUAGE plpgsql;
+            """)
+        )
+
         # 4. Idempotent schema DDL upgrades, triggers, and vector/GIN indexes
         await conn.execute(
             text("""
@@ -154,6 +168,15 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                             ALTER TABLE document_chunks DROP COLUMN embedding;
                             ALTER TABLE document_chunks ADD COLUMN embedding vector(1536) NULL;
                         END IF;
+
+                        IF NOT EXISTS (
+                            SELECT 1 FROM pg_trigger
+                            WHERE tgname = 'trg_document_chunks_tsv_update'
+                        ) THEN
+                            CREATE TRIGGER trg_document_chunks_tsv_update
+                            BEFORE INSERT OR UPDATE OF content ON document_chunks
+                            FOR EACH ROW EXECUTE FUNCTION document_chunks_tsv_update();
+                        END IF;
                     END IF;
 
                     -- document_summaries & reference_items multi-tenant user_id upgrades
@@ -202,16 +225,16 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ADD COLUMN IF NOT EXISTS draft_id UUID
                             REFERENCES drafts(id) ON DELETE CASCADE,
                         ADD COLUMN IF NOT EXISTS folder_id UUID
-                            REFERENCES folders(id) ON DELETE SET NULL;
+                            REFERENCES folders(id) ON DELETE SET NULL,
+                        ADD COLUMN IF NOT EXISTS memory_summary TEXT NULL,
+                        ADD COLUMN IF NOT EXISTS memory_summary_turn_count INTEGER
+                            DEFAULT 0 NOT NULL;
 
-                        IF NOT EXISTS (
-                            SELECT 1 FROM pg_constraint
-                            WHERE conname = 'ck_research_sessions_workspace_type'
-                        ) THEN
-                            ALTER TABLE research_sessions
+                        ALTER TABLE research_sessions
+                            DROP CONSTRAINT IF EXISTS ck_research_sessions_workspace_type;
+                        ALTER TABLE research_sessions
                             ADD CONSTRAINT ck_research_sessions_workspace_type
-                            CHECK (workspace_type IN ('reading', 'writing', 'graph'));
-                        END IF;
+                            CHECK (workspace_type IN ('reading', 'writing', 'graph', 'notes'));
 
                         CREATE INDEX IF NOT EXISTS idx_sessions_user_archived 
                         ON research_sessions (user_id, is_archived, updated_at);
@@ -229,9 +252,13 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ADD COLUMN IF NOT EXISTS thread_id UUID
                             REFERENCES research_sessions(id) ON DELETE CASCADE,
                         ADD COLUMN IF NOT EXISTS reasoning_trace TEXT NULL,
+                        ADD COLUMN IF NOT EXISTS source_attributions JSONB NULL,
                         ADD COLUMN IF NOT EXISTS timeline_events JSONB NULL,
                         ADD COLUMN IF NOT EXISTS thought_duration_seconds DOUBLE PRECISION NULL,
-                        ADD COLUMN IF NOT EXISTS worked_seconds DOUBLE PRECISION NULL;
+                        ADD COLUMN IF NOT EXISTS worked_seconds DOUBLE PRECISION NULL,
+                        ADD COLUMN IF NOT EXISTS quotes_metadata JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS attachments_metadata JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS follow_up_suggestions JSONB NULL;
 
                         CREATE INDEX IF NOT EXISTS idx_draft_messages_thread_time
                         ON draft_messages (thread_id, created_at);
@@ -253,9 +280,14 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ADD COLUMN IF NOT EXISTS tool_calls JSONB NULL,
                         ADD COLUMN IF NOT EXISTS spotlight_data JSONB NULL,
                         ADD COLUMN IF NOT EXISTS arxiv_candidates JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS source_attributions JSONB NULL,
                         ADD COLUMN IF NOT EXISTS timeline_events JSONB NULL,
                         ADD COLUMN IF NOT EXISTS thought_duration_seconds DOUBLE PRECISION NULL,
-                        ADD COLUMN IF NOT EXISTS worked_seconds DOUBLE PRECISION NULL;
+                        ADD COLUMN IF NOT EXISTS worked_seconds DOUBLE PRECISION NULL,
+                        ADD COLUMN IF NOT EXISTS trace_id VARCHAR(64) NULL,
+                        ADD COLUMN IF NOT EXISTS quotes_metadata JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS attachments_metadata JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS follow_up_suggestions JSONB NULL;
 
                         IF NOT EXISTS (
                             SELECT 1 FROM pg_constraint
@@ -282,17 +314,54 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ON session_documents (document_id);
                     END IF;
 
+                    -- session_threads upgrades
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.tables
+                        WHERE table_name = 'session_threads'
+                    ) THEN
+                        ALTER TABLE session_threads
+                        ADD COLUMN IF NOT EXISTS memory_summary TEXT NULL,
+                        ADD COLUMN IF NOT EXISTS memory_summary_turn_count INTEGER
+                            DEFAULT 0 NOT NULL;
+                    END IF;
+
                     -- session_turns upgrades
                     IF EXISTS (
                         SELECT 1 FROM information_schema.tables 
                         WHERE table_name = 'session_turns'
                     ) THEN
                         ALTER TABLE session_turns
-                        ADD COLUMN IF NOT EXISTS trace_id VARCHAR(64) NULL;
+                        ADD COLUMN IF NOT EXISTS thread_id UUID NULL
+                            REFERENCES session_threads(id) ON DELETE CASCADE,
+                        ADD COLUMN IF NOT EXISTS trace_id VARCHAR(64) NULL,
+                        ADD COLUMN IF NOT EXISTS quotes_metadata JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS attachments_metadata JSONB NULL,
+                        ADD COLUMN IF NOT EXISTS follow_up_suggestions JSONB NULL;
 
                         CREATE INDEX IF NOT EXISTS idx_session_turns_session_created 
                         ON session_turns (session_id, created_at ASC);
+
+                        CREATE INDEX IF NOT EXISTS idx_session_turns_thread_created
+                        ON session_turns (thread_id, created_at ASC);
                     END IF;
+
+                    -- chat_attachments table idempotent DDL
+                    CREATE TABLE IF NOT EXISTS chat_attachments (
+                        id UUID PRIMARY KEY,
+                        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        workspace_type VARCHAR(20) NOT NULL DEFAULT 'reading',
+                        filename VARCHAR(255) NOT NULL,
+                        mime_type VARCHAR(64) NOT NULL,
+                        size_bytes INTEGER NOT NULL,
+                        storage_path VARCHAR(1024) NOT NULL,
+                        text_summary TEXT NULL,
+                        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        CONSTRAINT ck_chat_attachments_workspace_type
+                            CHECK (workspace_type IN ('reading', 'graph', 'writing'))
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_chat_attachments_user_id
+                    ON chat_attachments (user_id);
 
                     -- draft_assets upgrades
                     IF EXISTS (
@@ -352,6 +421,21 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                             ));
                     END IF;
 
+                    -- research_notes upgrades (highlight_color & session_id)
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.tables 
+                        WHERE table_name = 'research_notes'
+                    ) THEN
+                        ALTER TABLE research_notes 
+                        ADD COLUMN IF NOT EXISTS highlight_color VARCHAR(24) DEFAULT 'amber';
+                        ALTER TABLE research_notes 
+                        ADD COLUMN IF NOT EXISTS session_id UUID NULL
+                            REFERENCES research_sessions(id) ON DELETE SET NULL;
+
+                        CREATE INDEX IF NOT EXISTS ix_research_notes_session_id
+                        ON research_notes (session_id);
+                    END IF;
+
                     -- Triggers for research_notes
                     IF NOT EXISTS (
                         SELECT 1 FROM pg_trigger WHERE tgname = 'trg_research_notes_occ'
@@ -368,6 +452,93 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         BEFORE UPDATE ON research_notes
                         FOR EACH ROW EXECUTE FUNCTION handle_note_source_detached();
                     END IF;
+
+                    -- Study Studio tables idempotent DDL
+                    CREATE TABLE IF NOT EXISTS paper_scratchpads (
+                        id UUID PRIMARY KEY,
+                        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+                        content TEXT NOT NULL DEFAULT '',
+                        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        CONSTRAINT uq_paper_scratchpads_user_document
+                            UNIQUE (user_id, document_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_paper_scratchpads_user_id
+                    ON paper_scratchpads (user_id);
+                    CREATE INDEX IF NOT EXISTS ix_paper_scratchpads_document_id
+                    ON paper_scratchpads (document_id);
+
+                    CREATE TABLE IF NOT EXISTS lesson_folders (
+                        id UUID PRIMARY KEY,
+                        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        name VARCHAR(120) NOT NULL,
+                        display_order INTEGER NOT NULL DEFAULT 0,
+                        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        CONSTRAINT uq_lesson_folders_user_name
+                            UNIQUE (user_id, name)
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_lesson_folders_user_id
+                    ON lesson_folders (user_id);
+                    CREATE INDEX IF NOT EXISTS idx_lesson_folders_user_order
+                    ON lesson_folders (user_id, display_order);
+
+                    CREATE TABLE IF NOT EXISTS study_lessons (
+                        id UUID PRIMARY KEY,
+                        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        folder_id UUID NULL REFERENCES lesson_folders(id) ON DELETE SET NULL,
+                        title VARCHAR(255) NOT NULL,
+                        format_type VARCHAR(32) NOT NULL DEFAULT 'custom',
+                        markdown_content TEXT NOT NULL DEFAULT '',
+                        source_note_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        source_document_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        source_attributions JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        CONSTRAINT ck_study_lessons_format_type
+                            CHECK (format_type IN (
+                                '80_20_guide', 'literature_matrix', 'math_breakdown',
+                                'active_recall', 'research_gaps', 'custom'
+                            ))
+                    );
+                    ALTER TABLE study_lessons
+                        DROP CONSTRAINT IF EXISTS ck_study_lessons_format_type;
+                    ALTER TABLE study_lessons
+                        ADD CONSTRAINT ck_study_lessons_format_type
+                        CHECK (format_type IN (
+                            '80_20_guide', 'literature_matrix', 'math_breakdown',
+                            'active_recall', 'research_gaps', 'custom'
+                        ));
+                    CREATE INDEX IF NOT EXISTS ix_study_lessons_user_id
+                    ON study_lessons (user_id);
+                    CREATE INDEX IF NOT EXISTS ix_study_lessons_folder_id
+                    ON study_lessons (folder_id);
+                    CREATE INDEX IF NOT EXISTS idx_study_lessons_user_folder
+                    ON study_lessons (user_id, folder_id, updated_at);
+
+                    CREATE TABLE IF NOT EXISTS study_messages (
+                        id UUID PRIMARY KEY,
+                        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        thread_id UUID NOT NULL REFERENCES research_sessions(id) ON DELETE CASCADE,
+                        role VARCHAR(20) NOT NULL,
+                        content TEXT NOT NULL,
+                        reasoning_trace TEXT NULL,
+                        selected_note_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        synthesis_config JSONB NULL,
+                        source_attributions JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        follow_up_suggestions JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+                        CONSTRAINT ck_study_messages_role
+                            CHECK (role IN ('user', 'assistant'))
+                    );
+                    CREATE INDEX IF NOT EXISTS ix_study_messages_user_id
+                    ON study_messages (user_id);
+                    CREATE INDEX IF NOT EXISTS ix_study_messages_thread_id
+                    ON study_messages (thread_id);
+                    CREATE INDEX IF NOT EXISTS idx_study_messages_thread_time
+                    ON study_messages (thread_id, created_at);
                 END $$;
             """)
         )
@@ -396,6 +567,15 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                 "CREATE INDEX IF NOT EXISTS idx_wiki_pages_embedding_hnsw "
                 "ON wiki_pages USING hnsw (embedding vector_cosine_ops);"
             )
+        )
+        await conn.execute(
+            text("""
+                UPDATE document_chunks
+                SET content_tsv =
+                    to_tsvector('english', COALESCE(content, '')) ||
+                    to_tsvector('simple', COALESCE(content, ''))
+                WHERE content_tsv IS NULL;
+            """)
         )
         await conn.execute(
             text(

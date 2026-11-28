@@ -5,6 +5,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from api.schemas.envelope import PaginatedResponseEnvelope, SingleResponseEnvelope
+from api.services.feedback_service import FeedbackContextPayload, FeedbackSummary
 from core.domain.value_objects.reasoning_effort import ReasoningEffortLevel
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
@@ -123,6 +124,9 @@ class SessionHistoryItem(BaseModel):
     id: UUID
     title: str
     document_count: int
+    paper_count: int = 0
+    note_count: int = 0
+    thread_count: int = 0
     active_tab: str
     is_archived: bool
     workspace_type: WorkspaceType = "reading"
@@ -138,6 +142,115 @@ class SessionHistoryItem(BaseModel):
 
 class SessionHistoryEnvelope(PaginatedResponseEnvelope[SessionHistoryItem]):
     """Paginated collection envelope for session sidebar history."""
+
+    pass
+
+
+class SessionThreadCreateRequest(BaseModel):
+    """Payload for creating a new sub-thread inside a Reading Project."""
+
+    title: str | None = Field(default=None, max_length=255)
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return None
+        if len(cleaned) > 255:
+            raise ValueError("Title must not exceed 255 characters")
+        return cleaned
+
+
+class SessionThreadUpdateRequest(BaseModel):
+    """Payload for renaming an existing sub-thread inside a Reading Project."""
+
+    title: str = Field(..., min_length=1, max_length=255)
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Title must not be empty or contain only whitespace")
+        if len(cleaned) > 255:
+            raise ValueError("Title must not exceed 255 characters")
+        return cleaned
+
+
+class SessionThreadItem(BaseModel):
+    """Schema for a conversation sub-thread within a Reading Project or Hub."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    session_id: UUID
+    title: str
+    turn_count: int = 0
+    last_message_preview: str | None = None
+    is_archived: bool = False
+    target_route: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SessionThreadSingleEnvelope(SingleResponseEnvelope[SessionThreadItem]):
+    """Standard API envelope wrapping a single session sub-thread."""
+
+    pass
+
+
+class SessionThreadListEnvelope(SingleResponseEnvelope[list[SessionThreadItem]]):
+    """Standard API envelope wrapping a list of session sub-threads."""
+
+    pass
+
+
+class SessionHubProjectItem(BaseModel):
+    """Top-level Project item for /sessions/hub with nested sub-threads."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    workspace_type: Literal["reading", "writing", "graph"]
+    title: str
+    draft_id: UUID | None = None
+    folder_id: UUID | None = None
+    paper_count: int = 0
+    note_count: int = 0
+    thread_count: int = 0
+    is_archived: bool = False
+    target_route: str | None = None
+    updated_at: datetime
+    threads: list[SessionThreadItem] = Field(default_factory=list)
+
+
+class SessionHubEnvelope(PaginatedResponseEnvelope[SessionHubProjectItem]):
+    """Paginated collection envelope for /sessions/hub Project -> Sub-threads view."""
+
+    pass
+
+
+class SessionTranslateRequest(BaseModel):
+    """Request payload for translating selected academic text in a Reading Project."""
+
+    text: str = Field(..., min_length=1, max_length=8000)
+    target_language: str = Field(default="Vietnamese", min_length=2, max_length=64)
+    source_context: str | None = None
+
+
+class SessionTranslateResponse(BaseModel):
+    """Response payload for academic selection translation."""
+
+    translated_text: str
+    target_language: str
+    model: str
+
+
+class SessionTranslateEnvelope(SingleResponseEnvelope[SessionTranslateResponse]):
+    """Standard API envelope wrapping a selection translation response."""
 
     pass
 
@@ -267,6 +380,7 @@ class SessionTurnItem(BaseModel):
 
     id: UUID
     session_id: UUID
+    thread_id: UUID | None = None
     question: str
     answer: str
     citations: list[CitationItemSchema] = Field(default_factory=list)
@@ -275,7 +389,11 @@ class SessionTurnItem(BaseModel):
     total_tokens: int = 0
     latency_ms: int = 0
     finish_reason: str = "stop"
+    quotes_metadata: list[dict[str, Any]] | None = None
+    attachments_metadata: list[dict[str, Any]] | None = None
+    follow_up_suggestions: list[str] | None = None
     created_at: datetime
+    feedback: FeedbackSummary | None = None
 
 
 class SessionTurnListEnvelope(PaginatedResponseEnvelope[SessionTurnItem]):
@@ -293,6 +411,10 @@ class SessionChatMessageRequest(BaseModel):
         min_length=1,
         max_length=4000,
         description="Nội dung câu hỏi",
+    )
+    thread_id: UUID | None = Field(
+        default=None,
+        description="Optional sub-thread UUID within a Reading Project session.",
     )
     stream: bool = Field(True, description="Kích hoạt truyền dòng Server-Sent Events (SSE)")
     scope: Literal["multi_paper", "single_paper"] = Field(
@@ -318,6 +440,21 @@ class SessionChatMessageRequest(BaseModel):
     interactive_response: dict[str, Any] | None = Field(
         default=None,
         description="Dữ liệu phản hồi tùy chọn (persona_id, quiz) khi chọn thẻ AT-CoT",
+    )
+    feedback_context: FeedbackContextPayload | None = Field(
+        default=None,
+        description=(
+            "Ngữ cảnh phản hồi tiêu cực tùy chọn để hướng dẫn thử lại ở mức system prompt "
+            "(không lưu vào câu hỏi người dùng)"
+        ),
+    )
+    attachment_ids: list[UUID] = Field(
+        default_factory=list,
+        description="Optional list of private chat image attachment IDs for this turn.",
+    )
+    quotes: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Optional list of quoted context items attached to this turn.",
     )
 
 

@@ -28,7 +28,6 @@ from api.schemas.auth import (
     RegisterRequest,
     UpdateProfileRequest,
 )
-from api.services.ai_tracing_service import AITracingService
 from api.services.email_service import EmailService
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
@@ -1114,7 +1113,9 @@ class AuthService:
 
     async def update_profile(self, user: UserModel, payload: UpdateProfileRequest) -> UserModel:
         """Update authenticated user's profile details."""
-        tracer = AITracingService()
+        from api.services.ai_tracing_service import get_ai_tracing_service
+
+        tracer = get_ai_tracing_service()
         with tracer.trace(
             name="scholar_profile_byok_update",
             user_id=user.id,
@@ -1164,16 +1165,14 @@ class AuthService:
                     user.byok_api_key_encrypted = None
                 else:
                     try:
-                        encrypted_val = encrypt_byok_key(clean_key, settings.BYOK_ENCRYPTION_KEY)
-                        user.byok_api_key_encrypted = encrypted_val
                         with tracer.span(
                             name="byok_aes256_gcm_encrypt",
                             input={"masked_key": mask_api_key(clean_key)},
-                            output={
-                                "cipher_bytes": len(user.byok_api_key_encrypted),
-                                "status": "encrypted_aes256_gcm",
-                            },
                         ) as enc_span:
+                            encrypted_val = encrypt_byok_key(
+                                clean_key, settings.BYOK_ENCRYPTION_KEY
+                            )
+                            user.byok_api_key_encrypted = encrypted_val
                             enc_span.set_output(
                                 {
                                     "cipher_bytes": len(user.byok_api_key_encrypted),
@@ -1227,5 +1226,4 @@ class AuthService:
                     "theme_preference": user.theme_preference,
                 }
             )
-        tracer.flush()
         return user

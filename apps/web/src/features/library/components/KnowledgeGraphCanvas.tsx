@@ -14,6 +14,7 @@ import {
   ZoomIn,
   ZoomOut,
   RotateCcw,
+  Maximize2,
   Search,
   Filter,
 } from "lucide-react";
@@ -23,6 +24,7 @@ import type {
   LibraryGraphEdge,
   LibraryCommunity,
   EgoGraphSpotlightState,
+  FolderItem,
 } from "../types";
 import { buildFilteredSubgraph } from "../utils/subgraphBuilder";
 import { cn } from "@/lib/utils";
@@ -44,6 +46,10 @@ export interface KnowledgeGraphCanvasProps {
   selectedCommunityId?: number | null;
   onSelectCommunityId?: (communityId: number | null) => void;
   onSpotlightChange?: (state: EgoGraphSpotlightState) => void;
+  selectedFolderId?: string | null;
+  folders?: FolderItem[];
+  onSelectDomainFolder?: (folderId: string | null) => void;
+  onSelectFolder?: (folderId: string | null) => void;
   folderScopeSlot?: React.ReactNode;
   isContainerResizing?: boolean;
   autoFitTrigger?: string | number;
@@ -112,25 +118,59 @@ interface SimLink extends SimulationLinkDatum<SimNode> {
   bridgeCount?: number;
 }
 
-const COMMUNITY_PALETTE = [
-  "#c15f3e", // Coral
-  "#4f46e5", // Indigo
-  "#059669", // Emerald
-  "#d97706", // Amber
-  "#e11d48", // Rose
-  "#0891b2", // Cyan
-  "#7c3aed", // Purple
-  "#2563eb", // Blue
-];
+export const COMMUNITY_PALETTE = [
+  "#8b5cf6", // Violet
+  "#0ea5e9", // Sky
+  "#10b981", // Emerald
+  "#f59e0b", // Amber
+  "#ec4899", // Pink
+  "#3b82f6", // Blue
+  "#14b8a6", // Teal
+  "#6366f1", // Indigo
+] as const;
 
 export const NODE_TYPE_COLORS: Record<string, string> = {
-  Paper: "#4f46e5",
+  Paper: "#64748b",
   Method: "#059669",
   Concept: "#0d9488",
   Formula: "#0891b2",
   Dataset: "#d97706",
-  MetricResult: "#c15f3e",
+  MetricResult: "#6366f1",
 };
+
+/**
+ * Resolve paper/entity node color based on folder scope:
+ * - All Papers (selectedFolderId == null): domain folder color or #64748b fallback.
+ * - Single Folder (selectedFolderId != null): sub-cluster community color from Coral-free COMMUNITY_PALETTE.
+ */
+export function resolveGraphNodeColor(
+  node: Pick<LibraryGraphNode, "type" | "community_id" | "metadata">,
+  selectedFolderId?: string | null
+): string {
+  const isPaper = !node.type || node.type.toLowerCase() === "paper";
+  if (isPaper) {
+    if (selectedFolderId == null) {
+      const domainColor =
+        typeof node.metadata?.domain_color === "string"
+          ? node.metadata.domain_color.trim()
+          : "";
+      return domainColor || "#64748b";
+    }
+    const commIdx =
+      node.community_id !== undefined && node.community_id !== null
+        ? Math.abs(node.community_id)
+        : 0;
+    return COMMUNITY_PALETTE[commIdx % COMMUNITY_PALETTE.length];
+  }
+  if (
+    selectedFolderId != null &&
+    node.community_id !== undefined &&
+    node.community_id !== null
+  ) {
+    return COMMUNITY_PALETTE[Math.abs(node.community_id) % COMMUNITY_PALETTE.length];
+  }
+  return NODE_TYPE_COLORS[node.type] || "#64748b";
+}
 
 export const ENTITY_ICONS: Record<string, string> = {
   Paper: "📄",
@@ -157,6 +197,18 @@ function distToSegment(px: number, py: number, x1: number, y1: number, x2: numbe
   return Math.hypot(px - projX, py - projY);
 }
 
+function matchesSpotlightNode(
+  node: { id: string; metadata?: Record<string, unknown> },
+  spotlightSet: Set<string>
+): boolean {
+  if (spotlightSet.has(node.id)) return true;
+  const paperId = node.metadata?.paper_id;
+  if (typeof paperId === "string" && paperId && spotlightSet.has(paperId)) return true;
+  const docId = node.metadata?.document_id;
+  if (typeof docId === "string" && docId && spotlightSet.has(docId)) return true;
+  return false;
+}
+
 export function KnowledgeGraphCanvas({
   graphData,
   nodes,
@@ -173,6 +225,10 @@ export function KnowledgeGraphCanvas({
   selectedCommunityId: propSelectedCommunityId,
   onSelectCommunityId,
   onSpotlightChange,
+  selectedFolderId = null,
+  folders = [],
+  onSelectDomainFolder,
+  onSelectFolder,
   folderScopeSlot,
   isContainerResizing = false,
   autoFitTrigger,
@@ -181,10 +237,16 @@ export function KnowledgeGraphCanvas({
 }: KnowledgeGraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const quickSearchRef = useRef<HTMLDivElement | null>(null);
+  const legendRef = useRef<HTMLDivElement | null>(null);
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [searchQuery, setSearchQuery] = useState("");
+  const [quickSearchQuery, setQuickSearchQuery] = useState("");
+  const [isQuickSearchOpen, setIsQuickSearchOpen] = useState(false);
+  const [isDomainsPopoverOpen, setIsDomainsPopoverOpen] = useState(false);
+  const [isClustersPopoverOpen, setIsClustersPopoverOpen] = useState(false);
+  const [domainSearchQuery, setDomainSearchQuery] = useState("");
   const [selectedEntityType, setSelectedEntityType] = useState<string>(defaultEntityType);
   const [internalCommunityId, setInternalCommunityId] = useState<number | null>(null);
   const selectedCommunityId =
@@ -219,7 +281,17 @@ export function KnowledgeGraphCanvas({
   const isContainerResizingRef = useRef<boolean>(isContainerResizing);
   const prevIsContainerResizingRef = useRef<boolean>(isContainerResizing);
   const prevAutoFitTriggerRef = useRef<string | number | undefined>(autoFitTrigger);
+  const effectiveFocusNodeIdRef = useRef<string | null>(effectiveFocusNodeId);
+  effectiveFocusNodeIdRef.current = effectiveFocusNodeId;
+  const selectedFolderIdRef = useRef<string | null | undefined>(selectedFolderId);
   isContainerResizingRef.current = isContainerResizing;
+
+  useEffect(() => {
+    selectedFolderIdRef.current = selectedFolderId;
+    simNodesRef.current.forEach((n) => {
+      n.color = resolveGraphNodeColor(n, selectedFolderId);
+    });
+  }, [selectedFolderId]);
 
   const rawNodes = useMemo(() => {
     const inputNodes = nodes && nodes.length > 0 ? nodes : graphData?.nodes || [];
@@ -255,15 +327,177 @@ export function KnowledgeGraphCanvas({
 
   const communities = useMemo(() => graphData?.communities || [], [graphData]);
 
-  // Memoized strictly filtered subgraph
+  // Memoized strictly filtered subgraph (Quick Search highlights/jumps without hiding nodes)
   const filteredSubgraph = useMemo(() => {
     return buildFilteredSubgraph(rawNodes, rawEdges, {
       entityType: selectedEntityType,
       showBenchmarks: false,
-      searchQuery,
       selectedCommunityId,
     });
-  }, [rawNodes, rawEdges, selectedEntityType, searchQuery, selectedCommunityId]);
+  }, [rawNodes, rawEdges, selectedEntityType, selectedCommunityId]);
+
+  const quickSearchResults = useMemo(() => {
+    const q = quickSearchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return filteredSubgraph.nodes
+      .filter((n) => {
+        if (n.type !== "Paper") return false;
+        const label = (n.label || "").toLowerCase();
+        const folderName =
+          typeof n.metadata?.folder_name === "string"
+            ? n.metadata.folder_name.toLowerCase()
+            : "";
+        const pubYear =
+          n.metadata?.publication_year != null ? String(n.metadata.publication_year) : "";
+        const filename =
+          typeof n.metadata?.filename === "string"
+            ? n.metadata.filename.toLowerCase()
+            : "";
+        return (
+          label.includes(q) ||
+          folderName.includes(q) ||
+          pubYear.includes(q) ||
+          filename.includes(q)
+        );
+      })
+      .slice(0, 8);
+  }, [filteredSubgraph.nodes, quickSearchQuery]);
+
+  const handleSelectDomainFolder = useCallback(
+    (folderId: string | null) => {
+      onSelectDomainFolder?.(folderId);
+      onSelectFolder?.(folderId);
+    },
+    [onSelectDomainFolder, onSelectFolder]
+  );
+
+  const { domainLegendItems, uncategorizedPaperCount } = useMemo(() => {
+    const folderById = new Map<string, FolderItem>();
+    const folderOrderIndex = new Map<string, number>();
+    const counts = new Map<
+      string,
+      { folderId: string; name: string; color: string; count: number }
+    >();
+
+    folders.forEach((f, idx) => {
+      folderById.set(f.id, f);
+      folderOrderIndex.set(f.id, idx);
+      counts.set(f.id, {
+        folderId: f.id,
+        name: f.name,
+        color:
+          (typeof f.color === "string" && f.color.trim()) ||
+          COMMUNITY_PALETTE[idx % COMMUNITY_PALETTE.length] ||
+          "#64748b",
+        count: 0,
+      });
+    });
+
+    let uncategorized = 0;
+    let totalPaperNodes = 0;
+
+    for (const n of rawNodes) {
+      if (n.type !== "Paper") continue;
+      totalPaperNodes += 1;
+      const fId =
+        typeof n.metadata?.folder_id === "string" && n.metadata.folder_id.trim()
+          ? n.metadata.folder_id.trim()
+          : null;
+      if (!fId) {
+        uncategorized += 1;
+        continue;
+      }
+      const existing = counts.get(fId);
+      if (existing) {
+        existing.count += 1;
+        if (
+          typeof n.metadata?.domain_color === "string" &&
+          n.metadata.domain_color.trim() &&
+          !folderById.get(fId)?.color
+        ) {
+          existing.color = n.metadata.domain_color.trim();
+        }
+      } else {
+        const folderMeta = folderById.get(fId);
+        const name =
+          (typeof n.metadata?.folder_name === "string" && n.metadata.folder_name.trim()) ||
+          folderMeta?.name ||
+          "Folder";
+        const color =
+          (typeof n.metadata?.domain_color === "string" && n.metadata.domain_color.trim()) ||
+          folderMeta?.color ||
+          "#64748b";
+        counts.set(fId, { folderId: fId, name, color, count: 1 });
+      }
+    }
+
+    // When viewing a single folder (or when rawNodes has no papers loaded), fallback to folder.document_count for folders not in rawNodes
+    folders.forEach((f) => {
+      const entry = counts.get(f.id);
+      if (!entry) return;
+      if (
+        entry.count === 0 &&
+        (totalPaperNodes === 0 || (selectedFolderId != null && f.id !== selectedFolderId))
+      ) {
+        entry.count = f.document_count ?? 0;
+      }
+    });
+
+    const items = Array.from(counts.values()).sort((a, b) => {
+      const idxA = folderOrderIndex.get(a.folderId);
+      const idxB = folderOrderIndex.get(b.folderId);
+      if (idxA !== undefined && idxB !== undefined) return idxA - idxB;
+      if (idxA !== undefined) return -1;
+      if (idxB !== undefined) return 1;
+      return a.name.localeCompare(b.name);
+    });
+
+    return { domainLegendItems: items, uncategorizedPaperCount: uncategorized };
+  }, [rawNodes, folders, selectedFolderId]);
+
+  const activeDomainItem = useMemo(() => {
+    if (selectedFolderId == null) return null;
+    return domainLegendItems.find((d) => d.folderId === selectedFolderId) || null;
+  }, [domainLegendItems, selectedFolderId]);
+
+  const filteredDomainLegendItems = useMemo(() => {
+    const q = domainSearchQuery.trim().toLowerCase();
+    if (!q) return domainLegendItems;
+    return domainLegendItems.filter((d) => d.name.toLowerCase().includes(q));
+  }, [domainLegendItems, domainSearchQuery]);
+
+  useEffect(() => {
+    if (!isDomainsPopoverOpen && !isClustersPopoverOpen) return;
+    const handlePointerDownOutside = (e: MouseEvent) => {
+      if (legendRef.current && !legendRef.current.contains(e.target as Node)) {
+        setIsDomainsPopoverOpen(false);
+        setIsClustersPopoverOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsDomainsPopoverOpen(false);
+        setIsClustersPopoverOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDownOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDownOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isDomainsPopoverOpen, isClustersPopoverOpen]);
+
+  useEffect(() => {
+    if (!isQuickSearchOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (quickSearchRef.current && !quickSearchRef.current.contains(e.target as Node)) {
+        setIsQuickSearchOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [isQuickSearchOpen]);
 
   const egoSpotlight = useMemo(() => {
     return computeEgoGraphSpotlight(effectiveFocusNodeId, filteredSubgraph.edges);
@@ -316,10 +550,7 @@ export function KnowledgeGraphCanvas({
       const existing = prevPositions.get(n.id);
       const citationCount = n.citation_count || 0;
       const radius = Math.max(12, Math.min(28, 12 + citationCount * 1.2));
-      const color =
-        n.community_id !== undefined && n.community_id !== null
-          ? COMMUNITY_PALETTE[Math.abs(n.community_id) % COMMUNITY_PALETTE.length]
-          : NODE_TYPE_COLORS[n.type] || "#4f46e5";
+      const color = resolveGraphNodeColor(n, selectedFolderIdRef.current);
 
       const node: SimNode = {
         id: n.id,
@@ -537,8 +768,10 @@ export function KnowledgeGraphCanvas({
   // Camera tweening and auto-pan when spotlightNodeIds is provided
   useEffect(() => {
     if (!spotlightNodeIds || spotlightNodeIds.length === 0 || !containerRef.current) return;
+    setInternalSelectedNodeId(null);
+    const spotlightSet = new Set(spotlightNodeIds);
     const targetNodes = simNodesRef.current.filter(
-      (n) => spotlightNodeIds.includes(n.id) && n.x !== undefined && n.y !== undefined
+      (n) => matchesSpotlightNode(n, spotlightSet) && n.x !== undefined && n.y !== undefined
     );
     if (targetNodes.length === 0) return;
 
@@ -547,6 +780,15 @@ export function KnowledgeGraphCanvas({
       cancelCameraTween();
     };
   }, [spotlightNodeIds, tweenCameraToNodes, cancelCameraTween]);
+
+  const getAutoFitTargetNodes = useCallback(() => {
+    const activeFocusId = effectiveFocusNodeIdRef.current;
+    if (!activeFocusId) {
+      return simNodesRef.current;
+    }
+    const focusSimNode = simNodesRef.current.find((n) => n.id === activeFocusId);
+    return focusSimNode ? [focusSimNode] : [];
+  }, []);
 
   // ResizeObserver for smooth pan-shift during drag and animated camera auto-fit on container resize
   useEffect(() => {
@@ -604,7 +846,10 @@ export function KnowledgeGraphCanvas({
       }
 
       if (Math.abs(dw) > 24) {
-        tweenCameraToNodes(simNodesRef.current, 320, { w: nextW, h: nextH });
+        const targetNodes = getAutoFitTargetNodes();
+        if (targetNodes.length > 0) {
+          tweenCameraToNodes(targetNodes, 320, { w: nextW, h: nextH });
+        }
       }
     });
 
@@ -619,7 +864,7 @@ export function KnowledgeGraphCanvas({
       pendingPanDeltaRef.current = { dx: 0, dy: 0 };
       cancelCameraTween();
     };
-  }, [cancelCameraTween, tweenCameraToNodes]);
+  }, [cancelCameraTween, getAutoFitTargetNodes, tweenCameraToNodes]);
 
   // Smooth auto-fit when active container drag ends (true -> false)
   useEffect(() => {
@@ -639,17 +884,23 @@ export function KnowledgeGraphCanvas({
           y: panRef.current.y + dy,
         };
       }
-      tweenCameraToNodes(simNodesRef.current, 320);
+      const targetNodes = getAutoFitTargetNodes();
+      if (targetNodes.length > 0) {
+        tweenCameraToNodes(targetNodes, 320);
+      }
     }
-  }, [isContainerResizing, tweenCameraToNodes]);
+  }, [isContainerResizing, getAutoFitTargetNodes, tweenCameraToNodes]);
 
   // Trigger camera auto-fit when autoFitTrigger changes outside active drag
   useEffect(() => {
     if (prevAutoFitTriggerRef.current === autoFitTrigger) return;
     prevAutoFitTriggerRef.current = autoFitTrigger;
     if (isContainerResizingRef.current) return;
-    tweenCameraToNodes(simNodesRef.current, 320);
-  }, [autoFitTrigger, tweenCameraToNodes]);
+    const targetNodes = getAutoFitTargetNodes();
+    if (targetNodes.length > 0) {
+      tweenCameraToNodes(targetNodes, 320);
+    }
+  }, [autoFitTrigger, getAutoFitTargetNodes, tweenCameraToNodes]);
 
   // 60fps HTML5 Canvas Render Loop
   useEffect(() => {
@@ -693,19 +944,16 @@ export function KnowledgeGraphCanvas({
       const effectivePathOrder = pathOrder || [];
       const now = performance.now() * 0.001;
 
-      // 1. Render Community Soft Halos
+      // 1. Render Community / Domain Soft Halos
       const nodes = simNodesRef.current;
       nodes.forEach((n) => {
         if (n.x === undefined || n.y === undefined) return;
-        const nodeColor =
-          selectedCommunityId !== null && n.community_id !== undefined && n.community_id !== null
-            ? COMMUNITY_PALETTE[Math.abs(n.community_id) % COMMUNITY_PALETTE.length]
-            : NODE_TYPE_COLORS[n.type] || "#4f46e5";
+        const nodeColor = resolveGraphNodeColor(n, selectedFolderId);
 
         const isDimmed = hasEgoSpotlight
           ? !egoSpotlight.connectedNodeIds.includes(n.id)
           : hasSpotlight
-          ? !spotlightNodeSet.has(n.id)
+          ? !matchesSpotlightNode(n, spotlightNodeSet)
           : (selectedCommunityId !== null && n.community_id !== selectedCommunityId) ||
             (activeHoverId && activeHoverId !== n.id && !spotlightNeighbors?.has(n.id));
 
@@ -779,7 +1027,8 @@ export function KnowledgeGraphCanvas({
             spotlightEdgeSet.has(`${t.id}-${s.id}`) ||
             spotlightEdgeSet.has(link.label) ||
             spotlightEdgeSet.has(link.relation) ||
-            (spotlightNodeSet.has(s.id) && spotlightNodeSet.has(t.id));
+            (matchesSpotlightNode(s, spotlightNodeSet) &&
+              matchesSpotlightNode(t, spotlightNodeSet));
 
           ctx.save();
           ctx.beginPath();
@@ -847,10 +1096,7 @@ export function KnowledgeGraphCanvas({
 
         const pulse = Math.sin(now * 1.8 + n.x * 0.04 + n.y * 0.04) * 0.5 + 0.5;
 
-        const nodeColor =
-          selectedCommunityId !== null && n.community_id !== undefined && n.community_id !== null
-            ? COMMUNITY_PALETTE[Math.abs(n.community_id) % COMMUNITY_PALETTE.length]
-            : NODE_TYPE_COLORS[n.type] || "#4f46e5";
+        const nodeColor = resolveGraphNodeColor(n, selectedFolderId);
 
         const isFocus = n.id === effectiveFocusNodeId;
         const isHovered = n.id === hoveredNodeId;
@@ -983,7 +1229,7 @@ export function KnowledgeGraphCanvas({
         }
 
         if (hasSpotlight) {
-          const isSpotlighted = spotlightNodeSet.has(n.id);
+          const isSpotlighted = matchesSpotlightNode(n, spotlightNodeSet);
           const alpha = isSpotlighted ? 1.0 : 0.15;
 
           ctx.save();
@@ -1013,9 +1259,15 @@ export function KnowledgeGraphCanvas({
           ctx.strokeStyle = isSpotlighted ? "#c15f3e" : nodeColor;
           ctx.stroke();
 
-          // Step badge if pathOrder includes n.id
-          if (effectivePathOrder.includes(n.id)) {
-            const stepIdx = effectivePathOrder.indexOf(n.id) + 1;
+          // Step badge if pathOrder includes n.id, paper_id, or document_id
+          const pathStepIdx = effectivePathOrder.findIndex(
+            (pid) =>
+              pid === n.id ||
+              (typeof n.metadata?.paper_id === "string" && pid === n.metadata.paper_id) ||
+              (typeof n.metadata?.document_id === "string" && pid === n.metadata.document_id)
+          );
+          if (pathStepIdx !== -1) {
+            const stepIdx = pathStepIdx + 1;
             const badgeRadius = 9;
             const badgeX = n.x + n.radius + 2;
             const badgeY = n.y - n.radius - 2;
@@ -1103,7 +1355,7 @@ export function KnowledgeGraphCanvas({
         ctx.stroke();
 
         // Node Label with Entity Icon Prefix
-        const query = searchQuery.trim().toLowerCase();
+        const query = quickSearchQuery.trim().toLowerCase();
         const matchesSearch = query && n.label.toLowerCase().includes(query);
 
         ctx.font = `${
@@ -1160,7 +1412,8 @@ export function KnowledgeGraphCanvas({
     effectiveFocusNodeId,
     egoSpotlight,
     selectedCommunityId,
-    searchQuery,
+    selectedFolderId,
+    quickSearchQuery,
     adjacencyMap,
     spotlightNodeIds,
     spotlightEdgeIds,
@@ -1211,6 +1464,24 @@ export function KnowledgeGraphCanvas({
       }
     },
     [activeSelectedNodeId, onSelectNode, rawNodes]
+  );
+
+  const handleQuickSearchSelect = useCallback(
+    (match: LibraryGraphNode) => {
+      if (activeSelectedNodeId !== match.id) {
+        handleNodeSelect(match);
+      } else {
+        const fullNode = rawNodes.find((n) => n.id === match.id) || match;
+        onSelectNode?.(fullNode);
+      }
+      const simMatch = simNodesRef.current.find((n) => n.id === match.id);
+      if (simMatch) {
+        tweenCameraToNodes([simMatch], 350);
+      }
+      setQuickSearchQuery("");
+      setIsQuickSearchOpen(false);
+    },
+    [activeSelectedNodeId, handleNodeSelect, onSelectNode, rawNodes, tweenCameraToNodes]
   );
 
   // Pointer event handlers
@@ -1401,7 +1672,8 @@ export function KnowledgeGraphCanvas({
     setPan({ x: 0, y: 0 });
     setInternalCommunityId(null);
     onSelectCommunityId?.(null);
-    setSearchQuery("");
+    setQuickSearchQuery("");
+    setIsQuickSearchOpen(false);
   };
 
   return (
@@ -1418,18 +1690,87 @@ export function KnowledgeGraphCanvas({
         className
       )}
     >
-      {/* Top Bar: Search, Entity Filter Tabs, Community Dropdown, and Node/Edge Counter */}
+      {/* Top Bar: Quick Search, Entity Filter Tabs, Folder Scope, Community Dropdown, Counter & Fit View */}
       <div className="px-3 py-2 border-b border-[#e8e4dc] dark:border-[#2e2b26] bg-[#fdfcf9] dark:bg-[#1c1b18] flex flex-wrap items-center justify-between gap-2 shrink-0 z-10">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
-          <div className="relative flex-1 max-w-xs min-w-[140px]">
+          <div ref={quickSearchRef} className="relative flex-1 max-w-xs min-w-[140px]">
             <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
             <input
               type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter nodes by name..."
+              value={quickSearchQuery}
+              onChange={(e) => {
+                const val = e.target.value;
+                setQuickSearchQuery(val);
+                setIsQuickSearchOpen(val.trim().length > 0);
+              }}
+              onFocus={() => {
+                if (quickSearchQuery.trim().length > 0) {
+                  setIsQuickSearchOpen(true);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setIsQuickSearchOpen(false);
+                } else if (e.key === "Enter" && isQuickSearchOpen && quickSearchResults.length > 0) {
+                  e.preventDefault();
+                  handleQuickSearchSelect(quickSearchResults[0]);
+                }
+              }}
+              placeholder="Search papers..."
+              aria-label="Search papers"
               className="w-full h-7 pl-8 pr-3 rounded-md bg-white dark:bg-[#22201d] border border-[#e2dcd2] dark:border-[#322f2a] text-xs text-ink dark:text-zinc-100 placeholder:text-muted outline-none focus:border-primary transition-colors font-sans"
             />
+
+            {isQuickSearchOpen && quickSearchQuery.trim().length > 0 && (
+              <div
+                data-testid="quick-search-dropdown"
+                className="absolute left-0 top-full mt-1.5 w-80 max-h-72 overflow-y-auto scrollbar-thin z-50 p-1.5 rounded-xl bg-white dark:bg-[#212120] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl font-sans"
+              >
+                {quickSearchResults.length === 0 ? (
+                  <div className="px-2.5 py-2 text-xs text-muted dark:text-zinc-400">
+                    No matching papers
+                  </div>
+                ) : (
+                  quickSearchResults.map((match) => {
+                    const dotColor = resolveGraphNodeColor(match, selectedFolderId);
+                    const folderName =
+                      typeof match.metadata?.folder_name === "string"
+                        ? match.metadata.folder_name
+                        : null;
+                    const pubYear =
+                      match.metadata?.publication_year != null
+                        ? String(match.metadata.publication_year)
+                        : null;
+
+                    return (
+                      <button
+                        key={match.id}
+                        type="button"
+                        onClick={() => handleQuickSearchSelect(match)}
+                        className="w-full flex items-start gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-[#f2ece1] dark:hover:bg-[#2c2925] transition-colors cursor-pointer font-sans"
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0 mt-1.5"
+                          style={{ backgroundColor: dotColor }}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-medium text-ink dark:text-zinc-100 truncate">
+                            {match.label}
+                          </div>
+                          {(folderName || pubYear) && (
+                            <div className="text-2xs text-muted dark:text-zinc-400 flex items-center gap-1.5 tabular-nums truncate">
+                              {folderName && <span className="truncate">{folderName}</span>}
+                              {folderName && pubYear && <span>•</span>}
+                              {pubYear && <span>{pubYear}</span>}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
           </div>
 
           {/* Entity Type Filter Tabs */}
@@ -1451,7 +1792,7 @@ export function KnowledgeGraphCanvas({
                   <span>{f.label}</span>
                   <span
                     className={cn(
-                      "text-[9px] px-1 py-0.2 rounded-full font-mono",
+                      "text-[9px] px-1 py-0.2 rounded-full font-sans tabular-nums",
                       selectedEntityType === f.id
                         ? "bg-white/20 text-white"
                         : "bg-black/5 dark:bg-white/10 text-muted"
@@ -1496,7 +1837,7 @@ export function KnowledgeGraphCanvas({
                       value={c.id}
                       className="bg-white dark:bg-[#201e1b] text-ink dark:text-zinc-200"
                     >
-                      {c.label} ({c.paper_count} papers)
+                      {c.label} ({c.paper_count} {c.paper_count === 1 ? "paper" : "papers"})
                     </option>
                   ))}
                 </select>
@@ -1505,10 +1846,23 @@ export function KnowledgeGraphCanvas({
           )}
         </div>
 
-        {/* Counter Badge */}
-        <span className="px-2.5 py-1 rounded-lg bg-white/80 dark:bg-[#201e1a]/80 backdrop-blur-md border border-[#e2dcd2] dark:border-[#33302b] text-xs font-medium text-ink dark:text-zinc-200 shadow-2xs font-sans whitespace-nowrap">
-          {filteredSubgraph.nodes.length} nodes • {filteredSubgraph.edges.length} edges
-        </span>
+        {/* Counter Badge & Fit View */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className="px-2.5 py-1 rounded-lg bg-white/80 dark:bg-[#201e1a]/80 backdrop-blur-md border border-[#e2dcd2] dark:border-[#33302b] text-xs font-medium text-ink dark:text-zinc-200 shadow-2xs font-sans tabular-nums whitespace-nowrap">
+            {filteredSubgraph.nodes.length} nodes • {filteredSubgraph.edges.length} edges
+          </span>
+          <button
+            type="button"
+            data-testid="fit-view-btn"
+            onClick={() => tweenCameraToNodes(simNodesRef.current, 320)}
+            className="h-7 px-2 rounded-lg bg-white/80 dark:bg-[#201e1a]/80 backdrop-blur-md border border-[#e2dcd2] dark:border-[#33302b] text-xs font-medium text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-[#f2ece1]/70 dark:hover:bg-[#2a2723] shadow-2xs flex items-center gap-1 transition-colors cursor-pointer font-sans"
+            title="Fit View"
+            aria-label="Fit View"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Fit View</span>
+          </button>
+        </div>
       </div>
 
       {/* Simulation HTML5 Canvas */}
@@ -1535,7 +1889,7 @@ export function KnowledgeGraphCanvas({
                 onSelectNode?.(null);
               }}
               className="text-[11px] text-[#d97706] hover:underline cursor-pointer font-medium ml-1 shrink-0 font-sans"
-              title="Xóa tiêu điểm (nhấp nền đồ thị)"
+              title="Clear focus (or click graph background)"
             >
               Reset focus
             </button>
@@ -1608,38 +1962,289 @@ export function KnowledgeGraphCanvas({
           </div>
         )}
 
-        {/* Floating Entity Color Legend (Bottom-Left) */}
+        {/* Floating Collapsible Color Legend (Bottom-Left) */}
         <div
+          ref={legendRef}
           data-testid="graph-legend"
-          className="absolute bottom-3 left-3 flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-xs border border-border/70 text-[11px] shadow-xs pointer-events-none z-10 flex-wrap max-w-md font-sans"
+          className="absolute bottom-3 left-3 flex flex-col items-start gap-2 pointer-events-auto z-10 max-w-[calc(100%-8.5rem)] font-sans"
         >
-          {!egoSpotlight.selectedNodeId ? (
-            <>
-              <div className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[#c15f3e] inline-block shrink-0" />
-                <span className="text-muted">Bài báo (cụm chủ đề)</span>
+          {/* Anchored Domains Popover */}
+          {isDomainsPopoverOpen && domainLegendItems.length > 0 && (
+            <div
+              data-testid="graph-domains-popover"
+              className="w-[260px] max-h-[320px] flex flex-col rounded-xl bg-surface/95 dark:bg-[#1f1d1a]/95 backdrop-blur-md border border-[#e2dcd2] dark:border-[#322f2a] shadow-xl overflow-hidden font-sans"
+            >
+              <div className="px-3 py-2 border-b border-[#e2dcd2]/70 dark:border-[#322f2a] flex items-center justify-between">
+                <span className="text-xs font-semibold text-ink dark:text-zinc-100">
+                  Domains
+                </span>
+                <button
+                  type="button"
+                  data-testid="graph-domains-close"
+                  aria-label="Close domains legend"
+                  onClick={() => setIsDomainsPopoverOpen(false)}
+                  className="w-5 h-5 rounded flex items-center justify-center text-muted hover:text-ink dark:hover:text-zinc-100 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer font-sans text-xs leading-none"
+                >
+                  ✕
+                </button>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-2.5 h-0.5 bg-muted/60 inline-block shrink-0" />
-                <span className="text-muted">Liên kết trích dẫn</span>
+
+              {domainLegendItems.length > 6 && (
+                <div className="px-2.5 pt-2 pb-1">
+                  <input
+                    type="text"
+                    value={domainSearchQuery}
+                    onChange={(e) => setDomainSearchQuery(e.target.value)}
+                    placeholder="Search folders..."
+                    data-testid="graph-domains-search"
+                    className="w-full px-2.5 py-1 rounded-md bg-white/80 dark:bg-[#141311] border border-[#e2dcd2] dark:border-[#2e2a25] text-xs text-ink dark:text-zinc-200 placeholder:text-muted outline-none focus:border-[#c15f3e] font-sans"
+                  />
+                </div>
+              )}
+
+              <div className="p-1.5 overflow-y-auto space-y-0.5">
+                <button
+                  type="button"
+                  data-testid="legend-domain-all"
+                  onClick={() => {
+                    handleSelectDomainFolder(null);
+                    setIsDomainsPopoverOpen(false);
+                  }}
+                  className={cn(
+                    "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer font-sans",
+                    selectedFolderId == null
+                      ? "bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
+                      : "hover:bg-[#f2ece1]/70 dark:hover:bg-[#2a2723] text-ink dark:text-zinc-200"
+                  )}
+                >
+                  <span className="truncate">All Papers</span>
+                </button>
+
+                {filteredDomainLegendItems.map((domain) => {
+                  const isActive = selectedFolderId === domain.folderId;
+                  return (
+                    <button
+                      key={domain.folderId}
+                      type="button"
+                      data-testid={`legend-domain-${domain.folderId}`}
+                      onClick={() => {
+                        handleSelectDomainFolder(domain.folderId);
+                        setIsDomainsPopoverOpen(false);
+                      }}
+                      className={cn(
+                        "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer font-sans",
+                        isActive
+                          ? "bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
+                          : "hover:bg-[#f2ece1]/70 dark:hover:bg-[#2a2723] text-ink dark:text-zinc-200"
+                      )}
+                      title={`Focus ${domain.name}`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: domain.color }}
+                        />
+                        <span className="font-medium truncate">{domain.name}</span>
+                      </span>
+                      <span className="text-[11px] text-muted dark:text-zinc-400 font-sans tabular-nums shrink-0">
+                        {domain.count}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {uncategorizedPaperCount > 0 && (
+                  <div
+                    data-testid="legend-domain-uncategorized"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-muted dark:text-zinc-400 font-sans"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#64748b] shrink-0" />
+                      <span className="truncate">Uncategorized</span>
+                    </span>
+                    <span className="text-[11px] font-sans tabular-nums shrink-0">
+                      {uncategorizedPaperCount}
+                    </span>
+                  </div>
+                )}
               </div>
-            </>
-          ) : (
-            <>
-              <div className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[#ea580c] inline-block shrink-0" />
-                <span className="text-muted">Bài đang chọn</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[#38bdf8] inline-block shrink-0" />
-                <span className="text-muted">Tài liệu tham khảo</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[#2dd4bf] inline-block shrink-0" />
-                <span className="text-muted">Bài trích dẫn lại</span>
-              </div>
-            </>
+            </div>
           )}
+
+          {/* Anchored Clusters Popover (Single Folder Mode) */}
+          {isClustersPopoverOpen && selectedFolderId != null && communities.length > 0 && (
+            <div
+              data-testid="graph-clusters-popover"
+              className="w-[260px] max-h-[320px] flex flex-col rounded-xl bg-surface/95 dark:bg-[#1f1d1a]/95 backdrop-blur-md border border-[#e2dcd2] dark:border-[#322f2a] shadow-xl overflow-hidden font-sans"
+            >
+              <div className="px-3 py-2 border-b border-[#e2dcd2]/70 dark:border-[#322f2a] flex items-center justify-between">
+                <span className="text-xs font-semibold text-ink dark:text-zinc-100">
+                  Clusters
+                </span>
+                <button
+                  type="button"
+                  data-testid="graph-clusters-close"
+                  aria-label="Close clusters legend"
+                  onClick={() => setIsClustersPopoverOpen(false)}
+                  className="w-5 h-5 rounded flex items-center justify-center text-muted hover:text-ink dark:hover:text-zinc-100 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer font-sans text-xs leading-none"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="p-1.5 overflow-y-auto space-y-0.5">
+                {communities.map((c) => {
+                  const isActive = selectedCommunityId === c.id;
+                  const clusterColor =
+                    COMMUNITY_PALETTE[Math.abs(c.id) % COMMUNITY_PALETTE.length];
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      data-testid={`legend-community-${c.id}`}
+                      onClick={() => {
+                        const nextCommId = isActive ? null : c.id;
+                        setInternalCommunityId(nextCommId);
+                        onSelectCommunityId?.(nextCommId);
+                        if (nextCommId !== null) {
+                          onSelectCommunity?.(c);
+                        }
+                      }}
+                      className={cn(
+                        "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer font-sans",
+                        isActive
+                          ? "bg-[#c15f3e]/10 text-[#c15f3e] font-semibold"
+                          : "hover:bg-[#f2ece1]/70 dark:hover:bg-[#2a2723] text-ink dark:text-zinc-200"
+                      )}
+                      title={isActive ? "Show all clusters" : `Filter to ${c.label}`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: clusterColor }}
+                        />
+                        <span className="font-medium truncate">{c.label}</span>
+                      </span>
+                      <span className="text-[11px] text-muted dark:text-zinc-400 font-sans tabular-nums shrink-0">
+                        {c.paper_count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Compact Bottom-Left Trigger Bar */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {domainLegendItems.length > 0 && (
+              <button
+                type="button"
+                data-testid="graph-domains-trigger"
+                onClick={() => {
+                  setIsDomainsPopoverOpen((prev) => !prev);
+                  setIsClustersPopoverOpen(false);
+                }}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-xs border text-[11px] shadow-xs transition-colors cursor-pointer font-sans",
+                  isDomainsPopoverOpen
+                    ? "border-[#c15f3e]/50 text-[#c15f3e] font-semibold"
+                    : "border-border/70 text-ink dark:text-zinc-200 hover:bg-[#f2ece1]/70 dark:hover:bg-[#2a2723]"
+                )}
+              >
+                <span className="inline-flex items-center -space-x-0.5" aria-hidden="true">
+                  {domainLegendItems.slice(0, 4).map((domain) => (
+                    <span
+                      key={domain.folderId}
+                      className="w-2 h-2 rounded-full ring-1 ring-white dark:ring-[#1f1d1a] shrink-0"
+                      style={{ backgroundColor: domain.color }}
+                    />
+                  ))}
+                </span>
+                <span className="font-medium font-sans tabular-nums">
+                  Domains ({domainLegendItems.length})
+                </span>
+                {activeDomainItem && (
+                  <span className="text-muted dark:text-zinc-400 truncate max-w-[120px]">
+                    · {activeDomainItem.name}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {selectedFolderId != null && communities.length > 0 && (
+              <button
+                type="button"
+                data-testid="graph-clusters-trigger"
+                onClick={() => {
+                  setIsClustersPopoverOpen((prev) => !prev);
+                  setIsDomainsPopoverOpen(false);
+                }}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-xs border text-[11px] shadow-xs transition-colors cursor-pointer font-sans",
+                  isClustersPopoverOpen
+                    ? "border-[#c15f3e]/50 text-[#c15f3e] font-semibold"
+                    : "border-border/70 text-ink dark:text-zinc-200 hover:bg-[#f2ece1]/70 dark:hover:bg-[#2a2723]"
+                )}
+              >
+                <span className="inline-flex items-center -space-x-0.5" aria-hidden="true">
+                  {communities.slice(0, 4).map((c) => (
+                    <span
+                      key={c.id}
+                      className="w-2 h-2 rounded-full ring-1 ring-white dark:ring-[#1f1d1a] shrink-0"
+                      style={{
+                        backgroundColor:
+                          COMMUNITY_PALETTE[Math.abs(c.id) % COMMUNITY_PALETTE.length],
+                      }}
+                    />
+                  ))}
+                </span>
+                <span className="font-medium font-sans tabular-nums">
+                  Clusters ({communities.length})
+                </span>
+              </button>
+            )}
+
+            {egoSpotlight.selectedNodeId ? (
+              <div
+                data-testid="graph-spotlight-legend"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-xs border border-border/70 text-[11px] shadow-xs font-sans"
+              >
+                <div className="flex items-center gap-1.5 px-1">
+                  <span className="w-2 h-2 rounded-full bg-[#d97706] inline-block shrink-0" />
+                  <span className="text-muted">Selected paper</span>
+                </div>
+                <div className="flex items-center gap-1.5 px-1">
+                  <span className="w-2 h-2 rounded-full bg-[#38bdf8] inline-block shrink-0" />
+                  <span className="text-muted">References</span>
+                </div>
+                <div className="flex items-center gap-1.5 px-1">
+                  <span className="w-2 h-2 rounded-full bg-[#2dd4bf] inline-block shrink-0" />
+                  <span className="text-muted">Cited by</span>
+                </div>
+              </div>
+            ) : (
+              domainLegendItems.length === 0 &&
+              !(selectedFolderId != null && communities.length > 0) && (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface/90 dark:bg-[#1f1d1a]/90 backdrop-blur-xs border border-border/70 text-[11px] shadow-xs font-sans">
+                  <div className="flex items-center gap-1.5 px-1">
+                    <span
+                      className="w-2 h-2 rounded-full inline-block shrink-0"
+                      style={{
+                        backgroundColor:
+                          selectedFolderId != null ? COMMUNITY_PALETTE[0] : "#64748b",
+                      }}
+                    />
+                    <span className="text-muted">Papers</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 px-1">
+                    <span className="w-2.5 h-0.5 bg-muted/60 inline-block shrink-0" />
+                    <span className="text-muted">Citation link</span>
+                  </div>
+                </div>
+              )
+            )}
+          </div>
         </div>
 
         {/* Floating Viewport Navigation Dock (Bottom-Right) */}
@@ -1648,7 +2253,7 @@ export function KnowledgeGraphCanvas({
             type="button"
             onClick={handleZoomIn}
             className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink dark:hover:text-zinc-100 cursor-pointer"
-            title="Phóng to"
+            title="Zoom In"
             aria-label="Zoom In"
           >
             <ZoomIn className="w-3.5 h-3.5" />
@@ -1657,7 +2262,7 @@ export function KnowledgeGraphCanvas({
             type="button"
             onClick={handleZoomOut}
             className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink dark:hover:text-zinc-100 cursor-pointer"
-            title="Thu nhỏ"
+            title="Zoom Out"
             aria-label="Zoom Out"
           >
             <ZoomOut className="w-3.5 h-3.5" />
@@ -1667,7 +2272,7 @@ export function KnowledgeGraphCanvas({
             type="button"
             onClick={handleReset}
             className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 text-muted hover:text-ink dark:hover:text-zinc-100 cursor-pointer"
-            title="Đặt lại góc nhìn (Căn giữa)"
+            title="Reset View"
             aria-label="Reset View"
           >
             <RotateCcw className="w-3.5 h-3.5" />

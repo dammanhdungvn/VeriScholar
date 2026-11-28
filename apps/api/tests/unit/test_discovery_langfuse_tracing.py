@@ -96,9 +96,10 @@ class SpyAITracingService:
         output: dict | None = None,
         **kwargs,
     ) -> SpySpan:
+        hashed_user = pseudonymize_user_id(user_id) if user_id else None
         ctx = {
             "session_id": str(session_id) if session_id else None,
-            "user_id": str(user_id) if user_id else None,
+            "user_id": hashed_user,
             "tags": kwargs.get("tags"),
             "trace_name": name,
         }
@@ -108,7 +109,7 @@ class SpyAITracingService:
             initial_output=output,
             metadata=metadata,
             session_id=str(session_id) if session_id else None,
-            user_id=user_id,
+            user_id=hashed_user,
             context=ctx,
         )
         span.extra = kwargs
@@ -161,35 +162,36 @@ async def test_ai_tracing_contextvars_propagation_to_all_child_observation_types
 
     test_session = "test-session-123"
     test_user = "user-456"
+    expected_user = pseudonymize_user_id(test_user)
 
     with service.trace(name="root_chain", session_id=test_session, user_id=test_user) as root:
         assert root.session_id == test_session
-        assert root.user_id == test_user
+        assert root.user_id == expected_user
 
         # 1. Plain span
         with service.span(name="nested_span") as s:
             assert s.session_id == test_session
-            assert s.user_id == test_user
+            assert s.user_id == expected_user
 
         # 2. Retriever observation
         with service.retriever(name="nested_retriever") as r:
             assert r.session_id == test_session
-            assert r.user_id == test_user
+            assert r.user_id == expected_user
 
         # 3. Guardrail observation
         with service.guardrail(name="nested_guardrail") as g:
             assert g.session_id == test_session
-            assert g.user_id == test_user
+            assert g.user_id == expected_user
 
         # 4. Tool observation
         with service.tool(name="nested_tool") as t:
             assert t.session_id == test_session
-            assert t.user_id == test_user
+            assert t.user_id == expected_user
 
         # 5. Generation observation
         with service.generation(name="nested_generation", model="gpt-4o") as gen:
             assert gen.session_id == test_session
-            assert gen.user_id == test_user
+            assert gen.user_id == expected_user
 
     # After exiting root trace, active context must be None
     assert _active_trace_context.get() is None
@@ -200,30 +202,31 @@ def test_noop_tracing_contextvars_propagation():
     service = AITracingService(enabled=False)
     test_session = "test-session-noop"
     test_user = "user-noop"
+    expected_user = pseudonymize_user_id(test_user)
 
     with service.trace(name="noop_root", session_id=test_session, user_id=test_user) as root:
         assert root.session_id == test_session
-        assert root.user_id == test_user
+        assert root.user_id == expected_user
 
         with service.span(name="noop_child") as child:
             assert child.session_id == test_session
-            assert child.user_id == test_user
+            assert child.user_id == expected_user
 
         with service.retriever(name="noop_retriever") as ret:
             assert ret.session_id == test_session
-            assert ret.user_id == test_user
+            assert ret.user_id == expected_user
 
         with service.guardrail(name="noop_guardrail") as grd:
             assert grd.session_id == test_session
-            assert grd.user_id == test_user
+            assert grd.user_id == expected_user
 
         with service.tool(name="noop_tool") as tl:
             assert tl.session_id == test_session
-            assert tl.user_id == test_user
+            assert tl.user_id == expected_user
 
         with service.generation(name="noop_generation") as gn:
             assert gn.session_id == test_session
-            assert gn.user_id == test_user
+            assert gn.user_id == expected_user
 
     assert _active_trace_context.get() is None
 

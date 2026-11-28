@@ -99,7 +99,7 @@ const MiniThumbnailCanvas = memo(function MiniThumbnailCanvas({
             <div className="h-0.5 bg-current rounded-full w-full" />
             <div className="h-0.5 bg-current rounded-full w-4/5" />
           </div>
-          <div className="text-[9px] font-mono text-center text-muted font-semibold">
+          <div className="text-[9px] font-sans tabular-nums text-center text-muted font-semibold">
             {pageNum}
           </div>
         </div>
@@ -324,7 +324,7 @@ export function PdfThumbnailSidebar({
                 />
 
                 {/* Page Number Label */}
-                <div className="mt-1.5 flex items-center justify-between w-full px-1 text-[11px] font-mono">
+                <div className="mt-1.5 flex items-center justify-between w-full px-1 text-[11px] font-sans tabular-nums">
                   <span
                     className={cn(
                       "font-medium transition-colors",

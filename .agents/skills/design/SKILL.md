@@ -298,6 +298,12 @@ Check if Python is installed:
 python3 --version || python --version
 ```
 
+## Web UI Typography Guardrails (VeriScholar)
+
+- **Never apply `font-mono` to UI chrome:** Do not use `font-mono` on UI headings, navigation labels, dropdowns (`CHAT HISTORY`), badges, tags, search/filter inputs, error banners, or buttons (`AnthropicMono@400.woff2` only ships weight `400`, causing faux-bold artifacts when paired with `font-semibold`).
+- **Use `font-sans` (+ `tabular-nums` for numbers):** Use `font-sans` for all UI controls and labels, and `font-sans tabular-nums` for numeric counters, page indicators, zoom percentages, and timestamps. Use `@theme` micro-type tokens `text-2xs` (`0.6875rem` / `1rem`) and `text-3xs` (`0.625rem` / `0.875rem`).
+- **Reserve `font-mono` strictly for:** Code/LaTeX editors (`WritingEditorPane.tsx`), Markdown `<code>`/`<pre>`, raw Mermaid source `<pre>`, BibTeX/DOI/arXiv identifiers, OTP digit inputs, raw JSON/bbox debug `<pre>` blocks, and compile/terminal logs.
+
 ## Setup
 
 ```bash

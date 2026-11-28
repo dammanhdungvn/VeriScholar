@@ -119,6 +119,12 @@
   --font-anthropic-serif: "Anthropic Serif", "Newsreader", "Lora", "Tiempos Headline", "Georgia", serif;
   --font-anthropic-sans: "Anthropic Sans", "Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
+  /* Micro-type scale tokens (Tailwind v4 text-2xs / text-3xs) */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-3xs: 0.625rem;
+  --text-3xs--line-height: 0.875rem;
+
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -296,4 +302,43 @@ html.dark {
 
 .font-anthropic-sans {
   font-family: var(--font-anthropic-sans);
+}
+
+/* In-PDF Search Highlights inside PDF.js textLayer */
+.textLayer mark.pdf-search-highlight {
+  background-color: rgba(250, 204, 21, 0.45);
+  color: transparent;
+  border-radius: 2px;
+  padding: 0;
+  margin: 0;
+}
+
+.pdf-search-page-active .textLayer mark.pdf-search-highlight {
+  background-color: rgba(234, 179, 8, 0.65);
+  box-shadow: 0 0 0 1px rgba(204, 120, 92, 0.65);
+}
+
+/* PDF.js Text Selection Containment & endOfContent Drag Lock */
+.page {
+  user-select: contain;
+  -webkit-user-select: contain;
+}
+.textLayer {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.textLayer :is(span, br) {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: -1;
+  cursor: default;
+  user-select: none;
+}
+.textLayer .endOfContent.active {
+  top: 0;
 }

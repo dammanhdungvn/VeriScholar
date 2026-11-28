@@ -136,10 +136,18 @@ describe("AcademicMarkdownRenderer isStreaming caret", () => {
       />
     );
 
-    // Only grounded citation should be rendered as an interactive concept pill button
+    // Only grounded citation should be rendered as an interactive concept pill button (without brackets, full paper title, or raw Page N)
     const pills = screen.getAllByTestId("concept-pill");
     expect(pills.length).toBe(1);
-    expect(pills[0].textContent).toBe("[ ↪ Attention Is All You Need ]");
+    expect(pills[0].textContent).toContain("↪");
+    expect(pills[0].textContent).toContain("Attention");
+    expect(pills[0].textContent).not.toContain("Page 2");
+    expect(pills[0].textContent).not.toContain("[");
+    expect(pills[0].textContent).not.toContain("Attention Is All You Need");
+
+    // Hovering the pill reveals Page 2 inside the preview popover badge
+    fireEvent.mouseEnter(pills[0]);
+    expect(screen.getByTestId("popover-page-badge").textContent).toBe("Page 2");
 
     // [13] and [7] should be present as text in the document, but NOT as buttons
     expect(screen.getByText(/LSTM \[13\]/)).toBeDefined();

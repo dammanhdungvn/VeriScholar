@@ -4,6 +4,7 @@ import {
   Plus,
   BookOpen,
   Library,
+  StickyNote,
   PenTool,
   Network,
   PanelLeftClose,
@@ -96,21 +97,35 @@ const defaultTaskbarQueryClient = new QueryClient({
   },
 });
 
-export function computeTargetRoute(session: {
-  id: string;
-  target_route?: string | null;
-  workspace_type?: string | null;
-  draft_id?: string | null;
-  folder_id?: string | null;
-}): string {
+export function computeTargetRoute(
+  session: {
+    id: string;
+    target_route?: string | null;
+    workspace_type?: string | null;
+    draft_id?: string | null;
+    folder_id?: string | null;
+    thread_count?: number;
+    note_count?: number;
+    paper_count?: number;
+  },
+  topLevelOnly = false
+): string {
   if (session.target_route) {
     return session.target_route;
   }
   const wsType = session.workspace_type ?? "reading";
   if (wsType === "writing") {
-    return session.draft_id
-      ? `/writing/${session.draft_id}?thread=${session.id}`
-      : `/writing?thread=${session.id}`;
+    const isTopLevelProject =
+      topLevelOnly ||
+      session.thread_count !== undefined ||
+      session.note_count !== undefined ||
+      session.paper_count !== undefined;
+    if (session.draft_id) {
+      return isTopLevelProject
+        ? `/writing/${session.draft_id}`
+        : `/writing/${session.draft_id}?thread=${session.id}`;
+    }
+    return `/writing?thread=${session.id}`;
   }
   if (wsType === "graph") {
     return `/graph?folder=${session.folder_id ?? "all"}&thread=${session.id}`;
@@ -145,12 +160,29 @@ function DashboardTaskbarContent({
     () => propSessions ?? fetchedSessions ?? [],
     [propSessions, fetchedSessions]
   );
+  const isTopLevelOnlyMode = useMemo(
+    () =>
+      propSessions === undefined ||
+      sessions.some((s) => {
+        const meta = s as unknown as {
+          thread_count?: number;
+          note_count?: number;
+          paper_count?: number;
+        };
+        return (
+          meta.thread_count !== undefined ||
+          meta.note_count !== undefined ||
+          meta.paper_count !== undefined
+        );
+      }),
+    [propSessions, sessions]
+  );
   const onSelectSession =
     propOnSelectSession ??
     ((id: string) => {
       const session = sessions.find((s) => s.id === id);
       if (session) {
-        navigate(computeTargetRoute(session));
+        navigate(computeTargetRoute(session, isTopLevelOnlyMode));
       } else {
         navigate(`/reading/${id}`);
       }
@@ -338,11 +370,14 @@ function DashboardTaskbarContent({
     }
 
     const filtered = baseSessions.filter((session) => {
+      const wsType = session.workspace_type ?? "reading";
+      if (isTopLevelOnlyMode && wsType === "graph") {
+        return false;
+      }
       if (recentsFilter === "archived") {
         if (!session.is_archived) return false;
       } else {
         if (session.is_archived) return false;
-        const wsType = session.workspace_type ?? "reading";
         if (recentsFilter !== "all" && wsType !== recentsFilter) {
           return false;
         }
@@ -362,7 +397,7 @@ function DashboardTaskbarContent({
       }
       return 0;
     });
-  }, [sessions, searchQuery, recentsFilter, pinnedSessionIds]);
+  }, [sessions, searchQuery, recentsFilter, pinnedSessionIds, isTopLevelOnlyMode]);
 
   const handleItemClick = (callback?: () => void) => {
     if (callback) callback();
@@ -376,6 +411,7 @@ function DashboardTaskbarContent({
   const pathname = location.pathname;
   const isSearch = pathname.startsWith("/search") || pathname.startsWith("/discovery");
   const isLibrary = pathname.startsWith("/library");
+  const isNotes = pathname.startsWith("/notes");
   const isWriting = pathname.startsWith("/writing");
   const isGraph = pathname.startsWith("/graph") || pathname.startsWith("/wiki-graph");
 
@@ -400,6 +436,15 @@ function DashboardTaskbarContent({
       onClick: () => {
         onOpenLibrary?.();
       },
+    },
+    {
+      id: "notes",
+      label: "Notes",
+      title: "Notes",
+      icon: StickyNote,
+      to: "/notes",
+      testId: "nav-notes-link",
+      isActive: isNotes,
     },
     {
       id: "writing",
@@ -753,7 +798,7 @@ function DashboardTaskbarContent({
                       ) : (
                         <>
                           <Link
-                            to={computeTargetRoute(session)}
+                            to={computeTargetRoute(session, isTopLevelOnlyMode)}
                             data-testid={`session-item-${session.id}`}
                             onClick={(e) => {
                               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;

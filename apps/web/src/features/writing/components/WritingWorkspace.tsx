@@ -8,12 +8,14 @@ import { WritingAssistantPane } from "./WritingAssistantPane";
 import { WritingSidebar } from "./WritingSidebar";
 import { DashboardTaskbar } from "@/features/dashboard/components/DashboardTaskbar";
 import { DraftAssetManagementModal } from "./DraftAssetManagementModal";
+import { useShallow } from "zustand/react/shallow";
 import { useWritingStore } from "../stores/useWritingStore";
 import { draftsApi } from "../api/draftsApi";
 import { cn } from "@/lib/utils";
-import { X, Sparkles } from "lucide-react";
+import { X } from "lucide-react";
 import type { SessionItem } from "@/types/dashboard";
 import type { Draft } from "../types";
+import type { QueuedQuoteItem } from "@/components/shared/chat";
 
 interface WritingWorkspaceProps {
   sessions?: SessionItem[];
@@ -52,7 +54,40 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     setFileTreeOpen,
     toggleFileTree,
     openAssetModal,
-  } = useWritingStore();
+  } = useWritingStore(
+    useShallow((s) => ({
+      activeDraftId: s.activeDraftId,
+      activeThreadId: s.activeThreadId,
+      setActiveThreadId: s.setActiveThreadId,
+      draft: s.draft,
+      editorTitle: s.editorTitle,
+      editorContent: s.editorContent,
+      editorBibContent: s.editorBibContent,
+      fileContents: s.fileContents,
+      dirtyFiles: s.dirtyFiles,
+      fetchWorkspaceFiles: s.fetchWorkspaceFiles,
+      openWorkspaceFile: s.openWorkspaceFile,
+      applyWorkspaceSync: s.applyWorkspaceSync,
+      workspaceMode: s.workspaceMode,
+      mobileActiveTab: s.mobileActiveTab,
+      setMobileActiveTab: s.setMobileActiveTab,
+      isDirty: s.isDirty,
+      isSaving: s.isSaving,
+      markSaved: s.markSaved,
+      setSaving: s.setSaving,
+      isCompiling: s.isCompiling,
+      setCompiling: s.setCompiling,
+      setCompileResult: s.setCompileResult,
+      previewPdfBlobUrl: s.previewPdfBlobUrl,
+      setPreviewPdfBlobUrl: s.setPreviewPdfBlobUrl,
+      setWorkspaceMode: s.setWorkspaceMode,
+      setAssistantPrompt: s.setAssistantPrompt,
+      isFileTreeOpen: s.isFileTreeOpen,
+      setFileTreeOpen: s.setFileTreeOpen,
+      toggleFileTree: s.toggleFileTree,
+      openAssetModal: s.openAssetModal,
+    }))
+  );
 
   const navigate = useNavigate();
   const queryClient = useContext(QueryClientContext);
@@ -590,11 +625,38 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     workspaceMode === "dual-code" ||
     workspaceMode === "zen-pdf";
 
-  // Handler for forwarding surrounding context buffer to AI Assistant Chat
-  const handleSelectionAddToChat = useCallback((contextBuffer: string) => {
-    setIsAssistantOpen(true);
-    setAssistantPrompt(contextBuffer);
-  }, [setAssistantPrompt]);
+  // Handler for forwarding surrounding context buffer / structured quote to AI Assistant Chat
+  const handleSelectionAddToChat = useCallback(
+    (
+      contextBuffer: string,
+      quote?: QueuedQuoteItem,
+      options?: { askAi?: boolean }
+    ) => {
+      setIsAssistantOpen(true);
+      if (quote) {
+        useWritingStore.getState().addQueuedQuote(quote);
+        if (options?.askAi && !useWritingStore.getState().assistantPrompt.trim()) {
+          setAssistantPrompt("Please review, analyze, or explain this selected section.");
+        }
+      } else {
+        setAssistantPrompt(contextBuffer);
+      }
+    },
+    [setAssistantPrompt]
+  );
+
+  const closeAssistantDrawer = useCallback(() => {
+    setIsAssistantOpen(false);
+    if (
+      mobileActiveTab === "assistant" ||
+      (typeof window !== "undefined" && window.innerWidth < 768)
+    ) {
+      setMobileActiveTab("editor");
+    }
+    if (workspaceMode === "tri-pane" || workspaceMode === "dual-ai") {
+      setWorkspaceMode("dual-code");
+    }
+  }, [mobileActiveTab, setMobileActiveTab, workspaceMode, setWorkspaceMode]);
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-canvas dark:bg-[#181715] text-ink dark:text-[#f3f2ef]">
@@ -617,6 +679,17 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
           onSave={handleSave}
           onCompile={handleCompile}
           onExportBundle={handleExportBundle}
+          isAssistantOpen={isAssistantOpen}
+          onToggleAssistant={() => {
+            if (isAssistantOpen) {
+              closeAssistantDrawer();
+            } else {
+              setIsAssistantOpen(true);
+              if (typeof window !== "undefined" && window.innerWidth < 768) {
+                setMobileActiveTab("assistant");
+              }
+            }
+          }}
         />
 
         {/* Workspace Adaptive Grid / Flex */}
@@ -726,8 +799,8 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                 <WritingEditorPane
                   scrollToLine={targetScrollLine}
                   onSave={handleSave}
-                  onSelectionAddToChat={(buffer) => {
-                    handleSelectionAddToChat(buffer);
+                  onSelectionAddToChat={(buffer, quote, options) => {
+                    handleSelectionAddToChat(buffer, quote, options);
                     if (typeof window !== "undefined" && window.innerWidth < 768) {
                       setMobileActiveTab("assistant");
                     }
@@ -786,12 +859,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
             <>
               <div
                 data-testid="writing-assistant-backdrop"
-                onClick={() => {
-                  setIsAssistantOpen(false);
-                  if (mobileActiveTab === "assistant") {
-                    setMobileActiveTab("editor");
-                  }
-                }}
+                onClick={closeAssistantDrawer}
                 className="fixed inset-0 bg-black/20 z-40 md:hidden backdrop-blur-2xs transition-opacity animate-in fade-in"
               />
               {/* Draggable Resizable Splitter 3: Workspace | AI Assistant (Desktop only) */}
@@ -833,42 +901,13 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
                       applyWorkspaceSync(activeDraftId, sync);
                     }
                   }}
-                  onClose={() => {
-                    setIsAssistantOpen(false);
-                    if (mobileActiveTab === "assistant") {
-                      setMobileActiveTab("editor");
-                    }
-                    if (workspaceMode === "tri-pane") {
-                      setWorkspaceMode("dual-code");
-                    }
-                  }}
+                  onClose={closeAssistantDrawer}
                 />
               </div>
             </>
           )}
         </div>
       </div>
-
-      {/* Socratic Assistant Floating Action Button (FAB) at bottom right */}
-      {!isAssistantOpen && (
-        <div className="fixed bottom-5 right-5 z-30 pointer-events-auto">
-          <button
-            type="button"
-            data-testid="writing-assistant-fab"
-            onClick={() => {
-              setIsAssistantOpen(true);
-              if (typeof window !== "undefined" && window.innerWidth < 768) {
-                setMobileActiveTab("assistant");
-              }
-            }}
-            className="h-10 px-4 rounded-full bg-[#c15f3e] hover:bg-[#a84f32] text-white shadow-xl flex items-center gap-2 text-xs font-semibold font-anthropic-serif transition-all hover:scale-105 active:scale-95 cursor-pointer group"
-            title="Open Socratic Assistant"
-          >
-            <Sparkles className="w-4 h-4 text-white group-hover:rotate-12 transition-transform" />
-            <span>Socratic Assistant</span>
-          </button>
-        </div>
-      )}
 
       {/* Academic Asset Management Modal (.png, .pdf, .bib, .cls, .sty) */}
       <DraftAssetManagementModal />

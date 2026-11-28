@@ -1,22 +1,16 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import {
-  RotateCcw,
   Sparkles,
   BookMarked,
+  BookmarkPlus,
+  Check,
   ListTree,
   Quote,
   MessageSquare,
   User,
-  Copy,
-  Check,
-  ThumbsUp,
-  ThumbsDown,
   Square,
   ExternalLink,
-  Settings,
-  Sun,
-  Moon,
   PanelLeft,
   FileText,
   Minimize2,
@@ -24,10 +18,27 @@ import {
   AlertCircle,
   CheckCircle2,
   Info,
+  NotebookPen,
 } from "lucide-react";
 import type { ChatMessage } from "@/types/dashboard";
+import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
+import {
+  AttachmentChipsBar,
+  ContextualRecentChats,
+  findPrecedingUserPrompt,
+  FollowUpSuggestionsBar,
+  formatReadingQuoteSourceLabel,
+  MessageActionBar,
+  normalizeQuotesMetadata,
+  QuoteChipsBar,
+  stripCitationMarkupForCopy,
+  WorkspaceThreadSwitcher,
+  type QueuedQuoteItem,
+  type RecentChatItem,
+  type WorkspaceThread,
+} from "@/components/shared/chat";
+import { normalizeAttachmentsMetadata } from "@/features/attachments/api/attachmentsApi";
 import type { BoundingBox } from "@/types/api";
-import { useTheme } from "@/hooks/useTheme";
 import { useDashboardStore } from "../stores/useDashboardStore";
 import {
   useWorkspaceStore,
@@ -38,6 +49,10 @@ import {
   MIN_CHAT_PANEL_WIDTH_PX,
 } from "../stores/useWorkspaceStore";
 import { useReaderStore } from "@/features/reader/stores/useReaderStore";
+import {
+  deriveShortPaperLabel,
+  getSessionPaperMeta,
+} from "@/features/reader/utils/paperColorPalette";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { DocumentGroundedSummaryCard } from "./DocumentGroundedSummaryCard";
 import { PresuppositionBanner } from "./PresuppositionBanner";
@@ -54,10 +69,10 @@ import { NotesPanelContainer } from "@/features/notes/components/NotesPanelConta
 import { CreateNoteDialog } from "@/features/notes/components/CreateNoteDialog";
 import { AddDocumentModal } from "@/features/sessions/components/AddDocumentModal";
 import { SessionSettingsModal } from "@/features/sessions/components/SessionSettingsModal";
-import { sessionsApi } from "@/features/sessions/api/sessionsApi";
+import { sessionsApi, type SessionThreadItem } from "@/features/sessions/api/sessionsApi";
 import { ParseConfigModal } from "@/features/documents/components/ParseConfigModal";
 import { StarDocumentModal } from "@/features/documents/components/StarDocumentModal";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useDocumentsList,
   useDocumentDetail,
@@ -75,10 +90,17 @@ import {
   useUpdateSessionMetadataMutation,
   useDeleteSessionMutation,
 } from "@/features/sessions/hooks/useSessionsQuery";
-import { useCreateNoteMutation } from "@/features/notes/hooks/useNotesQuery";
+import {
+  useNotesList,
+  useCreateNoteMutation,
+  useUpdateNoteMutation,
+  useDeleteNoteMutation,
+} from "@/features/notes/hooks/useNotesQuery";
+import { notesApi } from "@/features/notes/api/notesApi";
 import { documentsApi, type DocumentSummaryResponse } from "@/features/documents/api/documentsApi";
 import { discoveryApi, type ScholarlyPaper } from "@/features/discovery/api/discoveryApi";
 import { computeBoundingBoxStyle } from "@/lib/bounding-box-scaler";
+import { mapSessionTurnsToChatMessages } from "../hooks/useStreamingChat";
 import type { DocumentListItem } from "@/types/document";
 import { cn } from "@/lib/utils";
 
@@ -86,11 +108,21 @@ interface DashboardWorkspaceProps {
   messages: ChatMessage[];
   inputText: string;
   onChangeText: (text: string) => void;
-  onSend: (text?: string) => void;
+  onSend: (
+    text?: string,
+    options?: { quotes?: QueuedQuoteItem[]; images?: File[]; threadId?: string | null }
+  ) => void | Promise<void>;
   isGenerating: boolean;
   onStopGeneration: () => void;
   onUploadFile?: (file: File) => void;
   onResetChat: () => void;
+  onThreadMessagesSync?: (messages: ChatMessage[]) => void;
+  onFeedbackChange?: (messageId: string, feedback: FeedbackSummary | null) => void;
+  onRetryWithFeedback?: (
+    message: ChatMessage,
+    category: string | null,
+    details: string | null
+  ) => void | Promise<void>;
   summary?: DocumentSummaryResponse | null;
   sessionId?: string;
   sessionTitle?: string;
@@ -112,6 +144,9 @@ export function DashboardWorkspace({
   onStopGeneration = () => {},
   onUploadFile,
   onResetChat = () => {},
+  onThreadMessagesSync,
+  onFeedbackChange,
+  onRetryWithFeedback,
   summary = null,
   sessionId,
   sessionTitle,
@@ -127,6 +162,8 @@ export function DashboardWorkspace({
   const activeBboxStore = useDashboardStore((s) => s.activeBbox);
   const setActiveBboxStore = useDashboardStore((s) => s.setActiveBbox);
   const toggleSidebar = useDashboardStore((s) => s.toggleSidebar);
+  const chatScopeMode = useDashboardStore((s) => s.chatScopeMode);
+  const setChatScopeMode = useDashboardStore((s) => s.setChatScopeMode);
   const activeSessionId = useWorkspaceStore((s) => s.activeSessionId);
   const workspaceDocId = useWorkspaceStore((s) => s.activeDocumentId);
   const workspaceDocTitle = useWorkspaceStore((s) => s.documentTitle);
@@ -134,13 +171,15 @@ export function DashboardWorkspace({
   const setActiveRightTab = useWorkspaceStore((s) => s.setActiveRightTab);
   const setDocument = useWorkspaceStore((s) => s.setDocument);
 
-  // Module 1: Resizable Split-Pane, Zen Focus Modes & Context Chip
+  // Module 1: Resizable Split-Pane, Zen Focus Modes & Multi-Quote Queue
   const splitRatio = useWorkspaceStore((s) => s.splitRatio);
   const setSplitRatio = useWorkspaceStore((s) => s.setSplitRatio);
   const zenMode = useWorkspaceStore((s) => s.zenMode);
   const setZenMode = useWorkspaceStore((s) => s.setZenMode);
-  const activeContextChip = useWorkspaceStore((s) => s.activeContextChip);
-  const setActiveContextChip = useWorkspaceStore((s) => s.setActiveContextChip);
+  const queuedQuotes = useWorkspaceStore((s) => s.queuedQuotes);
+  const addQueuedQuote = useWorkspaceStore((s) => s.addQueuedQuote);
+  const removeQueuedQuote = useWorkspaceStore((s) => s.removeQueuedQuote);
+  const clearQueuedQuotes = useWorkspaceStore((s) => s.clearQueuedQuotes);
 
   const workspaceContainerRef = useRef<HTMLDivElement>(null);
   const paperReaderSectionRef = useRef<HTMLElement>(null);
@@ -289,8 +328,6 @@ export function DashboardWorkspace({
     prevBboxRef.current = activeBboxStore;
   }, [activeBboxStore]);
 
-  const { theme, toggleTheme } = useTheme();
-  const isDark = theme === "dark";
   const effectiveSessionId = sessionId || activeSessionId || "";
 
   const readerDocId = useReaderStore((s) => s.activeDocumentId);
@@ -317,16 +354,77 @@ export function DashboardWorkspace({
   // Active Bbox Synchronization
   const activeBbox = activeBboxStore || activeBboxReader;
 
+  // Clear stale bounding box whenever switching Reading sessions
+  const prevBboxSessionRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (prevBboxSessionRef.current !== null && prevBboxSessionRef.current !== effectiveSessionId) {
+      setActiveBboxStore(null);
+      setActiveCitation(null, null);
+    }
+    prevBboxSessionRef.current = effectiveSessionId;
+  }, [effectiveSessionId, setActiveBboxStore, setActiveCitation]);
+
   // Local Modal States
   const [isAddDocOpen, setIsAddDocOpen] = useState(false);
   const [isCreateNoteOpen, setIsCreateNoteOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isPdfSearchOpen, setIsPdfSearchOpen] = useState(false);
+  const [savedNoteMessageIds, setSavedNoteMessageIds] = useState<Record<string, boolean>>({});
+  const [savingNoteMessageId, setSavingNoteMessageId] = useState<string | null>(null);
   const [noteInitialText, setNoteInitialText] = useState("");
   const [notePageNumber, setNotePageNumber] = useState(1);
+  const [focusedNoteId, setFocusedNoteId] = useState<string | null>(null);
   const [isStructureSheetOpen, setIsStructureSheetOpen] = useState(false);
   const [isChunksSheetOpen, setIsChunksSheetOpen] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const isRefModalOpen = searchParams.get("view") === "references";
+  const deepLinkDocId = searchParams.get("doc")?.trim() || null;
+  const deepLinkPageRaw = searchParams.get("page");
+  const deepLinkNoteId = searchParams.get("note")?.trim() || null;
+  const deepLinkTab = searchParams.get("tab")?.trim() || null;
+
+  const appliedDeepLinkUiRef = useRef<string | null>(null);
+  const appliedDeepLinkDocRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const hasUiParams = Boolean(deepLinkPageRaw || deepLinkNoteId || deepLinkTab);
+    if (!hasUiParams) return;
+    const key = `${effectiveSessionId}:${deepLinkPageRaw ?? ""}:${deepLinkNoteId ?? ""}:${deepLinkTab ?? ""}`;
+    if (appliedDeepLinkUiRef.current === key) return;
+    appliedDeepLinkUiRef.current = key;
+
+    if (
+      deepLinkTab === "notes" ||
+      deepLinkTab === "chat" ||
+      deepLinkTab === "summary" ||
+      deepLinkTab === "structure" ||
+      deepLinkTab === "references"
+    ) {
+      setActiveRightTab(deepLinkTab);
+      setIsAssistantOpen(true);
+      setMobileActiveView("workspace");
+    } else if (deepLinkNoteId) {
+      setActiveRightTab("notes");
+      setIsAssistantOpen(true);
+      setMobileActiveView("workspace");
+    }
+
+    if (deepLinkNoteId) {
+      setFocusedNoteId(deepLinkNoteId);
+    }
+
+    if (deepLinkPageRaw) {
+      const targetPage = Math.max(1, Number.parseInt(deepLinkPageRaw, 10) || 1);
+      navigateToPage(targetPage);
+    }
+  }, [
+    effectiveSessionId,
+    deepLinkPageRaw,
+    deepLinkNoteId,
+    deepLinkTab,
+    setActiveRightTab,
+    navigateToPage,
+  ]);
 
   const handleOpenReferences = useCallback(() => {
     setSearchParams((prev) => {
@@ -343,75 +441,6 @@ export function DashboardWorkspace({
       return next;
     });
   }, [setSearchParams]);
-  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
-
-  // Academic Context Menu State (guards against accidental browser back / gestures)
-  const [contextMenu, setContextMenu] = useState<{
-    isOpen: boolean;
-    x: number;
-    y: number;
-    selectedText: string;
-  }>({
-    isOpen: false,
-    x: 0,
-    y: 0,
-    selectedText: "",
-  });
-
-  const handleContextMenu = (e: React.MouseEvent) => {
-    // Retain default OS text editing context menu for active text inputs
-    const target = e.target as HTMLElement | null;
-    if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA") {
-      return;
-    }
-
-    // Crucial: prevent browser default context menu which triggers "Back" (history.back()) or Linux mouse gestures
-    e.preventDefault();
-    e.stopPropagation();
-
-    const selected = window.getSelection()?.toString().trim() || "";
-    const menuWidth = 230;
-    const menuHeight = 250;
-    const clampedX = Math.min(e.clientX, window.innerWidth - menuWidth - 12);
-    const clampedY = Math.min(e.clientY, window.innerHeight - menuHeight - 12);
-
-    setContextMenu({
-      isOpen: true,
-      x: Math.max(12, clampedX),
-      y: Math.max(12, clampedY),
-      selectedText: selected,
-    });
-  };
-
-  useEffect(() => {
-    if (!contextMenu.isOpen) return;
-
-    const handleDismiss = (e: Event) => {
-      const menuEl = document.querySelector('[data-testid="academic-context-menu"]');
-      if (menuEl && !menuEl.contains(e.target as Node)) {
-        setContextMenu((prev) => ({ ...prev, isOpen: false }));
-      }
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setContextMenu((prev) => ({ ...prev, isOpen: false }));
-      }
-    };
-
-    const timer = setTimeout(() => {
-      window.addEventListener("pointerdown", handleDismiss);
-      window.addEventListener("scroll", handleDismiss, true);
-    }, 10);
-    window.addEventListener("keydown", handleKeyDown);
-
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("pointerdown", handleDismiss);
-      window.removeEventListener("scroll", handleDismiss, true);
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [contextMenu.isOpen]);
 
   // Session Mutations
   const updateTitleMutation = useUpdateSessionMetadataMutation();
@@ -464,6 +493,15 @@ export function DashboardWorkspace({
 
   const bboxRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const [composerFocusTrigger, setComposerFocusTrigger] = useState(0);
+
+  const handleSelectFollowUp = useCallback(
+    (suggestion: string) => {
+      onChangeText(suggestion);
+      setComposerFocusTrigger((n) => n + 1);
+    },
+    [onChangeText]
+  );
 
   // TanStack Queries & Mutations
   const { data: documentsData, isLoading: isLoadingDocs } = useDocumentsList();
@@ -479,6 +517,46 @@ export function DashboardWorkspace({
   const deleteDocMutation = useDeleteDocumentMutation();
   const addSessionDocMutation = useAddSessionDocumentMutation();
   const createNoteMutation = useCreateNoteMutation();
+  const updateNoteMutation = useUpdateNoteMutation();
+  const deleteNoteMutation = useDeleteNoteMutation();
+
+  const { data: activeDocNotesData } = useNotesList(
+    {
+      session_id: effectiveSessionId || undefined,
+      document_id:
+        activeDocumentId && activeDocumentId !== "doc-default"
+          ? activeDocumentId
+          : undefined,
+      per_page: 200,
+    },
+    {
+      enabled: Boolean(
+        effectiveSessionId &&
+          activeDocumentId &&
+          activeDocumentId !== "doc-default"
+      ),
+    }
+  );
+
+  const activeDocHighlights = useMemo(() => {
+    const items = activeDocNotesData?.data || [];
+    return items
+      .filter(
+        (n) =>
+          Array.isArray(n.bounding_boxes) &&
+          n.bounding_boxes.length > 0 &&
+          (!n.document_id || n.document_id === activeDocumentId) &&
+          (!effectiveSessionId || !n.session_id || n.session_id === effectiveSessionId)
+      )
+      .map((n) => ({
+        id: n.id,
+        page_number: n.page_number,
+        bounding_boxes: n.bounding_boxes,
+        highlight_color: n.highlight_color || "amber",
+        selected_text: n.selected_text,
+        user_note: n.user_note,
+      }));
+  }, [activeDocNotesData?.data, activeDocumentId, effectiveSessionId]);
 
   const currentDocTitle =
     documentDetail?.title ||
@@ -491,6 +569,32 @@ export function DashboardWorkspace({
     if (activeDocumentId && activeDocumentId !== "doc-default") return [activeDocumentId];
     return [];
   }, [openDocumentIds, activeDocumentId]);
+
+  useEffect(() => {
+    if (!deepLinkDocId) return;
+    const key = `${effectiveSessionId}:${deepLinkDocId}:${deepLinkPageRaw ?? ""}`;
+    if (appliedDeepLinkDocRef.current === key) return;
+    if (effectiveOpenIds.includes(deepLinkDocId)) {
+      appliedDeepLinkDocRef.current = key;
+      if (activeDocumentId !== deepLinkDocId) {
+        setActiveDocumentId(deepLinkDocId);
+        setDocument(deepLinkDocId, null);
+      }
+      if (deepLinkPageRaw) {
+        const targetPage = Math.max(1, Number.parseInt(deepLinkPageRaw, 10) || 1);
+        navigateToPage(targetPage);
+      }
+    }
+  }, [
+    effectiveSessionId,
+    deepLinkDocId,
+    deepLinkPageRaw,
+    effectiveOpenIds,
+    activeDocumentId,
+    setActiveDocumentId,
+    setDocument,
+    navigateToPage,
+  ]);
 
   const effectiveDocuments: DocumentListItem[] = useMemo(() => {
     if (effectiveOpenIds.length === 0) return [];
@@ -550,6 +654,11 @@ export function DashboardWorkspace({
     return [];
   }, [effectiveOpenIds.length, documentsData, sessionDetail?.data?.documents, documentDetail, workspaceDocId, currentDocTitle]);
 
+  const sessionPaperMeta = useMemo(
+    () => getSessionPaperMeta(effectiveOpenIds, effectiveDocuments),
+    [effectiveOpenIds, effectiveDocuments]
+  );
+
   // Page Sync when activeBbox changes
   useEffect(() => {
     if (activeBbox && activeBbox[4]) {
@@ -602,12 +711,6 @@ export function DashboardWorkspace({
     setTotalPages,
   ]);
 
-  const handleCopy = (msgId: string, text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedMsgId(msgId);
-    setTimeout(() => setCopiedMsgId(null), 2000);
-  };
-
   const handleSelectDoc = (docId: string) => {
     setCurrentPage(1);
     setTotalPages(0);
@@ -615,6 +718,10 @@ export function DashboardWorkspace({
   };
 
   const handleCloseDoc = async (docId: string) => {
+    if (effectiveOpenIds.length <= 1) {
+      showToast("info", "Phiên đọc cần giữ lại ít nhất 1 bài báo.");
+      return;
+    }
     removeOpenDocument(docId);
     if (activeDocumentId === docId) {
       const remaining = openDocumentIds.filter((id) => id !== docId);
@@ -636,6 +743,10 @@ export function DashboardWorkspace({
   };
 
   const handleDeleteDoc = async (docId: string) => {
+    if (effectiveOpenIds.length <= 1) {
+      showToast("info", "Phiên đọc cần giữ lại ít nhất 1 bài báo.");
+      return;
+    }
     if (docId === "doc-default") {
       removeOpenDocument(docId);
       return;
@@ -780,18 +891,58 @@ export function DashboardWorkspace({
   const handleAddToChat = (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => {
     setActiveRightTab("chat");
     setMobileActiveView("workspace");
-    setActiveContextChip({
+    setIsAssistantOpen(true);
+    addQueuedQuote({
       text: selectedText,
+      sourceLabel: formatReadingQuoteSourceLabel(
+        currentDocTitle,
+        pageNumber,
+        documentDetail?.filename
+      ),
+      documentId: activeDocumentId ?? null,
       pageNumber,
       bbox: bbox ?? null,
       documentTitle: currentDocTitle,
-      documentId: activeDocumentId,
     });
     if (bbox) {
       setActiveBboxStore(bbox);
       setActiveCitation(null, bbox, pageNumber);
     }
   };
+
+  const handleQuoteClick = useCallback(
+    (quote: QueuedQuoteItem) => {
+      if (
+        quote.documentId &&
+        quote.documentId !== activeDocumentId &&
+        (effectiveOpenIds.length === 0 || effectiveOpenIds.includes(quote.documentId))
+      ) {
+        setTotalPages(0);
+        setActiveDocumentId(quote.documentId);
+        setDocument(quote.documentId, null);
+      }
+      if (quote.bbox) {
+        setActiveBboxStore(quote.bbox);
+        setActiveCitation(null, quote.bbox, quote.pageNumber ?? quote.bbox[4]);
+        navigateToPage(quote.pageNumber ?? quote.bbox[4]);
+      } else if (quote.pageNumber) {
+        setActiveBboxStore(null);
+        setActiveCitation(null, null, quote.pageNumber);
+        navigateToPage(quote.pageNumber);
+      }
+      setMobileActiveView("reader");
+    },
+    [
+      activeDocumentId,
+      effectiveOpenIds,
+      setTotalPages,
+      setActiveDocumentId,
+      setDocument,
+      setActiveBboxStore,
+      setActiveCitation,
+      navigateToPage,
+    ]
+  );
 
   const handleCreateNoteSubmit = async (payload: {
     document_id?: string | null;
@@ -805,12 +956,57 @@ export function DashboardWorkspace({
         activeDocumentId && activeDocumentId !== "doc-default"
           ? activeDocumentId
           : undefined,
+      session_id: effectiveSessionId || undefined,
       selected_text: payload.selected_text || "Trích dẫn nghiên cứu",
       page_number: payload.page_number,
       user_note: payload.user_note,
       tags: payload.tags,
     });
     setIsCreateNoteOpen(false);
+  };
+
+  const handleSaveAnswerToNotes = async (message: ChatMessage) => {
+    const msgKey = message.turn_id || message.id;
+    if (savingNoteMessageId === msgKey) return;
+
+    const cleanedAnswer = stripCitationMarkupForCopy(message.content).trim();
+    const firstCitation = message.citations?.[0];
+    const rawSnippet =
+      firstCitation?.snippet?.trim() ||
+      firstCitation?.content?.trim() ||
+      "";
+    const selectedText =
+      (rawSnippet || cleanedAnswer).slice(0, 500) || "AI Research Insight";
+    const userNote = cleanedAnswer.slice(0, 500) || undefined;
+    const targetDocId =
+      firstCitation?.document_id ||
+      firstCitation?.paper_id ||
+      (activeDocumentId && activeDocumentId !== "doc-default"
+        ? activeDocumentId
+        : undefined);
+    const targetPage =
+      firstCitation?.page_number ||
+      firstCitation?.page ||
+      firstCitation?.bbox?.[4] ||
+      currentPage ||
+      1;
+
+    setSavingNoteMessageId(msgKey);
+    try {
+      await createNoteMutation.mutateAsync({
+        document_id: targetDocId || undefined,
+        selected_text: selectedText,
+        page_number: targetPage,
+        user_note: userNote,
+        tags: ["ai-insight"],
+      });
+      setSavedNoteMessageIds((prev) => ({ ...prev, [msgKey]: true }));
+      showToast("success", "Saved to Notes");
+    } catch {
+      showToast("error", "Could not save note. Please try again.");
+    } finally {
+      setSavingNoteMessageId(null);
+    }
   };
 
   // Compute percentage box styling for active bounding box
@@ -826,6 +1022,11 @@ export function DashboardWorkspace({
     activeDocumentId !== "doc-default"
   );
 
+  const activeDocId = activeDocumentId || effectiveOpenIds[0] || "";
+  const isActiveDocPersistent = Boolean(
+    effectiveDocuments.find((d) => d.id === activeDocId)?.is_persistent
+  );
+
   const activeSummary =
     streamedSummary ||
     liveSummary ||
@@ -835,6 +1036,399 @@ export function DashboardWorkspace({
   const sessionDetailQuery = useSessionDetail(activeSessionId);
   const updateViewportMutation = useUpdateSessionViewportMutation();
   const sessionVersion = sessionDetailQuery.data?.data.version ?? initialSessionVersion;
+
+  const canFetchPaperSessions = Boolean(
+    isAssistantOpen &&
+      isRealDocument &&
+      activeDocumentId &&
+      typeof sessionsApi?.listSessions === "function"
+  );
+
+  const { data: paperSessionsResult, isLoading: isLoadingPaperSessions } = useQuery({
+    queryKey: [
+      "sessions",
+      "list",
+      { document_id: activeDocumentId, workspace_type: "reading", per_page: 10 },
+    ],
+    queryFn: () =>
+      sessionsApi.listSessions({
+        document_id: activeDocumentId!,
+        workspace_type: "reading",
+        per_page: 10,
+      }),
+    enabled: canFetchPaperSessions,
+    staleTime: 1000 * 30,
+  });
+
+  const recentPaperChats: RecentChatItem[] = useMemo(
+    () =>
+      (paperSessionsResult?.data || []).map((s) => ({
+        id: s.id,
+        title: s.title,
+        updatedAt: s.updated_at,
+        messageCount: s.message_count,
+      })),
+    [paperSessionsResult?.data]
+  );
+
+  const paperThreads: WorkspaceThread[] = useMemo(
+    () =>
+      (paperSessionsResult?.data || []).map((s) => ({
+        id: s.id,
+        title: s.title,
+        updatedAt: s.updated_at,
+        messageCount: s.message_count,
+        workspaceType: s.workspace_type,
+      })),
+    [paperSessionsResult?.data]
+  );
+
+  // Reading Sub-Threads State & Switcher (Project -> Sub-threads hierarchy)
+  const urlThreadId = searchParams.get("thread")?.trim() || null;
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(urlThreadId);
+  const [isDraftNewThread, setIsDraftNewThread] = useState(false);
+  const isDraftNewThreadRef = useRef(false);
+  const creatingThreadPromiseRef = useRef<Promise<string | null> | null>(null);
+  const [readingThreads, setReadingThreads] = useState<SessionThreadItem[]>([]);
+  const [threadMessages, setThreadMessages] = useState<ChatMessage[] | null>(null);
+
+  const prevSessionIdRef = useRef<string>(effectiveSessionId);
+  useEffect(() => {
+    if (prevSessionIdRef.current !== effectiveSessionId) {
+      prevSessionIdRef.current = effectiveSessionId;
+      isDraftNewThreadRef.current = false;
+      setIsDraftNewThread(false);
+      setActiveThreadId(urlThreadId);
+      setReadingThreads([]);
+      setThreadMessages(null);
+      useDashboardStore.getState().setActiveReadingThreadId(urlThreadId);
+    }
+  }, [effectiveSessionId, urlThreadId]);
+
+  useEffect(() => {
+    useDashboardStore.getState().setActiveReadingThreadId(activeThreadId);
+  }, [activeThreadId]);
+
+  useEffect(() => {
+    if (urlThreadId && urlThreadId !== activeThreadId && !isDraftNewThread) {
+      setActiveThreadId(urlThreadId);
+    }
+  }, [urlThreadId, activeThreadId, isDraftNewThread]);
+
+  const canFetchReadingThreads = Boolean(
+    isAssistantOpen &&
+      effectiveSessionId &&
+      typeof sessionsApi?.listSessionThreads === "function"
+  );
+
+  const { data: fetchedReadingThreads } = useQuery({
+    queryKey: ["sessions", effectiveSessionId, "threads"],
+    queryFn: async () => {
+      const res = await sessionsApi.listSessionThreads(effectiveSessionId);
+      if (Array.isArray(res)) return res;
+      return (res as unknown as { data?: SessionThreadItem[] })?.data ?? [];
+    },
+    enabled: canFetchReadingThreads,
+    staleTime: 1000 * 30,
+  });
+
+  useEffect(() => {
+    if (fetchedReadingThreads && fetchedReadingThreads.length > 0) {
+      setReadingThreads((prev) => {
+        const fetchedIds = new Set(fetchedReadingThreads.map((t) => t.id));
+        const localOnly = prev.filter((t) => !fetchedIds.has(t.id));
+        return [...localOnly, ...fetchedReadingThreads];
+      });
+      if (!activeThreadId && !isDraftNewThread) {
+        setActiveThreadId(urlThreadId || fetchedReadingThreads[0].id);
+      }
+    }
+  }, [fetchedReadingThreads, activeThreadId, urlThreadId, isDraftNewThread]);
+
+  const handleSelectReadingThread = useCallback(
+    async (nextThreadId: string) => {
+      if (!nextThreadId) return;
+      isDraftNewThreadRef.current = false;
+      setIsDraftNewThread(false);
+      setActiveRightTab("chat");
+      setIsAssistantOpen(true);
+      setMobileActiveView("workspace");
+      setActiveThreadId(nextThreadId);
+      useDashboardStore.getState().setActiveReadingThreadId(nextThreadId);
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.set("thread", nextThreadId);
+        return next;
+      });
+      if (effectiveSessionId && typeof sessionsApi?.listSessionMessages === "function") {
+        try {
+          const res = await sessionsApi.listSessionMessages(effectiveSessionId, {
+            thread_id: nextThreadId,
+          });
+          if (res?.data && Array.isArray(res.data)) {
+            const mapped = mapSessionTurnsToChatMessages(res.data);
+            if (onThreadMessagesSync) {
+              onThreadMessagesSync(mapped);
+              setThreadMessages(null);
+            } else {
+              setThreadMessages(mapped);
+            }
+          }
+        } catch {
+          // Keep existing messages if fetch fails or is unmocked
+        }
+      }
+    },
+    [effectiveSessionId, onThreadMessagesSync, setActiveRightTab, setSearchParams]
+  );
+
+  const handleCreateReadingThread = useCallback(() => {
+    if (isGenerating) {
+      onStopGeneration();
+    }
+    setActiveRightTab("chat");
+    setIsAssistantOpen(true);
+    setMobileActiveView("workspace");
+    isDraftNewThreadRef.current = true;
+    setIsDraftNewThread(true);
+    setActiveThreadId(null);
+    useDashboardStore.getState().setActiveReadingThreadId(null);
+    if (!effectiveSessionId) {
+      onResetChat();
+    }
+    if (onThreadMessagesSync) {
+      onThreadMessagesSync([]);
+      setThreadMessages(null);
+    } else {
+      setThreadMessages([]);
+    }
+    setSearchParams(
+      (prev) => {
+        if (!prev.has("thread")) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete("thread");
+        return next;
+      },
+      { replace: true }
+    );
+    setComposerFocusTrigger((n) => n + 1);
+  }, [
+    isGenerating,
+    onStopGeneration,
+    effectiveSessionId,
+    onResetChat,
+    onThreadMessagesSync,
+    setActiveRightTab,
+    setSearchParams,
+  ]);
+
+  const handleWorkspaceSend = useCallback(
+    async (
+      text?: string,
+      options?: { quotes?: QueuedQuoteItem[]; images?: File[]; threadId?: string | null }
+    ) => {
+      if (isGenerating) return;
+      let resolvedThreadId: string | null | undefined = options?.threadId ?? activeThreadId;
+      const isInLazyDraft = isDraftNewThreadRef.current || isDraftNewThread;
+
+      if (
+        isInLazyDraft &&
+        effectiveSessionId &&
+        typeof sessionsApi?.createSessionThread === "function"
+      ) {
+        try {
+          let pending = creatingThreadPromiseRef.current;
+          if (!pending) {
+            pending = sessionsApi
+              .createSessionThread(effectiveSessionId)
+              .then((res) => {
+                const created =
+                  (res as unknown as { data?: SessionThreadItem })?.data ??
+                  (res as SessionThreadItem);
+                if (created?.id) {
+                  setReadingThreads((prev) => [
+                    created,
+                    ...prev.filter((t) => t.id !== created.id),
+                  ]);
+                  return created.id;
+                }
+                return null;
+              })
+              .finally(() => {
+                creatingThreadPromiseRef.current = null;
+              });
+            creatingThreadPromiseRef.current = pending;
+          }
+          const createdId = await pending;
+          if (!createdId) {
+            showToast("error", "Could not start a new conversation. Please try again.");
+            return;
+          }
+          resolvedThreadId = createdId;
+          isDraftNewThreadRef.current = false;
+          setIsDraftNewThread(false);
+          setActiveThreadId(createdId);
+          useDashboardStore.getState().setActiveReadingThreadId(createdId);
+          setThreadMessages(null);
+          queryClient.invalidateQueries({
+            queryKey: ["sessions", effectiveSessionId, "threads"],
+          });
+        } catch (err) {
+          console.error("Failed to lazily create reading sub-thread:", err);
+          showToast("error", "Could not start a new conversation. Please try again.");
+          return;
+        }
+      } else if (isInLazyDraft) {
+        isDraftNewThreadRef.current = false;
+        setIsDraftNewThread(false);
+        setThreadMessages(null);
+      }
+
+      const sendOptions =
+        resolvedThreadId || options?.quotes || options?.images
+          ? {
+              ...(options ?? {}),
+              ...(resolvedThreadId ? { threadId: resolvedThreadId } : {}),
+            }
+          : undefined;
+
+      // Invoke onSend before mutating URL ?thread= so streaming starts cleanly
+      // before DashboardContainer observes the query-param transition.
+      const sendPromise = sendOptions ? onSend(text, sendOptions) : onSend(text);
+
+      if (resolvedThreadId && urlThreadId !== resolvedThreadId) {
+        setSearchParams(
+          (prev) => {
+            if (prev.get("thread") === resolvedThreadId) return prev;
+            const next = new URLSearchParams(prev);
+            next.set("thread", resolvedThreadId);
+            return next;
+          },
+          { replace: true }
+        );
+      }
+
+      await sendPromise;
+      if (effectiveSessionId) {
+        queryClient.invalidateQueries({
+          queryKey: ["sessions", effectiveSessionId, "threads"],
+        });
+      }
+    },
+    [
+      isGenerating,
+      activeThreadId,
+      isDraftNewThread,
+      effectiveSessionId,
+      urlThreadId,
+      onSend,
+      queryClient,
+      setSearchParams,
+      showToast,
+    ]
+  );
+
+  const handleRenameReadingThread = useCallback(
+    async (threadId: string, newTitle: string) => {
+      if (!effectiveSessionId || typeof sessionsApi?.updateSessionThread !== "function") return;
+      try {
+        const res = await sessionsApi.updateSessionThread(effectiveSessionId, threadId, newTitle);
+        const updated =
+          (res as unknown as { data?: SessionThreadItem })?.data ?? (res as SessionThreadItem);
+        setReadingThreads((prev) =>
+          prev.map((t) => (t.id === threadId ? { ...t, title: updated?.title || newTitle } : t))
+        );
+        queryClient.invalidateQueries({
+          queryKey: ["sessions", effectiveSessionId, "threads"],
+        });
+      } catch (err) {
+        console.error("Failed to rename reading sub-thread:", err);
+      }
+    },
+    [effectiveSessionId, queryClient]
+  );
+
+  const handleDeleteReadingThread = useCallback(
+    async (threadId: string) => {
+      if (!effectiveSessionId || typeof sessionsApi?.deleteSessionThread !== "function") return;
+      try {
+        await sessionsApi.deleteSessionThread(effectiveSessionId, threadId);
+        const remaining = readingThreads.filter((t) => t.id !== threadId);
+        setReadingThreads(remaining);
+
+        if (activeThreadId === threadId || urlThreadId === threadId) {
+          const nextId = remaining[0]?.id ?? null;
+          setActiveThreadId(nextId);
+          setSearchParams((prev) => {
+            const next = new URLSearchParams(prev);
+            if (nextId) {
+              next.set("thread", nextId);
+            } else {
+              next.delete("thread");
+            }
+            return next;
+          });
+
+          let nextMessages: ChatMessage[] = [];
+          if (nextId && typeof sessionsApi?.listSessionMessages === "function") {
+            try {
+              const res = await sessionsApi.listSessionMessages(effectiveSessionId, {
+                thread_id: nextId,
+              });
+              if (res?.data && Array.isArray(res.data)) {
+                nextMessages = mapSessionTurnsToChatMessages(res.data);
+              }
+            } catch {
+              nextMessages = [];
+            }
+          }
+
+          if (onThreadMessagesSync) {
+            onThreadMessagesSync(nextMessages);
+            setThreadMessages(null);
+          } else {
+            setThreadMessages(nextMessages);
+          }
+        }
+
+        queryClient.invalidateQueries({
+          queryKey: ["sessions", effectiveSessionId, "threads"],
+        });
+      } catch (err) {
+        console.error("Failed to delete reading sub-thread:", err);
+      }
+    },
+    [
+      effectiveSessionId,
+      readingThreads,
+      activeThreadId,
+      urlThreadId,
+      setSearchParams,
+      onThreadMessagesSync,
+      queryClient,
+    ]
+  );
+
+  const handleHighlightClick = useCallback((noteId: string) => {
+    setFocusedNoteId(noteId);
+  }, []);
+
+  const recentEmptyStateChats: RecentChatItem[] = useMemo(() => {
+    if (readingThreads.length > 0) {
+      return readingThreads.map((t) => ({
+        id: t.id,
+        title: t.title,
+        updatedAt: t.updated_at,
+        messageCount: t.turn_count,
+      }));
+    }
+    return recentPaperChats;
+  }, [readingThreads, recentPaperChats]);
+
+  const displayedMessages = useMemo(
+    () => (isDraftNewThread ? [] : threadMessages ?? messages),
+    [isDraftNewThread, messages, threadMessages]
+  );
 
   const isResolvingDocument = Boolean(
     isLoadingDocs ||
@@ -1022,7 +1616,6 @@ export function DashboardWorkspace({
     <div
       ref={workspaceContainerRef}
       data-testid="dashboard-workspace-root"
-      onContextMenu={handleContextMenu}
       className={cn(
         "flex-1 flex flex-col md:flex-row h-screen overflow-hidden overflow-x-hidden bg-[#faf9f5] dark:bg-[#181715] select-text relative",
         isDraggingSplit && "select-none cursor-col-resize"
@@ -1169,16 +1762,17 @@ export function DashboardWorkspace({
           onZoomOut={zoomOut}
           onResetZoom={resetZoom}
           onRotate={rotateClockwise}
-          isBookmarked={Boolean(effectiveDocuments.find((d) => d.id === (activeDocumentId || effectiveOpenIds[0]))?.is_persistent)}
+          isBookmarked={isActiveDocPersistent}
           onToggleBookmark={() => {
-            const docId = activeDocumentId || effectiveOpenIds[0];
-            if (docId) handleToggleStar(docId);
+            if (activeDocId) handleToggleStar(activeDocId);
           }}
           onOpenReferences={isRealDocument ? handleOpenReferences : undefined}
           onOpenNotes={() => {
             if (!isAssistantOpen) setIsAssistantOpen(true);
             setActiveRightTab("notes");
           }}
+          isSearchOpen={isPdfSearchOpen}
+          onToggleSearch={() => setIsPdfSearchOpen((prev) => !prev)}
         />
 
         {/* Dynamic PDF Canvas Viewport Area */}
@@ -1229,6 +1823,70 @@ export function DashboardWorkspace({
               onChangeText(prompt);
               setMobileActiveView("workspace");
             }}
+            onTranslate={
+              effectiveSessionId && typeof sessionsApi?.translateSelection === "function"
+                ? async (text, targetLanguage) => {
+                    const res = await sessionsApi.translateSelection(
+                      effectiveSessionId,
+                      {
+                        text,
+                        target_language: targetLanguage,
+                      }
+                    );
+                    return res.translated_text;
+                  }
+                : undefined
+            }
+            onSaveHighlightOrNote={async ({
+              selectedText,
+              pageNumber,
+              bbox,
+              bboxes,
+              highlightColor,
+              userNote,
+              tags,
+            }) => {
+              const resolvedBoundingBoxes =
+                bboxes && bboxes.length > 0 ? bboxes : bbox ? [bbox] : undefined;
+              await createNoteMutation.mutateAsync({
+                document_id:
+                  activeDocumentId && activeDocumentId !== "doc-default"
+                    ? activeDocumentId
+                    : undefined,
+                session_id: effectiveSessionId || undefined,
+                selected_text: selectedText,
+                bounding_boxes: resolvedBoundingBoxes,
+                page_number: pageNumber,
+                highlight_color: highlightColor,
+                user_note: userNote || undefined,
+                tags,
+              });
+              showToast("success", userNote ? "Saved to Notes" : "Highlight saved");
+            }}
+            onRefineNote={(payload) => notesApi.refineNote(payload)}
+            highlights={activeDocHighlights}
+            onHighlightClick={handleHighlightClick}
+            onUpdateHighlight={async (noteId, content, color) => {
+              const existing = (activeDocNotesData?.data || []).find((n) => n.id === noteId);
+              const version = existing?.version ?? 1;
+              const tags = existing?.tags ?? [];
+              await updateNoteMutation.mutateAsync({
+                noteId,
+                data: {
+                  user_note: content,
+                  tags,
+                  highlight_color: color,
+                },
+                etag: `v${version}`,
+              });
+              showToast("success", "Highlight updated");
+            }}
+            onDeleteHighlight={async (noteId) => {
+              await deleteNoteMutation.mutateAsync(noteId);
+              showToast("success", "Highlight deleted");
+            }}
+            isSearchOpen={isPdfSearchOpen}
+            onSearchOpenChange={setIsPdfSearchOpen}
           />
         ) : isResolvingDocument || (bboxStyle && activeBbox) ? (
           <div className="flex-1 overflow-auto p-4 sm:p-6 scrollbar-none flex justify-center bg-[#eae5db]/60 dark:bg-[#141311]">
@@ -1264,7 +1922,7 @@ export function DashboardWorkspace({
                   <h2 className="font-serif font-bold text-base sm:text-lg text-[#11100f] dark:text-[#fbf9f5] leading-snug line-clamp-2">
                     {displayTitle}
                   </h2>
-                  <p className="text-2xs font-mono text-ink-muted dark:text-zinc-400">
+                  <p className="text-2xs font-sans tabular-nums text-ink-muted dark:text-zinc-400">
                     Trang {currentPage}
                   </p>
                 </header>
@@ -1370,7 +2028,6 @@ export function DashboardWorkspace({
       <section
         ref={assistantPaneSectionRef}
         data-testid="assistant-pane-container"
-        onContextMenu={handleContextMenu}
         style={
           !isAssistantOpen || zenMode === "pdf"
             ? { display: "none" }
@@ -1408,31 +2065,119 @@ export function DashboardWorkspace({
         {/* Assistant Header (Clean Minimalist Header) */}
         <header
           data-testid="assistant-header"
-          className="h-11 px-3 bg-white/80 dark:bg-[#1c1b18]/80 backdrop-blur-sm border-b border-[#e6dfd8] dark:border-[#2a2824] flex items-center justify-between select-none shrink-0 z-10 gap-2"
+          className="h-11 px-3 bg-white/80 dark:bg-[#1c1b18]/80 backdrop-blur-sm border-b border-[#e6dfd8] dark:border-[#2a2824] flex items-center justify-between select-none shrink-0 relative z-30 gap-2"
         >
           <div className="flex items-center gap-2 shrink-0">
             <div className="w-6 h-6 rounded-lg bg-[#cc785c]/15 text-[#cc785c] flex items-center justify-center">
-              <Sparkles className="w-3.5 h-3.5" />
+              {activeRightTab === "notes" ? (
+                <NotebookPen className="w-3.5 h-3.5" />
+              ) : activeRightTab === "structure" ? (
+                <ListTree className="w-3.5 h-3.5" />
+              ) : activeRightTab === "references" ? (
+                <Quote className="w-3.5 h-3.5" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
             </div>
             <h2 className="font-serif font-bold text-xs sm:text-sm text-ink dark:text-[#f3f2ef] leading-tight">
-              Socratic Assistant
+              {activeRightTab === "notes"
+                ? "Notes"
+                : activeRightTab === "structure"
+                ? "Structure"
+                : activeRightTab === "references"
+                ? "References"
+                : "Assistant"}
             </h2>
           </div>
 
-          {/* Close Assistant Button (✕) */}
-          <button
-            type="button"
-            data-testid="close-assistant-btn"
-            onClick={() => {
-              setIsAssistantOpen(false);
-              setMobileActiveView("reader");
-            }}
-            aria-label="Đóng Assistant"
-            title="Đóng Assistant (✕)"
-            className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white/80 dark:bg-[#252320] hover:bg-[#f5f1ea] dark:hover:bg-[#2e2b26] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors cursor-pointer shadow-2xs"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="inline-flex items-center rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-[#f5f1ea]/80 dark:bg-[#201e1b] p-0.5">
+              <button
+                type="button"
+                data-testid="reading-tab-chat-btn"
+                onClick={() => setActiveRightTab("chat")}
+                className={cn(
+                  "px-2 py-0.5 rounded-md text-[11px] font-sans font-medium transition-colors cursor-pointer",
+                  activeRightTab !== "notes"
+                    ? "bg-white dark:bg-[#2c2925] text-ink dark:text-zinc-100 shadow-2xs"
+                    : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
+                )}
+              >
+                Chat
+              </button>
+              <button
+                type="button"
+                data-testid="reading-tab-notes-btn"
+                onClick={() => setActiveRightTab("notes")}
+                className={cn(
+                  "px-2 py-0.5 rounded-md text-[11px] font-sans font-medium transition-colors cursor-pointer",
+                  activeRightTab === "notes"
+                    ? "bg-white dark:bg-[#2c2925] text-ink dark:text-zinc-100 shadow-2xs"
+                    : "text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200"
+                )}
+              >
+                Notes
+              </button>
+            </div>
+
+            <button
+              type="button"
+              data-testid="reading-new-thread-btn"
+              onClick={() => {
+                handleCreateReadingThread();
+              }}
+              className="inline-flex items-center justify-center h-7 px-2 rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white/90 dark:bg-[#252320] hover:bg-coral-500/10 hover:border-coral-500/40 text-xs font-sans font-medium text-coral-600 dark:text-coral-400 transition-colors cursor-pointer shrink-0"
+            >
+              <span>+ New Chat</span>
+            </button>
+
+            <WorkspaceThreadSwitcher
+              threads={
+                readingThreads.length > 0
+                  ? readingThreads.map((t) => ({
+                      id: t.id,
+                      title: t.title,
+                      updatedAt: t.updated_at,
+                      messageCount: t.turn_count,
+                      workspaceType: "reading",
+                    }))
+                  : paperThreads
+              }
+              activeThreadId={
+                isDraftNewThread ? null : activeThreadId || effectiveSessionId || null
+              }
+              onSelectThread={(threadId) => {
+                if (readingThreads.some((t) => t.id === threadId)) {
+                  void handleSelectReadingThread(threadId);
+                } else if (threadId && threadId !== effectiveSessionId) {
+                  navigate(`/reading/${threadId}`);
+                }
+              }}
+              onNewThread={handleCreateReadingThread}
+              onRenameThread={handleRenameReadingThread}
+              onDeleteThread={handleDeleteReadingThread}
+              isLoading={isLoadingPaperSessions}
+              newThreadLabel="New Conversation"
+              placeholder="Chat History"
+              triggerVariant="icon"
+              popoverAlign="right"
+            />
+
+            {/* Close Panel Button (✕) */}
+            <button
+              type="button"
+              data-testid="close-assistant-btn"
+              onClick={() => {
+                setIsAssistantOpen(false);
+                setMobileActiveView("reader");
+              }}
+              aria-label="Close panel"
+              title="Close (✕)"
+              className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white/80 dark:bg-[#252320] hover:bg-[#f5f1ea] dark:hover:bg-[#2e2b26] text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors cursor-pointer shadow-2xs"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </header>
 
         {/* TAB 1: SOCRATIC COPILOT CHAT STREAM */}
@@ -1444,7 +2189,7 @@ export function DashboardWorkspace({
               className="flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-6 py-5 space-y-6 scrollbar-none"
             >
               {/* Socratic Welcome & Empty State when no messages */}
-              {messages.length === 0 && (
+              {displayedMessages.length === 0 && (
                 <div
                   data-testid="chat-empty-state"
                   className="flex-1 flex flex-col items-center justify-center text-center py-10 px-4 select-none space-y-4 max-w-md mx-auto my-auto animate-in fade-in duration-200"
@@ -1455,12 +2200,12 @@ export function DashboardWorkspace({
 
                   <div className="space-y-1.5">
                     <h3 className="font-serif font-semibold text-sm sm:text-base text-ink dark:text-zinc-100">
-                      Socratic Assistant sẵn sàng đối thoại
+                      Socratic Reading Companion
                     </h3>
                     <p className="text-xs text-muted dark:text-zinc-400 leading-relaxed font-sans">
                       {isRealDocument
-                        ? `Đã nạp bài báo "${displayTitle}". Đặt câu hỏi hoặc chọn gợi ý để đối thoại.`
-                        : "Chưa có tài liệu nghiên cứu nào được nạp. Hãy tải lên tệp PDF để kích hoạt trích xuất Bounding Box."}
+                        ? `Grounded in "${displayTitle}" and the loaded papers and highlights of this Reading Project. Ask a question or choose a prompt below.`
+                        : "Grounded in the loaded papers and highlights of this Reading Project. Upload a PDF paper to activate bounding-box citations."}
                     </p>
                   </div>
 
@@ -1471,39 +2216,44 @@ export function DashboardWorkspace({
                       className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[#cc785c]/10 text-[#cc785c] hover:bg-[#cc785c]/20 border border-[#cc785c]/20 transition-colors cursor-pointer shadow-2xs"
                     >
                       <FileText className="w-3.5 h-3.5" />
-                      <span>+ Tải lên bài báo PDF</span>
+                      <span>+ Upload PDF Paper</span>
                     </button>
                   )}
 
                   {/* Empty state hint chips grid */}
-                  <div className="w-full pt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-left relative z-20 pointer-events-auto">
+                  <div className="w-full pt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-left relative z-0 pointer-events-auto">
                     {[
                       {
-                        label: "Tóm tắt paper",
-                        prompt: "Hãy tóm tắt ngắn gọn và toàn diện nội dung bài báo này (mục tiêu, phương pháp chính và kết luận).",
+                        label: "Summarize Paper",
+                        prompt:
+                          "Provide a concise, comprehensive summary of this paper (objectives, core methodology, and key findings).",
                       },
                       {
-                        label: "Đóng góp chính",
-                        prompt: "Những đóng góp và điểm mới cốt lõi (key contributions) của nghiên cứu này là gì?",
+                        label: "Key Contributions",
+                        prompt:
+                          "What are the core contributions and novel insights of this research?",
                       },
                       {
-                        label: "Phương pháp & Kiến trúc",
-                        prompt: "Giải thích chi tiết phương pháp nghiên cứu và kiến trúc mô hình được đề xuất trong bài báo.",
+                        label: "Methodology & Architecture",
+                        prompt:
+                          "Explain the research methodology and model architecture proposed in this paper in detail.",
                       },
                       {
-                        label: "Hạn chế & Thách thức",
-                        prompt: "Những hạn chế và thách thức chính của nghiên cứu này là gì, và các tác giả gợi ý hướng phát triển ra sao?",
+                        label: "Limitations & Challenges",
+                        prompt:
+                          "What are the primary limitations and challenges of this study, and what future directions do the authors suggest?",
                       },
                     ].map((item, idx) => (
                       <button
                         key={idx}
                         type="button"
                         data-testid={`empty-hint-chip-${idx}`}
+                        disabled={isGenerating}
                         onClick={() => {
                           onChangeText(item.prompt);
-                          onSend(item.prompt);
+                          void handleWorkspaceSend(item.prompt);
                         }}
-                        className="flex items-center gap-2 p-2.5 rounded-xl border border-[#e5dfd4] dark:border-[#38332c] bg-white dark:bg-[#201e1a] hover:border-coral-500/60 hover:bg-coral-500/5 transition-all cursor-pointer shadow-2xs text-left group active:scale-95 select-none"
+                        className="flex items-center gap-2 p-2.5 rounded-xl border border-[#e5dfd4] dark:border-[#38332c] bg-white dark:bg-[#201e1a] hover:border-coral-500/60 hover:bg-coral-500/5 transition-all cursor-pointer shadow-2xs text-left group active:scale-95 select-none disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <Sparkles className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400 shrink-0" />
                         <span className="text-xs font-semibold text-ink dark:text-zinc-200 group-hover:text-coral-600 dark:group-hover:text-coral-400">
@@ -1512,21 +2262,62 @@ export function DashboardWorkspace({
                       </button>
                     ))}
                   </div>
+
+                  <ContextualRecentChats
+                    items={recentEmptyStateChats}
+                    activeChatId={
+                      readingThreads.length > 0
+                        ? activeThreadId
+                        : effectiveSessionId || null
+                    }
+                    maxItems={3}
+                    onSelect={(id) => {
+                      if (readingThreads.some((t) => t.id === id)) {
+                        void handleSelectReadingThread(id);
+                      } else {
+                        navigate(`/reading/${id}`);
+                      }
+                    }}
+                  />
                 </div>
               )}
 
               {/* Chat Messages Stream */}
-              {messages.map((message) => {
+              {displayedMessages.map((message, msgIdx) => {
                 const isUser = message.role === "user";
 
                 if (isUser) {
+                  const bubbleQuotes = normalizeQuotesMetadata(
+                    message.quotes ?? message.quotes_metadata
+                  );
+                  const bubbleAttachments = normalizeAttachmentsMetadata(
+                    message.attachments ?? message.attachments_metadata
+                  );
                   return (
                     <div key={message.id} className="flex justify-end">
-                      <div className="max-w-xl px-4 py-3 rounded-2xl rounded-tr-xs bg-white dark:bg-[#252320] border border-[#e8e4dc] dark:border-[#38332c] text-ink dark:text-zinc-100 text-xs sm:text-sm font-anthropic-sans shadow-xs">
-                        <div className="flex items-center gap-1.5 text-3xs font-mono text-ink-muted dark:text-zinc-400 mb-1">
+                      <div
+                        data-testid={`user-bubble-${message.id}`}
+                        className="max-w-xl px-4 py-3 rounded-2xl rounded-tr-xs bg-white dark:bg-[#252320] border border-[#e8e4dc] dark:border-[#38332c] text-ink dark:text-zinc-100 text-xs sm:text-sm font-anthropic-sans shadow-xs"
+                      >
+                        <div className="flex items-center gap-1.5 text-3xs font-sans text-ink-muted dark:text-zinc-400 mb-1">
                           <User className="w-3 h-3 text-[#cc785c]" />
                           <span className="font-medium">Học giả</span>
                         </div>
+                        {bubbleAttachments && bubbleAttachments.length > 0 && (
+                          <AttachmentChipsBar
+                            variant="bubble"
+                            attachments={bubbleAttachments}
+                            className="mb-2"
+                          />
+                        )}
+                        {bubbleQuotes && bubbleQuotes.length > 0 && (
+                          <QuoteChipsBar
+                            quotes={bubbleQuotes}
+                            variant="bubble"
+                            onQuoteClick={handleQuoteClick}
+                            className="mb-2"
+                          />
+                        )}
                         <div className="leading-relaxed whitespace-pre-wrap">{message.content}</div>
                       </div>
                     </div>
@@ -1540,7 +2331,7 @@ export function DashboardWorkspace({
                     </div>
 
                     <div className="flex-1 space-y-2.5 min-w-0">
-                      <div className="text-3xs font-mono font-medium text-ink-muted dark:text-zinc-500 flex items-center gap-2">
+                      <div className="text-3xs font-sans font-medium text-ink-muted dark:text-zinc-500 flex items-center gap-2">
                         <span className="font-semibold text-ink dark:text-zinc-300 font-anthropic-sans">
                           Socratic
                         </span>
@@ -1561,6 +2352,8 @@ export function DashboardWorkspace({
                         content={message.content}
                         isStreaming={message.is_streaming}
                         citations={message.citations}
+                        documentMetaById={sessionPaperMeta}
+                        isMultiPaper={effectiveOpenIds.length >= 2}
                         onCitationClick={(citationOrId, maybeCitId) => {
                           const citId = typeof citationOrId === "string" ? citationOrId : (maybeCitId || "");
                           let matched = typeof citationOrId === "object" ? citationOrId : null;
@@ -1605,7 +2398,8 @@ export function DashboardWorkspace({
                             const primaryBox = (bboxes[0] || raw.bbox || null) as BoundingBox | null;
                             const resolvedPage = pageNum || primaryBox?.[4] || 1;
 
-                            if (docId && docId !== activeDocumentId && openDocumentIds.includes(docId)) {
+                            if (docId && docId !== activeDocumentId && effectiveOpenIds.includes(docId)) {
+                              setTotalPages(0);
                               setActiveDocumentId(docId);
                             }
 
@@ -1626,36 +2420,70 @@ export function DashboardWorkspace({
                       />
 
                       {/* Action Toolbar */}
-                      {!message.is_streaming && (
-                        <div className="flex items-center gap-1 pt-1 text-ink-muted dark:text-zinc-500 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(message.id, message.content)}
-                            title="Sao chép câu trả lời"
-                            className="p-1 rounded-lg hover:bg-white dark:hover:bg-[#252320] border border-transparent hover:border-[#e5dfd4] dark:hover:border-[#38332c] hover:text-ink dark:hover:text-zinc-200 transition-all cursor-pointer"
-                          >
-                            {copiedMsgId === message.id ? (
-                              <Check className="w-3 h-3 text-emerald-500" />
-                            ) : (
-                              <Copy className="w-3 h-3" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            title="Hữu ích"
-                            className="p-1 rounded-lg hover:bg-white dark:hover:bg-[#252320] border border-transparent hover:border-[#e5dfd4] dark:hover:border-[#38332c] hover:text-ink dark:hover:text-zinc-200 transition-all cursor-pointer"
-                          >
-                            <ThumbsUp className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            title="Chưa chính xác"
-                            className="p-1 rounded-lg hover:bg-white dark:hover:bg-[#252320] border border-transparent hover:border-[#e5dfd4] dark:hover:border-[#38332c] hover:text-ink dark:hover:text-zinc-200 transition-all cursor-pointer"
-                          >
-                            <ThumbsDown className="w-3 h-3" />
-                          </button>
-                        </div>
-                      )}
+                      {!message.is_streaming && Boolean(message.content) && (() => {
+                        const msgKey = message.turn_id || message.id;
+                        const isSavedToNotes = Boolean(savedNoteMessageIds[msgKey]);
+                        const isSavingToNotes = savingNoteMessageId === msgKey;
+                        return (
+                          <MessageActionBar
+                            messageId={msgKey}
+                            content={message.content}
+                            targetType="session_turn"
+                            initialFeedback={message.feedback ?? null}
+                            enableRetryOnDislike={true}
+                            onFeedbackChange={onFeedbackChange}
+                            onRetryWithFeedback={async (category, details) => {
+                              if (onRetryWithFeedback) {
+                                await onRetryWithFeedback(message, category, details);
+                                return;
+                              }
+                              const precedingPrompt = findPrecedingUserPrompt(
+                                displayedMessages,
+                                message.id
+                              );
+                              if (precedingPrompt) {
+                                void handleWorkspaceSend(precedingPrompt);
+                              }
+                            }}
+                            extraActions={
+                              <button
+                                type="button"
+                                data-testid="save-answer-to-notes-btn"
+                                onClick={() => void handleSaveAnswerToNotes(message)}
+                                disabled={isSavingToNotes}
+                                title={isSavedToNotes ? "Saved to Notes" : "Save to Notes"}
+                                aria-label={isSavedToNotes ? "Saved to Notes" : "Save to Notes"}
+                                className={cn(
+                                  "inline-flex items-center gap-1 px-1.5 py-1 rounded-lg border transition-all cursor-pointer disabled:opacity-50",
+                                  isSavedToNotes
+                                    ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
+                                    : "border-transparent hover:bg-white dark:hover:bg-[#252320] hover:border-[#e5dfd4] dark:hover:border-[#38332c] hover:text-ink dark:hover:text-zinc-200"
+                                )}
+                              >
+                                {isSavedToNotes ? (
+                                  <Check className="w-3.5 h-3.5" />
+                                ) : (
+                                  <BookmarkPlus className="w-3.5 h-3.5" />
+                                )}
+                                <span className="text-[11px] font-sans font-medium">
+                                  {isSavedToNotes ? "Saved to Notes" : "Save to Notes"}
+                                </span>
+                              </button>
+                            }
+                          />
+                        );
+                      })()}
+
+                      {/* Dynamic Follow-up Suggestions (fill-only on latest non-streaming assistant message) */}
+                      {msgIdx === displayedMessages.length - 1 &&
+                        !message.is_streaming &&
+                        !isGenerating &&
+                        (message.followUpSuggestions ?? message.follow_up_suggestions)?.length ? (
+                        <FollowUpSuggestionsBar
+                          suggestions={message.followUpSuggestions ?? message.follow_up_suggestions}
+                          onSelectSuggestion={handleSelectFollowUp}
+                        />
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -1667,46 +2495,6 @@ export function DashboardWorkspace({
               data-testid="chat-composer-container"
               className="shrink-0 pb-4 pt-2 px-3 bg-gradient-to-t from-[#faf9f5] via-[#faf9f5]/90 to-transparent dark:from-[#181715] dark:via-[#181715]/90 z-10 overflow-visible max-w-full"
             >
-              {/* Short Prompt Suggestions - Sleek Horizontal Pills at the Bottom */}
-              {messages.length === 0 && !isGenerating && (
-                <div className="w-full max-w-3xl md:max-w-4xl mx-auto px-4 mb-2.5 relative z-20 pointer-events-auto">
-                  <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none flex-nowrap touch-pan-x py-1">
-                    {[
-                      {
-                        label: "Tóm tắt paper",
-                        prompt: "Hãy tóm tắt ngắn gọn và toàn diện nội dung bài báo này (mục tiêu, phương pháp chính và kết luận).",
-                      },
-                      {
-                        label: "Đóng góp chính",
-                        prompt: "Những đóng góp và điểm mới cốt lõi (key contributions) của nghiên cứu này là gì?",
-                      },
-                      {
-                        label: "Phương pháp & Kiến trúc",
-                        prompt: "Giải thích chi tiết phương pháp nghiên cứu và kiến trúc mô hình được đề xuất trong bài báo.",
-                      },
-                      {
-                        label: "Hạn chế & Thách thức",
-                        prompt: "Những hạn chế và thách thức chính của nghiên cứu này là gì, và các tác giả gợi ý hướng phát triển ra sao?",
-                      },
-                    ].map((item, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        data-testid={`bottom-hint-chip-${idx}`}
-                        onClick={() => {
-                          onChangeText(item.prompt);
-                          onSend(item.prompt);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-sans border border-[#e5dfd4] dark:border-[#38342e] bg-white/90 dark:bg-[#22211e] text-ink-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-100 hover:border-primary/50 hover:bg-[#f6f2ea] dark:hover:bg-[#2b2722] transition-all cursor-pointer shrink-0 shadow-2xs whitespace-nowrap active:scale-95 select-none"
-                      >
-                        <Sparkles className="w-3 h-3 text-primary shrink-0" />
-                        <span>{item.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
               {isGenerating && (
                 <div className="flex justify-center mb-2">
                   <button
@@ -1720,23 +2508,55 @@ export function DashboardWorkspace({
                 </div>
               )}
 
+              {effectiveOpenIds.length >= 2 && (
+                <div className="w-full max-w-3xl md:max-w-4xl mx-auto px-4 mb-1.5 flex items-center">
+                  <button
+                    type="button"
+                    data-testid="reading-scope-pill"
+                    onClick={() =>
+                      setChatScopeMode(
+                        chatScopeMode === "multi_paper" ? "single_paper" : "multi_paper"
+                      )
+                    }
+                    aria-pressed={chatScopeMode === "single_paper"}
+                    title={
+                      chatScopeMode === "multi_paper"
+                        ? "Querying across all open papers (click to focus active paper)"
+                        : "Focused on active paper only (click to query all open papers)"
+                    }
+                    className={cn(
+                      "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-sans font-medium border transition-colors cursor-pointer select-none",
+                      chatScopeMode === "single_paper"
+                        ? "bg-coral-500/10 border-coral-500/40 text-coral-700 dark:text-coral-300"
+                        : "bg-white/90 dark:bg-[#22211e] border-[#e5dfd4] dark:border-[#38342e] text-ink-muted dark:text-zinc-300 hover:border-coral-500/50 hover:text-ink dark:hover:text-zinc-100"
+                    )}
+                  >
+                    <span>
+                      {chatScopeMode === "multi_paper"
+                        ? `All ${effectiveOpenIds.length} Papers`
+                        : `Active: ${
+                            (activeDocumentId && sessionPaperMeta[activeDocumentId]?.shortLabel) ||
+                            deriveShortPaperLabel(documentDetail?.title, documentDetail?.filename) ||
+                            "Current Paper"
+                          }`}
+                    </span>
+                  </button>
+                </div>
+              )}
+
               <DashboardChatInputBox
                 inputText={inputText}
                 onChangeText={onChangeText}
-                onSend={onSend}
+                onSend={(text, options) => {
+                  void handleWorkspaceSend(text, options);
+                }}
                 isGenerating={isGenerating}
                 onUploadFile={onUploadFile}
-                contextChip={activeContextChip}
-                onRemoveContextChip={() => setActiveContextChip(null)}
-                onContextChipClick={(chip) => {
-                  if (chip.bbox) {
-                    setActiveBboxStore(chip.bbox);
-                    navigateToPage(chip.bbox[4]);
-                  } else if (chip.pageNumber) {
-                    navigateToPage(chip.pageNumber);
-                  }
-                  setMobileActiveView("reader");
-                }}
+                focusTrigger={composerFocusTrigger}
+                queuedQuotes={queuedQuotes}
+                onRemoveQuote={removeQueuedQuote}
+                onClearQuotes={clearQueuedQuotes}
+                onQuoteClick={handleQuoteClick}
               />
             </div>
           </>
@@ -1750,6 +2570,9 @@ export function DashboardWorkspace({
                 ? activeDocumentId
                 : null
             }
+            sessionId={effectiveSessionId || null}
+            sessionDocumentIds={effectiveOpenIds}
+            focusedNoteId={focusedNoteId}
           />
         )}
 
@@ -1818,7 +2641,7 @@ export function DashboardWorkspace({
             )}
 
             <div className="space-y-2">
-              <h4 className="text-[10px] uppercase font-mono tracking-wider text-muted font-semibold">
+              <h4 className="text-[10px] uppercase font-sans tracking-wider text-muted font-semibold">
                 Danh sách các phần mục
               </h4>
 
@@ -1847,7 +2670,7 @@ export function DashboardWorkspace({
                       <span className="font-sans text-xs text-ink dark:text-zinc-200 group-hover:text-primary transition-colors font-medium truncate pr-2">
                         {sec.title}
                       </span>
-                      <span className="text-[10px] font-mono text-muted shrink-0">
+                      <span className="text-[10px] font-sans tabular-nums text-muted shrink-0">
                         Trang {sec.page_number}
                       </span>
                     </button>
@@ -1891,7 +2714,7 @@ export function DashboardWorkspace({
                     className="p-3 rounded-md bg-surface-soft/60 dark:bg-[#22201d] border border-hairline dark:border-[#302c26] space-y-1.5"
                   >
                     <div className="flex items-start gap-2">
-                      <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-primary/10 text-primary font-mono text-[11px] font-semibold shrink-0">
+                      <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-primary/10 text-primary font-sans tabular-nums text-[11px] font-semibold shrink-0">
                         [{ref.ref_index}]
                       </span>
                       <h5 className="flex-1 font-serif font-medium text-ink dark:text-zinc-100 text-xs leading-snug">
@@ -1911,7 +2734,7 @@ export function DashboardWorkspace({
                           href={arxivUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-mono"
+                          className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-sans tabular-nums"
                         >
                           <span>arXiv:{arxivId}</span>
                           <ExternalLink className="w-2.5 h-2.5" />
@@ -1922,7 +2745,7 @@ export function DashboardWorkspace({
                           href={doiUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] text-teal-600 dark:text-teal-400 hover:underline font-mono"
+                          className="inline-flex items-center gap-1 text-[11px] text-teal-600 dark:text-teal-400 hover:underline font-sans tabular-nums"
                         >
                           <span>DOI:{doi}</span>
                           <ExternalLink className="w-2.5 h-2.5" />
@@ -2019,126 +2842,6 @@ export function DashboardWorkspace({
           onUpdateTitle={handleUpdateTitle}
           onDeleteSession={handleDeleteSession}
         />
-      )}
-
-      {/* Academic Context Menu Guard (Guarantees right-click never triggers browser back / exits to landing page) */}
-      {contextMenu.isOpen && (
-        <div
-          data-testid="academic-context-menu"
-          className="fixed z-50 min-w-[210px] py-1.5 px-1 bg-white/95 dark:bg-[#201e1b]/95 backdrop-blur-md rounded-xl border border-[#e5dfd4] dark:border-[#38332c] shadow-2xl text-xs text-ink dark:text-zinc-200 animate-in fade-in zoom-in-95 duration-100 select-none"
-          style={{ top: contextMenu.y, left: contextMenu.x }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {contextMenu.selectedText && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(contextMenu.selectedText);
-                  setContextMenu((prev) => ({ ...prev, isOpen: false }));
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-              >
-                <Copy className="w-3.5 h-3.5 text-muted hover:text-primary" />
-                <span>Sao chép đoạn trích</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onChangeText(contextMenu.selectedText);
-                  setActiveRightTab("chat");
-                  setContextMenu((prev) => ({ ...prev, isOpen: false }));
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#cc785c]" />
-                <span>Hỏi Socratic Assistant</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setNoteInitialText(contextMenu.selectedText);
-                  setNotePageNumber(currentPage);
-                  setIsCreateNoteOpen(true);
-                  setContextMenu((prev) => ({ ...prev, isOpen: false }));
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-              >
-                <BookMarked className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>Thêm vào Sổ tay</span>
-              </button>
-
-              <div className="my-1 border-t border-hairline/60 dark:border-[#2f2b26]" />
-            </>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              onResetChat();
-              setContextMenu((prev) => ({ ...prev, isOpen: false }));
-            }}
-            className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5 text-muted" />
-            <span>Làm mới hội thoại</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setIsSettingsOpen(true);
-              setContextMenu((prev) => ({ ...prev, isOpen: false }));
-            }}
-            className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-          >
-            <Settings className="w-3.5 h-3.5 text-muted" />
-            <span>Cài đặt phiên nghiên cứu</span>
-          </button>
-
-          <div className="my-1 border-t border-hairline/60 dark:border-[#2f2b26]" />
-
-          <button
-            type="button"
-            onClick={() => {
-              toggleTheme();
-              setContextMenu((prev) => ({ ...prev, isOpen: false }));
-            }}
-            className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-xs hover:bg-[#f3eee5] dark:hover:bg-[#2d2924] hover:text-primary transition-colors cursor-pointer"
-          >
-            {isDark ? (
-              <>
-                <Sun className="w-3.5 h-3.5 text-amber-400" />
-                <span>Chuyển sang chế độ sáng</span>
-              </>
-            ) : (
-              <>
-                <Moon className="w-3.5 h-3.5 text-zinc-600" />
-                <span>Chuyển sang chế độ tối</span>
-              </>
-            )}
-          </button>
-        </div>
-      )}
-
-      {/* Floating AI Assistant FAB (rendered when assistant is closed) */}
-      {!isAssistantOpen && (
-        <button
-          type="button"
-          data-testid="floating-assistant-fab"
-          onClick={() => {
-            setIsAssistantOpen(true);
-            setMobileActiveView("workspace");
-          }}
-          aria-label="Mở Assistant"
-          title="Mở Assistant"
-          className="fixed bottom-6 right-6 z-40 flex items-center gap-2 px-4 py-3 rounded-full bg-[#cc785c] hover:bg-[#b8674d] text-white shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all cursor-pointer group"
-        >
-          <Sparkles className="w-5 h-5 transition-transform group-hover:rotate-12" />
-          <span className="text-xs font-semibold tracking-wide">Assistant</span>
-        </button>
       )}
     </div>
   );

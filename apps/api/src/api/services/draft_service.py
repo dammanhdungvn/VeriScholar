@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import inspect
 import io
 import os
 import re
@@ -19,8 +20,18 @@ from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
 
 import structlog
+from api.adapters.mock_llm import (
+    LocalMockOpenAIClient,
+    resolve_openai_key_for_user,
+    should_use_mock_llm,
+)
 from api.agents.latex_coauthor_agent import LatexCoauthorAgent
-from api.core.config import settings
+from api.agents.openai_reasoning import build_responses_reasoning_param
+from api.core.config import (
+    get_openai_dispatch_params,
+    resolve_openai_model,
+    settings,
+)
 from api.db.models.document import DocumentModel
 from api.db.models.draft import DraftModel
 from api.db.models.draft_asset import DraftAssetModel
@@ -32,8 +43,29 @@ from api.schemas.draft import (
     DraftAssetResponse,
     UpdateDraftRequest,
 )
-from api.services.ai_tracing_service import AITracingService
+from api.services.ai_tracing_service import (
+    QC_STAGE_1_LOAD_MEMORY,
+    QC_STAGE_2_NORMALIZE_QUESTION,
+    QC_STAGE_3_RETRIEVE_EVIDENCE,
+    QC_STAGE_4_GENERATE_ANSWER,
+    QC_STAGE_5_VERIFY_AND_SAVE,
+    AITracingService,
+    PromptRef,
+    build_trace_tags,
+    classify_ai_pipeline_error,
+    extract_openai_usage,
+    finalize_qc_trace_verdict,
+    get_ai_tracing_service,
+    resolve_active_trace_id,
+)
 from api.services.clsi_latex_compiler import CLSILatexCompiler
+from api.services.conversation_memory_service import (
+    SHORT_TERM_TURNS,
+    ConversationMemoryService,
+    MemoryContextBundle,
+    TurnPair,
+)
+from api.services.openai_client_factory import create_async_openai_client
 from api.services.skill_manager import SkillManagerService, SkillMetadata, get_skill_manager
 from api.services.writing_workspace_manager import WritingWorkspaceManager
 from core.domain.entities.draft import (
@@ -79,6 +111,117 @@ _EXT_TO_MIME_MAP: dict[str, str] = {
     ".bib": "application/x-bibtex",
     ".bst": "text/plain",
 }
+
+
+def _extract_bib_keys_from_text(bib_text: str) -> set[str]:
+    if not bib_text:
+        return set()
+    return {
+        m.group(1).strip()
+        for m in re.finditer(r"@\w+\s*\{\s*([^,\s]+)\s*,", bib_text)
+        if m.group(1).strip()
+    }
+
+
+def _strip_latex_comments(tex_text: str) -> str:
+    """Strip unescaped % LaTeX comments while preserving escaped \\% literals."""
+    if not tex_text:
+        return ""
+    return re.sub(r"(?<!\\)((?:\\\\)*)%.*$", r"\1", tex_text, flags=re.MULTILINE)
+
+
+def _extract_cited_keys_from_text(tex_text: str) -> list[str]:
+    if not tex_text:
+        return []
+    stripped_tex = _strip_latex_comments(tex_text)
+    keys: list[str] = []
+    cite_re = re.compile(
+        r"\\(?:cite|citep|citet|citeauthor|citeyear|autocite|textcite|parencite)\*?"
+        r"(?:\s*\[[^\]]*\])*\s*\{([^}]+)\}"
+    )
+    for match in cite_re.finditer(stripped_tex):
+        for raw_key in match.group(1).split(","):
+            cleaned = raw_key.strip()
+            if cleaned and cleaned not in keys:
+                keys.append(cleaned)
+    return keys
+
+
+def _extract_input_tex_refs(tex_text: str) -> list[str]:
+    """Extract relative file paths referenced via \\input{...} or \\include{...}."""
+    stripped_tex = _strip_latex_comments(tex_text)
+    refs: list[str] = []
+    for match in re.finditer(r"\\(?:input|include)\s*\{([^}]+)\}", stripped_tex):
+        raw_ref = match.group(1).strip()
+        if raw_ref and raw_ref not in refs:
+            refs.append(raw_ref)
+    return refs
+
+
+def _collect_workspace_bib_and_cited_keys(
+    work_dir_path: Path,
+    final_main_tex: str,
+    final_bib_content: str,
+    answer_text: str,
+    touched_tex_paths: set[str] | list[str] | None = None,
+) -> tuple[set[str], list[str]]:
+    bib_keys = _extract_bib_keys_from_text(final_bib_content)
+    cited_keys: list[str] = []
+
+    def _add_cited(src_text: str) -> None:
+        for k in _extract_cited_keys_from_text(src_text):
+            if k not in cited_keys:
+                cited_keys.append(k)
+
+    _add_cited(final_main_tex)
+    _add_cited(answer_text)
+
+    if work_dir_path.is_dir():
+        for bib_file in work_dir_path.rglob("*.bib"):
+            try:
+                bib_text = bib_file.read_text(encoding="utf-8", errors="replace")
+                bib_keys.update(_extract_bib_keys_from_text(bib_text))
+            except OSError:
+                pass
+
+        resolved_root = work_dir_path.resolve()
+        queue: list[str] = _extract_input_tex_refs(final_main_tex)
+        if touched_tex_paths:
+            for touched in touched_tex_paths:
+                cleaned = str(touched).strip().lstrip("./")
+                if cleaned and cleaned not in queue:
+                    queue.append(cleaned)
+
+        visited: set[Path] = set()
+        while queue:
+            rel_ref = queue.pop(0).strip().lstrip("./")
+            if not rel_ref or rel_ref == "main.tex":
+                continue
+            candidates = [rel_ref]
+            if not rel_ref.lower().endswith(".tex"):
+                candidates.append(f"{rel_ref}.tex")
+            for cand in candidates:
+                try:
+                    target_path = (work_dir_path / cand).resolve()
+                    if not target_path.is_relative_to(resolved_root):
+                        continue
+                except (OSError, ValueError, RuntimeError):
+                    continue
+                if target_path in visited or not target_path.is_file():
+                    continue
+                if target_path.suffix.lower() != ".tex":
+                    continue
+                visited.add(target_path)
+                try:
+                    sub_text = target_path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                _add_cited(sub_text)
+                for nested_ref in _extract_input_tex_refs(sub_text):
+                    if nested_ref not in queue:
+                        queue.append(nested_ref)
+
+    return bib_keys, cited_keys
 
 
 def _infer_asset_type(relpath: str, requested_type: str | None = None) -> str:
@@ -355,7 +498,9 @@ class DraftService:
         skill_manager: SkillManagerService | None = None,
     ) -> None:
         self.db = db
-        self.ai_tracing = ai_tracing or AITracingService()
+        from api.services.ai_tracing_service import get_ai_tracing_service
+
+        self.ai_tracing = ai_tracing or get_ai_tracing_service()
         self.openai_client = openai_client
         self.graph_rag_service = graph_rag_service
         self._draft_pdf_cache = _draft_pdf_cache
@@ -681,6 +826,40 @@ class DraftService:
         logger.info("draft_deleted", draft_id=str(draft_id))
         return True
 
+    @staticmethod
+    def _normalize_asset_filename(fname: Any) -> str:
+        if not isinstance(fname, str):
+            return ""
+        cleaned = fname.strip().replace("\\", "/")
+        while cleaned.startswith("./"):
+            cleaned = cleaned[2:]
+        return cleaned
+
+    async def _load_merged_compile_assets(
+        self,
+        draft: DraftModel,
+        draft_id: UUID,
+    ) -> list[dict[str, Any]]:
+        """Load DB-registered assets merged with workspace-created files (workspace wins)."""
+        db_assets = await self._load_draft_assets(draft_id)
+        await self.workspace_manager.ensure_workspace(draft, assets=db_assets)
+        ws_assets = self.workspace_manager.collect_workspace_assets(draft_id)
+
+        asset_map: dict[str, dict[str, Any]] = {}
+        for asset in db_assets:
+            norm_name = self._normalize_asset_filename(
+                asset.get("filename") or asset.get("file_name")
+            )
+            if norm_name:
+                asset_map[norm_name] = {**asset, "filename": norm_name}
+        for ws_asset in ws_assets:
+            norm_name = self._normalize_asset_filename(
+                ws_asset.get("filename") or ws_asset.get("file_name")
+            )
+            if norm_name:
+                asset_map[norm_name] = {**ws_asset, "filename": norm_name}
+        return list(asset_map.values())
+
     async def compile_draft(
         self,
         user_id: UUID,
@@ -703,7 +882,7 @@ class DraftService:
             )
 
         # 1. Tier 1: Fast cached compilation via CLSILatexCompiler with XeLaTeX support
-        assets = await self._load_draft_assets(draft_id)
+        assets = await self._load_merged_compile_assets(draft, draft_id)
         clsi_res = await self.clsi_compiler.compile(
             draft_id=draft_id,
             main_tex=draft.content,
@@ -1367,6 +1546,9 @@ class DraftService:
         create_new_thread: bool = False,
         active_skill: str | None = None,
         mentions: list[str] | None = None,
+        attachment_ids: list[UUID] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
+        preloaded_image_inputs: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Stream unbuffered SSE events from LatexCoauthorAgent.
 
@@ -1453,6 +1635,26 @@ class DraftService:
                 if not isinstance(self.db, (Mock, MagicMock)) and hasattr(self.db, "refresh"):
                     await self.db.refresh(thread)
 
+        from api.services.chat_attachment_service import (
+            ChatAttachmentService,
+            format_history_turn_content,
+            update_attachments_summary_from_answer,
+        )
+        from api.services.follow_up_service import build_follow_up_suggestions
+
+        requested_quotes = list(quotes or [])
+        current_turn_images: list[dict[str, Any]] = []
+        attachments_metadata: list[dict[str, Any]] = []
+        if preloaded_image_inputs is not None:
+            current_turn_images, attachments_metadata = preloaded_image_inputs
+        elif attachment_ids:
+            (
+                current_turn_images,
+                attachments_metadata,
+            ) = await ChatAttachmentService().build_current_turn_image_inputs(
+                self.db, user_id, attachment_ids
+            )
+
         # Emit event: thread first before agent execution
         yield {
             "event": "thread",
@@ -1465,289 +1667,775 @@ class DraftService:
             },
         }
 
-        # Hydrate bounded conversation history (last 12 messages) for existing thread
+        is_mock_db = isinstance(self.db, (Mock, MagicMock)) or hasattr(
+            self.db, "_mock_return_value"
+        )
+        active_tracing = self.ai_tracing or get_ai_tracing_service()
+        resolved_model = resolve_openai_model(model)
+        memory_svc = ConversationMemoryService(ai_tracing=active_tracing)
+
+        stage_outcomes: dict[str, Any] = {}
+        current_stage = QC_STAGE_1_LOAD_MEMORY
+        retrieval_count = 0
+        citation_verified_ratio: float | None = None
+        memory_retained: bool | None = None
+        tool_error_count = 0
+        failed_tool_keys: set[str] = set()
+        last_compile_passed: bool | None = None
+        all_prior_turns: list[TurnPair] = []
         conversation_history: list[dict[str, str]] = []
-        if not created_new_thread and not isinstance(self.db, (Mock, MagicMock)):
-            recent_msgs_stmt = (
-                select(DraftMessageModel)
-                .where(
-                    DraftMessageModel.thread_id == thread.id,
-                    DraftMessageModel.role.in_(("user", "assistant")),
-                )
-                .order_by(DraftMessageModel.created_at.desc())
-                .limit(12)
-            )
-            result = await self.db.execute(recent_msgs_stmt)
-            recent_msgs = list(reversed(result.scalars().all()))
-            conversation_history = [{"role": m.role, "content": m.content} for m in recent_msgs]
-
-        assets = await self._load_draft_assets(draft_id)
-        should_sync_root = current_content is not None or current_bib_content is not None
-        work_dir = await self.workspace_manager.ensure_workspace(
-            draft,
-            assets=assets,
-            sync_root_tex=current_content is not None,
-            sync_root_bib=(current_bib_content is not None) if should_sync_root else None,
+        memory_bundle = MemoryContextBundle(
+            memory_mode="first_turn",
+            short_term_turns=[],
+            short_term_preview=[],
+            long_term_digest=None,
+            long_term_digest_used=False,
         )
 
-        # Snapshot pre-turn workspace text subfiles & binary/asset files
-        work_dir_path = Path(work_dir)
-        pre_turn_had_root_bib = (
-            (work_dir_path / "references.bib").is_file() if work_dir_path.is_dir() else False
-        )
-        pre_turn_subfiles = self._snapshot_workspace_subfiles(work_dir)
-        tracked_asset_names = {a["filename"] for a in assets if isinstance(a.get("filename"), str)}
-        pre_turn_binary_hashes = self._snapshot_workspace_binary_files(
-            work_dir, tracked_filenames=tracked_asset_names
-        )
-
-        agent = LatexCoauthorAgent(
-            compiler=self.clsi_compiler,
-            graph_rag_service=self.graph_rag_service,
-            openai_client=self.openai_client,
-            ai_tracing=self.ai_tracing,
-            model=model,
-            reasoning_effort=reasoning_effort,
-        )
-
-        final_main_tex = draft.content
-        final_bib_content = draft.bib_content
-        compile_attempts = 0
-        final_answer = None
-        done_event: dict[str, Any] | None = None
-        reasoning_trace_parts: list[str] = []
-        accumulated_reasoning_trace: str | None = None
-        accumulated_timeline_events: list[dict[str, Any]] = []
-        thought_duration_seconds: float | None = None
-        worked_seconds: float | None = None
-        pdf_cache_updated_from_obs = False
-
-        run_method = getattr(agent, "run_stream", agent.run)
-        try:
-            async for event in run_method(
-                draft_id=draft_id,
-                user_id=user_id,
-                message=message,
-                main_tex=draft.content,
-                bib_content=draft.bib_content,
-                assets=assets,
-                db=self.db,
-                model=model,
-                reasoning_effort=reasoning_effort,
-                workspace_dir=work_dir,
-                conversation_history=conversation_history,
-                active_skill=active_skill,
-                mentions=mentions,
-            ):
-                ev_type = event.get("type") or event.get("event")
-                ev_data = event.get("data", {})
-
-                if ev_type == "content_update":
-                    target_file = ev_data.get("target_file", "main.tex")
-                    content = ev_data.get("content", "")
-                    if target_file == "main.tex":
-                        final_main_tex = content
-                    elif target_file == "references.bib":
-                        final_bib_content = content
-                    _draft_pdf_cache.pop(draft_id, None)
-                    pdf_cache_updated_from_obs = False
-                elif ev_type == "workspace_sync":
-                    _draft_pdf_cache.pop(draft_id, None)
-                    pdf_cache_updated_from_obs = False
-                elif ev_type == "observation":
-                    if ev_data.get("name") == "run_latex_compiler":
-                        comp_res = ev_data.get("result")
-                        if isinstance(comp_res, dict) and comp_res.get("success"):
-                            _draft_pdf_cache.pop(draft_id, None)
-                            pdf_cache_updated_from_obs = False
-                            pdf_path = comp_res.get("pdf_path")
-                            if pdf_path and os.path.exists(pdf_path):
-                                try:
-                                    with open(pdf_path, "rb") as f:
-                                        _draft_pdf_cache[draft_id] = f.read()
-                                    pdf_cache_updated_from_obs = True
-                                except OSError:
-                                    pass
-                elif ev_type == "compile_attempt":
-                    compile_attempts = ev_data.get("attempt", compile_attempts + 1)
-                    if ev_data.get("success"):
-                        if pdf_cache_updated_from_obs:
-                            pdf_cache_updated_from_obs = False
-                        else:
-                            _draft_pdf_cache.pop(draft_id, None)
-                elif ev_type == "reasoning":
-                    r_text = ev_data.get("text") or ev_data.get("content") or ""
-                    if r_text:
-                        reasoning_trace_parts.append(r_text)
-                elif ev_type == "reasoning_done":
-                    dur = ev_data.get("duration_seconds")
-                    if isinstance(dur, (int, float)):
-                        thought_duration_seconds = round(
-                            (thought_duration_seconds or 0.0) + float(dur), 2
+        with active_tracing.trace(
+            name="writing.coauthor.turn",
+            session_id=str(thread.id),
+            user_id=user_id,
+            metadata={
+                "workspace": "writing",
+                "workspace_type": "writing",
+                "draft_id": str(draft_id),
+                "thread_id": str(thread.id),
+                "model": resolved_model,
+                "reasoning_effort": reasoning_effort or "medium",
+                "active_skill": active_skill,
+            },
+            tags=build_trace_tags(workspace="writing", model=resolved_model),
+            input=message,
+        ) as trace_span:
+            try:
+                # Stage 1: Load Memory (Short & Long Term) + Assets + Workspace Snapshot
+                current_stage = QC_STAGE_1_LOAD_MEMORY
+                with active_tracing.span(
+                    name=QC_STAGE_1_LOAD_MEMORY,
+                    input={"thread_id": str(thread.id), "draft_id": str(draft_id)},
+                    as_type="span",
+                ) as stage1_span:
+                    if not created_new_thread and not is_mock_db:
+                        all_msgs_stmt = (
+                            select(DraftMessageModel)
+                            .where(
+                                DraftMessageModel.thread_id == thread.id,
+                                DraftMessageModel.role.in_(("user", "assistant")),
+                            )
+                            .order_by(
+                                DraftMessageModel.created_at.asc(),
+                                DraftMessageModel.id.asc(),
+                            )
                         )
-                elif ev_type == "timeline_item":
-                    if ev_data.get("status") in ("done", "error"):
-                        it_id = ev_data.get("id")
-                        existing_idx = next(
-                            (
-                                i
-                                for i, x in enumerate(accumulated_timeline_events)
-                                if x.get("id") == it_id
-                            ),
-                            None,
+                        result = await self.db.execute(all_msgs_stmt)
+                        all_msgs = list(result.scalars().all())
+                        pending_q: str | None = None
+                        for m in all_msgs:
+                            if m.role == "user":
+                                if pending_q is not None:
+                                    all_prior_turns.append(
+                                        TurnPair(
+                                            question=pending_q,
+                                            answer="",
+                                            turn_number=len(all_prior_turns) + 1,
+                                        )
+                                    )
+                                pending_q = m.content or ""
+                            elif m.role == "assistant":
+                                all_prior_turns.append(
+                                    TurnPair(
+                                        question=pending_q or "",
+                                        answer=m.content or "",
+                                        turn_number=len(all_prior_turns) + 1,
+                                    )
+                                )
+                                pending_q = None
+                        if pending_q is not None:
+                            all_prior_turns.append(
+                                TurnPair(
+                                    question=pending_q,
+                                    answer="",
+                                    turn_number=len(all_prior_turns) + 1,
+                                )
+                            )
+
+                        recent_msgs = all_msgs[-12:]
+                        conversation_history = [
+                            {
+                                "role": m.role,
+                                "content": format_history_turn_content(
+                                    m.content,
+                                    quotes_metadata=getattr(m, "quotes_metadata", None),
+                                    attachments_metadata=getattr(m, "attachments_metadata", None),
+                                ),
+                            }
+                            for m in recent_msgs
+                        ]
+
+                    assets = await self._load_draft_assets(draft_id)
+                    should_sync_root = (
+                        current_content is not None or current_bib_content is not None
+                    )
+                    work_dir = await self.workspace_manager.ensure_workspace(
+                        draft,
+                        assets=assets,
+                        sync_root_tex=current_content is not None,
+                        sync_root_bib=(
+                            (current_bib_content is not None) if should_sync_root else None
+                        ),
+                    )
+                    work_dir_path = Path(work_dir)
+                    pre_turn_had_root_bib = (
+                        (work_dir_path / "references.bib").is_file()
+                        if work_dir_path.is_dir()
+                        else False
+                    )
+                    pre_turn_subfiles = self._snapshot_workspace_subfiles(work_dir)
+                    tracked_asset_names = {
+                        a["filename"] for a in assets if isinstance(a.get("filename"), str)
+                    }
+                    pre_turn_binary_hashes = self._snapshot_workspace_binary_files(
+                        work_dir, tracked_filenames=tracked_asset_names
+                    )
+
+                    if not is_mock_db:
+                        memory_bundle = await memory_svc.load_turn_memory(
+                            self.db,
+                            workspace="writing",
+                            thread_id=thread.id,
+                            all_prior_turns=all_prior_turns,
+                            workspace_anchors_count=len(assets) + len(mentions or []),
                         )
-                        if existing_idx is not None:
-                            accumulated_timeline_events[existing_idx] = ev_data
-                        else:
-                            accumulated_timeline_events.append(ev_data)
-                elif ev_type == "done":
-                    if "main_tex" in ev_data and ev_data["main_tex"]:
-                        final_main_tex = ev_data["main_tex"]
-                    if "bib_content" in ev_data and ev_data["bib_content"] is not None:
-                        final_bib_content = ev_data["bib_content"]
-                    final_answer = ev_data.get("final_answer")
-                    if "reasoning_trace" in ev_data and ev_data["reasoning_trace"]:
-                        accumulated_reasoning_trace = ev_data["reasoning_trace"]
-                    if "timeline_events" in ev_data and ev_data["timeline_events"]:
-                        accumulated_timeline_events = ev_data["timeline_events"]
+                    stage1_span.set_metadata(
+                        {
+                            "memory_mode": memory_bundle.memory_mode,
+                            "turn_number": len(all_prior_turns) + 1,
+                            "thread_id": str(thread.id),
+                        }
+                    )
+                    stage1_span.set_output(
+                        {
+                            "memory_mode": memory_bundle.memory_mode,
+                            "short_term_turns": len(memory_bundle.short_term_turns),
+                            "long_term_digest_used": memory_bundle.long_term_digest_used,
+                            "assets_count": len(assets),
+                        }
+                    )
+                    stage_outcomes[QC_STAGE_1_LOAD_MEMORY] = {
+                        "status": "ok",
+                        "memory_mode": memory_bundle.memory_mode,
+                        "long_term_digest_used": memory_bundle.long_term_digest_used,
+                    }
+
+                # Stage 2: Normalize & Understand Question
+                current_stage = QC_STAGE_2_NORMALIZE_QUESTION
+                with active_tracing.span(
+                    name=QC_STAGE_2_NORMALIZE_QUESTION,
+                    input={
+                        "message": message,
+                        "active_skill": active_skill,
+                        "mentions": list(mentions or []),
+                    },
+                    as_type="span",
+                ) as stage2_span:
+                    normalized_query = " ".join((message or "").split()).strip()
+                    stage2_span.set_output(
+                        {
+                            "normalized_query": normalized_query,
+                            "model": resolved_model,
+                            "reasoning_effort": reasoning_effort or "medium",
+                            "mentions_count": len(mentions or []),
+                            "quotes_count": len(requested_quotes),
+                            "images_count": len(current_turn_images),
+                        }
+                    )
+                    stage_outcomes[QC_STAGE_2_NORMALIZE_QUESTION] = {"status": "ok"}
+
+                # Stage 3: Retrieve Evidence (BibTeX Keys, @Mentions, Library Evidence)
+                current_stage = QC_STAGE_3_RETRIEVE_EVIDENCE
+                with active_tracing.retriever(
+                    name=QC_STAGE_3_RETRIEVE_EVIDENCE,
+                    input={
+                        "query": normalized_query,
+                        "mentions": list(mentions or []),
+                    },
+                ) as stage3_span:
+                    pre_bib_keys, _ = _collect_workspace_bib_and_cited_keys(
+                        work_dir_path, "", draft.bib_content or "", ""
+                    )
+                    stage3_evidence: list[dict[str, Any]] = []
                     if (
-                        "thought_duration_seconds" in ev_data
-                        and ev_data["thought_duration_seconds"] is not None
+                        self.graph_rag_service is not None
+                        and not is_mock_db
+                        and not isinstance(self.graph_rag_service, (Mock, MagicMock))
+                        and hasattr(self.graph_rag_service, "retrieve_writing_evidence")
                     ):
-                        thought_duration_seconds = float(ev_data["thought_duration_seconds"])
-                    if "worked_seconds" in ev_data and ev_data["worked_seconds"] is not None:
-                        worked_seconds = float(ev_data["worked_seconds"])
-                    done_event = event
-                    continue
+                        try:
+                            rag_svc: Any = self.graph_rag_service
+                            stage3_evidence = await rag_svc.retrieve_writing_evidence(
+                                db=self.db,
+                                user_id=user_id,
+                                query=normalized_query or message,
+                                top_k=5,
+                            )
+                        except Exception as ret_exc:
+                            logger.warning("writing_stage3_retrieval_failed", error=str(ret_exc))
 
-                yield event
-        except Exception:
-            if created_new_thread and not isinstance(self.db, (Mock, MagicMock)):
-                try:
+                    retrieval_count = len(stage3_evidence) + len(pre_bib_keys) + len(mentions or [])
+                    stage3_span.set_output(
+                        {
+                            "bib_keys_count": len(pre_bib_keys),
+                            "mentions_count": len(mentions or []),
+                            "library_evidence_count": len(stage3_evidence),
+                        }
+                    )
+                    if retrieval_count > 0:
+                        stage_outcomes[QC_STAGE_3_RETRIEVE_EVIDENCE] = {
+                            "status": "ok",
+                            "bib_keys_count": len(pre_bib_keys),
+                            "library_evidence_count": len(stage3_evidence),
+                        }
+                    else:
+                        stage_outcomes[QC_STAGE_3_RETRIEVE_EVIDENCE] = {
+                            "status": "skipped",
+                            "reason": "pure_latex_workspace_edit",
+                        }
+
+                agent = LatexCoauthorAgent(
+                    compiler=self.clsi_compiler,
+                    graph_rag_service=self.graph_rag_service,
+                    openai_client=self.openai_client,
+                    ai_tracing=active_tracing,
+                    model=model,
+                    reasoning_effort=reasoning_effort,
+                    max_react_turns=12,
+                )
+
+                final_main_tex = draft.content
+                final_bib_content = draft.bib_content
+                compile_attempts = 0
+                final_answer = None
+                done_event: dict[str, Any] | None = None
+                reasoning_trace_parts: list[str] = []
+                accumulated_reasoning_trace: str | None = None
+                accumulated_timeline_events: list[dict[str, Any]] = []
+                accumulated_source_attributions: list[dict[str, Any]] = []
+                tool_observations: list[dict[str, Any]] = []
+                touched_tex_paths: set[str] = set()
+                thought_duration_seconds: float | None = None
+                worked_seconds: float | None = None
+                pdf_cache_updated_from_obs = False
+
+                # Stage 4: Generate Answer & Tools
+                current_stage = QC_STAGE_4_GENERATE_ANSWER
+                run_method = getattr(agent, "run_stream", agent.run)
+                with active_tracing.span(
+                    name=QC_STAGE_4_GENERATE_ANSWER,
+                    input={
+                        "model": resolved_model,
+                        "memory_mode": memory_bundle.memory_mode,
+                    },
+                    as_type="span",
+                ) as stage4_span:
+                    try:
+                        run_kwargs: dict[str, Any] = {
+                            "draft_id": draft_id,
+                            "user_id": user_id,
+                            "message": message,
+                            "main_tex": draft.content,
+                            "bib_content": draft.bib_content,
+                            "assets": assets,
+                            "db": self.db,
+                            "model": model,
+                            "reasoning_effort": reasoning_effort,
+                            "workspace_dir": work_dir,
+                            "conversation_history": conversation_history,
+                            "active_skill": active_skill,
+                            "mentions": mentions,
+                            "current_turn_images": current_turn_images or None,
+                            "quotes": requested_quotes or None,
+                        }
+                        run_sig = inspect.signature(run_method)
+                        if "memory_bundle" in run_sig.parameters or any(
+                            p.kind == inspect.Parameter.VAR_KEYWORD
+                            for p in run_sig.parameters.values()
+                        ):
+                            run_kwargs["memory_bundle"] = memory_bundle
+
+                        async for event in run_method(**run_kwargs):
+                            ev_type = event.get("type") or event.get("event")
+                            ev_data = event.get("data", {})
+
+                            if ev_type == "content_update":
+                                target_file = ev_data.get("target_file", "main.tex")
+                                content = ev_data.get("content", "")
+                                if target_file == "main.tex":
+                                    final_main_tex = content
+                                elif target_file == "references.bib":
+                                    final_bib_content = content
+                                if str(target_file).lower().endswith(".tex"):
+                                    touched_tex_paths.add(str(target_file))
+                                _draft_pdf_cache.pop(draft_id, None)
+                                pdf_cache_updated_from_obs = False
+                            elif ev_type == "workspace_sync":
+                                for f_key in ("created_files", "updated_files"):
+                                    for fpath in ev_data.get(f_key) or []:
+                                        if str(fpath).lower().endswith(".tex"):
+                                            touched_tex_paths.add(str(fpath))
+                                _draft_pdf_cache.pop(draft_id, None)
+                                pdf_cache_updated_from_obs = False
+                            elif ev_type == "observation":
+                                obs_name = ev_data.get("name", "")
+                                obs_res = ev_data.get("result")
+                                tool_observations.append({"name": obs_name, "result": obs_res})
+                                if obs_name == "run_latex_compiler":
+                                    if isinstance(obs_res, dict):
+                                        last_compile_passed = bool(obs_res.get("success"))
+                                    if isinstance(obs_res, dict) and obs_res.get("success"):
+                                        _draft_pdf_cache.pop(draft_id, None)
+                                        pdf_cache_updated_from_obs = False
+                                        pdf_path = obs_res.get("pdf_path")
+                                        if pdf_path and os.path.exists(pdf_path):
+                                            try:
+                                                with open(pdf_path, "rb") as f:
+                                                    _draft_pdf_cache[draft_id] = f.read()
+                                                pdf_cache_updated_from_obs = True
+                                            except OSError:
+                                                pass
+                                else:
+                                    if isinstance(obs_res, dict):
+                                        is_recoverable_diag = (
+                                            obs_name
+                                            in {
+                                                "run_latex_compiler",
+                                                "read_file",
+                                                "edit_file_block",
+                                                "inspect_compiler_log",
+                                                "list_dir",
+                                                "grep_search",
+                                            }
+                                            and obs_res.get("recoverable", True) is not False
+                                        )
+                                        if (
+                                            obs_res.get("success") is False
+                                            and not is_recoverable_diag
+                                        ):
+                                            failed_tool_keys.add(obs_name)
+                                        elif obs_res.get("success") is True:
+                                            failed_tool_keys.discard(obs_name)
+                                        tool_error_count = len(failed_tool_keys)
+                                    if obs_name in (
+                                        "query_library_evidence",
+                                        "search_bibtex_keys",
+                                        "search_arxiv_live",
+                                    ) and isinstance(obs_res, dict):
+                                        for list_key in ("evidence", "keys", "papers"):
+                                            val = obs_res.get(list_key)
+                                            if isinstance(val, list):
+                                                retrieval_count += len(val)
+                            elif ev_type == "compile_attempt":
+                                compile_attempts = ev_data.get("attempt", compile_attempts + 1)
+                                last_compile_passed = bool(ev_data.get("success"))
+                                if ev_data.get("success"):
+                                    if pdf_cache_updated_from_obs:
+                                        pdf_cache_updated_from_obs = False
+                                    else:
+                                        _draft_pdf_cache.pop(draft_id, None)
+                            elif ev_type == "reasoning":
+                                r_text = ev_data.get("text") or ev_data.get("content") or ""
+                                if r_text:
+                                    reasoning_trace_parts.append(r_text)
+                            elif ev_type == "reasoning_done":
+                                dur = ev_data.get("duration_seconds")
+                                if isinstance(dur, (int, float)):
+                                    thought_duration_seconds = round(
+                                        (thought_duration_seconds or 0.0) + float(dur), 2
+                                    )
+                            elif ev_type == "timeline_item":
+                                if ev_data.get("status") in ("done", "error"):
+                                    it_id = ev_data.get("id")
+                                    existing_idx = next(
+                                        (
+                                            i
+                                            for i, x in enumerate(accumulated_timeline_events)
+                                            if x.get("id") == it_id
+                                        ),
+                                        None,
+                                    )
+                                    if existing_idx is not None:
+                                        accumulated_timeline_events[existing_idx] = ev_data
+                                    else:
+                                        accumulated_timeline_events.append(ev_data)
+                            elif ev_type == "done":
+                                if "main_tex" in ev_data and ev_data["main_tex"]:
+                                    final_main_tex = ev_data["main_tex"]
+                                if "bib_content" in ev_data and ev_data["bib_content"] is not None:
+                                    final_bib_content = ev_data["bib_content"]
+                                final_answer = ev_data.get("final_answer")
+                                if "reasoning_trace" in ev_data and ev_data["reasoning_trace"]:
+                                    accumulated_reasoning_trace = ev_data["reasoning_trace"]
+                                if "timeline_events" in ev_data and ev_data["timeline_events"]:
+                                    accumulated_timeline_events = ev_data["timeline_events"]
+                                if (
+                                    "thought_duration_seconds" in ev_data
+                                    and ev_data["thought_duration_seconds"] is not None
+                                ):
+                                    thought_duration_seconds = float(
+                                        ev_data["thought_duration_seconds"]
+                                    )
+                                if (
+                                    "worked_seconds" in ev_data
+                                    and ev_data["worked_seconds"] is not None
+                                ):
+                                    worked_seconds = float(ev_data["worked_seconds"])
+                                raw_attrs = ev_data.get("source_attributions")
+                                if isinstance(raw_attrs, list) and raw_attrs:
+                                    accumulated_source_attributions = list(raw_attrs)
+                                elif tool_observations:
+                                    from api.services.source_attribution_helper import (
+                                        extract_writing_attributions,
+                                    )
+
+                                    accumulated_source_attributions = extract_writing_attributions(
+                                        tool_observations
+                                    )
+                                done_event = event
+                                continue
+
+                            yield event
+
+                        stage4_span.set_output(
+                            {
+                                "compile_attempts": compile_attempts,
+                                "last_compile_passed": last_compile_passed,
+                                "tool_error_count": tool_error_count,
+                                "timeline_count": len(accumulated_timeline_events),
+                            }
+                        )
+                        stage_outcomes[QC_STAGE_4_GENERATE_ANSWER] = {
+                            "status": "ok" if tool_error_count == 0 else "error",
+                            "model": resolved_model,
+                            "tool_error_count": tool_error_count,
+                        }
+                    except Exception as stage4_exc:
+                        diag = classify_ai_pipeline_error(
+                            stage4_exc,
+                            stage=QC_STAGE_4_GENERATE_ANSWER,
+                            component="LatexCoauthorAgent.run_stream",
+                        )
+                        stage4_span.record_qc_failure(diag)
+                        stage_outcomes[QC_STAGE_4_GENERATE_ANSWER] = diag
+                        raise
+
+                if not accumulated_reasoning_trace and reasoning_trace_parts:
+                    accumulated_reasoning_trace = "".join(reasoning_trace_parts).strip()
+                if not accumulated_source_attributions and tool_observations:
+                    from api.services.source_attribution_helper import (
+                        extract_writing_attributions,
+                    )
+
+                    accumulated_source_attributions = extract_writing_attributions(
+                        tool_observations
+                    )
+
+                # Stage 5: Verify Quality (BibTeX \cite + CLSILatexCompiler) & Save Memory
+                current_stage = QC_STAGE_5_VERIFY_AND_SAVE
+                with active_tracing.span(
+                    name=QC_STAGE_5_VERIFY_AND_SAVE,
+                    input={"thread_id": str(thread.id), "draft_id": str(draft_id)},
+                    as_type="span",
+                ) as stage5_span:
+                    # Reconcile root references.bib state against disk if moved, deleted, or created
+                    root_bib_absent_after_turn = False
+                    if work_dir_path.is_dir():
+                        post_bib_path = work_dir_path / "references.bib"
+                        if not post_bib_path.exists():
+                            root_bib_absent_after_turn = True
+                            final_bib_content = ""
+                        elif post_bib_path.is_file():
+                            try:
+                                disk_bib = post_bib_path.read_text(
+                                    encoding="utf-8", errors="replace"
+                                )
+                                if not pre_turn_had_root_bib or disk_bib != pre_turn_bib:
+                                    final_bib_content = disk_bib
+                            except OSError:
+                                pass
+
+                    subfile_deltas = self._compute_workspace_subfile_deltas(
+                        work_dir, pre_turn_subfiles
+                    )
+                    active_trace_id = resolve_active_trace_id(
+                        ai_tracing=active_tracing,
+                        span=trace_span,
+                    )
+                    assistant_msg_id = uuid4()
+
+                    effective_answer = final_answer or "Hoàn thành."
+                    follow_up_suggestions = build_follow_up_suggestions(
+                        message, effective_answer, workspace_type="writing"
+                    )
+                    persisted_quotes_metadata = requested_quotes if requested_quotes else None
+                    updated_attachments_metadata: list[dict[str, Any]] | None = None
+                    storage_paths_to_unlink: list[str] = []
                     async with self._transaction():
-                        await self.db.delete(thread)
-                except Exception as cleanup_exc:
-                    logger.warning("writing_orphan_thread_cleanup_failed", error=str(cleanup_exc))
-            raise
+                        updated_attachments_metadata = (
+                            await update_attachments_summary_from_answer(
+                                self.db,
+                                user_id,
+                                attachments_metadata,
+                                effective_answer,
+                            )
+                            if attachments_metadata
+                            else None
+                        )
+                        storage_paths_to_unlink = await self._reconcile_draft_assets_after_turn(
+                            draft_id=draft_id,
+                            work_dir=work_dir,
+                            pre_turn_binary_hashes=pre_turn_binary_hashes,
+                        )
+                        draft.previous_snapshot = {
+                            "undo": {
+                                "content": pre_turn_content,
+                                "bib_content": pre_turn_bib,
+                                "files": subfile_deltas,
+                                "version": pre_turn_version,
+                                "saved_at": datetime.now(UTC).isoformat(),
+                            },
+                            "redo": None,
+                        }
+                        draft.content = final_main_tex
+                        draft.bib_content = final_bib_content
+                        draft.version += 1
+                        draft.updated_at = datetime.now(UTC)
 
-        if not accumulated_reasoning_trace and reasoning_trace_parts:
-            accumulated_reasoning_trace = "".join(reasoning_trace_parts).strip()
+                        user_msg = DraftMessageModel(
+                            user_id=user_id,
+                            draft_id=draft_id,
+                            thread_id=thread.id,
+                            role="user",
+                            content=message,
+                            quotes_metadata=persisted_quotes_metadata,
+                            attachments_metadata=updated_attachments_metadata,
+                        )
+                        self.db.add(user_msg)
 
-        # Reconcile root references.bib state against disk if moved, deleted, or created during turn
-        root_bib_absent_after_turn = False
-        if work_dir_path.is_dir():
-            post_bib_path = work_dir_path / "references.bib"
-            if not post_bib_path.exists():
-                root_bib_absent_after_turn = True
-                final_bib_content = ""
-            elif post_bib_path.is_file():
-                try:
-                    disk_bib = post_bib_path.read_text(encoding="utf-8", errors="replace")
-                    if not pre_turn_had_root_bib or disk_bib != pre_turn_bib:
-                        final_bib_content = disk_bib
-                except OSError:
-                    pass
+                        assistant_msg = DraftMessageModel(
+                            id=assistant_msg_id,
+                            user_id=user_id,
+                            draft_id=draft_id,
+                            thread_id=thread.id,
+                            role="assistant",
+                            content=effective_answer,
+                            compile_attempts=compile_attempts,
+                            reasoning_trace=accumulated_reasoning_trace or None,
+                            source_attributions=accumulated_source_attributions or None,
+                            timeline_events=accumulated_timeline_events or None,
+                            thought_duration_seconds=(
+                                thought_duration_seconds
+                                if thought_duration_seconds is not None
+                                and (thought_duration_seconds > 0 or accumulated_reasoning_trace)
+                                else None
+                            ),
+                            worked_seconds=worked_seconds,
+                            follow_up_suggestions=(
+                                follow_up_suggestions if follow_up_suggestions else None
+                            ),
+                            trace_id=active_trace_id,
+                        )
+                        self.db.add(assistant_msg)
+                        thread.updated_at = datetime.now(UTC)
 
-        # Compute subfile deltas for undo snapshot
-        subfile_deltas = self._compute_workspace_subfile_deltas(work_dir, pre_turn_subfiles)
+                    if storage_paths_to_unlink:
+                        _unlink_storage_paths(storage_paths_to_unlink)
 
-        # Post-execution persistence & asset reconciliation
-        storage_paths_to_unlink: list[str] = []
-        async with self._transaction():
-            storage_paths_to_unlink = await self._reconcile_draft_assets_after_turn(
-                draft_id=draft_id,
-                work_dir=work_dir,
-                pre_turn_binary_hashes=pre_turn_binary_hashes,
-            )
-            draft.previous_snapshot = {
-                "undo": {
-                    "content": pre_turn_content,
-                    "bib_content": pre_turn_bib,
-                    "files": subfile_deltas,
-                    "version": pre_turn_version,
-                    "saved_at": datetime.now(UTC).isoformat(),
-                },
-                "redo": None,
-            }
-            draft.content = final_main_tex
-            draft.bib_content = final_bib_content
-            draft.version += 1
-            draft.updated_at = datetime.now(UTC)
+                    await self.db.refresh(draft)
+                    if not is_mock_db and hasattr(self.db, "refresh"):
+                        await self.db.refresh(assistant_msg)
 
-            # Record user turn
-            user_msg = DraftMessageModel(
-                user_id=user_id,
-                draft_id=draft_id,
-                thread_id=thread.id,
-                role="user",
-                content=message,
-            )
-            self.db.add(user_msg)
+                    await self.workspace_manager.ensure_workspace(
+                        draft,
+                        sync_root_tex=True,
+                        sync_root_bib=not root_bib_absent_after_turn,
+                    )
 
-            # Record assistant turn
-            assistant_msg = DraftMessageModel(
-                user_id=user_id,
-                draft_id=draft_id,
-                thread_id=thread.id,
-                role="assistant",
-                content=final_answer or "Hoàn thành.",
-                compile_attempts=compile_attempts,
-                reasoning_trace=accumulated_reasoning_trace or None,
-                timeline_events=accumulated_timeline_events or None,
-                thought_duration_seconds=(
-                    thought_duration_seconds
-                    if thought_duration_seconds is not None
-                    and (thought_duration_seconds > 0 or accumulated_reasoning_trace)
-                    else None
-                ),
-                worked_seconds=worked_seconds,
-            )
-            self.db.add(assistant_msg)
-            thread.updated_at = datetime.now(UTC)
+                    # Verify \cite{bibkey} against .bib entries and compile status
+                    valid_bib_keys, cited_keys = _collect_workspace_bib_and_cited_keys(
+                        work_dir_path,
+                        final_main_tex,
+                        final_bib_content,
+                        effective_answer,
+                        touched_tex_paths=touched_tex_paths,
+                    )
+                    missing_bib_keys = [k for k in cited_keys if k not in valid_bib_keys]
+                    if cited_keys:
+                        matched_cnt = len(cited_keys) - len(missing_bib_keys)
+                        citation_verified_ratio = round(matched_cnt / len(cited_keys), 4)
+                    elif valid_bib_keys:
+                        citation_verified_ratio = 1.0
+                    else:
+                        citation_verified_ratio = None
 
-        if storage_paths_to_unlink:
-            _unlink_storage_paths(storage_paths_to_unlink)
+                    # Refresh Dual Memory strictly on research_sessions (no drafts.version bump)
+                    all_turns_after = [
+                        *all_prior_turns,
+                        TurnPair(
+                            question=message,
+                            answer=effective_answer,
+                            turn_number=len(all_prior_turns) + 1,
+                        ),
+                    ]
+                    memory_compacted = False
+                    if not is_mock_db:
+                        try:
+                            compaction_client: Any = self.openai_client
+                            if compaction_client is None:
+                                from api.services import openai_client_factory
 
-        await self.db.refresh(draft)
+                                eff_key = await resolve_openai_key_for_user(
+                                    user_id=user_id, db=self.db
+                                )
+                                if (
+                                    eff_key
+                                    and not should_use_mock_llm(eff_key)
+                                    and not str(eff_key).startswith("sk-mock")
+                                ):
+                                    compaction_client = (
+                                        openai_client_factory.create_async_openai_client(
+                                            api_key=str(eff_key or ""),
+                                            base_url=getattr(settings, "OPENAI_BASE_URL", None),
+                                        )
+                                    )
+                            memory_compacted = await memory_svc.refresh_long_term_memory_if_needed(
+                                self.db,
+                                workspace="writing",
+                                thread_id=thread.id,
+                                all_turns=all_turns_after,
+                                openai_client=compaction_client,
+                                model=resolved_model,
+                                trace_span=trace_span,
+                            )
+                        except Exception as comp_err:
+                            logger.warning("writing_memory_compaction_failed", error=str(comp_err))
 
-        # Sync root files on disk under workspace lock via atomic write so disk stays
-        # in sync with committed DB content without resurrecting references.bib if it
-        # was moved or deleted during the turn.
-        await self.workspace_manager.ensure_workspace(
-            draft,
-            sync_root_tex=True,
-            sync_root_bib=not root_bib_absent_after_turn,
-        )
+                    if len(all_turns_after) > SHORT_TERM_TURNS:
+                        memory_retained = bool(
+                            memory_compacted or memory_bundle.long_term_digest_used
+                        )
+                    else:
+                        memory_retained = True
 
-        if done_event is None:
-            done_event = {
-                "event": "done",
-                "type": "done",
-                "data": {
-                    "final_answer": final_answer or "Hoàn thành.",
-                    "success": True,
-                    "compile_count": compile_attempts,
-                },
-            }
+                    if last_compile_passed is False:
+                        stage_outcomes[QC_STAGE_5_VERIFY_AND_SAVE] = {
+                            "status": "error",
+                            "compile_passed": False,
+                            "qc_failure_location": (
+                                f"{QC_STAGE_5_VERIFY_AND_SAVE} -> CLSILatexCompiler"
+                            ),
+                            "qc_human_diagnosis": "LaTeX compilation failed during writing turn.",
+                        }
+                    elif citation_verified_ratio is not None and citation_verified_ratio < 1.0:
+                        stage_outcomes[QC_STAGE_5_VERIFY_AND_SAVE] = {
+                            "status": "error",
+                            "grounding_status": "citation_mismatch",
+                            "citation_verified_ratio": citation_verified_ratio,
+                            "missing_bib_keys": missing_bib_keys,
+                        }
+                    else:
+                        stage_outcomes[QC_STAGE_5_VERIFY_AND_SAVE] = {
+                            "status": "ok",
+                            "compile_passed": last_compile_passed,
+                            "citation_verified_ratio": citation_verified_ratio,
+                            "memory_compacted": memory_compacted,
+                            "memory_retained": memory_retained,
+                        }
 
-        done_data = done_event.setdefault("data", {})
-        done_data["version"] = draft.version
-        done_data["previous_snapshot"] = draft.previous_snapshot
-        done_data["main_tex"] = final_main_tex
-        done_data["bib_content"] = final_bib_content
-        done_data["reasoning_trace"] = accumulated_reasoning_trace
-        done_data["timeline_events"] = accumulated_timeline_events
-        done_data["thought_duration_seconds"] = (
-            thought_duration_seconds if thought_duration_seconds is not None else 0.0
-        )
-        done_data["worked_seconds"] = worked_seconds if worked_seconds is not None else 0.0
-        yield done_event
-        logger.info(
-            "draft_stream_completed",
-            draft_id=str(draft_id),
-            new_version=draft.version,
-            compile_attempts=compile_attempts,
-        )
+                    stage5_span.set_output(
+                        {
+                            "draft_version": getattr(draft, "version", None),
+                            "compile_passed": last_compile_passed,
+                            "citation_verified_ratio": citation_verified_ratio,
+                            "missing_bib_keys": missing_bib_keys,
+                            "memory_compacted": memory_compacted,
+                            "memory_retained": memory_retained,
+                        }
+                    )
+
+                finalize_qc_trace_verdict(
+                    trace_span,
+                    stage_outcomes=stage_outcomes,
+                    retrieval_count=retrieval_count,
+                    citation_verified_ratio=citation_verified_ratio,
+                    memory_retained=memory_retained,
+                    tool_error_count=tool_error_count,
+                    abstained_cleanly=False,
+                    answer_preview=effective_answer[:300],
+                )
+
+                if done_event is None:
+                    done_event = {
+                        "event": "done",
+                        "type": "done",
+                        "data": {
+                            "final_answer": final_answer or "Hoàn thành.",
+                            "success": True,
+                            "compile_count": compile_attempts,
+                        },
+                    }
+
+                done_data = done_event.setdefault("data", {})
+                done_data["message_id"] = str(assistant_msg.id)
+                done_data["version"] = draft.version
+                done_data["previous_snapshot"] = draft.previous_snapshot
+                done_data["main_tex"] = final_main_tex
+                done_data["bib_content"] = final_bib_content
+                done_data["reasoning_trace"] = accumulated_reasoning_trace
+                done_data["source_attributions"] = accumulated_source_attributions
+                done_data["timeline_events"] = accumulated_timeline_events
+                done_data["thought_duration_seconds"] = (
+                    thought_duration_seconds if thought_duration_seconds is not None else 0.0
+                )
+                done_data["worked_seconds"] = worked_seconds if worked_seconds is not None else 0.0
+                done_data["follow_up_suggestions"] = follow_up_suggestions
+                done_data["quotes_metadata"] = persisted_quotes_metadata
+                done_data["attachments_metadata"] = updated_attachments_metadata
+                yield done_event
+                logger.info(
+                    "draft_stream_completed",
+                    draft_id=str(draft_id),
+                    new_version=draft.version,
+                    compile_attempts=compile_attempts,
+                )
+            except Exception as exc:
+                if created_new_thread and not is_mock_db:
+                    try:
+                        async with self._transaction():
+                            await self.db.delete(thread)
+                    except Exception as cleanup_exc:
+                        logger.warning(
+                            "writing_orphan_thread_cleanup_failed", error=str(cleanup_exc)
+                        )
+                if current_stage not in stage_outcomes or not hasattr(
+                    stage_outcomes.get(current_stage), "qc_error_category"
+                ):
+                    diag = classify_ai_pipeline_error(
+                        exc,
+                        stage=current_stage,
+                        component="DraftService.stream_chat_assist",
+                    )
+                    stage_outcomes[current_stage] = diag
+                    trace_span.record_qc_failure(diag)
+                finalize_qc_trace_verdict(
+                    trace_span,
+                    stage_outcomes=stage_outcomes,
+                    retrieval_count=retrieval_count,
+                    citation_verified_ratio=citation_verified_ratio,
+                    memory_retained=memory_retained,
+                    tool_error_count=tool_error_count,
+                    abstained_cleanly=False,
+                )
+                raise
 
     async def compile_draft_clsi(
         self,
@@ -1770,20 +2458,7 @@ class DraftService:
                 f"Role '{role.value}' is strictly forbidden from compiling LaTeX"
             )
 
-        assets = await self._load_draft_assets(draft_id)
-        await self.workspace_manager.ensure_workspace(draft, assets=assets)
-        ws_assets = self.workspace_manager.collect_workspace_assets(draft_id)
-
-        asset_map: dict[str, dict[str, Any]] = {}
-        for a in assets:
-            fname = a.get("filename") or a.get("file_name")
-            if fname:
-                asset_map[fname] = a
-        for wa in ws_assets:
-            fname = wa.get("filename") or wa.get("file_name")
-            if fname:
-                asset_map[fname] = wa
-        merged_assets = list(asset_map.values())
+        merged_assets = await self._load_merged_compile_assets(draft, draft_id)
 
         result = await self.clsi_compiler.compile(
             draft_id=draft_id,
@@ -1888,15 +2563,32 @@ class DraftService:
 
         effective_prompt = prompt or instruction or f"Execute {action} on draft"
         original_text = target_selection or ""
-        citations = ["vaswani2017attention"]
+        citations: list[str] = []
         suggested_text = ""
         explanation = ""
         confidence_score = 0.95
 
+        raw_bib_content = getattr(draft, "bib_content", None) or ""
+        bib_keys: list[str] = []
+        for entry_type, raw_key in re.findall(r"@(\w+)\s*\{\s*([^,\s}]+)", raw_bib_content):
+            if entry_type.lower() in {"string", "preamble", "comment"}:
+                continue
+            cleaned_key = raw_key.strip()
+            if cleaned_key and cleaned_key not in bib_keys:
+                bib_keys.append(cleaned_key)
+
+        effective_model = resolve_openai_model(getattr(settings, "OPENAI_MODEL", None))
+        effective_effort = getattr(settings, "REASONING_EFFORT", None)
+        dispatch_params = get_openai_dispatch_params(
+            effective_model,
+            reasoning_effort=effective_effort,
+            default_temperature=temperature,
+        )
+
         with self.ai_tracing.trace(
             name="latex_coauthor",
             user_id=user_id,
-            metadata={"draft_id": str(draft_id), "action": action},
+            metadata={"draft_id": str(draft_id), "action": action, "model": effective_model},
             input={"prompt": effective_prompt, "target_selection": target_selection},
             tags=["latex_coauthor", "draft", "copilot"],
         ) as root_trace:
@@ -1904,118 +2596,256 @@ class DraftService:
                 with cap_span.span(name="synthesize") as synth_span:
                     with synth_span.span(name="LatexInlineAssistSynthesizer.run") as run_span:
                         used_llm = False
-                        if self.openai_client is not None:
-                            create_fn = None
-                            if (
-                                hasattr(self.openai_client, "chat")
-                                and hasattr(self.openai_client.chat, "completions")
-                                and hasattr(self.openai_client.chat.completions, "create")
-                            ):
-                                create_fn = self.openai_client.chat.completions.create
-                            elif hasattr(self.openai_client, "chat_completions_create"):
-                                create_fn = self.openai_client.chat_completions_create
-
-                            if create_fn is not None:
+                        client = self.openai_client
+                        if client is None:
+                            effective_key = await resolve_openai_key_for_user(
+                                user_id=user_id, db=self.db
+                            )
+                            if should_use_mock_llm(effective_key):
+                                client = LocalMockOpenAIClient()
+                            elif effective_key:
                                 try:
-                                    with run_span.span(
-                                        name="chat", as_type="generation"
-                                    ) as chat_span:
-                                        model_name = getattr(
-                                            settings, "OPENAI_MODEL", "gpt-4o-mini"
-                                        )
-                                        system_prompt = (
-                                            "You are an expert academic LaTeX writing co-author. "
-                                            "Provide high-quality scholarly LaTeX prose strictly "
-                                            "adhering to academic standards and citation styles."
-                                        )
-                                        user_prompt = (
-                                            f"Action: {action}\n"
-                                            f"Instruction / Prompt: {effective_prompt}\n"
-                                            f"Section Title: {section_title or 'General'}\n"
-                                        )
-                                        if pre_context:
-                                            user_prompt += f"\nPre-context:\n{pre_context[-500:]}\n"
-                                        if target_selection:
-                                            user_prompt += (
-                                                f"\nTarget selection:\n{target_selection}\n"
-                                            )
-                                        if post_context:
-                                            user_prompt += (
-                                                f"\nPost-context:\n{post_context[:500]}\n"
-                                            )
-                                        user_prompt += (
-                                            "\nReturn ONLY the LaTeX replacement or "
-                                            "continuation text without markdown fences."
-                                        )
-
-                                        messages = [
-                                            {"role": "system", "content": system_prompt},
-                                            {"role": "user", "content": user_prompt},
-                                        ]
-                                        chat_span.set_input(
-                                            {"messages": messages, "model": model_name}
-                                        )
-                                        resp = await create_fn(
-                                            model=model_name,
-                                            messages=messages,
-                                            temperature=temperature,
-                                        )
-                                        choices = getattr(resp, "choices", None) or (
-                                            resp.get("choices") if isinstance(resp, dict) else []
-                                        )
-                                        if choices:
-                                            first_choice = choices[0]
-                                            c_msg = getattr(first_choice, "message", None) or (
-                                                first_choice.get("message")
-                                                if isinstance(first_choice, dict)
-                                                else None
-                                            )
-                                            content = getattr(c_msg, "content", None) or (
-                                                c_msg.get("content")
-                                                if isinstance(c_msg, dict)
-                                                else None
-                                            )
-                                            if isinstance(content, str) and content.strip():
-                                                clean_content = re.sub(
-                                                    r"^```(?:latex|tex)?\s*|\s*```$",
-                                                    "",
-                                                    content.strip(),
-                                                    flags=re.IGNORECASE,
-                                                ).strip()
-                                                suggested_text = clean_content
-                                                chat_span.set_output(suggested_text)
-                                                extracted_cites = re.findall(
-                                                    r"\\cite[a-zA-Z]*\{([^}]+)\}", suggested_text
-                                                )
-                                                c_list: list[str] = []
-                                                for ec in extracted_cites:
-                                                    for item in ec.split(","):
-                                                        item = item.strip()
-                                                        if item and item not in c_list:
-                                                            c_list.append(item)
-                                                if c_list:
-                                                    citations = c_list
-                                                explanation = (
-                                                    f"Đã hoàn thiện nội dung học thuật ({action}) "
-                                                    f"bằng AI: '{effective_prompt[:40]}'."
-                                                )
-                                                confidence_score = 0.96
-                                                used_llm = True
-                                except Exception as exc:
-                                    logger.warning(
-                                        "draft_assist_llm_failed_fallback_template",
-                                        draft_id=str(draft_id),
-                                        error=str(exc),
+                                    client = create_async_openai_client(
+                                        api_key=effective_key,
+                                        base_url=getattr(settings, "OPENAI_BASE_URL", None),
                                     )
+                                except Exception as init_exc:
+                                    logger.warning(
+                                        "draft_assist_openai_client_init_failed",
+                                        draft_id=str(draft_id),
+                                        error=str(init_exc),
+                                    )
+                                    client = None
+
+                        if client is not None:
+
+                            def _get_configured_attr(obj: Any, attr: str) -> Any:
+                                if obj is None:
+                                    return None
+                                if isinstance(obj, Mock):
+                                    children = getattr(obj, "_mock_children", {})
+                                    if attr in children:
+                                        return children[attr]
+                                    obj_dict = getattr(obj, "__dict__", {})
+                                    if attr in obj_dict:
+                                        return obj_dict[attr]
+                                    return None
+                                return getattr(obj, attr, None)
+
+                            resp_obj = _get_configured_attr(client, "responses")
+                            resp_create = _get_configured_attr(resp_obj, "create")
+                            has_responses = bool(
+                                resp_obj is not None
+                                and (
+                                    resp_create is not None
+                                    if isinstance(resp_obj, Mock)
+                                    else callable(resp_create)
+                                )
+                            )
+
+                            create_chat_fn = None
+                            chat_obj = _get_configured_attr(client, "chat")
+                            comp_obj = _get_configured_attr(chat_obj, "completions")
+                            chat_create = _get_configured_attr(comp_obj, "create")
+                            if chat_create is not None and (
+                                isinstance(comp_obj, Mock) or callable(chat_create)
+                            ):
+                                create_chat_fn = chat_create
+                            else:
+                                legacy_chat_create = _get_configured_attr(
+                                    client, "chat_completions_create"
+                                )
+                                if legacy_chat_create is not None and (
+                                    isinstance(client, Mock) or callable(legacy_chat_create)
+                                ):
+                                    create_chat_fn = legacy_chat_create
+
+                            if has_responses or create_chat_fn is not None:
+                                system_prompt = (
+                                    "You are an expert academic LaTeX writing co-author. "
+                                    "Provide high-quality scholarly LaTeX prose strictly "
+                                    "adhering to academic standards and citation styles."
+                                )
+                                user_prompt = (
+                                    f"Action: {action}\n"
+                                    f"Instruction / Prompt: {effective_prompt}\n"
+                                    f"Section Title: {section_title or 'General'}\n"
+                                )
+                                if bib_keys:
+                                    user_prompt += (
+                                        "Available BibTeX keys in draft: "
+                                        + ", ".join(bib_keys[:30])
+                                        + "\n"
+                                    )
+                                if pre_context:
+                                    user_prompt += f"\nPre-context:\n{pre_context[-500:]}\n"
+                                if target_selection:
+                                    user_prompt += f"\nTarget selection:\n{target_selection}\n"
+                                if post_context:
+                                    user_prompt += f"\nPost-context:\n{post_context[:500]}\n"
+                                user_prompt += (
+                                    "\nReturn ONLY the LaTeX replacement or "
+                                    "continuation text without markdown fences."
+                                )
+
+                                with self.ai_tracing.generation(
+                                    name="writing.inline.assist",
+                                    model=effective_model,
+                                    prompt_ref=PromptRef.from_text(
+                                        "latex_inline_assist", system_prompt
+                                    ),
+                                    input={"action": action, "prompt": effective_prompt},
+                                    metadata={
+                                        "workspace": "writing",
+                                        "feature": "inline_assist",
+                                        "draft_id": str(draft_id),
+                                    },
+                                ) as chat_span:
+                                    try:
+                                        content: str | None = None
+                                        resp: Any = None
+                                        if has_responses:
+                                            resp_input = [
+                                                {"role": "developer", "content": system_prompt},
+                                                {"role": "user", "content": user_prompt},
+                                            ]
+                                            resp_kwargs: dict[str, Any] = {
+                                                "model": effective_model,
+                                                "input": resp_input,
+                                                "prompt_cache_key": (
+                                                    f"verischolar:assist:{draft_id}"
+                                                ),
+                                            }
+                                            reasoning_param = build_responses_reasoning_param(
+                                                effective_model, effective_effort
+                                            )
+                                            if reasoning_param is not None:
+                                                resp_kwargs["reasoning"] = reasoning_param
+                                            elif "temperature" in dispatch_params:
+                                                resp_kwargs["temperature"] = dispatch_params[
+                                                    "temperature"
+                                                ]
+                                            resp = await client.responses.create(**resp_kwargs)
+                                            content = getattr(resp, "output_text", None)
+                                            if not content and isinstance(resp, dict):
+                                                content = resp.get("output_text")
+                                            if not content:
+                                                output_items = (
+                                                    getattr(resp, "output", None)
+                                                    or (
+                                                        resp.get("output")
+                                                        if isinstance(resp, dict)
+                                                        else None
+                                                    )
+                                                    or []
+                                                )
+                                                text_parts: list[str] = []
+                                                for item in output_items:
+                                                    item_contents = (
+                                                        getattr(item, "content", None)
+                                                        or (
+                                                            item.get("content")
+                                                            if isinstance(item, dict)
+                                                            else None
+                                                        )
+                                                        or []
+                                                    )
+                                                    for part in item_contents:
+                                                        part_text = getattr(part, "text", None) or (
+                                                            part.get("text")
+                                                            if isinstance(part, dict)
+                                                            else None
+                                                        )
+                                                        if isinstance(part_text, str) and part_text:
+                                                            text_parts.append(part_text)
+                                                if text_parts:
+                                                    content = "".join(text_parts)
+                                        elif create_chat_fn is not None:
+                                            messages = [
+                                                {"role": "system", "content": system_prompt},
+                                                {"role": "user", "content": user_prompt},
+                                            ]
+                                            chat_kwargs: dict[str, Any] = {
+                                                "model": effective_model,
+                                                "messages": messages,
+                                                **dispatch_params,
+                                            }
+                                            resp = await create_chat_fn(**chat_kwargs)
+                                            choices = getattr(resp, "choices", None) or (
+                                                resp.get("choices")
+                                                if isinstance(resp, dict)
+                                                else []
+                                            )
+                                            if choices:
+                                                first_choice = choices[0]
+                                                c_msg = getattr(first_choice, "message", None) or (
+                                                    first_choice.get("message")
+                                                    if isinstance(first_choice, dict)
+                                                    else None
+                                                )
+                                                content = getattr(c_msg, "content", None) or (
+                                                    c_msg.get("content")
+                                                    if isinstance(c_msg, dict)
+                                                    else None
+                                                )
+
+                                        if resp is not None:
+                                            usage = extract_openai_usage(resp)
+                                            if hasattr(chat_span, "set_normalized_usage"):
+                                                chat_span.set_normalized_usage(usage)
+
+                                        if isinstance(content, str) and content.strip():
+                                            clean_content = re.sub(
+                                                r"^```(?:latex|tex)?\s*|\s*```$",
+                                                "",
+                                                content.strip(),
+                                                flags=re.IGNORECASE,
+                                            ).strip()
+                                            suggested_text = clean_content
+                                            chat_span.set_output(suggested_text)
+                                            extracted_cites = re.findall(
+                                                r"\\cite[a-zA-Z]*\{([^}]+)\}", suggested_text
+                                            )
+                                            c_list: list[str] = []
+                                            for ec in extracted_cites:
+                                                for item in ec.split(","):
+                                                    item = item.strip()
+                                                    if item and item not in c_list:
+                                                        c_list.append(item)
+                                            citations = c_list
+                                            explanation = (
+                                                f"Đã hoàn thiện nội dung học thuật ({action}) "
+                                                f"bằng AI: '{effective_prompt[:40]}'."
+                                            )
+                                            confidence_score = 0.96
+                                            used_llm = True
+                                    except Exception as exc:
+                                        if hasattr(chat_span, "record_exception"):
+                                            chat_span.record_exception(exc)
+                                        logger.warning(
+                                            "draft_assist_llm_failed_fallback_template",
+                                            draft_id=str(draft_id),
+                                            error=str(exc),
+                                        )
 
                         if not used_llm:
-                            # Deterministic fallback template
+                            if hasattr(root_trace, "mark_fallback"):
+                                root_trace.mark_fallback("offline_template")
+                            # Deterministic fallback grounded only in real draft BibTeX keys
+                            grounded_key = bib_keys[0] if bib_keys else None
                             if target_selection and target_selection.strip():
-                                citation_note = (
-                                    "As corroborated by recent studies "
-                                    r"\cite{vaswani2017attention}, "
-                                    "this approach achieves verifiable performance guarantees."
-                                )
+                                if grounded_key:
+                                    citation_note = (
+                                        "As corroborated by prior work "
+                                        f"\\cite{{{grounded_key}}}, "
+                                        "this formulation preserves empirical rigor."
+                                    )
+                                    citations = [grounded_key]
+                                else:
+                                    citation_note = (
+                                        "This formulation preserves technical clarity and "
+                                        "verifiable scholarly rigor."
+                                    )
                                 suggested_text = f"{target_selection.strip()}\n{citation_note}"
                                 explanation = (
                                     f"Đã chuẩn hóa và bổ sung lập luận học thuật ({action}) "
@@ -2024,11 +2854,18 @@ class DraftService:
                                 confidence_score = 0.95
                             else:
                                 title_text = section_title or effective_prompt[:30].title()
-                                ground_note = (
-                                    "Recent developments demonstrate superior factual grounding. "
-                                    r"Following \cite{vaswani2017attention}, we evaluate "
-                                    "evidence consistency."
-                                )
+                                if grounded_key:
+                                    ground_note = (
+                                        "Recent developments demonstrate strong empirical "
+                                        f"grounding. Following \\cite{{{grounded_key}}}, we "
+                                        "evaluate evidence consistency."
+                                    )
+                                    citations = [grounded_key]
+                                else:
+                                    ground_note = (
+                                        "Recent developments demonstrate strong empirical "
+                                        "grounding and verifiable evidence consistency."
+                                    )
                                 suggested_text = f"\\section{{{title_text}}}\n{ground_note}"
                                 explanation = (
                                     f"Đã sinh nội dung học thuật ({action}) "

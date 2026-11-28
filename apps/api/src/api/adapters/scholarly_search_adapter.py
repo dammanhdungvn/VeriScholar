@@ -13,7 +13,7 @@ from uuid import UUID
 
 import httpx
 import structlog
-from api.services.ai_tracing_service import AITracingService, pseudonymize_user_id
+from api.services.ai_tracing_service import AITracingService
 from api.services.query_decomposer import QueryDecomposer
 from core.domain.entities.reference import ResolvedAcademicReference
 from core.ports.scholarly_search import IScholarlySearchPort, ScholarlyPaperSearchResult
@@ -225,7 +225,9 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
         catalog_store: IAcademicCatalogStore | None = None,
     ) -> None:
         self.timeout_seconds = timeout_seconds
-        self.ai_tracing = ai_tracing or AITracingService()
+        from api.services.ai_tracing_service import get_ai_tracing_service
+
+        self.ai_tracing = ai_tracing or get_ai_tracing_service()
         self.catalog_store = catalog_store
         _SEARCH_CACHE.clear()
         if exa_api_key is not _UNSET:
@@ -931,8 +933,10 @@ class ScholarlySearchAdapter(IScholarlySearchPort):
         with self.ai_tracing.trace(
             name="discovery_search",
             session_id=session_id,
-            user_id=pseudonymize_user_id(user_id),
+            user_id=user_id,
             metadata={
+                "workspace": "discovery",
+                "feature": "scholarly_search",
                 "limit": limit,
                 "is_peer_reviewed_only": is_peer_reviewed_only,
             },

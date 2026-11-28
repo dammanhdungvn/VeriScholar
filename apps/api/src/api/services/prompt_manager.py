@@ -33,6 +33,7 @@ class CompiledPrompt:
     user_prompt: str | None
     model_params: dict[str, Any]
     source: Literal["langfuse", "local_yaml"]
+    prompt_obj: Any = None
 
 
 class PromptManager:
@@ -66,7 +67,7 @@ class PromptManager:
             self._langfuse_client = self._init_langfuse_client()
 
     def _init_langfuse_client(self) -> Any:
-        """Initialize Langfuse client if credentials exist and environment is not test."""
+        """Reuse the shared singleton Langfuse client from AITracingService."""
         has_credentials = bool(settings.LANGFUSE_PUBLIC_KEY and settings.LANGFUSE_SECRET_KEY)
         is_not_test = settings.ENVIRONMENT != "test"
 
@@ -74,22 +75,11 @@ class PromptManager:
             return None
 
         try:
-            from langfuse import Langfuse
+            from api.services.ai_tracing_service import get_ai_tracing_service
 
-            secret_key = (
-                settings.LANGFUSE_SECRET_KEY.get_secret_value()
-                if hasattr(settings.LANGFUSE_SECRET_KEY, "get_secret_value")
-                else str(settings.LANGFUSE_SECRET_KEY)
-            )
-            client = Langfuse(
-                public_key=settings.LANGFUSE_PUBLIC_KEY,
-                secret_key=secret_key,
-                host=settings.LANGFUSE_HOST,
-            )
-            logger.info("Langfuse prompt client initialized successfully")
-            return client
+            return get_ai_tracing_service().client
         except Exception as exc:
-            logger.warning("Failed to initialize Langfuse client: %s", exc)
+            logger.warning("Failed to resolve shared Langfuse client: %s", exc)
             return None
 
     def _langfuse_available(self) -> bool:
@@ -170,6 +160,7 @@ class PromptManager:
             user_prompt=user_prompt,
             model_params=model_params,
             source="langfuse",
+            prompt_obj=prompt,
         )
 
     def _load_from_local_yaml(

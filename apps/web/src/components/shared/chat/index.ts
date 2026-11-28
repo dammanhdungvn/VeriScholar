@@ -1,4 +1,10 @@
 export {
+  ContextualRecentChats,
+  type RecentChatItem,
+  type ContextualRecentChatsProps,
+} from "./ContextualRecentChats";
+
+export {
   UnifiedAssistantEmptyState,
   DEFAULT_ASSISTANT_PROMPTS,
   type PromptHint,
@@ -7,10 +13,16 @@ export {
 
 export {
   UnifiedAssistantMessageList,
+  type SourceAttributionItem,
   type UnifiedChatMessage,
   type UnifiedChatMessageToolCall,
   type UnifiedAssistantMessageListProps,
 } from "./UnifiedAssistantMessageList";
+
+export {
+  SourceAttributionsStrip,
+  type SourceAttributionsStripProps,
+} from "./SourceAttributionsStrip";
 
 export {
   UnifiedAssistantComposer,
@@ -52,4 +64,46 @@ export {
   type ComposerMentionItem,
   type ComposerCommandMenuProps,
 } from "./ComposerCommandMenu";
+
+export {
+  stripCitationMarkupForCopy,
+  findPrecedingUserPrompt,
+} from "./copy-utils";
+
+export {
+  FeedbackModal,
+  type FeedbackModalProps,
+  type FeedbackModalSubmitPayload,
+} from "./FeedbackModal";
+
+export {
+  MessageActionBar,
+  isUnpersistedClientMessageId,
+  type MessageActionBarProps,
+} from "./MessageActionBar";
+
+export {
+  FollowUpSuggestionsBar,
+  type FollowUpSuggestionsBarProps,
+} from "./FollowUpSuggestionsBar";
+
+export {
+  QuoteChipsBar,
+  MAX_QUEUED_QUOTES,
+  buildQuoteDedupeKey,
+  appendQueuedQuote,
+  normalizeQuotesMetadata,
+  formatReadingQuoteSourceLabel,
+  formatWritingQuoteSourceLabel,
+  type QueuedQuoteItem,
+  type QuoteChipsBarProps,
+} from "./QuoteChipsBar";
+
+export {
+  AttachmentChipsBar,
+  type AttachmentChipsBarProps,
+} from "./AttachmentChipsBar";
+
+
+
 

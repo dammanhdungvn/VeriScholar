@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
+import { useShallow } from "zustand/react/shallow";
 import { WritingWorkspace } from "./WritingWorkspace";
 import { PaperProjectsShelf } from "./PaperProjectsShelf";
 import { useWritingStore } from "../stores/useWritingStore";
@@ -10,7 +11,12 @@ import { useDashboardSessions } from "@/features/dashboard/hooks/useDashboardSes
 
 export function WritingPage() {
   const { draftId } = useParams<{ draftId?: string }>();
-  const { setDraft, activeDraftId } = useWritingStore();
+  const { setDraft, activeDraftId } = useWritingStore(
+    useShallow((s) => ({
+      setDraft: s.setDraft,
+      activeDraftId: s.activeDraftId,
+    }))
+  );
   const { sessions } = useDashboardSessions();
   const [loading, setLoading] = useState(true);
 

@@ -178,7 +178,7 @@ export function WorkspaceThreadSwitcher({
           )}
           <span className="truncate flex-1 text-left">{displayTitle}</span>
           {messageCount > 0 && (
-            <span className="shrink-0 px-1.5 py-0.2 rounded-full text-3xs font-mono bg-black/5 dark:bg-white/10 text-muted dark:text-zinc-400">
+            <span className="shrink-0 px-1.5 py-0.2 rounded-full text-3xs font-sans tabular-nums bg-black/5 dark:bg-white/10 text-muted dark:text-zinc-400">
               {messageCount}
             </span>
           )}
@@ -212,7 +212,7 @@ export function WorkspaceThreadSwitcher({
           </div>
 
           {/* Thread List Header */}
-          <div className="px-2.5 py-1 text-3xs font-semibold uppercase tracking-wider text-muted dark:text-zinc-500 font-mono">
+          <div className="px-2.5 py-1 text-3xs font-semibold uppercase tracking-wider text-muted dark:text-zinc-500 font-sans tabular-nums">
             Chat History ({threads.length})
           </div>
 
@@ -307,7 +307,7 @@ export function WorkspaceThreadSwitcher({
                           <Clock className="w-3 h-3 text-muted dark:text-zinc-500 shrink-0 mt-0.5 group-hover:text-coral-500" />
                           <div className="min-w-0 flex-1">
                             <div className="truncate">{t.title}</div>
-                            <div className="flex items-center gap-1 text-[10px] font-mono text-muted dark:text-zinc-500 truncate">
+                            <div className="flex items-center gap-1 text-[10px] font-sans tabular-nums text-muted dark:text-zinc-500 truncate">
                               <span>{msgLabel}</span>
                               {relativeTime && (
                                 <>

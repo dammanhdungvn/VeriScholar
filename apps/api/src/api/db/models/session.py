@@ -19,9 +19,12 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 
+JSONType = JSONB().with_variant(JSON(), "sqlite")
+
 if TYPE_CHECKING:
     from api.db.models.draft_message import DraftMessageModel
     from api.db.models.graph_message import GraphMessageModel
+    from api.db.models.study import StudyMessageModel
 
 
 class ResearchSessionModel(IdentifiableTimestampedModel):
@@ -62,6 +65,13 @@ class ResearchSessionModel(IdentifiableTimestampedModel):
     folder_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("folders.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    memory_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    memory_summary_turn_count: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default="0",
+        nullable=False,
+    )
 
     draft_messages: Mapped[list["DraftMessageModel"]] = relationship(
         "DraftMessageModel",
@@ -73,10 +83,15 @@ class ResearchSessionModel(IdentifiableTimestampedModel):
         foreign_keys="GraphMessageModel.thread_id",
         cascade="all, delete-orphan",
     )
+    study_messages: Mapped[list["StudyMessageModel"]] = relationship(
+        "StudyMessageModel",
+        foreign_keys="StudyMessageModel.thread_id",
+        cascade="all, delete-orphan",
+    )
 
     __table_args__ = (
         CheckConstraint(
-            "workspace_type IN ('reading', 'writing', 'graph')",
+            "workspace_type IN ('reading', 'writing', 'graph', 'notes')",
             name="ck_research_sessions_workspace_type",
         ),
         Index("idx_sessions_user_archived", "user_id", "is_archived", "updated_at"),
@@ -92,6 +107,8 @@ class ResearchSessionModel(IdentifiableTimestampedModel):
     def __init__(self, **kwargs: Any) -> None:
         if "workspace_type" not in kwargs:
             kwargs["workspace_type"] = "reading"
+        if "memory_summary_turn_count" not in kwargs:
+            kwargs["memory_summary_turn_count"] = 0
         super().__init__(**kwargs)
 
 
@@ -117,6 +134,40 @@ class SessionDocumentModel(Base):
     )
 
 
+class SessionThreadModel(IdentifiableTimestampedModel):
+    """Conversation sub-thread within a Reading Project session."""
+
+    __tablename__ = "session_threads"
+
+    session_id: Mapped[UUID] = mapped_column(
+        ForeignKey("research_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+        default="New Chat",
+    )
+    memory_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    memory_summary_turn_count: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default="0",
+        nullable=False,
+    )
+
+    __table_args__ = (
+        Index("idx_session_threads_session_updated", "session_id", "updated_at"),
+        Index("idx_session_threads_user_session", "user_id", "session_id"),
+    )
+
+
 class SessionTurnModel(Base):
     """1NF atomic research session Q&A turn."""
 
@@ -136,6 +187,11 @@ class SessionTurnModel(Base):
         nullable=False,
         index=True,
     )
+    thread_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("session_threads.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     question: Mapped[str] = mapped_column(Text, nullable=False)
     answer: Mapped[str] = mapped_column(Text, nullable=False)
     citations: Mapped[list[dict[str, Any]]] = mapped_column(
@@ -152,6 +208,11 @@ class SessionTurnModel(Base):
         nullable=False,
     )
     trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    quotes_metadata: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONType, nullable=True)
+    attachments_metadata: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONType, nullable=True
+    )
+    follow_up_suggestions: Mapped[list[str] | None] = mapped_column(JSONType, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -161,4 +222,5 @@ class SessionTurnModel(Base):
     __table_args__ = (
         Index("idx_session_turns_user_session", "user_id", "session_id"),
         Index("idx_session_turns_session_created", "session_id", "created_at"),
+        Index("idx_session_turns_thread_created", "thread_id", "created_at"),
     )

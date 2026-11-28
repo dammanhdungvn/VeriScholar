@@ -1,6 +1,12 @@
 /**
  * TypeScript Interfaces and Types for Academic Writing & LaTeX Compilation (Module 2).
  */
+import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
+import type {
+  QueuedQuoteItem,
+  SourceAttributionItem,
+} from "@/components/shared/chat";
+import type { UploadedAttachmentItem } from "@/features/attachments/api/attachmentsApi";
 
 export type DraftFormat = "latex" | "markdown";
 
@@ -214,7 +220,12 @@ export interface DraftMessageItem {
   thoughtDurationSeconds?: number;
   worked_seconds?: number | null;
   workedSeconds?: number;
+  source_attributions?: SourceAttributionItem[] | null;
+  follow_up_suggestions?: string[] | null;
+  quotes_metadata?: QueuedQuoteItem[] | null;
+  attachments_metadata?: UploadedAttachmentItem[] | null;
   created_at: string;
+  feedback?: FeedbackSummary | null;
 }
 
 // =============================================================================

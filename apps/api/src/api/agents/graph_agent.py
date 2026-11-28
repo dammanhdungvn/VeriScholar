@@ -23,6 +23,10 @@ from api.core.config import (
     resolve_openai_model,
     settings,
 )
+from api.services.feedback_service import (
+    FeedbackContextPayload,
+    build_retry_system_directive,
+)
 from api.services.skill_manager import SkillManagerService, get_skill_manager
 
 if TYPE_CHECKING:
@@ -62,6 +66,16 @@ def _extract_args(item: Any) -> str:
     return ""
 
 
+def _is_real_openai_client(client: Any) -> bool:
+    """Return True when client is an openai.AsyncOpenAI instance (or subclass)."""
+    try:
+        import openai
+
+        return isinstance(client, openai.AsyncOpenAI)
+    except Exception:
+        return False
+
+
 DEFAULT_GRAPH_AGENT_SYSTEM = (
     "You are VeriScholar's autonomous Graph & Knowledge Exploration AI Research Assistant.\n"
     "You assist scholars in exploring literature networks, synthesizing multi-paper concepts, "
@@ -70,16 +84,30 @@ DEFAULT_GRAPH_AGENT_SYSTEM = (
     "You have specialized research tools:\n"
     "- `search_knowledge_graph(query, mode)`: Search scholar's personal knowledge graph using "
     "hybrid vector & graph traversal.\n"
+    "- `search_formula_in_graph(query, latex_expression)`: Search formulas, equations, and "
+    "mathematical expressions in the personal knowledge graph and library papers, resolving parent "
+    "`Paper` nodes and supporting chunks.\n"
     "- `spotlight_canvas_subgraph(node_ids, edge_ids, path_order)`: Spotlight nodes and paths "
     "on the D3 force canvas, dimming unrelated papers to 15% opacity and auto-fitting camera.\n"
-    "- `search_academic_web_arxiv(query)`: Search external academic literature on arXiv when "
-    "seminal papers are missing from the graph.\n\n"
-    "WORKFLOW & COGNITIVE GUIDELINES:\n"
-    "1. When asked broad or historical questions, trace the conceptual evolution and call "
-    "`spotlight_canvas_subgraph` with the chronological `path_order`.\n"
-    "2. If foundational or missing papers are needed, use `search_academic_web_arxiv` to discover "
-    "candidate papers for library import.\n"
-    "3. Synthesize unified scholarly narratives rather than disjointed bullet lists.\n"
+    "- `search_academic_web_arxiv(query)`: Search external academic literature on arXiv ONLY "
+    "when `search_knowledge_graph` and `search_formula_in_graph` return 0 relevant nodes and 0 "
+    "evidence chunks.\n\n"
+    "TIERED GROUNDING & WORKFLOW GUIDELINES:\n"
+    "1. TIER 1 FIRST (Personal Knowledge Graph): ALWAYS call `search_knowledge_graph` (or "
+    "`search_formula_in_graph` for equations/formulas) first. If personal graph search returns "
+    "relevant nodes or evidence chunks, ground your answer exclusively in those library hits and "
+    "DO NOT call `search_academic_web_arxiv` or `search_arxiv`.\n"
+    "2. 2-STEP FORMULA SEARCH PIPELINE: When a user uploads a formula/equation image or asks "
+    "about an equation/formula, FIRST decode/extract the formula into normalized LaTeX and "
+    "mathematical symbols (Step 1), then call `search_formula_in_graph(query, latex_expression)` "
+    "(Step 2) and call `spotlight_canvas_subgraph` on the resolved parent `Paper` node IDs!\n"
+    "3. TIER 2 FALLBACK (ArXiv Live Cold-Start): ONLY call `search_academic_web_arxiv` when "
+    "Tier 1 returns 0 relevant nodes/chunks. When falling back, transparently "
+    'state: "No matching papers found in your personal library — searching ArXiv Live..."\n'
+    "4. When asked broad or historical questions with library hits, trace the conceptual "
+    "evolution and call `spotlight_canvas_subgraph` with the chronological `path_order`.\n"
+    "5. Synthesize unified scholarly narratives rather than disjointed bullet lists, and NEVER "
+    "fabricate citations, paper titles, arXiv IDs, or empirical claims.\n"
 )
 
 
@@ -157,6 +185,35 @@ CHAT_COMPLETIONS_GRAPH_TOOLS: list[dict[str, Any]] = [
                         "type": "string",
                         "enum": ["hybrid", "local", "global", "wiki"],
                         "description": "Retrieval mode (default: hybrid).",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_formula_in_graph",
+            "description": (
+                "Search mathematical formulas, equations, and LaTeX expressions across the "
+                "scholar's personal knowledge graph and library papers, resolving parent Paper "
+                "nodes and supporting evidence chunks."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": (
+                            "Natural language or symbolic description of the formula or equation."
+                        ),
+                    },
+                    "latex_expression": {
+                        "type": "string",
+                        "description": (
+                            "Optional normalized LaTeX expression decoded from text or an image."
+                        ),
                     },
                 },
                 "required": ["query"],
@@ -263,6 +320,7 @@ class GraphAgent:
         graph_rag_service: GraphRAGService | Any | None = None,
         openai_client: Any | None = None,
         skill_manager: SkillManagerService | None = None,
+        ai_tracing: Any | None = None,
         model: str | None = None,
         reasoning_effort: str | None = None,
         max_react_turns: int = 6,
@@ -270,32 +328,202 @@ class GraphAgent:
         self.graph_rag_service = graph_rag_service
         self.openai_client = openai_client
         self.skill_manager = skill_manager if skill_manager is not None else get_skill_manager()
+        self.ai_tracing = ai_tracing
         self.model = resolve_openai_model(model)
         self.reasoning_effort = reasoning_effort
         self.max_react_turns = max_react_turns
 
-    def build_system_instructions(self) -> str:
+    def build_system_instructions(self, retry_directive: str | None = None) -> str:
         """Combine base system prompt with specialized literature synthesis skills."""
         skills_text = self.skill_manager.get_skills_for_task("graph")
-        if skills_text:
-            return f"{DEFAULT_GRAPH_AGENT_SYSTEM}\n\n{skills_text}"
-        return DEFAULT_GRAPH_AGENT_SYSTEM
+        base = (
+            f"{DEFAULT_GRAPH_AGENT_SYSTEM}\n\n{skills_text}"
+            if skills_text
+            else DEFAULT_GRAPH_AGENT_SYSTEM
+        )
+        if retry_directive:
+            return f"{base}\n\n{retry_directive}"
+        return base
 
-    def get_responses_tool_definitions(self) -> list[dict[str, Any]]:
+    _FOLDER_SCOPED_OMITTED_TOOLS: frozenset[str] = frozenset(
+        {"search_academic_web_arxiv", "search_arxiv"}
+    )
+
+    def get_responses_tool_definitions(
+        self, folder_id: UUID | str | None = None
+    ) -> list[dict[str, Any]]:
         """Return OpenAI tool schemas conforming to flat Responses API format."""
+        if folder_id is not None:
+            return [
+                t
+                for t in RESPONSES_GRAPH_TOOLS
+                if t.get("name") not in self._FOLDER_SCOPED_OMITTED_TOOLS
+            ]
         return RESPONSES_GRAPH_TOOLS
 
-    def get_chat_completions_tool_definitions(self) -> list[dict[str, Any]]:
+    def get_chat_completions_tool_definitions(
+        self, folder_id: UUID | str | None = None
+    ) -> list[dict[str, Any]]:
         """Return OpenAI tool schemas conforming to nested Chat Completions format."""
+        if folder_id is not None:
+            return [
+                t
+                for t in CHAT_COMPLETIONS_GRAPH_TOOLS
+                if t.get("function", {}).get("name") not in self._FOLDER_SCOPED_OMITTED_TOOLS
+            ]
         return CHAT_COMPLETIONS_GRAPH_TOOLS
 
-    def get_openai_tool_definitions(self, flat: bool = True) -> list[dict[str, Any]]:
+    def get_openai_tool_definitions(
+        self, flat: bool = True, folder_id: UUID | str | None = None
+    ) -> list[dict[str, Any]]:
         """Return OpenAI tool schemas (flat by default for Responses API)."""
         return (
-            self.get_responses_tool_definitions()
+            self.get_responses_tool_definitions(folder_id=folder_id)
             if flat
-            else self.get_chat_completions_tool_definitions()
+            else self.get_chat_completions_tool_definitions(folder_id=folder_id)
         )
+
+    @staticmethod
+    def _normalize_graph_search_result(
+        raw: Any,
+        query: str,
+        mode: str,
+    ) -> dict[str, Any]:
+        """Normalize query_graph response into concise nodes, edges, and top evidence chunks."""
+        if not isinstance(raw, dict):
+            return {
+                "status": "success",
+                "query": query,
+                "mode_used": mode,
+                "answer": "",
+                "subgraph": {"nodes": [], "edges": []},
+                "nodes": [],
+                "edges": [],
+                "evidence_chunks": [],
+            }
+
+        subgraph = raw.get("subgraph") if isinstance(raw.get("subgraph"), dict) else {}
+        raw_nodes = subgraph.get("nodes") if isinstance(subgraph.get("nodes"), list) else []
+        raw_edges = subgraph.get("edges") if isinstance(subgraph.get("edges"), list) else []
+        raw_evidence = raw.get("evidence_chunks")
+        if not isinstance(raw_evidence, list):
+            raw_evidence = (
+                subgraph.get("evidence") if isinstance(subgraph.get("evidence"), list) else []
+            )
+
+        norm_nodes: list[dict[str, Any]] = []
+        node_name_by_id: dict[str, str] = {}
+        doc_title_by_id: dict[str, str] = {}
+        for n in raw_nodes:
+            if not isinstance(n, dict):
+                continue
+            meta = n.get("metadata") if isinstance(n.get("metadata"), dict) else {}
+            doc_id = n.get("document_id") or meta.get("document_id") or meta.get("paper_id")
+            node_type = n.get("type")
+            paper_id = (
+                meta.get("paper_id")
+                or n.get("paper_id")
+                or (doc_id if str(node_type or "").lower() == "paper" else None)
+            )
+            norm_meta = dict(meta)
+            if doc_id and "document_id" not in norm_meta:
+                norm_meta["document_id"] = doc_id
+            if paper_id and "paper_id" not in norm_meta:
+                norm_meta["paper_id"] = paper_id
+            for extra_key in (
+                "year",
+                "publication_year",
+                "authors",
+                "title",
+                "arxiv_id",
+                "score",
+                "similarity",
+            ):
+                if extra_key in n and n[extra_key] is not None and extra_key not in norm_meta:
+                    norm_meta[extra_key] = n[extra_key]
+
+            node_name = str(n.get("name") or n.get("label") or "")
+            node_id = str(n.get("id") or "")
+            if node_id and node_name:
+                node_name_by_id[node_id] = node_name
+            if str(node_type or "").lower() == "paper" and doc_id and node_name:
+                doc_title_by_id[str(doc_id)] = node_name
+
+            entry: dict[str, Any] = {
+                "id": n.get("id"),
+                "document_id": doc_id,
+                "paper_id": paper_id,
+                "type": node_type,
+                "name": node_name,
+                "role": n.get("role"),
+                "metadata": norm_meta,
+            }
+            if n.get("description"):
+                entry["description"] = str(n["description"])[:400]
+            norm_nodes.append(entry)
+
+        norm_edges: list[dict[str, Any]] = []
+        for e in raw_edges:
+            if not isinstance(e, dict):
+                continue
+            src_id = str(e.get("source") or "")
+            tgt_id = str(e.get("target") or "")
+            edge_entry: dict[str, Any] = {
+                "id": e.get("id"),
+                "source": e.get("source"),
+                "target": e.get("target"),
+                "type": e.get("type") or e.get("relation") or e.get("relationship"),
+            }
+            if src_id in node_name_by_id:
+                edge_entry["source_name"] = node_name_by_id[src_id]
+            if tgt_id in node_name_by_id:
+                edge_entry["target_name"] = node_name_by_id[tgt_id]
+            norm_edges.append(edge_entry)
+
+        norm_evidence: list[dict[str, Any]] = []
+        for ev in raw_evidence[:12]:
+            if not isinstance(ev, dict):
+                continue
+            ev_doc_id = ev.get("document_id")
+            ev_doc_title = (
+                ev.get("document_title")
+                or ev.get("title")
+                or (doc_title_by_id.get(str(ev_doc_id)) if ev_doc_id else None)
+            )
+            ev_entry: dict[str, Any] = {
+                "document_id": ev_doc_id,
+                "page_number": ev.get("page_number"),
+                "chunk_text": str(
+                    ev.get("chunk_text") or ev.get("content") or ev.get("excerpt") or ""
+                )[:600],
+            }
+            if ev.get("chunk_id") or ev.get("id"):
+                ev_entry["chunk_id"] = ev.get("chunk_id") or ev.get("id")
+            if ev_doc_title:
+                ev_entry["document_title"] = ev_doc_title
+            if ev.get("score") is not None or ev.get("similarity") is not None:
+                ev_entry["score"] = (
+                    ev.get("score") if ev.get("score") is not None else ev.get("similarity")
+                )
+            norm_evidence.append(ev_entry)
+
+        return {
+            "status": raw.get("status", "success"),
+            "query": query,
+            "mode_used": raw.get("mode_used", mode),
+            "answer": raw.get("answer", ""),
+            "subgraph": {
+                "nodes": norm_nodes,
+                "edges": norm_edges,
+            },
+            "nodes": norm_nodes,
+            "edges": norm_edges,
+            "evidence_chunks": norm_evidence,
+            "spotlight_instruction": (
+                "When calling spotlight_canvas_subgraph, use resolved Paper node `id`, "
+                "`paper_id`, or `document_id` values so the canvas highlights matching papers."
+            ),
+        }
 
     async def search_knowledge_graph(
         self,
@@ -318,6 +546,9 @@ class GraphAgent:
         if service is not None:
             try:
                 sig = inspect.signature(service.query_graph)
+                has_var_kw = any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                )
                 kwargs: dict[str, Any] = {"query": query, "mode": mode}
                 if "db" in sig.parameters and db is not None:
                     kwargs["db"] = db
@@ -325,8 +556,11 @@ class GraphAgent:
                     kwargs["user_id"] = user_id
                 if "folder_id" in sig.parameters and folder_id is not None:
                     kwargs["folder_id"] = folder_id
+                if "synthesize" in sig.parameters or has_var_kw:
+                    kwargs["synthesize"] = False
 
-                return await service.query_graph(**kwargs)
+                raw_res = await service.query_graph(**kwargs)
+                return self._normalize_graph_search_result(raw_res, query=query, mode=mode)
             except Exception as exc:
                 logger.warning("graph_rag_query_failed", query=query, error=str(exc))
 
@@ -335,7 +569,53 @@ class GraphAgent:
             "query": query,
             "mode": mode,
             "subgraph": {"nodes": [], "edges": []},
+            "nodes": [],
+            "edges": [],
+            "evidence_chunks": [],
             "answer": f"Retrieved knowledge graph entities for '{query}' in {mode} mode.",
+        }
+
+    async def search_formula_in_graph(
+        self,
+        query: str,
+        latex_expression: str | None = None,
+        db: Any = None,
+        user_id: Any = None,
+        folder_id: Any = None,
+    ) -> dict[str, Any]:
+        """Search formulas in the knowledge graph and resolve parent Paper nodes."""
+        service = self.graph_rag_service
+        if service is None and db is not None:
+            try:
+                from api.services.graph_rag_service import GraphRAGService
+
+                service = GraphRAGService()
+            except Exception:
+                service = None
+
+        if service is not None and hasattr(service, "search_formulas"):
+            try:
+                sig = inspect.signature(service.search_formulas)
+                kwargs: dict[str, Any] = {"query": query}
+                if "latex_query" in sig.parameters:
+                    kwargs["latex_query"] = latex_expression
+                if "db" in sig.parameters and db is not None:
+                    kwargs["db"] = db
+                if "user_id" in sig.parameters and user_id is not None:
+                    kwargs["user_id"] = user_id
+                if "folder_id" in sig.parameters and folder_id is not None:
+                    kwargs["folder_id"] = folder_id
+                return await service.search_formulas(**kwargs)
+            except Exception as exc:
+                logger.warning("graph_formula_search_failed", query=query, error=str(exc))
+
+        return {
+            "status": "success",
+            "query": query,
+            "latex_query": latex_expression,
+            "formulas": [],
+            "papers": [],
+            "evidence_chunks": [],
         }
 
     async def spotlight_canvas_subgraph(
@@ -360,6 +640,7 @@ class GraphAgent:
         """Search arXiv and scholarly sources for paper candidates to import."""
         try:
             from api.adapters.scholarly_search_adapter import ScholarlySearchAdapter
+            from api.services.source_attribution_helper import build_bibtex_key_and_entry
 
             adapter = ScholarlySearchAdapter()
             results = await asyncio.wait_for(
@@ -368,16 +649,30 @@ class GraphAgent:
             )
             papers = []
             for p in results:
+                title = getattr(p, "title", "") or ""
+                authors = getattr(p, "authors", []) or []
+                year = getattr(p, "publication_year", None)
+                arxiv_id = getattr(p, "arxiv_id", None)
+                doi = getattr(p, "doi", None)
+                bibtex_key, bibtex_entry = build_bibtex_key_and_entry(
+                    title=title,
+                    authors=authors,
+                    year=year,
+                    fallback_id=str(arxiv_id or doi or "arxiv"),
+                    arxiv_id=str(arxiv_id) if arxiv_id else None,
+                )
                 papers.append(
                     {
-                        "title": getattr(p, "title", ""),
-                        "authors": getattr(p, "authors", []),
-                        "publication_year": getattr(p, "publication_year", None),
-                        "arxiv_id": getattr(p, "arxiv_id", None),
-                        "doi": getattr(p, "doi", None),
+                        "title": title,
+                        "authors": authors,
+                        "publication_year": year,
+                        "arxiv_id": arxiv_id,
+                        "doi": doi,
                         "abstract": getattr(p, "abstract", None),
                         "pdf_url": getattr(p, "pdf_url", None),
                         "venue": getattr(p, "venue", None),
+                        "bibtex_key": bibtex_key,
+                        "bibtex_entry": bibtex_entry,
                     }
                 )
             return {
@@ -418,6 +713,11 @@ class GraphAgent:
         model: str | None = None,
         reasoning_effort: str | None = None,
         db: Any = None,
+        retry_directive: str | None = None,
+        feedback_context: FeedbackContextPayload | None = None,
+        current_turn_images: list[dict[str, Any]] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
+        memory_bundle: Any | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute ReAct synthesis turns yielding SSE events for canvas navigation."""
         client = self.openai_client
@@ -433,17 +733,23 @@ class GraphAgent:
                 client = LocalMockOpenAIClient()
             else:
                 try:
-                    from openai import AsyncOpenAI
+                    from api.services.openai_client_factory import create_async_openai_client
 
                     base_url = getattr(settings, "OPENAI_BASE_URL", None)
-                    client = AsyncOpenAI(api_key=str(effective_key or ""), base_url=base_url)
+                    client = create_async_openai_client(
+                        api_key=str(effective_key or ""),
+                        base_url=base_url,
+                    )
                 except Exception as init_exc:
                     logger.warning("failed_to_initialize_openai_client", error=str(init_exc))
                     client = None
 
         canonical_model = resolve_openai_model(model or self.model)
         effective_reasoning = reasoning_effort or self.reasoning_effort
-        instructions = self.build_system_instructions()
+        effective_retry_directive = retry_directive or build_retry_system_directive(
+            feedback_context
+        )
+        static_instructions = self.build_system_instructions()
 
         use_responses = bool(
             client is not None
@@ -459,10 +765,14 @@ class GraphAgent:
                     message=message,
                     conversation_history=conversation_history,
                     folder_id=folder_id,
-                    instructions=instructions,
+                    instructions=static_instructions,
                     canonical_model=canonical_model,
                     effective_reasoning=effective_reasoning,
                     db=db,
+                    retry_directive=effective_retry_directive,
+                    current_turn_images=current_turn_images,
+                    quotes=quotes,
+                    memory_bundle=memory_bundle,
                 ):
                     yield ev
                 return
@@ -480,16 +790,22 @@ class GraphAgent:
                 else:
                     raise exc
 
+        fallback_instructions = self.build_system_instructions(
+            retry_directive=effective_retry_directive
+        )
         async for ev in self._run_chat_completions_loop(
             client=client,
             user_id=user_id,
             message=message,
             conversation_history=conversation_history,
             folder_id=folder_id,
-            instructions=instructions,
+            instructions=fallback_instructions,
             canonical_model=canonical_model,
             effective_reasoning=effective_reasoning,
             db=db,
+            current_turn_images=current_turn_images,
+            quotes=quotes,
+            memory_bundle=memory_bundle,
         ):
             yield ev
 
@@ -514,6 +830,9 @@ class GraphAgent:
                 if query
                 else "Searched knowledge graph"
             )
+            return {"group": "explore", "kind": "search", "title": title}
+        if tool_name == "search_formula_in_graph":
+            title = f'Searched formulas for "{query[:60]}"' if query else "Searched graph formulas"
             return {"group": "explore", "kind": "search", "title": title}
         if tool_name in ("search_academic_web_arxiv", "search_arxiv"):
             title = (
@@ -542,6 +861,10 @@ class GraphAgent:
             subgraph = tool_res.get("subgraph")
             if isinstance(subgraph, dict) and isinstance(subgraph.get("nodes"), list):
                 matches_count = len(subgraph["nodes"])
+            elif tool_name == "search_formula_in_graph" and isinstance(
+                tool_res.get("papers"), list
+            ):
+                matches_count = len(tool_res["papers"])
             elif isinstance(tool_res.get("papers"), list):
                 matches_count = len(tool_res["papers"])
             elif isinstance(tool_res.get("results"), list):
@@ -563,6 +886,10 @@ class GraphAgent:
                     output_summary = f"Found {matches_count} nodes"
                 elif tool_res.get("answer"):
                     output_summary = str(tool_res["answer"])[:200]
+            elif tool_name == "search_formula_in_graph":
+                f_count = len(tool_res.get("formulas") or [])
+                p_count = len(tool_res.get("papers") or [])
+                output_summary = f"Found {f_count} formulas across {p_count} papers"
             elif tool_name in ("search_academic_web_arxiv", "search_arxiv"):
                 if matches_count is not None:
                     output_summary = f"Found {matches_count} papers"
@@ -614,19 +941,49 @@ class GraphAgent:
 
         t0 = time.perf_counter()
         is_error = False
-        try:
-            tool_res = await self._execute_tool(
-                name=t_name,
-                args=t_args,
-                user_id=user_id,
-                folder_id=folder_id,
-                db=db,
-            )
-            if isinstance(tool_res, dict) and tool_res.get("status") == "error":
+        from api.services.ai_tracing_service import (
+            QC_STAGE_4_GENERATE_ANSWER,
+            classify_ai_pipeline_error,
+            get_ai_tracing_service,
+        )
+
+        tracer = getattr(self, "ai_tracing", None) or get_ai_tracing_service()
+        with tracer.tool(
+            name=f"tool.{t_name}",
+            input=t_args,
+            metadata={"workspace": "graph", "feature": "graph_agent", "tool_name": t_name},
+        ) as tool_span:
+            try:
+                tool_res = await self._execute_tool(
+                    name=t_name,
+                    args=t_args,
+                    user_id=user_id,
+                    folder_id=folder_id,
+                    db=db,
+                )
+                if isinstance(tool_res, dict) and tool_res.get("status") == "error":
+                    is_error = True
+                    tool_err = str(
+                        tool_res.get("error") or tool_res.get("message") or f"Tool {t_name} failed"
+                    )
+                    diag = classify_ai_pipeline_error(
+                        RuntimeError(tool_err),
+                        stage=QC_STAGE_4_GENERATE_ANSWER,
+                        component=f"tool.{t_name}",
+                        fallback_category="TOOL_EXECUTION_ERROR",
+                    )
+                    tool_span.record_qc_failure(diag)
+            except Exception as exc:
                 is_error = True
-        except Exception as exc:
-            is_error = True
-            tool_res = {"status": "error", "error": str(exc), "message": str(exc)}
+                tool_res = {"status": "error", "error": str(exc), "message": str(exc)}
+                diag = classify_ai_pipeline_error(
+                    exc,
+                    stage=QC_STAGE_4_GENERATE_ANSWER,
+                    component=f"tool.{t_name}",
+                    fallback_category="TOOL_EXECUTION_ERROR",
+                )
+                tool_span.record_qc_failure(diag)
+            tool_span.set_output(tool_res)
         duration_ms = max(0, round((time.perf_counter() - t0) * 1000))
         out_tool_res[0] = tool_res
 
@@ -683,41 +1040,104 @@ class GraphAgent:
         canonical_model: str,
         effective_reasoning: str | None,
         db: Any,
+        retry_directive: str | None = None,
+        current_turn_images: list[dict[str, Any]] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
+        memory_bundle: Any | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Execute turns via OpenAI Responses API."""
-        tools = self.get_responses_tool_definitions()
+        from api.services.chat_attachment_service import (
+            build_responses_user_message,
+            format_quotes_context,
+        )
+
+        tools = self.get_responses_tool_definitions(folder_id=folder_id)
         reasoning_param = build_responses_reasoning_param(canonical_model, effective_reasoning)
 
-        if conversation_history:
-            history_inputs = []
-            for item in conversation_history:
-                history_inputs.append(
-                    {
-                        "role": item.get("role", "user"),
-                        "content": item.get("content", ""),
-                    }
-                )
-            history_inputs.append({"role": "user", "content": message})
-            current_input: Any = history_inputs
-        else:
-            current_input = message
+        # GPT-6+ Prompt Caching layout: static system instructions in leading `developer`
+        # message on turn 0 (omitting uncached top-level `instructions`) and append
+        # dynamic per-turn retry directive into the trailing `user` message.
+        initial_inputs: list[dict[str, Any]] = [
+            {"role": "developer", "content": instructions},
+        ]
+        if (
+            memory_bundle is not None
+            and getattr(memory_bundle, "long_term_digest_used", False)
+            and getattr(memory_bundle, "long_term_digest", None)
+        ):
+            initial_inputs.append(
+                {
+                    "role": "developer",
+                    "content": (
+                        "### Long-Term Session Memory Digest\n"
+                        f"{str(memory_bundle.long_term_digest).strip()}"
+                    ),
+                }
+            )
+            for st_turn in getattr(memory_bundle, "short_term_turns", []) or []:
+                if getattr(st_turn, "question", None):
+                    initial_inputs.append({"role": "user", "content": str(st_turn.question)})
+                if getattr(st_turn, "answer", None):
+                    initial_inputs.append({"role": "assistant", "content": str(st_turn.answer)})
+        elif conversation_history:
+            for item in conversation_history[-12:]:
+                r = item.get("role")
+                c = item.get("content")
+                if r in ("user", "assistant") and c is not None:
+                    initial_inputs.append({"role": r, "content": str(c)})
+        quotes_block = format_quotes_context(quotes)
+        base_msg = f"{quotes_block}\n\n{message}" if quotes_block else message
+        scope_guard = (
+            "\n\n[STRICT FOLDER SCOPE ACTIVE: You are restricted exclusively to papers inside "
+            "the selected folder. If search_knowledge_graph or search_formula_in_graph return "
+            "0 matching papers/nodes/chunks for the requested work or metric, you MUST cleanly "
+            "abstain and state that no matching paper was found in the selected folder. NEVER "
+            "search outside the folder and NEVER supply figures or claims from general memory.]"
+            if folder_id is not None
+            else ""
+        )
+        user_content = (
+            f"{base_msg}{scope_guard}\n\n{retry_directive}"
+            if retry_directive
+            else f"{base_msg}{scope_guard}"
+        )
+        initial_inputs.append(build_responses_user_message(user_content, current_turn_images))
+        current_input: Any = initial_inputs
 
         previous_response_id: str | None = None
         final_answer_tokens: list[str] = []
         full_reasoning_parts: list[str] = []
         timeline_events: list[dict[str, Any]] = []
+        tool_observations: list[dict[str, Any]] = []
         seq_counter: list[int] = [0]
         total_thought_seconds: float = 0.0
         loop_start_time = time.perf_counter()
 
+        from api.services.ai_tracing_service import (
+            QC_STAGE_4_GENERATE_ANSWER,
+            PromptRef,
+            UsageAccumulator,
+            classify_ai_pipeline_error,
+            extract_openai_usage,
+            get_ai_tracing_service,
+        )
+
+        tracer = getattr(self, "ai_tracing", None) or get_ai_tracing_service()
+        usage_acc = UsageAccumulator()
+        prompt_ref = PromptRef.from_text("graph_agent_system", instructions)
+        cache_key = (
+            f"verischolar:graph:{folder_id or 'all'}" if _is_real_openai_client(client) else None
+        )
+
         for _iteration in range(self.max_react_turns):
             call_kwargs: dict[str, Any] = {
                 "model": canonical_model,
-                "instructions": instructions,
                 "input": current_input,
                 "tools": tools,
                 "stream": True,
             }
+            if cache_key:
+                call_kwargs["prompt_cache_key"] = cache_key
             if previous_response_id:
                 call_kwargs["previous_response_id"] = previous_response_id
             if reasoning_param:
@@ -725,160 +1145,95 @@ class GraphAgent:
             if _iteration == self.max_react_turns - 1:
                 call_kwargs["tool_choice"] = "none"
 
-            stream_resp = client.responses.create(**call_kwargs)
-
+            step_usage_meta: dict[str, Any] = {}
             turn_tokens: list[str] = []
             tool_calls: list[dict[str, Any]] = []
-            active_tool_call: dict[str, Any] | None = None
+            tool_calls_by_item_id: dict[str, dict[str, Any]] = {}
             has_prior_summary = False
             reasoning_active = False
             reasoning_start = 0.0
             reasoning_emitted_for_step = False
 
-            async for chunk in _resolve_stream(stream_resp):
-                chunk_type = getattr(chunk, "type", None) or (
-                    chunk.get("type") if isinstance(chunk, dict) else None
+            def _resolve_chunk_tool_call(
+                chunk_obj: Any, item_obj: Any = None
+            ) -> dict[str, Any] | None:
+                cand_item_id = getattr(chunk_obj, "item_id", None) or (
+                    chunk_obj.get("item_id") if isinstance(chunk_obj, dict) else None
                 )
-
-                if chunk_type in ("response.completed", "response.done"):
-                    resp_obj = getattr(chunk, "response", None) or (
-                        chunk.get("response") if isinstance(chunk, dict) else None
+                if isinstance(cand_item_id, str) and cand_item_id in tool_calls_by_item_id:
+                    return tool_calls_by_item_id[cand_item_id]
+                if item_obj is not None:
+                    raw_id = getattr(item_obj, "id", None) or (
+                        item_obj.get("id") if isinstance(item_obj, dict) else None
                     )
-                    if resp_obj is not None:
-                        resp_id = getattr(resp_obj, "id", None) or (
-                            resp_obj.get("id") if isinstance(resp_obj, dict) else None
+                    if isinstance(raw_id, str) and raw_id in tool_calls_by_item_id:
+                        return tool_calls_by_item_id[raw_id]
+                    cid_val = _extract_call_id(item_obj)
+                    if cid_val and cid_val in tool_calls_by_item_id:
+                        return tool_calls_by_item_id[cid_val]
+                cand_out_idx = getattr(chunk_obj, "output_index", None)
+                if cand_out_idx is None and isinstance(chunk_obj, dict):
+                    cand_out_idx = chunk_obj.get("output_index")
+                if isinstance(cand_out_idx, int) and not isinstance(cand_out_idx, bool):
+                    idx_key = f"idx:{cand_out_idx}"
+                    if idx_key in tool_calls_by_item_id:
+                        return tool_calls_by_item_id[idx_key]
+                return tool_calls[-1] if tool_calls else None
+
+            with tracer.generation(
+                name=f"agent.graph.step_{_iteration + 1}",
+                model=canonical_model,
+                prompt_ref=prompt_ref,
+                input={"iteration": _iteration + 1},
+                metadata={"workspace": "graph", "feature": "graph_agent"},
+            ) as gen_span:
+                try:
+                    stream_resp = client.responses.create(**call_kwargs)
+                    async for chunk in _resolve_stream(stream_resp):
+                        chunk_type = getattr(chunk, "type", None) or (
+                            chunk.get("type") if isinstance(chunk, dict) else None
                         )
-                        if resp_id:
-                            previous_response_id = resp_id
 
-                c_id = getattr(chunk, "id", None) or (
-                    chunk.get("id") if isinstance(chunk, dict) else None
-                )
-                if c_id and not previous_response_id:
-                    previous_response_id = c_id
-
-                # Reasoning & text deltas
-                deltas = iter_responses_reasoning_and_text_deltas(chunk, has_prior_summary)
-                for d in deltas:
-                    if d["type"] == "reasoning":
-                        if not reasoning_active:
-                            reasoning_active = True
-                            reasoning_start = time.perf_counter()
-                        has_prior_summary = True
-                        full_reasoning_parts.append(d["text"])
-                        yield {
-                            "type": "reasoning",
-                            "event": "reasoning",
-                            "data": {"content": d["text"], "text": d["text"]},
-                        }
-                    elif d["type"] == "delta":
-                        if reasoning_active and not reasoning_emitted_for_step:
-                            dur = max(0.0, round(time.perf_counter() - reasoning_start, 2))
-                            total_thought_seconds += dur
-                            reasoning_active = False
-                            reasoning_emitted_for_step = True
-                            yield {
-                                "type": "reasoning_done",
-                                "event": "reasoning_done",
-                                "data": {"duration_seconds": dur, "step_index": _iteration},
-                            }
-                        turn_tokens.append(d["text"])
-                        yield {
-                            "type": "delta",
-                            "event": "delta",
-                            "data": {"content": d["text"], "text": d["text"]},
-                        }
-
-                # Tool call added
-                if chunk_type == "response.output_item.added":
-                    item = (
-                        getattr(chunk, "item", None)
-                        or (chunk.get("item") if isinstance(chunk, dict) else None)
-                        or getattr(chunk, "output_item", None)
-                    )
-                    if item:
-                        item_type = getattr(item, "type", None) or (
-                            item.get("type") if isinstance(item, dict) else None
-                        )
-                        if item_type == "function_call":
-                            call_id = _extract_call_id(item) or f"call_{uuid4().hex[:8]}"
-                            name = _extract_name(item)
-                            args = _extract_args(item)
-                            active_tool_call = {
-                                "call_id": call_id,
-                                "name": name,
-                                "arguments": args,
-                            }
-                            tool_calls.append(active_tool_call)
-
-                # Function call arguments delta
-                elif chunk_type == "response.function_call_arguments.delta":
-                    raw_delta = getattr(chunk, "delta", None) or (
-                        chunk.get("delta") if isinstance(chunk, dict) else ""
-                    )
-                    if isinstance(raw_delta, str) and raw_delta and active_tool_call:
-                        active_tool_call["arguments"] += raw_delta
-
-                # Function call arguments done
-                elif chunk_type == "response.function_call_arguments.done":
-                    raw_args = getattr(chunk, "arguments", None) or (
-                        chunk.get("arguments") if isinstance(chunk, dict) else None
-                    )
-                    if isinstance(raw_args, str) and raw_args and active_tool_call:
-                        active_tool_call["arguments"] = raw_args
-
-                # Output item done
-                elif chunk_type == "response.output_item.done":
-                    item = (
-                        getattr(chunk, "item", None)
-                        or (chunk.get("item") if isinstance(chunk, dict) else None)
-                        or getattr(chunk, "output_item", None)
-                    )
-                    if item:
-                        item_type = getattr(item, "type", None) or (
-                            item.get("type") if isinstance(item, dict) else None
-                        )
-                        if item_type == "function_call":
-                            cid = _extract_call_id(item)
-                            name = _extract_name(item)
-                            args = _extract_args(item)
-                            existing = (
-                                next((t for t in tool_calls if t["call_id"] == cid), None)
-                                if cid
-                                else None
+                        if chunk_type in ("response.completed", "response.done"):
+                            resp_obj = getattr(chunk, "response", None) or (
+                                chunk.get("response") if isinstance(chunk, dict) else None
                             )
-                            if existing:
-                                if name:
-                                    existing["name"] = name
-                                if args:
-                                    existing["arguments"] = args
-                            elif name:
-                                tool_calls.append(
-                                    {
-                                        "call_id": cid or f"call_{uuid4().hex[:8]}",
-                                        "name": name,
-                                        "arguments": args,
-                                    }
+                            if resp_obj is not None:
+                                resp_id = getattr(resp_obj, "id", None) or (
+                                    resp_obj.get("id") if isinstance(resp_obj, dict) else None
                                 )
+                                if resp_id:
+                                    previous_response_id = resp_id
+                                step_usage = extract_openai_usage(resp_obj)
+                                usage_acc.add(step_usage)
+                                gen_span.set_normalized_usage(step_usage)
+                                step_usage_meta = {
+                                    "step_input_tokens": step_usage.input_tokens,
+                                    "step_cached_tokens": step_usage.cached_input_tokens,
+                                    "step_output_tokens": step_usage.output_tokens,
+                                }
 
-                # Fallback support for choices structure
-                choices = getattr(chunk, "choices", None)
-                if choices and isinstance(choices, (list, tuple)):
-                    choice = choices[0]
-                    delta = getattr(choice, "delta", None)
-                    if delta is not None:
-                        for part in extract_chat_completion_delta_parts(delta):
-                            if part["type"] == "reasoning":
+                        c_id = getattr(chunk, "id", None) or (
+                            chunk.get("id") if isinstance(chunk, dict) else None
+                        )
+                        if c_id and not previous_response_id:
+                            previous_response_id = c_id
+
+                        # Reasoning & text deltas
+                        deltas = iter_responses_reasoning_and_text_deltas(chunk, has_prior_summary)
+                        for d in deltas:
+                            if d["type"] == "reasoning":
                                 if not reasoning_active:
                                     reasoning_active = True
                                     reasoning_start = time.perf_counter()
-                                full_reasoning_parts.append(part["text"])
+                                has_prior_summary = True
+                                full_reasoning_parts.append(d["text"])
                                 yield {
                                     "type": "reasoning",
                                     "event": "reasoning",
-                                    "data": {"content": part["text"], "text": part["text"]},
+                                    "data": {"content": d["text"], "text": d["text"]},
                                 }
-                            elif part["type"] == "delta":
+                            elif d["type"] == "delta":
                                 if reasoning_active and not reasoning_emitted_for_step:
                                     dur = max(0.0, round(time.perf_counter() - reasoning_start, 2))
                                     total_thought_seconds += dur
@@ -889,33 +1244,192 @@ class GraphAgent:
                                         "event": "reasoning_done",
                                         "data": {"duration_seconds": dur, "step_index": _iteration},
                                     }
-                                turn_tokens.append(part["text"])
+                                turn_tokens.append(d["text"])
                                 yield {
                                     "type": "delta",
                                     "event": "delta",
-                                    "data": {"content": part["text"], "text": part["text"]},
+                                    "data": {"content": d["text"], "text": d["text"]},
                                 }
-                        tc_list = getattr(delta, "tool_calls", None)
-                        if (
-                            tc_list
-                            and not isinstance(tc_list, (MagicMock, AsyncMock))
-                            and isinstance(tc_list, (list, tuple))
-                        ):
-                            for tc in tc_list:
-                                fn = getattr(tc, "function", None)
-                                cid = getattr(tc, "id", None) or f"call_{uuid4().hex[:8]}"
-                                fn_name = getattr(fn, "name", "") if fn else ""
-                                fn_args = getattr(fn, "arguments", "") if fn else ""
-                                if isinstance(fn_name, str) and fn_name:
-                                    tool_calls.append(
-                                        {
-                                            "call_id": str(cid),
-                                            "name": fn_name,
-                                            "arguments": (
-                                                str(fn_args) if isinstance(fn_args, str) else ""
-                                            ),
-                                        }
+
+                        # Tool call added
+                        if chunk_type == "response.output_item.added":
+                            item = (
+                                getattr(chunk, "item", None)
+                                or (chunk.get("item") if isinstance(chunk, dict) else None)
+                                or getattr(chunk, "output_item", None)
+                            )
+                            if item:
+                                item_type = getattr(item, "type", None) or (
+                                    item.get("type") if isinstance(item, dict) else None
+                                )
+                                if item_type == "function_call":
+                                    raw_item_id = getattr(item, "id", None) or (
+                                        item.get("id") if isinstance(item, dict) else None
                                     )
+                                    out_idx = getattr(chunk, "output_index", None)
+                                    if out_idx is None and isinstance(chunk, dict):
+                                        out_idx = chunk.get("output_index")
+                                    call_id = _extract_call_id(item) or f"call_{uuid4().hex[:8]}"
+                                    name = _extract_name(item)
+                                    args = _extract_args(item)
+                                    tc_entry = {
+                                        "call_id": call_id,
+                                        "name": name,
+                                        "arguments": args,
+                                    }
+                                    if isinstance(raw_item_id, str) and raw_item_id:
+                                        tool_calls_by_item_id[raw_item_id] = tc_entry
+                                    if isinstance(out_idx, int) and not isinstance(out_idx, bool):
+                                        tool_calls_by_item_id[f"idx:{out_idx}"] = tc_entry
+                                    tool_calls_by_item_id[call_id] = tc_entry
+                                    tool_calls.append(tc_entry)
+
+                        # Function call arguments delta
+                        elif chunk_type == "response.function_call_arguments.delta":
+                            raw_delta = getattr(chunk, "delta", None) or (
+                                chunk.get("delta") if isinstance(chunk, dict) else ""
+                            )
+                            target_tc = _resolve_chunk_tool_call(chunk)
+                            if isinstance(raw_delta, str) and raw_delta and target_tc:
+                                target_tc["arguments"] += raw_delta
+
+                        # Function call arguments done
+                        elif chunk_type == "response.function_call_arguments.done":
+                            raw_args = getattr(chunk, "arguments", None) or (
+                                chunk.get("arguments") if isinstance(chunk, dict) else None
+                            )
+                            target_tc = _resolve_chunk_tool_call(chunk)
+                            if isinstance(raw_args, str) and raw_args and target_tc:
+                                target_tc["arguments"] = raw_args
+
+                        # Output item done
+                        elif chunk_type == "response.output_item.done":
+                            item = (
+                                getattr(chunk, "item", None)
+                                or (chunk.get("item") if isinstance(chunk, dict) else None)
+                                or getattr(chunk, "output_item", None)
+                            )
+                            if item:
+                                item_type = getattr(item, "type", None) or (
+                                    item.get("type") if isinstance(item, dict) else None
+                                )
+                                if item_type == "function_call":
+                                    raw_item_id = getattr(item, "id", None) or (
+                                        item.get("id") if isinstance(item, dict) else None
+                                    )
+                                    out_idx = getattr(chunk, "output_index", None)
+                                    if out_idx is None and isinstance(chunk, dict):
+                                        out_idx = chunk.get("output_index")
+                                    cid = _extract_call_id(item)
+                                    name = _extract_name(item)
+                                    args = _extract_args(item)
+                                    existing = _resolve_chunk_tool_call(chunk, item)
+                                    if existing and cid and existing["call_id"] != cid:
+                                        existing = tool_calls_by_item_id.get(cid)
+                                    if existing:
+                                        if name:
+                                            existing["name"] = name
+                                        if args:
+                                            existing["arguments"] = args
+                                    elif name:
+                                        new_cid = cid or f"call_{uuid4().hex[:8]}"
+                                        new_tc = {
+                                            "call_id": new_cid,
+                                            "name": name,
+                                            "arguments": args,
+                                        }
+                                        if isinstance(raw_item_id, str) and raw_item_id:
+                                            tool_calls_by_item_id[raw_item_id] = new_tc
+                                        if isinstance(out_idx, int) and not isinstance(
+                                            out_idx, bool
+                                        ):
+                                            tool_calls_by_item_id[f"idx:{out_idx}"] = new_tc
+                                        tool_calls_by_item_id[new_cid] = new_tc
+                                        tool_calls.append(new_tc)
+
+                        # Fallback support for choices structure
+                        choices = getattr(chunk, "choices", None)
+                        if (
+                            choices
+                            and not isinstance(choices, (MagicMock, AsyncMock))
+                            and isinstance(choices, (list, tuple))
+                        ):
+                            choice = choices[0]
+                            delta = getattr(choice, "delta", None)
+                            if delta is not None and not isinstance(delta, (MagicMock, AsyncMock)):
+                                for part in extract_chat_completion_delta_parts(delta):
+                                    if part["type"] == "reasoning":
+                                        if not reasoning_active:
+                                            reasoning_active = True
+                                            reasoning_start = time.perf_counter()
+                                        full_reasoning_parts.append(part["text"])
+                                        yield {
+                                            "type": "reasoning",
+                                            "event": "reasoning",
+                                            "data": {"content": part["text"], "text": part["text"]},
+                                        }
+                                    elif part["type"] == "delta":
+                                        if reasoning_active and not reasoning_emitted_for_step:
+                                            dur = max(
+                                                0.0,
+                                                round(time.perf_counter() - reasoning_start, 2),
+                                            )
+                                            total_thought_seconds += dur
+                                            reasoning_active = False
+                                            reasoning_emitted_for_step = True
+                                            yield {
+                                                "type": "reasoning_done",
+                                                "event": "reasoning_done",
+                                                "data": {
+                                                    "duration_seconds": dur,
+                                                    "step_index": _iteration,
+                                                },
+                                            }
+                                        turn_tokens.append(part["text"])
+                                        yield {
+                                            "type": "delta",
+                                            "event": "delta",
+                                            "data": {"content": part["text"], "text": part["text"]},
+                                        }
+                                tc_list = getattr(delta, "tool_calls", None)
+                                if (
+                                    tc_list
+                                    and not isinstance(tc_list, (MagicMock, AsyncMock))
+                                    and isinstance(tc_list, (list, tuple))
+                                ):
+                                    for tc in tc_list:
+                                        fn = getattr(tc, "function", None)
+                                        cid = getattr(tc, "id", None) or f"call_{uuid4().hex[:8]}"
+                                        fn_name = getattr(fn, "name", "") if fn else ""
+                                        fn_args = getattr(fn, "arguments", "") if fn else ""
+                                        if isinstance(fn_name, str) and fn_name:
+                                            tool_calls.append(
+                                                {
+                                                    "call_id": str(cid),
+                                                    "name": fn_name,
+                                                    "arguments": (
+                                                        str(fn_args)
+                                                        if isinstance(fn_args, str)
+                                                        else ""
+                                                    ),
+                                                }
+                                            )
+
+                    gen_span.set_output(
+                        {
+                            "text_chars": len("".join(turn_tokens)),
+                            "tool_calls_count": len(tool_calls),
+                            **step_usage_meta,
+                        }
+                    )
+                except Exception as llm_exc:
+                    diag = classify_ai_pipeline_error(
+                        llm_exc,
+                        stage=QC_STAGE_4_GENERATE_ANSWER,
+                        component=f"agent.graph.step_{_iteration + 1}",
+                    )
+                    gen_span.record_qc_failure(diag)
+                    raise
 
             final_answer_tokens.extend(turn_tokens)
 
@@ -949,6 +1463,7 @@ class GraphAgent:
                     yield ev
 
                 tool_res = tool_res_holder[0]
+                tool_observations.append({"name": tc.get("name", ""), "result": tool_res})
                 function_outputs.append(
                     {
                         "type": "function_call_output",
@@ -969,6 +1484,12 @@ class GraphAgent:
         )
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
+        source_attributions = self._build_source_attributions(tool_observations, client)
+        from api.services.follow_up_service import build_follow_up_suggestions
+
+        follow_up_suggestions = build_follow_up_suggestions(
+            message, answer_text, workspace_type="graph"
+        )
 
         yield {
             "type": "done",
@@ -979,6 +1500,8 @@ class GraphAgent:
                 "thought_duration_seconds": round(total_thought_seconds, 2),
                 "worked_seconds": worked_seconds,
                 "timeline_events": list(timeline_events),
+                "source_attributions": source_attributions,
+                "follow_up_suggestions": follow_up_suggestions,
                 "status": "completed",
             },
         }
@@ -994,8 +1517,16 @@ class GraphAgent:
         canonical_model: str,
         effective_reasoning: str | None,
         db: Any,
+        current_turn_images: list[dict[str, Any]] | None = None,
+        quotes: list[dict[str, Any]] | None = None,
+        memory_bundle: Any | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Fallback turn loop via OpenAI Chat Completions API."""
+        from api.services.chat_attachment_service import (
+            build_chat_completions_user_message,
+            format_quotes_context,
+        )
+
         create_fn = None
         if client is not None:
             if hasattr(client, "chat") and hasattr(client.chat, "completions"):
@@ -1005,7 +1536,7 @@ class GraphAgent:
             elif callable(client):
                 create_fn = client
 
-        tools = self.get_chat_completions_tool_definitions()
+        tools = self.get_chat_completions_tool_definitions(folder_id=folder_id)
         dispatch_params = get_openai_dispatch_params(
             canonical_model, reasoning_effort=effective_reasoning
         )
@@ -1013,7 +1544,26 @@ class GraphAgent:
             {"role": "system", "content": instructions},
         ]
 
-        if conversation_history:
+        if (
+            memory_bundle is not None
+            and getattr(memory_bundle, "long_term_digest_used", False)
+            and getattr(memory_bundle, "long_term_digest", None)
+        ):
+            messages.append(
+                {
+                    "role": "system",
+                    "content": (
+                        "### Long-Term Session Memory Digest\n"
+                        f"{str(memory_bundle.long_term_digest).strip()}"
+                    ),
+                }
+            )
+            for st_turn in getattr(memory_bundle, "short_term_turns", []) or []:
+                if getattr(st_turn, "question", None):
+                    messages.append({"role": "user", "content": str(st_turn.question)})
+                if getattr(st_turn, "answer", None):
+                    messages.append({"role": "assistant", "content": str(st_turn.answer)})
+        elif conversation_history:
             for item in conversation_history:
                 messages.append(
                     {
@@ -1021,11 +1571,14 @@ class GraphAgent:
                         "content": item.get("content", ""),
                     }
                 )
-        messages.append({"role": "user", "content": message})
+        quotes_block = format_quotes_context(quotes)
+        user_text = f"{quotes_block}\n\n{message}" if quotes_block else message
+        messages.append(build_chat_completions_user_message(user_text, current_turn_images))
 
         final_answer_tokens: list[str] = []
         full_reasoning_parts: list[str] = []
         timeline_events: list[dict[str, Any]] = []
+        tool_observations: list[dict[str, Any]] = []
         seq_counter: list[int] = [0]
         total_thought_seconds: float = 0.0
         loop_start_time = time.perf_counter()
@@ -1042,6 +1595,13 @@ class GraphAgent:
                 "stream": True,
                 **dispatch_params,
             }
+            try:
+                from openai import AsyncOpenAI as _RealAsyncOpenAI
+
+                if isinstance(client, _RealAsyncOpenAI):
+                    call_kwargs["stream_options"] = {"include_usage": True}
+            except Exception:
+                pass
             if _iteration == self.max_react_turns - 1:
                 call_kwargs["tool_choice"] = "none"
 
@@ -1165,6 +1725,7 @@ class GraphAgent:
                     yield ev
 
                 tool_res = tool_res_holder[0]
+                tool_observations.append({"name": tc.get("name", ""), "result": tool_res})
                 messages.append(
                     {
                         "role": "tool",
@@ -1183,6 +1744,12 @@ class GraphAgent:
         )
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
+        source_attributions = self._build_source_attributions(tool_observations, client)
+        from api.services.follow_up_service import build_follow_up_suggestions
+
+        follow_up_suggestions = build_follow_up_suggestions(
+            message, answer_text, workspace_type="graph"
+        )
 
         yield {
             "type": "done",
@@ -1193,9 +1760,24 @@ class GraphAgent:
                 "thought_duration_seconds": round(total_thought_seconds, 2),
                 "worked_seconds": worked_seconds,
                 "timeline_events": list(timeline_events),
+                "source_attributions": source_attributions,
+                "follow_up_suggestions": follow_up_suggestions,
                 "status": "completed",
             },
         }
+
+    @staticmethod
+    def _build_source_attributions(
+        tool_observations: list[dict[str, Any]],
+        client: Any,
+    ) -> list[dict[str, Any]]:
+        from api.adapters.mock_llm import LocalMockOpenAIClient, build_mock_source_attributions
+        from api.services.source_attribution_helper import extract_graph_attributions
+
+        attributions = extract_graph_attributions(tool_observations)
+        if not attributions and isinstance(client, LocalMockOpenAIClient):
+            return build_mock_source_attributions("graph")
+        return attributions
 
     async def _execute_tool(
         self,
@@ -1215,6 +1797,15 @@ class GraphAgent:
                 user_id=user_id,
                 folder_id=folder_id,
             )
+        elif name == "search_formula_in_graph":
+            handler = getattr(self, "search_formula_in_graph")
+            return await handler(
+                query=args.get("query", ""),
+                latex_expression=args.get("latex_expression"),
+                db=db,
+                user_id=user_id,
+                folder_id=folder_id,
+            )
         elif name == "spotlight_canvas_subgraph":
             handler = getattr(self, "spotlight_canvas_subgraph")
             return await handler(
@@ -1223,6 +1814,14 @@ class GraphAgent:
                 path_order=args.get("path_order"),
             )
         elif name in ("search_academic_web_arxiv", "search_arxiv"):
+            if folder_id is not None:
+                return {
+                    "status": "error",
+                    "error": (
+                        "External ArXiv search is disabled while scoped to a specific folder. "
+                        "Cleanly abstain and state that no matching paper was found in the folder."
+                    ),
+                }
             handler = getattr(self, "search_academic_web_arxiv")
             return await handler(
                 query=args.get("query", ""),

@@ -59,7 +59,7 @@ export function CitationBadge({ citation, onOpenReferences: _onOpenReferences }:
       data-testid="citation-badge"
       onClick={handleClick}
       title={`Xem đoạn bằng chứng tại trang ${citation.page}`}
-      className={`inline-flex items-center gap-1 px-2 py-0.5 mx-1 rounded-md text-2xs font-mono transition-all cursor-pointer border ${
+      className={`inline-flex items-center gap-1 px-2 py-0.5 mx-1 rounded-md text-2xs font-sans tabular-nums transition-all cursor-pointer border ${
         isSelected
           ? "bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/50 ring-2 ring-amber-500/30"
           : "bg-surface-soft dark:bg-[#282623] hover:bg-surface-cream-strong dark:hover:bg-[#322f2b] text-ink dark:text-zinc-200 border-hairline dark:border-zinc-700/60"

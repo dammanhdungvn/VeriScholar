@@ -83,7 +83,7 @@ export function DocumentChunksSheet({
           <Layers className="w-4 h-4 text-primary" />
           <span>Phân đoạn bằng chứng (Chunks)</span>
           {totalChunks > 0 && (
-            <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-primary/10 text-primary">
+            <span className="font-sans tabular-nums text-[10px] px-1.5 py-0.2 rounded bg-primary/10 text-primary">
               {totalChunks}
             </span>
           )}
@@ -131,7 +131,7 @@ export function DocumentChunksSheet({
           /* Selected Chunk Detail View */
           <div className="mb-3 p-3 rounded-lg bg-surface-cream-strong dark:bg-[#252320] border border-primary/30 shadow-xs space-y-2.5">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-primary">
+              <div className="flex items-center gap-1.5 font-sans tabular-nums text-[11px] font-semibold text-primary">
                 <Database className="w-3.5 h-3.5" />
                 <span>Chi tiết Chunk {chunkDetail ? `#${chunkDetail.chunk_index}` : ""}</span>
               </div>
@@ -147,7 +147,7 @@ export function DocumentChunksSheet({
             {isDetailLoading ? (
               <p className="text-muted text-center py-3">Đang nạp chi tiết vector...</p>
             ) : chunkDetail ? (
-              <div className="space-y-2 font-mono text-[11px]">
+              <div className="space-y-2 font-sans tabular-nums text-[11px]">
                 <div className="flex flex-wrap items-center gap-2 text-muted text-[10px]">
                   <span>Trang PDF: <strong className="text-ink dark:text-zinc-200">{chunkDetail.page_number}</strong></span>
                   <span>•</span>
@@ -218,7 +218,7 @@ export function DocumentChunksSheet({
                 )}
               >
                 <div className="flex items-center justify-between gap-1 mb-1.5">
-                  <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                  <div className="flex items-center gap-1.5 font-sans tabular-nums text-[10px]">
                     <span className="font-semibold text-primary">#{chunk.chunk_index}</span>
                     <span className="text-muted">•</span>
                     <span className="text-ink dark:text-zinc-300 font-medium">Tr.{chunk.page_number}</span>
@@ -237,7 +237,7 @@ export function DocumentChunksSheet({
                         }
                       }}
                       title="Nhảy tới vị trí trên PDF Canvas"
-                      className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-surface-card dark:bg-[#1a1917] border border-hairline dark:border-[#3d3832] text-primary hover:bg-primary hover:text-white transition-colors flex items-center gap-0.5"
+                      className="px-1.5 py-0.5 rounded text-[10px] font-sans tabular-nums bg-surface-card dark:bg-[#1a1917] border border-hairline dark:border-[#3d3832] text-primary hover:bg-primary hover:text-white transition-colors flex items-center gap-0.5"
                     >
                       <FileText className="w-2.5 h-2.5" />
                       <span>Tr.{chunk.page_number}</span>
@@ -259,7 +259,7 @@ export function DocumentChunksSheet({
 
       {/* Pagination Footer */}
       {totalChunkPages > 1 && (
-        <div className="h-10 px-3 border-t border-hairline dark:border-[#2f2b26] flex items-center justify-between text-[11px] font-mono bg-canvas dark:bg-[#181715] shrink-0">
+        <div className="h-10 px-3 border-t border-hairline dark:border-[#2f2b26] flex items-center justify-between text-[11px] font-sans tabular-nums bg-canvas dark:bg-[#181715] shrink-0">
           <button
             type="button"
             onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}

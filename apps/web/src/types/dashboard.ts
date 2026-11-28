@@ -1,3 +1,10 @@
+import type {
+  FeedbackContextPayload,
+  FeedbackSummary,
+} from "@/features/feedback/api/feedbackApi";
+import type { QueuedQuoteItem } from "@/components/shared/chat/QuoteChipsBar";
+import type { UploadedAttachmentItem } from "@/features/attachments/api/attachmentsApi";
+
 export type SidebarState = "collapsed" | "expanded";
 export type AppMode = "chat" | "library";
 
@@ -5,10 +12,13 @@ export type BoundingBox = [number, number, number, number, number]; // [x0, y0, 
 
 export interface CitationBadgeData {
   citation_id?: string;
-  paper_id: string;
+  paper_id?: string;
+  document_id?: string;
   paper_title: string;
-  page: number;
-  bbox: BoundingBox;
+  document_title?: string;
+  page?: number;
+  page_number?: number;
+  bbox?: BoundingBox;
   bounding_boxes?: BoundingBox[];
   snippet?: string;
   concept_name?: string;
@@ -24,6 +34,7 @@ export interface PresuppositionAlertData {
 
 export interface ChatMessage {
   id: string;
+  turn_id?: string;
   session_id: string;
   role: "user" | "assistant";
   content: string;
@@ -33,6 +44,13 @@ export interface ChatMessage {
   thought_duration_seconds?: number;
   citations?: CitationBadgeData[];
   presupposition_alert?: PresuppositionAlertData;
+  feedback?: FeedbackSummary | null;
+  followUpSuggestions?: string[];
+  follow_up_suggestions?: string[];
+  quotes?: QueuedQuoteItem[];
+  quotes_metadata?: QueuedQuoteItem[] | null;
+  attachments?: UploadedAttachmentItem[];
+  attachments_metadata?: UploadedAttachmentItem[] | null;
 }
 
 export interface ViewportState {
@@ -111,11 +129,18 @@ export interface AddDocumentToSessionResponse {
   message: string;
 }
 
+export type {
+  FeedbackContextPayload,
+  FeedbackSummary,
+  FeedbackTargetType,
+} from "@/features/feedback/api/feedbackApi";
+
 export interface PostSessionMessageRequest {
   question: string;
   stream?: boolean;
   scope?: "multi_paper" | "active_paper";
   interactive_response?: Record<string, unknown> | null;
+  feedback_context?: FeedbackContextPayload | null;
 }
 
 export interface SSESessionStartEvent {
@@ -147,11 +172,14 @@ export interface SSESessionTokenEvent {
 
 export interface SSESessionDoneEvent {
   finish_reason: string;
+  turn_id?: string;
+  message_id?: string;
   prompt_tokens?: number;
   completion_tokens?: number;
   total_tokens?: number;
   latency_ms?: number;
   intent?: string;
+  follow_up_suggestions?: string[] | null;
 }
 
 export interface SSESessionErrorEvent {
@@ -170,6 +198,10 @@ export interface SessionTurnItem {
   prompt_tokens?: number;
   completion_tokens?: number;
   created_at: string;
+  feedback?: FeedbackSummary | null;
+  follow_up_suggestions?: string[] | null;
+  quotes_metadata?: QueuedQuoteItem[] | null;
+  attachments_metadata?: UploadedAttachmentItem[] | null;
 }
 
 export interface IdeaPrompt {

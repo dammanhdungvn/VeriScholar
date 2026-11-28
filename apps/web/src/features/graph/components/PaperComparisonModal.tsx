@@ -174,7 +174,7 @@ export function PaperComparisonModal({
             {/* Column 1: Base Paper */}
             <div className="p-4 rounded-xl bg-white dark:bg-[#201e1a] border border-[#e8e4dc] dark:border-[#2e2b26] space-y-4">
               <div className="pb-3 border-b border-[#ece8df] dark:border-[#2a2824]">
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase bg-[#c15f3e]/10 text-[#c15f3e] font-semibold">
+                <span className="px-2 py-0.5 rounded text-[10px] font-sans uppercase bg-[#c15f3e]/10 text-[#c15f3e] font-semibold">
                   {basePaper.page_type}
                 </span>
                 <h3 className="font-serif font-bold text-sm text-ink dark:text-zinc-100 mt-1">
@@ -206,7 +206,7 @@ export function PaperComparisonModal({
                 <h4 className="text-xs font-semibold text-muted uppercase tracking-wider">
                   Computational Complexity
                 </h4>
-                <p className="text-xs font-mono font-medium text-ink dark:text-zinc-200 bg-[#f5f1e9] dark:bg-[#1a1916] px-2 py-1 rounded inline-block">
+                <p className="text-xs font-sans font-medium text-ink dark:text-zinc-200 bg-[#f5f1e9] dark:bg-[#1a1916] px-2 py-1 rounded inline-block">
                   {baseComplexity}
                 </p>
               </div>
@@ -256,7 +256,7 @@ export function PaperComparisonModal({
               <div className="p-4 rounded-xl bg-white dark:bg-[#201e1a] border border-[#e8e4dc] dark:border-[#2e2b26] space-y-4">
                 <div className="pb-3 border-b border-[#ece8df] dark:border-[#2a2824]">
                   <div className="flex items-center justify-between">
-                    <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase bg-[#c15f3e]/10 text-[#c15f3e] font-semibold">
+                    <span className="px-2 py-0.5 rounded text-[10px] font-sans uppercase bg-[#c15f3e]/10 text-[#c15f3e] font-semibold">
                       {comparePaper.page_type}
                     </span>
                     {onSelectSlug && (
@@ -302,7 +302,7 @@ export function PaperComparisonModal({
                   <h4 className="text-xs font-semibold text-muted uppercase tracking-wider">
                     Computational Complexity
                   </h4>
-                  <p className="text-xs font-mono font-medium text-ink dark:text-zinc-200 bg-[#f5f1e9] dark:bg-[#1a1916] px-2 py-1 rounded inline-block">
+                  <p className="text-xs font-sans font-medium text-ink dark:text-zinc-200 bg-[#f5f1e9] dark:bg-[#1a1916] px-2 py-1 rounded inline-block">
                     {compComplexity}
                   </p>
                 </div>

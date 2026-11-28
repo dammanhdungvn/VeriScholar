@@ -8,6 +8,15 @@ export const AUTH_TOKEN_STORAGE_KEY = "verischolar_auth_token";
 export const AUTH_REFRESH_TOKEN_STORAGE_KEY = "verischolar_refresh_token";
 export const AUTH_USER_STORAGE_KEY = "verischolar_auth_user";
 
+const logoutCleanupCallbacks = new Set<() => void>();
+
+export function registerLogoutCleanup(cb: () => void): () => void {
+  logoutCleanupCallbacks.add(cb);
+  return () => {
+    logoutCleanupCallbacks.delete(cb);
+  };
+}
+
 export function applyThemePreference(theme: ThemePreference): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
@@ -146,14 +155,19 @@ export const useAuthStore = create<AuthState>((set, get) => {
         localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
         localStorage.removeItem(AUTH_REFRESH_TOKEN_STORAGE_KEY);
         localStorage.removeItem(AUTH_USER_STORAGE_KEY);
+        localStorage.removeItem("verischolar-pdf-lru-v1");
       } catch {
         // Ignore storage removal errors
       }
-      const client = customQueryClient ?? defaultQueryClient;
-      try {
-        client.clear();
-      } catch {
-        // Ignore in environments where query client is not available
+      for (const cleanup of logoutCleanupCallbacks) {
+        try {
+          cleanup();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+      if (typeof window !== "undefined" && "caches" in window) {
+        void window.caches.delete("verischolar-pdfs-v1").catch(() => {});
       }
       set({
         user: null,
@@ -163,6 +177,27 @@ export const useAuthStore = create<AuthState>((set, get) => {
         isAuthenticated: false,
         isLoading: false,
       });
+      const client = customQueryClient ?? defaultQueryClient;
+      try {
+        void client.cancelQueries();
+        if (customQueryClient) {
+          customQueryClient.clear();
+        } else {
+          // Defer cache eviction until route transition unmounts authenticated observers,
+          // preventing immediate unauthenticated 401 refetches on logout.
+          setTimeout(() => {
+            if (!get().isAuthenticated) {
+              try {
+                client.clear();
+              } catch {
+                // Ignore
+              }
+            }
+          }, 0);
+        }
+      } catch {
+        // Ignore in environments where query client is not available
+      }
     },
 
     clearAuth: () => {

@@ -242,3 +242,4 @@ assets/designs/slides/claudekit-pitch-251223.html
 4. Use HSL format for opacity control
 5. Document every token's purpose
 6. **Slides must import design-tokens.css and use var() exclusively**
+7. **Web UI Typography & Micro-Type Scale (`apps/web/src/index.css` `@theme`):** Define `--text-2xs: 0.6875rem` (`1rem` line-height) and `--text-3xs: 0.625rem` (`0.875rem` line-height). Never apply `font-mono` to UI headings, navigation labels, dropdowns, badges, tags, search inputs, error banners, or buttons (`AnthropicMono@400.woff2` only ships weight `400`, causing faux-bold when paired with `font-semibold`). Use `font-sans tabular-nums` for numeric counters/timestamps, and reserve `font-mono` strictly for code/LaTeX editors, `<pre>`/`<code>` blocks, BibTeX/DOI/arXiv identifiers, OTP digit inputs, raw JSON/bbox `<pre>` viewers, and compile logs.

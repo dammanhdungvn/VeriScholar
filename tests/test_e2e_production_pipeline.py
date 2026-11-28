@@ -4,9 +4,8 @@ Verifies all 4 unified subsystems working seamlessly together:
 1. Sub-flow 1: Document star/upload triggers background graph extraction and enriches
    DocumentListItem with folder_id, is_starred, starred_at.
 2. Sub-flow 2: Deep Research RAG (SessionChatService) executes semantic reranking on
-   hybrid candidates, emits full hierarchical Langfuse trace tree (admit_turn,
-   task_decomposer, tool_discoverer, plan_trigger, capability:<skill>,
-   knowledge_base.ragflow with all 16 canonical fields, synthesize, turn.closing),
+   hybrid candidates, emits the unified 5-stage QC Langfuse trace tree
+   (`1. Load Memory` .. `5. Verify Quality & Save Memory` + `llm.response.<model>`),
    records real streaming token usage, and abstains cleanly without Ghost Transformer
    leakage when crag_abstain=True.
 3. Sub-flow 3: GraphRAG routing (local, global, hybrid) with
@@ -516,57 +515,19 @@ async def test_subflow_2_deep_research_rag_langfuse_hierarchy_and_crag_abstain(
     # Verify stream_options was passed
     assert captured_payload.get("stream_options") == {"include_usage": True}
 
-    # Verify Langfuse hierarchy
+    # Verify unified 5-stage QC Langfuse hierarchy
     assert len(spy_tracing.traces) >= 1
     span_names = [s.name for s in spy_tracing.spans]
 
-    assert "admit_turn" in span_names
-    assert "input_guardrail_scan" in span_names
-    assert "anchor_memory_loader" in span_names
-
-    assert "task_decomposer" in span_names
-    assert "query_condenser" in span_names
-    assert "sub_query_planner" in span_names
-    assert "finalize" in span_names
-
-    assert "tool_discoverer" in span_names
-    assert "skills_discovery" in span_names
-    assert "skill_router" in span_names
-
-    assert "plan_trigger" in span_names
-    skill_spans = [s for s in spy_tracing.spans if s.name.startswith("capability:")]
-    assert len(skill_spans) >= 1
-    selected_skill = skill_spans[0].name.split("capability:")[1]
-    assert f"subgraph:{selected_skill}" in span_names
-    assert f"{selected_skill}:retrieve" in span_names
-
-    # Check 16-field knowledge_base.ragflow format
-    assert "knowledge_base.ragflow" in span_names
-    ragflow_span = next(s for s in spy_tracing.spans if s.name == "knowledge_base.ragflow")
-    chunks_out = ragflow_span.output_data.get("body", {}).get("data", {}).get("chunks", [])
-    assert len(chunks_out) >= 1
-    canonical_16_fields = {
-        "chunk_id",
-        "doc_id",
-        "doc_type_kwd",
-        "docnm_kwd",
-        "image_id",
-        "important_kwd",
-        "kb_id",
-        "kb_name",
-        "mom_id",
-        "page_citation",
-        "positions",
-        "content_ltks",
-        "content_with_weight",
-        "similarity",
-        "term_similarity",
-        "vector_similarity",
-    }
-    assert canonical_16_fields.issubset(chunks_out[0].keys())
-
-    assert "synthesize" in span_names
-    assert "turn.closing" in span_names
+    assert "1. Load Memory (Short & Long Term)" in span_names
+    assert "2. Normalize & Understand Question" in span_names
+    assert "3. Retrieve Evidence" in span_names
+    assert "4. Generate Answer & Tools" in span_names
+    assert "5. Verify Quality & Save Memory" in span_names
+    assert "llm.response.gpt-6-luna" in span_names
+    assert "admit_turn" not in span_names
+    assert "task_decomposer" not in span_names
+    assert "knowledge_base.ragflow" not in span_names
 
     # 2. Abstain turn: Verify CRAG clean abstention without Ghost Transformer leakage
     with patch.object(
@@ -628,6 +589,7 @@ async def test_subflow_3_graph_rag_5_mode_routing_folder_scoping_and_community_i
         title="Transformer NLP",
         filename="nlp.pdf",
         status="ready",
+        is_persistent=True,
         file_size_bytes=1000,
         content_hash=uuid4().hex,
     )
@@ -638,6 +600,7 @@ async def test_subflow_3_graph_rag_5_mode_routing_folder_scoping_and_community_i
         title="Quantum Algorithms",
         filename="quantum.pdf",
         status="ready",
+        is_persistent=True,
         file_size_bytes=1000,
         content_hash=uuid4().hex,
     )
@@ -1092,14 +1055,14 @@ async def test_end_to_end_research_session_to_graph_and_draft(
         ]
         assert len(events) >= 1
 
-    # Verify Langfuse trace has both admit_turn and synthesize
+    # Verify Langfuse trace emits the 5 canonical QC stages (zero legacy admit_turn spans)
     span_names = [s.name for s in spy_tracing.spans]
-    assert "admit_turn" in span_names
-    assert "task_decomposer" in span_names
-    assert "tool_discoverer" in span_names
-    assert "knowledge_base.ragflow" in span_names
-    assert "synthesize" in span_names
-    assert "turn.closing" in span_names
+    assert "1. Load Memory (Short & Long Term)" in span_names
+    assert "2. Normalize & Understand Question" in span_names
+    assert "3. Retrieve Evidence" in span_names
+    assert "4. Generate Answer & Tools" in span_names
+    assert "5. Verify Quality & Save Memory" in span_names
+    assert "admit_turn" not in span_names
 
     # --------------------------------------------------------------------------
     # Step 3: Query GraphRAG with Folder Scoping

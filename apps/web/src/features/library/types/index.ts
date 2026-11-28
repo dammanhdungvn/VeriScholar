@@ -1,6 +1,9 @@
 /**
  * Types for Module 4 & 5: Personal Paper Library, Folders & GraphRAG Subgraph
  */
+import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
+import type { SourceAttributionItem } from "@/components/shared/chat";
+import type { UploadedAttachmentItem } from "@/features/attachments/api/attachmentsApi";
 
 export interface FolderItem {
   id: string;
@@ -149,6 +152,9 @@ export interface LibraryGraphNode {
     abstract?: string;
     publication_year?: number;
     filename?: string;
+    folder_id?: string | null;
+    folder_name?: string | null;
+    domain_color?: string | null;
     [key: string]: unknown;
   };
   benchmarks?: Array<{ dataset: string; metric: string; value: number | string; unit?: string }>;
@@ -285,7 +291,11 @@ export interface GraphMessageItem {
     [key: string]: any;
   } | null;
   arxiv_candidates?: any;
+  source_attributions?: SourceAttributionItem[] | null;
+  follow_up_suggestions?: string[] | null;
+  attachments_metadata?: UploadedAttachmentItem[] | null;
   created_at: string;
+  feedback?: FeedbackSummary | null;
 }
 
 // =============================================================================

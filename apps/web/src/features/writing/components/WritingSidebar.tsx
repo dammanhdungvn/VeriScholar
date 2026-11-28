@@ -18,6 +18,7 @@ import {
   Edit2,
   X,
 } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { useWritingStore } from "../stores/useWritingStore";
 import { draftsApi } from "../api/draftsApi";
 import type { DraftAsset, WorkspaceFileNode } from "../types";
@@ -127,7 +128,26 @@ export function WritingSidebar({
     fetchWorkspaceFiles,
     dirtyFiles,
     assetsVersion,
-  } = useWritingStore();
+  } = useWritingStore(
+    useShallow((s) => ({
+      activeDraftId: s.activeDraftId,
+      editorContent: s.editorContent,
+      activeSidebarTab: s.activeSidebarTab,
+      setActiveSidebarTab: s.setActiveSidebarTab,
+      openAssetModal: s.openAssetModal,
+      toggleFileTree: s.toggleFileTree,
+      activeFile: s.activeFile,
+      setActiveFile: s.setActiveFile,
+      openWorkspaceFile: s.openWorkspaceFile,
+      deleteWorkspaceFile: s.deleteWorkspaceFile,
+      renameWorkspaceFile: s.renameWorkspaceFile,
+      workspaceFiles: s.workspaceFiles,
+      fileContents: s.fileContents,
+      fetchWorkspaceFiles: s.fetchWorkspaceFiles,
+      dirtyFiles: s.dirtyFiles,
+      assetsVersion: s.assetsVersion,
+    }))
+  );
 
   const [assets, setAssets] = useState<DraftAsset[]>([]);
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
@@ -703,7 +723,7 @@ export function WritingSidebar({
                         setInlineInputState(null);
                       }
                     }}
-                    className="flex-1 px-1 py-0.5 text-xs bg-white dark:bg-[#1f1d1a] text-ink dark:text-zinc-100 border border-coral-500 rounded outline-none font-mono"
+                    className="flex-1 px-1 py-0.5 text-xs bg-white dark:bg-[#1f1d1a] text-ink dark:text-zinc-100 border border-coral-500 rounded outline-none font-sans"
                   />
                 ) : (
                   <span className="truncate text-[11px] font-medium">{node.name}</span>
@@ -790,7 +810,7 @@ export function WritingSidebar({
                           setInlineInputState(null);
                         }
                       }}
-                      className="flex-1 px-1.5 py-0.5 text-xs bg-white dark:bg-[#1f1d1a] text-ink dark:text-zinc-100 border border-coral-500 rounded outline-none font-mono"
+                      className="flex-1 px-1.5 py-0.5 text-xs bg-white dark:bg-[#1f1d1a] text-ink dark:text-zinc-100 border border-coral-500 rounded outline-none font-sans"
                       placeholder={
                         inlineInputState.type === "new-folder"
                           ? "folder-name"
@@ -868,6 +888,11 @@ export function WritingSidebar({
           data-testid={testId}
           title={node.path}
         >
+          <span
+            data-testid="file-chevron-spacer"
+            className="w-3 shrink-0"
+            aria-hidden="true"
+          />
           {getFileIcon(node.name)}
           {isRenamingThis ? (
             <input
@@ -887,7 +912,7 @@ export function WritingSidebar({
                   setInlineInputState(null);
                 }
               }}
-              className="flex-1 px-1 py-0.5 text-xs bg-white dark:bg-[#1f1d1a] text-ink dark:text-zinc-100 border border-coral-500 rounded outline-none font-mono"
+              className="flex-1 px-1 py-0.5 text-xs bg-white dark:bg-[#1f1d1a] text-ink dark:text-zinc-100 border border-coral-500 rounded outline-none font-sans"
             />
           ) : (
             <span className="truncate flex-1 text-[11px]">{node.name}</span>
@@ -1066,7 +1091,7 @@ export function WritingSidebar({
             <ListTree className="w-3.5 h-3.5" />
             <span>Outline</span>
             {outlineItems.length > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-stone-500/10 text-ink dark:text-zinc-200">
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-sans tabular-nums bg-stone-500/10 text-ink dark:text-zinc-200">
                 {outlineItems.length}
               </span>
             )}
@@ -1197,7 +1222,7 @@ export function WritingSidebar({
                       setInlineInputState(null);
                     }
                   }}
-                  className="flex-1 px-1.5 py-0.5 text-xs bg-white dark:bg-[#1f1d1a] text-ink dark:text-zinc-100 border border-coral-500 rounded outline-none font-mono"
+                  className="flex-1 px-1.5 py-0.5 text-xs bg-white dark:bg-[#1f1d1a] text-ink dark:text-zinc-100 border border-coral-500 rounded outline-none font-sans"
                   placeholder={
                     inlineInputState.type === "new-folder"
                       ? "folder-name"
@@ -1211,7 +1236,7 @@ export function WritingSidebar({
           <div
             data-testid="explorer-file-tree"
             className={cn(
-              "flex-1 overflow-y-auto p-2 space-y-0.5 font-mono text-xs transition-colors",
+              "flex-1 overflow-y-auto p-2 space-y-0.5 font-sans text-xs transition-colors",
               dragOverDir === "" && "bg-coral-500/5 ring-1 ring-inset ring-coral-500/30 rounded-md"
             )}
           >
@@ -1301,7 +1326,7 @@ export function WritingSidebar({
               >
                 <Hash className="w-3.5 h-3.5 text-zinc-400 group-hover:text-[#c15f3e] shrink-0 mt-0.5" />
                 <span className="truncate flex-1 font-sans">{item.title}</span>
-                <span className="text-[10px] font-mono text-zinc-400 shrink-0">
+                <span className="text-[10px] font-sans tabular-nums text-zinc-400 shrink-0">
                   L{item.line}
                 </span>
               </button>

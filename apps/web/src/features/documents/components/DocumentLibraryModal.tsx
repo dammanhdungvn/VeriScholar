@@ -87,7 +87,7 @@ export function DocumentLibraryModal({
     switch (status) {
       case "completed":
         return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-sans font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
             <CheckCircle2 className="w-3 h-3" />
             <span>Hoàn thành</span>
           </span>
@@ -95,21 +95,21 @@ export function DocumentLibraryModal({
       case "processing":
       case "pending":
         return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-sans font-medium bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20">
             <RefreshCw className="w-3 h-3 animate-spin" />
             <span>Đang xử lý</span>
           </span>
         );
       case "failed":
         return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-sans font-medium bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20">
             <AlertCircle className="w-3 h-3" />
             <span>Lỗi</span>
           </span>
         );
       default:
         return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-blue-500/10 text-blue-700 dark:text-blue-400 border border-blue-500/20">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-sans font-medium bg-blue-500/10 text-blue-700 dark:text-blue-400 border border-blue-500/20">
             <Clock className="w-3 h-3" />
             <span>Mới tải lên</span>
           </span>
@@ -135,7 +135,7 @@ export function DocumentLibraryModal({
               <Library className="w-4.5 h-4.5 text-coral-600 dark:text-coral-400" />
               <span>Thư viện tài liệu nghiên cứu (Document Library)</span>
               {totalItems > 0 && (
-                <span className="font-mono text-[11px] px-2 py-0.5 rounded-full bg-coral-500/10 text-coral-700 dark:text-coral-300">
+                <span className="font-sans tabular-nums text-[11px] px-2 py-0.5 rounded-full bg-coral-500/10 text-coral-700 dark:text-coral-300">
                   {totalItems} bài báo
                 </span>
               )}
@@ -279,7 +279,7 @@ export function DocumentLibraryModal({
                           </div>
 
                           <div className="flex items-center gap-3 text-[11px] text-muted font-sans">
-                            <span className="font-mono truncate max-w-[200px]">{doc.filename}</span>
+                            <span className="font-sans truncate max-w-[200px]">{doc.filename}</span>
                             <span>•</span>
                             <span>{getStatusBadge(doc.status)}</span>
                             {dateStr && (

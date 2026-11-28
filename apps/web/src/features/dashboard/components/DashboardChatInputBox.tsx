@@ -1,7 +1,35 @@
-import { useState, useRef, useEffect, type KeyboardEvent, type ChangeEvent } from "react";
-import { Plus, Mic, ArrowUp, Paperclip, X, Brain, Loader2, FileText, ChevronDown } from "lucide-react";
+import {
+  useState,
+  useRef,
+  useEffect,
+  useMemo,
+  type KeyboardEvent,
+  type ChangeEvent,
+  type ClipboardEvent,
+} from "react";
+import {
+  Plus,
+  Mic,
+  ArrowUp,
+  X,
+  Brain,
+  Loader2,
+  FileText,
+  ChevronDown,
+} from "lucide-react";
 import { useDashboardStore } from "../stores/useDashboardStore";
 import type { ActiveContextChip } from "../stores/useWorkspaceStore";
+import {
+  AttachmentChipsBar,
+  QuoteChipsBar,
+  formatReadingQuoteSourceLabel,
+  type QueuedQuoteItem,
+} from "@/components/shared/chat";
+import {
+  appendStagedImages,
+  extractImageFilesFromClipboard,
+  isValidImageFile,
+} from "@/features/attachments/api/attachmentsApi";
 import { ReasoningPopover } from "./ReasoningPopover";
 import { ModelSelectorPopover, getModelDisplayName } from "@/components/shared/ModelSelectorPopover";
 import { cn } from "@/lib/utils";
@@ -9,16 +37,24 @@ import { cn } from "@/lib/utils";
 export interface DashboardChatInputBoxProps {
   inputText: string;
   onChangeText: (text: string) => void;
-  onSend: (text?: string) => void;
+  onSend: (
+    text?: string,
+    options?: { quotes?: QueuedQuoteItem[]; images?: File[] }
+  ) => void;
   onSendWithFiles?: (text: string, files: File[]) => void;
   isGenerating?: boolean;
   onUploadFile?: (file: File) => void;
   contextChip?: ActiveContextChip | null;
   onRemoveContextChip?: () => void;
   onContextChipClick?: (chip: ActiveContextChip) => void;
+  queuedQuotes?: QueuedQuoteItem[];
+  onRemoveQuote?: (id: string) => void;
+  onClearQuotes?: () => void;
+  onQuoteClick?: (quote: QueuedQuoteItem) => void;
   placeholder?: string;
   showReasoning?: boolean;
   mode?: "search" | "chat";
+  focusTrigger?: number;
 }
 
 function formatFileSize(bytes: number): string {
@@ -37,21 +73,50 @@ export function DashboardChatInputBox({
   contextChip = null,
   onRemoveContextChip,
   onContextChipClick,
+  queuedQuotes,
+  onRemoveQuote,
+  onClearQuotes,
+  onQuoteClick,
   placeholder,
   showReasoning = true,
   mode = "chat",
+  focusTrigger,
 }: DashboardChatInputBoxProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const prevQuotesCountRef = useRef(0);
 
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
   const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
   const [stagedFiles, setStagedFiles] = useState<File[]>([]);
+  const [stagedImages, setStagedImages] = useState<File[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
 
   const setVoiceModalOpen = useDashboardStore((s) => s.setVoiceModalOpen);
   const reasoningEffort = useDashboardStore((s) => s.reasoningEffort);
   const selectedModel = useDashboardStore((s) => s.selectedModel);
+
+  const effectiveQuotes: QueuedQuoteItem[] = useMemo(() => {
+    if (queuedQuotes && queuedQuotes.length > 0) {
+      return queuedQuotes;
+    }
+    if (contextChip) {
+      return [
+        {
+          id: "active-context-chip",
+          text: contextChip.text,
+          sourceLabel: formatReadingQuoteSourceLabel(
+            contextChip.documentTitle,
+            contextChip.pageNumber
+          ),
+          documentId: contextChip.documentId ?? null,
+          pageNumber: contextChip.pageNumber,
+          bbox: contextChip.bbox ?? null,
+        },
+      ];
+    }
+    return [];
+  }, [queuedQuotes, contextChip]);
 
   // Auto-resize textarea height up to 240px
   useEffect(() => {
@@ -61,12 +126,21 @@ export function DashboardChatInputBox({
     }
   }, [inputText]);
 
-  // Zero-click auto-focus when context chip is attached
+  // Zero-click auto-focus when quote chips are attached
   useEffect(() => {
-    if (contextChip && textareaRef.current) {
+    const count = effectiveQuotes.length;
+    if (count > prevQuotesCountRef.current && textareaRef.current) {
       textareaRef.current.focus();
     }
-  }, [contextChip]);
+    prevQuotesCountRef.current = count;
+  }, [effectiveQuotes.length]);
+
+  // Programmatic focus trigger (e.g. fill-only follow-up chip click)
+  useEffect(() => {
+    if (focusTrigger && focusTrigger > 0 && textareaRef.current) {
+      textareaRef.current.focus();
+    }
+  }, [focusTrigger]);
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     if (mode === "search") return;
@@ -82,6 +156,19 @@ export function DashboardChatInputBox({
     setIsDragOver(false);
   };
 
+  const stageMixedFiles = (incoming: File[]) => {
+    const pdfFiles = incoming.filter(
+      (f) => f.name.toLowerCase().endsWith(".pdf") || f.type === "application/pdf"
+    );
+    const imageFiles = incoming.filter(isValidImageFile);
+    if (pdfFiles.length > 0) {
+      setStagedFiles((prev) => [...prev, ...pdfFiles].slice(0, 5));
+    }
+    if (imageFiles.length > 0) {
+      setStagedImages((prev) => appendStagedImages(prev, imageFiles));
+    }
+  };
+
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     if (mode === "search") return;
     e.preventDefault();
@@ -89,29 +176,35 @@ export function DashboardChatInputBox({
     setIsDragOver(false);
 
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const droppedFiles = Array.from(e.dataTransfer.files).filter(
-        (f) => f.name.toLowerCase().endsWith(".pdf") || f.type === "application/pdf"
-      );
-      if (droppedFiles.length > 0) {
-        setStagedFiles((prev) => [...prev, ...droppedFiles].slice(0, 5));
-      }
+      stageMixedFiles(Array.from(e.dataTransfer.files));
     }
   };
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      const selectedFiles = Array.from(e.target.files).filter(
-        (f) => f.name.toLowerCase().endsWith(".pdf") || f.type === "application/pdf"
-      );
-      if (selectedFiles.length > 0) {
-        setStagedFiles((prev) => [...prev, ...selectedFiles].slice(0, 5));
-      }
+      stageMixedFiles(Array.from(e.target.files));
     }
     e.target.value = "";
   };
 
+  const handleTextareaPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (mode === "search") return;
+    const pastedImages = extractImageFilesFromClipboard(e.clipboardData);
+    if (pastedImages.length > 0) {
+      setStagedImages((prev) => appendStagedImages(prev, pastedImages));
+      const plainText = e.clipboardData?.getData?.("text/plain") || "";
+      if (!plainText) {
+        e.preventDefault();
+      }
+    }
+  };
+
   const handleRemoveStagedFile = (index: number) => {
     setStagedFiles((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleRemoveStagedImage = (index: number) => {
+    setStagedImages((prev) => prev.filter((_, i) => i !== index));
   };
 
   const handleSendMessage = () => {
@@ -133,14 +226,22 @@ export function DashboardChatInputBox({
       return;
     }
 
-    if (contextChip) {
-      const quoteHeader = `📎 [${contextChip.documentTitle || "Tài liệu"} - Trang ${contextChip.pageNumber}]: "${contextChip.text}"`;
-      const fullPrompt = currentText
-        ? `${quoteHeader}\n\n${currentText}`
-        : `Hãy giải thích chi tiết ý nghĩa và luận điểm trong đoạn trích sau (Trang ${contextChip.pageNumber}):\n\n"${contextChip.text}"`;
+    if (effectiveQuotes.length > 0 || stagedImages.length > 0) {
+      const textToSend =
+        currentText ||
+        (effectiveQuotes.length > 0
+          ? effectiveQuotes.length === 1
+            ? "Explain this quoted passage in detail."
+            : "Explain these quoted passages in detail."
+          : "Analyze this uploaded image or formula.");
 
-      onSend(fullPrompt);
+      onSend(textToSend, {
+        ...(effectiveQuotes.length > 0 ? { quotes: effectiveQuotes } : {}),
+        ...(stagedImages.length > 0 ? { images: stagedImages } : {}),
+      });
+      setStagedImages([]);
       onChangeText("");
+      onClearQuotes?.();
       onRemoveContextChip?.();
     } else if (currentText) {
       onSend(currentText);
@@ -162,7 +263,9 @@ export function DashboardChatInputBox({
 
   const hasText = inputText.trim().length > 0;
   const hasFiles = stagedFiles.length > 0;
-  const canSend = (hasText || hasFiles || Boolean(contextChip)) && !isGenerating;
+  const hasImages = stagedImages.length > 0;
+  const hasQuotes = effectiveQuotes.length > 0;
+  const canSend = (hasText || hasFiles || hasQuotes || hasImages) && !isGenerating;
 
   return (
     <div className="w-full max-w-3xl md:max-w-4xl mx-auto px-4 select-text relative">
@@ -195,7 +298,7 @@ export function DashboardChatInputBox({
                 <span className="font-medium max-w-[160px] truncate" title={file.name}>
                   {file.name}
                 </span>
-                <span className="text-3xs text-muted dark:text-zinc-400 font-mono">
+                <span className="text-3xs text-muted dark:text-zinc-400 font-sans tabular-nums">
                   ({formatFileSize(file.size)})
                 </span>
                 <button
@@ -211,39 +314,33 @@ export function DashboardChatInputBox({
             ))}
           </div>
         )}
-        {/* Context Chip (Zero-Click Contextual Evidence) */}
-        {contextChip && (
-          <div
-            data-testid="context-chip"
-            className="px-4 pt-3 pb-0 flex items-center justify-between gap-2"
-          >
-            <button
-              type="button"
-              onClick={() => onContextChipClick?.(contextChip)}
-              title="Nhấp để chuyển đến trang dẫn chứng trên PDF"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-coral-50 dark:bg-coral-950/40 border border-coral-200/80 dark:border-coral-800/60 text-xs text-coral-900 dark:text-coral-200 max-w-[calc(100%-28px)] cursor-pointer hover:bg-coral-100/70 dark:hover:bg-coral-900/40 transition-colors text-left"
-            >
-              <Paperclip className="w-3.5 h-3.5 text-coral-600 dark:text-coral-400 shrink-0" />
-              <span className="font-semibold text-coral-800 dark:text-coral-300 shrink-0">
-                [{contextChip.documentTitle || "Tài liệu"} • Tr. {contextChip.pageNumber}]
-              </span>
-              <span className="truncate italic text-muted dark:text-zinc-400">
-                "{contextChip.text}"
-              </span>
-            </button>
+        {/* Staged Image / Formula Chips Bar */}
+        <AttachmentChipsBar
+          variant="composer"
+          stagedImages={stagedImages}
+          onRemoveImage={handleRemoveStagedImage}
+        />
 
-            {onRemoveContextChip && (
-              <button
-                type="button"
-                onClick={onRemoveContextChip}
-                aria-label="Xóa đoạn trích ngữ cảnh"
-                title="Gỡ bỏ đoạn trích"
-                className="p-1 rounded-full text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 hover:bg-surface-soft dark:hover:bg-[#252320] transition-colors cursor-pointer shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+        {/* Queued Quote Chips Bar */}
+        {effectiveQuotes.length > 0 && (
+          <QuoteChipsBar
+            quotes={effectiveQuotes}
+            variant="composer"
+            onRemoveQuote={(id) => {
+              if (queuedQuotes && queuedQuotes.length > 0) {
+                onRemoveQuote?.(id);
+              } else {
+                onRemoveContextChip?.();
+              }
+            }}
+            onQuoteClick={(quote) => {
+              if (onQuoteClick) {
+                onQuoteClick(quote);
+              } else if (contextChip && onContextChipClick) {
+                onContextChipClick(contextChip);
+              }
+            }}
+          />
         )}
 
         {/* Text Input Area */}
@@ -253,10 +350,11 @@ export function DashboardChatInputBox({
             value={inputText}
             onChange={(e) => onChangeText(e.target.value)}
             onKeyDown={handleKeyDown}
+            onPaste={handleTextareaPaste}
             placeholder={
               placeholder ||
-              (contextChip
-                ? "Ask about this quote..."
+              (hasQuotes
+                ? "Ask about these quotes..."
                 : "How can I help you?")
             }
             rows={1}
@@ -273,7 +371,7 @@ export function DashboardChatInputBox({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept=".pdf,application/pdf"
+                accept=".pdf,application/pdf,image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
                 className="hidden"
                 aria-label="Đính kèm bài báo PDF"
                 onChange={handleFileChange}
@@ -281,11 +379,11 @@ export function DashboardChatInputBox({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                title="Đính kèm bài báo PDF hoặc tác vụ (+ Do anything)"
+                title="Attach PDF or image (+)"
                 className="w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span className="sr-only">+ Do anything</span>
+                <span className="sr-only">+ Attach file</span>
               </button>
             </div>
           ) : (

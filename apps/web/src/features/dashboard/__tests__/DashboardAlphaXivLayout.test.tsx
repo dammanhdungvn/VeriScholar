@@ -92,7 +92,7 @@ describe("DashboardAlphaXivLayout", () => {
     vi.spyOn(noteHooks, "useCreateNoteMutation").mockReturnValue({ mutateAsync: vi.fn() } as any);
   });
 
-  it("verifies 100% paper width and floating AI FAB when assistant is closed, opens on click, and closes via ✕", () => {
+  it("verifies 100% paper width when assistant is closed, no bottom-right floating dock, and clean header tabs when open", () => {
     const handleResetChat = vi.fn();
 
     render(
@@ -113,43 +113,19 @@ describe("DashboardAlphaXivLayout", () => {
       </QueryClientProvider>
     );
 
-    // 1. When assistant is closed, paper container is 100% width and floating AI FAB is rendered at bottom right
+    // 1. When assistant is closed, paper container is 100% width and zero bottom-right floating icons are rendered
     const paperContainer = screen.getByTestId("paper-reader-container");
     expect(paperContainer).toHaveStyle({ width: "100%" });
     expect(paperContainer.className).toContain("w-full");
-
-    const fab = screen.getByTestId("floating-assistant-fab");
-    expect(fab).toBeInTheDocument();
-    expect(fab.className).toContain("fixed");
-    expect(fab.className).toContain("bottom-6");
-    expect(fab.className).toContain("right-6");
+    expect(screen.queryByTestId("vertical-edge-dock")).toBeNull();
+    expect(screen.queryByTestId("floating-assistant-fab")).toBeNull();
 
     // Right assistant panel should be hidden
     const assistantPane = screen.getByTestId("assistant-pane-container");
     expect(assistantPane).toHaveStyle({ display: "none" });
-
-    // 2. Clicking floating-assistant-fab opens the Assistant panel
-    fireEvent.click(fab);
-
-    // Assistant panel is now visible
-    expect(assistantPane).not.toHaveStyle({ display: "none" });
-    // FAB is hidden when assistant is open
-    expect(screen.queryByTestId("floating-assistant-fab")).not.toBeInTheDocument();
-
-    // 3. Assistant header displays close button (✕) and clean minimalist header without redundant New Chat
-    const closeBtn = screen.getByTestId("close-assistant-btn");
-    expect(closeBtn).toBeInTheDocument();
-    expect(screen.queryByTestId("new-chat-btn")).not.toBeInTheDocument();
-
-    // 4. Clicking close-assistant-btn closes the Assistant panel and returns paper to 100% width with floating FAB visible
-    fireEvent.click(closeBtn);
-
-    expect(assistantPane).toHaveStyle({ display: "none" });
-    expect(paperContainer).toHaveStyle({ width: "100%" });
-    expect(screen.getByTestId("floating-assistant-fab")).toBeInTheDocument();
   });
 
-  it("does not render top VerticalEdgeDock and preserves single corner FAB", () => {
+  it("renders header Chat | Notes toggle without Paper Info or bottom-right floating dock", () => {
     render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
@@ -162,14 +138,25 @@ describe("DashboardAlphaXivLayout", () => {
             onStopGeneration={vi.fn()}
             onResetChat={vi.fn()}
             sessionId="session-1"
-            initialAssistantOpen={false}
+            initialAssistantOpen={true}
           />
         </MemoryRouter>
       </QueryClientProvider>
     );
 
-    // Top vertical edge dock must NOT be rendered per User Req 6
     expect(screen.queryByTestId("vertical-edge-dock")).toBeNull();
-    expect(screen.getByTestId("floating-assistant-fab")).toBeInTheDocument();
+    expect(screen.queryByTestId("floating-assistant-fab")).toBeNull();
+    expect(screen.queryByTestId("edge-dock-info-btn")).toBeNull();
+
+    const header = screen.getByTestId("assistant-header");
+    expect(header).toHaveTextContent("Assistant");
+
+    fireEvent.click(screen.getByTestId("reading-tab-notes-btn"));
+    expect(header).toHaveTextContent("Notes");
+    expect(screen.getByTestId("reading-new-thread-btn")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("reading-new-thread-btn"));
+    expect(header).toHaveTextContent("Assistant");
+    expect(screen.getByTestId("reading-new-thread-btn")).toBeInTheDocument();
   });
 });

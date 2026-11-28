@@ -11,6 +11,11 @@ export interface ReasoningPopoverProps {
   onClose: () => void;
   align?: "left" | "right";
   position?: "top" | "bottom";
+  value?: ReasoningEffortLevel;
+  onChange?: (level: ReasoningEffortLevel) => void;
+  onReset?: () => void;
+  selectedModel?: string;
+  onSelectModel?: (modelId: string) => void;
 }
 
 const EFFORT_LEVELS: Array<{
@@ -29,16 +34,27 @@ export function ReasoningPopover({
   onClose,
   align = "right",
   position = "top",
+  value,
+  onChange,
+  onReset,
+  selectedModel: controlledSelectedModel,
+  onSelectModel,
 }: ReasoningPopoverProps) {
   const popoverRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
 
-  const reasoningEffort = useDashboardStore((s) => s.reasoningEffort);
-  const selectedModel = useDashboardStore((s) => s.selectedModel);
-  const setReasoningEffort = useDashboardStore((s) => s.setReasoningEffort);
-  const resetReasoningEffort = useDashboardStore((s) => s.resetReasoningEffort);
+  const storeReasoningEffort = useDashboardStore((s) => s.reasoningEffort);
+  const storeSelectedModel = useDashboardStore((s) => s.selectedModel);
+  const storeSetReasoningEffort = useDashboardStore((s) => s.setReasoningEffort);
+  const storeResetReasoningEffort = useDashboardStore((s) => s.resetReasoningEffort);
+
+  const reasoningEffort = value ?? storeReasoningEffort;
+  const selectedModel = controlledSelectedModel ?? storeSelectedModel;
+  const setReasoningEffort = onChange ?? storeSetReasoningEffort;
+  const resetReasoningEffort =
+    onReset ?? (onChange ? () => onChange("light") : storeResetReasoningEffort);
 
   // Close on Escape or click outside
   useEffect(() => {
@@ -186,6 +202,8 @@ export function ReasoningPopover({
           <ModelSelectorPopover
             isOpen={isModelSelectorOpen}
             onClose={() => setIsModelSelectorOpen(false)}
+            selectedModel={controlledSelectedModel}
+            onSelectModel={onSelectModel}
           />
         )}
       </div>

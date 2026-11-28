@@ -147,22 +147,24 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
     expect(screen.queryByText(/🧹 Xóa đệm & Dựng lại/i)).toBeNull();
   });
 
-  it("renders Socratic Assistant floating action button at bottom right", async () => {
+  it("renders Assistant toggle button in header bar and removes bottom-right FAB", async () => {
     renderWithRouter(<WritingWorkspace />);
-    const fab = screen.getByTestId("writing-assistant-fab");
-    expect(fab).toBeInTheDocument();
-    fireEvent.click(fab);
+    expect(screen.queryByTestId("writing-assistant-fab")).toBeNull();
+    const toggleBtn = screen.getByTestId("writing-assistant-toggle-btn");
+    expect(toggleBtn).toBeInTheDocument();
+    fireEvent.click(toggleBtn);
     expect(screen.getByTestId("writing-assistant-drawer")).toBeInTheDocument();
   });
 
-  it("1. Renders 2 columns workspace (Editor, PDF Preview) with Assistant in drawer", () => {
+  it("1. Renders 2 columns workspace (Editor, PDF Preview) with Assistant toggled from header", () => {
     renderWithRouter(<WritingWorkspace />);
 
     // Verify Editor & Preview are in the document
     expect(screen.getByTestId("writing-editor-textarea")).toBeInTheDocument();
     expect(screen.getByTestId("writing-preview-pane")).toBeInTheDocument();
-    // Assistant FAB is present
-    expect(screen.getByTestId("writing-assistant-fab")).toBeInTheDocument();
+    // Assistant toggle is in header and bottom-right FAB is absent
+    expect(screen.getByTestId("writing-assistant-toggle-btn")).toBeInTheDocument();
+    expect(screen.queryByTestId("writing-assistant-fab")).toBeNull();
   });
 
   it("2. Supports file tab switching between main.tex and references.bib", () => {
@@ -272,8 +274,8 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
 
     renderWithRouter(<WritingWorkspace />);
 
-    // Open assistant drawer via FAB
-    fireEvent.click(screen.getByTestId("writing-assistant-fab"));
+    // Open assistant drawer via header toggle
+    fireEvent.click(screen.getByTestId("writing-assistant-toggle-btn"));
 
     const promptInput = screen.getByPlaceholderText(/How can I help you|Ask a follow-up|Ask AI|Yêu cầu AI/i);
     fireEvent.change(promptInput, { target: { value: "Viết lại phần tóm tắt" } });
@@ -307,8 +309,8 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
 
     renderWithRouter(<WritingWorkspace />);
 
-    // Open assistant drawer via FAB
-    fireEvent.click(screen.getByTestId("writing-assistant-fab"));
+    // Open assistant drawer via header toggle
+    fireEvent.click(screen.getByTestId("writing-assistant-toggle-btn"));
 
     const undoBtn = screen.getByTestId("undo-draft-btn");
     expect(undoBtn).toBeInTheDocument();
@@ -370,7 +372,7 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
     expect(screen.getByTestId("editor-tab-bib")).toBeInTheDocument();
   });
 
-  it("10. Seamless workspace mode toggles: Focus Drafting, Typeset & Preview, and Omni Studio", async () => {
+  it("10. Seamless workspace mode toggles: 4-mode Layout popover without mode-dual-ai", async () => {
     renderWithRouter(<WritingWorkspace />);
 
     // Default mode is dual-code (Editor + PDF)
@@ -378,33 +380,45 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
     expect(screen.getByTestId("recompile-dropdown-trigger")).toBeInTheDocument();
     expect(screen.queryByTestId("writing-assistant-drawer")).toBeNull();
 
-    // Open layout popover
+    // Open layout popover and verify only the 4 concise modes are shown
     const layoutBtn = screen.getByTestId("header-layout-dropdown");
     fireEvent.click(layoutBtn);
 
-    // Switch to Focus Drafting (dual-ai: Code + AI Assistant)
-    const focusBtn = screen.getByTestId("mode-dual-ai");
-    fireEvent.click(focusBtn);
+    expect(screen.getByTestId("mode-dual-code")).toBeInTheDocument();
+    expect(screen.getByTestId("mode-tri-pane")).toBeInTheDocument();
+    expect(screen.getByTestId("mode-zen-code")).toBeInTheDocument();
+    expect(screen.getByTestId("mode-zen-pdf")).toBeInTheDocument();
+    expect(screen.queryByTestId("mode-dual-ai")).toBeNull();
 
-    expect(useWritingStore.getState().workspaceMode).toBe("dual-ai");
-    expect(screen.getByTestId("editor-tab-main")).toBeInTheDocument();
-    expect(screen.getByTestId("writing-assistant-drawer")).toBeInTheDocument();
-    expect(screen.queryByTestId("recompile-dropdown-trigger")).toBeNull();
-
-    // Switch to Omni Studio (tri-pane: Code + PDF + AI Assistant)
-    fireEvent.click(screen.getByTestId("header-layout-dropdown"));
-    const omniBtn = screen.getByTestId("mode-tri-pane");
-    fireEvent.click(omniBtn);
+    // Switch to 3-Pane (+ AI) (tri-pane: Code + PDF + AI Assistant)
+    fireEvent.click(screen.getByTestId("mode-tri-pane"));
 
     expect(useWritingStore.getState().workspaceMode).toBe("tri-pane");
     expect(screen.getByTestId("editor-tab-main")).toBeInTheDocument();
     expect(screen.getByTestId("recompile-dropdown-trigger")).toBeInTheDocument();
     expect(screen.getByTestId("writing-assistant-drawer")).toBeInTheDocument();
 
-    // Switch to Typeset & Preview (dual-code: Code + PDF)
+    // Switch to Code Only (zen-code)
     fireEvent.click(screen.getByTestId("header-layout-dropdown"));
-    const typesetBtn = screen.getByTestId("mode-dual-code");
-    fireEvent.click(typesetBtn);
+    fireEvent.click(screen.getByTestId("mode-zen-code"));
+
+    expect(useWritingStore.getState().workspaceMode).toBe("zen-code");
+    expect(screen.getByTestId("editor-tab-main")).toBeInTheDocument();
+    expect(screen.queryByTestId("recompile-dropdown-trigger")).toBeNull();
+    expect(screen.queryByTestId("writing-assistant-drawer")).toBeNull();
+
+    // Switch to PDF Only (zen-pdf)
+    fireEvent.click(screen.getByTestId("header-layout-dropdown"));
+    fireEvent.click(screen.getByTestId("mode-zen-pdf"));
+
+    expect(useWritingStore.getState().workspaceMode).toBe("zen-pdf");
+    expect(screen.queryByTestId("editor-tab-main")).toBeNull();
+    expect(screen.getByTestId("recompile-dropdown-trigger")).toBeInTheDocument();
+    expect(screen.queryByTestId("writing-assistant-drawer")).toBeNull();
+
+    // Switch back to Split (Code + PDF) (dual-code)
+    fireEvent.click(screen.getByTestId("header-layout-dropdown"));
+    fireEvent.click(screen.getByTestId("mode-dual-code"));
 
     expect(useWritingStore.getState().workspaceMode).toBe("dual-code");
     expect(screen.getByTestId("editor-tab-main")).toBeInTheDocument();
@@ -545,7 +559,7 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
       expect(editorPreviewSplitter.className).toContain("w-2");
 
       // Open AI Assistant and verify desktop inline docking inside writing-panes-canvas
-      fireEvent.click(screen.getByTestId("writing-assistant-fab"));
+      fireEvent.click(screen.getByTestId("writing-assistant-toggle-btn"));
 
       const drawer = screen.getByTestId("writing-assistant-drawer");
       const backdrop = screen.getByTestId("writing-assistant-backdrop");
@@ -609,7 +623,7 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
       expect(screen.getByTestId("sidebar-container")).toBeInTheDocument();
 
       // Open AI Assistant -> Files auto-collapses
-      fireEvent.click(screen.getByTestId("writing-assistant-fab"));
+      fireEvent.click(screen.getByTestId("writing-assistant-toggle-btn"));
       expect(screen.getByTestId("writing-assistant-drawer")).toBeInTheDocument();
       expect(useWritingStore.getState().isFileTreeOpen).toBe(false);
       expect(screen.queryByTestId("sidebar-container")).toBeNull();
@@ -642,7 +656,7 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
       const { unmount } = renderWithRouter(<WritingWorkspace />);
 
       // Open AI Assistant -> auto-collapses Files
-      fireEvent.click(screen.getByTestId("writing-assistant-fab"));
+      fireEvent.click(screen.getByTestId("writing-assistant-toggle-btn"));
       expect(useWritingStore.getState().isFileTreeOpen).toBe(false);
 
       // User manually re-opens Files while AI Assistant is open
@@ -657,7 +671,7 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
       expect(screen.getByTestId("sidebar-container")).toBeInTheDocument();
 
       // Verify auto-collapse flag is cleared on manual re-open: manually collapsing afterwards stays closed on assistant close
-      fireEvent.click(screen.getByTestId("writing-assistant-fab"));
+      fireEvent.click(screen.getByTestId("writing-assistant-toggle-btn"));
       expect(useWritingStore.getState().isFileTreeOpen).toBe(false);
       fireEvent.click(screen.getByTestId("unhide-sidebar-btn"));
       expect(useWritingStore.getState().isFileTreeOpen).toBe(true);
@@ -682,7 +696,7 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
       renderWithRouter(<WritingWorkspace />);
       expect(useWritingStore.getState().isFileTreeOpen).toBe(true);
 
-      fireEvent.click(screen.getByTestId("writing-assistant-fab"));
+      fireEvent.click(screen.getByTestId("writing-assistant-toggle-btn"));
       expect(useWritingStore.getState().isFileTreeOpen).toBe(true);
       expect(screen.getByTestId("sidebar-container")).toBeInTheDocument();
       expect(screen.getByTestId("editor-pane-card")).toBeInTheDocument();
@@ -715,5 +729,55 @@ describe("Overleaf-Parity Writing Workspace (Plan 06, Task 6)", () => {
 
     const pageCounter = pageNav.querySelector("span") as HTMLElement;
     expect(pageCounter.className).toContain("whitespace-nowrap");
+  });
+
+  it("19. Closes assistant drawer on mobile (<768px) when in tri-pane or dual-ai mode via toggle, backdrop, or close button", () => {
+    const origInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 375,
+    });
+
+    try {
+      renderWithRouter(<WritingWorkspace />);
+
+      // Switch to tri-pane on mobile viewport with mobileActiveTab also set to assistant
+      act(() => {
+        useWritingStore.getState().setWorkspaceMode("tri-pane");
+        useWritingStore.getState().setMobileActiveTab("assistant");
+      });
+      expect(screen.getByTestId("writing-assistant-drawer")).toBeInTheDocument();
+
+      // Clicking header Assistant toggle must close drawer and keep it closed
+      fireEvent.click(screen.getByTestId("writing-assistant-toggle-btn"));
+      expect(screen.queryByTestId("writing-assistant-drawer")).toBeNull();
+      expect(useWritingStore.getState().workspaceMode).toBe("dual-code");
+      expect(useWritingStore.getState().mobileActiveTab).toBe("editor");
+
+      // Switch to dual-ai on mobile viewport and close via backdrop
+      act(() => {
+        useWritingStore.getState().setWorkspaceMode("dual-ai");
+      });
+      expect(screen.getByTestId("writing-assistant-drawer")).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("writing-assistant-backdrop"));
+      expect(screen.queryByTestId("writing-assistant-drawer")).toBeNull();
+      expect(useWritingStore.getState().workspaceMode).toBe("dual-code");
+
+      // Switch to dual-ai on mobile viewport and close via pane close button
+      act(() => {
+        useWritingStore.getState().setWorkspaceMode("dual-ai");
+      });
+      expect(screen.getByTestId("writing-assistant-drawer")).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("close-assistant-pane-btn"));
+      expect(screen.queryByTestId("writing-assistant-drawer")).toBeNull();
+      expect(useWritingStore.getState().workspaceMode).toBe("dual-code");
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origInnerWidth,
+      });
+    }
   });
 });

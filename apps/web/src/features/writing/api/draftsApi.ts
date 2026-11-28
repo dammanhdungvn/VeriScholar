@@ -8,6 +8,10 @@ import {
 } from "@/lib/api-client";
 import { AUTH_TOKEN_STORAGE_KEY } from "@/features/auth/stores/useAuthStore";
 import type {
+  QueuedQuoteItem,
+  SourceAttributionItem,
+} from "@/components/shared/chat";
+import type {
   Draft,
   CreateDraftRequest,
   UpdateDraftRequest,
@@ -329,7 +333,11 @@ export const draftsApi = {
         deleted_files?: string[];
       }) => void;
       onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
-      onComplete?: (data: any) => void;
+      onComplete?: (data: {
+        source_attributions?: SourceAttributionItem[] | null;
+        follow_up_suggestions?: string[] | null;
+        [key: string]: any;
+      }) => void;
       onError?: (err: any) => void;
       onThreadCreated?: (payload: {
         thread_id: string;
@@ -344,6 +352,8 @@ export const draftsApi = {
       create_new_thread?: boolean;
       active_skill?: string | null;
       mentions?: string[];
+      quotes?: QueuedQuoteItem[];
+      attachment_ids?: string[];
     },
     options?: {
       model?: string;
@@ -353,6 +363,8 @@ export const draftsApi = {
       create_new_thread?: boolean;
       active_skill?: string | null;
       mentions?: string[];
+      quotes?: QueuedQuoteItem[];
+      attachment_ids?: string[];
       onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onThreadCreated?: (payload: {
         thread_id: string;
@@ -391,6 +403,10 @@ export const draftsApi = {
       options?.active_skill ?? callbacks.active_skill;
     const effectiveMentions =
       options?.mentions ?? callbacks.mentions;
+    const effectiveQuotes =
+      options?.quotes ?? callbacks.quotes;
+    const effectiveAttachmentIds =
+      options?.attachment_ids ?? callbacks.attachment_ids;
 
     const bodyPayload: Record<string, any> = {
       prompt,
@@ -413,6 +429,12 @@ export const draftsApi = {
     }
     if (Array.isArray(effectiveMentions) && effectiveMentions.length > 0) {
       bodyPayload.mentions = effectiveMentions;
+    }
+    if (Array.isArray(effectiveQuotes) && effectiveQuotes.length > 0) {
+      bodyPayload.quotes = effectiveQuotes;
+    }
+    if (Array.isArray(effectiveAttachmentIds) && effectiveAttachmentIds.length > 0) {
+      bodyPayload.attachment_ids = effectiveAttachmentIds;
     }
 
     let hasStreamedTokens = false;
@@ -560,7 +582,10 @@ export const draftsApi = {
           // Completion
           if (evName === "done") {
             streamTerminatedCleanly = true;
-            const payload = parsed.data || parsed;
+            const payload =
+              parsed.data && typeof parsed.data === "object"
+                ? { ...parsed, ...parsed.data }
+                : parsed;
             const answer =
               payload.final_answer ??
               payload.answer ??
@@ -615,7 +640,11 @@ export const draftsApi = {
         deleted_files?: string[];
       }) => void;
       onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
-      onComplete?: (data: any) => void;
+      onComplete?: (data: {
+        source_attributions?: SourceAttributionItem[] | null;
+        follow_up_suggestions?: string[] | null;
+        [key: string]: any;
+      }) => void;
       onError?: (err: any) => void;
       onThreadCreated?: (payload: {
         thread_id: string;
@@ -630,6 +659,8 @@ export const draftsApi = {
       create_new_thread?: boolean;
       active_skill?: string | null;
       mentions?: string[];
+      quotes?: QueuedQuoteItem[];
+      attachment_ids?: string[];
     },
     options?: {
       model?: string;
@@ -639,6 +670,8 @@ export const draftsApi = {
       create_new_thread?: boolean;
       active_skill?: string | null;
       mentions?: string[];
+      quotes?: QueuedQuoteItem[];
+      attachment_ids?: string[];
       onCompileAttempt?: (payload: { attempt: number; success: boolean }) => void;
       onThreadCreated?: (payload: {
         thread_id: string;

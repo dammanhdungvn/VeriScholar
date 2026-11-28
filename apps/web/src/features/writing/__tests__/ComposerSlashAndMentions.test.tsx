@@ -271,7 +271,7 @@ describe("ComposerSlashAndMentions", () => {
     });
   });
 
-  it("5. skill.command span has shrink-0 font-mono text-xs and description has truncate min-w-0 flex-1 hidden sm:block", async () => {
+  it("5. skill.command span has shrink-0 font-sans text-xs and description has truncate min-w-0 flex-1 hidden sm:block", async () => {
     render(<WritingAssistantPane />);
 
     const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
@@ -282,7 +282,7 @@ describe("ComposerSlashAndMentions", () => {
     const cmdItem = screen.getByTestId("command-item-brainstorming");
     const cmdSpan = cmdItem.querySelector("span.font-semibold");
     expect(cmdSpan?.className).toContain("shrink-0");
-    expect(cmdSpan?.className).toContain("font-mono");
+    expect(cmdSpan?.className).toContain("font-sans");
     expect(cmdSpan?.className).toContain("text-xs");
 
     const descSpan = cmdItem.querySelector("span.text-\\[11px\\]");

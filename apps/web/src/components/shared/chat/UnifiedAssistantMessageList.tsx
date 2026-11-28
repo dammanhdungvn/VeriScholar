@@ -1,15 +1,46 @@
-import React, { useRef, useEffect, useState } from "react";
-import { Sparkles, User, Copy, Check, Wrench, Loader2 } from "lucide-react";
+import React, { useRef, useEffect } from "react";
+import { Sparkles, User, Wrench, Loader2 } from "lucide-react";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { TypingWaveIndicator } from "@/components/shared/TypingWaveIndicator";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { ExecutionTimeline, type TimelineEventItem } from "./ExecutionTimeline";
+import { MessageActionBar } from "./MessageActionBar";
+import { FollowUpSuggestionsBar } from "./FollowUpSuggestionsBar";
+import {
+  QuoteChipsBar,
+  normalizeQuotesMetadata,
+  type QueuedQuoteItem,
+} from "./QuoteChipsBar";
+import { AttachmentChipsBar } from "./AttachmentChipsBar";
+import {
+  normalizeAttachmentsMetadata,
+  type UploadedAttachmentItem,
+} from "@/features/attachments/api/attachmentsApi";
+import type {
+  FeedbackSummary,
+  FeedbackTargetType,
+} from "@/features/feedback/api/feedbackApi";
 import type { CitationBadgeData } from "@/types/dashboard";
 import {
   UnifiedAssistantEmptyState,
   type UnifiedAssistantEmptyStateProps,
 } from "./UnifiedAssistantEmptyState";
 import { cn } from "@/lib/utils";
+
+export interface SourceAttributionItem {
+  id: string;
+  source_type: "library_graph" | "library_pdf" | "arxiv_live";
+  title: string;
+  authors?: string[] | null;
+  year?: number | null;
+  document_id?: string | null;
+  node_id?: string | null;
+  arxiv_id?: string | null;
+  snippet?: string | null;
+  score?: number | null;
+  bibtex_key?: string | null;
+  bibtex_entry?: string | null;
+}
 
 export interface UnifiedChatMessageToolCall {
   id?: string;
@@ -35,6 +66,14 @@ export interface UnifiedChatMessage {
   isStreaming?: boolean;
   is_streaming?: boolean;
   citations?: CitationBadgeData[];
+  sourceAttributions?: SourceAttributionItem[];
+  feedback?: FeedbackSummary | null;
+  followUpSuggestions?: string[];
+  follow_up_suggestions?: string[];
+  quotes?: QueuedQuoteItem[];
+  quotes_metadata?: QueuedQuoteItem[];
+  attachments?: UploadedAttachmentItem[];
+  attachments_metadata?: UploadedAttachmentItem[];
   created_at?: string | number;
 }
 
@@ -51,6 +90,16 @@ export interface UnifiedAssistantMessageListProps {
   onCitationClick?: (citation: CitationBadgeData | null | string, citId?: string) => void;
   onCopyMessage?: (text: string, msgId: string) => void;
   onOpenFile?: (filePath: string, line?: number) => void;
+  onQuoteClick?: (quote: QueuedQuoteItem) => void;
+  feedbackTargetType?: FeedbackTargetType;
+  enableRetryOnDislike?: boolean;
+  onFeedbackChange?: (messageId: string, feedback: FeedbackSummary | null) => void;
+  onRetryWithFeedback?: (
+    message: UnifiedChatMessage,
+    category: string | null,
+    details: string | null
+  ) => void | Promise<void>;
+  onSelectFollowUp?: (suggestion: string) => void;
   className?: string;
   scrollRef?: React.RefObject<HTMLDivElement | null>;
 }
@@ -68,27 +117,23 @@ export function UnifiedAssistantMessageList({
   onCitationClick,
   onCopyMessage,
   onOpenFile,
+  onQuoteClick,
+  feedbackTargetType,
+  enableRetryOnDislike = true,
+  onFeedbackChange,
+  onRetryWithFeedback,
+  onSelectFollowUp,
   className,
   scrollRef,
 }: UnifiedAssistantMessageListProps) {
   const localContainerRef = useRef<HTMLDivElement>(null);
   const containerRef = scrollRef || localContainerRef;
-  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   useEffect(() => {
     if (containerRef.current) {
       containerRef.current.scrollTop = containerRef.current.scrollHeight;
     }
   }, [messages, isGenerating, containerRef]);
-
-  const handleCopy = (msgId: string, text: string) => {
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).catch(() => {});
-    }
-    setCopiedMsgId(msgId);
-    onCopyMessage?.(text, msgId);
-    setTimeout(() => setCopiedMsgId(null), 2000);
-  };
 
   return (
     <div
@@ -102,11 +147,21 @@ export function UnifiedAssistantMessageList({
         <UnifiedAssistantEmptyState {...emptyStateProps} />
       )}
 
-      {messages.map((message) => {
+      {messages.map((message, idx) => {
         const isUser = message.role === "user";
         const isStreaming = Boolean(message.isStreaming || message.is_streaming);
+        const followUpSuggestions =
+          message.followUpSuggestions ?? message.follow_up_suggestions;
+        const isLatestNonStreamingAssistant =
+          idx === messages.length - 1 && !isStreaming && !isGenerating;
 
         if (isUser) {
+          const bubbleQuotes = normalizeQuotesMetadata(
+            message.quotes ?? message.quotes_metadata
+          );
+          const bubbleAttachments = normalizeAttachmentsMetadata(
+            message.attachments ?? message.attachments_metadata
+          );
           return (
             <div key={message.id} className="flex justify-end">
               <div
@@ -117,6 +172,21 @@ export function UnifiedAssistantMessageList({
                   {userAvatar || <User className="w-3 h-3 text-coral-600 dark:text-coral-400" />}
                   <span className="font-medium">{userName}</span>
                 </div>
+                {bubbleAttachments && bubbleAttachments.length > 0 && (
+                  <AttachmentChipsBar
+                    variant="bubble"
+                    attachments={bubbleAttachments}
+                    className="mb-2"
+                  />
+                )}
+                {bubbleQuotes && bubbleQuotes.length > 0 && (
+                  <QuoteChipsBar
+                    quotes={bubbleQuotes}
+                    variant="bubble"
+                    onQuoteClick={onQuoteClick}
+                    className="mb-2"
+                  />
+                )}
                 <div className="leading-relaxed whitespace-pre-wrap">{message.content}</div>
               </div>
             </div>
@@ -175,7 +245,7 @@ export function UnifiedAssistantMessageList({
                     <span
                       key={tool.id || tIdx}
                       data-testid="react-tool-pill"
-                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-3xs font-mono bg-[#ede8df] dark:bg-[#252320] border border-[#ded8cd] dark:border-[#38342c] text-ink dark:text-zinc-300"
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-3xs font-sans bg-[#ede8df] dark:bg-[#252320] border border-[#ded8cd] dark:border-[#38342c] text-ink dark:text-zinc-300"
                     >
                       <Wrench className="w-2.5 h-2.5 text-coral-600 dark:text-coral-400" />
                       <span>{tool.name}</span>
@@ -210,22 +280,33 @@ export function UnifiedAssistantMessageList({
 
               {/* Action Toolbar */}
               {!isStreaming && Boolean(message.content) && (
-                <div className="flex items-center gap-1.5 pt-1 text-muted dark:text-zinc-500 text-xs">
-                  <button
-                    type="button"
-                    data-testid={`copy-msg-btn-${message.id}`}
-                    onClick={() => handleCopy(message.id, message.content)}
-                    title="Sao chép câu trả lời"
-                    className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#252320] border border-transparent hover:border-[#e5dfd4] dark:hover:border-[#38332c] hover:text-ink dark:hover:text-zinc-200 transition-all cursor-pointer"
-                  >
-                    {copiedMsgId === message.id ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-500" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
+                <MessageActionBar
+                  messageId={message.id}
+                  content={message.content}
+                  targetType={feedbackTargetType}
+                  initialFeedback={message.feedback ?? null}
+                  enableRetryOnDislike={enableRetryOnDislike}
+                  onCopyMessage={onCopyMessage}
+                  onFeedbackChange={onFeedbackChange}
+                  onRetryWithFeedback={
+                    onRetryWithFeedback
+                      ? (category, details) =>
+                          onRetryWithFeedback(message, category, details)
+                      : undefined
+                  }
+                />
               )}
+
+              {/* Follow-up Suggestions (fill-only chips on latest non-streaming assistant message) */}
+              {onSelectFollowUp &&
+                isLatestNonStreamingAssistant &&
+                followUpSuggestions &&
+                followUpSuggestions.length > 0 && (
+                  <FollowUpSuggestionsBar
+                    suggestions={followUpSuggestions}
+                    onSelectSuggestion={onSelectFollowUp}
+                  />
+                )}
             </div>
           </div>
         );

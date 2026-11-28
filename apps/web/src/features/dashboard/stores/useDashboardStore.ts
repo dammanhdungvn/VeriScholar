@@ -9,16 +9,20 @@ export type ReasoningEffortLevel =
   | "off"
   | "low";
 
+export type ChatScopeMode = "multi_paper" | "single_paper";
+
 interface DashboardState {
   sidebarState: SidebarState;
   appMode: AppMode;
   activeSessionId?: string;
+  activeReadingThreadId: string | null;
   activeBbox: BoundingBox | null;
   isUploadModalOpen: boolean;
   isVoiceModalOpen: boolean;
   isReasoningEnabled: boolean;
   reasoningEffort: ReasoningEffortLevel;
   selectedModel: string;
+  chatScopeMode: ChatScopeMode;
 
   // Actions
   toggleReasoning: () => void;
@@ -26,10 +30,12 @@ interface DashboardState {
   setReasoningEffort: (effort: ReasoningEffortLevel) => void;
   resetReasoningEffort: () => void;
   setSelectedModel: (model: string) => void;
+  setChatScopeMode: (mode: ChatScopeMode) => void;
   toggleSidebar: () => void;
   setSidebarState: (state: SidebarState) => void;
   setAppMode: (mode: AppMode) => void;
   setActiveSessionId: (id?: string) => void;
+  setActiveReadingThreadId: (threadId: string | null) => void;
   setActiveBbox: (bbox: BoundingBox | null) => void;
   setUploadModalOpen: (open: boolean) => void;
   setVoiceModalOpen: (open: boolean) => void;
@@ -66,12 +72,14 @@ export const useDashboardStore = create<DashboardState>((set) => ({
   sidebarState: getStoredSidebarState(),
   appMode: "chat",
   activeSessionId: undefined,
+  activeReadingThreadId: null,
   activeBbox: null,
   isUploadModalOpen: false,
   isVoiceModalOpen: false,
   isReasoningEnabled: false,
   reasoningEffort: "light",
   selectedModel: "gpt-6-luna",
+  chatScopeMode: "multi_paper",
 
   toggleReasoning: () =>
     set((state) => {
@@ -115,6 +123,8 @@ export const useDashboardStore = create<DashboardState>((set) => ({
       return { selectedModel };
     }),
 
+  setChatScopeMode: (chatScopeMode) => set({ chatScopeMode }),
+
   toggleSidebar: () =>
     set((state) => {
       const nextState: SidebarState = state.sidebarState === "collapsed" ? "expanded" : "collapsed";
@@ -128,6 +138,7 @@ export const useDashboardStore = create<DashboardState>((set) => ({
   },
   setAppMode: (appMode) => set({ appMode }),
   setActiveSessionId: (activeSessionId) => set({ activeSessionId }),
+  setActiveReadingThreadId: (activeReadingThreadId) => set({ activeReadingThreadId }),
   setActiveBbox: (activeBbox) => set({ activeBbox }),
   setUploadModalOpen: (isUploadModalOpen) => set({ isUploadModalOpen }),
   setVoiceModalOpen: (isVoiceModalOpen) => set({ isVoiceModalOpen }),
@@ -137,12 +148,14 @@ export const useDashboardStore = create<DashboardState>((set) => ({
       sidebarState: getStoredSidebarState(),
       appMode: "chat",
       activeSessionId: undefined,
+      activeReadingThreadId: null,
       activeBbox: null,
       isUploadModalOpen: false,
       isVoiceModalOpen: false,
       isReasoningEnabled: false,
       reasoningEffort: "light",
       selectedModel: "gpt-6-luna",
+      chatScopeMode: "multi_paper",
     })
 }));
 

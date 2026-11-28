@@ -713,7 +713,7 @@ export function SmartReferenceDrawer({
                 <span className="sr-only">Tài liệu Tham khảo & Đọc Sâu (PRD §3.3)</span>
               </h3>
             </div>
-            <span className="ml-1.5 px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold tabular-nums bg-zinc-200/70 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
+            <span className="ml-1.5 px-2.5 py-0.5 rounded-full text-xs font-sans font-semibold tabular-nums bg-zinc-200/70 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
               {baseReferences.length} bài
             </span>
             {resolutionProgress && (
@@ -789,7 +789,7 @@ export function SmartReferenceDrawer({
           <div className="flex items-center gap-2 text-xs text-muted shrink-0">
             <span>
               Đang mở:{" "}
-              <strong className="text-ink dark:text-zinc-100 font-semibold font-mono tabular-nums">
+              <strong className="text-ink dark:text-zinc-100 font-semibold font-sans tabular-nums">
                 {currentDocCount}/5
               </strong>
             </span>
@@ -799,7 +799,7 @@ export function SmartReferenceDrawer({
         {/* Table Content (My Library Aesthetic) */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 bg-[#f7f4ee]/40 dark:bg-[#141311]/40">
           {isLoading ? (
-            <div className="text-center py-16 text-muted font-mono animate-pulse text-xs space-y-2">
+            <div className="text-center py-16 text-muted font-sans animate-pulse text-xs space-y-2">
               <RefreshCw className="w-5 h-5 mx-auto animate-spin text-primary" />
               <p>Resolving academic references with Free-First OA resolver & Exa...</p>
             </div>
@@ -938,7 +938,7 @@ export function SmartReferenceDrawer({
                             </div>
                             <span
                               data-testid={`ref-index-${ref.ref_index}`}
-                              className="w-8 shrink-0 text-right font-mono text-[11px] font-medium tabular-nums text-muted"
+                              className="w-8 shrink-0 text-right font-sans text-[11px] font-medium tabular-nums text-muted"
                             >
                               [{ref.ref_index}]
                             </span>
@@ -983,9 +983,9 @@ export function SmartReferenceDrawer({
                         </td>
 
                         {/* Column 3: Year */}
-                        <td className="py-3 px-3 text-center align-middle font-mono">
+                        <td className="py-3 px-3 text-center align-middle font-sans tabular-nums">
                           {year ? (
-                            <span className="inline-flex items-center justify-center min-w-[50px] px-2 py-0.5 rounded text-xs font-mono tabular-nums bg-black/5 dark:bg-[#181614] text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-[#282522]">
+                            <span className="inline-flex items-center justify-center min-w-[50px] px-2 py-0.5 rounded text-xs font-sans tabular-nums bg-black/5 dark:bg-[#181614] text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-[#282522]">
                               {year}
                             </span>
                           ) : (
@@ -1204,9 +1204,9 @@ export function SmartReferenceDrawer({
               {filteredReferences.length > 0 && (
                 <>
                   <span data-testid="ref-pagination-info" className="tabular-nums">
-                    Showing <strong className="text-ink dark:text-zinc-200 font-mono">{startIndex + 1}</strong> to{" "}
-                    <strong className="text-ink dark:text-zinc-200 font-mono">{endIndex}</strong> of{" "}
-                    <strong className="text-ink dark:text-zinc-200 font-mono">{totalItems}</strong> references
+                    Showing <strong className="text-ink dark:text-zinc-200 font-sans tabular-nums">{startIndex + 1}</strong> to{" "}
+                    <strong className="text-ink dark:text-zinc-200 font-sans tabular-nums">{endIndex}</strong> of{" "}
+                    <strong className="text-ink dark:text-zinc-200 font-sans tabular-nums">{totalItems}</strong> references
                   </span>
 
                   <div className="flex items-center gap-1.5">
@@ -1215,7 +1215,7 @@ export function SmartReferenceDrawer({
                       aria-label="Rows per page"
                       value={pageSize}
                       onChange={(e) => setPageSize(Number(e.target.value))}
-                      className="h-7 px-2 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 outline-none cursor-pointer font-mono"
+                      className="h-7 px-2 rounded-lg bg-white dark:bg-[#201e1a] border border-[#e2dcd2] dark:border-[#302d28] text-xs font-medium text-ink dark:text-zinc-200 outline-none cursor-pointer font-sans tabular-nums"
                     >
                       <option value={10}>10</option>
                       <option value={15}>15</option>
@@ -1229,7 +1229,7 @@ export function SmartReferenceDrawer({
 
               <span data-testid="session-capacity-info" className="tabular-nums">
                 Còn trống:{" "}
-                <strong className="text-ink dark:text-zinc-100 font-mono font-semibold">
+                <strong className="text-ink dark:text-zinc-100 font-sans tabular-nums font-semibold">
                   {remainingCapacity}/5
                 </strong>
               </span>
@@ -1251,7 +1251,7 @@ export function SmartReferenceDrawer({
                     <span>Prev</span>
                   </button>
 
-                  <span className="px-2 text-xs font-mono tabular-nums text-muted dark:text-zinc-400">
+                  <span className="px-2 text-xs font-sans tabular-nums text-muted dark:text-zinc-400">
                     Page {safeCurrentPage} of {totalPages}
                   </span>
 

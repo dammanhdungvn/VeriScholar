@@ -419,7 +419,7 @@ export function ScholarSettingsView({
                 <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" aria-label="Đã xác thực" />
               </span>
             </div>
-            <p className="text-xs text-[#706a60] dark:text-[#a09a8e] font-mono truncate">{effectiveUser?.email}</p>
+            <p className="text-xs text-[#706a60] dark:text-[#a09a8e] font-sans truncate">{effectiveUser?.email}</p>
           </div>
         </div>
 
@@ -561,7 +561,7 @@ export function ScholarSettingsView({
                     <Fingerprint className="w-3.5 h-3.5 text-emerald-500" />
                     Mã định danh ORCID iD
                   </span>
-                  <span className="text-3xs text-[#706a60] dark:text-[#a09a8e] font-mono">Định dạng 16 số: 0000-0002-1825-0097</span>
+                  <span className="text-3xs text-[#706a60] dark:text-[#a09a8e] font-sans tabular-nums">Định dạng 16 số: 0000-0002-1825-0097</span>
                 </Label>
                 <div className="relative">
                   <Input
@@ -570,7 +570,7 @@ export function ScholarSettingsView({
                     value={orcidId}
                     onChange={(e) => setOrcidId(e.target.value)}
                     placeholder="0000-0002-1825-0097"
-                    className="bg-white dark:bg-[#201e1b] border-[#e7e2da] dark:border-[#2e2b26] text-[#1a1918] dark:text-[#f4f1ea] font-mono rounded-xl pl-9 focus:border-[#cc785c] focus:ring-1 focus:ring-[#cc785c]"
+                    className="bg-white dark:bg-[#201e1b] border-[#e7e2da] dark:border-[#2e2b26] text-[#1a1918] dark:text-[#f4f1ea] font-sans tabular-nums rounded-xl pl-9 focus:border-[#cc785c] focus:ring-1 focus:ring-[#cc785c]"
                   />
                   <div className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-[#a6ce39] flex items-center justify-center font-bold text-[8px] text-white">
                     iD
@@ -912,7 +912,7 @@ export function ScholarSettingsView({
                   </div>
                   <div>
                     <p className="text-2xs font-semibold text-[#1a1918] dark:text-[#f4f1ea]">Google</p>
-                    <p className="text-3xs text-[#706a60] dark:text-[#a09a8e] font-mono">{effectiveUser?.email || "Google Account"}</p>
+                    <p className="text-3xs text-[#706a60] dark:text-[#a09a8e] font-sans">{effectiveUser?.email || "Google Account"}</p>
                   </div>
                 </div>
                 <span className="text-3xs px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-medium">

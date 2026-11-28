@@ -1,33 +1,120 @@
 import { useState, useRef, useEffect } from "react";
-import { BookmarkPlus, Copy, Check, MessageSquarePlus } from "lucide-react";
+import {
+  BookmarkPlus,
+  Copy,
+  Check,
+  MessageSquarePlus,
+  Languages,
+  Sparkles,
+  Loader2,
+  Highlighter,
+} from "lucide-react";
 import type { BoundingBox } from "@/types/api";
+import {
+  notesApi,
+  type HighlightColor,
+  type RefineNoteRequest,
+  type RefineNoteResponse,
+} from "@/features/notes/api/notesApi";
+import { cn } from "@/lib/utils";
+
+export const TRANSLATE_LANG_STORAGE_KEY = "verischolar_translate_lang";
+
+export const TRANSLATE_LANGUAGES = [
+  "English",
+  "Vietnamese",
+  "中文",
+  "日本語",
+  "한국어",
+  "Deutsch",
+  "Français",
+  "Español",
+  "Русский",
+] as const;
+
+export const HIGHLIGHT_SWATCHES: {
+  color: HighlightColor;
+  label: string;
+  dotClass: string;
+}[] = [
+  { color: "amber", label: "Amber", dotClass: "bg-amber-400" },
+  { color: "emerald", label: "Emerald", dotClass: "bg-emerald-400" },
+  { color: "sky", label: "Sky", dotClass: "bg-sky-400" },
+  { color: "rose", label: "Rose", dotClass: "bg-rose-400" },
+];
+
+export interface SaveHighlightOrNotePayload {
+  selectedText: string;
+  pageNumber: number;
+  bbox?: BoundingBox | null;
+  bboxes?: BoundingBox[] | null;
+  highlightColor: HighlightColor;
+  userNote: string;
+  tags: string[];
+}
 
 export interface ScholarSelectionMenuProps {
   selectedText: string;
   coord: { x: number; y: number } | null;
+  placement?: "top" | "bottom";
   pageNumber: number;
   bbox?: BoundingBox | null;
+  bboxes?: BoundingBox[] | null;
   documentTitle?: string;
   onAddToNote: (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => void;
   onAddToChat?: (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => void;
   onAskChat?: (prompt: string) => void;
+  onTranslate?: (selectedText: string, targetLanguage: string) => Promise<string>;
+  onSaveHighlightOrNote?: (payload: SaveHighlightOrNotePayload) => Promise<void> | void;
+  onRefineNote?: (payload: RefineNoteRequest) => Promise<RefineNoteResponse>;
   onClearSelection: () => void;
 }
 
 export function ScholarSelectionMenu({
   selectedText,
   coord,
+  placement = "top",
   pageNumber,
   bbox,
-  documentTitle,
+  bboxes,
   onAddToNote,
   onAddToChat,
   onAskChat,
+  onTranslate,
+  onSaveHighlightOrNote,
+  onRefineNote,
   onClearSelection,
 }: ScholarSelectionMenuProps) {
-  const [copied, setCopied] = useState(false);
   const [copiedRaw, setCopiedRaw] = useState(false);
+  const [copiedTranslation, setCopiedTranslation] = useState(false);
+  const [activePopover, setActivePopover] = useState<"translate" | "note" | null>(null);
+
+  // Translate popover state
+  const [langSearch, setLangSearch] = useState("");
+  const [targetLang, setTargetLang] = useState<string>(() => {
+    if (typeof window === "undefined") return "Vietnamese";
+    try {
+      return localStorage.getItem(TRANSLATE_LANG_STORAGE_KEY) || "Vietnamese";
+    } catch {
+      return "Vietnamese";
+    }
+  });
+  const [isTranslating, setIsTranslating] = useState(false);
+  const [translatedText, setTranslatedText] = useState<string | null>(null);
+  const [translationError, setTranslationError] = useState<string | null>(null);
+
+  // Note & Highlight popover state
+  const [selectedColor, setSelectedColor] = useState<HighlightColor>("amber");
+  const [draftNote, setDraftNote] = useState("");
+  const [tagsInput, setTagsInput] = useState("");
+  const [isRefining, setIsRefining] = useState(false);
+  const [refinedPreview, setRefinedPreview] = useState<string | null>(null);
+  const [refineError, setRefineError] = useState<string | null>(null);
+  const [noteError, setNoteError] = useState<string | null>(null);
+  const [isSavingNote, setIsSavingNote] = useState(false);
+
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const translationRequestSeqRef = useRef<number>(0);
 
   useEffect(() => {
     return () => {
@@ -36,6 +123,21 @@ export function ScholarSelectionMenu({
       }
     };
   }, []);
+
+  useEffect(() => {
+    translationRequestSeqRef.current += 1;
+    setActivePopover(null);
+    setLangSearch("");
+    setIsTranslating(false);
+    setTranslatedText(null);
+    setTranslationError(null);
+    setDraftNote("");
+    setTagsInput("");
+    setIsRefining(false);
+    setRefinedPreview(null);
+    setRefineError(null);
+    setNoteError(null);
+  }, [selectedText]);
 
   if (!selectedText || !coord) return null;
 
@@ -78,114 +180,516 @@ export function ScholarSelectionMenu({
     }
   };
 
-  const handleCopyCitation = async () => {
-    const citation = `"${selectedText}"\n— [${documentTitle || "Tài liệu khoa học"}, Trang ${pageNumber}]`;
-    const success = await copyToClipboard(citation);
-    if (success) {
-      setCopied(true);
-      if (timeoutRef.current) clearTimeout(timeoutRef.current);
-      timeoutRef.current = setTimeout(() => {
-        setCopied(false);
-        onClearSelection();
-      }, 1500);
-    }
-  };
-
-  const handleAddToChatAction = () => {
+  const handleAskAiAction = () => {
     if (onAddToChat) {
       onAddToChat(selectedText, pageNumber, bbox ?? null);
       onClearSelection();
     } else if (onAskChat) {
-      const prompt = `Hãy giải thích chi tiết ý nghĩa và luận điểm trong đoạn trích sau (Trang ${pageNumber}):\n\n"${selectedText}"`;
+      const prompt = `Explain the meaning and key argument of this excerpt (Page ${pageNumber}):\n\n"${selectedText}"`;
       onAskChat(prompt);
       onClearSelection();
     }
   };
 
-  const handleSaveToNote = () => {
-    onAddToNote(selectedText, pageNumber, bbox ?? null);
-    onClearSelection();
+  const handleSelectLanguage = async (lang: string) => {
+    const requestSeq = ++translationRequestSeqRef.current;
+    setTargetLang(lang);
+    try {
+      localStorage.setItem(TRANSLATE_LANG_STORAGE_KEY, lang);
+    } catch {
+      // Ignore storage failures
+    }
+    setTranslatedText(null);
+    setTranslationError(null);
+
+    if (!onTranslate) {
+      setTranslationError("Translation service is unavailable.");
+      setIsTranslating(false);
+      return;
+    }
+
+    setIsTranslating(true);
+    try {
+      const result = await onTranslate(selectedText, lang);
+      if (translationRequestSeqRef.current !== requestSeq) return;
+      setTranslatedText(result);
+    } catch (err) {
+      if (translationRequestSeqRef.current !== requestSeq) return;
+      setTranslationError(
+        err instanceof Error ? err.message : "Failed to translate excerpt."
+      );
+    } finally {
+      if (translationRequestSeqRef.current === requestSeq) {
+        setIsTranslating(false);
+      }
+    }
   };
+
+  const handleCopyTranslation = async () => {
+    if (!translatedText) return;
+    const success = await copyToClipboard(translatedText);
+    if (success) {
+      setCopiedTranslation(true);
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      timeoutRef.current = setTimeout(() => {
+        setCopiedTranslation(false);
+      }, 1500);
+    }
+  };
+
+  const resolvedSaveBboxes =
+    bboxes && bboxes.length > 0 ? bboxes : bbox ? [bbox] : null;
+
+  const handleSaveTranslationToNote = async () => {
+    if (!translatedText || isSavingNote) return;
+    setIsSavingNote(true);
+    setTranslationError(null);
+    try {
+      if (onSaveHighlightOrNote) {
+        await onSaveHighlightOrNote({
+          selectedText,
+          pageNumber,
+          bbox: bbox ?? null,
+          bboxes: resolvedSaveBboxes,
+          highlightColor: selectedColor,
+          userNote: `[${targetLang}] ${translatedText}`,
+          tags: ["translation"],
+        });
+      } else {
+        onAddToNote(selectedText, pageNumber, bbox ?? null);
+      }
+      setActivePopover(null);
+      onClearSelection();
+    } catch (err) {
+      setTranslationError(
+        err instanceof Error ? err.message : "Could not save translation to note."
+      );
+    } finally {
+      setIsSavingNote(false);
+    }
+  };
+
+  const parseTags = (raw: string): string[] =>
+    raw
+      .split(",")
+      .map((t) => t.trim().replace(/^#/, ""))
+      .filter(Boolean);
+
+  const handleQuickHighlight = async () => {
+    if (isSavingNote) return;
+    setIsSavingNote(true);
+    setNoteError(null);
+    try {
+      if (onSaveHighlightOrNote) {
+        await onSaveHighlightOrNote({
+          selectedText,
+          pageNumber,
+          bbox: bbox ?? null,
+          bboxes: resolvedSaveBboxes,
+          highlightColor: selectedColor,
+          userNote: "",
+          tags: [],
+        });
+      } else {
+        onAddToNote(selectedText, pageNumber, bbox ?? null);
+      }
+      setActivePopover(null);
+      onClearSelection();
+    } catch (err) {
+      setNoteError(
+        err instanceof Error ? err.message : "Could not save highlight."
+      );
+    } finally {
+      setIsSavingNote(false);
+    }
+  };
+
+  const handleSaveNote = async () => {
+    if (isSavingNote) return;
+    const tags = parseTags(tagsInput);
+    const trimmedNote = draftNote.trim();
+    setIsSavingNote(true);
+    setNoteError(null);
+    try {
+      if (onSaveHighlightOrNote) {
+        await onSaveHighlightOrNote({
+          selectedText,
+          pageNumber,
+          bbox: bbox ?? null,
+          bboxes: resolvedSaveBboxes,
+          highlightColor: selectedColor,
+          userNote: trimmedNote,
+          tags,
+        });
+      } else {
+        onAddToNote(selectedText, pageNumber, bbox ?? null);
+      }
+      setDraftNote("");
+      setTagsInput("");
+      setRefinedPreview(null);
+      setActivePopover(null);
+      onClearSelection();
+    } catch (err) {
+      setNoteError(err instanceof Error ? err.message : "Could not save note.");
+    } finally {
+      setIsSavingNote(false);
+    }
+  };
+
+  const handleRefine = async () => {
+    if (draftNote.trim().length < 8 || isRefining) return;
+    setIsRefining(true);
+    setRefineError(null);
+    try {
+      const refineFn = onRefineNote ?? notesApi.refineNote.bind(notesApi);
+      const res = await refineFn({
+        selected_text: selectedText,
+        draft_note: draftNote.trim(),
+      });
+      setRefinedPreview(res.refined_note);
+    } catch (err) {
+      setRefineError(
+        err instanceof Error ? err.message : "Could not refine note."
+      );
+    } finally {
+      setIsRefining(false);
+    }
+  };
+
+  const filteredLanguages = TRANSLATE_LANGUAGES.filter((lang) =>
+    lang.toLowerCase().includes(langSearch.trim().toLowerCase())
+  );
 
   return (
     <div
       data-testid="scholar-selection-menu"
       style={{ left: coord.x, top: coord.y }}
-      className="absolute z-40 -translate-x-1/2 -translate-y-full mb-2 flex items-center shadow-xl rounded-lg bg-[#1a1917] text-zinc-100 p-1 gap-1 text-xs border border-white/10 backdrop-blur-md animate-in fade-in zoom-in-95 duration-150 select-none"
+      onMouseDown={(e) => e.stopPropagation()}
+      onMouseUp={(e) => e.stopPropagation()}
+      className={cn(
+        "absolute z-40 -translate-x-1/2 flex flex-col items-center select-none",
+        placement === "bottom" ? "" : "-translate-y-full mb-2"
+      )}
     >
-      {/* 1. Add to Chat (Zero-Click Context Chip) */}
-      {(onAddToChat || onAskChat) && (
+      {/* Primary Floating Selection Pill */}
+      <div className="flex items-center shadow-xl rounded-lg bg-[#1a1917] text-zinc-100 p-1 gap-1 text-xs border border-white/10 backdrop-blur-md animate-in fade-in zoom-in-95 duration-150">
+        {/* 1. Ask AI */}
         <button
           type="button"
           data-testid="selection-add-chat-btn"
-          onClick={handleAddToChatAction}
-          title="Đưa đoạn trích vào khung chat với Context Chip (Zero-Click Focus)"
+          onClick={handleAskAiAction}
+          title="Ask AI about this excerpt"
           className="flex items-center gap-1.5 px-2.5 py-1 rounded hover:bg-white/15 text-zinc-200 hover:text-white transition-colors cursor-pointer"
         >
           <MessageSquarePlus className="w-3.5 h-3.5 text-coral-400" />
-          <span className="font-medium">Đưa vào Chat</span>
+          <span className="font-medium">Ask AI</span>
         </button>
+
+        <div className="w-[1px] h-3.5 bg-white/15 my-auto" />
+
+        {/* 2. Note */}
+        <button
+          type="button"
+          data-testid="selection-add-note-btn"
+          onClick={() =>
+            setActivePopover((prev) => (prev === "note" ? null : "note"))
+          }
+          title="Highlight or save a note"
+          className={cn(
+            "flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors cursor-pointer",
+            activePopover === "note"
+              ? "bg-white/20 text-white"
+              : "hover:bg-white/15 text-zinc-200 hover:text-white"
+          )}
+        >
+          <BookmarkPlus className="w-3.5 h-3.5 text-amber-400" />
+          <span className="font-medium">Note</span>
+        </button>
+
+        <div className="w-[1px] h-3.5 bg-white/15 my-auto" />
+
+        {/* 3. Translate */}
+        <button
+          type="button"
+          data-testid="selection-translate-btn"
+          onClick={() =>
+            setActivePopover((prev) =>
+              prev === "translate" ? null : "translate"
+            )
+          }
+          title="Translate excerpt"
+          className={cn(
+            "flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors cursor-pointer",
+            activePopover === "translate"
+              ? "bg-white/20 text-white"
+              : "hover:bg-white/15 text-zinc-200 hover:text-white"
+          )}
+        >
+          <Languages className="w-3.5 h-3.5 text-sky-400" />
+          <span className="font-medium">Translate</span>
+        </button>
+
+        <div className="w-[1px] h-3.5 bg-white/15 my-auto" />
+
+        {/* 4. Copy */}
+        <button
+          type="button"
+          data-testid="selection-copy-raw-btn"
+          onClick={handleCopyRaw}
+          title="Copy selected text"
+          className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-white/15 text-zinc-200 hover:text-white transition-colors cursor-pointer"
+        >
+          {copiedRaw ? (
+            <>
+              <Check className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="text-emerald-400 font-medium">Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy className="w-3.5 h-3.5 text-zinc-400" />
+              <span className="font-medium">Copy</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      {/* Inline Translate Popover */}
+      {activePopover === "translate" && (
+        <div
+          data-testid="selection-translate-popover"
+          className="mt-1.5 w-72 rounded-xl bg-white dark:bg-[#201e1b] border border-[#e5dfd4] dark:border-[#38332c] shadow-2xl p-3 text-xs text-ink dark:text-zinc-100 space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-xs">Translate Excerpt</span>
+            <button
+              type="button"
+              data-testid="translate-popover-close"
+              onClick={() => setActivePopover(null)}
+              aria-label="Close translate popover"
+              className="w-5 h-5 rounded flex items-center justify-center text-muted hover:text-ink dark:hover:text-zinc-100 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+
+          <input
+            type="text"
+            value={langSearch}
+            onChange={(e) => setLangSearch(e.target.value)}
+            placeholder="Search languages..."
+            className="w-full px-2.5 py-1.5 rounded-lg bg-canvas dark:bg-[#161513] border border-hairline dark:border-[#332f29] text-xs outline-none focus:border-primary"
+          />
+
+          <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto">
+            {filteredLanguages.map((lang) => (
+              <button
+                key={lang}
+                type="button"
+                onClick={() => void handleSelectLanguage(lang)}
+                className={cn(
+                  "px-2 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer",
+                  targetLang === lang && (isTranslating || translatedText)
+                    ? "bg-primary text-white border-primary"
+                    : "bg-surface-soft dark:bg-[#282521] border-hairline dark:border-[#38332c] hover:border-primary/60 text-ink dark:text-zinc-200"
+                )}
+              >
+                {lang}
+              </button>
+            ))}
+          </div>
+
+          {isTranslating && (
+            <div className="flex items-center gap-2 p-2.5 rounded-lg bg-surface-soft/70 dark:bg-[#26231f] text-muted text-[11px]">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-primary shrink-0" />
+              <span>Translating to {targetLang}...</span>
+            </div>
+          )}
+
+          {translationError && (
+            <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-[11px]">
+              {translationError}
+            </div>
+          )}
+
+          {translatedText && !isTranslating && (
+            <div className="space-y-2 p-2.5 rounded-lg bg-surface-soft/80 dark:bg-[#26231f] border border-hairline dark:border-[#38332c]">
+              <p className="text-xs leading-relaxed text-ink dark:text-zinc-100 select-text">
+                {translatedText}
+              </p>
+              <div className="flex items-center justify-end gap-1.5 pt-1 border-t border-hairline/60 dark:border-[#332f29]">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyTranslation()}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-white dark:bg-[#1a1917] border border-hairline dark:border-[#38332c] hover:border-primary/50 cursor-pointer"
+                >
+                  {copiedTranslation ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-500" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveTranslationToNote()}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-primary text-white hover:bg-primary/90 cursor-pointer"
+                >
+                  <BookmarkPlus className="w-3 h-3" />
+                  <span>Save to Note</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       )}
 
-      {(onAddToChat || onAskChat) && <div className="w-[1px] h-3.5 bg-white/15 my-auto" />}
+      {/* Inline Note & Highlight Popover */}
+      {activePopover === "note" && (
+        <div
+          data-testid="selection-note-popover"
+          className="mt-1.5 w-80 rounded-xl bg-white dark:bg-[#201e1b] border border-[#e5dfd4] dark:border-[#38332c] shadow-2xl p-3 text-xs text-ink dark:text-zinc-100 space-y-2.5"
+        >
+          {/* Header: 4 Color Swatches + 1-click Highlight + Close */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              {HIGHLIGHT_SWATCHES.map((swatch) => (
+                <button
+                  key={swatch.color}
+                  type="button"
+                  data-testid={`highlight-swatch-${swatch.color}`}
+                  aria-label={`${swatch.label} highlight`}
+                  aria-pressed={selectedColor === swatch.color}
+                  onClick={() => setSelectedColor(swatch.color)}
+                  className={cn(
+                    "w-5 h-5 rounded-full transition-transform cursor-pointer border border-black/10 dark:border-white/20",
+                    swatch.dotClass,
+                    selectedColor === swatch.color
+                      ? "ring-2 ring-offset-2 ring-ink dark:ring-white dark:ring-offset-[#201e1b] scale-110"
+                      : "opacity-75 hover:opacity-100"
+                  )}
+                />
+              ))}
+            </div>
 
-      {/* 2. Add to Note */}
-      <button
-        type="button"
-        data-testid="selection-add-note-btn"
-        onClick={handleSaveToNote}
-        title="Lưu đoạn trích này vào Sổ tay nghiên cứu kèm số trang và tọa độ Bounding Box"
-        className="flex items-center gap-1.5 px-2.5 py-1 rounded hover:bg-white/15 text-zinc-200 hover:text-white transition-colors cursor-pointer"
-      >
-        <BookmarkPlus className="w-3.5 h-3.5 text-amber-400" />
-        <span className="font-medium">Vào sổ tay</span>
-      </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleQuickHighlight()}
+                disabled={isSavingNote}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border border-amber-500/30 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Highlighter className="w-3 h-3" />
+                <span>Highlight</span>
+              </button>
+              <button
+                type="button"
+                data-testid="note-popover-close"
+                onClick={() => setActivePopover(null)}
+                aria-label="Close note popover"
+                className="w-5 h-5 rounded flex items-center justify-center text-muted hover:text-ink dark:hover:text-zinc-100 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
 
-      <div className="w-[1px] h-3.5 bg-white/15 my-auto" />
+          <textarea
+            value={draftNote}
+            onChange={(e) => setDraftNote(e.target.value)}
+            placeholder="Write your note or key takeaway..."
+            rows={3}
+            className="w-full p-2 rounded-lg bg-canvas dark:bg-[#161513] border border-hairline dark:border-[#332f29] text-xs outline-none focus:border-primary resize-none"
+          />
 
-      {/* 3. Direct clean raw copy */}
-      <button
-        type="button"
-        data-testid="selection-copy-raw-btn"
-        onClick={handleCopyRaw}
-        title="Sao chép nguyên bản đoạn trích"
-        className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-white/15 text-zinc-200 hover:text-white transition-colors cursor-pointer"
-      >
-        {copiedRaw ? (
-          <>
-            <Check className="w-3.5 h-3.5 text-emerald-400" />
-            <span className="text-emerald-400 font-medium">Đã chép</span>
-          </>
-        ) : (
-          <>
-            <Copy className="w-3.5 h-3.5 text-zinc-400" />
-            <span className="font-medium">Sao chép</span>
-          </>
-        )}
-      </button>
+          {/* Human-in-the-Loop Refined Preview */}
+          {refinedPreview && (
+            <div
+              data-testid="note-refine-preview"
+              className="p-2.5 rounded-lg bg-primary/5 dark:bg-primary/10 border border-primary/30 space-y-2"
+            >
+              <div className="flex items-center gap-1 text-[11px] font-semibold text-primary">
+                <Sparkles className="w-3 h-3" />
+                <span>Refined Suggestion</span>
+              </div>
+              <p className="text-xs leading-relaxed text-ink dark:text-zinc-100">
+                {refinedPreview}
+              </p>
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setRefinedPreview(null)}
+                  className="px-2 py-1 rounded text-[11px] text-muted hover:text-ink dark:hover:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  Discard
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftNote(refinedPreview);
+                    setRefinedPreview(null);
+                  }}
+                  className="px-2.5 py-1 rounded text-[11px] font-medium bg-primary text-white hover:bg-primary/90 cursor-pointer"
+                >
+                  Accept
+                </button>
+              </div>
+            </div>
+          )}
 
-      <div className="w-[1px] h-3.5 bg-white/15 my-auto" />
+          {refineError && (
+            <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-[11px]">
+              {refineError}
+            </div>
+          )}
 
-      {/* 4. Copy with citation */}
-      <button
-        type="button"
-        data-testid="selection-copy-citation-btn"
-        onClick={handleCopyCitation}
-        title="Sao chép kèm trích dẫn chuẩn học thuật"
-        className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-white/15 text-zinc-200 hover:text-white transition-colors cursor-pointer"
-      >
-        {copied ? (
-          <>
-            <Check className="w-3.5 h-3.5 text-emerald-400" />
-            <span className="text-emerald-400 font-medium">Đã chép</span>
-          </>
-        ) : (
-          <>
-            <Copy className="w-3.5 h-3.5 text-zinc-400" />
-            <span className="font-medium">Trích dẫn</span>
-          </>
-        )}
-      </button>
+          {noteError && (
+            <div
+              data-testid="note-save-error"
+              className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-[11px]"
+            >
+              {noteError}
+            </div>
+          )}
+
+          <input
+            type="text"
+            value={tagsInput}
+            onChange={(e) => setTagsInput(e.target.value)}
+            placeholder="Tags (comma-separated)..."
+            className="w-full px-2.5 py-1.5 rounded-lg bg-canvas dark:bg-[#161513] border border-hairline dark:border-[#332f29] text-xs outline-none focus:border-primary"
+          />
+
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => void handleRefine()}
+              disabled={draftNote.trim().length < 8 || isRefining}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium bg-surface-soft dark:bg-[#282521] border border-hairline dark:border-[#38332c] hover:border-primary/50 text-ink dark:text-zinc-200 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+            >
+              {isRefining ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Sparkles className="w-3 h-3 text-primary" />
+              )}
+              <span>Refine</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleSaveNote()}
+              disabled={isSavingNote}
+              className="inline-flex items-center gap-1 px-3 py-1 rounded-md text-[11px] font-medium bg-primary text-white hover:bg-primary/90 disabled:opacity-50 cursor-pointer"
+            >
+              <span>Save</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

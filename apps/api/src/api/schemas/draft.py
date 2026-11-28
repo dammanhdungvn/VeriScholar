@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
+from api.services.feedback_service import FeedbackSummary
 from core.domain.value_objects.reasoning_effort import ReasoningEffortLevel
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -329,6 +330,14 @@ class DraftChatStreamRequest(BaseModel):
         max_length=32,
         description="Referenced relative file/folder paths.",
     )
+    attachment_ids: list[UUID] = Field(
+        default_factory=list,
+        description="Optional list of private chat image attachment IDs for this turn.",
+    )
+    quotes: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Optional list of quoted context items attached to this turn.",
+    )
 
 
 class DraftThreadCreateRequest(BaseModel):
@@ -380,10 +389,15 @@ class DraftMessageItem(BaseModel):
     tool_calls: dict | list | None = None
     compile_attempts: int = 0
     reasoning_trace: str | None = None
+    source_attributions: list[dict[str, Any]] | None = None
     timeline_events: list[dict[str, Any]] | None = None
     thought_duration_seconds: float | None = None
     worked_seconds: float | None = None
+    quotes_metadata: list[dict[str, Any]] | None = None
+    attachments_metadata: list[dict[str, Any]] | None = None
+    follow_up_suggestions: list[str] | None = None
     created_at: datetime
+    feedback: FeedbackSummary | None = None
 
 
 class DraftSyncTexForwardRequest(BaseModel):

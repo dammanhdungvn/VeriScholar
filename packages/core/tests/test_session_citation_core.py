@@ -27,3 +27,8 @@ def test_validate_session_tab_capacity_detects_duplicate():
 def test_extract_citation_markers_preserves_order_and_uniqueness():
     sample = "Kết quả BLEU đạt 28.4 [[cite:2]] vượt qua baseline [[cite:1]] và [[cite:2]]."
     assert extract_citation_markers(sample) == [2, 1]
+
+
+def test_extract_citation_markers_supports_mixed_legacy_and_semantic():
+    sample = "Legacy [[cite:1]] and [Cite:3] and semantic [Cite:2|Training Speed]."
+    assert extract_citation_markers(sample) == [1, 3, 2]

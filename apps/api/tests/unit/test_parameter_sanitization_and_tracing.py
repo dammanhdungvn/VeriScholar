@@ -32,6 +32,7 @@ def test_langfuse_trace_span_sets_trace_name_and_as_root():
         client=mock_client,
         name="socratic_turn",
         as_type="chain",
+        is_root=True,
         session_id="session-123",
         user_id="user-456",
     )

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
 import { GraphAssistantPane } from "../components/GraphAssistantPane";
 import { libraryApi } from "@/features/library/api/libraryApi";
+import { feedbackApi } from "@/features/feedback/api/feedbackApi";
 import { useKnowledgeGraphStore } from "../stores/useKnowledgeGraphStore";
 
 function renderWithProviders(ui: React.ReactElement) {
@@ -94,10 +95,10 @@ describe("GraphAssistantMultiThread", () => {
     );
   });
 
-  it("3. starts in Standby Mode when threadId is omitted: shows AI Graph Assistant header and prompt hints", async () => {
+  it("3. starts in Standby Mode when threadId is omitted: shows Assistant header and prompt hints", async () => {
     renderWithProviders(<GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />);
 
-    expect(screen.getByText("AI Graph Assistant")).toBeInTheDocument();
+    expect(screen.getByText("Assistant")).toBeInTheDocument();
     expect(screen.getByText("Attention Evolution")).toBeInTheDocument();
     expect(screen.getByText("Research Gaps")).toBeInTheDocument();
     expect(screen.getByText("Compare Methods")).toBeInTheDocument();
@@ -345,5 +346,291 @@ describe("GraphAssistantMultiThread", () => {
     fireEvent.click(screen.getByTestId("new-conversation-btn"));
     expect(onSelectThreadSpy).toHaveBeenLastCalledWith(null);
     expect(await screen.findByTestId("chat-empty-state")).toBeInTheDocument();
+  });
+
+  it("10. replaces temp assistant ID with done.message_id for immediate feedback, hydrates persisted feedback, and supports Submit & Retry with feedback_context", async () => {
+    const serverMsgId = "aaaa1111-1111-4111-8111-111111111111";
+    const submitSpy = vi.spyOn(feedbackApi, "submitFeedback").mockResolvedValue({
+      rating: "negative",
+      category: "incomplete_answer",
+      details: "Add 2024 follow-ups",
+      updated_at: "2026-11-21T12:00:00Z",
+    });
+
+    const streamSpy = vi
+      .spyOn(libraryApi, "streamGraphChat")
+      .mockImplementationOnce(async (_payload, callbacks) => {
+        callbacks.onThreadCreated?.({
+          thread_id: "graph-fb-thread-1",
+          title: "Graph Feedback Thread",
+        });
+        callbacks.onDelta?.("Bahdanau introduced additive attention.");
+        callbacks.onDone?.({
+          status: "completed",
+          message_id: serverMsgId,
+        });
+      })
+      .mockImplementationOnce(async (_payload, callbacks) => {
+        callbacks.onDelta?.("Bahdanau (2015) -> Vaswani (2017) -> FlashAttention (2022/2024).");
+        callbacks.onDone?.({
+          status: "completed",
+          message_id: "bbbb2222-2222-4222-8222-222222222222",
+        });
+      });
+
+    renderWithProviders(<GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />);
+
+    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up/i);
+    fireEvent.change(input, { target: { value: "Trace attention lineage" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
+
+    expect(
+      await screen.findByText("Bahdanau introduced additive attention.")
+    ).toBeInTheDocument();
+
+    // Server message_id replaced the temporary client ID immediately
+    const dislikeBtn = await screen.findByTestId(`dislike-msg-btn-${serverMsgId}`);
+    fireEvent.click(dislikeBtn);
+
+    fireEvent.click(screen.getByRole("radio", { name: "Incomplete answer" }));
+    fireEvent.change(
+      screen.getByPlaceholderText("Tell us more about your feedback..."),
+      { target: { value: "Add 2024 follow-ups" } }
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Submit & Retry" }));
+
+    await waitFor(() => {
+      expect(submitSpy).toHaveBeenCalledWith("graph_message", serverMsgId, {
+        rating: "negative",
+        category: "incomplete_answer",
+        details: "Add 2024 follow-ups",
+      });
+      expect(streamSpy).toHaveBeenCalledTimes(2);
+    });
+
+    expect(streamSpy.mock.calls[1][0]).toEqual(
+      expect.objectContaining({
+        message: "Trace attention lineage",
+        feedback_context: {
+          category: "incomplete_answer",
+          details: "Add 2024 follow-ups",
+          reference_message_id: serverMsgId,
+        },
+      })
+    );
+
+    expect(
+      await screen.findByText(
+        "Bahdanau (2015) -> Vaswani (2017) -> FlashAttention (2022/2024)."
+      )
+    ).toBeInTheDocument();
+
+    // Also verify feedback hydration on thread load
+    vi.spyOn(libraryApi, "listGraphThreadMessages").mockResolvedValue([
+      {
+        id: "cccc3333-3333-4333-8333-333333333333",
+        thread_id: "graph-hydrated-fb",
+        role: "assistant",
+        content: "Hydrated graph response.",
+        created_at: "2026-11-21T12:00:00Z",
+        feedback: {
+          rating: "positive",
+          category: "helpful_response",
+          details: null,
+          updated_at: "2026-11-21T12:01:00Z",
+        },
+      },
+    ]);
+
+    renderWithProviders(
+      <GraphAssistantPane
+        isOpen={true}
+        onToggleOpen={vi.fn()}
+        threadId="graph-hydrated-fb"
+      />
+    );
+
+    const hydratedLikeBtn = await screen.findByTestId(
+      "like-msg-btn-cccc3333-3333-4333-8333-333333333333"
+    );
+    expect(hydratedLikeBtn).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("11. renders up to 3 eligible recent chats in empty state and selects thread on click", async () => {
+    const onSelectThreadSpy = vi.fn();
+    vi.spyOn(libraryApi, "listGraphThreads").mockResolvedValue([
+      {
+        id: "g-1",
+        title: "Attention Lineage",
+        workspace_type: "graph",
+        created_at: "2026-11-21T08:00:00Z",
+        updated_at: "2026-11-21T11:50:00Z",
+        message_count: 3,
+      },
+      {
+        id: "g-empty",
+        title: "Knowledge Graph Inquiry",
+        workspace_type: "graph",
+        created_at: "2026-11-21T08:00:00Z",
+        updated_at: "2026-11-21T11:40:00Z",
+        message_count: 0,
+      },
+      {
+        id: "g-2",
+        title: "Sparse Transformers Gap",
+        workspace_type: "graph",
+        created_at: "2026-11-21T08:00:00Z",
+        updated_at: "2026-11-21T11:30:00Z",
+        message_count: 2,
+      },
+      {
+        id: "g-3",
+        title: "RoPE Extrapolation",
+        workspace_type: "graph",
+        created_at: "2026-11-21T08:00:00Z",
+        updated_at: "2026-11-21T11:20:00Z",
+        message_count: 4,
+      },
+      {
+        id: "g-4",
+        title: "Fourth Older Thread",
+        workspace_type: "graph",
+        created_at: "2026-11-21T08:00:00Z",
+        updated_at: "2026-11-21T11:10:00Z",
+        message_count: 1,
+      },
+    ]);
+
+    renderWithProviders(
+      <GraphAssistantPane
+        isOpen={true}
+        onToggleOpen={vi.fn()}
+        onSelectThread={onSelectThreadSpy}
+      />
+    );
+
+    expect(await screen.findByText("Continue a recent chat")).toBeInTheDocument();
+    const items = screen.getAllByTestId("recent-chat-item");
+    expect(items).toHaveLength(3);
+    expect(items[0]).toHaveTextContent("Attention Lineage");
+    expect(items[1]).toHaveTextContent("Sparse Transformers Gap");
+    expect(items[2]).toHaveTextContent("RoPE Extrapolation");
+    expect(screen.queryByText("Fourth Older Thread")).toBeNull();
+    expect(screen.queryByText("Knowledge Graph Inquiry")).toBeNull();
+
+    fireEvent.click(items[1]);
+    expect(onSelectThreadSpy).toHaveBeenCalledWith("g-2");
+  });
+
+  it("12. preserves unsent composer draft when triggering Submit & Retry while clearing composer on normal send", async () => {
+    const serverMsgId = "dddd1111-1111-4111-8111-111111111111";
+    vi.spyOn(feedbackApi, "submitFeedback").mockResolvedValue({
+      rating: "negative",
+      category: "incomplete_answer",
+      details: "Add details",
+      updated_at: "2026-11-21T12:00:00Z",
+    });
+
+    vi.spyOn(libraryApi, "streamGraphChat")
+      .mockImplementationOnce(async (_payload, callbacks) => {
+        callbacks.onThreadCreated?.({
+          thread_id: "graph-draft-preserve-thread",
+          title: "Draft Preserve Thread",
+        });
+        callbacks.onDelta?.("Initial graph answer.");
+        callbacks.onDone?.({
+          status: "completed",
+          message_id: serverMsgId,
+        });
+      })
+      .mockImplementationOnce(async (_payload, callbacks) => {
+        callbacks.onDelta?.("Retried graph answer.");
+        callbacks.onDone?.({
+          status: "completed",
+          message_id: "eeee2222-2222-4222-8222-222222222222",
+        });
+      });
+
+    renderWithProviders(<GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />);
+
+    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up/i);
+    fireEvent.change(input, { target: { value: "Explain sparse attention" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
+
+    expect(await screen.findByText("Initial graph answer.")).toBeInTheDocument();
+    // Normal send clears the composer input
+    expect(input).toHaveValue("");
+
+    // User types an unsent follow-up draft in the composer
+    fireEvent.change(input, { target: { value: "Unsent follow-up draft" } });
+    expect(input).toHaveValue("Unsent follow-up draft");
+
+    // Trigger Dislike -> Submit & Retry on the earlier assistant message
+    fireEvent.click(await screen.findByTestId(`dislike-msg-btn-${serverMsgId}`));
+    fireEvent.click(screen.getByRole("radio", { name: "Incomplete answer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit & Retry" }));
+
+    expect(await screen.findByText("Retried graph answer.")).toBeInTheDocument();
+    expect(input).toHaveValue("Unsent follow-up draft");
+  });
+
+  it("13. captures follow_up_suggestions from onDone and listGraphThreadMessages, and fills+focuses composer without auto-sending", async () => {
+    const streamSpy = vi
+      .spyOn(libraryApi, "streamGraphChat")
+      .mockImplementationOnce(async (_payload, callbacks) => {
+        callbacks.onThreadCreated?.({
+          thread_id: "graph-fu-thread",
+          title: "Follow-up Thread",
+        });
+        callbacks.onDelta?.("Graph lineage response.");
+        callbacks.onDone?.({
+          status: "completed",
+          message_id: "ffff1111-1111-4111-8111-111111111111",
+          follow_up_suggestions: [
+            "Trace citation ancestors for Transformer",
+            "Highlight unsolved bottlenecks",
+          ],
+        });
+      });
+
+    const { unmount } = renderWithProviders(
+      <GraphAssistantPane isOpen={true} onToggleOpen={vi.fn()} />
+    );
+
+    const input = screen.getByPlaceholderText(/How can I help you|Ask a follow-up/i);
+    fireEvent.change(input, { target: { value: "Trace attention" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send prompt|Gửi yêu cầu/i }));
+
+    const chip0 = await screen.findByTestId("followup-chip-0");
+    expect(chip0).toHaveTextContent("Trace citation ancestors for Transformer");
+
+    fireEvent.click(chip0);
+    expect(input).toHaveValue("Trace citation ancestors for Transformer");
+    expect(input).toHaveFocus();
+    expect(streamSpy).toHaveBeenCalledTimes(1);
+
+    unmount();
+
+    vi.spyOn(libraryApi, "listGraphThreadMessages").mockResolvedValueOnce([
+      {
+        id: "ffff2222-2222-4222-8222-222222222222",
+        thread_id: "graph-fu-hydrated",
+        role: "assistant",
+        content: "Hydrated graph answer.",
+        created_at: "2026-11-23T00:00:00Z",
+        follow_up_suggestions: ["Explore 2-hop neighborhood"],
+      },
+    ]);
+
+    renderWithProviders(
+      <GraphAssistantPane
+        isOpen={true}
+        onToggleOpen={vi.fn()}
+        threadId="graph-fu-hydrated"
+      />
+    );
+
+    const hydratedChip = await screen.findByTestId("followup-chip-0");
+    expect(hydratedChip).toHaveTextContent("Explore 2-hop neighborhood");
   });
 });

@@ -64,7 +64,11 @@ def ensure_cas_blob(content_bytes: bytes, blobs_dir: Path) -> tuple[str, str, in
     return content_hash, str(storage_subpath), len(content_bytes)
 
 
-async def seed_database(if_empty: bool = False, with_landmark: bool = True) -> None:
+async def seed_database(
+    if_empty: bool = False,
+    with_landmark: bool = False,
+    with_synthetic_fixtures: bool = False,
+) -> None:
     blobs_dir = Path(settings.STORAGE_DIR)
     blobs_dir.mkdir(parents=True, exist_ok=True)
 
@@ -306,8 +310,8 @@ async def seed_database(if_empty: bool = False, with_landmark: bool = True) -> N
                 session.add(draft)
                 await session.flush()
 
-            # Seed 12 Landmark LLM Papers & Citation Graph for dev user
-            if with_landmark:
+            # Seed 12 Landmark LLM Papers & Citation Graph for dev user only when explicitly requested
+            if with_synthetic_fixtures or with_landmark:
                 from api.services.landmark_papers_seeder import seed_landmark_papers_for_user
 
                 await seed_landmark_papers_for_user(session, dev_user.id, blobs_dir)
@@ -329,21 +333,32 @@ def main():
         help="Skip seeding if database already contains users",
     )
     parser.add_argument(
+        "--with-synthetic-fixtures",
+        action="store_true",
+        default=False,
+        help="Seed synthetic 1-page landmark LLM fixtures and citation graph (default: False)",
+    )
+    parser.add_argument(
         "--with-landmark",
         action="store_true",
-        default=True,
-        help="Seed 12 landmark LLM papers and citation graph (default: True)",
+        dest="with_synthetic_fixtures",
+        help="Alias for --with-synthetic-fixtures",
     )
     parser.add_argument(
         "--skip-landmark",
         action="store_false",
-        dest="with_landmark",
+        dest="with_synthetic_fixtures",
         help="Skip seeding landmark papers and citation graph",
     )
     args = parser.parse_args()
 
     print("=== VeriScholar Offline Seeder ===")
-    asyncio.run(seed_database(if_empty=args.if_empty, with_landmark=args.with_landmark))
+    asyncio.run(
+        seed_database(
+            if_empty=args.if_empty,
+            with_synthetic_fixtures=args.with_synthetic_fixtures,
+        )
+    )
 
 
 if __name__ == "__main__":

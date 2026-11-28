@@ -4,18 +4,23 @@ import {
   X,
   RotateCcw,
   RotateCw,
-  Plus,
 } from "lucide-react";
 import { QueryClientContext } from "@tanstack/react-query";
+import { useShallow } from "zustand/react/shallow";
 import { useWritingStore } from "../stores/useWritingStore";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 import { draftsApi } from "../api/draftsApi";
+import { documentsApi } from "@/features/documents/api/documentsApi";
 import { sessionsApi } from "@/features/sessions/api/sessionsApi";
 import {
   UnifiedAssistantMessageList,
   UnifiedAssistantComposer,
   WorkspaceThreadSwitcher,
+  SourceAttributionsStrip,
   useRafStreamBuffer,
+  normalizeQuotesMetadata,
+  type QueuedQuoteItem,
+  type SourceAttributionItem,
   type UnifiedChatMessage,
   DEFAULT_COMPOSER_SKILLS,
   extractMentionsFromText,
@@ -23,9 +28,22 @@ import {
   type ComposerMentionItem,
 } from "@/components/shared/chat";
 import type { TimelineEventItem, DraftThreadResponse, WorkspaceFileNode } from "../types";
+import type { FeedbackSummary } from "@/features/feedback/api/feedbackApi";
+import {
+  createSafeObjectUrl,
+  mergeAttachmentMetadataWithPreviews,
+  normalizeAttachmentsMetadata,
+  uploadImageAttachment,
+  type UploadedAttachmentItem,
+} from "@/features/attachments/api/attachmentsApi";
 import { cn } from "@/lib/utils";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { normalizeWorkspaceTree } from "../lib/workspaceTreeUtils";
+import {
+  upsertBibtexEntry,
+  resolveAttributionBibtex,
+  insertCitationCommandIntoTex,
+} from "../lib/bibtexUtils";
 
 function flattenWorkspacePaths(nodes: WorkspaceFileNode[]): ComposerMentionItem[] {
   const folders: ComposerMentionItem[] = [];
@@ -98,10 +116,34 @@ export function WritingAssistantPane({
     setEditorBibContent,
     assistantPrompt,
     setAssistantPrompt,
+    queuedQuotes,
+    removeQueuedQuote,
+    clearQueuedQuotes,
     isAssisting,
     setAssisting,
     addExecutionBadge,
-  } = useWritingStore();
+  } = useWritingStore(
+    useShallow((s) => ({
+      activeDraftId: s.activeDraftId,
+      activeThreadId: s.activeThreadId,
+      setActiveThreadId: s.setActiveThreadId,
+      draft: s.draft,
+      setDraft: s.setDraft,
+      markSaved: s.markSaved,
+      setCompileResult: s.setCompileResult,
+      setPreviewPdfBlobUrl: s.setPreviewPdfBlobUrl,
+      setEditorContent: s.setEditorContent,
+      setEditorBibContent: s.setEditorBibContent,
+      assistantPrompt: s.assistantPrompt,
+      setAssistantPrompt: s.setAssistantPrompt,
+      queuedQuotes: s.queuedQuotes,
+      removeQueuedQuote: s.removeQueuedQuote,
+      clearQueuedQuotes: s.clearQueuedQuotes,
+      isAssisting: s.isAssisting,
+      setAssisting: s.setAssisting,
+      addExecutionBadge: s.addExecutionBadge,
+    }))
+  );
 
   const selectedModel = useDashboardStore((s) => s.selectedModel);
   const reasoningEffort = useDashboardStore((s) => s.reasoningEffort);
@@ -111,6 +153,7 @@ export function WritingAssistantPane({
 
   const [messages, setMessages] = useState<UnifiedChatMessage[]>([]);
   const [promptInput, setPromptInput] = useState("");
+  const [composerFocusTrigger, setComposerFocusTrigger] = useState(0);
   const [activeSkill, setActiveSkill] = useState<string | null>(null);
   const [mentions, setMentions] = useState<string[]>([]);
   const [skillsList, setSkillsList] = useState<ComposerSkillItem[]>(DEFAULT_COMPOSER_SKILLS);
@@ -123,6 +166,8 @@ export function WritingAssistantPane({
   const [isUndoing, setIsUndoing] = useState(false);
   const [threads, setThreads] = useState<DraftThreadResponse[]>([]);
   const [isLoadingThreads, setIsLoadingThreads] = useState(false);
+  const [savingSources, setSavingSources] = useState<Record<string, boolean>>({});
+  const [savedSources, setSavedSources] = useState<Record<string, boolean>>({});
 
   const currentAssistantMessageIdRef = useRef<string | null>(null);
   const createdThreadDuringStreamRef = useRef<string | null>(null);
@@ -336,23 +381,60 @@ export function WritingAssistantPane({
         if (!isMounted) return;
         if (Array.isArray(msgs)) {
           setMessages(
-            msgs.map((m) => ({
-              id: m.id,
-              role: (m.role as "user" | "assistant" | "system") || "assistant",
-              content: m.content || "",
-              thought: m.reasoning_trace || (m as any).thought || undefined,
-              thought_duration_seconds:
-                m.thought_duration_seconds ?? m.thoughtDurationSeconds ?? (m as any).durationSeconds ?? undefined,
-              workedSeconds: m.worked_seconds ?? m.workedSeconds ?? undefined,
-              worked_seconds: m.worked_seconds ?? m.workedSeconds ?? undefined,
-              timelineEvents: Array.isArray(m.timeline_events)
-                ? m.timeline_events
-                : Array.isArray((m as any).timelineEvents)
-                ? (m as any).timelineEvents
-                : undefined,
-              toolCalls: Array.isArray(m.tool_calls) ? m.tool_calls : undefined,
-              created_at: m.created_at,
-            }))
+            msgs.map((m) => {
+              const hydratedQuotes = normalizeQuotesMetadata(
+                m.quotes_metadata ?? (m as any).quotes
+              );
+              const hydratedAttachments = normalizeAttachmentsMetadata(
+                m.attachments_metadata ?? (m as any).attachments
+              );
+              return {
+                id: m.id,
+                role: (m.role as "user" | "assistant" | "system") || "assistant",
+                content: m.content || "",
+                thought: m.reasoning_trace || (m as any).thought || undefined,
+                thought_duration_seconds:
+                  m.thought_duration_seconds ?? m.thoughtDurationSeconds ?? (m as any).durationSeconds ?? undefined,
+                workedSeconds: m.worked_seconds ?? m.workedSeconds ?? undefined,
+                worked_seconds: m.worked_seconds ?? m.workedSeconds ?? undefined,
+                timelineEvents: Array.isArray(m.timeline_events)
+                  ? m.timeline_events
+                  : Array.isArray((m as any).timelineEvents)
+                  ? (m as any).timelineEvents
+                  : undefined,
+                toolCalls: Array.isArray(m.tool_calls) ? m.tool_calls : undefined,
+                sourceAttributions:
+                  Array.isArray(m.source_attributions) && m.source_attributions.length > 0
+                    ? m.source_attributions
+                    : Array.isArray((m as any).sourceAttributions) &&
+                      (m as any).sourceAttributions.length > 0
+                    ? (m as any).sourceAttributions
+                    : undefined,
+                followUpSuggestions: (() => {
+                  const raw = Array.isArray(m.follow_up_suggestions)
+                    ? m.follow_up_suggestions
+                    : Array.isArray((m as any).followUpSuggestions)
+                    ? (m as any).followUpSuggestions
+                    : undefined;
+                  if (!raw) return undefined;
+                  const filtered = raw.filter(
+                    (s: unknown): s is string => typeof s === "string" && s.trim().length > 0
+                  );
+                  return filtered.length > 0 ? filtered : undefined;
+                })(),
+                ...(hydratedQuotes
+                  ? { quotes: hydratedQuotes, quotes_metadata: hydratedQuotes }
+                  : {}),
+                ...(hydratedAttachments
+                  ? {
+                      attachments: hydratedAttachments,
+                      attachments_metadata: hydratedAttachments,
+                    }
+                  : {}),
+                feedback: m.feedback ?? null,
+                created_at: m.created_at,
+              };
+            })
           );
         }
       } catch (e) {
@@ -439,11 +521,41 @@ export function WritingAssistantPane({
     }
   };
 
+  const handleQuoteClick = (quote: QueuedQuoteItem) => {
+    if (quote.filePath) {
+      handleOpenFile(quote.filePath, quote.lineStart ?? undefined);
+    }
+  };
+
   const handleSendPrompt = async (
     textToSend?: string,
-    options?: { activeSkill?: string | null; mentions?: string[] }
+    options?: {
+      activeSkill?: string | null;
+      mentions?: string[];
+      quotes?: QueuedQuoteItem[];
+      images?: File[];
+    }
   ) => {
-    const rawText = typeof textToSend === "string" && textToSend.trim() ? textToSend : promptInput;
+    const effectiveQuotes =
+      options?.quotes && options.quotes.length > 0
+        ? options.quotes
+        : queuedQuotes;
+    const hasQuotes = effectiveQuotes.length > 0;
+    const effectiveImages =
+      options?.images && options.images.length > 0 ? options.images : undefined;
+    const hasImages = Boolean(effectiveImages && effectiveImages.length > 0);
+    const rawText =
+      typeof textToSend === "string" && textToSend.trim()
+        ? textToSend
+        : promptInput.trim()
+        ? promptInput
+        : hasQuotes
+        ? effectiveQuotes.length === 1
+          ? "Explain or review this quoted section."
+          : "Explain or review these quoted sections."
+        : hasImages
+        ? "Analyze this uploaded image or formula."
+        : "";
     if (!rawText.trim() || !activeDraftId || isAssisting) return;
     const p = rawText.trim();
 
@@ -505,6 +617,9 @@ export function WritingAssistantPane({
 
     setPromptInput("");
     setAssistantPrompt("");
+    if (hasQuotes) {
+      clearQueuedQuotes();
+    }
 
     const parsedSkillFromPrompt = (() => {
       const slashMatch = p.match(/^\/([a-zA-Z0-9_\-]+)/);
@@ -537,11 +652,37 @@ export function WritingAssistantPane({
 
     const userMsgId = `user-${Date.now()}`;
     const assistantMsgId = `assistant-${Date.now()}`;
+    let resolvedAssistantMsgId = assistantMsgId;
     currentAssistantMessageIdRef.current = assistantMsgId;
+
+    const optimisticAttachments: UploadedAttachmentItem[] | undefined =
+      effectiveImages
+        ? effectiveImages.map((file, idx) => ({
+            id: `pending-att-${Date.now()}-${idx}`,
+            filename: file.name,
+            mime_type: file.type || "image/png",
+            size_bytes: file.size,
+            url: "",
+            previewUrl: createSafeObjectUrl(file),
+          }))
+        : undefined;
 
     setMessages((prev) => [
       ...prev,
-      { id: userMsgId, role: "user", content: p },
+      {
+        id: userMsgId,
+        role: "user",
+        content: p,
+        ...(hasQuotes
+          ? { quotes: effectiveQuotes, quotes_metadata: effectiveQuotes }
+          : {}),
+        ...(optimisticAttachments
+          ? {
+              attachments: optimisticAttachments,
+              attachments_metadata: optimisticAttachments,
+            }
+          : {}),
+      },
       {
         id: assistantMsgId,
         role: "assistant",
@@ -555,6 +696,48 @@ export function WritingAssistantPane({
     ]);
 
     setAssisting(true);
+
+    let attachmentIds: string[] = [];
+    if (effectiveImages && effectiveImages.length > 0) {
+      try {
+        const uploaded = await Promise.all(
+          effectiveImages.map((file) => uploadImageAttachment(file, "writing"))
+        );
+        attachmentIds = uploaded.map((a) => a.id);
+        const merged = mergeAttachmentMetadataWithPreviews(
+          uploaded,
+          optimisticAttachments
+        );
+        if (merged) {
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === userMsgId
+                ? { ...msg, attachments: merged, attachments_metadata: merged }
+                : msg
+            )
+          );
+        }
+      } catch (uploadErr) {
+        console.error("Failed to upload writing image attachment:", uploadErr);
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === assistantMsgId
+              ? {
+                  ...msg,
+                  is_streaming: false,
+                  isStreaming: false,
+                  isThinkingActive: false,
+                  content:
+                    "❌ Failed to upload image attachment. Please check the file format (PNG/JPEG/WEBP, <= 10 MB) and try again.",
+                }
+              : msg
+          )
+        );
+        setAssisting(false);
+        return;
+      }
+    }
+
     const controller = new AbortController();
     abortControllerRef.current = controller;
     let compiledDuringTurn = false;
@@ -578,6 +761,10 @@ export function WritingAssistantPane({
           create_new_thread: !activeThreadIdState,
           active_skill: effectiveActiveSkill,
           mentions: combinedMentions,
+          ...(hasQuotes ? { quotes: effectiveQuotes } : {}),
+          ...(attachmentIds.length > 0
+            ? { attachment_ids: attachmentIds }
+            : {}),
           onThreadCreated: (payload) => {
             if (payload?.thread_id) {
               createdThreadDuringStreamRef.current = payload.thread_id;
@@ -597,7 +784,7 @@ export function WritingAssistantPane({
             rafBuffer.flushKey("thought");
             setMessages((prev) =>
               prev.map((msg) => {
-                if (msg.id !== assistantMsgId) return msg;
+                if (msg.id !== resolvedAssistantMsgId) return msg;
                 return {
                   ...msg,
                   isThinkingActive: false,
@@ -611,7 +798,7 @@ export function WritingAssistantPane({
             rafBuffer.flushKey("thought");
             setMessages((prev) =>
               prev.map((msg) => {
-                if (msg.id !== assistantMsgId) return msg;
+                if (msg.id !== resolvedAssistantMsgId) return msg;
                 const currentEvents = msg.timelineEvents ? [...msg.timelineEvents] : [];
                 const existingIdx = currentEvents.findIndex((e) => e.id === item.id);
                 if (existingIdx >= 0) {
@@ -676,7 +863,7 @@ export function WritingAssistantPane({
             addExecutionBadge(badge);
             setMessages((prev) =>
               prev.map((msg) => {
-                if (msg.id === assistantMsgId) {
+                if (msg.id === resolvedAssistantMsgId) {
                   const currentBadges = (msg as any).badges || [];
                   return currentBadges.includes(badge)
                     ? msg
@@ -691,11 +878,51 @@ export function WritingAssistantPane({
           },
           onComplete: async (data) => {
             rafBuffer.flushAll();
+            const prevId = resolvedAssistantMsgId;
+            const nextId =
+              typeof data?.message_id === "string" && data.message_id.trim()
+                ? data.message_id.trim()
+                : prevId;
+            resolvedAssistantMsgId = nextId;
+            const completeAttachments = normalizeAttachmentsMetadata(
+              data?.attachments_metadata ?? data?.attachmentsMetadata
+            );
             setMessages((prev) =>
               prev.map((msg) => {
-                if (msg.id !== assistantMsgId) return msg;
+                if (msg.id === userMsgId && completeAttachments) {
+                  const mergedUserAtts = mergeAttachmentMetadataWithPreviews(
+                    completeAttachments,
+                    msg.attachments ?? msg.attachments_metadata ?? optimisticAttachments
+                  );
+                  return {
+                    ...msg,
+                    ...(mergedUserAtts
+                      ? {
+                          attachments: mergedUserAtts,
+                          attachments_metadata: mergedUserAtts,
+                        }
+                      : {}),
+                  };
+                }
+                if (msg.id !== prevId) return msg;
+                const completeAttributions = Array.isArray(data?.source_attributions)
+                  ? data.source_attributions
+                  : Array.isArray(data?.sourceAttributions)
+                  ? data.sourceAttributions
+                  : undefined;
+                const rawFollowUps = Array.isArray(data?.follow_up_suggestions)
+                  ? data.follow_up_suggestions
+                  : Array.isArray(data?.followUpSuggestions)
+                  ? data.followUpSuggestions
+                  : undefined;
+                const completeFollowUps = rawFollowUps
+                  ? rawFollowUps.filter(
+                      (s: unknown): s is string => typeof s === "string" && s.trim().length > 0
+                    )
+                  : undefined;
                 return {
                   ...msg,
+                  id: nextId,
                   is_streaming: false,
                   isStreaming: false,
                   isThinkingActive: false,
@@ -704,6 +931,14 @@ export function WritingAssistantPane({
                     data?.thought_duration_seconds ?? msg.thought_duration_seconds,
                   workedSeconds: data?.worked_seconds ?? msg.workedSeconds,
                   timelineEvents: data?.timeline_events ?? msg.timelineEvents,
+                  sourceAttributions:
+                    completeAttributions && completeAttributions.length > 0
+                      ? completeAttributions
+                      : msg.sourceAttributions,
+                  followUpSuggestions:
+                    completeFollowUps && completeFollowUps.length > 0
+                      ? completeFollowUps
+                      : msg.followUpSuggestions,
                 };
               })
             );
@@ -788,7 +1023,7 @@ export function WritingAssistantPane({
                 : err?.error || err?.message || "Có lỗi xảy ra khi trợ lý AI xử lý yêu cầu.";
             setMessages((prev) =>
               prev.map((msg) =>
-                msg.id === assistantMsgId
+                msg.id === resolvedAssistantMsgId
                   ? {
                       ...msg,
                       is_streaming: false,
@@ -814,7 +1049,7 @@ export function WritingAssistantPane({
             : err?.message || "Không thể kết nối tới AI Writing Assistant. Vui lòng thử lại.";
         setMessages((prev) =>
           prev.map((msg) =>
-            msg.id === assistantMsgId
+            msg.id === resolvedAssistantMsgId
               ? {
                   ...msg,
                   is_streaming: false,
@@ -830,7 +1065,7 @@ export function WritingAssistantPane({
       rafBuffer.flushAll();
       setMessages((prev) =>
         prev.map((msg) =>
-          msg.id === assistantMsgId && (msg.is_streaming || msg.isStreaming)
+          msg.id === resolvedAssistantMsgId && (msg.is_streaming || msg.isStreaming)
             ? { ...msg, is_streaming: false, isStreaming: false, isThinkingActive: false }
             : msg
         )
@@ -843,6 +1078,20 @@ export function WritingAssistantPane({
       await onSendAssistantPrompt(p);
     }
   };
+
+  const handleFeedbackChange = useCallback(
+    (messageId: string, feedback: FeedbackSummary | null) => {
+      setMessages((prev) =>
+        prev.map((msg) => (msg.id === messageId ? { ...msg, feedback } : msg))
+      );
+    },
+    []
+  );
+
+  const handleSelectFollowUp = useCallback((suggestion: string) => {
+    setPromptInput(suggestion);
+    setComposerFocusTrigger((n) => n + 1);
+  }, []);
 
   const promptPresets = [
     "Draft Literature Review",
@@ -875,20 +1124,106 @@ export function WritingAssistantPane({
   );
   const hasSnapshot = isRedoAvailable || isUndoAvailable;
 
+  const handleInsertCitationFromAttribution = useCallback(
+    (item: SourceAttributionItem) => {
+      const storeState = useWritingStore.getState();
+      const { citeKey, bibEntry } = resolveAttributionBibtex(item);
+
+      const currentBib =
+        storeState.fileContents["references.bib"] ??
+        storeState.editorBibContent ??
+        "";
+      const { bibContent: nextBib, inserted } = upsertBibtexEntry(
+        currentBib,
+        citeKey,
+        bibEntry
+      );
+      if (inserted) {
+        storeState.setWorkspaceFileContent("references.bib", nextBib);
+      }
+
+      const targetTexFile = storeState.activeFile?.endsWith(".tex")
+        ? storeState.activeFile
+        : "main.tex";
+      const currentTex =
+        storeState.fileContents[targetTexFile] ??
+        (targetTexFile === "main.tex" ? storeState.editorContent : "");
+      const activeSelection =
+        storeState.activeFile === targetTexFile ? storeState.selectionRange : null;
+
+      const { texContent: nextTex, nextCursor } = insertCitationCommandIntoTex(
+        currentTex,
+        citeKey,
+        activeSelection
+      );
+      storeState.setWorkspaceFileContent(targetTexFile, nextTex);
+      if (storeState.activeFile === targetTexFile) {
+        storeState.setSelectionRange({ start: nextCursor, end: nextCursor });
+      }
+    },
+    []
+  );
+
+  const handleSaveArxivSource = useCallback(async (item: SourceAttributionItem) => {
+    setSavingSources((prev) => ({ ...prev, [item.id]: true }));
+    try {
+      await documentsApi.ingestDocument({
+        title: item.title,
+        arxiv_id: item.arxiv_id ?? null,
+        publication_year: item.year ?? null,
+        abstract: item.snippet ?? null,
+        pdf_url: item.arxiv_id ? `https://arxiv.org/pdf/${item.arxiv_id}.pdf` : null,
+        ...(Array.isArray(item.authors) && item.authors.length > 0
+          ? { authors: item.authors }
+          : {}),
+        is_persistent: true,
+      });
+      queryClient?.invalidateQueries({ queryKey: ["documents"] });
+      queryClient?.invalidateQueries({ queryKey: ["library", "graph"] });
+      queryClient?.invalidateQueries({ queryKey: ["folders"] });
+      setSavedSources((prev) => ({ ...prev, [item.id]: true }));
+    } catch (err) {
+      console.error("Failed to save arXiv paper from writing assistant:", err);
+    } finally {
+      setSavingSources((prev) => ({ ...prev, [item.id]: false }));
+    }
+  }, [queryClient]);
+
   const renderMessageExtras = (msg: UnifiedChatMessage) => {
     const customBadges = (msg as any).badges as string[] | undefined;
-    if (!customBadges || customBadges.length === 0) return null;
+    const attributions = msg.sourceAttributions || [];
+    if (
+      (!customBadges || customBadges.length === 0) &&
+      attributions.length === 0
+    ) {
+      return null;
+    }
     return (
-      <div className="flex flex-wrap gap-1.5 pt-1">
-        {customBadges.map((badge, idx) => (
-          <span
-            key={idx}
-            className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-sans font-medium bg-coral-500/10 text-coral-700 dark:text-coral-300 border border-coral-500/20 animate-in fade-in"
-          >
-            {badge}
-          </span>
-        ))}
-      </div>
+      <>
+        {customBadges && customBadges.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {customBadges.map((badge, idx) => (
+              <span
+                key={idx}
+                className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-sans font-medium bg-coral-500/10 text-coral-700 dark:text-coral-300 border border-coral-500/20 animate-in fade-in"
+              >
+                {badge}
+              </span>
+            ))}
+          </div>
+        )}
+        {attributions.length > 0 && (
+          <SourceAttributionsStrip
+            attributions={attributions}
+            workspace="writing"
+            onSelectLibrarySource={handleInsertCitationFromAttribution}
+            onSaveArxivSource={handleSaveArxivSource}
+            onInsertBibtexSource={handleInsertCitationFromAttribution}
+            savingIds={savingSources}
+            savedIds={savedSources}
+          />
+        )}
+      </>
     );
   };
 
@@ -911,6 +1246,18 @@ export function WritingAssistantPane({
       },
     ],
     onSelectPrompt: (p: string) => setPromptInput(p),
+    recentChats: threads.map((t) => ({
+      id: t.id,
+      title: t.title,
+      updatedAt: t.updated_at,
+      messageCount: t.message_count,
+    })),
+    activeChatId: activeThreadIdState,
+    maxRecentChats: 2,
+    onSelectRecentChat: (tId: string) => {
+      onSelectThread?.(tId);
+      setStoreThreadId(tId);
+    },
   };
 
   return (
@@ -941,20 +1288,29 @@ export function WritingAssistantPane({
       }}
       className="w-full h-full flex flex-col bg-[#faf9f5] dark:bg-[#181715] overflow-hidden select-text shrink-0 font-anthropic-sans"
     >
-      {/* 1. Header with Title, Thread Switcher, Undo & Close Button (Icon-only actions) */}
-      <div className="h-11 px-3 border-b border-[#ece8df] dark:border-[#2a2824] bg-[#f5f1e8] dark:bg-[#1e1c19] flex items-center justify-between text-xs font-semibold text-ink dark:text-zinc-200 shrink-0 gap-2">
-        <div className="flex items-center gap-2 min-w-0 font-sans">
-          <div className="w-5 h-5 rounded-lg bg-coral-500/10 flex items-center justify-center text-coral-600 dark:text-coral-400 shrink-0">
+      {/* 1. Header (aligned with /reading Assistant) */}
+      <div className="h-11 px-3 border-b border-[#e6dfd8] dark:border-[#2a2824] bg-white/80 dark:bg-[#1c1b18]/80 backdrop-blur-sm flex items-center justify-between text-ink dark:text-[#f3f2ef] shrink-0 relative z-30 gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-6 h-6 rounded-lg bg-[#cc785c]/15 flex items-center justify-center text-[#cc785c] shrink-0">
             <Sparkles className="w-3.5 h-3.5" />
           </div>
-          <span className="font-semibold text-ink dark:text-zinc-100 tracking-tight truncate font-sans">
+          <h2 className="font-serif font-bold text-xs sm:text-sm text-ink dark:text-[#f3f2ef] leading-tight truncate">
             AI Writing Assistant
-          </span>
+          </h2>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {activeDraftId && (
             <>
+              <button
+                type="button"
+                data-testid="standby-new-thread-btn"
+                onClick={handleNewThread}
+                aria-label="New Chat"
+                className="inline-flex items-center justify-center h-7 px-2 rounded-lg border border-[#e5dfd4] dark:border-[#38332c] bg-white/90 dark:bg-[#252320] hover:bg-coral-500/10 hover:border-coral-500/40 text-xs font-sans font-medium text-coral-600 dark:text-coral-400 transition-colors cursor-pointer shrink-0"
+              >
+                <span>+ New Chat</span>
+              </button>
               <WorkspaceThreadSwitcher
                 threads={threads}
                 activeThreadId={activeThreadIdState}
@@ -971,17 +1327,6 @@ export function WritingAssistantPane({
                 onDeleteThread={handleDeleteThread}
                 isLoading={isLoadingThreads}
               />
-              <ActionTooltip label="New Conversation" side="bottom">
-                <button
-                  type="button"
-                  data-testid="standby-new-thread-btn"
-                  onClick={handleNewThread}
-                  aria-label="New Conversation"
-                  className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[#eae4d9] dark:hover:bg-[#282622] text-muted hover:text-coral-600 dark:hover:text-coral-400 transition-colors cursor-pointer shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </ActionTooltip>
             </>
           )}
 
@@ -1061,6 +1406,11 @@ export function WritingAssistantPane({
         emptyStateProps={emptyStateProps}
         renderMessageExtras={renderMessageExtras}
         onOpenFile={handleOpenFile}
+        onQuoteClick={handleQuoteClick}
+        feedbackTargetType="draft_message"
+        enableRetryOnDislike={false}
+        onFeedbackChange={handleFeedbackChange}
+        onSelectFollowUp={handleSelectFollowUp}
         className="px-3 sm:px-4 pt-4 pb-4"
       />
 
@@ -1070,6 +1420,7 @@ export function WritingAssistantPane({
           value={promptInput}
           onChange={setPromptInput}
           onSend={handleSendPrompt}
+          focusTrigger={composerFocusTrigger}
           isGenerating={isAssisting}
           onStopGeneration={() => {
             rafBuffer.flushAll();
@@ -1097,6 +1448,9 @@ export function WritingAssistantPane({
           onSelectSkill={setActiveSkill}
           mentions={mentions}
           onChangeMentions={setMentions}
+          queuedQuotes={queuedQuotes}
+          onRemoveQuote={removeQueuedQuote}
+          onQuoteClick={handleQuoteClick}
         />
       </div>
     </div>

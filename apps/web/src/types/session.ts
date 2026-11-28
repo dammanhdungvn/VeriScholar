@@ -5,6 +5,12 @@
  */
 
 import type { BoundingBox } from "./api";
+import type {
+  FeedbackContextPayload,
+  FeedbackSummary,
+} from "@/features/feedback/api/feedbackApi";
+import type { QueuedQuoteItem } from "@/components/shared/chat/QuoteChipsBar";
+import type { UploadedAttachmentItem } from "@/features/attachments/api/attachmentsApi";
 
 export interface ViewportStateSchema {
   page: number;
@@ -56,6 +62,9 @@ export interface SessionHistoryItem {
   id: string;
   title: string;
   document_count: number;
+  paper_count?: number;
+  note_count?: number;
+  thread_count?: number;
   active_tab: string;
   is_archived: boolean;
   workspace_type?: WorkspaceType;
@@ -67,6 +76,45 @@ export interface SessionHistoryItem {
   folder_name?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface SessionThreadItem {
+  id: string;
+  session_id: string;
+  title: string;
+  turn_count: number;
+  last_message_preview?: string | null;
+  is_archived?: boolean;
+  target_route?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SessionHubProjectItem {
+  id: string;
+  workspace_type: WorkspaceType;
+  title: string;
+  draft_id?: string | null;
+  folder_id?: string | null;
+  paper_count: number;
+  note_count: number;
+  thread_count: number;
+  is_archived: boolean;
+  target_route?: string | null;
+  updated_at: string;
+  threads: SessionThreadItem[];
+}
+
+export interface SessionTranslateRequest {
+  text: string;
+  target_language?: string;
+  source_context?: string | null;
+}
+
+export interface SessionTranslateResponse {
+  translated_text: string;
+  target_language: string;
+  model: string;
 }
 
 export interface SessionBatchDeleteRequest {
@@ -117,6 +165,7 @@ export interface CitationItemSchema {
 export interface SessionTurnItem {
   id: string;
   session_id: string;
+  thread_id?: string | null;
   question: string;
   answer: string;
   citations: CitationItemSchema[];
@@ -126,10 +175,15 @@ export interface SessionTurnItem {
   latency_ms?: number;
   finish_reason?: string;
   created_at: string;
+  feedback?: FeedbackSummary | null;
+  follow_up_suggestions?: string[] | null;
+  quotes_metadata?: QueuedQuoteItem[] | null;
+  attachments_metadata?: UploadedAttachmentItem[] | null;
 }
 
 export interface SessionChatMessageRequest {
   question: string;
+  thread_id?: string | null;
   stream?: boolean;
   scope?: "multi_paper" | "single_paper";
   focused_document_id?: string | null;
@@ -137,6 +191,9 @@ export interface SessionChatMessageRequest {
   interactive_response?: Record<string, unknown> | null;
   model?: string | null;
   reasoning_effort?: string | null;
+  feedback_context?: FeedbackContextPayload | null;
+  quotes?: QueuedQuoteItem[] | null;
+  attachment_ids?: string[] | null;
 }
 
 export type {

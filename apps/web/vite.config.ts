@@ -15,6 +15,48 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  build: {
+    chunkSizeWarningLimit: 650,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "vite-preload",
+              test: /vite\/(preload-helper|modulepreload-polyfill)/,
+              priority: 100,
+              minSize: 0,
+            },
+            {
+              name: "pdf-vendor",
+              test: /node_modules.*\/pdfjs-dist\//,
+              priority: 10,
+            },
+            {
+              name: "katex-vendor",
+              test: /node_modules.*\/katex\//,
+              priority: 10,
+            },
+            {
+              name: "graph-vendor",
+              test: /node_modules.*\/d3-/,
+              priority: 10,
+            },
+            {
+              name: "markdown-vendor",
+              test: /node_modules.*\/(react-markdown|remark-gfm|unified|micromark|mdast-util)/,
+              priority: 10,
+            },
+            {
+              name: "react-vendor",
+              test: /node_modules.*\/(react|react-dom|react-router|react-router-dom)\//,
+              priority: 10,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     fs: {
@@ -33,6 +75,7 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     reporters: ["default"],
     passWithNoTests: true,
+    maxWorkers: Number(process.env.VITEST_MAX_WORKERS) || 2,
     hookTimeout: 30000,
     testTimeout: 30000,
   },

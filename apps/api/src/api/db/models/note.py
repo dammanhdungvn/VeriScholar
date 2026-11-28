@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    String,
     Text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
@@ -38,6 +39,10 @@ class ResearchNoteModel(IdentifiableTimestampedModel):
     chunk_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("document_chunks.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    session_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("research_sessions.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    highlight_color: Mapped[str | None] = mapped_column(String(24), nullable=True, default="amber")
     selected_text: Mapped[str] = mapped_column(Text, nullable=False)
     bounding_boxes: Mapped[list[list[float | int]]] = mapped_column(
         JSONType, default=list, nullable=False

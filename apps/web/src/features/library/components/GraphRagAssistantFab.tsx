@@ -246,7 +246,7 @@ export function GraphRagAssistantFab({ folderId, className }: GraphRagAssistantF
                       className="w-full px-3.5 py-2 flex items-center justify-between text-[11px] font-medium text-sky-700 dark:text-sky-300 hover:bg-sky-500/10 transition-colors cursor-pointer"
                       data-testid="toggle-reasoning-trace"
                     >
-                      <div className="flex items-center gap-1.5 font-mono">
+                      <div className="flex items-center gap-1.5 font-sans">
                         <Brain className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
                         <span>Chuỗi lập luận AI (Reasoning Trace)</span>
                         {result.meta?.model_used && (
@@ -265,7 +265,7 @@ export function GraphRagAssistantFab({ folderId, className }: GraphRagAssistantF
                     {isReasoningExpanded && (
                       <div
                         data-testid="reasoning-trace-content"
-                        className="px-3.5 pb-3 pt-1 space-y-1 text-[11px] text-zinc-600 dark:text-zinc-400 border-t border-sky-500/10 font-mono whitespace-pre-wrap leading-relaxed"
+                        className="px-3.5 pb-3 pt-1 space-y-1 text-[11px] text-zinc-600 dark:text-zinc-400 border-t border-sky-500/10 font-sans whitespace-pre-wrap leading-relaxed"
                       >
                         {(() => {
                           const trace = result.reasoning_trace ?? result.meta?.reasoning_trace;
@@ -278,7 +278,7 @@ export function GraphRagAssistantFab({ folderId, className }: GraphRagAssistantF
 
                 <div className="p-3.5 rounded-xl bg-surface/90 dark:bg-[#252320]/90 border border-border/80 space-y-2">
                   <div className="flex items-center justify-between text-[10px] text-muted">
-                    <span className="font-mono uppercase tracking-wider font-semibold text-primary">
+                    <span className="font-sans uppercase tracking-wider font-semibold text-primary">
                       Chế độ: {result.mode_used}
                     </span>
                     {result.meta?.matched_entities && (
@@ -301,7 +301,7 @@ export function GraphRagAssistantFab({ folderId, className }: GraphRagAssistantF
                         key={idx}
                         className="p-2 rounded-lg bg-black/5 dark:bg-white/5 border border-border/40 text-[10px] text-muted leading-relaxed"
                       >
-                        <span className="font-mono text-primary mr-1">Trang {chunk.page_number}:</span>
+                        <span className="font-sans tabular-nums text-primary mr-1">Trang {chunk.page_number}:</span>
                         {chunk.chunk_text.slice(0, 160)}...
                       </div>
                     ))}

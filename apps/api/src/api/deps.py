@@ -32,6 +32,7 @@ from api.services.graph_extraction_service import GraphExtractionService
 from api.services.graph_rag_service import GraphRAGService
 from api.services.library_synthesis_service import LibrarySynthesisService
 from api.services.note_service import NoteService
+from api.services.note_synthesis_service import NoteSynthesisService
 from api.services.session_chat_service import SessionChatService
 from api.services.session_service import SessionService
 from api.services.technical_delta_service import TechnicalDeltaService
@@ -93,9 +94,13 @@ def get_academic_resolver(
 
 def get_ai_tracing_service() -> AITracingService:
     """Dependency providing AITracingService singleton instance."""
+    from api.services.ai_tracing_service import (
+        get_ai_tracing_service as _get_singleton_ai_tracing,
+    )
+
     global _ai_tracing_service
     if _ai_tracing_service is None:
-        _ai_tracing_service = AITracingService()
+        _ai_tracing_service = _get_singleton_ai_tracing()
     return _ai_tracing_service
 
 
@@ -218,6 +223,15 @@ def get_note_service(
     return NoteService(db=db)
 
 
+def get_note_synthesis_service(
+    db: AsyncSession = Depends(get_db),
+    ai_tracing: AITracingService = Depends(get_ai_tracing_service),
+) -> NoteSynthesisService:
+    """Dependency providing NoteSynthesisService bound to request database session."""
+    real_tracing = get_ai_tracing_service() if _is_unresolved_dependency(ai_tracing) else ai_tracing
+    return NoteSynthesisService(db=db, ai_tracing=real_tracing)
+
+
 def get_auth_service(
     db: AsyncSession = Depends(get_db),
 ) -> AuthService:
@@ -247,15 +261,10 @@ def get_draft_service(
     """Dependency providing DraftService bound to request database session."""
     openai_client = None
     if settings.OPENAI_API_KEY and settings.ENVIRONMENT != "test":
-        from openai import AsyncOpenAI
+        from api.services.openai_client_factory import create_async_openai_client
 
-        raw_api_key = (
-            settings.OPENAI_API_KEY.get_secret_value()
-            if hasattr(settings.OPENAI_API_KEY, "get_secret_value")
-            else str(settings.OPENAI_API_KEY)
-        )
-        openai_client = AsyncOpenAI(
-            api_key=raw_api_key,
+        openai_client = create_async_openai_client(
+            api_key=settings.OPENAI_API_KEY,
             base_url=settings.OPENAI_BASE_URL,
         )
 
@@ -308,15 +317,10 @@ def get_technical_delta_service() -> TechnicalDeltaService:
     """Dependency providing TechnicalDeltaService for 3-Second Technical Delta extraction."""
     openai_client = None
     if settings.OPENAI_API_KEY and settings.ENVIRONMENT != "test":
-        from openai import AsyncOpenAI
+        from api.services.openai_client_factory import create_async_openai_client
 
-        raw_api_key = (
-            settings.OPENAI_API_KEY.get_secret_value()
-            if hasattr(settings.OPENAI_API_KEY, "get_secret_value")
-            else str(settings.OPENAI_API_KEY)
-        )
-        openai_client = AsyncOpenAI(
-            api_key=raw_api_key,
+        openai_client = create_async_openai_client(
+            api_key=settings.OPENAI_API_KEY,
             base_url=settings.OPENAI_BASE_URL,
         )
     return TechnicalDeltaService(openai_client=openai_client)

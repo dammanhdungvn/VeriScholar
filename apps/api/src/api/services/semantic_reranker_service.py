@@ -1,7 +1,8 @@
-"""Local ONNX FlashRank Cross-Encoder Semantic Reranker & Confidence Gate.
+"""Multilingual Hybrid Semantic Reranker (Cohere v3.5 + Local ONNX FlashRank) & Confidence Gate.
 
-Implements Spec 03 (§5.B Khối 5) Semantic Reranking with active abstention gate
-and graceful fallback to token-overlap scoring if ONNX runtime is unavailable.
+Implements Spec 03 (§5.B Khối 5) & Deep Track 2 (§2.4) Semantic Reranking with optional
+Cohere `rerank-v3.5` primary scoring, upgraded local `ms-marco-MiniLM-L-12-v2` FlashRank
+cross-encoder, active abstention gate, and graceful fail-safe fallback to token-overlap scoring.
 """
 
 from __future__ import annotations
@@ -9,20 +10,25 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import httpx
 import structlog
+from api.core.config import settings
 
 logger = structlog.get_logger(__name__)
 
+DEFAULT_FLASHRANK_MODEL = "ms-marco-MiniLM-L-12-v2"
+COHERE_RERANK_URL = "https://api.cohere.com/v2/rerank"
+
 
 class SemanticRerankerService:
-    """Local ONNX FlashRank Cross-Encoder Semantic Reranker with Active Abstention Gate."""
+    """Hybrid Semantic Reranker (Cohere rerank-v3.5 -> FlashRank ONNX -> Token Overlap)."""
 
     _shared_rankers: dict[tuple[str, str], Any] = {}
     _failed_rankers: set[tuple[str, str]] = set()
 
     def __init__(
         self,
-        model_name: str = "ms-marco-TinyBERT-L-2-v2",
+        model_name: str = DEFAULT_FLASHRANK_MODEL,
         cache_dir: str = "/tmp",
         confidence_threshold: float = 0.65,
         abstain_threshold: float = 0.35,
@@ -31,6 +37,80 @@ class SemanticRerankerService:
         self.cache_dir = cache_dir
         self.confidence_threshold = confidence_threshold
         self.abstain_threshold = abstain_threshold
+
+    def _rerank_with_cohere(
+        self,
+        query: str,
+        candidates: list[dict[str, Any]],
+    ) -> list[dict[str, Any]] | None:
+        """Attempt Cohere rerank-v3.5 when configured outside test env; fail safe to None."""
+        if getattr(settings, "ENVIRONMENT", "development") == "test":
+            return None
+
+        raw_key_cfg = getattr(settings, "COHERE_API_KEY", None)
+        if raw_key_cfg is None:
+            return None
+        api_key = (
+            raw_key_cfg.get_secret_value().strip()
+            if hasattr(raw_key_cfg, "get_secret_value")
+            else str(raw_key_cfg).strip()
+        )
+        if not api_key:
+            return None
+
+        documents = [
+            str(c.get("content") or c.get("text_content") or c.get("text") or "")
+            for c in candidates
+        ]
+        cohere_model = getattr(settings, "COHERE_RERANK_MODEL", None) or "rerank-v3.5"
+
+        try:
+            with httpx.Client(timeout=8.0) as client:
+                resp = client.post(
+                    COHERE_RERANK_URL,
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                    },
+                    json={
+                        "model": cohere_model,
+                        "query": query,
+                        "documents": documents,
+                        "top_n": len(candidates),
+                    },
+                )
+                resp.raise_for_status()
+                payload = resp.json()
+
+            results = payload.get("results") if isinstance(payload, dict) else None
+            if not isinstance(results, list) or not results:
+                return None
+
+            scored: list[dict[str, Any]] = []
+            for item in results:
+                idx = item.get("index")
+                if idx is None or not (0 <= int(idx) < len(candidates)):
+                    continue
+                cand_copy = dict(candidates[int(idx)])
+                score_val = float(item.get("relevance_score", 0.0))
+                cand_copy["rerank_score"] = score_val
+                cand_copy["score"] = score_val
+                cand_copy["rerank_provider"] = "cohere"
+                scored.append(cand_copy)
+
+            if not scored:
+                return None
+
+            scored.sort(key=lambda x: x.get("rerank_score", 0.0), reverse=True)
+            return scored
+        except Exception as ex:
+            logger.warning(
+                "cohere_rerank_failed_falling_back",
+                model=cohere_model,
+                error=str(ex),
+            )
+            return None
 
     @classmethod
     def _get_ranker(cls, model_name: str, cache_dir: str) -> Any:
@@ -157,37 +237,39 @@ class SemanticRerankerService:
         if not query or not query.strip() or not candidates:
             return [], True
 
-        ranker = self._get_ranker(self.model_name, self.cache_dir)
-        scored_candidates: list[dict[str, Any]] = []
+        scored_candidates: list[dict[str, Any]] = self._rerank_with_cohere(query, candidates) or []
 
-        if ranker is not None:
-            try:
-                from flashrank import RerankRequest
+        if not scored_candidates:
+            ranker = self._get_ranker(self.model_name, self.cache_dir)
+            if ranker is not None:
+                try:
+                    from flashrank import RerankRequest
 
-                passages = [
-                    {
-                        "id": str(c.get("id") or c.get("chunk_id") or idx),
-                        "text": str(
-                            c.get("content") or c.get("text_content") or c.get("text") or ""
-                        ),
-                        "_orig_idx": idx,
-                    }
-                    for idx, c in enumerate(candidates)
-                ]
-                req = RerankRequest(query=query, passages=passages)
-                results = ranker.rerank(req)
-                for res in results:
-                    orig_idx = res.get("_orig_idx")
-                    cand = candidates[orig_idx] if orig_idx is not None else None
-                    if cand is not None:
-                        cand_copy = dict(cand)
-                        s = float(res.get("score", 0.0))
-                        cand_copy["rerank_score"] = s
-                        cand_copy["score"] = s
-                        scored_candidates.append(cand_copy)
-            except Exception as ex:
-                logger.warning("flashrank_rerank_runtime_failed", error=str(ex))
-                scored_candidates = []
+                    passages = [
+                        {
+                            "id": str(c.get("id") or c.get("chunk_id") or idx),
+                            "text": str(
+                                c.get("content") or c.get("text_content") or c.get("text") or ""
+                            ),
+                            "_orig_idx": idx,
+                        }
+                        for idx, c in enumerate(candidates)
+                    ]
+                    req = RerankRequest(query=query, passages=passages)
+                    results = ranker.rerank(req)
+                    for res in results:
+                        orig_idx = res.get("_orig_idx")
+                        cand = candidates[orig_idx] if orig_idx is not None else None
+                        if cand is not None:
+                            cand_copy = dict(cand)
+                            s = float(res.get("score", 0.0))
+                            cand_copy["rerank_score"] = s
+                            cand_copy["score"] = s
+                            cand_copy["rerank_provider"] = "flashrank"
+                            scored_candidates.append(cand_copy)
+                except Exception as ex:
+                    logger.warning("flashrank_rerank_runtime_failed", error=str(ex))
+                    scored_candidates = []
 
         if not scored_candidates:
             scored_candidates = self._token_overlap_scoring(query, candidates)

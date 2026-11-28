@@ -228,7 +228,7 @@ export function KnowledgeSubgraphViewer({
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
-          <span className="text-[10px] font-mono w-9 text-center text-muted">
+          <span className="text-[10px] font-sans tabular-nums w-9 text-center text-muted">
             {Math.round(zoom * 100)}%
           </span>
           <button
@@ -418,7 +418,7 @@ export function KnowledgeSubgraphViewer({
                       fontSize={radius > 22 ? 10 : 8}
                       fill="#ffffff"
                       fontWeight="bold"
-                      className="pointer-events-none select-none font-mono"
+                      className="pointer-events-none select-none font-sans tabular-nums"
                     >
                       {centrality}
                     </text>
@@ -459,11 +459,11 @@ export function KnowledgeSubgraphViewer({
             <span className="w-2 h-2 rounded-full bg-[#c15f3e] shrink-0 mt-1" />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="font-semibold text-ink dark:text-zinc-100 font-mono">
+                <span className="font-semibold text-ink dark:text-zinc-100 font-sans">
                   {activeEvidence.edge.type}
                 </span>
                 {activeEvidence.edge.page_number && (
-                  <span className="px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 text-[10px] font-mono text-muted">
+                  <span className="px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 text-[10px] font-sans tabular-nums text-muted">
                     Trang {activeEvidence.edge.page_number}
                   </span>
                 )}

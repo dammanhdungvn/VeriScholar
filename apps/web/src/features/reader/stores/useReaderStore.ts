@@ -89,16 +89,33 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       const keepActive = Boolean(
         state.activeDocumentId && capped.includes(state.activeDocumentId)
       );
+      const nextActive = keepActive ? state.activeDocumentId : (capped[0] ?? null);
+      const docChanged = nextActive !== state.activeDocumentId;
       return {
         openDocumentIds: capped,
-        activeDocumentId: keepActive ? state.activeDocumentId : (capped[0] ?? null),
+        activeDocumentId: nextActive,
+        ...(docChanged
+          ? {
+              activeCitationId: null,
+              activeBbox: null,
+              activeBboxes: null,
+            }
+          : {}),
       };
     }),
 
   addOpenDocument: (id, activate = true) =>
     set((state) => {
+      const docChanged = activate && id !== state.activeDocumentId;
       if (state.openDocumentIds.includes(id)) {
-        return activate ? { activeDocumentId: id } : {};
+        return activate
+          ? {
+              activeDocumentId: id,
+              ...(docChanged
+                ? { activeCitationId: null, activeBbox: null, activeBboxes: null }
+                : {}),
+            }
+          : {};
       }
       if (state.openDocumentIds.length >= 5) {
         // Enforce strict 5-document cap without silent eviction
@@ -106,7 +123,14 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       }
       return {
         openDocumentIds: [...state.openDocumentIds, id],
-        ...(activate ? { activeDocumentId: id } : {}),
+        ...(activate
+          ? {
+              activeDocumentId: id,
+              ...(docChanged
+                ? { activeCitationId: null, activeBbox: null, activeBboxes: null }
+                : {}),
+            }
+          : {}),
       };
     }),
 

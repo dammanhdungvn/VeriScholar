@@ -81,7 +81,7 @@ export function LibraryGraphSidebar({
             <h2 className="text-xs font-semibold font-anthropic-serif text-ink dark:text-zinc-100">
               Wiki Graph
             </h2>
-            <p className="text-[10px] text-muted dark:text-zinc-400 font-mono">
+            <p className="text-[10px] text-muted dark:text-zinc-400 font-sans tabular-nums">
               {nodes.length} nodes · {edges.length} {edges.length === 1 ? "edge" : "edges"}
             </p>
           </div>

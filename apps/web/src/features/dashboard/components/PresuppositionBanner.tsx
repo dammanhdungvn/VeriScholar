@@ -35,7 +35,7 @@ export function PresuppositionBanner({ alert }: PresuppositionBannerProps) {
         <button
           type="button"
           onClick={() => setActiveBbox(alert.grounded_bbox)}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 font-mono text-2xs transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 font-sans text-2xs transition-colors cursor-pointer"
         >
           <Compass className="w-3 h-3" />
           <span>Kiểm chứng tại Trang {alert.page}</span>

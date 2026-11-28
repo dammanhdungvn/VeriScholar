@@ -29,36 +29,29 @@ describe("Assistant Panel Header and Floating Bubble Unification", () => {
     expect(screen.queryByTestId("workspace-tools-menu-btn")).toBeNull();
   });
 
-  it("displays Socratic Assistant instead of Socratic Copilot", () => {
+  it("displays dynamic Assistant title instead of Socratic Copilot", () => {
     renderWithClient(<DashboardWorkspace initialAssistantOpen={true} />);
 
-    // Must display Socratic Assistant
-    expect(screen.getAllByText(/Socratic Assistant/i).length).toBeGreaterThan(0);
-    // Must NOT display Socratic Copilot
+    const header = screen.getByTestId("assistant-header");
+    expect(header).toHaveTextContent("Assistant");
     expect(screen.queryByText(/Socratic Copilot/i)).toBeNull();
   });
 
-  it("does not render top vertical edge dock and keeps only corner assistant FAB", () => {
+  it("does not render bottom-right VerticalEdgeDock or legacy corner FAB when assistant is closed", () => {
     renderWithClient(<DashboardWorkspace initialAssistantOpen={false} />);
 
-    // Top vertical edge dock must NOT be rendered
     expect(screen.queryByTestId("vertical-edge-dock")).toBeNull();
     expect(screen.queryByTestId("edge-dock-info-btn")).toBeNull();
     expect(screen.queryByTestId("edge-dock-notes-btn")).toBeNull();
     expect(screen.queryByTestId("edge-dock-assistant-btn")).toBeNull();
-
-    // Corner FAB must exist when assistant is closed
-    const cornerFab = screen.getByTestId("floating-assistant-fab");
-    expect(cornerFab).toBeDefined();
-    expect(cornerFab.className).toContain("fixed");
-    expect(cornerFab.className).toContain("bottom-6");
-    expect(cornerFab.className).toContain("right-6");
+    expect(screen.queryByTestId("floating-assistant-fab")).toBeNull();
+    expect(screen.getByTestId("paper-reader-container")).toHaveStyle({ width: "100%" });
   });
 
-  it("renders Socratic Assistant in sticky header and removes duplicate scroll badge", () => {
+  it("renders Assistant in sticky header and removes duplicate scroll badge", () => {
     renderWithClient(<DashboardWorkspace initialAssistantOpen={true} />);
     const header = screen.getByTestId("assistant-header");
-    expect(header).toHaveTextContent("Socratic Assistant");
+    expect(header).toHaveTextContent("Assistant");
     expect(screen.queryByTestId("chat-scroll-header-badge")).toBeNull();
   });
 });

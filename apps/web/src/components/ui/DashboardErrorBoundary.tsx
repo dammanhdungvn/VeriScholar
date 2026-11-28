@@ -65,15 +65,15 @@ export class DashboardErrorBoundary extends Component<Props, State> {
               <h2 className="text-lg font-medium font-display tracking-tight text-ink dark:text-[#f5f3ed]">
                 {this.props.fallbackTitle || "Đã xảy ra lỗi không gian làm việc"}
               </h2>
-              <p className="text-xs text-muted dark:text-[#9c988f] font-mono break-all">
+              <p className="text-xs text-muted dark:text-[#9c988f] font-sans break-all">
                 {err?.message || "Lỗi không xác định trong quá trình kết xuất."}
               </p>
             </div>
 
             {displayId && (
-              <div className="inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg bg-hairline/40 dark:bg-zinc-800/80 border border-hairline/60 dark:border-zinc-700 text-3xs font-mono text-zinc-600 dark:text-zinc-300">
+              <div className="inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg bg-hairline/40 dark:bg-zinc-800/80 border border-hairline/60 dark:border-zinc-700 text-3xs font-sans text-zinc-600 dark:text-zinc-300">
                 <span>Mã tra cứu:</span>
-                <code className="font-semibold text-coral-600 dark:text-coral-400 select-all">
+                <code className="font-mono font-semibold text-coral-600 dark:text-coral-400 select-all">
                   {displayId}
                 </code>
                 <button

@@ -37,6 +37,7 @@ import {
 import type { FolderItem } from "../types";
 import { useDocumentIngestion } from "@/features/dashboard/hooks/useDocumentIngestion";
 import { DashboardAmbientBackground } from "@/features/dashboard/components/DashboardAmbientBackground";
+import { ConfirmModal } from "@/components/shared/ConfirmModal";
 import { cn } from "@/lib/utils";
 
 interface LibraryWorkspaceViewProps {
@@ -71,6 +72,8 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
   const [renameFolderTarget, setRenameFolderTarget] = useState<FolderItem | null>(null);
   const [moveDocTarget, setMoveDocTarget] = useState<DocumentListItem | null>(null);
+  const [pendingDeleteDoc, setPendingDeleteDoc] = useState<DocumentListItem | null>(null);
+  const [pendingDeleteFolder, setPendingDeleteFolder] = useState<FolderItem | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { ingest } = useDocumentIngestion();
@@ -136,20 +139,20 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
     }
   };
 
-  const handleDeleteFolder = async (folder: FolderItem) => {
-    if (
-      window.confirm(
-        `Are you sure you want to delete folder "${folder.name}"? Papers inside will remain in All Papers.`
-      )
-    ) {
-      try {
-        await deleteFolderMutation.mutateAsync(folder.id);
-        if (selectedFolderId === folder.id) {
-          setSelectedFolderId(null);
-        }
-      } catch (err) {
-        console.warn("Failed to delete folder:", err);
+  const handleDeleteFolder = (folder: FolderItem) => {
+    setPendingDeleteFolder(folder);
+  };
+
+  const confirmDeleteFolder = async () => {
+    if (!pendingDeleteFolder) return;
+    try {
+      await deleteFolderMutation.mutateAsync(pendingDeleteFolder.id);
+      if (selectedFolderId === pendingDeleteFolder.id) {
+        setSelectedFolderId(null);
       }
+      setPendingDeleteFolder(null);
+    } catch (err) {
+      console.warn("Failed to delete folder:", err);
     }
   };
 
@@ -178,14 +181,21 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
     }
   };
 
-  const handleDelete = async (docId: string, e: React.MouseEvent) => {
+  const handleDelete = (docId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (window.confirm("Are you sure you want to delete this document from your library?")) {
-      try {
-        await deleteMutation.mutateAsync(docId);
-      } catch (err) {
-        console.warn("Failed to delete document:", err);
-      }
+    const targetDoc = rawDocuments.find((doc) => doc.id === docId);
+    setPendingDeleteDoc(
+      targetDoc ?? ({ id: docId, title: "", filename: "" } as DocumentListItem)
+    );
+  };
+
+  const confirmDeleteDoc = async () => {
+    if (!pendingDeleteDoc) return;
+    try {
+      await deleteMutation.mutateAsync(pendingDeleteDoc.id);
+      setPendingDeleteDoc(null);
+    } catch (err) {
+      console.warn("Failed to delete document:", err);
     }
   };
 
@@ -219,7 +229,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
         className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-[#ece8df] dark:border-[#282622]"
       >
         <div className="flex items-center gap-3">
-          <span className="text-xs text-muted dark:text-zinc-400 font-mono">
+          <span className="text-xs text-muted dark:text-zinc-400 font-sans tabular-nums">
             Page {currentPage} / {totalPages}
           </span>
           <div className="flex items-center gap-1.5 pl-2 border-l border-[#ece8df] dark:border-[#282622]">
@@ -324,7 +334,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
             <h1 className="text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100">
               My Library
             </h1>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#f2ece1] dark:bg-[#282622] text-muted dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]">
+            <span className="text-[11px] font-sans tabular-nums px-2 py-0.5 rounded-full bg-[#f2ece1] dark:bg-[#282622] text-muted dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]">
               {meta?.total ?? rawDocuments.length}
             </span>
           </div>
@@ -441,7 +451,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
             >
               <Icon className="w-3.5 h-3.5 stroke-[2]" />
               <span>{label}</span>
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-[#f0eae1] dark:bg-[#2e2b26] text-muted dark:text-zinc-400">
+              <span className="text-[10px] font-sans tabular-nums px-1.5 py-0.5 rounded-full bg-[#f0eae1] dark:bg-[#2e2b26] text-muted dark:text-zinc-400">
                 {count}
               </span>
             </button>
@@ -555,7 +565,7 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
                       <h2 className="text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100 flex items-center gap-2">
                         <Folder className="w-4 h-4 text-[#c15f3e]" />
                         <span>{selectedFolder?.name || "Folder"}</span>
-                        <span className="text-xs font-normal text-muted dark:text-zinc-400 font-mono">
+                        <span className="text-xs font-normal text-muted dark:text-zinc-400 font-sans tabular-nums">
                           ({meta?.total ?? selectedFolder?.document_count ?? documents.length}{" "}
                           {(meta?.total ?? selectedFolder?.document_count ?? documents.length) === 1 ? "paper" : "papers"})
                         </span>
@@ -676,6 +686,38 @@ export function LibraryWorkspaceView({ onSelectDocument }: LibraryWorkspaceViewP
           }}
         />
       )}
+
+      {/* Confirm Delete Document Modal */}
+      <ConfirmModal
+        isOpen={Boolean(pendingDeleteDoc)}
+        title="Delete Document"
+        description={
+          pendingDeleteDoc?.title || pendingDeleteDoc?.filename
+            ? `Are you sure you want to delete "${pendingDeleteDoc.title || pendingDeleteDoc.filename}" from your library? This action cannot be undone.`
+            : "Are you sure you want to delete this document from your library? This action cannot be undone."
+        }
+        confirmLabel="Delete Document"
+        cancelLabel="Cancel"
+        isLoading={deleteMutation.isPending}
+        onConfirm={confirmDeleteDoc}
+        onCancel={() => setPendingDeleteDoc(null)}
+      />
+
+      {/* Confirm Delete Folder Modal */}
+      <ConfirmModal
+        isOpen={Boolean(pendingDeleteFolder)}
+        title="Delete Folder"
+        description={
+          pendingDeleteFolder
+            ? `Are you sure you want to delete folder "${pendingDeleteFolder.name}"? Papers inside will remain in All Papers.`
+            : ""
+        }
+        confirmLabel="Delete Folder"
+        cancelLabel="Cancel"
+        isLoading={deleteFolderMutation.isPending}
+        onConfirm={confirmDeleteFolder}
+        onCancel={() => setPendingDeleteFolder(null)}
+      />
     </div>
   );
 }
@@ -784,9 +826,9 @@ function DocumentGrid({
                     "—"
                   )}
                 </td>
-                <td className="py-3 px-4 text-muted dark:text-zinc-400 font-mono">
+                <td className="py-3 px-4 text-muted dark:text-zinc-400 font-sans tabular-nums">
                   {(doc.publication_year ?? doc.year) ? (
-                    <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-black/5 dark:bg-[#181614] text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-[#282522]">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-sans tabular-nums bg-black/5 dark:bg-[#181614] text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-[#282522]">
                       {doc.publication_year ?? doc.year}
                     </span>
                   ) : (
@@ -796,7 +838,7 @@ function DocumentGrid({
                 <td className="py-3 px-4">
                   <span
                     className={cn(
-                      "px-2 py-0.5 rounded-full text-[10px] font-mono capitalize inline-flex items-center gap-1",
+                      "px-2 py-0.5 rounded-full text-[10px] font-sans capitalize inline-flex items-center gap-1",
                       doc.status === "completed"
                         ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20"
                         : doc.status === "failed"
@@ -880,12 +922,12 @@ function DocumentGrid({
           <div>
             <div className="flex items-start justify-between gap-2 mb-2">
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-black/5 dark:bg-white/5 text-muted">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-sans tabular-nums bg-black/5 dark:bg-white/5 text-muted">
                   {doc.publication_year || doc.year || "Paper"}
                 </span>
                 <span
                   className={cn(
-                    "px-2 py-0.5 rounded-full text-[10px] font-mono capitalize inline-flex items-center gap-1",
+                    "px-2 py-0.5 rounded-full text-[10px] font-sans capitalize inline-flex items-center gap-1",
                     doc.status === "completed"
                       ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20"
                       : doc.status === "failed"
@@ -946,7 +988,7 @@ function DocumentGrid({
           </div>
 
           <div className="flex items-center justify-between pt-3 border-t border-[#f0eae1] dark:border-[#262420] text-[10px] text-muted dark:text-zinc-500">
-            <span className="font-mono">
+            <span className="font-sans tabular-nums">
               {doc.publication_year ? `Est. ${doc.publication_year}` : ""}
             </span>
             <div className="flex items-center gap-1">

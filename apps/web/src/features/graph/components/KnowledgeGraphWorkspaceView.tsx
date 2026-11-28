@@ -16,9 +16,206 @@ import { useFoldersListQuery } from "@/features/library/hooks/useFolderQueries";
 import { useKnowledgeGraphStore } from "../stores/useKnowledgeGraphStore";
 import type {
   LibraryGraphNode,
+  LibraryGraphEdge,
   FolderItem,
 } from "@/features/library/types";
 import { cn } from "@/lib/utils";
+
+export interface RawSpotlightPayload {
+  node_ids: string[];
+  edge_ids?: string[];
+  path_order?: string[];
+}
+
+export interface ResolvedCanvasSpotlight {
+  nodeIds: string[];
+  edgeIds: string[];
+  pathOrder?: string[];
+}
+
+function getSpotlightEdgeEndpointId(endpoint: string | { id: string }): string {
+  if (typeof endpoint === "object" && endpoint !== null && "id" in endpoint) {
+    return String(endpoint.id);
+  }
+  return String(endpoint);
+}
+
+function isPaperGraphNode(node: LibraryGraphNode): boolean {
+  return (
+    node.type?.toLowerCase() === "paper" ||
+    node.group?.toLowerCase() === "paper"
+  );
+}
+
+/**
+ * Normalize & project incoming graph_spotlight payloads onto visible Paper nodes.
+ * Non-Paper entities (Method, Concept, Dataset, MetricResult, Formula) are projected
+ * via rawEdges and document_id/paper_id onto their connected visible Paper nodes so
+ * the canvas highlights relevant papers rather than dimming the entire graph.
+ */
+export function resolveCanvasSpotlight(
+  payload: RawSpotlightPayload,
+  rawNodes: LibraryGraphNode[],
+  rawEdges: LibraryGraphEdge[]
+): ResolvedCanvasSpotlight {
+  const inputNodeIds = payload.node_ids || [];
+  const inputEdgeIds = payload.edge_ids || [];
+
+  if (rawNodes.length === 0) {
+    return {
+      nodeIds: [...inputNodeIds],
+      edgeIds: [...inputEdgeIds],
+      pathOrder: payload.path_order ? [...payload.path_order] : undefined,
+    };
+  }
+
+  const paperNodes = rawNodes.filter(isPaperGraphNode);
+  const paperNodeById = new Map<string, LibraryGraphNode>();
+  for (const p of paperNodes) {
+    paperNodeById.set(p.id, p);
+  }
+
+  const resolveTokenToPaperIds = (rawToken: string): string[] => {
+    const token = String(rawToken || "").trim();
+    if (!token) return [];
+    const tokenLower = token.toLowerCase();
+    const resolved: string[] = [];
+    const seen = new Set<string>();
+    const addPaperId = (pid: string) => {
+      if (pid && !seen.has(pid)) {
+        seen.add(pid);
+        resolved.push(pid);
+      }
+    };
+
+    // 1. Direct match against visible Paper nodes via id, paper_id, document_id, or label/name
+    for (const p of paperNodes) {
+      const topDocId = (p as LibraryGraphNode & { document_id?: string }).document_id;
+      const metaPaperId = p.metadata?.paper_id;
+      const metaDocId = p.metadata?.document_id;
+      const labelLower = (p.label || "").trim().toLowerCase();
+      const nameLower = (p.name || "").trim().toLowerCase();
+
+      if (
+        p.id === token ||
+        (typeof topDocId === "string" && topDocId === token) ||
+        (typeof metaPaperId === "string" && metaPaperId === token) ||
+        (typeof metaDocId === "string" && metaDocId === token) ||
+        (labelLower && labelLower === tokenLower) ||
+        (nameLower && nameLower === tokenLower)
+      ) {
+        addPaperId(p.id);
+      }
+    }
+
+    if (resolved.length > 0) {
+      return resolved;
+    }
+
+    // 2. Project non-Paper entities (Method, Concept, Dataset, MetricResult, Formula)
+    const matchedEntities = rawNodes.filter((n) => {
+      if (isPaperGraphNode(n)) return false;
+      const labelLower = (n.label || "").trim().toLowerCase();
+      const nameLower = (n.name || "").trim().toLowerCase();
+      return (
+        n.id === token ||
+        (labelLower && labelLower === tokenLower) ||
+        (nameLower && nameLower === tokenLower)
+      );
+    });
+
+    for (const entity of matchedEntities) {
+      const entityTopDoc = (entity as LibraryGraphNode & { document_id?: string }).document_id;
+      const entityDocId =
+        (typeof entityTopDoc === "string" && entityTopDoc) ||
+        (typeof entity.metadata?.document_id === "string" && entity.metadata.document_id) ||
+        (typeof entity.metadata?.paper_id === "string" && entity.metadata.paper_id) ||
+        null;
+
+      if (entityDocId) {
+        for (const p of paperNodes) {
+          const pTopDoc = (p as LibraryGraphNode & { document_id?: string }).document_id;
+          if (
+            p.id === entityDocId ||
+            pTopDoc === entityDocId ||
+            p.metadata?.document_id === entityDocId ||
+            p.metadata?.paper_id === entityDocId
+          ) {
+            addPaperId(p.id);
+          }
+        }
+      }
+
+      for (const edge of rawEdges) {
+        const sId = getSpotlightEdgeEndpointId(edge.source as string | { id: string });
+        const tId = getSpotlightEdgeEndpointId(edge.target as string | { id: string });
+        if (sId === entity.id && paperNodeById.has(tId)) {
+          addPaperId(tId);
+        } else if (tId === entity.id && paperNodeById.has(sId)) {
+          addPaperId(sId);
+        }
+      }
+    }
+
+    // 3. Fallback when graph contains no Paper nodes at all
+    if (resolved.length === 0 && paperNodes.length === 0) {
+      const directNonPaper = rawNodes.find((n) => n.id === token);
+      if (directNonPaper) {
+        addPaperId(directNonPaper.id);
+      }
+    }
+
+    return resolved;
+  };
+
+  const resolvedNodeIds: string[] = [];
+  const nodeSeen = new Set<string>();
+  for (const id of inputNodeIds) {
+    for (const mapped of resolveTokenToPaperIds(id)) {
+      if (!nodeSeen.has(mapped)) {
+        nodeSeen.add(mapped);
+        resolvedNodeIds.push(mapped);
+      }
+    }
+  }
+
+  let resolvedPathOrder: string[] | undefined = undefined;
+  if (payload.path_order && payload.path_order.length > 0) {
+    const pathSeen = new Set<string>();
+    const mappedPath: string[] = [];
+    for (const id of payload.path_order) {
+      for (const mapped of resolveTokenToPaperIds(id)) {
+        if (!pathSeen.has(mapped)) {
+          pathSeen.add(mapped);
+          mappedPath.push(mapped);
+        }
+      }
+    }
+    resolvedPathOrder = mappedPath;
+  }
+
+  const resolvedEdgeIds = [...inputEdgeIds];
+  if (resolvedEdgeIds.length === 0 && resolvedNodeIds.length >= 2) {
+    const edgeSeen = new Set<string>();
+    for (const edge of rawEdges) {
+      const sId = getSpotlightEdgeEndpointId(edge.source as string | { id: string });
+      const tId = getSpotlightEdgeEndpointId(edge.target as string | { id: string });
+      if (nodeSeen.has(sId) && nodeSeen.has(tId) && sId !== tId) {
+        const edgeKey = (edge as LibraryGraphEdge & { id?: string }).id || `${sId}-${tId}`;
+        if (!edgeSeen.has(edgeKey)) {
+          edgeSeen.add(edgeKey);
+          resolvedEdgeIds.push(edgeKey);
+        }
+      }
+    }
+  }
+
+  return {
+    nodeIds: resolvedNodeIds,
+    edgeIds: resolvedEdgeIds,
+    pathOrder: resolvedPathOrder,
+  };
+}
 
 export interface KnowledgeGraphWorkspaceViewProps {
   onSelectDocument?: (doc: { id: string; title?: string; filename: string }) => void;
@@ -43,18 +240,18 @@ function buildFolderHierarchy(folders: FolderItem[]): FlatFolderNode[] {
   }
 
   const result: FlatFolderNode[] = [];
-  function walk(parentId: string | null, depth: number) {
+  const walk = (parentId: string | null, depth: number) => {
     const children = byParent.get(parentId) || [];
     for (const c of children) {
       result.push({
         id: c.id,
         name: c.name,
-        color: c.color || "#c15f3e",
+        color: c.color || "#64748b",
         depth,
       });
       walk(c.id, depth + 1);
     }
-  }
+  };
   walk(null, 0);
 
   // Fallback for orphaned folders (if any)
@@ -64,7 +261,7 @@ function buildFolderHierarchy(folders: FolderItem[]): FlatFolderNode[] {
       result.push({
         id: f.id,
         name: f.name,
-        color: f.color || "#c15f3e",
+        color: f.color || "#64748b",
         depth: 0,
       });
     }
@@ -135,11 +332,7 @@ export function KnowledgeGraphWorkspaceView({
   const rafAssistantIdRef = useRef<number | null>(null);
   const [isFolderDropdownOpen, setIsFolderDropdownOpen] = useState(false);
   const folderDropdownRef = useRef<HTMLDivElement | null>(null);
-  const [spotlightState, setSpotlightState] = useState<{
-    nodeIds: string[];
-    edgeIds: string[];
-    pathOrder?: string[];
-  } | null>(null);
+  const [rawSpotlightPayload, setRawSpotlightPayload] = useState<RawSpotlightPayload | null>(null);
 
   const handleSelectNode = (node: LibraryGraphNode | null) => {
     setSelectedNode(node);
@@ -244,12 +437,14 @@ export function KnowledgeGraphWorkspaceView({
     () => folders.find((f) => f.id === selectedFolderId) || null,
     [folders, selectedFolderId]
   );
-  const displayFolderName = selectedFolder ? selectedFolder.name : "Toàn bộ Thư viện";
+  const displayFolderName = selectedFolder ? selectedFolder.name : "All Papers";
   const dotColor = selectedFolder?.color || "#c15f3e";
 
   const handleSelectFolder = (newFolderId: string | null) => {
     setSelectedFolderId(newFolderId);
     setSelectedNode(null);
+    setSelectedCommunityId(null);
+    setRawSpotlightPayload(null);
     setIsFolderDropdownOpen(false);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
@@ -273,8 +468,16 @@ export function KnowledgeGraphWorkspaceView({
     placeholderData: (prev) => prev,
   });
 
-  const rawNodes = graphData?.nodes || [];
-  const rawEdges = graphData?.edges || [];
+  const rawNodes = useMemo(() => graphData?.nodes || [], [graphData?.nodes]);
+  const rawEdges = useMemo(() => graphData?.edges || [], [graphData?.edges]);
+
+  const spotlightState = useMemo(
+    () =>
+      rawSpotlightPayload
+        ? resolveCanvasSpotlight(rawSpotlightPayload, rawNodes, rawEdges)
+        : null,
+    [rawSpotlightPayload, rawNodes, rawEdges]
+  );
 
   const isPaperNode = Boolean(
     selectedNode &&
@@ -312,7 +515,7 @@ export function KnowledgeGraphWorkspaceView({
         className="h-7 px-2.5 rounded-lg border border-[#e2dcd2]/80 dark:border-[#322f2a] bg-[#ede8df]/60 dark:bg-[#252320] text-xs font-medium text-ink dark:text-zinc-200 hover:bg-[#e4ded4] dark:hover:bg-[#2c2925] flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs font-sans"
         aria-haspopup="listbox"
         aria-expanded={isFolderDropdownOpen}
-        title="Phạm vi Thư mục"
+        title="Folder Scope"
       >
         <span
           className="w-2 h-2 rounded-full shrink-0"
@@ -333,7 +536,7 @@ export function KnowledgeGraphWorkspaceView({
           className="absolute left-0 top-full mt-1.5 w-64 max-h-80 overflow-y-auto scrollbar-thin z-50 p-1.5 rounded-2xl bg-white dark:bg-[#212120] text-ink dark:text-zinc-200 border border-[#e5dfd4] dark:border-[#38342e] shadow-xl animate-in fade-in zoom-in-95 duration-150"
         >
           <div className="px-2.5 py-1 text-xs font-medium text-muted dark:text-zinc-400 font-sans">
-            Phạm vi Thư mục
+            Folder Scope
           </div>
 
           {/* Option: All Library Papers */}
@@ -349,7 +552,7 @@ export function KnowledgeGraphWorkspaceView({
             )}
           >
             <span className="w-2.5 h-2.5 rounded-full bg-[#c15f3e]/40 shrink-0" />
-            <span className="flex-1 truncate">Toàn bộ Thư viện</span>
+            <span className="flex-1 truncate">All Papers</span>
             {selectedFolderId === null && <Check className="w-3.5 h-3.5 text-[#c15f3e]" />}
           </button>
 
@@ -401,7 +604,7 @@ export function KnowledgeGraphWorkspaceView({
             <h1 className="text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100">
               Knowledge Graph
             </h1>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#f2ece1] dark:bg-[#282622] text-muted dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]">
+            <span className="text-[11px] font-sans tabular-nums px-2 py-0.5 rounded-full bg-[#f2ece1] dark:bg-[#282622] text-muted dark:text-zinc-400 border border-[#e2dcd2] dark:border-[#33302b]">
               {rawNodes.length}
             </span>
           </div>
@@ -419,11 +622,11 @@ export function KnowledgeGraphWorkspaceView({
                 ? "bg-[#c15f3e]/10 border-[#c15f3e]/30 text-[#c15f3e]"
                 : "bg-white dark:bg-[#201e1a] border-[#e2dcd2] dark:border-[#322f2a] text-muted hover:text-ink"
             )}
-            title="Mở / đóng AI Graph Assistant"
-            aria-label="AI Graph Assistant"
+            title="Toggle Assistant"
+            aria-label="Assistant"
           >
             <Sparkles className="w-3.5 h-3.5 text-[#c15f3e]" />
-            <span className="hidden sm:inline">AI Graph Assistant</span>
+            <span className="hidden sm:inline">Assistant</span>
           </button>
         </div>
       </header>
@@ -449,6 +652,9 @@ export function KnowledgeGraphWorkspaceView({
               onSelectCommunityId={setSelectedCommunityId}
               onSelectNode={(node) => handleSelectNode(node)}
               onSelectDocument={onSelectDocument}
+              selectedFolderId={selectedFolderId}
+              folders={folders}
+              onSelectDomainFolder={handleSelectFolder}
               folderScopeSlot={folderScopeSlot}
               isContainerResizing={isDraggingAssistant}
               autoFitTrigger={`${isAssistantOpen}-${assistantWidth}`}
@@ -559,7 +765,7 @@ export function KnowledgeGraphWorkspaceView({
                 "flex w-2 shrink-0 bg-transparent hover:bg-coral-500/15 cursor-col-resize relative items-center justify-center select-none touch-none group transition-colors z-10",
                 isDraggingAssistant && "bg-coral-500/15"
               )}
-              title="Kéo để thay đổi kích thước khung trợ lý (320px - 850px)"
+              title="Drag to resize Assistant (320px - 850px)"
             >
               <div
                 className={cn(
@@ -583,11 +789,8 @@ export function KnowledgeGraphWorkspaceView({
                 threadId={activeThreadId}
                 onSelectThread={handleSelectThread}
                 onSpotlight={(payload) => {
-                  setSpotlightState({
-                    nodeIds: payload.node_ids,
-                    edgeIds: payload.edge_ids,
-                    pathOrder: payload.path_order,
-                  });
+                  setSelectedNode(null);
+                  setRawSpotlightPayload(payload);
                 }}
                 className="w-full flex-1"
               />

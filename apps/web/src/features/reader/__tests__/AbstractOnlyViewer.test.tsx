@@ -234,4 +234,37 @@ describe("AbstractOnlyViewer Component", () => {
       screen.getByText(/Đang tự động tìm và tải bản PDF từ nguồn mở/i)
     ).toBeInTheDocument();
   });
+
+  it("hides auto-resolve button and manual upload dropzone and renders progress bar while downloading or resolving", async () => {
+    const { rerender } = render(
+      <AbstractOnlyViewer
+        document={{ ...mockDocument, status: "downloading", file_size_bytes: 0 }}
+      />
+    );
+
+    expect(screen.getByTestId("pdf-import-progress")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Tự động tìm bản PDF miễn phí/i })
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("pdf-dropzone")).not.toBeInTheDocument();
+
+    vi.mocked(documentsApi.resolveDocumentPdf).mockImplementation(
+      () => new Promise(() => {})
+    );
+
+    rerender(<AbstractOnlyViewer document={mockDocument} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: /Tự động tìm bản PDF miễn phí/i })
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("pdf-import-progress")).toBeInTheDocument();
+      expect(screen.getByRole("progressbar")).toBeInTheDocument();
+      expect(screen.queryByTestId("pdf-dropzone")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Tự động tìm bản PDF miễn phí/i })
+      ).not.toBeInTheDocument();
+    });
+  });
 });

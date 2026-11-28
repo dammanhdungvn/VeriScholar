@@ -166,19 +166,19 @@ export function ExecutionTimeline({
             <button
               type="button"
               onClick={() => onOpenFile?.(item.file_path!, item.start_line ?? 1)}
-              className="text-left font-mono truncate hover:text-coral-600 dark:hover:text-coral-400 hover:underline cursor-pointer"
+              className="text-left font-sans truncate hover:text-coral-600 dark:hover:text-coral-400 hover:underline cursor-pointer"
               title={`Open ${item.file_path}${item.start_line ? ` at line ${item.start_line}` : ""}`}
             >
               {item.title}
             </button>
           ) : (
-            <span className="font-mono truncate">{item.title}</span>
+            <span className="font-sans truncate">{item.title}</span>
           )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
           {item.matches_count !== undefined && (
-            <span className="px-1.5 py-0.2 rounded-full text-3xs font-mono bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
+            <span className="px-1.5 py-0.2 rounded-full text-3xs font-sans tabular-nums bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
               {item.matches_count} matches
             </span>
           )}
@@ -263,7 +263,7 @@ export function ExecutionTimeline({
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       {renderStatusIcon(item.status)}
-                      <span className="font-mono truncate">{item.title}</span>
+                      <span className="font-sans truncate">{item.title}</span>
                     </div>
 
                     <ChevronRight

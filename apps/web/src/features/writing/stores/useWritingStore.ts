@@ -7,6 +7,10 @@ import type {
 } from "../types";
 import { draftsApi } from "../api/draftsApi";
 import { normalizeWorkspaceTree } from "../lib/workspaceTreeUtils";
+import {
+  appendQueuedQuote,
+  type QueuedQuoteItem,
+} from "@/components/shared/chat/QuoteChipsBar";
 
 interface WritingState {
   activeDraftId?: string;
@@ -39,6 +43,7 @@ interface WritingState {
   activePage: number;
   previewPdfBlobUrl: string | null;
   assistantPrompt: string;
+  queuedQuotes: QueuedQuoteItem[];
   isAssisting: boolean;
   selectionRange: { start: number; end: number } | null;
   isAssetModalOpen: boolean;
@@ -104,6 +109,11 @@ interface WritingState {
   setSaving: (saving: boolean) => void;
   setCompiling: (compiling: boolean) => void;
   setAssistantPrompt: (prompt: string) => void;
+  addQueuedQuote: (
+    quote: Omit<QueuedQuoteItem, "id"> & { id?: string }
+  ) => void;
+  removeQueuedQuote: (id: string) => void;
+  clearQueuedQuotes: () => void;
   setSelectionRange: (range: { start: number; end: number } | null) => void;
   setAssisting: (assisting: boolean) => void;
   openAssetModal: (targetDir?: string) => void;
@@ -186,6 +196,7 @@ export const useWritingStore = create<WritingState>((set, get) => ({
   activePage: 1,
   previewPdfBlobUrl: null,
   assistantPrompt: "",
+  queuedQuotes: [],
   isAssisting: false,
   selectionRange: null,
   isAssetModalOpen: false,
@@ -239,6 +250,7 @@ export const useWritingStore = create<WritingState>((set, get) => ({
         editorTitle: draft.title,
         activeHighlightBox: null,
         executionBadges: [],
+        queuedQuotes: isDifferentDraft ? [] : state.queuedQuotes,
         isDirty: isDifferentDraft ? false : state.isDirty,
       };
     }),
@@ -702,6 +714,18 @@ export const useWritingStore = create<WritingState>((set, get) => ({
 
   setAssistantPrompt: (assistantPrompt) => set({ assistantPrompt }),
 
+  addQueuedQuote: (quote) =>
+    set((state) => ({
+      queuedQuotes: appendQueuedQuote(state.queuedQuotes, quote),
+    })),
+
+  removeQueuedQuote: (id) =>
+    set((state) => ({
+      queuedQuotes: state.queuedQuotes.filter((q) => q.id !== id),
+    })),
+
+  clearQueuedQuotes: () => set({ queuedQuotes: [] }),
+
   setSelectionRange: (selectionRange) => set({ selectionRange }),
 
   setAssisting: (isAssisting) => set({ isAssisting }),
@@ -792,6 +816,7 @@ export const useWritingStore = create<WritingState>((set, get) => ({
       activePage: 1,
       previewPdfBlobUrl: null,
       assistantPrompt: "",
+      queuedQuotes: [],
       isAssisting: false,
       selectionRange: null,
       isAssetModalOpen: false,

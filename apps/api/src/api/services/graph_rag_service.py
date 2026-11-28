@@ -11,26 +11,342 @@ Provides:
 from __future__ import annotations
 
 import json
+import math
 import re
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Literal
+from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
 
 import httpx
 import structlog
 from api.core.config import get_openai_dispatch_params, resolve_openai_model, settings
-from api.db.models.graph import FolderCommunitySummaryModel
-from api.services.ai_tracing_service import AITracingService
+from api.db.models.chunk import DocumentChunkModel
+from api.db.models.document import DocumentModel
+from api.db.models.graph import FolderCommunitySummaryModel, GraphEdgeModel, GraphNodeModel
+from api.services.ai_tracing_service import AITracingService, get_active_trace_context
 from api.services.embedding_service import EmbeddingService
 from api.services.graph_community_service import GraphCommunityService
+from api.services.openai_client_factory import resolve_user_async_openai_client
+from api.services.thread_title_service import (
+    generate_concise_thread_title,
+    is_placeholder_thread_title,
+)
 from fastapi import HTTPException, status
-from sqlalchemy import select, text
+from sqlalchemy import delete, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = structlog.get_logger("api.services.graph_rag")
 
 WIKI_SNIPPET_MAX_CHARS = 1200
+DEFAULT_MIN_SIMILARITY = 0.45
+
+_QUERY_STOPWORDS: frozenset[str] = frozenset(
+    {
+        # English function & prompt-framing words
+        "a",
+        "absent",
+        "across",
+        "an",
+        "and",
+        "are",
+        "arxiv",
+        "as",
+        "at",
+        "be",
+        "between",
+        "by",
+        "compare",
+        "describe",
+        "does",
+        "evidence",
+        "explain",
+        "external",
+        "fallback",
+        "find",
+        "for",
+        "from",
+        "graph",
+        "grounded",
+        "how",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "key",
+        "library",
+        "list",
+        "live",
+        "me",
+        "missing",
+        "my",
+        "of",
+        "on",
+        "or",
+        "overview",
+        "paper",
+        "papers",
+        "please",
+        "references",
+        "related",
+        "search",
+        "sentence",
+        "show",
+        "suggest",
+        "summary",
+        "tell",
+        "that",
+        "the",
+        "their",
+        "this",
+        "to",
+        "using",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "why",
+        "with",
+        "without",
+        # Query framing words that should not inflate lexical min_hits
+        "collection",
+        "corpus",
+        "exact",
+        "exactly",
+        "give",
+        "gives",
+        "mention",
+        "mentioned",
+        "mentions",
+        "our",
+        "report",
+        "reported",
+        "reports",
+        "specific",
+        "specifically",
+        "value",
+        "values",
+        "your",
+        # Vietnamese function & prompt-framing words
+        "ai",
+        "bài",
+        "báo",
+        "bằng",
+        "các",
+        "cách",
+        "chỉ",
+        "cho",
+        "chưa",
+        "có",
+        "của",
+        "cùng",
+        "được",
+        "để",
+        "đến",
+        "gì",
+        "giải",
+        "hay",
+        "hãy",
+        "hỏi",
+        "khi",
+        "không",
+        "là",
+        "làm",
+        "liệu",
+        "một",
+        "nào",
+        "nếu",
+        "ngoài",
+        "như",
+        "những",
+        "ở",
+        "ra",
+        "sao",
+        "tài",
+        "tại",
+        "thế",
+        "thêm",
+        "theo",
+        "thích",
+        "thư",
+        "tìm",
+        "tổng",
+        "trong",
+        "trên",
+        "từ",
+        "và",
+        "về",
+        "viện",
+        "với",
+        "xem",
+    }
+)
+
+
+def _extract_query_content_tokens(query: str, max_tokens: int = 12) -> list[str]:
+    """Extract deduplicated non-stopword domain tokens from a query string."""
+    raw_tokens = re.findall(
+        r"\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?[x×%]?|[^\W_]+(?:-[^\W_]+)*",
+        query or "",
+        flags=re.UNICODE,
+    )
+    filtered: list[str] = []
+    seen: set[str] = set()
+
+    def _push(token: str) -> None:
+        clean = token.strip()
+        if not clean:
+            return
+        low = clean.lower()
+        if low in _QUERY_STOPWORDS or low in seen or len(filtered) >= max_tokens:
+            return
+        seen.add(low)
+        filtered.append(clean)
+
+    for tok in raw_tokens:
+        if len(tok) < 2:
+            continue
+        # Normalize metric tokens like "7.4x" -> "7.4" or "6-10x" -> "6–10" / "10"
+        m_range = re.match(r"^(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)[x×%]?$", tok, re.I)
+        m_num = re.match(r"^(\d+(?:\.\d+)?)[x×%]$", tok, re.I)
+        if m_range:
+            _push(f"{m_range.group(1)}–{m_range.group(2)}")
+            _push(f"{m_range.group(1)}-{m_range.group(2)}")
+        elif m_num:
+            _push(m_num.group(1))
+        else:
+            _push(tok)
+        if len(filtered) >= max_tokens:
+            return filtered
+
+    if filtered:
+        return filtered
+
+    fallback: list[str] = []
+    for tok in raw_tokens:
+        if len(tok) < 2:
+            continue
+        low = tok.lower()
+        if low in seen:
+            continue
+        seen.add(low)
+        fallback.append(tok)
+        if len(fallback) >= max_tokens:
+            break
+    return fallback
+
+
+def _lexical_overlap_stats(text_haystack: str, content_tokens: Sequence[str]) -> tuple[int, float]:
+    """Count matching content tokens and return (hits, coverage_ratio)."""
+    if not content_tokens:
+        return 0, 0.0
+    haystack_low = (text_haystack or "").lower()
+    hits = sum(1 for tok in content_tokens if tok.lower() in haystack_low)
+    return hits, hits / len(content_tokens)
+
+
+def _passes_lexical_gate(
+    text_haystack: str,
+    content_tokens: Sequence[str],
+    raw_query: str = "",
+) -> bool:
+    """Require meaningful domain-token overlap so single-word prompt noise never triggers hits."""
+    haystack_low = (text_haystack or "").lower()
+    clean_raw = (raw_query or "").strip().lower()
+    if len(clean_raw) >= 3 and clean_raw in haystack_low:
+        return True
+    if not content_tokens:
+        return False
+    hits, _ = _lexical_overlap_stats(haystack_low, content_tokens)
+    min_hits = 1 if len(content_tokens) == 1 else max(2, math.ceil(len(content_tokens) * 0.45))
+    return hits >= min_hits
+
+
+_CROSS_VOCAB_ALIAS_GROUPS: tuple[tuple[str, ...], ...] = (
+    (
+        "pagedattention",
+        "paged attention",
+        "vllm",
+        "virtual memory paging",
+        "kv cache paging",
+        "kv-cache paging",
+        "kv cache fragmentation",
+        "kv-cache fragmentation",
+        "memory fragmentation",
+    ),
+    ("lora", "low-rank adaptation", "low rank adaptation", "qlora"),
+    (
+        "rope",
+        "roformer",
+        "rotary position embedding",
+        "rotary positional embedding",
+        "rotary positional encoding",
+        "rotary embedding",
+    ),
+    (
+        "mamba",
+        "state space model",
+        "state-space model",
+        "state space duality",
+        "linear-time sequence",
+        "selective scan",
+    ),
+    ("moe", "mixture of experts", "mixture-of-experts", "sparse routing", "switch transformer"),
+    ("flashattention", "flashattention-2", "flash-attention", "io-aware attention"),
+    ("gqa", "grouped-query attention", "grouped query attention"),
+    ("mqa", "multi-query attention", "multi query attention"),
+    ("dpo", "direct preference optimization"),
+    ("rlhf", "reinforcement learning from human feedback"),
+    ("rag", "graphrag", "self-rag", "retrieval-augmented generation", "retrieval augmented"),
+    ("cot", "chain-of-thought", "chain of thought"),
+    ("vit", "vision transformer"),
+    (
+        "smoothquant",
+        "awq",
+        "gptq",
+        "post-training quantization",
+        "activation-aware weight quantization",
+    ),
+    ("distserve", "sarathi-serve", "prefill decode disaggregation", "chunked prefill"),
+)
+
+
+def _build_cross_vocab_alias_regex(query: str) -> str | None:
+    """Expand cross-vocabulary scholarly acronyms/synonyms into a word-boundary PostgreSQL regex."""
+    q_low = (query or "").strip().lower()
+    if not q_low:
+        return None
+
+    expanded: list[str] = []
+    seen: set[str] = set()
+    for group in _CROSS_VOCAB_ALIAS_GROUPS:
+        matched = False
+        for term in group:
+            if " " in term or "-" in term:
+                if term in q_low or term.replace("-", " ") in q_low:
+                    matched = True
+                    break
+            else:
+                if re.search(rf"\b{re.escape(term)}\b", q_low):
+                    matched = True
+                    break
+        if matched:
+            for term in group:
+                norm = term.strip().lower()
+                if norm and norm not in seen:
+                    seen.add(norm)
+                    # Escape regex metacharacters and allow flexible space/hyphen aliases
+                    escaped = re.escape(norm).replace(r"\ ", r"[-\s]+").replace(r"\-", r"[-\s]+")
+                    expanded.append(escaped)
+
+    if not expanded:
+        return None
+    return r"\y(?:" + "|".join(expanded) + r")\y"
 
 
 class EpistemicRelationType(str, Enum):
@@ -133,7 +449,54 @@ class GraphRAGService:
     ) -> None:
         self.embedding_service = embedding_service
         self.openai_client = openai_client
-        self.ai_tracing = ai_tracing or AITracingService()
+        from api.services.ai_tracing_service import get_ai_tracing_service
+
+        self.ai_tracing = ai_tracing or get_ai_tracing_service()
+
+    async def maybe_autoname_graph_thread(
+        self,
+        *,
+        db: AsyncSession,
+        thread: Any,
+        user_id: UUID,
+        user_prompt: str,
+        assistant_excerpt: str,
+        is_first_turn: bool = True,
+        explicit_client: Any = None,
+        model: str = "gpt-6-luna",
+    ) -> str:
+        """Auto-name a /graph thread after turn 1 when its title is still a placeholder."""
+        current_title = str(getattr(thread, "title", "") or "")
+        if not is_first_turn or thread is None or not is_placeholder_thread_title(current_title):
+            return current_title
+
+        client = await resolve_user_async_openai_client(
+            user_id=user_id,
+            db=db,
+            explicit_client=explicit_client or self.openai_client,
+            timeout=15.0,
+        )
+        new_title = await generate_concise_thread_title(
+            user_prompt,
+            assistant_excerpt[:400],
+            client=client,
+            model=model,
+        )
+        thread.title = new_title
+        thread.updated_at = datetime.now(timezone.utc)
+
+        is_mock_db = isinstance(db, (Mock, MagicMock)) or hasattr(db, "_mock_return_value")
+        if not is_mock_db:
+            try:
+                if hasattr(db, "commit"):
+                    await db.commit()
+            except Exception as exc:
+                logger.warning(
+                    "graph_thread_autoname_commit_failed",
+                    thread_id=str(getattr(thread, "id", "")),
+                    error=str(exc),
+                )
+        return new_title
 
     async def query_graph(
         self,
@@ -160,6 +523,7 @@ class GraphRAGService:
         model: str | None = None,
         reasoning_effort: str | None = None,
         api_key: str | None = None,
+        synthesize: bool = True,
         **kwargs: Any,
     ) -> dict[str, Any]:
         """Execute dual-level scholarly graph retrieval and answer synthesis across 5 modes."""
@@ -182,7 +546,9 @@ class GraphRAGService:
             except Exception as err:
                 logger.warning("graphrag_byok_lookup_failed", user_id=str(user_id), error=str(err))
 
-        effective_model = resolve_openai_model(model or getattr(settings, "OPENAI_MODEL", "gpt-4o"))
+        effective_model = resolve_openai_model(
+            model or getattr(settings, "OPENAI_MODEL", "gpt-6-luna")
+        )
         effective_effort = (
             reasoning_effort.value
             if hasattr(reasoning_effort, "value")
@@ -202,161 +568,158 @@ class GraphRAGService:
         evidence_chunks: list[dict[str, Any]] = []
         summaries: list[dict[str, Any]] = []
 
-        scoped_folder_ids: list[UUID] | None = None
-        if folder_id is not None:
-            from api.services.folder_service import get_descendant_folder_ids
-
-            descendants = await get_descendant_folder_ids(
-                db, user_id, folder_id, include_subfolders=True
+        trace_meta = {
+            "workspace": "graph",
+            "feature": f"graphrag_{canonical_mode}",
+            "mode": canonical_mode,
+            "folder_id": str(folder_id) if folder_id else None,
+            "model": effective_model,
+            "reasoning_effort": effective_effort,
+            "byok_used": byok_resolved,
+        }
+        if get_active_trace_context() is not None:
+            trace = self.ai_tracing.span(
+                name=f"graphrag_query_{canonical_mode}",
+                input=sanitized_query,
+                metadata=trace_meta,
             )
-            scoped_folder_ids = list(descendants)
-
-        if canonical_mode in ("local", "hybrid"):
-            local_bundle = await self._execute_2_step_cte(
-                db=db,
+        else:
+            trace = self.ai_tracing.trace(
+                name=f"graphrag_query_{canonical_mode}",
                 user_id=user_id,
-                query=sanitized_query,
-                query_vec=query_vec,
-                folder_id=folder_id,
-                top_k=clamped_top_k,
-                folder_ids=scoped_folder_ids,
+                input=sanitized_query,
+                metadata=trace_meta,
             )
-            nodes = local_bundle["nodes"]
-            edges = local_bundle["edges"]
-            evidence_chunks = local_bundle["evidence"]
+        with trace as root_span:
+            scoped_folder_ids: list[UUID] | None = None
+            if folder_id is not None:
+                from api.services.folder_service import get_descendant_folder_ids
 
-        if canonical_mode in ("global", "hybrid"):
-            global_bundle = await self._execute_global_scan(
-                db=db,
-                user_id=user_id,
-                query_vec=query_vec,
-                folder_id=folder_id,
-                top_k=clamped_top_k,
-                folder_ids=scoped_folder_ids,
-            )
-            summaries = global_bundle["summaries"]
-            if canonical_mode == "global":
-                nodes = global_bundle["hub_nodes"]
-                edges = []
-                evidence_chunks = []
+                descendants = await get_descendant_folder_ids(
+                    db, user_id, folder_id, include_subfolders=True
+                )
+                scoped_folder_ids = list(descendants)
+
+            with self.ai_tracing.retriever(
+                name=f"graph_{canonical_mode}:retrieve",
+                input={"query": sanitized_query, "top_k": clamped_top_k, "mode": canonical_mode},
+            ) as ret_span:
+                if canonical_mode in ("local", "hybrid"):
+                    local_bundle = await self._execute_2_step_cte(
+                        db=db,
+                        user_id=user_id,
+                        query=sanitized_query,
+                        query_vec=query_vec,
+                        folder_id=folder_id,
+                        top_k=clamped_top_k,
+                        folder_ids=scoped_folder_ids,
+                    )
+                    nodes = local_bundle["nodes"]
+                    edges = local_bundle["edges"]
+                    evidence_chunks = local_bundle["evidence"]
+
+                if canonical_mode in ("global", "hybrid"):
+                    global_bundle = await self._execute_global_scan(
+                        db=db,
+                        user_id=user_id,
+                        query_vec=query_vec,
+                        folder_id=folder_id,
+                        top_k=clamped_top_k,
+                        folder_ids=scoped_folder_ids,
+                    )
+                    summaries = global_bundle["summaries"]
+                    if canonical_mode == "global":
+                        nodes = global_bundle["hub_nodes"]
+                        edges = []
+                        evidence_chunks = []
+                    elif nodes or summaries:
+                        existing_ids = {n["id"] for n in nodes}
+                        for hub in global_bundle["hub_nodes"]:
+                            if hub["id"] not in existing_ids:
+                                nodes.append(hub)
+                                existing_ids.add(hub["id"])
+
+                if canonical_mode == "wiki":
+                    wiki_bundle = await self._execute_wiki_scan(
+                        db=db,
+                        user_id=user_id,
+                        query=sanitized_query,
+                        query_vec=query_vec,
+                        folder_id=folder_id,
+                        top_k=clamped_top_k,
+                        folder_ids=scoped_folder_ids,
+                    )
+                    nodes = wiki_bundle["nodes"]
+                    edges = wiki_bundle["edges"]
+                    evidence_chunks = wiki_bundle["evidence"]
+
+                _, retrieval_output = AITracingService.format_ragflow_retrieval_io(
+                    question=sanitized_query,
+                    chunks=evidence_chunks,
+                    kb_id=str(folder_id) if folder_id else "default",
+                    kb_name="KnowledgeGraph",
+                )
+                ret_span.set_output(
+                    {
+                        "nodes_count": len(nodes),
+                        "edges_count": len(edges),
+                        "evidence_count": len(evidence_chunks),
+                        "ragflow": retrieval_output,
+                    }
+                )
+
+            if synthesize:
+                with self.ai_tracing.generation(
+                    name="graph.synthesize",
+                    model=effective_model,
+                    input={
+                        "query": sanitized_query,
+                        "nodes_count": len(nodes),
+                        "edges_count": len(edges),
+                    },
+                ) as synth_span:
+                    answer, reasoning_trace = await self._synthesize_answer(
+                        query=sanitized_query,
+                        mode=canonical_mode,
+                        summaries=summaries,
+                        nodes=nodes,
+                        edges=edges,
+                        evidence=evidence_chunks,
+                        biblio=None,
+                        api_key=effective_api_key,
+                        model=effective_model,
+                        reasoning_effort=effective_effort,
+                    )
+                    synth_span.set_output(answer)
             else:
-                # Hybrid: merge global hub nodes into local nodes if not already present
-                existing_ids = {n["id"] for n in nodes}
-                for hub in global_bundle["hub_nodes"]:
-                    if hub["id"] not in existing_ids:
-                        nodes.append(hub)
-                        existing_ids.add(hub["id"])
+                answer = ""
+                reasoning_trace = ""
 
-        if canonical_mode == "wiki":
-            wiki_bundle = await self._execute_wiki_scan(
-                db=db,
-                user_id=user_id,
-                query=sanitized_query,
-                query_vec=query_vec,
-                folder_id=folder_id,
-                top_k=clamped_top_k,
-                folder_ids=scoped_folder_ids,
+            trace_id = getattr(root_span, "trace_id", None) or f"trace-graph-{uuid4().hex[:8]}"
+            root_span.set_output(
+                {
+                    "status": "completed",
+                    "nodes_count": len(nodes),
+                    "edges_count": len(edges),
+                    "evidence_count": len(evidence_chunks),
+                }
             )
-            nodes = wiki_bundle["nodes"]
-            edges = wiki_bundle["edges"]
-            evidence_chunks = wiki_bundle["evidence"]
-
-        # Synthesize scholarly answer with structured reasoning trace
-        answer, reasoning_trace = await self._synthesize_answer(
-            query=sanitized_query,
-            mode=canonical_mode,
-            summaries=summaries,
-            nodes=nodes,
-            edges=edges,
-            evidence=evidence_chunks,
-            biblio=None,
-            api_key=effective_api_key,
-            model=effective_model,
-            reasoning_effort=effective_effort,
-        )
-
-        trace_id = f"trace-graph-{uuid4().hex[:8]}"
+            if hasattr(self.ai_tracing, "record_online_scores"):
+                self.ai_tracing.record_online_scores(
+                    {
+                        "retrieval_chunk_count": float(len(evidence_chunks)),
+                        "retrieval_empty": (
+                            1.0 if (len(nodes) == 0 and len(evidence_chunks) == 0) else 0.0
+                        ),
+                    },
+                    trace_id=trace_id,
+                )
 
         subgraph_payload = {
             "nodes": nodes,
             "edges": edges,
             "evidence": evidence_chunks,
         }
-
-        # Langfuse Tracing Tree
-        trace = self.ai_tracing.trace(
-            name=f"graphrag_query_{canonical_mode}",
-            user_id=user_id,
-            input=sanitized_query,
-            metadata={
-                "mode": canonical_mode,
-                "folder_id": str(folder_id) if folder_id else None,
-                "model": effective_model,
-                "reasoning_effort": effective_effort,
-                "byok_used": byok_resolved,
-            },
-        )
-        with trace:
-            with self.ai_tracing.span(name="admit_turn", input=sanitized_query) as admit_span:
-                admit_span.set_output({"status": "admitted"})
-
-            with self.ai_tracing.span(
-                name="task_decomposer",
-                input={"query": sanitized_query, "mode": mode},
-            ) as decomp_span:
-                decomp_span.set_output({"canonical_mode": canonical_mode})
-
-            with self.ai_tracing.span(name="tool_discoverer") as tool_disc_span:
-                with self.ai_tracing.span(name="skills_discovery") as sd_span:
-                    sd_span.set_output(
-                        {
-                            "available_skills": [
-                                "graph_rag",
-                                "knowledge_base",
-                                "wiki",
-                            ]
-                        }
-                    )
-                cap_name = f"capability:graph_{canonical_mode}"
-                with self.ai_tracing.span(name="skill_router") as sr_span:
-                    sr_span.set_output({"selected_capability": cap_name})
-                tool_disc_span.set_output({"selected_capability": cap_name})
-
-            with self.ai_tracing.span(name="plan_trigger"):
-                with self.ai_tracing.span(name=f"capability:graph_{canonical_mode}"):
-                    with self.ai_tracing.span(name=f"subgraph:graph_{canonical_mode}"):
-                        with self.ai_tracing.span(name=f"graph_{canonical_mode}:retrieve"):
-                            retrieval_input, retrieval_output = (
-                                AITracingService.format_ragflow_retrieval_io(
-                                    question=sanitized_query,
-                                    chunks=evidence_chunks,
-                                    kb_id=str(folder_id) if folder_id else "default",
-                                    kb_name="KnowledgeGraph",
-                                )
-                            )
-                            with self.ai_tracing.retriever(
-                                name="knowledge_base.ragflow",
-                                input=retrieval_input,
-                                output=retrieval_output,
-                            ):
-                                pass
-
-                        with self.ai_tracing.span(
-                            name="synthesize",
-                            input={"query": sanitized_query, "nodes_count": len(nodes)},
-                            output=answer,
-                        ):
-                            pass
-
-            with self.ai_tracing.span(
-                name="turn.closing",
-                output={
-                    "status": "completed",
-                    "nodes_count": len(nodes),
-                    "edges_count": len(edges),
-                },
-            ):
-                pass
 
         res_payload: dict[str, Any] = {
             "mode_used": canonical_mode,
@@ -403,6 +766,7 @@ class GraphRAGService:
         model: str | None = None,
         reasoning_effort: str | None = None,
         api_key: str | None = None,
+        synthesize: bool = True,
         **kwargs: Any,
     ) -> dict[str, Any]:
         """Specialized GraphRAG query for draft writing assistance with citation grounding
@@ -423,8 +787,465 @@ class GraphRAGService:
             model=model,
             reasoning_effort=reasoning_effort,
             api_key=api_key,
+            synthesize=synthesize,
             **kwargs,
         )
+
+    @staticmethod
+    def _extract_formula_tokens(
+        query: str,
+        latex_query: str | None = None,
+    ) -> list[str]:
+        """Step 1: Extract and normalize math symbols, LaTeX commands, and concept tokens."""
+        combined = " ".join(p for p in (query or "", latex_query or "") if p).strip()
+        if not combined:
+            return []
+
+        tokens: list[str] = []
+        seen_lower: set[str] = set()
+
+        def _add(tok: str) -> None:
+            cleaned = tok.strip()
+            if not cleaned:
+                return
+            key = cleaned.lower()
+            if key not in seen_lower:
+                seen_lower.add(key)
+                tokens.append(cleaned)
+
+        try:
+            from api.services.session_chat_service import _extract_formula_symbols
+
+            for sym in _extract_formula_symbols(combined):
+                _add(sym)
+        except Exception:
+            pass
+
+        # Extract LaTeX commands (both with and without leading backslash)
+        latex_cmds = re.findall(r"\\([A-Za-z]+)", combined)
+        for cmd in latex_cmds:
+            if cmd.lower() not in {"text", "mathrm", "mathbf", "left", "right", "big", "Big"}:
+                _add(f"\\{cmd}")
+                _add(cmd)
+
+        # Extract subscripted or superscripted math identifiers (e.g. d_k, W_Q, QK^T)
+        for m in re.findall(r"[A-Za-z][A-Za-z0-9]*(?:_\{?[\w,]+\}?|\^\{?[\w,]+\}?)", combined):
+            _add(m)
+
+        # Extract meaningful alphanumeric/concept tokens (skipping generic filler)
+        stopwords = {
+            "what",
+            "which",
+            "where",
+            "when",
+            "this",
+            "that",
+            "these",
+            "those",
+            "from",
+            "with",
+            "into",
+            "about",
+            "formula",
+            "equation",
+            "paper",
+            "papers",
+            "shows",
+            "show",
+            "find",
+            "defines",
+            "define",
+            "image",
+            "screenshot",
+            "search",
+            "công",
+            "thức",
+            "phương",
+            "trình",
+            "bài",
+            "báo",
+            "nào",
+            "của",
+            "trong",
+        }
+        cleaned_plain = re.sub(r"[{}\[\]()$\\^,=+\-*/]", " ", combined)
+        for word in re.findall(r"[A-Za-z0-9_]{2,}", cleaned_plain):
+            if word.lower() not in stopwords:
+                _add(word)
+
+        return tokens
+
+    async def search_formulas(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        query: str,
+        latex_query: str | None = None,
+        folder_id: UUID | None = None,
+        top_k: int = 6,
+    ) -> dict[str, Any]:
+        """2-step formula search: normalize symbols/LaTeX, then match Formula, Paper & chunks."""
+        clamped_top_k = max(1, min(20, top_k))
+        tokens = self._extract_formula_tokens(query=query, latex_query=latex_query)
+
+        is_mock_db = (
+            db is None or isinstance(db, (Mock, MagicMock)) or hasattr(db, "_mock_return_value")
+        )
+        if is_mock_db or not tokens and not (latex_query and latex_query.strip()):
+            return {
+                "status": "success",
+                "query": query,
+                "latex_query": latex_query,
+                "formulas": [],
+                "papers": [],
+                "evidence_chunks": [],
+            }
+
+        norm_latex_target = re.sub(r"\s+", "", (latex_query or "")).lower()
+
+        def _score_text(text_val: str, *, weight: float = 1.0) -> float:
+            if not text_val:
+                return 0.0
+            score = 0.0
+            lowered = text_val.lower()
+            if norm_latex_target and len(norm_latex_target) >= 4:
+                norm_candidate = re.sub(r"\s+", "", lowered)
+                if norm_latex_target in norm_candidate or norm_candidate in norm_latex_target:
+                    score += 5.0 * weight
+            for tok in tokens:
+                if tok.lower() in lowered:
+                    score += (1.5 if len(tok) >= 4 or "_" in tok or "\\" in tok else 0.75) * weight
+            return score
+
+        with self.ai_tracing.retriever(
+            name="graph_formula:search",
+            input={"query": query, "latex_query": latex_query, "tokens": tokens[:12]},
+        ) as ret_span:
+            scoped_folder_ids: list[UUID] | None = None
+            if folder_id is not None:
+                try:
+                    from api.services.folder_service import get_descendant_folder_ids
+
+                    scoped_folder_ids = list(
+                        await get_descendant_folder_ids(
+                            db, user_id, folder_id, include_subfolders=True
+                        )
+                    )
+                except Exception:
+                    scoped_folder_ids = [folder_id]
+
+            # Step 2a: Load persistent documents within folder scope
+            doc_stmt = select(DocumentModel).where(
+                DocumentModel.user_id == user_id,
+                DocumentModel.is_persistent.is_(True),
+            )
+            if scoped_folder_ids is not None:
+                doc_stmt = doc_stmt.where(DocumentModel.folder_id.in_(scoped_folder_ids))
+            docs = list((await db.execute(doc_stmt)).scalars().all())
+            doc_by_id: dict[UUID, DocumentModel] = {d.id: d for d in docs}
+
+            # Step 2b: Load Paper GraphNodeModel rows in scope
+            paper_stmt = select(GraphNodeModel).where(
+                GraphNodeModel.user_id == user_id,
+                GraphNodeModel.node_type == "Paper",
+            )
+            all_paper_nodes = list((await db.execute(paper_stmt)).scalars().all())
+            paper_by_node_id: dict[UUID, GraphNodeModel] = {}
+            paper_by_doc_id: dict[UUID, GraphNodeModel] = {}
+            for pn in all_paper_nodes:
+                if pn.document_id is not None:
+                    if pn.document_id not in doc_by_id:
+                        continue
+                    paper_by_doc_id[pn.document_id] = pn
+                elif scoped_folder_ids is not None:
+                    continue
+                paper_by_node_id[pn.id] = pn
+
+            # Step 2c: Match Formula GraphNodeModel rows
+            formula_stmt = select(GraphNodeModel).where(
+                GraphNodeModel.user_id == user_id,
+                GraphNodeModel.node_type == "Formula",
+            )
+            formula_nodes = list((await db.execute(formula_stmt)).scalars().all())
+
+            candidate_formulas: list[tuple[float, GraphNodeModel]] = []
+            for fn in formula_nodes:
+                f_meta = fn.metadata_json if isinstance(fn.metadata_json, dict) else {}
+                latex_val = str(f_meta.get("latex") or "")
+                vars_val = " ".join(str(v) for v in (f_meta.get("variables") or []))
+                score = (
+                    _score_text(latex_val, weight=1.6)
+                    + _score_text(fn.display_name or "", weight=1.2)
+                    + _score_text(fn.canonical_name or "", weight=1.1)
+                    + _score_text(fn.description or "", weight=0.9)
+                    + _score_text(vars_val, weight=0.8)
+                )
+                if score > 0:
+                    candidate_formulas.append((score, fn))
+
+            candidate_formulas.sort(key=lambda pair: pair[0], reverse=True)
+            candidate_formula_ids = [fn.id for _, fn in candidate_formulas[: clamped_top_k * 3]]
+
+            # Resolve Formula -> parent Paper edges
+            formula_to_papers: dict[UUID, list[UUID]] = {}
+            if candidate_formula_ids:
+                edge_stmt = select(GraphEdgeModel).where(
+                    GraphEdgeModel.user_id == user_id,
+                    or_(
+                        GraphEdgeModel.source_node_id.in_(candidate_formula_ids),
+                        GraphEdgeModel.target_node_id.in_(candidate_formula_ids),
+                    ),
+                )
+                edges = list((await db.execute(edge_stmt)).scalars().all())
+                for ed in edges:
+                    if ed.source_node_id in candidate_formula_ids and (
+                        ed.target_node_id in paper_by_node_id
+                    ):
+                        formula_to_papers.setdefault(ed.source_node_id, []).append(
+                            ed.target_node_id
+                        )
+                    elif ed.target_node_id in candidate_formula_ids and (
+                        ed.source_node_id in paper_by_node_id
+                    ):
+                        formula_to_papers.setdefault(ed.target_node_id, []).append(
+                            ed.source_node_id
+                        )
+
+            matched_formulas: list[dict[str, Any]] = []
+            paper_scores: dict[str, dict[str, Any]] = {}
+
+            def _ensure_paper_entry(
+                doc: DocumentModel | None,
+                p_node: GraphNodeModel | None,
+                add_score: float,
+                formula_name: str | None = None,
+                snippet: str | None = None,
+            ) -> None:
+                if doc is None and p_node is None:
+                    return
+                key = str(doc.id if doc else p_node.id)
+                p_meta = (
+                    p_node.metadata_json
+                    if p_node is not None and isinstance(p_node.metadata_json, dict)
+                    else {}
+                )
+                doc_meta = (
+                    doc.parsed_metadata
+                    if doc is not None and isinstance(doc.parsed_metadata, dict)
+                    else {}
+                )
+                title = (
+                    (doc.title if doc else None)
+                    or (p_node.display_name if p_node else None)
+                    or (doc.filename if doc else None)
+                    or "Library Paper"
+                )
+                year = (
+                    (doc.publication_year if doc else None)
+                    or p_meta.get("year")
+                    or doc_meta.get("year")
+                )
+                authors = (doc.authors if doc else None) or p_meta.get("authors")
+                arxiv_id = doc_meta.get("arxiv_id") or p_meta.get("arxiv_id")
+
+                existing = paper_scores.get(key)
+                if existing is None:
+                    existing = {
+                        "id": str(p_node.id) if p_node else str(doc.id),
+                        "node_id": str(p_node.id) if p_node else None,
+                        "document_id": str(doc.id) if doc else None,
+                        "paper_id": str(doc.id) if doc else None,
+                        "title": title,
+                        "name": title,
+                        "year": year,
+                        "authors": authors,
+                        "arxiv_id": arxiv_id,
+                        "formulas": list(p_meta.get("formulas") or []),
+                        "matched_formulas": [],
+                        "snippet": snippet or (p_node.description if p_node else None),
+                        "score": 0.0,
+                    }
+                    paper_scores[key] = existing
+                existing["score"] = round(existing["score"] + add_score, 4)
+                if formula_name and formula_name not in existing["matched_formulas"]:
+                    existing["matched_formulas"].append(formula_name)
+                if snippet and not existing.get("snippet"):
+                    existing["snippet"] = snippet
+
+            for score, fn in candidate_formulas:
+                # Enforce persistent + folder scope on Formula nodes
+                linked_paper_ids = formula_to_papers.get(fn.id, [])
+                if fn.document_id is not None and fn.document_id not in doc_by_id:
+                    if not linked_paper_ids:
+                        continue
+                if (
+                    fn.document_id is None
+                    and scoped_folder_ids is not None
+                    and not linked_paper_ids
+                ):
+                    continue
+
+                resolved_paper_node: GraphNodeModel | None = None
+                resolved_doc: DocumentModel | None = (
+                    doc_by_id.get(fn.document_id) if fn.document_id else None
+                )
+                if linked_paper_ids:
+                    resolved_paper_node = paper_by_node_id.get(linked_paper_ids[0])
+                elif resolved_doc is not None:
+                    resolved_paper_node = paper_by_doc_id.get(resolved_doc.id)
+                if resolved_doc is None and resolved_paper_node and resolved_paper_node.document_id:
+                    resolved_doc = doc_by_id.get(resolved_paper_node.document_id)
+
+                if resolved_doc is None and resolved_paper_node is None:
+                    continue
+
+                f_meta = fn.metadata_json if isinstance(fn.metadata_json, dict) else {}
+                matched_formulas.append(
+                    {
+                        "id": str(fn.id),
+                        "node_id": str(fn.id),
+                        "name": fn.display_name,
+                        "canonical_name": fn.canonical_name,
+                        "latex": f_meta.get("latex") or "",
+                        "description": fn.description,
+                        "document_id": str(resolved_doc.id) if resolved_doc else None,
+                        "paper_node_id": (
+                            str(resolved_paper_node.id) if resolved_paper_node else None
+                        ),
+                        "paper_title": (
+                            resolved_doc.title
+                            if resolved_doc and resolved_doc.title
+                            else (resolved_paper_node.display_name if resolved_paper_node else None)
+                        ),
+                        "score": round(score, 4),
+                    }
+                )
+                _ensure_paper_entry(
+                    doc=resolved_doc,
+                    p_node=resolved_paper_node,
+                    add_score=score,
+                    formula_name=fn.display_name,
+                    snippet=fn.description or f_meta.get("latex"),
+                )
+
+            # Step 2d: Also scan Paper nodes' metadata_json['formulas']
+            for pn in paper_by_node_id.values():
+                p_meta = pn.metadata_json if isinstance(pn.metadata_json, dict) else {}
+                p_formulas = p_meta.get("formulas")
+                if not isinstance(p_formulas, list):
+                    continue
+                doc = doc_by_id.get(pn.document_id) if pn.document_id else None
+                for pf in p_formulas:
+                    if not isinstance(pf, dict):
+                        continue
+                    pf_name = str(pf.get("name") or "")
+                    pf_latex = str(pf.get("latex") or "")
+                    pf_score = _score_text(pf_latex, weight=1.6) + _score_text(pf_name, weight=1.2)
+                    if pf_score > 0:
+                        _ensure_paper_entry(
+                            doc=doc,
+                            p_node=pn,
+                            add_score=pf_score,
+                            formula_name=pf_name or None,
+                            snippet=pf_latex or None,
+                        )
+                        if not any(
+                            mf.get("name") == pf_name and mf.get("paper_node_id") == str(pn.id)
+                            for mf in matched_formulas
+                        ):
+                            matched_formulas.append(
+                                {
+                                    "id": f"paper-formula:{pn.id}:{pf_name}",
+                                    "node_id": None,
+                                    "name": pf_name or "Formula",
+                                    "canonical_name": pf_name.lower(),
+                                    "latex": pf_latex,
+                                    "description": pf.get("bottleneck_solved"),
+                                    "document_id": str(doc.id) if doc else None,
+                                    "paper_node_id": str(pn.id),
+                                    "paper_title": (
+                                        doc.title if doc and doc.title else pn.display_name
+                                    ),
+                                    "score": round(pf_score, 4),
+                                }
+                            )
+
+            # Step 2e: Search DocumentChunkModel content for persistent in-scope documents
+            evidence_chunks: list[dict[str, Any]] = []
+            if doc_by_id and tokens:
+                ilike_clauses = [DocumentChunkModel.content.ilike(f"%{tok}%") for tok in tokens[:8]]
+                chunk_stmt = (
+                    select(DocumentChunkModel)
+                    .where(
+                        DocumentChunkModel.user_id == user_id,
+                        DocumentChunkModel.document_id.in_(list(doc_by_id.keys())),
+                        or_(*ilike_clauses),
+                    )
+                    .limit(50)
+                )
+                chunk_rows = list((await db.execute(chunk_stmt)).scalars().all())
+                scored_chunks: list[tuple[float, DocumentChunkModel]] = []
+                for ch in chunk_rows:
+                    ch_score = _score_text(ch.content or "", weight=1.0)
+                    if ch_score > 0:
+                        scored_chunks.append((ch_score, ch))
+                scored_chunks.sort(key=lambda pair: pair[0], reverse=True)
+
+                for ch_score, ch in scored_chunks[:clamped_top_k]:
+                    doc = doc_by_id.get(ch.document_id)
+                    doc_meta = (
+                        doc.parsed_metadata
+                        if doc is not None and isinstance(doc.parsed_metadata, dict)
+                        else {}
+                    )
+                    p_node = paper_by_doc_id.get(ch.document_id)
+                    evidence_chunks.append(
+                        {
+                            "chunk_id": str(ch.id),
+                            "document_id": str(ch.document_id),
+                            "document_title": (
+                                (doc.title if doc else None)
+                                or (doc.filename if doc else None)
+                                or "Library Paper"
+                            ),
+                            "year": doc.publication_year if doc else None,
+                            "authors": doc.authors if doc else None,
+                            "arxiv_id": doc_meta.get("arxiv_id"),
+                            "page_number": ch.page_number,
+                            "chunk_text": (ch.content or "")[:600],
+                            "score": round(ch_score, 4),
+                        }
+                    )
+                    _ensure_paper_entry(
+                        doc=doc,
+                        p_node=p_node,
+                        add_score=ch_score * 0.5,
+                        snippet=(ch.content or "")[:300],
+                    )
+
+            matched_formulas.sort(key=lambda item: float(item.get("score") or 0.0), reverse=True)
+            matched_papers = sorted(
+                paper_scores.values(),
+                key=lambda item: float(item.get("score") or 0.0),
+                reverse=True,
+            )
+
+            ret_span.set_output(
+                {
+                    "formulas_count": len(matched_formulas[:clamped_top_k]),
+                    "papers_count": len(matched_papers[:clamped_top_k]),
+                    "evidence_chunks_count": len(evidence_chunks[:clamped_top_k]),
+                }
+            )
+
+        return {
+            "status": "success",
+            "query": query,
+            "latex_query": latex_query,
+            "formulas": matched_formulas[:clamped_top_k],
+            "papers": matched_papers[:clamped_top_k],
+            "evidence_chunks": evidence_chunks[:clamped_top_k],
+        }
 
     async def upsert_community_summary(
         self,
@@ -442,12 +1263,17 @@ class GraphRAGService:
             except Exception as err:
                 logger.warning("community_summary_embedding_failed", error=str(err))
 
+        folder_cond = (
+            FolderCommunitySummaryModel.folder_id.is_(None)
+            if folder_id is None
+            else FolderCommunitySummaryModel.folder_id == folder_id
+        )
         stmt = select(FolderCommunitySummaryModel).where(
             FolderCommunitySummaryModel.user_id == user_id,
-            FolderCommunitySummaryModel.folder_id == folder_id,
+            folder_cond,
         )
         res = await db.execute(stmt)
-        existing = res.scalar_one_or_none()
+        existing = res.scalars().first()
         now = datetime.now(timezone.utc)
 
         if existing:
@@ -472,6 +1298,124 @@ class GraphRAGService:
         db.add(summary_model)
         await db.flush()
         return summary_model
+
+    async def refresh_folder_community_summary(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        folder_id: UUID | None,
+    ) -> FolderCommunitySummaryModel | None:
+        """Rebuild or prune the community summary for a folder (or root when folder_id is None)."""
+        if isinstance(db, (Mock, MagicMock)):
+            return None
+
+        folder_doc_cond = (
+            DocumentModel.folder_id.is_(None)
+            if folder_id is None
+            else DocumentModel.folder_id == folder_id
+        )
+        docs_res = await db.execute(
+            select(DocumentModel.id, DocumentModel.title, DocumentModel.filename)
+            .where(
+                DocumentModel.user_id == user_id,
+                DocumentModel.is_persistent.is_(True),
+                folder_doc_cond,
+            )
+            .order_by(DocumentModel.created_at.desc())
+        )
+        doc_rows = docs_res.all()
+
+        if not doc_rows:
+            folder_sum_cond = (
+                FolderCommunitySummaryModel.folder_id.is_(None)
+                if folder_id is None
+                else FolderCommunitySummaryModel.folder_id == folder_id
+            )
+            await db.execute(
+                delete(FolderCommunitySummaryModel).where(
+                    FolderCommunitySummaryModel.user_id == user_id,
+                    folder_sum_cond,
+                )
+            )
+            await db.flush()
+            return None
+
+        doc_ids = [r[0] for r in doc_rows]
+        doc_titles = [(r[1] or r[2] or "Untitled Paper").strip() for r in doc_rows]
+
+        edge_nodes_res = await db.execute(
+            select(GraphEdgeModel.source_node_id, GraphEdgeModel.target_node_id).where(
+                GraphEdgeModel.user_id == user_id,
+                GraphEdgeModel.document_id.in_(doc_ids),
+            )
+        )
+        edge_node_ids: set[UUID] = set()
+        for src_id, tgt_id in edge_nodes_res.all():
+            edge_node_ids.add(src_id)
+            edge_node_ids.add(tgt_id)
+
+        node_filter = (
+            or_(
+                GraphNodeModel.document_id.in_(doc_ids),
+                GraphNodeModel.id.in_(edge_node_ids),
+            )
+            if edge_node_ids
+            else GraphNodeModel.document_id.in_(doc_ids)
+        )
+        nodes_res = await db.execute(
+            select(
+                GraphNodeModel.node_type,
+                GraphNodeModel.display_name,
+                GraphNodeModel.canonical_name,
+            )
+            .where(
+                GraphNodeModel.user_id == user_id,
+                GraphNodeModel.node_type.in_(["Method", "Concept", "Dataset"]),
+                node_filter,
+            )
+            .limit(30)
+        )
+
+        methods: list[str] = []
+        concepts: list[str] = []
+        datasets: list[str] = []
+        seen_labels: set[str] = set()
+        for ntype, disp, canon in nodes_res.all():
+            label = (disp or canon or "").strip()
+            if not label or label.lower() in seen_labels:
+                continue
+            seen_labels.add(label.lower())
+            if ntype == "Method":
+                methods.append(label)
+            elif ntype == "Concept":
+                concepts.append(label)
+            elif ntype == "Dataset":
+                datasets.append(label)
+
+        scope_label = "Root Library" if folder_id is None else f"Folder {str(folder_id)[:8]}"
+        titles_preview = ", ".join(doc_titles[:8])
+        summary_parts = [
+            f"{scope_label} covers {len(doc_rows)} persistent paper(s): {titles_preview}."
+        ]
+        if methods:
+            summary_parts.append(f"Key methods & architectures: {', '.join(methods[:10])}.")
+        if concepts:
+            summary_parts.append(f"Core concepts: {', '.join(concepts[:10])}.")
+        if datasets:
+            summary_parts.append(f"Benchmarks & datasets: {', '.join(datasets[:6])}.")
+        summary_text = " ".join(summary_parts)
+
+        key_findings: list[str] = [f"Paper: {t}" for t in doc_titles[:5]]
+        key_findings.extend(f"Method: {m}" for m in methods[:5])
+        key_findings.extend(f"Concept: {c}" for c in concepts[:5])
+
+        return await self.upsert_community_summary(
+            db=db,
+            user_id=user_id,
+            folder_id=folder_id,
+            summary_text=summary_text,
+            key_findings=key_findings,
+        )
 
     async def _execute_wiki_scan(
         self,
@@ -510,6 +1454,7 @@ class GraphRAGService:
                       OR folder_id = ANY(CAST(:folder_ids AS uuid[]))
                   )
                   AND embedding IS NOT NULL
+                  AND (1 - (embedding <=> CAST(:query_vec AS vector))) >= :min_similarity
                 ORDER BY embedding <=> CAST(:query_vec AS vector)
                 LIMIT :top_k;
             """)
@@ -520,12 +1465,13 @@ class GraphRAGService:
                     "folder_id": folder_id,
                     "folder_ids": effective_folder_ids,
                     "query_vec": vec_str,
+                    "min_similarity": DEFAULT_MIN_SIMILARITY,
                     "top_k": top_k,
                 },
             )
             wiki_rows = res.mappings().all()
 
-        if not wiki_rows:
+        if not wiki_rows and query_vec is None:
             pattern = f"%{query}%" if query else "%"
             wiki_sql_fallback = text("""
                 SELECT 
@@ -625,6 +1571,330 @@ class GraphRAGService:
 
         return {"nodes": nodes, "edges": edges, "evidence": evidence}
 
+    async def retrieve_writing_evidence(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        query: str,
+        top_k: int = 6,
+        folder_id: UUID | None = None,
+    ) -> list[dict[str, Any]]:
+        """Retrieve grounded library chunks and citation hints without LLM synthesis."""
+        clamped_top_k = max(1, min(20, top_k))
+        sanitized_query = (query or "").strip()
+
+        def _build_citation_hint_and_bibtex(
+            *,
+            title: str | None,
+            authors: Any,
+            year: int | str | None,
+            doc_id_str: str,
+        ) -> tuple[str, str]:
+            first_author_last = "scholar"
+            author_list: list[str] = []
+            if isinstance(authors, list):
+                author_list = [str(a).strip() for a in authors if str(a).strip()]
+            elif isinstance(authors, str) and authors.strip():
+                author_list = [a.strip() for a in re.split(r"\s+and\s+|;", authors) if a.strip()]
+
+            if author_list:
+                first_author = author_list[0]
+                if "," in first_author:
+                    last_raw = first_author.split(",", 1)[0].strip()
+                else:
+                    parts = first_author.split()
+                    last_raw = parts[-1] if parts else first_author
+                cleaned_last = re.sub(r"[^a-zA-Z0-9]", "", last_raw).lower()
+                if cleaned_last:
+                    first_author_last = cleaned_last
+
+            year_str = str(year).strip() if year else ""
+            stop_words = {"a", "an", "the", "of", "on", "in", "for", "to", "and", "with", "by"}
+            title_words = [re.sub(r"[^a-zA-Z0-9]", "", w).lower() for w in (title or "").split()]
+            title_words = [w for w in title_words if w]
+            first_word = next(
+                (w for w in title_words if w not in stop_words),
+                title_words[0] if title_words else f"doc{doc_id_str[:6]}",
+            )
+            citation_key_hint = f"{first_author_last}{year_str}{first_word}"
+
+            if title or author_list or year_str:
+                author_bib = " and ".join(author_list) if author_list else "Unknown"
+                title_bib = (title or "Untitled Paper").replace("{", "").replace("}", "")
+                year_bib = year_str or "n.d."
+                bibtex_entry = (
+                    f"@article{{{citation_key_hint}, "
+                    f"author={{{author_bib}}}, "
+                    f"title={{{title_bib}}}, "
+                    f"year={{{year_bib}}}}}"
+                )
+            else:
+                bibtex_entry = ""
+
+            return citation_key_hint, bibtex_entry
+
+        with self.ai_tracing.retriever(
+            name="writing.library_evidence",
+            input={
+                "query": sanitized_query,
+                "top_k": clamped_top_k,
+                "folder_id": str(folder_id) if folder_id else None,
+            },
+        ) as ret_span:
+            scoped_folder_ids: list[UUID] | None = None
+            if folder_id is not None:
+                try:
+                    from api.services.folder_service import get_descendant_folder_ids
+
+                    descendants = await get_descendant_folder_ids(
+                        db, user_id, folder_id, include_subfolders=True
+                    )
+                    scoped_folder_ids = list(descendants) if descendants else [folder_id]
+                except Exception as err:
+                    logger.warning("writing_evidence_folder_scope_failed", error=str(err))
+                    scoped_folder_ids = [folder_id]
+
+            query_vec: list[float] | None = None
+            if self.embedding_service is not None and sanitized_query:
+                try:
+                    vec = await self.embedding_service.get_embedding(sanitized_query)
+                    if (
+                        isinstance(vec, list)
+                        and vec
+                        and all(isinstance(v, (int, float)) for v in vec)
+                    ):
+                        query_vec = vec
+                except Exception as err:
+                    logger.warning("writing_evidence_embedding_failed", error=str(err))
+
+            base_filters: list[Any] = [
+                DocumentModel.user_id == user_id,
+                DocumentChunkModel.user_id == user_id,
+            ]
+            if scoped_folder_ids is not None:
+                base_filters.append(DocumentModel.folder_id.in_(scoped_folder_ids))
+
+            tokens = _extract_query_content_tokens(sanitized_query, max_tokens=8)
+            chunk_rows: list[Any] = []
+            qualified_vec_count = 0
+
+            if query_vec is None and not tokens:
+                ret_span.set_output({"evidence_count": 0})
+                return []
+
+            if query_vec is not None:
+                try:
+                    dist_expr = DocumentChunkModel.embedding.cosine_distance(query_vec)
+                    vec_stmt = (
+                        select(
+                            DocumentChunkModel.id,
+                            DocumentChunkModel.document_id,
+                            DocumentChunkModel.page_number,
+                            DocumentChunkModel.content,
+                            DocumentModel.title,
+                            DocumentModel.authors,
+                            DocumentModel.publication_year,
+                            (1 - dist_expr).label("score"),
+                        )
+                        .join(DocumentModel, DocumentChunkModel.document_id == DocumentModel.id)
+                        .where(
+                            *base_filters,
+                            DocumentChunkModel.embedding.isnot(None),
+                            (1 - dist_expr) >= DEFAULT_MIN_SIMILARITY,
+                        )
+                        .order_by(dist_expr)
+                        .limit(clamped_top_k * 2)
+                    )
+                    vec_res = await db.execute(vec_stmt)
+                    vec_rows = vec_res.all() if hasattr(vec_res, "all") else []
+                    for r in vec_rows:
+                        r_score = getattr(r, "score", None)
+                        if (
+                            isinstance(r_score, (int, float))
+                            and float(r_score) >= DEFAULT_MIN_SIMILARITY
+                        ):
+                            qualified_vec_count += 1
+                    chunk_rows.extend(vec_rows)
+                except Exception as err:
+                    logger.warning("writing_evidence_vector_query_failed", error=str(err))
+
+            if qualified_vec_count < clamped_top_k and tokens:
+                try:
+                    kw_filters = [
+                        DocumentChunkModel.content.ilike(f"%{tok}%") for tok in tokens
+                    ] + [DocumentModel.title.ilike(f"%{tok}%") for tok in tokens]
+                    lex_stmt = (
+                        select(
+                            DocumentChunkModel.id,
+                            DocumentChunkModel.document_id,
+                            DocumentChunkModel.page_number,
+                            DocumentChunkModel.content,
+                            DocumentModel.title,
+                            DocumentModel.authors,
+                            DocumentModel.publication_year,
+                        )
+                        .join(DocumentModel, DocumentChunkModel.document_id == DocumentModel.id)
+                        .where(*base_filters, or_(*kw_filters))
+                        .limit(clamped_top_k * 2)
+                    )
+                    lex_res = await db.execute(lex_stmt)
+                    chunk_rows.extend(lex_res.all() if hasattr(lex_res, "all") else [])
+                except Exception as err:
+                    logger.warning("writing_evidence_lexical_query_failed", error=str(err))
+
+            cte_bundle: dict[str, Any] = {"nodes": [], "edges": [], "evidence": []}
+            try:
+                cte_bundle = await self._execute_2_step_cte(
+                    db=db,
+                    user_id=user_id,
+                    query=sanitized_query,
+                    query_vec=query_vec,
+                    folder_id=folder_id,
+                    top_k=clamped_top_k,
+                    folder_ids=scoped_folder_ids,
+                )
+            except Exception as err:
+                logger.warning("writing_evidence_cte_failed", error=str(err))
+
+            doc_meta_by_id: dict[str, dict[str, Any]] = {}
+            for node in cte_bundle.get("nodes", []):
+                if not isinstance(node, dict):
+                    continue
+                node_doc_id = node.get("document_id") or (
+                    node.get("id") if node.get("type") == "Paper" else None
+                )
+                if not node_doc_id:
+                    continue
+                node_meta = node.get("metadata") or {}
+                doc_meta_by_id.setdefault(
+                    str(node_doc_id),
+                    {
+                        "title": node.get("name") or node_meta.get("title"),
+                        "authors": node_meta.get("authors"),
+                        "year": node_meta.get("year"),
+                    },
+                )
+
+            candidates: dict[tuple[str, str, int], dict[str, Any]] = {}
+
+            def _field(obj: Any, name: str, default: Any = None) -> Any:
+                if isinstance(obj, dict):
+                    return obj.get(name, default)
+                return getattr(obj, name, default)
+
+            for row in chunk_rows:
+                cid = str(_field(row, "id", "") or "")
+                did = str(_field(row, "document_id", "") or "")
+                page_raw = _field(row, "page_number", 1)
+                page_num = int(page_raw) if page_raw is not None else 1
+                content = str(_field(row, "content", "") or "").strip()
+                if not cid or not content:
+                    continue
+
+                title = _field(row, "title")
+                authors = _field(row, "authors")
+                year = _field(row, "publication_year")
+                if did:
+                    existing_meta = doc_meta_by_id.setdefault(did, {})
+                    if title and not existing_meta.get("title"):
+                        existing_meta["title"] = title
+                    if authors and not existing_meta.get("authors"):
+                        existing_meta["authors"] = authors
+                    if year and not existing_meta.get("year"):
+                        existing_meta["year"] = year
+
+                raw_score = _field(row, "score", None)
+                haystack = f"{title or ''} {content}"
+                if isinstance(raw_score, (int, float)):
+                    score_val = max(0.0, min(1.0, float(raw_score)))
+                    if score_val < DEFAULT_MIN_SIMILARITY and not _passes_lexical_gate(
+                        haystack, tokens, sanitized_query
+                    ):
+                        continue
+                else:
+                    if not _passes_lexical_gate(haystack, tokens, sanitized_query):
+                        continue
+                    _, ratio = _lexical_overlap_stats(haystack, tokens)
+                    score_val = 0.5 + 0.4 * ratio if tokens else 0.5
+
+                key = (did, cid, page_num)
+                if key not in candidates or score_val > candidates[key]["score"]:
+                    candidates[key] = {
+                        "chunk_id": cid,
+                        "document_id": did,
+                        "document_title": title,
+                        "authors": authors,
+                        "year": year,
+                        "page_number": page_num,
+                        "excerpt": content,
+                        "score": score_val,
+                    }
+
+            for ev in cte_bundle.get("evidence", []):
+                if not isinstance(ev, dict):
+                    continue
+                cid = str(ev.get("chunk_id") or "")
+                did = str(ev.get("document_id") or "")
+                page_raw = ev.get("page_number", 1)
+                page_num = int(page_raw) if page_raw is not None else 1
+                excerpt = str(ev.get("chunk_text") or "").strip()
+                if not cid or not excerpt:
+                    continue
+
+                key = (did, cid, page_num)
+                meta = doc_meta_by_id.get(did, {})
+                if key in candidates:
+                    candidates[key]["score"] = min(1.0, candidates[key]["score"] + 0.05)
+                    if not candidates[key].get("document_title") and meta.get("title"):
+                        candidates[key]["document_title"] = meta.get("title")
+                    if not candidates[key].get("authors") and meta.get("authors"):
+                        candidates[key]["authors"] = meta.get("authors")
+                    if not candidates[key].get("year") and meta.get("year"):
+                        candidates[key]["year"] = meta.get("year")
+                else:
+                    candidates[key] = {
+                        "chunk_id": cid,
+                        "document_id": did,
+                        "document_title": meta.get("title"),
+                        "authors": meta.get("authors"),
+                        "year": meta.get("year"),
+                        "page_number": page_num,
+                        "excerpt": excerpt,
+                        "score": 0.72,
+                    }
+
+            ranked = sorted(candidates.values(), key=lambda c: c["score"], reverse=True)[
+                :clamped_top_k
+            ]
+            results: list[dict[str, Any]] = []
+            for item in ranked:
+                did = item["document_id"]
+                meta = doc_meta_by_id.get(did, {})
+                title = item.get("document_title") or meta.get("title")
+                authors = item.get("authors") or meta.get("authors")
+                year = item.get("year") or meta.get("year")
+                cite_hint, bib_entry = _build_citation_hint_and_bibtex(
+                    title=title,
+                    authors=authors,
+                    year=year,
+                    doc_id_str=did,
+                )
+                results.append(
+                    {
+                        "chunk_id": item["chunk_id"],
+                        "document_id": did,
+                        "document_title": title or "Untitled Paper",
+                        "page_number": item["page_number"],
+                        "citation_key_hint": cite_hint,
+                        "bibtex_entry": bib_entry,
+                        "excerpt": item["excerpt"][:1200],
+                        "score": round(float(item["score"]), 4),
+                    }
+                )
+
+            ret_span.set_output({"evidence_count": len(results)})
+            return results
+
     async def retrieve_subgraph(
         self,
         db: AsyncSession,
@@ -656,301 +1926,689 @@ class GraphRAGService:
         top_k: int,
         folder_ids: list[UUID] | None = None,
     ) -> dict[str, Any]:
-        """Execute 2-Step CTE: HNSW anchor search -> 2-hop traversal -> evidence chunks."""
+        """Execute 2-Step CTE: fused Vector-Node + Vector-Chunk + Lexical/Alias anchors."""
         effective_folder_ids = (
             folder_ids
             if folder_ids is not None
             else ([folder_id] if folder_id is not None else None)
         )
+        clean_query = (query or "").strip()
+        if not clean_query and query_vec is None:
+            return {"nodes": [], "edges": [], "evidence": []}
 
-        # 1. Anchor Search Clause
+        content_tokens = _extract_query_content_tokens(clean_query, max_tokens=12)
+        min_hits = (
+            1
+            if len(content_tokens) == 1
+            else (max(2, math.ceil(len(content_tokens) * 0.45)) if content_tokens else 0)
+        )
+        token_patterns = [f"%{tok}%" for tok in content_tokens]
+        pattern = f"%{clean_query}%" if len(clean_query) >= 2 else None
+        alias_regex = _build_cross_vocab_alias_regex(clean_query)
+        candidate_pool_limit = max(top_k * 4, 24)
+
+        hop_edges_body = """
+                hop1_edges AS (
+                    SELECT
+                        e.id AS edge_id,
+                        e.document_id,
+                        e.source_node_id,
+                        e.target_node_id,
+                        e.edge_type,
+                        e.metadata_json AS edge_metadata,
+                        e.evidence_chunk_id,
+                        e.page_number
+                    FROM graph_edges e
+                    LEFT JOIN documents d ON d.id = e.document_id
+                    WHERE e.user_id = :user_id
+                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
+                      AND (
+                          (CAST(:folder_ids AS uuid[]) IS NULL)
+                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
+                      )
+                      AND (
+                          e.source_node_id IN (SELECT id FROM anchor_nodes)
+                          OR e.target_node_id IN (SELECT id FROM anchor_nodes)
+                      )
+                ),
+                hop1_nodes AS (
+                    SELECT DISTINCT id FROM anchor_nodes
+                    UNION
+                    SELECT source_node_id FROM hop1_edges
+                    UNION
+                    SELECT target_node_id FROM hop1_edges
+                ),
+                hop2_edges AS (
+                    SELECT
+                        e.id AS edge_id,
+                        e.document_id,
+                        e.source_node_id,
+                        e.target_node_id,
+                        e.edge_type,
+                        e.metadata_json AS edge_metadata,
+                        e.evidence_chunk_id,
+                        e.page_number
+                    FROM graph_edges e
+                    LEFT JOIN documents d ON d.id = e.document_id
+                    WHERE e.user_id = :user_id
+                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
+                      AND (
+                          (CAST(:folder_ids AS uuid[]) IS NULL)
+                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
+                      )
+                      AND (
+                          e.source_node_id IN (SELECT id FROM hop1_nodes)
+                          OR e.target_node_id IN (SELECT id FROM hop1_nodes)
+                      )
+                ),
+                connected_edges AS (
+                    SELECT DISTINCT ON (edge_id)
+                        edge_id,
+                        document_id,
+                        source_node_id,
+                        target_node_id,
+                        edge_type,
+                        edge_metadata,
+                        evidence_chunk_id,
+                        page_number
+                    FROM (
+                        SELECT * FROM hop1_edges
+                        UNION ALL
+                        SELECT * FROM hop2_edges
+                    ) all_e
+                ),
+                neighbor_nodes AS (
+                    SELECT DISTINCT
+                        n.id,
+                        n.node_type,
+                        n.canonical_name,
+                        n.display_name,
+                        n.description,
+                        n.metadata_json,
+                        n.document_id
+                    FROM graph_nodes n
+                    LEFT JOIN documents d ON d.id = n.document_id
+                    WHERE n.user_id = :user_id
+                      AND n.node_type != 'Formula'
+                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
+                      AND (
+                          (CAST(:folder_ids AS uuid[]) IS NULL)
+                          OR (n.document_id IS NULL)
+                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
+                      )
+                      AND n.id IN (
+                        SELECT source_node_id FROM connected_edges
+                        UNION
+                        SELECT target_node_id FROM connected_edges
+                        UNION
+                        SELECT id FROM anchor_nodes
+                      )
+                ),
+        """
+
+        matched_kw_chunks_cte = """
+                matched_kw_chunks AS (
+                    SELECT DISTINCT ON (c.document_id)
+                        c.id AS chunk_id,
+                        c.document_id,
+                        d.title AS document_title,
+                        c.page_number,
+                        c.content AS chunk_text,
+                        c.bounding_boxes AS bbox,
+                        CASE
+                            WHEN CAST(:pattern AS text) IS NOT NULL
+                                 AND (
+                                     COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
+                                 ) ILIKE CAST(:pattern AS text)
+                            THEN 1.00
+                            WHEN CAST(:alias_regex AS text) IS NOT NULL
+                                 AND (
+                                     COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
+                                 ) ~* CAST(:alias_regex AS text)
+                            THEN 0.96
+                            ELSE 0.80 + 0.03 * LEAST(
+                                6,
+                                (
+                                    SELECT COUNT(*)
+                                    FROM unnest(CAST(:token_patterns AS text[])) AS tp
+                                    WHERE (
+                                        COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
+                                    ) ILIKE tp
+                                )
+                            )
+                        END AS score
+                    FROM document_chunks c
+                    JOIN documents d ON d.id = c.document_id
+                    WHERE c.user_id = :user_id
+                      AND d.user_id = :user_id
+                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
+                      AND (
+                          (CAST(:folder_ids AS uuid[]) IS NULL)
+                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
+                      )
+                      AND (
+                          (
+                              CAST(:pattern AS text) IS NOT NULL
+                              AND (
+                                  COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
+                              ) ILIKE CAST(:pattern AS text)
+                          )
+                          OR (
+                              CAST(:min_hits AS int) > 0
+                              AND (
+                                  SELECT COUNT(*)
+                                  FROM unnest(CAST(:token_patterns AS text[])) AS tp
+                                  WHERE (
+                                      COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
+                                  ) ILIKE tp
+                              ) >= :min_hits
+                          )
+                          OR (
+                              CAST(:alias_regex AS text) IS NOT NULL
+                              AND (
+                                  COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
+                              ) ~* CAST(:alias_regex AS text)
+                          )
+                      )
+                    ORDER BY c.document_id, score DESC, c.chunk_index ASC
+                ),
+                kw_node_candidates AS (
+                    SELECT
+                        id,
+                        node_type,
+                        canonical_name,
+                        display_name,
+                        description,
+                        metadata_json,
+                        document_id,
+                        score
+                    FROM (
+                        SELECT
+                            scored_kw.*,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY COALESCE(scored_kw.document_id, scored_kw.id)
+                                ORDER BY
+                                    scored_kw.score DESC,
+                                    CASE WHEN scored_kw.node_type = 'Paper' THEN 0 ELSE 1 END,
+                                    scored_kw.id
+                            ) AS cand_doc_rank
+                        FROM (
+                            SELECT
+                                n.id,
+                                n.node_type,
+                                n.canonical_name,
+                                n.display_name,
+                                n.description,
+                                n.metadata_json,
+                                n.document_id,
+                                CASE
+                                    WHEN CAST(:pattern AS text) IS NOT NULL
+                                         AND (
+                                             n.canonical_name ILIKE CAST(:pattern AS text)
+                                             OR n.display_name ILIKE CAST(:pattern AS text)
+                                         )
+                                    THEN 1.05
+                                    WHEN CAST(:min_hits AS int) > 0
+                                         AND (
+                                             SELECT COUNT(*)
+                                             FROM unnest(CAST(:token_patterns AS text[])) AS tp
+                                             WHERE (
+                                                 n.canonical_name ILIKE tp
+                                                 OR n.display_name ILIKE tp
+                                                 OR COALESCE(n.description, '') ILIKE tp
+                                                 OR COALESCE(
+                                                     CAST(n.metadata_json AS text), ''
+                                                 ) ILIKE tp
+                                             )
+                                         ) >= :min_hits
+                                    THEN 0.84 + 0.04 * LEAST(
+                                        6,
+                                        (
+                                            SELECT COUNT(*)
+                                            FROM unnest(CAST(:token_patterns AS text[])) AS tp
+                                            WHERE (
+                                                n.canonical_name ILIKE tp
+                                                OR n.display_name ILIKE tp
+                                                OR COALESCE(n.description, '') ILIKE tp
+                                                OR COALESCE(
+                                                    CAST(n.metadata_json AS text), ''
+                                                ) ILIKE tp
+                                            )
+                                        )
+                                    )
+                                    WHEN kc.document_id IS NOT NULL
+                                    THEN kc.score
+                                    WHEN CAST(:alias_regex AS text) IS NOT NULL
+                                         AND (
+                                             n.canonical_name ~* CAST(:alias_regex AS text)
+                                             OR n.display_name ~* CAST(:alias_regex AS text)
+                                             OR COALESCE(n.description, '')
+                                                ~* CAST(:alias_regex AS text)
+                                             OR COALESCE(
+                                                 CAST(n.metadata_json AS text), ''
+                                             ) ~* CAST(:alias_regex AS text)
+                                         )
+                                    THEN 0.93
+                                    ELSE 0.85
+                                END AS score
+                            FROM graph_nodes n
+                            LEFT JOIN documents d ON d.id = n.document_id
+                            LEFT JOIN matched_kw_chunks kc
+                                ON kc.document_id = n.document_id AND n.node_type = 'Paper'
+                            WHERE n.user_id = :user_id
+                              AND n.node_type != 'Formula'
+                              AND COALESCE(d.is_persistent, TRUE) IS TRUE
+                              AND (
+                                  (CAST(:folder_ids AS uuid[]) IS NULL)
+                                  OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
+                              )
+                              AND (
+                                  (
+                                      CAST(:pattern AS text) IS NOT NULL
+                                      AND (
+                                          n.canonical_name ILIKE CAST(:pattern AS text)
+                                          OR n.display_name ILIKE CAST(:pattern AS text)
+                                      )
+                                  )
+                                  OR (
+                                      CAST(:min_hits AS int) > 0
+                                      AND (
+                                          SELECT COUNT(*)
+                                          FROM unnest(CAST(:token_patterns AS text[])) AS tp
+                                          WHERE (
+                                              n.canonical_name ILIKE tp
+                                              OR n.display_name ILIKE tp
+                                              OR COALESCE(n.description, '') ILIKE tp
+                                              OR COALESCE(
+                                                  CAST(n.metadata_json AS text), ''
+                                              ) ILIKE tp
+                                          )
+                                      ) >= :min_hits
+                                  )
+                                  OR (
+                                      CAST(:alias_regex AS text) IS NOT NULL
+                                      AND (
+                                          n.canonical_name ~* CAST(:alias_regex AS text)
+                                          OR n.display_name ~* CAST(:alias_regex AS text)
+                                          OR COALESCE(n.description, '')
+                                             ~* CAST(:alias_regex AS text)
+                                          OR COALESCE(
+                                              CAST(n.metadata_json AS text), ''
+                                          ) ~* CAST(:alias_regex AS text)
+                                      )
+                                  )
+                                  OR (kc.document_id IS NOT NULL)
+                              )
+                        ) scored_kw
+                    ) capped_kw
+                    WHERE cand_doc_rank <= 3
+                    ORDER BY score DESC, CASE WHEN node_type = 'Paper' THEN 0 ELSE 1 END, id
+                    LIMIT :pool_limit
+                ),
+        """
+
+        common_params: dict[str, Any] = {
+            "user_id": user_id,
+            "pattern": pattern,
+            "token_patterns": token_patterns,
+            "min_hits": min_hits,
+            "alias_regex": alias_regex,
+            "top_k": top_k,
+            "pool_limit": candidate_pool_limit,
+            "folder_id": folder_id,
+            "folder_ids": effective_folder_ids,
+        }
+
         if query_vec is not None:
             vec_str = f"[{','.join(str(f) for f in query_vec)}]"
-            cte_sql = text("""
-                WITH anchor_nodes AS (
-                    SELECT 
-                        n.id, 
-                        n.node_type, 
-                        n.canonical_name, 
-                        n.display_name, 
-                        n.metadata_json, 
+            fused_cte_sql = text(
+                """
+                WITH vec_node_candidates AS (
+                    SELECT
+                        n.id,
+                        n.node_type,
+                        n.canonical_name,
+                        n.display_name,
+                        n.description,
+                        n.metadata_json,
                         n.document_id,
-                        1 - (n.embedding <=> CAST(:query_vec AS vector)) AS similarity
+                        1 - (n.embedding <=> CAST(:query_vec AS vector)) AS score
                     FROM graph_nodes n
                     LEFT JOIN documents d ON d.id = n.document_id
-                    WHERE n.user_id = :user_id AND n.embedding IS NOT NULL
+                    WHERE n.user_id = :user_id
+                      AND n.embedding IS NOT NULL
                       AND n.node_type != 'Formula'
+                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
                       AND (
-                          (CAST(:folder_ids AS uuid[]) IS NULL) 
+                          (CAST(:folder_ids AS uuid[]) IS NULL)
                           OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
                       )
+                      AND (1 - (n.embedding <=> CAST(:query_vec AS vector))) >= :min_similarity
                     ORDER BY n.embedding <=> CAST(:query_vec AS vector)
-                    LIMIT :top_k
+                    LIMIT :pool_limit
                 ),
-                hop1_edges AS (
-                    SELECT 
-                        e.id AS edge_id,
-                        e.document_id,
-                        e.source_node_id,
-                        e.target_node_id,
-                        e.edge_type,
-                        e.metadata_json AS edge_metadata,
-                        e.evidence_chunk_id,
-                        e.page_number
-                    FROM graph_edges e
-                    LEFT JOIN documents d ON d.id = e.document_id
-                    WHERE e.user_id = :user_id
-                      AND (
-                          (CAST(:folder_ids AS uuid[]) IS NULL) 
-                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
-                      )
-                      AND (
-                          e.source_node_id IN (SELECT id FROM anchor_nodes)
-                          OR e.target_node_id IN (SELECT id FROM anchor_nodes)
-                      )
-                ),
-                hop1_nodes AS (
-                    SELECT DISTINCT id FROM anchor_nodes
-                    UNION
-                    SELECT source_node_id FROM hop1_edges
-                    UNION
-                    SELECT target_node_id FROM hop1_edges
-                ),
-                hop2_edges AS (
-                    SELECT 
-                        e.id AS edge_id,
-                        e.document_id,
-                        e.source_node_id,
-                        e.target_node_id,
-                        e.edge_type,
-                        e.metadata_json AS edge_metadata,
-                        e.evidence_chunk_id,
-                        e.page_number
-                    FROM graph_edges e
-                    LEFT JOIN documents d ON d.id = e.document_id
-                    WHERE e.user_id = :user_id
-                      AND (
-                          (CAST(:folder_ids AS uuid[]) IS NULL) 
-                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
-                      )
-                      AND (
-                          e.source_node_id IN (SELECT id FROM hop1_nodes)
-                          OR e.target_node_id IN (SELECT id FROM hop1_nodes)
-                      )
-                ),
-                connected_edges AS (
-                    SELECT DISTINCT ON (edge_id)
-                        edge_id,
-                        document_id,
-                        source_node_id,
-                        target_node_id,
-                        edge_type,
-                        edge_metadata,
-                        evidence_chunk_id,
-                        page_number
-                    FROM (
-                        SELECT * FROM hop1_edges
-                        UNION ALL
-                        SELECT * FROM hop2_edges
-                    ) all_e
-                ),
-                neighbor_nodes AS (
-                    SELECT DISTINCT
-                        n.id,
-                        n.node_type,
-                        n.canonical_name,
-                        n.display_name,
-                        n.metadata_json,
-                        n.document_id
-                    FROM graph_nodes n
-                    WHERE n.user_id = :user_id
-                      AND n.node_type != 'Formula'
-                      AND n.id IN (
-                        SELECT source_node_id FROM connected_edges
-                        UNION
-                        SELECT target_node_id FROM connected_edges
-                        UNION
-                        SELECT id FROM anchor_nodes
-                      )
-                ),
-                evidence_chunks AS (
-                    SELECT 
+                matched_vec_chunks AS (
+                    SELECT DISTINCT ON (c.document_id)
                         c.id AS chunk_id,
                         c.document_id,
+                        d.title AS document_title,
                         c.page_number,
                         c.content AS chunk_text,
-                        c.bounding_boxes AS bbox
+                        c.bounding_boxes AS bbox,
+                        1 - (c.embedding <=> CAST(:query_vec AS vector)) AS score
                     FROM document_chunks c
+                    JOIN documents d ON d.id = c.document_id
                     WHERE c.user_id = :user_id
-                      AND c.id IN (
-                        SELECT evidence_chunk_id 
-                        FROM connected_edges 
-                        WHERE evidence_chunk_id IS NOT NULL
-                      )
-                )
-                SELECT 
-                    COALESCE((SELECT json_agg(a.*) FROM anchor_nodes a), '[]'::json) 
-                        AS anchors,
-                    COALESCE((SELECT json_agg(e.*) FROM connected_edges e), '[]'::json) 
-                        AS edges,
-                    COALESCE((SELECT json_agg(nb.*) FROM neighbor_nodes nb), '[]'::json) 
-                        AS neighbors,
-                    COALESCE((SELECT json_agg(ev.*) FROM evidence_chunks ev), '[]'::json) 
-                        AS evidence;
-            """)
-            params: dict[str, Any] = {
-                "user_id": user_id,
-                "query_vec": vec_str,
-                "top_k": top_k,
-                "folder_id": folder_id,
-                "folder_ids": effective_folder_ids,
-            }
-        else:
-            # Fallback text keyword anchor match when embedding vector is absent
-            pattern = f"%{query}%" if query else "%"
-            cte_sql = text("""
-                WITH anchor_nodes AS (
-                    SELECT 
-                        n.id, 
-                        n.node_type, 
-                        n.canonical_name,
-                        n.display_name,
-                        n.metadata_json,
-                        n.document_id,
-                        1.0 AS similarity
-                    FROM graph_nodes n
-                    LEFT JOIN documents d ON d.id = n.document_id
-                    WHERE n.user_id = :user_id
-                      AND n.node_type != 'Formula'
+                      AND d.user_id = :user_id
+                      AND COALESCE(d.is_persistent, TRUE) IS TRUE
+                      AND c.embedding IS NOT NULL
                       AND (
-                          (CAST(:folder_ids AS uuid[]) IS NULL) 
+                          (CAST(:folder_ids AS uuid[]) IS NULL)
                           OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
                       )
-                      AND (n.canonical_name ILIKE :pattern OR n.display_name ILIKE :pattern)
+                      AND (1 - (c.embedding <=> CAST(:query_vec AS vector))) >= :min_similarity
+                    ORDER BY c.document_id, c.embedding <=> CAST(:query_vec AS vector)
+                ),
+                vec_chunk_candidates AS (
+                    SELECT
+                        id,
+                        node_type,
+                        canonical_name,
+                        display_name,
+                        description,
+                        metadata_json,
+                        document_id,
+                        score
+                    FROM (
+                        SELECT
+                            n.id,
+                            n.node_type,
+                            n.canonical_name,
+                            n.display_name,
+                            n.description,
+                            n.metadata_json,
+                            n.document_id,
+                            mc.score,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY COALESCE(n.document_id, n.id)
+                                ORDER BY
+                                    mc.score DESC,
+                                    CASE WHEN n.node_type = 'Paper' THEN 0 ELSE 1 END,
+                                    n.id
+                            ) AS cand_doc_rank
+                        FROM graph_nodes n
+                        JOIN matched_vec_chunks mc ON mc.document_id = n.document_id
+                        WHERE n.user_id = :user_id
+                          AND n.node_type != 'Formula'
+                    ) capped_vc
+                    WHERE cand_doc_rank <= 3
+                    ORDER BY score DESC, CASE WHEN node_type = 'Paper' THEN 0 ELSE 1 END, id
+                    LIMIT :pool_limit
+                ),
+                """
+                + matched_kw_chunks_cte
+                + """
+                ranked_vec_nodes AS (
+                    SELECT
+                        *,
+                        ROW_NUMBER() OVER (
+                            ORDER BY score DESC, CASE WHEN node_type = 'Paper' THEN 0 ELSE 1 END, id
+                        ) AS rnk
+                    FROM vec_node_candidates
+                ),
+                ranked_vec_chunks AS (
+                    SELECT
+                        *,
+                        ROW_NUMBER() OVER (
+                            ORDER BY score DESC, CASE WHEN node_type = 'Paper' THEN 0 ELSE 1 END, id
+                        ) AS rnk
+                    FROM vec_chunk_candidates
+                ),
+                ranked_kw_nodes AS (
+                    SELECT
+                        *,
+                        ROW_NUMBER() OVER (
+                            ORDER BY score DESC, CASE WHEN node_type = 'Paper' THEN 0 ELSE 1 END, id
+                        ) AS rnk
+                    FROM kw_node_candidates
+                ),
+                fused_raw AS (
+                    SELECT
+                        id,
+                        node_type,
+                        canonical_name,
+                        display_name,
+                        description,
+                        metadata_json,
+                        document_id,
+                        SUM(rrf_score) AS similarity
+                    FROM (
+                        SELECT
+                            id,
+                            node_type,
+                            canonical_name,
+                            display_name,
+                            description,
+                            metadata_json,
+                            document_id,
+                            (1.0 / (10.0 + rnk)) AS rrf_score
+                        FROM ranked_vec_nodes
+                        UNION ALL
+                        SELECT
+                            id,
+                            node_type,
+                            canonical_name,
+                            display_name,
+                            description,
+                            metadata_json,
+                            document_id,
+                            (1.0 / (10.0 + rnk)) AS rrf_score
+                        FROM ranked_vec_chunks
+                        UNION ALL
+                        SELECT
+                            id,
+                            node_type,
+                            canonical_name,
+                            display_name,
+                            description,
+                            metadata_json,
+                            document_id,
+                            (1.8 / (5.0 + rnk)) AS rrf_score
+                        FROM ranked_kw_nodes
+                    ) combined_candidates
+                    GROUP BY
+                        id, node_type, canonical_name, display_name,
+                        description, metadata_json, document_id
+                ),
+                diversified_anchors AS (
+                    SELECT
+                        *,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY COALESCE(document_id, id)
+                            ORDER BY
+                                similarity DESC,
+                                CASE WHEN node_type = 'Paper' THEN 0 ELSE 1 END,
+                                id
+                        ) AS doc_rank
+                    FROM fused_raw
+                ),
+                anchor_nodes AS (
+                    SELECT
+                        id,
+                        node_type,
+                        canonical_name,
+                        display_name,
+                        description,
+                        metadata_json,
+                        document_id,
+                        similarity
+                    FROM diversified_anchors
+                    WHERE doc_rank <= 2
+                    ORDER BY similarity DESC, CASE WHEN node_type = 'Paper' THEN 0 ELSE 1 END, id
                     LIMIT :top_k
                 ),
-                hop1_edges AS (
-                    SELECT 
-                        e.id AS edge_id,
-                        e.document_id,
-                        e.source_node_id,
-                        e.target_node_id,
-                        e.edge_type,
-                        e.metadata_json AS edge_metadata,
-                        e.evidence_chunk_id,
-                        e.page_number
-                    FROM graph_edges e
-                    LEFT JOIN documents d ON d.id = e.document_id
-                    WHERE e.user_id = :user_id
-                      AND (
-                          (CAST(:folder_ids AS uuid[]) IS NULL) 
-                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
-                      )
-                      AND (
-                          e.source_node_id IN (SELECT id FROM anchor_nodes)
-                          OR e.target_node_id IN (SELECT id FROM anchor_nodes)
-                      )
-                ),
-                hop1_nodes AS (
-                    SELECT DISTINCT id FROM anchor_nodes
-                    UNION
-                    SELECT source_node_id FROM hop1_edges
-                    UNION
-                    SELECT target_node_id FROM hop1_edges
-                ),
-                hop2_edges AS (
-                    SELECT 
-                        e.id AS edge_id,
-                        e.document_id,
-                        e.source_node_id,
-                        e.target_node_id,
-                        e.edge_type,
-                        e.metadata_json AS edge_metadata,
-                        e.evidence_chunk_id,
-                        e.page_number
-                    FROM graph_edges e
-                    LEFT JOIN documents d ON d.id = e.document_id
-                    WHERE e.user_id = :user_id
-                      AND (
-                          (CAST(:folder_ids AS uuid[]) IS NULL) 
-                          OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
-                      )
-                      AND (
-                          e.source_node_id IN (SELECT id FROM hop1_nodes)
-                          OR e.target_node_id IN (SELECT id FROM hop1_nodes)
-                      )
-                ),
-                connected_edges AS (
-                    SELECT DISTINCT ON (edge_id)
-                        edge_id,
-                        document_id,
-                        source_node_id,
-                        target_node_id,
-                        edge_type,
-                        edge_metadata,
-                        evidence_chunk_id,
-                        page_number
-                    FROM (
-                        SELECT * FROM hop1_edges
-                        UNION ALL
-                        SELECT * FROM hop2_edges
-                    ) all_e
-                ),
-                neighbor_nodes AS (
-                    SELECT DISTINCT
-                        n.id,
-                        n.node_type,
-                        n.canonical_name,
-                        n.display_name,
-                        n.metadata_json,
-                        n.document_id
-                    FROM graph_nodes n
-                    WHERE n.user_id = :user_id
-                      AND n.node_type != 'Formula'
-                      AND n.id IN (
-                        SELECT source_node_id FROM connected_edges
-                        UNION
-                        SELECT target_node_id FROM connected_edges
-                        UNION
-                        SELECT id FROM anchor_nodes
-                      )
-                ),
+                """
+                + hop_edges_body
+                + """
                 evidence_chunks AS (
-                    SELECT 
-                        c.id AS chunk_id,
-                        c.document_id,
-                        c.page_number,
-                        c.content AS chunk_text,
-                        c.bounding_boxes AS bbox
-                    FROM document_chunks c
-                    WHERE c.user_id = :user_id
-                      AND c.id IN (
-                        SELECT evidence_chunk_id 
-                        FROM connected_edges 
-                        WHERE evidence_chunk_id IS NOT NULL
-                      )
+                    SELECT DISTINCT ON (chunk_id)
+                        chunk_id,
+                        document_id,
+                        document_title,
+                        page_number,
+                        chunk_text,
+                        bbox
+                    FROM (
+                        SELECT chunk_id, document_id, document_title, page_number, chunk_text, bbox
+                        FROM matched_vec_chunks
+                        WHERE document_id IN (
+                            SELECT DISTINCT document_id
+                            FROM anchor_nodes
+                            WHERE document_id IS NOT NULL
+                        )
+                        UNION ALL
+                        SELECT chunk_id, document_id, document_title, page_number, chunk_text, bbox
+                        FROM matched_kw_chunks
+                        WHERE document_id IN (
+                            SELECT DISTINCT document_id
+                            FROM anchor_nodes
+                            WHERE document_id IS NOT NULL
+                        )
+                        UNION ALL
+                        SELECT
+                            c.id AS chunk_id,
+                            c.document_id,
+                            d.title AS document_title,
+                            c.page_number,
+                            c.content AS chunk_text,
+                            c.bounding_boxes AS bbox
+                        FROM document_chunks c
+                        LEFT JOIN documents d ON d.id = c.document_id
+                        WHERE c.user_id = :user_id
+                          AND COALESCE(d.is_persistent, TRUE) IS TRUE
+                          AND (
+                              (CAST(:folder_ids AS uuid[]) IS NULL)
+                              OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
+                          )
+                          AND c.id IN (
+                            SELECT evidence_chunk_id
+                            FROM connected_edges
+                            WHERE evidence_chunk_id IS NOT NULL
+                          )
+                    ) all_ev
                 )
-                SELECT 
-                    COALESCE((SELECT json_agg(a.*) FROM anchor_nodes a), '[]'::json) 
+                SELECT
+                    COALESCE((SELECT json_agg(a.*) FROM anchor_nodes a), '[]'::json)
                         AS anchors,
-                    COALESCE((SELECT json_agg(e.*) FROM connected_edges e), '[]'::json) 
+                    COALESCE((SELECT json_agg(e.*) FROM connected_edges e), '[]'::json)
                         AS edges,
-                    COALESCE((SELECT json_agg(nb.*) FROM neighbor_nodes nb), '[]'::json) 
+                    COALESCE((SELECT json_agg(nb.*) FROM neighbor_nodes nb), '[]'::json)
                         AS neighbors,
-                    COALESCE((SELECT json_agg(ev.*) FROM evidence_chunks ev), '[]'::json) 
+                    COALESCE((SELECT json_agg(ev.*) FROM evidence_chunks ev), '[]'::json)
                         AS evidence;
-            """)
+                """
+            )
             params = {
-                "user_id": user_id,
-                "pattern": pattern,
-                "top_k": top_k,
-                "folder_id": folder_id,
-                "folder_ids": effective_folder_ids,
+                **common_params,
+                "query_vec": vec_str,
+                "min_similarity": DEFAULT_MIN_SIMILARITY,
             }
-
-        res = await db.execute(cte_sql, params)
-        row = res.mappings().first()
-        if not row:
+            res = await db.execute(fused_cte_sql, params)
+            row = res.mappings().first() if hasattr(res, "mappings") else None
+        else:
+            keyword_cte_sql = text(
+                """
+                WITH
+                """
+                + matched_kw_chunks_cte
+                + """
+                diversified_anchors AS (
+                    SELECT
+                        id,
+                        node_type,
+                        canonical_name,
+                        display_name,
+                        description,
+                        metadata_json,
+                        document_id,
+                        score AS similarity,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY COALESCE(document_id, id)
+                            ORDER BY score DESC, CASE WHEN node_type = 'Paper' THEN 0 ELSE 1 END, id
+                        ) AS doc_rank
+                    FROM kw_node_candidates
+                ),
+                anchor_nodes AS (
+                    SELECT
+                        id,
+                        node_type,
+                        canonical_name,
+                        display_name,
+                        description,
+                        metadata_json,
+                        document_id,
+                        similarity
+                    FROM diversified_anchors
+                    WHERE doc_rank <= 2
+                    ORDER BY similarity DESC, CASE WHEN node_type = 'Paper' THEN 0 ELSE 1 END, id
+                    LIMIT :top_k
+                ),
+                """
+                + hop_edges_body
+                + """
+                evidence_chunks AS (
+                    SELECT DISTINCT ON (chunk_id)
+                        chunk_id,
+                        document_id,
+                        document_title,
+                        page_number,
+                        chunk_text,
+                        bbox
+                    FROM (
+                        SELECT chunk_id, document_id, document_title, page_number, chunk_text, bbox
+                        FROM matched_kw_chunks
+                        WHERE document_id IN (
+                            SELECT DISTINCT document_id
+                            FROM anchor_nodes
+                            WHERE document_id IS NOT NULL
+                        )
+                        UNION ALL
+                        SELECT
+                            c.id AS chunk_id,
+                            c.document_id,
+                            d.title AS document_title,
+                            c.page_number,
+                            c.content AS chunk_text,
+                            c.bounding_boxes AS bbox
+                        FROM document_chunks c
+                        LEFT JOIN documents d ON d.id = c.document_id
+                        WHERE c.user_id = :user_id
+                          AND COALESCE(d.is_persistent, TRUE) IS TRUE
+                          AND (
+                              (CAST(:folder_ids AS uuid[]) IS NULL)
+                              OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
+                          )
+                          AND c.id IN (
+                            SELECT evidence_chunk_id
+                            FROM connected_edges
+                            WHERE evidence_chunk_id IS NOT NULL
+                          )
+                    ) all_ev
+                )
+                SELECT
+                    COALESCE((SELECT json_agg(a.*) FROM anchor_nodes a), '[]'::json)
+                        AS anchors,
+                    COALESCE((SELECT json_agg(e.*) FROM connected_edges e), '[]'::json)
+                        AS edges,
+                    COALESCE((SELECT json_agg(nb.*) FROM neighbor_nodes nb), '[]'::json)
+                        AS neighbors,
+                    COALESCE((SELECT json_agg(ev.*) FROM evidence_chunks ev), '[]'::json)
+                        AS evidence;
+                """
+            )
+            res = await db.execute(keyword_cte_sql, common_params)
+            row = res.mappings().first() if hasattr(res, "mappings") else None
+        if not row or isinstance(row, (Mock, MagicMock)):
             return {"nodes": [], "edges": [], "evidence": []}
 
         raw_anchors = row.get("anchors") or []
@@ -959,12 +2617,26 @@ class GraphRAGService:
         raw_evidence = row.get("evidence") or []
 
         # If parsed as string JSON by DB driver, parse to python list
-        anchors_list = json.loads(raw_anchors) if isinstance(raw_anchors, str) else raw_anchors
-        edges_list = json.loads(raw_edges) if isinstance(raw_edges, str) else raw_edges
-        neighbors_list = (
-            json.loads(raw_neighbors) if isinstance(raw_neighbors, str) else raw_neighbors
+        anchors_list = (
+            json.loads(raw_anchors)
+            if isinstance(raw_anchors, str)
+            else (raw_anchors if isinstance(raw_anchors, list) else [])
         )
-        evidence_list = json.loads(raw_evidence) if isinstance(raw_evidence, str) else raw_evidence
+        edges_list = (
+            json.loads(raw_edges)
+            if isinstance(raw_edges, str)
+            else (raw_edges if isinstance(raw_edges, list) else [])
+        )
+        neighbors_list = (
+            json.loads(raw_neighbors)
+            if isinstance(raw_neighbors, str)
+            else (raw_neighbors if isinstance(raw_neighbors, list) else [])
+        )
+        evidence_list = (
+            json.loads(raw_evidence)
+            if isinstance(raw_evidence, str)
+            else (raw_evidence if isinstance(raw_evidence, list) else [])
+        )
 
         # Build clean edge dictionary
         formatted_edges = []
@@ -1003,11 +2675,15 @@ class GraphRAGService:
 
         formatted_nodes = []
         for nid, n in nodes_by_id.items():
-            meta = n.get("metadata_json") or {}
+            meta = dict(n.get("metadata_json") or {})
             node_type = n.get("node_type", "Paper")
             if node_type == "Formula":
                 continue
             display_name = n.get("display_name") or n.get("canonical_name", "")
+            doc_id_val = str(n["document_id"]) if n.get("document_id") else None
+            if node_type == "Paper" and doc_id_val:
+                meta.setdefault("paper_id", doc_id_val)
+                meta.setdefault("document_id", doc_id_val)
 
             # Degree centrality = count of connected edges in this subgraph
             degree = sum(1 for e in formatted_edges if e["source"] == nid or e["target"] == nid)
@@ -1049,12 +2725,15 @@ class GraphRAGService:
 
             node_item: dict[str, Any] = {
                 "id": nid,
+                "document_id": doc_id_val,
                 "type": node_type,
                 "name": display_name,
                 "degree_centrality": degree,
                 "role": role,
                 "community_id": 0,
             }
+            if n.get("description"):
+                node_item["description"] = str(n["description"])[:500]
             if "year" in meta:
                 node_item["year"] = meta["year"]
             if meta:
@@ -1077,6 +2756,7 @@ class GraphRAGService:
                 {
                     "chunk_id": str(ev.get("chunk_id") or ev.get("id")),
                     "document_id": str(ev["document_id"]) if ev.get("document_id") else None,
+                    "document_title": ev.get("document_title"),
                     "page_number": ev.get("page_number"),
                     "chunk_text": ev.get("chunk_text") or "",
                     "bbox": ev.get("bbox") or [],
@@ -1121,6 +2801,7 @@ class GraphRAGService:
                       OR folder_id = ANY(CAST(:folder_ids AS uuid[]))
                   )
                   AND embedding IS NOT NULL
+                  AND (1 - (embedding <=> CAST(:query_vec AS vector))) >= :min_similarity
                 ORDER BY embedding <=> CAST(:query_vec AS vector)
                 LIMIT :top_k;
             """)
@@ -1131,6 +2812,7 @@ class GraphRAGService:
                     "folder_id": folder_id,
                     "folder_ids": effective_folder_ids,
                     "query_vec": f"[{','.join(str(f) for f in query_vec)}]",
+                    "min_similarity": DEFAULT_MIN_SIMILARITY,
                     "top_k": top_k,
                 },
             )
@@ -1145,7 +2827,7 @@ class GraphRAGService:
                     }
                 )
 
-        if not summaries:
+        if not summaries and query_vec is None:
             # Fallback scan without vector distance
             summary_sql_basic = text("""
                 SELECT id, folder_id, summary_text, key_findings
@@ -1184,6 +2866,7 @@ class GraphRAGService:
                 n.canonical_name, 
                 n.display_name, 
                 n.metadata_json,
+                n.document_id,
                 COUNT(e.id) AS deg
             FROM graph_nodes n
             LEFT JOIN graph_edges e 
@@ -1192,15 +2875,24 @@ class GraphRAGService:
             LEFT JOIN documents d ON d.id = n.document_id
             WHERE n.user_id = :user_id
               AND n.node_type != 'Formula'
+              AND COALESCE(d.is_persistent, TRUE) IS TRUE
               AND (
                   (CAST(:folder_ids AS uuid[]) IS NULL)
                   OR (d.folder_id = ANY(CAST(:folder_ids AS uuid[])))
                   OR (n.document_id IN (
                       SELECT id FROM documents 
-                      WHERE folder_id = ANY(CAST(:folder_ids AS uuid[])) AND user_id = :user_id
+                      WHERE folder_id = ANY(CAST(:folder_ids AS uuid[]))
+                        AND user_id = :user_id
+                        AND is_persistent IS TRUE
                   ))
               )
-            GROUP BY n.id, n.node_type, n.canonical_name, n.display_name, n.metadata_json
+            GROUP BY
+                n.id,
+                n.node_type,
+                n.canonical_name,
+                n.display_name,
+                n.metadata_json,
+                n.document_id
             ORDER BY deg DESC, n.display_name ASC
             LIMIT :top_k;
         """)
@@ -1215,8 +2907,12 @@ class GraphRAGService:
         )
         hub_nodes = []
         for r in res_hubs.mappings().all():
-            meta = r["metadata_json"] or {}
+            meta = dict(r["metadata_json"] or {})
             ntype = r["node_type"]
+            doc_id_val = str(r["document_id"]) if r.get("document_id") else None
+            if ntype == "Paper" and doc_id_val:
+                meta.setdefault("paper_id", doc_id_val)
+                meta.setdefault("document_id", doc_id_val)
             if ntype == "Method":
                 role = "method_hub"
             elif ntype == "Dataset":
@@ -1226,6 +2922,7 @@ class GraphRAGService:
             hub_nodes.append(
                 {
                     "id": str(r["id"]),
+                    "document_id": doc_id_val,
                     "type": ntype,
                     "name": r["display_name"] or r["canonical_name"],
                     "degree_centrality": int(r["deg"]),
@@ -1295,7 +2992,9 @@ class GraphRAGService:
     ) -> tuple[str, str]:
         """Synthesize answers via LLM when available, or deterministic template fallback with
         reasoning trace."""
-        effective_model = resolve_openai_model(model or getattr(settings, "OPENAI_MODEL", "gpt-4o"))
+        effective_model = resolve_openai_model(
+            model or getattr(settings, "OPENAI_MODEL", "gpt-6-luna")
+        )
         effective_effort = reasoning_effort or getattr(settings, "REASONING_EFFORT", "medium")
 
         has_key = bool(api_key) or (

@@ -65,4 +65,36 @@ describe("DocumentTabBar 5-document cap invariant", () => {
     expect(closeBtn).toBeInTheDocument();
     expect(closeBtn.className).toContain("hover:text-rose-600");
   });
+
+  it("hides tab close buttons when only one document remains in the session", () => {
+    render(
+      <DocumentTabBar
+        documents={mockDocs.slice(0, 1)}
+        openDocumentIds={["doc-1"]}
+        activeDocumentId="doc-1"
+        onSelectDocument={vi.fn()}
+        onCloseDocument={vi.fn()}
+        onAddDocument={vi.fn()}
+      />
+    );
+    expect(screen.queryByLabelText(/Đóng tab/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("tab-paper-color-dot")).not.toBeInTheDocument();
+  });
+
+  it("renders matching tab-paper-color-dot badges only when 2 or more papers are open", () => {
+    render(
+      <DocumentTabBar
+        documents={mockDocs.slice(0, 2)}
+        openDocumentIds={["doc-1", "doc-2"]}
+        activeDocumentId="doc-1"
+        onSelectDocument={vi.fn()}
+        onCloseDocument={vi.fn()}
+        onAddDocument={vi.fn()}
+      />
+    );
+    const dots = screen.getAllByTestId("tab-paper-color-dot");
+    expect(dots).toHaveLength(2);
+    expect((dots[0] as HTMLElement).style.backgroundColor).toBe("rgb(204, 120, 92)");
+    expect((dots[1] as HTMLElement).style.backgroundColor).toBe("rgb(99, 102, 241)");
+  });
 });
