@@ -287,3 +287,129 @@ def test_socratic_system_prompt_enforces_headline_table_and_scope_disclosure() -
     assert "41.8" in prompt and "28.4" in prompt
     assert "single-model" in lower or "headline" in lower or "bảng thực nghiệm chính" in lower
     assert "không có trong" in lower or "not present" in lower or "không nằm trong" in lower
+
+
+@pytest.mark.asyncio
+async def test_multipaper_abstract_and_formula_queries_respect_hybrid_fetch_limit(
+    db_session: AsyncSession,
+) -> None:
+    """Multi-paper abstract and formula queries with default limit=8 must retain hybrid_fetch_limit (> 8) pre-rerank candidates."""
+    user = UserModel(
+        id=uuid4(),
+        email=f"read_limit_{uuid4().hex[:8]}@vnu.edu.vn",
+        hashed_password="pw",
+        full_name="Multi-Paper Limit Scholar",
+        role="scholar",
+        is_active=True,
+    )
+    db_session.add(user)
+    await db_session.flush()
+
+    session = ResearchSessionModel(
+        id=uuid4(),
+        user_id=user.id,
+        title="5-Paper Abstract & Formula Fetch Limit Test",
+        workspace_type="reading",
+    )
+    db_session.add(session)
+    await db_session.flush()
+
+    query_vec = [1.0, 0.0] + [0.0] * 1534
+    docs: list[DocumentModel] = []
+
+    for d_idx in range(5):
+        doc = DocumentModel(
+            id=uuid4(),
+            user_id=user.id,
+            filename=f"paper_{d_idx}.pdf",
+            title=f"Foundation Paper {d_idx}",
+            content_hash=f"limit_hash_{d_idx}_{uuid4().hex[:8]}",
+            file_size_bytes=4096,
+            status="ready",
+            is_persistent=True,
+            parsed_metadata={"abstract": f"Abstract of Foundation Paper {d_idx} on attention."},
+        )
+        db_session.add(doc)
+        await db_session.flush()
+        db_session.add(
+            SessionDocumentModel(
+                session_id=session.id,
+                document_id=doc.id,
+                display_order=d_idx,
+            )
+        )
+        chunks_txt = [
+            f"Abstract: Foundation Paper {d_idx} studies attention scaling and Equation (1).",
+            f"Equation (1): Attention(Q, K, V) = softmax(QK^T / sqrt(d_k))V in Paper {d_idx}.",
+            f"Section 3 methodology of Foundation Paper {d_idx} improves throughput.",
+            f"Table 2 results of Foundation Paper {d_idx} report 28.{d_idx} BLEU and 2.{d_idx}x speedup.",
+        ]
+        for c_idx, txt in enumerate(chunks_txt):
+            db_session.add(
+                DocumentChunkModel(
+                    id=uuid4(),
+                    user_id=user.id,
+                    document_id=doc.id,
+                    chunk_index=c_idx,
+                    page_number=c_idx + 1,
+                    content=txt,
+                    embedding=query_vec,
+                    bounding_boxes=[[0.1, 0.1, 0.9, 0.3, c_idx + 1]],
+                    token_count=20,
+                    content_tsv=func.to_tsvector("english", txt),
+                )
+            )
+        docs.append(doc)
+    await db_session.commit()
+
+    rerank_candidate_counts: list[int] = []
+
+    def _spy_rerank(query: str, candidates: list[dict], top_k: int = 5):
+        rerank_candidate_counts.append(len(candidates))
+        return ([{**c, "rerank_score": 0.9} for c in candidates], False)
+
+    svc = SessionChatService(db=db_session)
+    svc.embedding_service = SimpleNamespace(get_embedding=AsyncMock(return_value=query_vec))
+    svc.reranker_service = SimpleNamespace(rerank=_spy_rerank)
+
+    # 1. Abstract query with default limit=8
+    svc.rewrite_query_bundle = AsyncMock(
+        return_value=QueryRewriteBundle(
+            condensed_query="Summarize the abstract of all 5 papers",
+            english_query="abstract attention scaling Equation 1",
+            hyde_passage="Abstract summarizing attention scaling across papers.",
+        )
+    )
+    abs_chunks, abs_cits, abs_abstain = await svc.retrieve_and_prepare_context(
+        session_id=session.id,
+        user_id=user.id,
+        question="Summarize the abstract of all 5 papers",
+        target_doc_ids=[d.id for d in docs],
+        limit=8,
+    )
+    assert abs_abstain is False
+    assert rerank_candidate_counts[-1] > 8
+    assert len(abs_chunks) > 8
+    assert len(abs_cits) == len(abs_chunks)
+    assert len({str(c["document_id"]) for c in abs_chunks}) == 5
+
+    # 2. Formula query with default limit=8
+    svc.rewrite_query_bundle = AsyncMock(
+        return_value=QueryRewriteBundle(
+            condensed_query="Compare Equation (1) sqrt(d_k) across all 5 papers",
+            english_query="Equation 1 softmax sqrt d_k attention formula",
+            hyde_passage="Equation (1) computes softmax(QK^T / sqrt(d_k))V.",
+        )
+    )
+    eq_chunks, eq_cits, eq_abstain = await svc.retrieve_and_prepare_context(
+        session_id=session.id,
+        user_id=user.id,
+        question="Compare Equation (1) and sqrt(d_k) across all 5 papers",
+        target_doc_ids=[d.id for d in docs],
+        limit=8,
+    )
+    assert eq_abstain is False
+    assert rerank_candidate_counts[-1] > 8
+    assert len(eq_chunks) > 8
+    assert len(eq_cits) == len(eq_chunks)
+    assert len({str(c["document_id"]) for c in eq_chunks}) == 5

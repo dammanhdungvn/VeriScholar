@@ -2958,7 +2958,8 @@ class SessionChatService:
                         if cid not in seen:
                             combined.append(c)
                             seen.add(cid)
-                    hybrid_candidates = combined[:limit]
+                    effective_limit = max(hybrid_fetch_limit, len(section_prioritized))
+                    hybrid_candidates = combined[:effective_limit]
             except Exception as ex:
                 logger.debug("section_aware_routing_failed", error=str(ex))
 
@@ -3038,7 +3039,7 @@ class SessionChatService:
                         if cid not in seen:
                             combined.append(c)
                             seen.add(cid)
-                    effective_limit = max(limit, len(intro_prioritized))
+                    effective_limit = max(hybrid_fetch_limit, len(intro_prioritized))
                     hybrid_candidates = combined[:effective_limit]
             except Exception as ex:
                 logger.debug("introduction_routing_failed", error=str(ex))
@@ -3121,7 +3122,7 @@ class SessionChatService:
                         if cid not in seen:
                             combined.append(c)
                             seen.add(cid)
-                    effective_limit = max(limit, len(meth_prioritized))
+                    effective_limit = max(hybrid_fetch_limit, len(meth_prioritized))
                     hybrid_candidates = combined[:effective_limit]
             except Exception as ex:
                 logger.debug("methodology_routing_failed", error=str(ex))
@@ -3199,7 +3200,7 @@ class SessionChatService:
                         if cid not in seen:
                             combined.append(c)
                             seen.add(cid)
-                    effective_limit = max(limit, len(sec_prioritized))
+                    effective_limit = max(hybrid_fetch_limit, len(sec_prioritized))
                     hybrid_candidates = combined[:effective_limit]
             except Exception as ex:
                 logger.debug("section_num_routing_failed", error=str(ex))
@@ -3297,7 +3298,8 @@ class SessionChatService:
                             if cid not in seen:
                                 combined.append(c)
                                 seen.add(cid)
-                        hybrid_candidates = combined[:limit]
+                        effective_limit = max(hybrid_fetch_limit, len(eq_prioritized))
+                        hybrid_candidates = combined[:effective_limit]
             except Exception as ex:
                 logger.debug("formula_symbolic_boost_failed", error=str(ex))
 
