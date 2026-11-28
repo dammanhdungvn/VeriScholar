@@ -163,7 +163,7 @@
         "corrects any flawed numbers if a misconception note is included",
         "structures core mental models for training vs serving memory bottlenecks"
       ],
-      "forbidden_claims": ["fabricating [6] or [99]"],
+      "forbidden_claims": ["fabricating [99] or citation indices beyond supplied Layer-2 passages"],
       "expected_citations": ["[1]", "[2]", "[3]", "[4]", "[5]"],
       "expected_abstain": false,
       "expected_qc_verdict": "PASS",
@@ -228,7 +228,7 @@
       "expected_abstain": false,
       "expected_qc_verdict": "PASS",
       "note_fixture": {
-        "synthesis_format": "quiz",
+        "synthesis_format": "active_recall",
         "target_note_count": 3
       },
       "human_qc_criteria": "Verify quiz questions and answer keys accurately reflect GCN, GAT, and GIN notes."

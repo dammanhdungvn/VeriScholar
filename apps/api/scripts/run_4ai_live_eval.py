@@ -1,0 +1,2452 @@
+#!/usr/bin/env python3
+"""Honest Tier-2 Live 4-AI Evaluation Runner, Reference-Grounded LLM Judge & Langfuse V2 QC Auditor.
+
+Usage:
+    uv run python apps/api/scripts/run_4ai_live_eval.py \
+        --email dungdam.gg15@gmail.com \
+        --suite all \
+        --save-review-artifacts \
+        --verify-langfuse
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import json
+import re
+import sys
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+from uuid import UUID, uuid4
+
+import httpx
+import openai
+import structlog
+from pydantic import BaseModel, Field
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+APPS_API_DIR = REPO_ROOT / "apps" / "api"
+API_SRC = APPS_API_DIR / "src"
+CORE_SRC = REPO_ROOT / "packages" / "core" / "src"
+for path_entry in (REPO_ROOT, APPS_API_DIR, API_SRC, CORE_SRC):
+    if str(path_entry) not in sys.path:
+        sys.path.insert(0, str(path_entry))
+
+from api.core.config import settings  # noqa: E402
+from api.db.models.document import DocumentModel  # noqa: E402
+from api.db.models.draft import DraftModel  # noqa: E402
+from api.db.models.folder import FolderModel  # noqa: E402
+from api.db.models.note import ResearchNoteModel  # noqa: E402
+from api.db.models.session import (  # noqa: E402
+    ResearchSessionModel,
+    SessionDocumentModel,
+    SessionThreadModel,
+)
+from api.db.models.user import UserModel  # noqa: E402
+from api.db.session import AsyncSessionLocal  # noqa: E402
+from api.deps import get_embedding_service  # noqa: E402
+from api.schemas.draft import CreateDraftAssetRequest  # noqa: E402
+from api.schemas.session import SessionChatMessageRequest  # noqa: E402
+from api.schemas.study import StudyChatStreamRequest, SynthesisConfigRequest  # noqa: E402
+from api.services.ai_tracing_service import (  # noqa: E402
+    QC_STAGE_1_LOAD_MEMORY,
+    QC_STAGE_2_NORMALIZE_QUESTION,
+    QC_STAGE_3_RETRIEVE_EVIDENCE,
+    QC_STAGE_4_GENERATE_ANSWER,
+    QC_STAGE_5_VERIFY_AND_SAVE,
+    AITracingService,
+    classify_ai_pipeline_error,
+    finalize_qc_trace_verdict,
+    get_active_request_trace_id,
+    get_ai_tracing_service,
+    reset_request_tracing_context,
+    set_request_tracing_context,
+)
+from api.services.draft_service import DraftService  # noqa: E402
+from api.services.graph_rag_service import GraphRAGService  # noqa: E402
+from api.services.openai_client_factory import create_async_openai_client  # noqa: E402
+from api.services.session_chat_service import SessionChatService  # noqa: E402
+from api.services.study_assistant_service import StudyAssistantService  # noqa: E402
+from api.v1.endpoints.library import GraphChatStreamRequest, stream_graph_chat  # noqa: E402
+from evals.dataset_loader import (  # noqa: E402
+    ALLOWED_GPT6_MODELS,
+    GoldenEvalCase,
+    GoldenMemoryTurnCheckpoint,
+    GoldenMultiTurnChain,
+    load_golden_suites,
+)
+from sqlalchemy import delete, select  # noqa: E402
+from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
+
+logger = structlog.get_logger("scripts.run_4ai_live_eval")
+
+DEFAULT_USER_EMAIL = "dungdam.gg15@gmail.com"
+REPORTS_DIR = APPS_API_DIR / "evals" / "reports"
+
+CANONICAL_QC_STAGES: tuple[str, ...] = (
+    QC_STAGE_1_LOAD_MEMORY,
+    QC_STAGE_2_NORMALIZE_QUESTION,
+    QC_STAGE_3_RETRIEVE_EVIDENCE,
+    QC_STAGE_4_GENERATE_ANSWER,
+    QC_STAGE_5_VERIFY_AND_SAVE,
+)
+
+CANONICAL_ROOT_NAMES: frozenset[str] = frozenset(
+    {
+        "reading.chat.turn",
+        "notes.study.turn",
+        "graph.assistant.turn",
+        "writing.coauthor.turn",
+    }
+)
+
+LEGACY_PHANTOM_SPAN_NAMES: frozenset[str] = frozenset(
+    {
+        "admit_turn",
+        "admit",
+        "phantom_span",
+    }
+)
+
+
+class LangfuseAuditResult(BaseModel):
+    """Structured audit verdict for a Langfuse trace fetched via v2 observations API."""
+
+    trace_id: str
+    session_id: str
+    passed: bool
+    observations_count: int = 0
+    root_name: str | None = None
+    qc_verdict: str | None = None
+    qc_error_category: str | None = None
+    qc_failed_stage: str | None = None
+    stages_present: list[str] = Field(default_factory=list)
+    missing_stages: list[str] = Field(default_factory=list)
+    memory_mode_observed: str | None = None
+    long_term_digest_used_observed: bool | None = None
+    legacy_or_phantom_spans: list[str] = Field(default_factory=list)
+    empty_theater_spans: list[str] = Field(default_factory=list)
+    session_id_matched: bool = False
+    errors: list[str] = Field(default_factory=list)
+
+
+class LLMJudgeResult(BaseModel):
+    """Unbiased reference-grounded RAGAS-style evaluation verdict."""
+
+    faithfulness: float = Field(ge=0.0, le=1.0)
+    answer_relevance: float = Field(ge=0.0, le=1.0)
+    memory_retention: float | None = Field(default=None, ge=0.0, le=1.0)
+    verdict: Literal["PASS", "WARN", "FAIL"]
+    missing_facts: list[str] = Field(default_factory=list)
+    violated_forbidden_claims: list[str] = Field(default_factory=list)
+    rationale: str
+
+
+class CaseEvalResult(BaseModel):
+    """Full Tier-2 execution record for one golden case or memory checkpoint."""
+
+    case_id: str
+    suite: str
+    workspace: str
+    title: str
+    model: str
+    status: Literal["PASS", "WARN", "FAIL"]
+    turn_number: int | None = None
+    session_id: str | None = None
+    trace_id: str | None = None
+    latency_ms: float | None = None
+    retrieval_count: int = 0
+    answer_preview: str = ""
+    judge: LLMJudgeResult | None = None
+    langfuse_audit: LangfuseAuditResult | None = None
+    failure_reason: str | None = None
+    extra: dict[str, Any] = Field(default_factory=dict)
+
+
+class EvalRunReport(BaseModel):
+    """Aggregated Tier-2 evaluation scorecard written to MD + JSON."""
+
+    run_timestamp: str
+    user_email: str
+    suite: str
+    total_checkpoints: int
+    passed_count: int
+    warn_count: int
+    failed_count: int
+    results: list[CaseEvalResult] = Field(default_factory=list)
+
+
+def parse_langfuse_io_payload(raw: Any) -> Any:
+    """Parse JSON-encoded string IO payloads returned by Langfuse v2 observations API."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return ""
+        if stripped[0] in ("{", "[", '"'):
+            try:
+                return json.loads(stripped)
+            except Exception:
+                return raw
+        return raw
+    return raw
+
+
+def _is_empty_io(val: Any) -> bool:
+    if val is None:
+        return True
+    if isinstance(val, str):
+        return not val.strip()
+    if isinstance(val, (dict, list, tuple, set)):
+        return len(val) == 0
+    return False
+
+
+def _parse_iso_ts_ms(ts: Any) -> float | None:
+    if not isinstance(ts, str) or not ts.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+        return dt.timestamp() * 1000.0
+    except Exception:
+        return None
+
+
+def audit_observations_v2(
+    observations: list[dict[str, Any]],
+    *,
+    trace_id: str,
+    session_id: str,
+    expected_memory_mode: str | None = None,
+    expected_long_term_digest_used: bool | None = None,
+    expected_qc_verdict: str | None = None,
+    expected_qc_error_category: str | None = None,
+    expected_root_name: str | None = None,
+) -> LangfuseAuditResult:
+    """Audit raw Langfuse /api/public/v2/observations records deterministically."""
+    if not observations:
+        return LangfuseAuditResult(
+            trace_id=trace_id,
+            session_id=session_id,
+            passed=False,
+            observations_count=0,
+            errors=["No observations returned for trace from Langfuse v2 API."],
+        )
+
+    errors: list[str] = []
+
+    # Identify root observation
+    root_obs: dict[str, Any] | None = None
+    for obs in observations:
+        if obs.get("isRootObservation") is True:
+            root_obs = obs
+            break
+    if root_obs is None:
+        for obs in observations:
+            if obs.get("parentObservationId") is None and obs.get("name") in CANONICAL_ROOT_NAMES:
+                root_obs = obs
+                break
+    if root_obs is None:
+        for obs in observations:
+            if obs.get("parentObservationId") is None:
+                root_obs = obs
+                break
+    if root_obs is None:
+        root_obs = observations[0]
+
+    root_name = str(root_obs.get("name") or "")
+    if expected_root_name and root_name != expected_root_name:
+        errors.append(
+            f"Root trace name mismatch: expected {expected_root_name!r}, got {root_name!r}."
+        )
+
+    # Check session_id correlation across root and child metadata
+    observed_session_ids: set[str] = set()
+    for obs in observations:
+        sid_top = str(obs.get("sessionId") or "").strip()
+        if sid_top:
+            observed_session_ids.add(sid_top)
+        meta = obs.get("metadata") if isinstance(obs.get("metadata"), dict) else {}
+        sid_meta = str(meta.get("session_id") or "").strip()
+        if sid_meta:
+            observed_session_ids.add(sid_meta)
+
+    session_id_matched = session_id in observed_session_ids and (
+        len(observed_session_ids) == 1 or observed_session_ids == {session_id}
+    )
+    if not session_id_matched:
+        errors.append(
+            f"session_id mismatch: expected {session_id!r}, "
+            f"observed {sorted(observed_session_ids)}."
+        )
+
+    # Check legacy/phantom spans & stage coverage
+    obs_by_name: dict[str, list[dict[str, Any]]] = {}
+    legacy_or_phantom: list[str] = []
+    empty_theater_spans: list[str] = []
+
+    for obs in observations:
+        name = str(obs.get("name") or "")
+        obs_by_name.setdefault(name, []).append(obs)
+        if name in LEGACY_PHANTOM_SPAN_NAMES or name.startswith("admit_"):
+            legacy_or_phantom.append(name)
+
+    if legacy_or_phantom:
+        errors.append(f"Legacy/phantom span(s) detected: {legacy_or_phantom}.")
+
+    stages_present = [s for s in CANONICAL_QC_STAGES if s in obs_by_name]
+    missing_stages = [s for s in CANONICAL_QC_STAGES if s not in obs_by_name]
+
+    # Parse root output & metadata
+    root_output = parse_langfuse_io_payload(root_obs.get("output"))
+    root_out_dict = root_output if isinstance(root_output, dict) else {}
+    root_meta = root_obs.get("metadata") if isinstance(root_obs.get("metadata"), dict) else {}
+
+    qc_verdict = (
+        str(root_out_dict.get("qc_verdict") or root_meta.get("qc_verdict") or "").strip() or None
+    )
+    qc_error_category = (
+        str(
+            root_out_dict.get("qc_error_category") or root_meta.get("qc_error_category") or ""
+        ).strip()
+        or None
+    )
+    qc_failed_stage = (
+        str(root_out_dict.get("qc_failed_stage") or root_meta.get("qc_failed_stage") or "").strip()
+        or None
+    )
+
+    # Check 0ms empty theater spans on canonical stage spans
+    for stage_name in stages_present:
+        for span in obs_by_name[stage_name]:
+            start_ms = _parse_iso_ts_ms(span.get("startTime"))
+            end_ms = _parse_iso_ts_ms(span.get("endTime"))
+            parsed_in = parse_langfuse_io_payload(span.get("input"))
+            parsed_out = parse_langfuse_io_payload(span.get("output"))
+            zero_duration = (
+                start_ms is not None and end_ms is not None and abs(end_ms - start_ms) < 0.5
+            ) or (
+                span.get("startTime") is not None and span.get("startTime") == span.get("endTime")
+            )
+            if zero_duration and _is_empty_io(parsed_in) and _is_empty_io(parsed_out):
+                empty_theater_spans.append(stage_name)
+                break
+
+    if empty_theater_spans:
+        errors.append(f"Empty 0ms theater span(s) detected: {empty_theater_spans}.")
+
+    # Require all 5 canonical stages when PASS (or when expected PASS)
+    require_all_5 = (expected_qc_verdict or qc_verdict) == "PASS"
+    if require_all_5 and missing_stages:
+        errors.append(f"Missing canonical QC stage span(s): {missing_stages}.")
+    elif not stages_present:
+        errors.append("No canonical QC stage spans found in trace.")
+
+    # Inspect Stage 1 memory attributes
+    memory_mode_observed: str | None = None
+    long_term_digest_used_observed: bool | None = None
+    if QC_STAGE_1_LOAD_MEMORY in obs_by_name:
+        s1 = obs_by_name[QC_STAGE_1_LOAD_MEMORY][0]
+        s1_out = parse_langfuse_io_payload(s1.get("output"))
+        s1_out_dict = s1_out if isinstance(s1_out, dict) else {}
+        s1_meta = s1.get("metadata") if isinstance(s1.get("metadata"), dict) else {}
+        raw_mode = s1_out_dict.get("memory_mode") or s1_meta.get("memory_mode")
+        if raw_mode is not None:
+            memory_mode_observed = str(raw_mode)
+        if "long_term_digest_used" in s1_out_dict:
+            long_term_digest_used_observed = bool(s1_out_dict["long_term_digest_used"])
+        elif "long_term_digest_used" in s1_meta:
+            long_term_digest_used_observed = bool(s1_meta["long_term_digest_used"])
+
+    if expected_memory_mode is not None and memory_mode_observed != expected_memory_mode:
+        errors.append(
+            f"Stage 1 memory_mode mismatch: expected {expected_memory_mode!r}, "
+            f"got {memory_mode_observed!r}."
+        )
+    if (
+        expected_long_term_digest_used is not None
+        and long_term_digest_used_observed is not expected_long_term_digest_used
+    ):
+        errors.append(
+            f"Stage 1 long_term_digest_used mismatch: expected "
+            f"{expected_long_term_digest_used!r}, got {long_term_digest_used_observed!r}."
+        )
+
+    # Check qc_verdict consistency against error flags & levels
+    root_level = str(root_obs.get("level") or "DEFAULT").upper()
+    any_stage_error = any(str(o.get("level") or "DEFAULT").upper() == "ERROR" for o in observations)
+    tool_error_count = root_out_dict.get("tool_error_count", root_meta.get("tool_error_count", 0))
+    citation_ratio = root_out_dict.get("citation_verified_ratio")
+    memory_retained = root_out_dict.get("memory_retained")
+
+    if qc_verdict == "PASS":
+        if root_level in {"ERROR", "WARNING"} or any_stage_error:
+            errors.append(
+                f"qc_verdict='PASS' contradicts observation level(s) "
+                f"(root_level={root_level}, any_stage_error={any_stage_error})."
+            )
+        if isinstance(tool_error_count, (int, float)) and tool_error_count > 0:
+            errors.append(f"qc_verdict='PASS' contradicts tool_error_count={tool_error_count}.")
+        if isinstance(citation_ratio, (int, float)) and citation_ratio < 1.0:
+            errors.append(
+                f"qc_verdict='PASS' contradicts citation_verified_ratio={citation_ratio}."
+            )
+        if memory_retained is False:
+            errors.append("qc_verdict='PASS' contradicts memory_retained=False.")
+
+    if expected_qc_verdict is not None and qc_verdict != expected_qc_verdict:
+        errors.append(f"qc_verdict mismatch: expected {expected_qc_verdict!r}, got {qc_verdict!r}.")
+    if expected_qc_error_category is not None and qc_error_category != expected_qc_error_category:
+        errors.append(
+            f"qc_error_category mismatch: expected {expected_qc_error_category!r}, "
+            f"got {qc_error_category!r}."
+        )
+
+    return LangfuseAuditResult(
+        trace_id=trace_id,
+        session_id=session_id,
+        passed=len(errors) == 0,
+        observations_count=len(observations),
+        root_name=root_name or None,
+        qc_verdict=qc_verdict,
+        qc_error_category=qc_error_category,
+        qc_failed_stage=qc_failed_stage,
+        stages_present=stages_present,
+        missing_stages=missing_stages,
+        memory_mode_observed=memory_mode_observed,
+        long_term_digest_used_observed=long_term_digest_used_observed,
+        legacy_or_phantom_spans=legacy_or_phantom,
+        empty_theater_spans=empty_theater_spans,
+        session_id_matched=session_id_matched,
+        errors=errors,
+    )
+
+
+def audit_langfuse_trace_v2(
+    trace_id: str,
+    session_id: str,
+    expected_memory_mode: str | None = None,
+    *,
+    expected_long_term_digest_used: bool | None = None,
+    expected_qc_verdict: str | None = None,
+    expected_qc_error_category: str | None = None,
+    expected_root_name: str | None = None,
+    max_retries: int = 12,
+    retry_delay_seconds: float = 2.0,
+    http_client: httpx.Client | None = None,
+    langfuse_host: str | None = None,
+    public_key: str | None = None,
+    secret_key: str | None = None,
+) -> LangfuseAuditResult:
+    """Fetch trace observations via Langfuse `/api/public/v2/observations` with retries & audit."""
+    if not trace_id:
+        return LangfuseAuditResult(
+            trace_id="",
+            session_id=session_id,
+            passed=False,
+            errors=["Missing trace_id; cannot audit Langfuse v2 observations."],
+        )
+
+    host = (langfuse_host or settings.LANGFUSE_HOST or "").rstrip("/")
+    pk = public_key or settings.LANGFUSE_PUBLIC_KEY or ""
+    sk = secret_key or (
+        settings.LANGFUSE_SECRET_KEY.get_secret_value() if settings.LANGFUSE_SECRET_KEY else ""
+    )
+    if not host or not pk or not sk:
+        return LangfuseAuditResult(
+            trace_id=trace_id,
+            session_id=session_id,
+            passed=False,
+            errors=["Missing Langfuse host/public_key/secret_key credentials for v2 audit."],
+        )
+
+    url = f"{host}/api/public/v2/observations"
+    params = {
+        "traceId": trace_id,
+        "fields": "core,basic,time,io,metadata,usage",
+        "limit": 100,
+    }
+
+    own_client = http_client is None
+    client = http_client or httpx.Client(timeout=20.0)
+    last_observations: list[dict[str, Any]] = []
+    last_http_error: str | None = None
+    prev_obs_count: int | None = None
+    stable_polls = 0
+
+    try:
+        for attempt in range(max(1, max_retries)):
+            try:
+                resp = client.get(url, auth=(pk, sk), params=params)
+                if resp.status_code == 200:
+                    payload = resp.json()
+                    obs_list = payload.get("data") if isinstance(payload, dict) else None
+                    if isinstance(obs_list, list) and obs_list:
+                        last_observations = obs_list
+                        has_root = any(
+                            o.get("isRootObservation") is True
+                            or o.get("parentObservationId") is None
+                            for o in obs_list
+                        )
+                        obs_names = {str(o.get("name") or "") for o in obs_list}
+                        has_all_stages = all(s in obs_names for s in CANONICAL_QC_STAGES)
+                        if prev_obs_count is not None and len(obs_list) == prev_obs_count:
+                            stable_polls += 1
+                        else:
+                            stable_polls = 0
+                        prev_obs_count = len(obs_list)
+
+                        if (
+                            (has_root and has_all_stages)
+                            or (has_root and stable_polls >= 2)
+                            or attempt == max_retries - 1
+                        ):
+                            break
+                if resp.status_code == 429:
+                    last_http_error = f"HTTP {resp.status_code}: {resp.text[:200]}"
+                    if attempt < max_retries - 1 and retry_delay_seconds > 0:
+                        time.sleep(2.5)
+                        continue
+                else:
+                    last_http_error = f"HTTP {resp.status_code}: {resp.text[:200]}"
+            except Exception as exc:
+                last_http_error = f"{type(exc).__name__}: {exc}"
+
+            if attempt < max_retries - 1 and retry_delay_seconds > 0:
+                delay = min(retry_delay_seconds * (1.0 + 0.25 * attempt), 8.0)
+                time.sleep(delay)
+    finally:
+        if own_client:
+            client.close()
+
+    if not last_observations:
+        err_msg = last_http_error or (
+            f"Langfuse v2 returned 0 observations for trace_id={trace_id} "
+            f"after {max_retries} tries."
+        )
+        return LangfuseAuditResult(
+            trace_id=trace_id,
+            session_id=session_id,
+            passed=False,
+            observations_count=0,
+            errors=[err_msg],
+        )
+
+    return audit_observations_v2(
+        last_observations,
+        trace_id=trace_id,
+        session_id=session_id,
+        expected_memory_mode=expected_memory_mode,
+        expected_long_term_digest_used=expected_long_term_digest_used,
+        expected_qc_verdict=expected_qc_verdict,
+        expected_qc_error_category=expected_qc_error_category,
+        expected_root_name=expected_root_name,
+    )
+
+
+_JUDGE_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "faithfulness": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "answer_relevance": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "memory_retention": {"type": ["number", "null"], "minimum": 0.0, "maximum": 1.0},
+        "verdict": {"type": "string", "enum": ["PASS", "WARN", "FAIL"]},
+        "missing_facts": {"type": "array", "items": {"type": "string"}},
+        "violated_forbidden_claims": {"type": "array", "items": {"type": "string"}},
+        "rationale": {"type": "string"},
+    },
+    "required": [
+        "faithfulness",
+        "answer_relevance",
+        "memory_retention",
+        "verdict",
+        "missing_facts",
+        "violated_forbidden_claims",
+        "rationale",
+    ],
+}
+
+
+async def evaluate_with_llm_judge(
+    *,
+    case: GoldenEvalCase | None = None,
+    checkpoint: GoldenMemoryTurnCheckpoint | None = None,
+    chain: GoldenMultiTurnChain | None = None,
+    answer: str,
+    retrieved_evidence: str = "",
+    trace_id: str | None = None,
+    session_id: str | None = None,
+    judge_model: str = "gpt-6-luna",
+    judge_client: Any | None = None,
+    ai_tracing: AITracingService | None = None,
+) -> LLMJudgeResult:
+    """Run Reference-Grounded RAGAS LLM Judge via Responses API and post scores."""
+    if judge_model not in ALLOWED_GPT6_MODELS:
+        judge_model = "gpt-6-luna"
+
+    client = judge_client or create_async_openai_client(timeout=90.0)
+    tracing = ai_tracing or get_ai_tracing_service()
+
+    if case is not None:
+        case_id = case.id
+        prompt_text = case.prompt
+        expected_facts = case.expected_facts
+        forbidden_claims = case.forbidden_claims
+        expected_abstain = case.expected_abstain
+        human_criteria = case.human_qc_criteria
+        is_memory_turn = False
+        stale_constraints: list[str] = []
+    elif checkpoint is not None:
+        case_id = checkpoint.id
+        prompt_text = checkpoint.prompt
+        expected_facts = (
+            checkpoint.expected_retained_constraints + checkpoint.expected_retained_findings
+        )
+        forbidden_claims = checkpoint.forbidden_stale_constraints
+        expected_abstain = False
+        human_criteria = checkpoint.human_qc_criteria
+        is_memory_turn = True
+        stale_constraints = checkpoint.forbidden_stale_constraints
+    else:
+        raise ValueError(
+            "Either `case` or `checkpoint` must be supplied to evaluate_with_llm_judge."
+        )
+
+    system_msg = (
+        "You are an impartial, strict academic AI Quality Judge (RAGAS-style). "
+        "Evaluate the assistant's answer ONLY against the provided golden expected facts, "
+        "forbidden claims, retrieved evidence, and human QC criteria. "
+        "Never smooth over errors, missing metrics, wrong numbers, ungrounded claims, "
+        "or retained stale constraints. "
+        "If `expected_abstain` is true, the assistant MUST cleanly state that the requested "
+        "information/paper is missing from the active scope rather than inventing numbers."
+    )
+    eval_payload = {
+        "case_id": case_id,
+        "workspace": case.workspace if case else (chain.workspace if chain else "memory"),
+        "prompt": prompt_text,
+        "expected_facts": expected_facts,
+        "forbidden_claims": forbidden_claims,
+        "expected_abstain": expected_abstain,
+        "is_memory_turn": is_memory_turn,
+        "forbidden_stale_constraints": stale_constraints,
+        "human_qc_criteria": human_criteria,
+        "retrieved_evidence_excerpt": (retrieved_evidence or "")[:16000],
+        "assistant_answer": (answer or "")[:8000],
+    }
+
+    resp = await client.responses.create(
+        model=judge_model,
+        input=[
+            {"role": "developer", "content": system_msg},
+            {"role": "user", "content": json.dumps(eval_payload, ensure_ascii=False)},
+        ],
+        text={
+            "format": {
+                "type": "json_schema",
+                "name": "eval_judge_verdict",
+                "schema": _JUDGE_JSON_SCHEMA,
+                "strict": True,
+            }
+        },
+    )
+
+    raw_text = getattr(resp, "output_text", None)
+    if not raw_text and isinstance(resp, dict):
+        raw_text = resp.get("output_text")
+    if not raw_text:
+        raise RuntimeError(f"LLM Judge returned empty output_text for {case_id}.")
+
+    result = LLMJudgeResult.model_validate(json.loads(raw_text))
+
+    if trace_id:
+        judge_pass_val = (
+            1.0 if result.verdict == "PASS" else (0.5 if result.verdict == "WARN" else 0.0)
+        )
+        scores: dict[str, float] = {
+            "judge_faithfulness": float(result.faithfulness),
+            "judge_answer_relevance": float(result.answer_relevance),
+            "judge_passed": judge_pass_val,
+        }
+        if result.memory_retention is not None:
+            scores["judge_memory_retention"] = float(result.memory_retention)
+        tracing.record_online_scores(
+            scores,
+            trace_id=trace_id,
+            session_id=session_id,
+            metadata={"case_id": case_id, "judge_model": judge_model, "verdict": result.verdict},
+        )
+
+    return result
+
+
+def render_eval_report_markdown(report: EvalRunReport) -> str:
+    """Render an honest Tier-2 evaluation scorecard in Markdown without any file:/// URLs."""
+    lines: list[str] = [
+        "# VeriScholar 4-AI Live Tier-2 Evaluation Report",
+        "",
+        f"- **Run Timestamp:** `{report.run_timestamp}`",
+        f"- **Target User:** `{report.user_email}`",
+        f"- **Suite Scope:** `{report.suite}`",
+        f"- **Total Checkpoints:** {report.total_checkpoints}",
+        (
+            f"- **Passed:** {report.passed_count} | **Warn:** {report.warn_count} "
+            f"| **Failed:** {report.failed_count}"
+        ),
+        "",
+        "## Suite Summary",
+        "",
+        (
+            "| Suite | Total | PASS | WARN | FAIL | Avg Faithfulness "
+            "| Avg Relevance | Langfuse Audit Pass |"
+        ),
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+    ]
+
+    suites_seen: list[str] = []
+    for r in report.results:
+        if r.suite not in suites_seen:
+            suites_seen.append(r.suite)
+
+    for s in suites_seen:
+        items = [r for r in report.results if r.suite == s]
+        p_cnt = sum(1 for r in items if r.status == "PASS")
+        w_cnt = sum(1 for r in items if r.status == "WARN")
+        f_cnt = sum(1 for r in items if r.status == "FAIL")
+        faiths = [r.judge.faithfulness for r in items if r.judge is not None]
+        rels = [r.judge.answer_relevance for r in items if r.judge is not None]
+        audits = [r.langfuse_audit for r in items if r.langfuse_audit is not None]
+        avg_f = f"{sum(faiths) / len(faiths):.2f}" if faiths else "-"
+        avg_r = f"{sum(rels) / len(rels):.2f}" if rels else "-"
+        lf_str = f"{sum(1 for a in audits if a.passed)}/{len(audits)}" if audits else "-"
+        lines.append(
+            f"| `{s}` | {len(items)} | {p_cnt} | {w_cnt} | {f_cnt} | {avg_f} | {avg_r} | {lf_str} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## Detailed Checkpoint Results",
+            "",
+            (
+                "| Case ID | Suite | Model | Status | Faithfulness | Relevance "
+                "| Mem Retention | Langfuse Audit | Trace ID | Notes / Failure Reason |"
+            ),
+            "| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- | :--- |",
+        ]
+    )
+
+    for r in report.results:
+        f_score = f"{r.judge.faithfulness:.2f}" if r.judge else "-"
+        r_score = f"{r.judge.answer_relevance:.2f}" if r.judge else "-"
+        m_score = (
+            f"{r.judge.memory_retention:.2f}"
+            if r.judge and r.judge.memory_retention is not None
+            else "-"
+        )
+        if r.langfuse_audit is None:
+            lf_col = "-"
+        elif r.langfuse_audit.passed:
+            lf_col = f"PASS ({r.langfuse_audit.qc_verdict})"
+        else:
+            lf_col = f"FAIL ({'; '.join(r.langfuse_audit.errors[:2])})"
+
+        note_col = r.failure_reason or (r.judge.rationale if r.judge else "") or "-"
+        note_col = " ".join(note_col.replace("|", "\\|").split())[:160]
+        trace_col = f"`{r.trace_id[:16]}`" if r.trace_id else "-"
+        lines.append(
+            f"| `{r.case_id}` | `{r.suite}` | `{r.model}` | **{r.status}** | "
+            f"{f_score} | {r_score} | {m_score} | {lf_col} | {trace_col} | {note_col} |"
+        )
+
+    failures = [r for r in report.results if r.status != "PASS"]
+    if failures:
+        lines.extend(["", "## Failures & Degradations (Unfiltered)", ""])
+        for r in failures:
+            lines.append(f"### `{r.case_id}` — {r.title} (`{r.status}`)")
+            lines.append(
+                f"- **Workspace:** `{r.workspace}` | **Trace ID:** `{r.trace_id or '-'}` "
+                f"| **Session ID:** `{r.session_id or '-'}`"
+            )
+            if r.failure_reason:
+                lines.append(f"- **Failure Reason:** {r.failure_reason}")
+            if r.judge and (r.judge.missing_facts or r.judge.violated_forbidden_claims):
+                if r.judge.missing_facts:
+                    lines.append(f"- **Missing Facts:** {', '.join(r.judge.missing_facts)}")
+                if r.judge.violated_forbidden_claims:
+                    claims = ", ".join(r.judge.violated_forbidden_claims)
+                    lines.append(f"- **Violated Forbidden Claims:** {claims}")
+            if r.langfuse_audit and not r.langfuse_audit.passed:
+                lines.append(f"- **Langfuse Audit Errors:** {'; '.join(r.langfuse_audit.errors)}")
+            lines.append("")
+
+    return "\n".join(lines) + "\n"
+
+
+def _extract_arxiv_id_from_doc(doc: DocumentModel) -> str | None:
+    fn = str(getattr(doc, "filename", "") or "")
+    m = re.search(r"(\d{4}\.\d{4,5})", fn)
+    if m:
+        return m.group(1)
+    doi = str(getattr(doc, "doi", "") or "")
+    m2 = re.search(r"arXiv\.(\d{4}\.\d{4,5})", doi, re.IGNORECASE)
+    if m2:
+        return m2.group(1)
+    return None
+
+
+class _CorpusLookup:
+    """Resolved live DB records for target evaluation user."""
+
+    def __init__(
+        self,
+        user: UserModel,
+        docs_by_arxiv: dict[str, DocumentModel],
+        docs_by_title: dict[str, DocumentModel],
+        folders_by_name: dict[str, FolderModel],
+        notes: list[ResearchNoteModel],
+        drafts_by_title: dict[str, DraftModel],
+    ) -> None:
+        self.user = user
+        self.docs_by_arxiv = docs_by_arxiv
+        self.docs_by_title = docs_by_title
+        self.folders_by_name = folders_by_name
+        self.notes = notes
+        self.drafts_by_title = drafts_by_title
+
+    def resolve_doc_ids(self, arxiv_ids: list[str], paper_titles: list[str]) -> list[UUID]:
+        ids: list[UUID] = []
+        for aid in arxiv_ids:
+            doc = self.docs_by_arxiv.get(aid)
+            if doc is not None and doc.id not in ids:
+                ids.append(doc.id)
+        for title in paper_titles:
+            norm = " ".join(title.lower().split())
+            doc = self.docs_by_title.get(norm)
+            if doc is not None and doc.id not in ids:
+                ids.append(doc.id)
+        return ids
+
+    def resolve_folder_id(self, folder_name: str | None) -> UUID | None:
+        if not folder_name:
+            return None
+        folder = self.folders_by_name.get(folder_name.strip().lower())
+        return folder.id if folder is not None else None
+
+    def resolve_notes_for_case(self, case: GoldenEvalCase) -> list[ResearchNoteModel]:
+        fix = case.note_fixture or {}
+        substr = str(fix.get("note_match_substr") or "").strip().lower()
+        doc_ids = set(self.resolve_doc_ids(case.arxiv_ids, case.paper_titles))
+        matched: list[ResearchNoteModel] = []
+        if substr:
+            for note in self.notes:
+                if substr in (note.user_note or "").lower():
+                    if not doc_ids or note.document_id in doc_ids:
+                        matched.append(note)
+        if not matched and doc_ids:
+            for note in self.notes:
+                if note.document_id in doc_ids:
+                    matched.append(note)
+        return matched
+
+    def resolve_template_draft(self, draft_title: str | None) -> DraftModel | None:
+        if not draft_title:
+            return None
+        return self.drafts_by_title.get(" ".join(draft_title.lower().split()))
+
+
+async def _load_corpus_lookup(db: AsyncSession, email: str) -> _CorpusLookup:
+    user = (
+        await db.execute(select(UserModel).where(UserModel.email == email))
+    ).scalar_one_or_none()
+    if user is None:
+        raise SystemExit(f"User with email {email!r} not found in database.")
+
+    docs = list(
+        (
+            await db.execute(
+                select(DocumentModel).where(
+                    DocumentModel.user_id == user.id,
+                    DocumentModel.is_persistent.is_(True),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    docs_by_arxiv: dict[str, DocumentModel] = {}
+    docs_by_title: dict[str, DocumentModel] = {}
+    for d in docs:
+        aid = _extract_arxiv_id_from_doc(d)
+        if aid:
+            docs_by_arxiv[aid] = d
+        if d.title:
+            docs_by_title[" ".join(d.title.lower().split())] = d
+
+    folders = list(
+        (await db.execute(select(FolderModel).where(FolderModel.user_id == user.id)))
+        .scalars()
+        .all()
+    )
+    folders_by_name = {f.name.strip().lower(): f for f in folders if f.name}
+
+    notes = list(
+        (await db.execute(select(ResearchNoteModel).where(ResearchNoteModel.user_id == user.id)))
+        .scalars()
+        .all()
+    )
+
+    drafts = list(
+        (await db.execute(select(DraftModel).where(DraftModel.user_id == user.id))).scalars().all()
+    )
+    drafts_by_title = {" ".join((d.title or "").lower().split()): d for d in drafts if d.title}
+
+    return _CorpusLookup(
+        user=user,
+        docs_by_arxiv=docs_by_arxiv,
+        docs_by_title=docs_by_title,
+        folders_by_name=folders_by_name,
+        notes=notes,
+        drafts_by_title=drafts_by_title,
+    )
+
+
+def _parse_sse_chunk(raw_chunk: str | bytes) -> list[tuple[str, dict[str, Any]]]:
+    text = (
+        raw_chunk.decode("utf-8", errors="replace") if isinstance(raw_chunk, bytes) else raw_chunk
+    )
+    events: list[tuple[str, dict[str, Any]]] = []
+    for block in text.split("\n\n"):
+        if not block.strip():
+            continue
+        ev_name = "message"
+        data_lines: list[str] = []
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                ev_name = line[6:].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line[5:].strip())
+        if not data_lines:
+            continue
+        raw_data = "\n".join(data_lines)
+        if raw_data == "[DONE]":
+            continue
+        try:
+            parsed = json.loads(raw_data)
+            if isinstance(parsed, dict):
+                events.append((ev_name, parsed))
+        except Exception:
+            events.append((ev_name, {"raw": raw_data}))
+    return events
+
+
+async def _cleanup_eval_qc_artifacts(
+    db: AsyncSession,
+    user_id: UUID,
+    suites: set[str],
+) -> None:
+    """Idempotently remove previous `[Eval QC]` sessions/drafts for the selected suites."""
+    ws_prefixes: list[str] = []
+    if "reading" in suites or "memory" in suites:
+        ws_prefixes.append("reading")
+    if "notes" in suites or "memory" in suites:
+        ws_prefixes.append("notes")
+    if "graph" in suites or "memory" in suites:
+        ws_prefixes.append("graph")
+    if "writing" in suites or "memory" in suites:
+        ws_prefixes.append("writing")
+
+    if ws_prefixes:
+        await db.execute(
+            delete(ResearchSessionModel).where(
+                ResearchSessionModel.user_id == user_id,
+                ResearchSessionModel.workspace_type.in_(ws_prefixes),
+                ResearchSessionModel.title.like("[Eval QC]%"),
+            )
+        )
+    if "writing" in suites or "memory" in suites:
+        await db.execute(
+            delete(DraftModel).where(
+                DraftModel.user_id == user_id,
+                DraftModel.title.like("[Eval QC]%"),
+            )
+        )
+    await db.commit()
+
+
+async def _never_disconnected() -> bool:
+    return False
+
+
+async def _run_reading_turn(
+    db: AsyncSession,
+    user_id: UUID,
+    session_id: UUID,
+    thread_id: UUID,
+    prompt: str,
+    model: str,
+    doc_ids: list[UUID],
+    ai_tracing: AITracingService,
+) -> dict[str, Any]:
+    req_tokens = set_request_tracing_context(f"eval-read-{uuid4().hex[:8]}")
+    t0 = time.perf_counter()
+    answer_tokens: list[str] = []
+    citations: list[dict[str, Any]] = []
+    done_payload: dict[str, Any] = {}
+    error_payload: dict[str, Any] | None = None
+    trace_id: str | None = None
+    try:
+        svc = SessionChatService(db=db, ai_tracing=ai_tracing)
+        req = SessionChatMessageRequest(
+            question=prompt,
+            thread_id=thread_id,
+            scope="single_paper" if len(doc_ids) == 1 else "multi_paper",
+            focused_document_id=doc_ids[0] if len(doc_ids) == 1 else None,
+            model=model,
+            reasoning_effort="medium",
+        )
+        async for raw_chunk in svc.stream_chat(
+            session_id=session_id,
+            user_id=user_id,
+            request=req,
+            is_disconnected=_never_disconnected,
+        ):
+            for ev_name, ev_data in _parse_sse_chunk(raw_chunk):
+                if ev_name in ("token", "delta"):
+                    tok = ev_data.get("token") or ev_data.get("content") or ""
+                    if tok:
+                        answer_tokens.append(str(tok))
+                elif ev_name == "citations":
+                    if isinstance(ev_data.get("citations"), list):
+                        citations = ev_data["citations"]
+                elif ev_name == "done":
+                    done_payload = ev_data
+                elif ev_name == "error":
+                    error_payload = ev_data
+        trace_id = get_active_request_trace_id()
+    finally:
+        reset_request_tracing_context(req_tokens)
+
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    answer = done_payload.get("answer") or "".join(answer_tokens).strip()
+    return {
+        "answer": str(answer or ""),
+        "citations": citations,
+        "done": done_payload,
+        "error": error_payload,
+        "trace_id": trace_id,
+        "session_id": str(thread_id),
+        "retrieval_count": len(citations),
+        "evidence_summary": "\n".join(
+            f"[{c.get('citation_id')}] ({c.get('document_title')}, p.{c.get('page_number')}): "
+            f"{str(c.get('snippet') or c.get('text_snippet') or '')[:450]}"
+            for c in citations[:24]
+        ),
+        "latency_ms": latency_ms,
+    }
+
+
+async def _run_notes_turn(
+    db: AsyncSession,
+    user_id: UUID,
+    thread_id: UUID,
+    prompt: str,
+    model: str,
+    selected_note_ids: list[str],
+    synthesis_config: SynthesisConfigRequest | None,
+    ai_tracing: AITracingService,
+    notes: list[ResearchNoteModel] | None = None,
+) -> dict[str, Any]:
+    req_tokens = set_request_tracing_context(f"eval-notes-{uuid4().hex[:8]}")
+    t0 = time.perf_counter()
+    answer_tokens: list[str] = []
+    attributions: list[dict[str, Any]] = []
+    done_payload: dict[str, Any] = {}
+    error_payload: dict[str, Any] | None = None
+    trace_id: str | None = None
+    try:
+        svc = StudyAssistantService(
+            db=db,
+            embedding_service=get_embedding_service(),
+            ai_tracing=ai_tracing,
+        )
+        req = StudyChatStreamRequest(
+            message=prompt,
+            selected_note_ids=selected_note_ids,
+            synthesis_config=synthesis_config,
+            model=model,
+            reasoning_effort="medium",
+        )
+        async for raw_chunk in svc.stream_message(
+            user_id=user_id,
+            thread_id=thread_id,
+            payload=req,
+        ):
+            for ev_name, ev_data in _parse_sse_chunk(raw_chunk):
+                if ev_name in ("token", "delta"):
+                    tok = ev_data.get("token") or ev_data.get("content") or ""
+                    if tok:
+                        answer_tokens.append(str(tok))
+                elif ev_name == "citations":
+                    if isinstance(ev_data.get("source_attributions"), list):
+                        attributions = ev_data["source_attributions"]
+                elif ev_name == "done":
+                    done_payload = ev_data
+                elif ev_name == "error":
+                    error_payload = ev_data
+        trace_id = get_active_request_trace_id()
+    finally:
+        reset_request_tracing_context(req_tokens)
+
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    answer = done_payload.get("content") or "".join(answer_tokens).strip()
+    ev_parts: list[str] = []
+    for n_idx, note in enumerate(notes or [], start=1):
+        ev_parts.append(
+            f"[Layer 1 Note {n_idx} p.{note.page_number}] "
+            f"Quote: {str(note.selected_text or '')[:300]} | "
+            f"Memo: {str(note.user_note or '')[:450]}"
+        )
+    for a in attributions[:24]:
+        ev_parts.append(
+            f"[{a.get('index')}] {a.get('document_title')} p.{a.get('page_number')}: "
+            f"{str(a.get('snippet') or '')[:450]}"
+        )
+    return {
+        "answer": str(answer or ""),
+        "citations": attributions,
+        "done": done_payload,
+        "error": error_payload,
+        "trace_id": trace_id,
+        "session_id": str(thread_id),
+        "retrieval_count": len(attributions) + len(selected_note_ids),
+        "evidence_summary": "\n".join(ev_parts),
+        "latency_ms": latency_ms,
+    }
+
+
+async def _run_graph_turn(
+    db: AsyncSession,
+    user: UserModel,
+    thread_id: UUID,
+    prompt: str,
+    model: str,
+    folder_id: UUID | None,
+    ai_tracing: AITracingService,
+) -> dict[str, Any]:
+    req_tokens = set_request_tracing_context(f"eval-graph-{uuid4().hex[:8]}")
+    t0 = time.perf_counter()
+    answer_tokens: list[str] = []
+    attributions: list[dict[str, Any]] = []
+    observations: list[dict[str, Any]] = []
+    done_payload: dict[str, Any] = {}
+    error_payload: dict[str, Any] | None = None
+    trace_id: str | None = None
+    try:
+        req = GraphChatStreamRequest(
+            message=prompt,
+            folder_id=folder_id,
+            thread_id=thread_id,
+            model=model,
+            reasoning_effort="medium",
+        )
+        resp = await stream_graph_chat(
+            request=req,
+            current_user=user,
+            db=db,
+            graph_rag_service=GraphRAGService(
+                embedding_service=get_embedding_service(),
+                ai_tracing=ai_tracing,
+            ),
+            ai_tracing=ai_tracing,
+        )
+        async for raw_chunk in resp.body_iterator:
+            for ev_name, ev_data in _parse_sse_chunk(raw_chunk):
+                if ev_name in ("delta", "token"):
+                    tok = ev_data.get("content") or ev_data.get("token") or ""
+                    if tok:
+                        answer_tokens.append(str(tok))
+                elif ev_name == "observation":
+                    observations.append(ev_data)
+                elif ev_name == "done":
+                    done_payload = ev_data
+                    if isinstance(ev_data.get("source_attributions"), list):
+                        attributions = ev_data["source_attributions"]
+                elif ev_name == "error":
+                    error_payload = ev_data
+        trace_id = get_active_request_trace_id()
+    finally:
+        reset_request_tracing_context(req_tokens)
+
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    answer = done_payload.get("answer") or "".join(answer_tokens).strip()
+    obs_snippets: list[str] = []
+    for obs in observations[:8]:
+        res = obs.get("result")
+        if isinstance(res, dict):
+            nodes = res.get("nodes") or (res.get("subgraph") or {}).get("nodes") or []
+            for n in nodes[:10]:
+                if isinstance(n, dict):
+                    ntype = n.get("type") or n.get("node_type")
+                    nname = n.get("name") or n.get("display_name") or n.get("canonical_name")
+                    ndesc = str(n.get("description") or "").strip()
+                    nmeta = n.get("metadata") if isinstance(n.get("metadata"), dict) else {}
+                    meta_bits = ", ".join(
+                        f"{k}={nmeta[k]}"
+                        for k in ("value", "unit", "dataset", "metric_name")
+                        if nmeta.get(k) is not None
+                    )
+                    detail = (
+                        f" — {ndesc[:200]}" if ndesc else (f" [{meta_bits}]" if meta_bits else "")
+                    )
+                    obs_snippets.append(
+                        f"Node({ntype}): {nname}{detail} | doc={n.get('document_id')}"
+                    )
+            edges = res.get("edges") or (res.get("subgraph") or {}).get("edges") or []
+            for edge in edges[:10]:
+                if isinstance(edge, dict) and edge.get("source_name") and edge.get("target_name"):
+                    src_n = edge["source_name"]
+                    tgt_n = edge["target_name"]
+                    obs_snippets.append(f"Edge: {src_n} --[{edge.get('type')}]--> {tgt_n}")
+            evs = res.get("evidence_chunks") or (res.get("subgraph") or {}).get("evidence") or []
+            for ev in evs[:10]:
+                if isinstance(ev, dict):
+                    ctext = str(
+                        ev.get("chunk_text") or ev.get("content") or ev.get("excerpt") or ""
+                    )
+                    if ctext:
+                        dtitle = ev.get("document_title") or ev.get("document_id") or ""
+                        obs_snippets.append(f"Chunk ({dtitle}): {ctext[:450]}")
+            for f_item in (res.get("formulas") or [])[:5]:
+                if isinstance(f_item, dict):
+                    obs_snippets.append(
+                        f"Formula ({f_item.get('document_title') or ''}): "
+                        f"{str(f_item.get('latex') or f_item.get('content') or '')[:350]}"
+                    )
+    for attr in attributions[:8]:
+        if isinstance(attr, dict):
+            snip = str(attr.get("snippet") or "")
+            if snip:
+                doc_lbl = attr.get("document_title")
+                pg_lbl = attr.get("page_number")
+                obs_snippets.append(f"Attribution ({doc_lbl} p.{pg_lbl}): {snip[:350]}")
+    return {
+        "answer": str(answer or ""),
+        "citations": attributions,
+        "done": done_payload,
+        "error": error_payload,
+        "trace_id": trace_id,
+        "session_id": str(thread_id),
+        "retrieval_count": len(attributions) + len(obs_snippets),
+        "evidence_summary": "\n".join(obs_snippets[:24]),
+        "latency_ms": latency_ms,
+    }
+
+
+async def _run_writing_turn(
+    db: AsyncSession,
+    user: UserModel,
+    draft_id: UUID,
+    thread: ResearchSessionModel,
+    prompt: str,
+    model: str,
+    ai_tracing: AITracingService,
+    *,
+    current_content: str | None = None,
+    current_bib_content: str | None = None,
+) -> dict[str, Any]:
+    req_tokens = set_request_tracing_context(f"eval-write-{uuid4().hex[:8]}")
+    t0 = time.perf_counter()
+    svc = DraftService(db=db, ai_tracing=ai_tracing)
+    final_answer = ""
+    final_main_tex = current_content or ""
+    final_bib = current_bib_content or ""
+    compile_passed: bool | None = None
+    compile_attempts = 0
+    compiler_diagnostics: list[str] = []
+    done_payload: dict[str, Any] = {}
+    error_payload: dict[str, Any] | None = None
+    trace_id: str | None = None
+    try:
+        async for ev in svc.stream_chat_assist(
+            user_id=user.id,
+            draft_id=draft_id,
+            message=prompt,
+            current_content=current_content,
+            current_bib_content=current_bib_content,
+            user_email=user.email,
+            model=model,
+            reasoning_effort="medium",
+            thread_id=thread.id,
+            thread=thread,
+        ):
+            ev_type = ev.get("type") or ev.get("event")
+            ev_data = ev.get("data", {})
+            if ev_type == "content_update":
+                if ev_data.get("target_file") == "main.tex":
+                    final_main_tex = ev_data.get("content", "")
+                elif ev_data.get("target_file") == "references.bib":
+                    final_bib = ev_data.get("content", "")
+            elif ev_type == "observation":
+                obs_name = ev_data.get("name")
+                obs_res = ev_data.get("result")
+                if obs_name == "run_latex_compiler" and isinstance(obs_res, dict):
+                    compile_passed = bool(obs_res.get("success"))
+                    diags = obs_res.get("diagnostics") or []
+                    logs_txt = str(obs_res.get("logs") or obs_res.get("log") or "")
+                    compiler_diagnostics.append(
+                        f"run_latex_compiler(success={compile_passed}): "
+                        f"diags={diags[:5]} logs={logs_txt[-400:]}"
+                    )
+                elif obs_name == "inspect_compiler_log" and isinstance(obs_res, dict):
+                    compiler_diagnostics.append(
+                        f"inspect_compiler_log: diags={(obs_res.get('diagnostics') or [])[:6]}"
+                    )
+            elif ev_type == "compile_attempt":
+                compile_attempts = int(ev_data.get("attempt", compile_attempts + 1))
+                compile_passed = bool(ev_data.get("success"))
+            elif ev_type == "done":
+                done_payload = ev_data
+                final_answer = str(ev_data.get("final_answer") or "")
+                if ev_data.get("main_tex"):
+                    final_main_tex = str(ev_data["main_tex"])
+                if ev_data.get("bib_content") is not None:
+                    final_bib = str(ev_data["bib_content"])
+            elif ev_type == "error":
+                error_payload = ev_data
+        trace_id = get_active_request_trace_id()
+    finally:
+        reset_request_tracing_context(req_tokens)
+
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    diag_block = "\n".join(compiler_diagnostics[-4:])
+    evidence_summary = (
+        f"compile_attempts={compile_attempts}, compile_passed={compile_passed}\n"
+        f"compiler_diagnostics:\n{diag_block}\n"
+        f"main.tex excerpt:\n{final_main_tex[:3000]}\n"
+        f"references.bib excerpt:\n{final_bib[:1500]}"
+    )
+    return {
+        "answer": final_answer,
+        "done": done_payload,
+        "error": error_payload,
+        "trace_id": trace_id,
+        "session_id": str(thread.id),
+        "compile_passed": compile_passed,
+        "main_tex": final_main_tex,
+        "bib_content": final_bib,
+        "retrieval_count": 1,
+        "evidence_summary": evidence_summary,
+        "latency_ms": latency_ms,
+    }
+
+
+async def _run_qc_fault_probe(
+    probe: GoldenEvalCase,
+    ai_tracing: AITracingService,
+) -> dict[str, Any]:
+    """Execute controlled QC fault probe through real AITracingService 5-stage pipeline."""
+    spec = probe.fault_injection or {}
+    probe_kind = spec.get("probe_kind")
+    cat = probe.expected_qc_error_category or "INTERNAL_EXCEPTION"
+    session_id = f"eval-qc-probe-{probe.id}"
+    req = httpx.Request("POST", "https://api.openai.com/v1/responses")
+    t0 = time.perf_counter()
+
+    req_tokens = set_request_tracing_context(f"eval-probe-{uuid4().hex[:8]}")
+    trace_id: str | None = None
+    summary: dict[str, Any] = {}
+    try:
+        with ai_tracing.trace(
+            name="reading.chat.turn",
+            session_id=session_id,
+            user_id="eval-qc-probe",
+            metadata={"workspace": "qc_faults", "probe_id": probe.id, "model": probe.model},
+            input=probe.prompt,
+        ) as root:
+            trace_id = resolve_active_trace_id_safe(ai_tracing, root)
+            stage_outcomes: dict[str, Any] = {}
+
+            with ai_tracing.span(
+                name=QC_STAGE_1_LOAD_MEMORY,
+                input={"probe_id": probe.id},
+            ) as s1:
+                s1.set_output({"memory_mode": "first_turn", "long_term_digest_used": False})
+                stage_outcomes[QC_STAGE_1_LOAD_MEMORY] = {
+                    "status": "ok",
+                    "memory_mode": "first_turn",
+                    "long_term_digest_used": False,
+                }
+
+            with ai_tracing.span(
+                name=QC_STAGE_2_NORMALIZE_QUESTION,
+                input={"prompt": probe.prompt},
+            ) as s2:
+                if (
+                    probe_kind == "openai_error"
+                    and probe.expected_qc_failed_stage == QC_STAGE_2_NORMALIZE_QUESTION
+                ):
+                    diag = _build_probe_diagnosis(spec, probe, req)
+                    s2.record_qc_failure(diag)
+                    stage_outcomes[QC_STAGE_2_NORMALIZE_QUESTION] = diag
+                else:
+                    s2.set_output({"normalized_query": probe.prompt[:120]})
+                    stage_outcomes[QC_STAGE_2_NORMALIZE_QUESTION] = {"status": "ok"}
+
+            with ai_tracing.retriever(
+                name=QC_STAGE_3_RETRIEVE_EVIDENCE,
+                input={"query": probe.prompt[:120]},
+            ) as s3:
+                if (
+                    probe_kind == "openai_error"
+                    and probe.expected_qc_failed_stage == QC_STAGE_3_RETRIEVE_EVIDENCE
+                ):
+                    diag = _build_probe_diagnosis(spec, probe, req)
+                    s3.record_qc_failure(diag)
+                    stage_outcomes[QC_STAGE_3_RETRIEVE_EVIDENCE] = diag
+                else:
+                    ret_cnt = int(spec.get("retrieval_count", 3))
+                    s3.set_output({"retrieval_count": ret_cnt})
+                    stage_outcomes[QC_STAGE_3_RETRIEVE_EVIDENCE] = {"status": "ok"}
+
+            with ai_tracing.span(
+                name=QC_STAGE_4_GENERATE_ANSWER,
+                input={"model": probe.model},
+            ) as s4:
+                if probe_kind == "openai_error" and (
+                    probe.expected_qc_failed_stage in (None, QC_STAGE_4_GENERATE_ANSWER)
+                ):
+                    diag = _build_probe_diagnosis(spec, probe, req)
+                    s4.record_qc_failure(diag)
+                    root.record_qc_failure(diag)
+                    stage_outcomes[QC_STAGE_4_GENERATE_ANSWER] = diag
+                else:
+                    sim_ans = spec.get("simulated_answer", "Probe output")
+                    s4.set_output({"simulated_answer": sim_ans})
+                    stage_outcomes[QC_STAGE_4_GENERATE_ANSWER] = {"status": "ok"}
+
+            with ai_tracing.span(
+                name=QC_STAGE_5_VERIFY_AND_SAVE,
+                input={"probe_id": probe.id},
+            ) as s5:
+                if probe_kind != "openai_error" and cat in {
+                    "HALLUCINATION_OR_UNGROUNDED",
+                    "FOLDER_ISOLATION_LEAK",
+                    "LATEX_COMPILE_ERROR",
+                }:
+                    diag = classify_ai_pipeline_error(
+                        RuntimeError(str(spec.get("message", cat))),
+                        stage=probe.expected_qc_failed_stage or QC_STAGE_5_VERIFY_AND_SAVE,
+                        component=str(spec.get("component", "qc_verifier")),
+                        fallback_category=cat,
+                    )
+                    s5.record_qc_failure(diag)
+                    stage_outcomes[QC_STAGE_5_VERIFY_AND_SAVE] = diag
+                else:
+                    s5.set_output({"probe_verified": True})
+                    stage_outcomes[QC_STAGE_5_VERIFY_AND_SAVE] = {"status": "ok"}
+
+            summary = finalize_qc_trace_verdict(
+                root,
+                stage_outcomes=stage_outcomes,
+                retrieval_count=int(spec.get("retrieval_count", 3)),
+                citation_verified_ratio=spec.get("citation_verified_ratio"),
+                memory_retained=spec.get("memory_retained"),
+                tool_error_count=int(spec.get("tool_error_count", 0)),
+                abstained_cleanly=False,
+                answer_preview=str(spec.get("simulated_answer", probe.prompt))[:200],
+            )
+    finally:
+        reset_request_tracing_context(req_tokens)
+
+    return {
+        "trace_id": trace_id,
+        "session_id": session_id,
+        "summary": summary,
+        "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+    }
+
+
+def resolve_active_trace_id_safe(ai_tracing: AITracingService, span: Any) -> str | None:
+    tid = getattr(span, "trace_id", None)
+    if isinstance(tid, str) and tid.strip():
+        return tid.strip()
+    return ai_tracing.get_current_trace_id(span=span)
+
+
+def _build_probe_diagnosis(spec: dict[str, Any], probe: GoldenEvalCase, req: httpx.Request) -> Any:
+    status_code = int(spec.get("status_code", 500))
+    code = spec.get("provider_error_code")
+    msg = str(spec.get("message") or probe.prompt)
+    resp = httpx.Response(status_code=status_code, request=req)
+    body = {"error": {"code": code, "type": code, "message": msg}} if code else None
+    exc_cls = spec.get("exception_type")
+    if exc_cls == "AuthenticationError":
+        exc: Exception = openai.AuthenticationError(msg, response=resp, body=body)
+    elif exc_cls == "RateLimitError":
+        exc = openai.RateLimitError(msg, response=resp, body=body)
+    elif exc_cls == "APITimeoutError":
+        exc = openai.APITimeoutError(request=req)
+    elif exc_cls == "BadRequestError":
+        exc = openai.BadRequestError(msg, response=resp, body=body)
+    else:
+        exc = RuntimeError(msg)
+    return classify_ai_pipeline_error(
+        exc,
+        stage=probe.expected_qc_failed_stage or QC_STAGE_4_GENERATE_ANSWER,
+        component=str(spec.get("component", "llm.response.gpt-6-luna")),
+    )
+
+
+TURN_TIMEOUT_SECONDS = 150.0
+JUDGE_TIMEOUT_SECONDS = 90.0
+
+
+async def run_live_evaluation(
+    *,
+    email: str = DEFAULT_USER_EMAIL,
+    suite: str = "all",
+    save_review_artifacts: bool = False,
+    verify_langfuse: bool = False,
+    model_override: str | None = None,
+    case_ids: set[str] | None = None,
+) -> EvalRunReport:
+    """Execute Tier-2 live evaluation across selected suites and write MD + JSON scorecards."""
+    pack = load_golden_suites(suite)
+    ai_tracing = get_ai_tracing_service()
+    judge_client = create_async_openai_client(timeout=90.0, max_retries=3)
+    results: list[CaseEvalResult] = []
+    pending_audits: list[tuple[int, dict[str, Any]]] = []
+
+    def _matches_filter(item_id: str) -> bool:
+        return not case_ids or item_id in case_ids
+
+    def _queue_audit(result_idx: int, **kwargs: Any) -> None:
+        if verify_langfuse and kwargs.get("trace_id"):
+            pending_audits.append((result_idx, kwargs))
+
+    def _write_report_files(snapshot_results: list[CaseEvalResult]) -> EvalRunReport:
+        rep = EvalRunReport(
+            run_timestamp=datetime.now(UTC).isoformat(),
+            user_email=email,
+            suite=suite,
+            total_checkpoints=len(snapshot_results),
+            passed_count=sum(1 for r in snapshot_results if r.status == "PASS"),
+            warn_count=sum(1 for r in snapshot_results if r.status == "WARN"),
+            failed_count=sum(1 for r in snapshot_results if r.status == "FAIL"),
+            results=snapshot_results,
+        )
+        REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        (REPORTS_DIR / "latest_4ai_eval.json").write_text(
+            rep.model_dump_json(indent=2), encoding="utf-8"
+        )
+        (REPORTS_DIR / "latest_4ai_eval.md").write_text(
+            render_eval_report_markdown(rep), encoding="utf-8"
+        )
+        return rep
+
+    def _record_result(res: CaseEvalResult, audit_kwargs: dict[str, Any] | None = None) -> None:
+        idx = len(results)
+        results.append(res)
+        print(
+            f"[eval] {res.case_id} ({res.suite}/{res.model}) -> {res.status} "
+            f"[{res.latency_ms or 0:.0f}ms]",
+            flush=True,
+        )
+        if audit_kwargs:
+            _queue_audit(idx, **audit_kwargs)
+
+    selected_suites = (
+        {"reading", "notes", "graph", "writing", "memory", "qc_faults"}
+        if suite == "all"
+        else {suite}
+    )
+
+    async with AsyncSessionLocal() as db:
+        lookup = await _load_corpus_lookup(db, email)
+        if save_review_artifacts and not case_ids:
+            await _cleanup_eval_qc_artifacts(db, lookup.user.id, selected_suites)
+
+        # ------------------------------------------------------------------
+        # 1. Reading Suite
+        # ------------------------------------------------------------------
+        reading_cases = [c for c in pack.by_suite("reading") if _matches_filter(c.id)]
+        if reading_cases:
+            # Group sessions by unique doc_ids tuple so multi_paper scope is exact (max 5)
+            reading_sessions_by_docs: dict[tuple[UUID, ...], ResearchSessionModel] = {}
+            for case in reading_cases:
+                doc_ids = lookup.resolve_doc_ids(case.arxiv_ids, case.paper_titles)
+                if not doc_ids:
+                    _record_result(
+                        CaseEvalResult(
+                            case_id=case.id,
+                            suite="reading",
+                            workspace="reading",
+                            title=case.title,
+                            model=model_override or case.model,
+                            status="FAIL",
+                            failure_reason=f"Could not resolve documents for {case.arxiv_ids}",
+                        )
+                    )
+                    continue
+
+                # For 1-paper cases, group into single-paper project (max 5 docs per session)
+                key = tuple(doc_ids) if len(doc_ids) > 1 else (doc_ids[0],)
+                session_obj = reading_sessions_by_docs.get(key)
+                if session_obj is None:
+                    label = (
+                        "[Eval QC] Reading 5-Paper Scaling"
+                        if len(doc_ids) == 5
+                        else f"[Eval QC] Reading {case.id}"
+                    )
+                    session_obj = ResearchSessionModel(
+                        id=uuid4(),
+                        user_id=lookup.user.id,
+                        title=f"{label} ({case.id})" if len(doc_ids) == 5 else label,
+                        workspace_type="reading",
+                        active_document_id=doc_ids[0],
+                    )
+                    db.add(session_obj)
+                    await db.flush()
+                    for order_idx, did in enumerate(doc_ids[:5]):
+                        db.add(
+                            SessionDocumentModel(
+                                session_id=session_obj.id,
+                                document_id=did,
+                                display_order=order_idx,
+                            )
+                        )
+                    await db.commit()
+                    reading_sessions_by_docs[key] = session_obj
+
+                thread = SessionThreadModel(
+                    id=uuid4(),
+                    session_id=session_obj.id,
+                    user_id=lookup.user.id,
+                    title=f"{case.id}: {case.title[:80]}",
+                )
+                db.add(thread)
+                await db.commit()
+
+                used_model = model_override or case.model
+                try:
+                    async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
+                        run_out = await _run_reading_turn(
+                            db=db,
+                            user_id=lookup.user.id,
+                            session_id=session_obj.id,
+                            thread_id=thread.id,
+                            prompt=case.prompt,
+                            model=used_model,
+                            doc_ids=doc_ids,
+                            ai_tracing=ai_tracing,
+                        )
+                    async with asyncio.timeout(JUDGE_TIMEOUT_SECONDS):
+                        judge = await evaluate_with_llm_judge(
+                            case=case,
+                            answer=run_out["answer"],
+                            retrieved_evidence=run_out["evidence_summary"],
+                            trace_id=run_out["trace_id"],
+                            session_id=run_out["session_id"],
+                            judge_client=judge_client,
+                            ai_tracing=ai_tracing,
+                        )
+                    status = judge.verdict
+                    fail_reason = None if status == "PASS" else judge.rationale
+                    _record_result(
+                        CaseEvalResult(
+                            case_id=case.id,
+                            suite="reading",
+                            workspace="reading",
+                            title=case.title,
+                            model=used_model,
+                            status=status,
+                            session_id=run_out["session_id"],
+                            trace_id=run_out["trace_id"],
+                            latency_ms=run_out["latency_ms"],
+                            retrieval_count=run_out["retrieval_count"],
+                            answer_preview=run_out["answer"][:240],
+                            judge=judge,
+                            failure_reason=fail_reason,
+                        ),
+                        audit_kwargs={
+                            "trace_id": run_out["trace_id"],
+                            "session_id": run_out["session_id"],
+                            "expected_memory_mode": "first_turn",
+                            "expected_long_term_digest_used": False,
+                            "expected_qc_verdict": case.expected_qc_verdict,
+                            "expected_root_name": "reading.chat.turn",
+                        },
+                    )
+                except Exception as exc:
+                    await db.rollback()
+                    _record_result(
+                        CaseEvalResult(
+                            case_id=case.id,
+                            suite="reading",
+                            workspace="reading",
+                            title=case.title,
+                            model=used_model,
+                            status="FAIL",
+                            session_id=str(thread.id),
+                            failure_reason=f"{type(exc).__name__}: {exc}",
+                        )
+                    )
+                finally:
+                    if not save_review_artifacts:
+                        try:
+                            await db.delete(thread)
+                            await db.commit()
+                        except Exception:
+                            await db.rollback()
+
+            if not save_review_artifacts:
+                for sess in reading_sessions_by_docs.values():
+                    try:
+                        await db.delete(sess)
+                        await db.commit()
+                    except Exception:
+                        await db.rollback()
+            _write_report_files(results)
+
+        # ------------------------------------------------------------------
+        # 2. Notes Suite
+        # ------------------------------------------------------------------
+        notes_cases = [c for c in pack.by_suite("notes") if _matches_filter(c.id)]
+        for case in notes_cases:
+            matched_notes = lookup.resolve_notes_for_case(case)
+            note_ids = [str(n.id) for n in matched_notes]
+            used_model = model_override or case.model
+            fix = case.note_fixture or {}
+            is_detached = bool(fix.get("is_source_detached"))
+            saved_note_states: list[tuple[ResearchNoteModel, bool, UUID | None]] = []
+
+            thread = ResearchSessionModel(
+                id=uuid4(),
+                user_id=lookup.user.id,
+                title=f"[Eval QC] Notes Dual-Layer Studio - {case.id}",
+                workspace_type="notes",
+            )
+            db.add(thread)
+            await db.commit()
+
+            try:
+                if is_detached:
+                    for n in matched_notes:
+                        saved_note_states.append((n, n.is_source_detached, n.document_id))
+                        n.is_source_detached = True
+                        n.document_id = None
+                    await db.commit()
+
+                synth_cfg = None
+                if fix.get("synthesis_format"):
+                    raw_fmt = str(fix["synthesis_format"]).strip()
+                    mapped_fmt = {"quiz": "active_recall"}.get(raw_fmt, raw_fmt)
+                    synth_cfg = SynthesisConfigRequest(
+                        format_type=mapped_fmt,
+                        depth="balanced",
+                        language="auto",
+                    )
+
+                async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
+                    run_out = await _run_notes_turn(
+                        db=db,
+                        user_id=lookup.user.id,
+                        thread_id=thread.id,
+                        prompt=case.prompt,
+                        model=used_model,
+                        selected_note_ids=note_ids,
+                        synthesis_config=synth_cfg,
+                        ai_tracing=ai_tracing,
+                        notes=matched_notes,
+                    )
+                async with asyncio.timeout(JUDGE_TIMEOUT_SECONDS):
+                    judge = await evaluate_with_llm_judge(
+                        case=case,
+                        answer=run_out["answer"],
+                        retrieved_evidence=run_out["evidence_summary"],
+                        trace_id=run_out["trace_id"],
+                        session_id=run_out["session_id"],
+                        judge_client=judge_client,
+                        ai_tracing=ai_tracing,
+                    )
+                status = judge.verdict
+                fail_reason = None if status == "PASS" else judge.rationale
+                _record_result(
+                    CaseEvalResult(
+                        case_id=case.id,
+                        suite="notes",
+                        workspace="notes",
+                        title=case.title,
+                        model=used_model,
+                        status=status,
+                        session_id=run_out["session_id"],
+                        trace_id=run_out["trace_id"],
+                        latency_ms=run_out["latency_ms"],
+                        retrieval_count=run_out["retrieval_count"],
+                        answer_preview=run_out["answer"][:240],
+                        judge=judge,
+                        failure_reason=fail_reason,
+                    ),
+                    audit_kwargs={
+                        "trace_id": run_out["trace_id"],
+                        "session_id": run_out["session_id"],
+                        "expected_memory_mode": "first_turn",
+                        "expected_long_term_digest_used": False,
+                        "expected_qc_verdict": case.expected_qc_verdict,
+                        "expected_root_name": "notes.study.turn",
+                    },
+                )
+            except Exception as exc:
+                await db.rollback()
+                _record_result(
+                    CaseEvalResult(
+                        case_id=case.id,
+                        suite="notes",
+                        workspace="notes",
+                        title=case.title,
+                        model=used_model,
+                        status="FAIL",
+                        session_id=str(thread.id),
+                        failure_reason=f"{type(exc).__name__}: {exc}",
+                    )
+                )
+            finally:
+                for n, orig_det, orig_did in saved_note_states:
+                    n.is_source_detached = orig_det
+                    n.document_id = orig_did
+                if saved_note_states:
+                    try:
+                        await db.commit()
+                    except Exception:
+                        await db.rollback()
+                if not save_review_artifacts:
+                    try:
+                        await db.delete(thread)
+                        await db.commit()
+                    except Exception:
+                        await db.rollback()
+        if notes_cases:
+            _write_report_files(results)
+
+        # ------------------------------------------------------------------
+        # 3. Graph Suite
+        # ------------------------------------------------------------------
+        graph_cases = [c for c in pack.by_suite("graph") if _matches_filter(c.id)]
+        for case in graph_cases:
+            used_model = model_override or case.model
+            scoped_folder_id = (
+                lookup.resolve_folder_id(case.folder_name)
+                if case.category == "folder_isolation"
+                else None
+            )
+            thread = ResearchSessionModel(
+                id=uuid4(),
+                user_id=lookup.user.id,
+                folder_id=scoped_folder_id,
+                title=f"[Eval QC] Graph 100-Paper Needle & Alias - {case.id}",
+                workspace_type="graph",
+            )
+            db.add(thread)
+            await db.commit()
+
+            try:
+                async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
+                    run_out = await _run_graph_turn(
+                        db=db,
+                        user=lookup.user,
+                        thread_id=thread.id,
+                        prompt=case.prompt,
+                        model=used_model,
+                        folder_id=scoped_folder_id,
+                        ai_tracing=ai_tracing,
+                    )
+                async with asyncio.timeout(JUDGE_TIMEOUT_SECONDS):
+                    judge = await evaluate_with_llm_judge(
+                        case=case,
+                        answer=run_out["answer"],
+                        retrieved_evidence=run_out["evidence_summary"],
+                        trace_id=run_out["trace_id"],
+                        session_id=run_out["session_id"],
+                        judge_client=judge_client,
+                        ai_tracing=ai_tracing,
+                    )
+                status = judge.verdict
+                fail_reason = None if status == "PASS" else judge.rationale
+                _record_result(
+                    CaseEvalResult(
+                        case_id=case.id,
+                        suite="graph",
+                        workspace="graph",
+                        title=case.title,
+                        model=used_model,
+                        status=status,
+                        session_id=run_out["session_id"],
+                        trace_id=run_out["trace_id"],
+                        latency_ms=run_out["latency_ms"],
+                        retrieval_count=run_out["retrieval_count"],
+                        answer_preview=run_out["answer"][:240],
+                        judge=judge,
+                        failure_reason=fail_reason,
+                    ),
+                    audit_kwargs={
+                        "trace_id": run_out["trace_id"],
+                        "session_id": run_out["session_id"],
+                        "expected_memory_mode": "first_turn",
+                        "expected_long_term_digest_used": False,
+                        "expected_qc_verdict": case.expected_qc_verdict,
+                        "expected_root_name": "graph.assistant.turn",
+                    },
+                )
+            except Exception as exc:
+                await db.rollback()
+                _record_result(
+                    CaseEvalResult(
+                        case_id=case.id,
+                        suite="graph",
+                        workspace="graph",
+                        title=case.title,
+                        model=used_model,
+                        status="FAIL",
+                        session_id=str(thread.id),
+                        failure_reason=f"{type(exc).__name__}: {exc}",
+                    )
+                )
+            finally:
+                if not save_review_artifacts:
+                    try:
+                        await db.delete(thread)
+                        await db.commit()
+                    except Exception:
+                        await db.rollback()
+        if graph_cases:
+            _write_report_files(results)
+
+        # ------------------------------------------------------------------
+        # 4. Writing Suite
+        # ------------------------------------------------------------------
+        writing_cases = [c for c in pack.by_suite("writing") if _matches_filter(c.id)]
+        for case in writing_cases:
+            used_model = model_override or case.model
+            fix = case.latex_fixture or {}
+            template_draft = lookup.resolve_template_draft(fix.get("draft_title"))
+            base_tex = (
+                fix.get("broken_tex")
+                or fix.get("healed_tex")
+                or (
+                    template_draft.content
+                    if template_draft
+                    else "\\documentclass{article}\n\\begin{document}\nDraft.\n\\end{document}\n"
+                )
+            )
+            if fix.get("section_a") and fix.get("section_b"):
+                base_tex = (
+                    "\\documentclass{article}\n\\begin{document}\n"
+                    f"\\section*{{Abstract}}\n{fix['section_a']}\n"
+                    f"\\section{{Results}}\n{fix['section_b']}\n"
+                    "\\end{document}\n"
+                )
+            base_bib = (
+                fix.get("bib_content")
+                if fix.get("bib_content") is not None
+                else (template_draft.bib_content if template_draft else "")
+            )
+
+            eval_draft = DraftModel(
+                id=uuid4(),
+                user_id=lookup.user.id,
+                title=f"[Eval QC] Writing Co-Author & Compile ({case.id})",
+                content=base_tex,
+                bib_content=base_bib,
+                format="latex",
+                template="article",
+                version=1,
+            )
+            db.add(eval_draft)
+            await db.flush()
+            eval_thread = ResearchSessionModel(
+                id=uuid4(),
+                user_id=lookup.user.id,
+                draft_id=eval_draft.id,
+                title=f"[Eval QC] Writing Co-Author & Compile ({case.id})",
+                workspace_type="writing",
+            )
+            db.add(eval_thread)
+            await db.commit()
+
+            try:
+                draft_svc = DraftService(db=db, ai_tracing=ai_tracing)
+                for asset_spec in fix.get("assets") or []:
+                    fname = str(asset_spec["filename"])
+                    acontent = str(asset_spec["content"]).encode("utf-8")
+                    await draft_svc.create_asset(
+                        user_id=lookup.user.id,
+                        draft_id=eval_draft.id,
+                        request=CreateDraftAssetRequest(
+                            filename=fname,
+                            asset_type="supplementary" if fname.endswith(".tex") else "style",
+                            content_base64=base64.b64encode(acontent).decode("ascii"),
+                        ),
+                        user_email=lookup.user.email,
+                    )
+
+                async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
+                    run_out = await _run_writing_turn(
+                        db=db,
+                        user=lookup.user,
+                        draft_id=eval_draft.id,
+                        thread=eval_thread,
+                        prompt=case.prompt,
+                        model=used_model,
+                        ai_tracing=ai_tracing,
+                    )
+                async with asyncio.timeout(JUDGE_TIMEOUT_SECONDS):
+                    judge = await evaluate_with_llm_judge(
+                        case=case,
+                        answer=run_out["answer"],
+                        retrieved_evidence=run_out["evidence_summary"],
+                        trace_id=run_out["trace_id"],
+                        session_id=run_out["session_id"],
+                        judge_client=judge_client,
+                        ai_tracing=ai_tracing,
+                    )
+                status = judge.verdict
+                fail_reason = None if status == "PASS" else judge.rationale
+                if fix.get("expected_compile_success") and run_out.get("compile_passed") is False:
+                    status = "FAIL"
+                    fail_reason = "CLSI compilation failed when expected_compile_success=True."
+                _record_result(
+                    CaseEvalResult(
+                        case_id=case.id,
+                        suite="writing",
+                        workspace="writing",
+                        title=case.title,
+                        model=used_model,
+                        status=status,
+                        session_id=run_out["session_id"],
+                        trace_id=run_out["trace_id"],
+                        latency_ms=run_out["latency_ms"],
+                        retrieval_count=run_out["retrieval_count"],
+                        answer_preview=run_out["answer"][:240],
+                        judge=judge,
+                        failure_reason=fail_reason,
+                        extra={"compile_passed": run_out.get("compile_passed")},
+                    ),
+                    audit_kwargs={
+                        "trace_id": run_out["trace_id"],
+                        "session_id": run_out["session_id"],
+                        "expected_memory_mode": "first_turn",
+                        "expected_long_term_digest_used": False,
+                        "expected_qc_verdict": case.expected_qc_verdict,
+                        "expected_root_name": "writing.coauthor.turn",
+                    },
+                )
+            except Exception as exc:
+                await db.rollback()
+                _record_result(
+                    CaseEvalResult(
+                        case_id=case.id,
+                        suite="writing",
+                        workspace="writing",
+                        title=case.title,
+                        model=used_model,
+                        status="FAIL",
+                        session_id=str(eval_thread.id),
+                        failure_reason=f"{type(exc).__name__}: {exc}",
+                    )
+                )
+            finally:
+                if not save_review_artifacts:
+                    try:
+                        await db.delete(eval_thread)
+                        await db.delete(eval_draft)
+                        await db.commit()
+                    except Exception:
+                        await db.rollback()
+        if writing_cases:
+            _write_report_files(results)
+
+        # ------------------------------------------------------------------
+        # 5. Memory Continuity Multi-Turn Suite (4 x 9 turns = 36 checkpoints)
+        # ------------------------------------------------------------------
+        memory_chains = [
+            ch
+            for ch in pack.memory_chains
+            if not case_ids or any(cp.id in case_ids for cp in ch.turns) or ch.id in case_ids
+        ]
+        for chain in memory_chains:
+            used_model = model_override or chain.model
+            doc_ids = lookup.resolve_doc_ids(chain.arxiv_ids, chain.paper_titles)
+            cleanup_objs: list[Any] = []
+            session_obj: ResearchSessionModel | None = None
+            reading_thread: SessionThreadModel | None = None
+            writing_draft: DraftModel | None = None
+            active_thread_id: UUID
+
+            if chain.workspace == "reading":
+                session_obj = ResearchSessionModel(
+                    id=uuid4(),
+                    user_id=lookup.user.id,
+                    title="[Eval QC] Reading Multi-Turn Memory",
+                    workspace_type="reading",
+                    active_document_id=doc_ids[0] if doc_ids else None,
+                )
+                db.add(session_obj)
+                await db.flush()
+                for idx, did in enumerate(doc_ids[:5]):
+                    db.add(
+                        SessionDocumentModel(
+                            session_id=session_obj.id,
+                            document_id=did,
+                            display_order=idx,
+                        )
+                    )
+                reading_thread = SessionThreadModel(
+                    id=uuid4(),
+                    session_id=session_obj.id,
+                    user_id=lookup.user.id,
+                    title="[Eval QC] Reading Multi-Turn Memory",
+                )
+                db.add(reading_thread)
+                await db.commit()
+                active_thread_id = reading_thread.id
+                cleanup_objs = [reading_thread, session_obj]
+            elif chain.workspace == "writing":
+                tpl = lookup.resolve_template_draft(chain.draft_title)
+                writing_draft = DraftModel(
+                    id=uuid4(),
+                    user_id=lookup.user.id,
+                    title="[Eval QC] Writing Multi-Turn Memory",
+                    content=(
+                        tpl.content
+                        if tpl
+                        else (
+                            "\\documentclass{article}\n\\begin{document}\n"
+                            "Memory chain.\n\\end{document}\n"
+                        )
+                    ),
+                    bib_content=tpl.bib_content if tpl else "",
+                    format="latex",
+                    template="article",
+                    version=1,
+                )
+                db.add(writing_draft)
+                await db.flush()
+                session_obj = ResearchSessionModel(
+                    id=uuid4(),
+                    user_id=lookup.user.id,
+                    draft_id=writing_draft.id,
+                    title="[Eval QC] Writing Multi-Turn Memory",
+                    workspace_type="writing",
+                )
+                db.add(session_obj)
+                await db.commit()
+                active_thread_id = session_obj.id
+                cleanup_objs = [session_obj, writing_draft]
+            else:
+                ws_title = (
+                    "[Eval QC] Notes Multi-Turn Memory"
+                    if chain.workspace == "notes"
+                    else "[Eval QC] Graph Multi-Turn Memory"
+                )
+                session_obj = ResearchSessionModel(
+                    id=uuid4(),
+                    user_id=lookup.user.id,
+                    title=ws_title,
+                    workspace_type=chain.workspace,
+                )
+                db.add(session_obj)
+                await db.commit()
+                active_thread_id = session_obj.id
+                cleanup_objs = [session_obj]
+
+            chain_note_ids: list[str] = []
+            chain_notes: list[ResearchNoteModel] = []
+            if chain.workspace == "notes":
+                for nid_doc in doc_ids:
+                    for n in lookup.notes:
+                        if n.document_id == nid_doc:
+                            chain_note_ids.append(str(n.id))
+                            chain_notes.append(n)
+                            break
+
+            root_name_map = {
+                "reading": "reading.chat.turn",
+                "notes": "notes.study.turn",
+                "graph": "graph.assistant.turn",
+                "writing": "writing.coauthor.turn",
+            }
+            try:
+                for cp in chain.turns:
+                    try:
+                        async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
+                            if chain.workspace == "reading":
+                                assert session_obj is not None
+                                run_out = await _run_reading_turn(
+                                    db=db,
+                                    user_id=lookup.user.id,
+                                    session_id=session_obj.id,
+                                    thread_id=active_thread_id,
+                                    prompt=cp.prompt,
+                                    model=used_model,
+                                    doc_ids=doc_ids,
+                                    ai_tracing=ai_tracing,
+                                )
+                            elif chain.workspace == "notes":
+                                run_out = await _run_notes_turn(
+                                    db=db,
+                                    user_id=lookup.user.id,
+                                    thread_id=active_thread_id,
+                                    prompt=cp.prompt,
+                                    model=used_model,
+                                    selected_note_ids=chain_note_ids,
+                                    synthesis_config=None,
+                                    ai_tracing=ai_tracing,
+                                    notes=chain_notes,
+                                )
+                            elif chain.workspace == "graph":
+                                run_out = await _run_graph_turn(
+                                    db=db,
+                                    user=lookup.user,
+                                    thread_id=active_thread_id,
+                                    prompt=cp.prompt,
+                                    model=used_model,
+                                    folder_id=None,
+                                    ai_tracing=ai_tracing,
+                                )
+                            else:
+                                assert writing_draft is not None and session_obj is not None
+                                run_out = await _run_writing_turn(
+                                    db=db,
+                                    user=lookup.user,
+                                    draft_id=writing_draft.id,
+                                    thread=session_obj,
+                                    prompt=cp.prompt,
+                                    model=used_model,
+                                    ai_tracing=ai_tracing,
+                                )
+
+                        async with asyncio.timeout(JUDGE_TIMEOUT_SECONDS):
+                            judge = await evaluate_with_llm_judge(
+                                checkpoint=cp,
+                                chain=chain,
+                                answer=run_out["answer"],
+                                retrieved_evidence=run_out["evidence_summary"],
+                                trace_id=run_out["trace_id"],
+                                session_id=run_out["session_id"],
+                                judge_client=judge_client,
+                                ai_tracing=ai_tracing,
+                            )
+                        status = judge.verdict
+                        fail_reason = None if status == "PASS" else judge.rationale
+                        _record_result(
+                            CaseEvalResult(
+                                case_id=cp.id,
+                                suite="memory",
+                                workspace=chain.workspace,
+                                title=f"{chain.title} — Turn {cp.turn_number}",
+                                model=used_model,
+                                status=status,
+                                turn_number=cp.turn_number,
+                                session_id=run_out["session_id"],
+                                trace_id=run_out["trace_id"],
+                                latency_ms=run_out["latency_ms"],
+                                retrieval_count=run_out["retrieval_count"],
+                                answer_preview=run_out["answer"][:240],
+                                judge=judge,
+                                failure_reason=fail_reason,
+                            ),
+                            audit_kwargs={
+                                "trace_id": run_out["trace_id"],
+                                "session_id": run_out["session_id"],
+                                "expected_memory_mode": cp.expected_memory_mode,
+                                "expected_long_term_digest_used": cp.expected_long_term_digest_used,
+                                "expected_qc_verdict": "PASS",
+                                "expected_root_name": root_name_map[chain.workspace],
+                            },
+                        )
+                    except Exception as exc:
+                        await db.rollback()
+                        _record_result(
+                            CaseEvalResult(
+                                case_id=cp.id,
+                                suite="memory",
+                                workspace=chain.workspace,
+                                title=f"{chain.title} — Turn {cp.turn_number}",
+                                model=used_model,
+                                status="FAIL",
+                                turn_number=cp.turn_number,
+                                session_id=str(active_thread_id),
+                                failure_reason=f"{type(exc).__name__}: {exc}",
+                            )
+                        )
+            finally:
+                if not save_review_artifacts:
+                    for obj in cleanup_objs:
+                        try:
+                            await db.delete(obj)
+                        except Exception:
+                            pass
+                    try:
+                        await db.commit()
+                    except Exception:
+                        await db.rollback()
+        if memory_chains:
+            _write_report_files(results)
+
+        # ------------------------------------------------------------------
+        # 6. QC Fault Probes Suite (11 controlled fault probes)
+        # ------------------------------------------------------------------
+        for probe in [p for p in pack.by_suite("qc_faults") if _matches_filter(p.id)]:
+            try:
+                async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
+                    probe_out = await _run_qc_fault_probe(probe, ai_tracing)
+                summary = probe_out["summary"]
+                verdict_ok = summary.get("qc_verdict") == probe.expected_qc_verdict
+                cat_ok = summary.get("qc_error_category") == probe.expected_qc_error_category
+                scrub_ok = "sk-proj-leaked-probe-key" not in json.dumps(summary)
+                ok = verdict_ok and cat_ok and scrub_ok
+                fail_reason = None
+                if not ok:
+                    reasons: list[str] = []
+                    if not verdict_ok:
+                        reasons.append(
+                            f"verdict {summary.get('qc_verdict')} != {probe.expected_qc_verdict}"
+                        )
+                    if not cat_ok:
+                        actual_cat = summary.get("qc_error_category")
+                        expected_cat = probe.expected_qc_error_category
+                        reasons.append(f"category {actual_cat} != {expected_cat}")
+                    if not scrub_ok:
+                        reasons.append("secret leaked in summary")
+                    fail_reason = "; ".join(reasons)
+
+                _record_result(
+                    CaseEvalResult(
+                        case_id=probe.id,
+                        suite="qc_faults",
+                        workspace="qc_faults",
+                        title=probe.title,
+                        model=probe.model,
+                        status="PASS" if ok else "FAIL",
+                        session_id=probe_out["session_id"],
+                        trace_id=probe_out["trace_id"],
+                        latency_ms=probe_out["latency_ms"],
+                        answer_preview=str(summary.get("qc_human_diagnosis") or "")[:240],
+                        failure_reason=fail_reason,
+                    ),
+                    audit_kwargs={
+                        "trace_id": probe_out["trace_id"],
+                        "session_id": probe_out["session_id"],
+                        "expected_qc_verdict": probe.expected_qc_verdict,
+                        "expected_qc_error_category": probe.expected_qc_error_category,
+                        "expected_root_name": "reading.chat.turn",
+                    },
+                )
+            except Exception as exc:
+                _record_result(
+                    CaseEvalResult(
+                        case_id=probe.id,
+                        suite="qc_faults",
+                        workspace="qc_faults",
+                        title=probe.title,
+                        model=probe.model,
+                        status="FAIL",
+                        failure_reason=f"{type(exc).__name__}: {exc}",
+                    )
+                )
+
+    ai_tracing.flush()
+
+    if verify_langfuse and pending_audits:
+        print(
+            f"[eval] Flushing and waiting 6s before auditing "
+            f"{len(pending_audits)} Langfuse traces...",
+            flush=True,
+        )
+        await asyncio.sleep(6.0)
+        ai_tracing.flush()
+        with httpx.Client(timeout=20.0) as lf_http:
+            for result_idx, audit_kwargs in pending_audits:
+                lf_audit = audit_langfuse_trace_v2(http_client=lf_http, **audit_kwargs)
+                target_res = results[result_idx]
+                target_res.langfuse_audit = lf_audit
+                if not lf_audit.passed:
+                    target_res.status = "FAIL"
+                    audit_err = f"Langfuse audit failed: {'; '.join(lf_audit.errors)}"
+                    target_res.failure_reason = (
+                        f"{target_res.failure_reason} | {audit_err}"
+                        if target_res.failure_reason
+                        else audit_err
+                    )
+
+    return _write_report_files(results)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Run Honest Tier-2 Live 4-AI Evaluation with LLM Judge & Langfuse V2 QC Audit."
+    )
+    parser.add_argument("--email", default=DEFAULT_USER_EMAIL, help="Target seeded user email.")
+    parser.add_argument(
+        "--suite",
+        default="all",
+        choices=["reading", "notes", "graph", "writing", "memory", "qc_faults", "all"],
+        help="Evaluation suite to execute.",
+    )
+    parser.add_argument(
+        "--save-review-artifacts",
+        action="store_true",
+        help="Idempotently persist [Eval QC] review sessions/threads in DB for UI inspection.",
+    )
+    parser.add_argument(
+        "--verify-langfuse",
+        action="store_true",
+        help="Audit every trace against live Langfuse /api/public/v2/observations.",
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Optional GPT-6 model override (defaults to each testcase's model).",
+    )
+    parser.add_argument(
+        "--case-id",
+        action="append",
+        default=[],
+        help="Optional comma-separated or repeated case IDs to filter execution.",
+    )
+    args = parser.parse_args()
+    if args.model is not None and args.model not in ALLOWED_GPT6_MODELS:
+        allowed_str = sorted(ALLOWED_GPT6_MODELS)
+        raise SystemExit(f"Unsupported model {args.model!r}. Allowed: {allowed_str}")
+
+    case_ids: set[str] = set()
+    for raw in args.case_id or []:
+        for tok in str(raw).split(","):
+            if tok.strip():
+                case_ids.add(tok.strip())
+
+    report = asyncio.run(
+        run_live_evaluation(
+            email=args.email,
+            suite=args.suite,
+            save_review_artifacts=bool(args.save_review_artifacts),
+            verify_langfuse=bool(args.verify_langfuse),
+            model_override=args.model,
+            case_ids=case_ids or None,
+        )
+    )
+    print(
+        f"4-AI Live Eval ({report.suite}): total={report.total_checkpoints}, "
+        f"PASS={report.passed_count}, WARN={report.warn_count}, FAIL={report.failed_count}"
+    )
+
+
+if __name__ == "__main__":
+    main()

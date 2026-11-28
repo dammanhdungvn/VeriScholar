@@ -223,7 +223,8 @@
       "expected_abstain": false,
       "expected_qc_verdict": "PASS",
       "latex_fixture": {
-        "draft_title": "Parameter-Efficient Adaptation and Repository-Scale Code Agents"
+        "draft_title": "Parameter-Efficient Adaptation and Repository-Scale Code Agents",
+        "broken_tex": "\\documentclass{article}\n\\usepackage{booktabs,amsmath}\n\\title{Parameter-Efficient Adaptation and Repository-Scale Code Agents}\n\\begin{document}\n\\maketitle\n\\section{Overview}\nLow-rank adaptation \\cite{hu2021_missing_lora} and quantized fine-tuning \\cite{dettmers2023qlora} enable domain specialization for code models evaluated on GitHub benchmarks \\cite{jimenez2024swebench} and agent-computer interfaces \\cite{yang2024sweagent}.\n\\bibliographystyle{plain}\n\\bibliography{references}\n\\end{document}\n"
       },
       "human_qc_criteria": "Verify co-author replaces undefined key with valid references.bib key hu2022lora."
     },
