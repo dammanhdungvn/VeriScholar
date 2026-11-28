@@ -317,3 +317,102 @@ def test_build_prompt_blocks_includes_active_session_memory_contract() -> None:
     short_blocks = svc.build_prompt_blocks(short_term_constraint_bundle)
     assert short_blocks.startswith("ACTIVE SESSION MEMORY CONTRACT")
     assert "Short-Term Verbatim Recent Turns" in short_blocks
+
+    # 5. Declarative non-constraint sentence with slot keywords -> must NOT trigger contract
+    declarative_bundle = MemoryContextBundle(
+        memory_mode="short_term_only",
+        short_term_turns=[
+            TurnPair(
+                question="FlashAttention-2 improves H100 throughput. How does tiling work?",
+                answer="SRAM tiling fuses QK^T and softmax to avoid HBM round-trips.",
+                turn_number=1,
+            )
+        ],
+        short_term_preview=[],
+        long_term_digest=None,
+        long_term_digest_used=False,
+        total_prior_turns=1,
+    )
+    declarative_blocks = svc.build_prompt_blocks(declarative_bundle)
+    assert "ACTIVE SESSION MEMORY CONTRACT" not in declarative_blocks
+
+
+def test_llm_constraint_update_without_revision_pattern_not_reverted_by_existing_constraints() -> (
+    None
+):
+    """LLM constraint updates not matching regex revision patterns are preserved instead of reverted."""
+    svc = ConversationMemoryService(ai_tracing=AITracingService(enabled=False))
+    existing_summary = (
+        "[User Constraints & Preferences]\n"
+        "- Hardware/GPU: FP16 24GB\n"
+        "- Language: Vietnamese (tiếng Việt)\n"
+        "- Notation: \\mathbf{Q}, \\mathbf{K}, \\mathbf{V}\n\n"
+        "[Established Findings & Numbers]\n"
+        "- Attention Is All You Need: WMT14 EN-DE reaches 28.4 BLEU.\n\n"
+        "[Target Scope]\n"
+        "- Attention Is All You Need\n\n"
+        "[Open Thread Direction]\n"
+        "- Analyze memory bounds."
+    )
+    newly_aged_turns = [
+        TurnPair(
+            question="Từ giờ chỉ viết bằng tiếng Anh nhé. We moved to an A100 node.",
+            answer="Understood: English responses for A100 node.",
+            turn_number=7,
+        )
+    ]
+    # LLM correctly picks up the implicit updates while omitting the unchanged Notation line
+    llm_normalized = (
+        "[User Constraints & Preferences]\n"
+        "- Hardware/GPU: A100 node\n"
+        "- Language: English\n\n"
+        "[Established Findings & Numbers]\n"
+        "- Attention Is All You Need: WMT14 EN-DE reaches 28.4 BLEU.\n\n"
+        "[Target Scope]\n"
+        "- Attention Is All You Need\n\n"
+        "[Open Thread Direction]\n"
+        "- Analyze memory bounds on A100."
+    )
+
+    merged = svc._merge_and_scrub_llm_digest(
+        normalized=llm_normalized,
+        existing_summary=existing_summary,
+        newly_aged_turns=newly_aged_turns,
+    )
+    assert "Language: English" in merged
+    assert "Hardware/GPU: A100 node" in merged
+    assert "Vietnamese (tiếng Việt)" not in merged
+    assert "FP16 24GB" not in merged
+    assert r"Notation: \mathbf{Q}, \mathbf{K}, \mathbf{V}" in merged
+
+
+def test_distinct_percentage_and_multiplier_anchors_not_collapsed() -> None:
+    """Distinct numeric tokens (4% vs 24%, 2x vs 12x) are both retained without substring collapse."""
+    turns = [
+        TurnPair(
+            question="Compare KV-cache waste and speedup across methods.",
+            answer=(
+                "Baseline suffers 24% KV-cache waste and achieves 12x batching capacity. "
+                "PagedAttention achieves 4% KV-cache waste and 2x higher throughput."
+            ),
+            turn_number=1,
+        )
+    ]
+    anchors = extract_quantitative_anchors(turns)
+    joined = "\n".join(anchors)
+    assert "24% KV-cache waste" in joined
+    assert "4% KV-cache waste" in joined
+    assert "12x batching capacity" in joined
+    assert "2x higher throughput" in joined
+
+    from api.services.conversation_memory_service import _merge_quantitative_findings
+
+    merged = _merge_quantitative_findings(
+        llm_findings=["Baseline suffers 24% KV-cache waste and achieves 12x batching capacity."],
+        existing_findings=[],
+        new_anchors=["PagedAttention achieves 4% KV-cache waste and 2x higher throughput."],
+        superseded_values=[],
+    )
+    assert len(merged) == 2
+    assert any("24%" in item and "12x" in item for item in merged)
+    assert any("4%" in item and "2x" in item for item in merged)

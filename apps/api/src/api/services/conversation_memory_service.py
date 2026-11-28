@@ -285,7 +285,9 @@ def _strip_scope_prefix(text: str) -> str:
 def _finding_already_covered(candidate: str, existing_list: list[str]) -> bool:
     cand_full = candidate.strip().lower()
     cand_core = _strip_scope_prefix(candidate).strip().lower()
-    cand_cues = [m.group(0).strip().lower() for m in _FINDING_CUE_RE.finditer(candidate)]
+    cand_cues = {
+        re.sub(r"\s+", " ", m.group(0).strip().lower()) for m in _FINDING_CUE_RE.finditer(candidate)
+    }
     cand_scopes = {m.group(0).strip().lower() for m in _SCOPE_TOKEN_RE.finditer(candidate)}
 
     for existing in existing_list:
@@ -295,10 +297,17 @@ def _finding_already_covered(candidate: str, existing_list: list[str]) -> bool:
             return True
         if cand_core in item_full or item_core in cand_full:
             return True
-        if cand_cues and all(cue in item_full for cue in cand_cues):
-            item_scopes = {m.group(0).strip().lower() for m in _SCOPE_TOKEN_RE.finditer(existing)}
-            if not cand_scopes or not item_scopes or (cand_scopes & item_scopes):
-                return True
+        if cand_cues:
+            item_cues = {
+                re.sub(r"\s+", " ", m.group(0).strip().lower())
+                for m in _FINDING_CUE_RE.finditer(existing)
+            }
+            if cand_cues <= item_cues:
+                item_scopes = {
+                    m.group(0).strip().lower() for m in _SCOPE_TOKEN_RE.finditer(existing)
+                }
+                if not cand_scopes or not item_scopes or (cand_scopes & item_scopes):
+                    return True
     return False
 
 
@@ -357,11 +366,12 @@ def extract_quantitative_anchors(
 def _collect_revisions_and_slots(
     turns: list[TurnPair],
     existing_constraints: list[str] | None = None,
-) -> tuple[list[str], dict[str, str], list[str]]:
-    """Collect superseded values, latest slot assignments, and general updates across turns."""
+) -> tuple[list[str], dict[str, str], set[str], list[str]]:
+    """Collect superseded values, slot assignments, changed slots, and general updates."""
     superseded_values: list[str] = []
     superseded_seen: set[str] = set()
     updated_slots: dict[str, str] = {}
+    changed_slots: set[str] = set()
     general_updates: list[str] = []
 
     def _add_superseded(val: str) -> None:
@@ -392,6 +402,7 @@ def _collect_revisions_and_slots(
                         if prev_val and not _contains_ci(new_val, prev_val):
                             _add_superseded(prev_val)
                     updated_slots[rev_slot] = _format_slot_bullet(rev_slot, new_val)
+                    changed_slots.add(rev_slot)
                 else:
                     new_bullet = f"Updated preference: {new_val}"
                     if new_bullet not in general_updates:
@@ -416,8 +427,9 @@ def _collect_revisions_and_slots(
                     if prev_val and not _contains_ci(formatted, prev_val):
                         _add_superseded(prev_val)
                 updated_slots[slot] = formatted
+                changed_slots.add(slot)
 
-    return superseded_values, updated_slots, general_updates
+    return superseded_values, updated_slots, changed_slots, general_updates
 
 
 def _merge_quantitative_findings(
@@ -464,10 +476,8 @@ def _has_active_constraints(bundle: MemoryContextBundle) -> bool:
             slot = _detect_constraint_slot(clause)
             if slot is None:
                 continue
-            if (
-                _CONSTRAINT_CUE_RE.search(clause)
-                or any(pat.search(clause) for pat in _REVISION_PATTERNS)
-                or not clause.rstrip().endswith("?")
+            if _CONSTRAINT_CUE_RE.search(clause) or any(
+                pat.search(clause) for pat in _REVISION_PATTERNS
             ):
                 return True
     return False
@@ -910,9 +920,11 @@ class ConversationMemoryService:
         llm_parsed = _parse_existing_digest(normalized)
         existing_parsed = _parse_existing_digest(existing_summary)
 
-        superseded_values, updated_slots, general_updates = _collect_revisions_and_slots(
-            newly_aged_turns,
-            existing_constraints=existing_parsed[SECTION_CONSTRAINTS],
+        superseded_values, updated_slots, changed_slots, general_updates = (
+            _collect_revisions_and_slots(
+                newly_aged_turns,
+                existing_constraints=existing_parsed[SECTION_CONSTRAINTS],
+            )
         )
 
         # Scrub superseded constraints and deduplicate per-slot (latest value wins)
@@ -929,10 +941,15 @@ class ConversationMemoryService:
 
         for slot, formatted_val in updated_slots.items():
             current = slot_constraints.get(slot)
-            new_val_part = (
-                formatted_val.split(":", 1)[1].strip() if ":" in formatted_val else formatted_val
-            )
-            if current is None or not _contains_ci(current, new_val_part):
+            if slot in changed_slots:
+                new_val_part = (
+                    formatted_val.split(":", 1)[1].strip()
+                    if ":" in formatted_val
+                    else formatted_val
+                )
+                if current is None or not _contains_ci(current, new_val_part):
+                    slot_constraints[slot] = formatted_val
+            elif current is None:
                 slot_constraints[slot] = formatted_val
 
         for bullet in general_updates:
