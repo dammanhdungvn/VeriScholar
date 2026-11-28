@@ -113,33 +113,45 @@ _FORMAT_RUBRICS: dict[str, str] = {
         "80% of deep mastery.\n"
         "- Structure clearly with: ## Executive Intuition, ## Core 20% Mechanisms, "
         "## Critical Equations & Trade-offs, and ## High-Leverage Takeaways.\n"
-        "- Anchor every factual claim inline with [1], [2], ..., [k]."
+        "- Anchor every factual claim inline using [1]..[N] for selected notes and "
+        "[N+1]..[N+M] for supporting PDF passages."
     ),
     "literature_matrix": (
         "Format: literature_matrix (Cross-Paper Literature Matrix).\n"
         "- Present a GitHub-Flavored Markdown comparison table contrasting Method/Architecture, "
         "Key Assumptions, Benchmarks/Metrics, Main Findings, and Limitations across the sources.\n"
-        "- Follow the table with a sharp thematic synthesis of trade-offs cited with [1]..[k]."
+        "- Follow the table with a sharp thematic synthesis of trade-offs cited with [1]..[N] "
+        "for selected notes and [N+1]..[N+M] for supporting PDF passages."
     ),
     "math_breakdown": (
         "Format: math_breakdown (Step-by-Step Mathematical Breakdown).\n"
         "- Unify mathematical notation across papers and begin with a concise Notation Table.\n"
         "- Derive core equations step-by-step using LaTeX ($...$ inline, $$...$$ display) and "
         "explain the geometric or algorithmic intuition behind each transformation.\n"
-        "- Cite exact source passages inline using [1]..[k]."
+        "- Cite exact selected notes [1]..[N] and supporting PDF passages [N+1]..[N+M] inline."
     ),
     "active_recall": (
-        "Format: active_recall (Active Recall Study Set).\n"
-        "- Create 4 to 6 first-principles diagnostic questions testing deep conceptual mastery.\n"
+        "Format: active_recall (Active Recall Study Set & Quiz).\n"
+        "- Create first-principles diagnostic questions testing deep conceptual mastery. "
+        "If the user specifies an exact count K (e.g., 3 quiz questions), emit EXACTLY K "
+        "numbered questions with answer keys — never more or fewer.\n"
         "- Place each reference answer inside a collapsible <details><summary>Show Answer"
-        "</summary>...</details> block strictly grounded in [1]..[k]."
+        "</summary>...</details> (or explicit Answer Key) block strictly citing [1]..[N] for "
+        "selected notes and [N+1]..[N+M] for supporting PDF passages."
+    ),
+    "quiz": (
+        "Format: quiz (Targeted Conceptual Quiz with Answer Keys).\n"
+        "- When the user specifies an exact count K (e.g., 3 quiz questions), emit EXACTLY K "
+        "numbered questions with matching answer keys — never add extra bonus items.\n"
+        "- Anchor each question and answer key explicitly to the corresponding selected note "
+        "[1]..[N] and supporting PDF passage [N+1]..[N+M]."
     ),
     "research_gaps": (
         "Format: research_gaps (Research Gaps & Open Directions).\n"
         "- Identify unresolved bottlenecks, fragile assumptions, scaling limits, and missing "
         "evaluation dimensions across the evidence.\n"
         "- Propose concrete, verifiable hypotheses and experimental follow-up ideas cited with "
-        "[1]..[k]."
+        "[1]..[N] for selected notes and [N+1]..[N+M] for supporting PDF passages."
     ),
 }
 
@@ -192,6 +204,8 @@ class Layer1NoteItem:
     user_note: str
     tags: list[str]
     is_source_detached: bool
+    bounding_boxes: list[Any] = field(default_factory=list)
+    chunk_id: str | None = None
 
 
 @dataclass
@@ -299,6 +313,8 @@ def _extract_note_item(
         user_note=(note.user_note or "").strip(),
         tags=[str(t) for t in (note.tags or []) if t],
         is_source_detached=is_detached,
+        bounding_boxes=list(getattr(note, "bounding_boxes", None) or []),
+        chunk_id=str(note.chunk_id) if getattr(note, "chunk_id", None) is not None else None,
     )
 
 
@@ -391,7 +407,9 @@ def _build_developer_prompt(synthesis_config: SynthesisConfigRequest | None) -> 
             "Mode: Conversational Study Partner.\n"
             "- Answer the researcher's question clearly, revise or clarify active study lessons "
             "when provided, and connect ideas across their selected notes and source papers.\n"
-            "- Anchor factual claims from retrieved paper passages inline with [1], [2], ..., [k]."
+            "- Anchor factual claims from Layer 1 selected notes inline with [1]..[N] and "
+            "supporting Layer 2 PDF passages with [N+1]..[N+M] (or [1]..[M] if no notes are "
+            "selected)."
         )
         depth_line = _DEPTH_DIRECTIVES["balanced"]
         lang_line = _LANGUAGE_DIRECTIVES["auto"]
@@ -401,19 +419,31 @@ def _build_developer_prompt(synthesis_config: SynthesisConfigRequest | None) -> 
         "You are VeriScholar's Study Studio Assistant — an academic tutor and cross-paper "
         "knowledge synthesizer.\n"
         "Strict Grounding Rules:\n"
-        "1. Treat Layer 1 (Selected Research Notes & Active Lesson) as the researcher's primary "
-        "focus and personal synthesis context.\n"
-        "2. Use Layer 2 (Retrieved Paper Passages [1]..[k]) as ground truth to verify details, "
-        "fill missing context, and cite claims inline with exact numbered markers "
-        "[1], [2], ..., [k]. Always cross-check Layer 1 user notes claim-by-claim against "
-        "Layer 2 passages: whenever a user note contains a factual, numeric, task/language-pair "
-        "swap, or formula inaccuracy or unsupported claim, explicitly flag the flawed claim, "
-        "contrast it against Layer 2, and state the exact ground-truth numbers, ranks, freezing/"
-        "latency mechanics, or equations from Layer 2 (never validate a swapped score or inverted "
-        "formula). Conversely, if a Layer 1 note's claim IS supported by Layer 2, confirm it is "
-        "accurate without inventing false corrections.\n"
-        "3. Never fabricate citations, metrics, equations, or claims unsupported by context.\n"
-        "4. Output clean GitHub-Flavored Markdown with LaTeX math ($...$, $$...$$) "
+        "1. Treat Layer 1 (Selected Research Notes [1]..[N] & Active Lesson) as the researcher's "
+        "primary focus and personal synthesis context. Read BOTH the `Verbatim Quote` and "
+        "`Researcher Memo` of every selected note before concluding any detail is missing or "
+        "misstated.\n"
+        "2. Unified Citation Indexing: Cite every selected note you draw from or audit using its "
+        "exact `[1]..[N]` marker, and use Layer 2 (Supporting PDF Passages `[N+1]..[N+M]`, or "
+        "`[1]..[M]` when 0 notes are selected) as ground truth to verify details, fill missing "
+        "context, and cite deeper PDF claims inline with `[N+1]..[N+M]`. Never re-number Layer 2 "
+        "back to `[1]` when Layer 1 notes `[1]..[N]` exist.\n"
+        "3. Claim-by-Claim Verification & No False Nitpicks: Always cross-check Layer 1 user notes "
+        "against Layer 2 passages: whenever a user note contains a factual, numeric, "
+        "task/language-pair swap, rank, weight-freezing/latency, or formula inaccuracy or "
+        "unsupported claim, explicitly flag the flawed claim, contrast it against Layer 2, and "
+        "state the exact ground-truth numbers, ranks, freezing/latency mechanics, or equations "
+        "from Layer 2 (never validate a swapped score or inverted formula). Conversely, if a "
+        "note's claim IS supported by Layer 2, confirm it is accurate clearly without inventing "
+        "false corrections or nitpicking valid phrasing.\n"
+        "4. Detached Source Transparency: When any Layer 1 note is marked `[source_detached]`, "
+        "rely strictly on its frozen snapshot (`Verbatim Quote`, `Researcher Memo`, metadata) and "
+        "explicitly state that the source PDF is detached so uncached PDF tables or deeper pages "
+        "are unavailable; abstain cleanly if an asked appendix/table detail is absent.\n"
+        "5. Exact Count & Integrity Discipline: Never fabricate citations, metrics, equations, or "
+        "claims unsupported by context. Whenever the user specifies an exact item count K (e.g., "
+        "K quiz questions or K bullets), emit EXACTLY K numbered items — never extra or fewer.\n"
+        "6. Output clean GitHub-Flavored Markdown with LaTeX math ($...$, $$...$$) "
         "where helpful.\n\n"
         f"{rubric}\n\n"
         f"{depth_line}\n"
@@ -434,8 +464,8 @@ def _build_user_turn_content(query: str, context: DualLayerContext) -> str:
             detached_badge = " [source_detached]" if item.is_source_detached else ""
             tags_str = ", ".join(item.tags) if item.tags else "none"
             note_lines.append(
-                f"\n[Note {idx}] ({item.document_title} | {author_str} | {year_str} | "
-                f"p.{item.page_number}{detached_badge})\n"
+                f"\n[{idx}] (Selected Note {idx} — {item.document_title} | {author_str} | "
+                f"{year_str} | p.{item.page_number}{detached_badge})\n"
                 f"- Verbatim Quote: {item.selected_text or '(none)'}\n"
                 f"- Researcher Memo: {item.user_note or '(none)'}\n"
                 f"- Tags: {tags_str}"
@@ -459,7 +489,8 @@ def _build_user_turn_content(query: str, context: DualLayerContext) -> str:
         chunk_lines = [f"### Layer 2: Retrieved Paper Passages ({len(context.chunks)} passages)"]
         for item in context.chunks:
             chunk_lines.append(
-                f"\n[{item['index']}] ({item['document_title']}, p.{item['page_number']})\n"
+                f"\n[{item['index']}] (Supporting PDF Passage — {item['document_title']}, "
+                f"p.{item['page_number']})\n"
                 f"{item['content']}"
             )
         sections.append("\n".join(chunk_lines))
@@ -485,10 +516,14 @@ def _build_offline_fallback_answer(
 
     if context.notes:
         lines.append("### Grounded Notes")
-        for note in context.notes:
+        for idx, note in enumerate(context.notes, start=1):
             snippet = _clean_snippet(note.selected_text or note.user_note, max_chars=220)
             memo = f" — {note.user_note}" if note.user_note else ""
-            lines.append(f'- **{note.document_title} (p.{note.page_number})**: "{snippet}"{memo}')
+            detached_tag = " [source_detached]" if note.is_source_detached else ""
+            lines.append(
+                f"- [{idx}] **{note.document_title} (p.{note.page_number}){detached_tag}**: "
+                f'"{snippet}"{memo}'
+            )
         lines.append("")
 
     if context.active_lesson is not None:
@@ -496,9 +531,12 @@ def _build_offline_fallback_answer(
         lines.append(_clean_snippet(context.active_lesson.markdown_content, max_chars=280))
         lines.append("")
 
-    if context.source_attributions:
+    pdf_attributions = [
+        attr for attr in context.source_attributions if attr.get("source_type") != "research_note"
+    ]
+    if pdf_attributions:
         lines.append("### Supporting Paper Evidence")
-        for attr in context.source_attributions[:4]:
+        for attr in pdf_attributions[:4]:
             lines.append(
                 f"- [{attr['index']}] **{attr['document_title']} (p.{attr['page_number']})**: "
                 f"{attr['snippet']}"
@@ -797,6 +835,27 @@ class StudyAssistantService:
             if item.user_note:
                 note_keywords_parts.append(item.user_note)
 
+        # Register unified [1]..[N] Layer 1 selected note attributions before Layer 2 chunks
+        for note_idx, item in enumerate(context.notes, start=1):
+            note_snippet = _clean_snippet(
+                item.selected_text or item.user_note or item.document_title,
+                max_chars=360,
+            )
+            context.source_attributions.append(
+                {
+                    "index": note_idx,
+                    "note_id": item.note_id,
+                    "document_id": item.document_id,
+                    "document_title": item.document_title,
+                    "page_number": item.page_number,
+                    "bounding_boxes": list(item.bounding_boxes),
+                    "snippet": note_snippet,
+                    "score": 1.0,
+                    "source_type": "research_note",
+                    "is_source_detached": item.is_source_detached,
+                }
+            )
+
         # --- Layer 2: Top-K DocumentChunkModel retrieval for unique non-null linked_doc_ids ---
         valid_owned_doc_ids = [did for did in linked_doc_ids if did in doc_lookup]
         if not valid_owned_doc_ids:
@@ -913,7 +972,8 @@ class StudyAssistantService:
         else:
             top_chunks = scored[:effective_top_k]
 
-        for idx, (score, _neg_pos, chunk) in enumerate(top_chunks, start=1):
+        layer2_start = len(context.notes) + 1
+        for idx, (score, _neg_pos, chunk) in enumerate(top_chunks, start=layer2_start):
             doc = doc_lookup.get(chunk.document_id)
             doc_title = (doc.title or doc.filename) if doc is not None else "Untitled Document"
             bboxes = list(chunk.bounding_boxes or [])

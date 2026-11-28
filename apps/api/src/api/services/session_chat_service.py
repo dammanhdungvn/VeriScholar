@@ -250,6 +250,19 @@ class QueryRewriteBundle:
 
 
 _VI_TO_EN_ACADEMIC_GLOSSARY: tuple[tuple[str, str], ...] = (
+    ("lãng phí bộ nhớ", "memory waste fragmentation percentage under"),
+    ("lãng phí", "waste fragmentation percentage under"),
+    ("phân mảnh", "fragmentation waste memory"),
+    ("phần trăm", "percentage"),
+    ("bộ nhớ", "memory vram kv cache"),
+    ("tốc độ", "speedup throughput latency"),
+    ("tăng tốc", "speedup throughput"),
+    ("thông lượng", "throughput goodput"),
+    ("độ trễ", "latency"),
+    ("hiệu năng", "performance throughput speedup"),
+    ("độ chính xác", "accuracy score bleu mrr"),
+    ("lượng tử hóa", "quantization w8a8 int8 int4"),
+    ("phân trang", "paging virtual block table"),
     ("độ phức tạp tính toán", "computational complexity"),
     ("độ phức tạp bộ nhớ", "memory complexity"),
     ("độ phức tạp", "complexity"),
@@ -258,6 +271,7 @@ _VI_TO_EN_ACADEMIC_GLOSSARY: tuple[tuple[str, str], ...] = (
     ("tự chú ý", "self-attention"),
     ("cơ chế chú ý", "attention mechanism"),
     ("cơ chế", "mechanism"),
+    ("chú ý", "attention"),
     ("kiến trúc", "architecture"),
     ("phương pháp", "method methodology"),
     ("thuật toán", "algorithm"),
@@ -268,6 +282,7 @@ _VI_TO_EN_ACADEMIC_GLOSSARY: tuple[tuple[str, str], ...] = (
     ("thực nghiệm", "experiments evaluation"),
     ("kết quả", "results"),
     ("huấn luyện", "training"),
+    ("suy luận", "inference serving"),
     ("tập dữ liệu", "dataset"),
     ("dữ liệu", "data"),
     ("so sánh", "comparison"),
@@ -278,12 +293,19 @@ _VI_TO_EN_ACADEMIC_GLOSSARY: tuple[tuple[str, str], ...] = (
     ("hạn chế", "limitations"),
     ("ưu điểm", "advantages"),
     ("nhược điểm", "limitations"),
-    ("bảng", "table"),
+    ("truy xuất", "retrieval search"),
+    ("tổng hợp", "synthesis summary"),
+    ("ngữ cảnh", "context window"),
+    ("tiết kiệm", "saving reduction"),
+    ("giảm", "reduce under"),
+    ("dưới", "under below"),
+    ("bảng", "table results"),
     ("hình", "figure"),
     ("biến", "variable"),
     ("tham số", "parameters"),
-    ("điểm", "score"),
+    ("điểm", "score bleu mrr accuracy"),
     ("đánh giá", "evaluation"),
+    ("nén", "compression quantization"),
 )
 
 _VI_FILLER_TOKENS: frozenset[str] = frozenset(
@@ -349,6 +371,39 @@ _VI_FILLER_TOKENS: frozenset[str] = frozenset(
 )
 
 
+_QUANTITATIVE_RRF_BONUS = 0.008
+_QUANTITATIVE_CHUNK_PG_REGEX = (
+    r"(\yTable\s+\d+|\d+(\.\d+)?\s*(%|×|x\y|BLEU|TFLOPs|MFU|MRR|pass@1|GB/s))"
+)
+_QUANTITATIVE_CHUNK_PY_RE = re.compile(
+    r"(\bTable\s+\d+|\d+(?:\.\d+)?\s*(?:%|×|x\b|BLEU|TFLOPs|MFU|MRR|pass@1|GB/s))",
+    re.IGNORECASE,
+)
+_QUANTITATIVE_QUERY_RE = re.compile(
+    r"(%|phần trăm|bao nhiêu|tốc độ|tăng tốc|thông lượng|hiệu năng|lãng phí|phân mảnh|"
+    r"độ chính xác|độ trễ|\bbảng\b|\bđiểm\b|\bpercent(?:age)?\b|\bbleu\b|\btflops\b|\bflops\b|"
+    r"\bmfu\b|\bmrr(?:@\d+)?\b|\bpass@\d+\b|\bspeedup\b|\bthroughput\b|\blatency\b|\bgoodput\b|"
+    r"\bwaste\b|\bfragmentation\b|\baccuracy\b|\bperplexity\b|\bppl\b|\btable\b|\bbenchmark\b|"
+    r"\bscore\b|\butilization\b|\bcapacity\b|\bfootprint\b|\bcompression\b|\bmetrics?\b|"
+    r"gb/s|tok/s|tokens/s|tasks/s|\bhow\s+(?:much|many|fast)\b|\d+(?:\.\d+)?\s*(?:%|×|x\b))",
+    re.IGNORECASE,
+)
+
+
+def is_quantitative_query(query: str) -> bool:
+    """Return True when the query seeks empirical numbers, tables, rates, or benchmarks."""
+    if not query or not query.strip():
+        return False
+    return bool(_QUANTITATIVE_QUERY_RE.search(query))
+
+
+def _is_quantitative_chunk(content: str) -> bool:
+    """Return True when a chunk contains quantitative table references or benchmark units."""
+    if not content:
+        return False
+    return bool(_QUANTITATIVE_CHUNK_PY_RE.search(content))
+
+
 def _build_heuristic_english_query(query: str) -> str:
     """Derive a clean English search query from a Vietnamese or English academic query."""
     clean_q = (query or "").strip()
@@ -369,12 +424,16 @@ def _build_heuristic_english_query(query: str) -> str:
 
     # 1. Preserve ASCII / technical / mathematical tokens (e.g. Transformer, A(H), d_k, 28.4)
     for tok in re.findall(
-        r"[A-Za-z][A-Za-z0-9_\-]*(?:\([^)]*\))?|\d+(?:\.\d+)?[A-Za-z%]*", clean_q
+        r"(?<!\w)(?:[A-Za-z][A-Za-z0-9_\-@]*(?:\([^)]*\))?|\d+(?:\.\d+)?[A-Za-z%]*)(?!\w)",
+        clean_q,
     ):
         if tok.lower() not in _VI_FILLER_TOKENS and len(tok) >= 1:
             if len(tok) == 1 and not tok.isdigit():
                 continue
             _add_term(tok)
+            if tok.lower() in {"kv-cache", "kv_cache"}:
+                _add_term("kv")
+                _add_term("cache")
 
     # 2. Append English equivalents for Vietnamese academic concepts
     for vi_phrase, en_phrase in _VI_TO_EN_ACADEMIC_GLOSSARY:
@@ -385,6 +444,41 @@ def _build_heuristic_english_query(query: str) -> str:
     if en_terms:
         return " ".join(en_terms)
     return clean_q
+
+
+def build_bilingual_fts_and_embedding_query(question: str, rewritten_query: str) -> str:
+    """Combine rewritten query and bilingual English metric expansions for FTS and embeddings."""
+    clean_question = (question or "").strip()
+    clean_rewritten = (rewritten_query or "").strip()
+    if not clean_question and not clean_rewritten:
+        return ""
+    if clean_question.isascii() and not clean_rewritten:
+        return clean_question
+
+    terms: list[str] = []
+    seen_lower: set[str] = set()
+
+    def _add_words(text_src: str) -> None:
+        for tok in text_src.split():
+            stripped = tok.strip(" ,;:?!")
+            key = stripped.lower()
+            if key and key not in seen_lower:
+                seen_lower.add(key)
+                terms.append(stripped)
+
+    if clean_rewritten:
+        rewritten_en = (
+            clean_rewritten
+            if clean_rewritten.isascii()
+            else _build_heuristic_english_query(clean_rewritten)
+        )
+        _add_words(rewritten_en)
+
+    if clean_question:
+        question_en = _build_heuristic_english_query(clean_question)
+        _add_words(question_en)
+
+    return " ".join(terms) if terms else (clean_rewritten or clean_question)
 
 
 class SessionChatService:
@@ -845,6 +939,11 @@ class SessionChatService:
             topic_terms.append(
                 "methodological design, algorithmic procedures, and empirical validation"
             )
+        if is_quantitative_query(clean_q):
+            topic_terms.append(
+                "empirical evaluation Table results, numerical benchmark scores, speedup, "
+                "throughput, memory waste percentage, and BLEU metrics"
+            )
 
         topic_str = (
             "; ".join(topic_terms) if topic_terms else f"theoretical aspects concerning {clean_q}"
@@ -898,7 +997,9 @@ class SessionChatService:
 
         recent_turns = (chat_history or [])[-5:]
         heuristic_condensed = self._condense_query_heuristic(stripped_query, recent_turns)
-        heuristic_english = _build_heuristic_english_query(heuristic_condensed)
+        heuristic_english = build_bilingual_fts_and_embedding_query(
+            stripped_query, heuristic_condensed
+        )
         heuristic_hyde = self._build_heuristic_hyde_doc(heuristic_english or heuristic_condensed)
 
         live_enabled, raw_key = self._has_live_openai_key()
@@ -917,12 +1018,17 @@ class SessionChatService:
                 "Given recent conversation history (if any) and a user question, output ONLY a "
                 "valid JSON object with exactly three string keys:\n"
                 '1. "condensed_query": standalone academic question resolving all pronouns and '
-                "coreferences while preserving the user's language (Vietnamese or English).\n"
-                '2. "english_query": concise English technical search query preserving exact '
-                "symbols, equations, metrics, model names, and sections for BM25 and reranking.\n"
+                "coreferences while strictly keeping the user's question language (Vietnamese or "
+                "English).\n"
+                '2. "english_query": concise English technical retrieval keywords preserving exact '
+                "symbols, equations, metrics, model/paper names, and sections for BM25 and "
+                "reranking. Whenever the input is Vietnamese or bilingual, ALWAYS expand "
+                "Vietnamese technical/metric terms into canonical English search terms (e.g., "
+                "waste fragmentation percentage, kv cache memory, speedup throughput latency, "
+                "accuracy score bleu mrr, table results, quantization).\n"
                 '3. "hyde_passage": a rigorous 100-140 word hypothetical academic English passage '
-                "from a peer-reviewed paper directly answering the query with formal terminology "
-                "and mathematical notation.\n"
+                "from a peer-reviewed paper directly answering the query with formal terminology, "
+                "quantitative benchmark/table phrasing when applicable, and math notation.\n"
                 "Output strictly valid JSON with no markdown fences or commentary."
             )
             history_block = "\n".join(history_lines) if history_lines else "(none)"
@@ -985,7 +1091,7 @@ class SessionChatService:
                     )
                     english = str(parsed.get("english_query") or "").strip().strip('"').strip(
                         "'"
-                    ) or _build_heuristic_english_query(condensed)
+                    ) or build_bilingual_fts_and_embedding_query(stripped_query, condensed)
                     hyde = str(parsed.get("hyde_passage") or "").strip() or (
                         self._build_heuristic_hyde_doc(english or condensed)
                     )
@@ -1143,6 +1249,8 @@ class SessionChatService:
         chunks: list[dict[str, Any]],
         target_doc_ids: list[Any],
         limit: int,
+        *,
+        prioritize_quantitative: bool = False,
     ) -> list[dict[str, Any]]:
         """Interleave chunks across attached documents with a per-document minimum quota."""
         if not chunks or len(target_doc_ids) <= 1 or limit <= 0:
@@ -1177,17 +1285,23 @@ class SessionChatService:
         balanced: list[dict[str, Any]] = []
         used_ids: set[int] = set()
 
-        for _round in range(min_quota):
+        for round_idx in range(min_quota):
             for doc_key in ordered_doc_ids:
                 if len(balanced) >= limit:
                     break
                 doc_list = queues[doc_key]
-                while doc_list:
-                    cand = doc_list.pop(0)
+                pick_idx = 0
+                if prioritize_quantitative and round_idx == 0 and doc_list:
+                    for q_idx, q_cand in enumerate(doc_list):
+                        q_txt = str(q_cand.get("content") or q_cand.get("text_content") or "")
+                        if _is_quantitative_chunk(q_txt):
+                            pick_idx = q_idx
+                            break
+                if doc_list:
+                    cand = doc_list.pop(pick_idx)
                     if id(cand) not in used_ids:
                         balanced.append(cand)
                         used_ids.add(id(cand))
-                        break
             if len(balanced) >= limit:
                 break
 
@@ -1222,9 +1336,23 @@ class SessionChatService:
         if not target_doc_ids:
             return []
 
-        fts_or_query, effective_fts = _build_bilingual_fts_queries(query_text, fts_extra_query)
+        bilingual_extra = (
+            build_bilingual_fts_and_embedding_query(query_text, fts_extra_query or "")
+            if not (query_text or "").isascii()
+            else fts_extra_query
+        )
+        fts_or_query, effective_fts = _build_bilingual_fts_queries(
+            query_text, bilingual_extra or fts_extra_query
+        )
+        is_quant = is_quantitative_query(query_text) or is_quantitative_query(
+            bilingual_extra or fts_extra_query or ""
+        )
+        quant_boost = _QUANTITATIVE_RRF_BONUS if is_quant else 0.0
+
         multi_doc = len(target_doc_ids) > 1
         per_doc_pool = max(6, math.ceil(25 / len(target_doc_ids))) if multi_doc else 25
+        if len(target_doc_ids) >= 3:
+            per_doc_pool = max(per_doc_pool, 6)
         sql_limit = max(limit, len(target_doc_ids) * per_doc_pool) if multi_doc else limit
 
         # 1. If a valid non-zero finite embedding is provided, perform CTE Vector + FTS RRF k=60
@@ -1293,8 +1421,22 @@ class SessionChatService:
                             COALESCE(v.cosine_sim, 0.0) AS max_cosine_sim,
                             COALESCE(f.fts_score, 0.0) AS fts_score,
                             (
+                                CASE
+                                    WHEN :quant_boost > 0.0
+                                         AND COALESCE(v.content, f.content, '') ~* :quant_regex
+                                    THEN :quant_boost
+                                    ELSE 0.0
+                                END
+                            ) AS quant_boost,
+                            (
                                 COALESCE(1.0 / (60.0 + v.rank_vec), 0.0) +
-                                COALESCE(1.0 / (60.0 + f.rank_fts), 0.0)
+                                COALESCE(1.0 / (60.0 + f.rank_fts), 0.0) +
+                                CASE
+                                    WHEN :quant_boost > 0.0
+                                         AND COALESCE(v.content, f.content, '') ~* :quant_regex
+                                    THEN :quant_boost
+                                    ELSE 0.0
+                                END
                             ) AS rrf_score
                         FROM vector_ranks v
                         FULL OUTER JOIN fts_ranks f ON v.id = f.id
@@ -1312,7 +1454,16 @@ class SessionChatService:
                             d.filename,
                             cb.max_cosine_sim,
                             cb.fts_score,
-                            cb.rrf_score,
+                            cb.quant_boost,
+                            (
+                                cb.rrf_score + CASE
+                                    WHEN :quant_boost > 0.0
+                                         AND cb.quant_boost = 0.0
+                                         AND c.content ~* :quant_regex
+                                    THEN :quant_boost
+                                    ELSE 0.0
+                                END
+                            ) AS rrf_score,
                             ROW_NUMBER() OVER (
                                 PARTITION BY c.document_id
                                 ORDER BY cb.rrf_score DESC, c.chunk_index ASC
@@ -1333,6 +1484,7 @@ class SessionChatService:
                         filename,
                         max_cosine_sim,
                         fts_score,
+                        quant_boost,
                         rrf_score
                     FROM ranked_combined
                     WHERE doc_rrf_rank <= :per_doc_pool
@@ -1377,8 +1529,22 @@ class SessionChatService:
                             COALESCE(v.cosine_sim, 0.0) AS max_cosine_sim,
                             COALESCE(f.fts_score, 0.0) AS fts_score,
                             (
+                                CASE
+                                    WHEN :quant_boost > 0.0
+                                         AND COALESCE(v.content, f.content, '') ~* :quant_regex
+                                    THEN :quant_boost
+                                    ELSE 0.0
+                                END
+                            ) AS quant_boost,
+                            (
                                 COALESCE(1.0 / (60.0 + v.rank_vec), 0.0) +
-                                COALESCE(1.0 / (60.0 + f.rank_fts), 0.0)
+                                COALESCE(1.0 / (60.0 + f.rank_fts), 0.0) +
+                                CASE
+                                    WHEN :quant_boost > 0.0
+                                         AND COALESCE(v.content, f.content, '') ~* :quant_regex
+                                    THEN :quant_boost
+                                    ELSE 0.0
+                                END
                             ) AS rrf_score
                         FROM vector_ranks v
                         FULL OUTER JOIN fts_ranks f ON v.id = f.id
@@ -1395,6 +1561,7 @@ class SessionChatService:
                         d.filename,
                         cb.max_cosine_sim,
                         cb.fts_score,
+                        cb.quant_boost,
                         cb.rrf_score
                     FROM combined cb
                     JOIN document_chunks c ON cb.chunk_id = c.id
@@ -1414,36 +1581,64 @@ class SessionChatService:
                 "doc_ids": target_doc_ids,
                 "user_id": user_id,
                 "limit": sql_limit,
+                "quant_boost": quant_boost,
+                "quant_regex": _QUANTITATIVE_CHUNK_PG_REGEX,
             }
             if multi_doc:
                 params["per_doc_pool"] = per_doc_pool
             res = await self.db.execute(rrf_sql, params)
             rows = res.fetchall()
             if rows:
-                result_dicts = [
-                    {
-                        "chunk_id": str(getattr(r, "chunk_id", None) or getattr(r, "id", "")),
-                        "id": str(getattr(r, "chunk_id", None) or getattr(r, "id", "")),
-                        "document_id": str(r.document_id),
-                        "chunk_index": r.chunk_index,
-                        "page_number": r.page_number,
-                        "content": (getattr(r, "text_content", None) or getattr(r, "content", "")),
-                        "text_content": (
-                            getattr(r, "text_content", None) or getattr(r, "content", "")
+                applied_py_boost = False
+                result_dicts: list[dict[str, Any]] = []
+                for r in rows:
+                    content_str = str(
+                        getattr(r, "text_content", None) or getattr(r, "content", "") or ""
+                    )
+                    base_rrf = float(r.rrf_score)
+                    sql_boost_marker = getattr(r, "quant_boost", None)
+                    if (
+                        sql_boost_marker is None
+                        and is_quant
+                        and _is_quantitative_chunk(content_str)
+                    ):
+                        base_rrf += _QUANTITATIVE_RRF_BONUS
+                        applied_py_boost = True
+                    result_dicts.append(
+                        {
+                            "chunk_id": str(getattr(r, "chunk_id", None) or getattr(r, "id", "")),
+                            "id": str(getattr(r, "chunk_id", None) or getattr(r, "id", "")),
+                            "document_id": str(r.document_id),
+                            "chunk_index": r.chunk_index,
+                            "page_number": r.page_number,
+                            "content": content_str,
+                            "text_content": content_str,
+                            "bounding_boxes": r.bounding_boxes,
+                            "token_count": getattr(r, "token_count", 0),
+                            "document_title": r.document_title or r.filename,
+                            "filename": r.filename,
+                            "rrf_score": base_rrf,
+                            "fts_score": float(getattr(r, "fts_score", 0.0) or 0.0),
+                            "cosine_sim": float(getattr(r, "max_cosine_sim", 0.0)),
+                            "max_cosine_sim": float(getattr(r, "max_cosine_sim", 0.0)),
+                        }
+                    )
+                if applied_py_boost:
+                    result_dicts.sort(
+                        key=lambda item: (
+                            float(item.get("rrf_score") or 0.0),
+                            float(item.get("max_cosine_sim") or 0.0),
+                            -int(item.get("chunk_index") or 0),
                         ),
-                        "bounding_boxes": r.bounding_boxes,
-                        "token_count": getattr(r, "token_count", 0),
-                        "document_title": r.document_title or r.filename,
-                        "filename": r.filename,
-                        "rrf_score": float(r.rrf_score),
-                        "fts_score": float(getattr(r, "fts_score", 0.0) or 0.0),
-                        "cosine_sim": float(getattr(r, "max_cosine_sim", 0.0)),
-                        "max_cosine_sim": float(getattr(r, "max_cosine_sim", 0.0)),
-                    }
-                    for r in rows
-                ]
+                        reverse=True,
+                    )
                 return (
-                    self._balance_chunks_across_documents(result_dicts, target_doc_ids, limit)
+                    self._balance_chunks_across_documents(
+                        result_dicts,
+                        target_doc_ids,
+                        limit,
+                        prioritize_quantitative=is_quant,
+                    )
                     if multi_doc
                     else result_dicts
                 )
@@ -1567,7 +1762,12 @@ class SessionChatService:
             for r in rows
         ]
         return (
-            self._balance_chunks_across_documents(fallback_dicts, target_doc_ids, limit)
+            self._balance_chunks_across_documents(
+                fallback_dicts,
+                target_doc_ids,
+                limit,
+                prioritize_quantitative=is_quant,
+            )
             if multi_doc
             else fallback_dicts
         )
@@ -2622,7 +2822,7 @@ class SessionChatService:
                 raw_query=question,
                 chat_history=chat_history or [],
             )
-            english_query = _build_heuristic_english_query(condensed_query or question)
+            english_query = build_bilingual_fts_and_embedding_query(question, condensed_query or "")
         elif precomputed_bundle is not None:
             bundle = precomputed_bundle
             hyde_vec = await self._embed_hyde_passage(bundle.hyde_passage)
@@ -2636,13 +2836,20 @@ class SessionChatService:
             condensed_query = bundle.condensed_query
             english_query = bundle.english_query
 
+        is_quant = is_quantitative_query(question) or is_quantitative_query(condensed_query)
+        hybrid_fetch_limit = (
+            min(24, max(limit or 0, 12, 4 * len(target_doc_ids)))
+            if len(target_doc_ids) > 1 and (limit is None or limit > 5)
+            else limit
+        )
+
         # 3. Retrieve hybrid chunks (PostgreSQL CTE Vector + Bilingual FTS RRF k=60)
         hybrid_candidates = await self.retrieve_hybrid_chunks(
             session_id=session_id,
             user_id=user_id,
             query_text=condensed_query,
             query_embedding=hyde_vec,
-            limit=limit,
+            limit=hybrid_fetch_limit,
             target_doc_ids=target_doc_ids,
             fts_extra_query=english_query or None,
         )
@@ -3176,7 +3383,8 @@ class SessionChatService:
                 hybrid_candidates = self._balance_chunks_across_documents(
                     hybrid_candidates,
                     target_doc_ids=target_doc_ids,
-                    limit=max(limit, len(hybrid_candidates)),
+                    limit=max(hybrid_fetch_limit, len(hybrid_candidates)),
+                    prioritize_quantitative=is_quant,
                 )
 
             # 4. Evaluate CRAG and conditionally expand context
@@ -3353,7 +3561,7 @@ class SessionChatService:
             represented_docs = len(
                 {str(c.get("document_id") or "") for c in selected_chunks if c.get("document_id")}
             )
-            multi_cap = min(25, max(limit or 0, len(target_doc_ids) * 4))
+            multi_cap = min(24, max(12, 4 * len(target_doc_ids)))
             max_cap = max(max_cap, represented_docs, multi_cap)
 
         post_crag_token_budget = (
@@ -3362,11 +3570,53 @@ class SessionChatService:
         retained_chunks: list[dict[str, Any]] = []
         retained_citations: list[dict[str, Any]] = []
         doc_retained_counts: dict[str, int] = {}
+        doc_quant_retained: dict[str, bool] = {}
         accumulated_tokens = 0
         multi_doc_pool = len(target_doc_ids) > 1
         min_doc_quota = 2 if (multi_doc_pool and max_cap >= len(target_doc_ids) * 2) else 1
 
+        docs_with_quant: set[str] = set()
+        if multi_doc_pool and is_quant:
+            for chunk in selected_chunks:
+                d_key = str(chunk.get("document_id") or "")
+                c_txt = str(chunk.get("content") or chunk.get("text_content") or "")
+                if d_key and _is_quantitative_chunk(c_txt):
+                    docs_with_quant.add(d_key)
+
+        all_candidate_docs = {
+            str(c.get("document_id") or "") for c in selected_chunks if c.get("document_id")
+        }
+        retained_indices: set[int] = set()
+
+        # Pass 1 (multi-paper quantitative): reserve 1 quantitative chunk per paper when available
+        if multi_doc_pool and is_quant and docs_with_quant:
+            for idx, chunk in enumerate(selected_chunks):
+                if len(retained_chunks) >= max_cap:
+                    break
+                doc_key = str(chunk.get("document_id") or "")
+                if not doc_key or doc_quant_retained.get(doc_key):
+                    continue
+                cnt = str(chunk.get("content") or chunk.get("text_content") or "")
+                if not _is_quantitative_chunk(cnt):
+                    continue
+                raw_tok = chunk.get("token_count")
+                tok_cnt = (
+                    max(1, int(len(cnt.split()) * 1.3))
+                    if raw_tok is None or int(raw_tok) <= 0
+                    else int(raw_tok)
+                )
+                retained_chunks.append(chunk)
+                retained_indices.add(idx)
+                doc_quant_retained[doc_key] = True
+                doc_retained_counts[doc_key] = doc_retained_counts.get(doc_key, 0) + 1
+                if idx < len(citations):
+                    retained_citations.append(citations[idx])
+                accumulated_tokens += tok_cnt
+
+        # Pass 2: retain remaining chunks honoring per-paper quota and token budget
         for idx, chunk in enumerate(selected_chunks):
+            if idx in retained_indices:
+                continue
             if len(retained_chunks) >= max_cap:
                 break
             cnt = chunk.get("content") or chunk.get("text_content") or ""
@@ -3379,13 +3629,19 @@ class SessionChatService:
             needs_doc_coverage = bool(
                 multi_doc_pool and doc_key and doc_retained_counts.get(doc_key, 0) < min_doc_quota
             )
+            still_uncovered_docs = multi_doc_pool and any(
+                doc_retained_counts.get(dk, 0) < min_doc_quota for dk in all_candidate_docs
+            )
             if (
                 retained_chunks
                 and not needs_doc_coverage
                 and (accumulated_tokens + tok_cnt > post_crag_token_budget)
             ):
+                if still_uncovered_docs:
+                    continue
                 break
             retained_chunks.append(chunk)
+            retained_indices.add(idx)
             if doc_key:
                 doc_retained_counts[doc_key] = doc_retained_counts.get(doc_key, 0) + 1
             if idx < len(citations):
@@ -3530,7 +3786,19 @@ class SessionChatService:
             "trên một trang cụ thể, hãy chủ động gọi công cụ `inspect_paper_page_visual` với "
             "số trang tương ứng. Công cụ này sẽ đọc trực quan hình ảnh trang để trích xuất bảng "
             "Markdown hoặc phân tích chi tiết với độ chính xác 100%, thay vì phỏng đoán từ "
-            "văn bản thô."
+            "văn bản thô.\n"
+            "10. Ưu tiên số liệu Bảng Thực Nghiệm Chính (Headline Benchmark Table Priority): "
+            "Khi báo cáo kết quả benchmark từ bài báo, ưu tiên trích dẫn đúng điểm số headline "
+            "single-model trong bảng thực nghiệm chính (ví dụ: `Transformer (big)` đạt "
+            "`41.8 BLEU` trên WMT14 EN-FR và `28.4 BLEU` trên WMT14 EN-DE ở Table 2) trước các "
+            "biến thể base/sơ bộ trong đoạn văn, đồng thời giữ nguyên đơn vị chuẩn (`%`, `×`, "
+            "`BLEU`, `TFLOPs/s`, `MFU`, `MRR@10`).\n"
+            "11. Minh bạch Phạm vi Tài liệu Đính kèm (Attached Session Scope Disclosure): "
+            "Luôn đối chiếu danh sách tài liệu đang gắn trong `TÀI LIỆU NGHIÊN CỨU HIỆN TẠI` "
+            "trước khi trả lời. Nếu người dùng hỏi về một bài báo, hệ thống hoặc phương pháp "
+            "không có trong các tài liệu đang gắn của phiên hiện tại, phải nêu rõ bài báo/hệ "
+            "thống đó không nằm trong các tài liệu đính kèm của phiên trước khi từ chối trả lời "
+            "và tuyệt đối không suy đoán số liệu từ trí nhớ tham số."
             f"{abstract_warning}"
         )
 
