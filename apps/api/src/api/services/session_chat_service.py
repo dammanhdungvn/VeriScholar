@@ -35,12 +35,25 @@ from api.schemas.session import (
     SessionTurnItem,
 )
 from api.services.ai_tracing_service import (
+    QC_STAGE_1_LOAD_MEMORY,
+    QC_STAGE_2_NORMALIZE_QUESTION,
+    QC_STAGE_3_RETRIEVE_EVIDENCE,
+    QC_STAGE_4_GENERATE_ANSWER,
+    QC_STAGE_5_VERIFY_AND_SAVE,
     AITracingService,
     PromptRef,
     build_reasoning_trace_metadata,
+    build_trace_tags,
+    classify_ai_pipeline_error,
     extract_openai_usage,
-    format_ragflow_retrieval_io,
+    finalize_qc_trace_verdict,
     resolve_active_trace_id,
+)
+from api.services.conversation_memory_service import (
+    SHORT_TERM_TURNS,
+    ConversationMemoryService,
+    MemoryContextBundle,
+    TurnPair,
 )
 from api.services.embedding_service import EmbeddingService
 from api.services.feedback_service import FeedbackService, build_retry_system_directive
@@ -866,6 +879,8 @@ class SessionChatService:
         self,
         raw_query: str,
         chat_history: list[dict[str, Any]] | None = None,
+        *,
+        trace_span_name: str = "rag.query_rewrite",
     ) -> QueryRewriteBundle:
         """Produce (condensed_query, english_query, hyde_passage) in a single GPT-6 JSON call.
 
@@ -916,7 +931,7 @@ class SessionChatService:
             )
 
             with self.ai_tracing.generation(
-                name="rag.query_rewrite",
+                name=trace_span_name,
                 model=model,
                 prompt_ref=PromptRef.from_text("rag_query_rewrite_bundle", system_prompt),
                 input={
@@ -1042,17 +1057,44 @@ class SessionChatService:
 
     async def _embed_hyde_passage(self, hyde_doc: str) -> list[float]:
         """Compute 1536-dimensional dense embedding vector for a HyDE passage with fail-safe."""
-        try:
-            emb_service = self.embedding_service
-            if emb_service is None:
-                emb_service = EmbeddingService()
-            hyde_vec = await emb_service.get_embedding(hyde_doc)
-            if not hyde_vec or len(hyde_vec) != 1536:
+        emb_fn = getattr(self.ai_tracing, "embedding", None)
+        emb_cm = (
+            emb_fn(
+                name="rag.query_embedding",
+                model="text-embedding-3-small",
+                input={"text_chars": len(hyde_doc)},
+            )
+            if callable(emb_fn)
+            else self.ai_tracing.span(
+                name="rag.query_embedding",
+                input={"text_chars": len(hyde_doc)},
+                as_type="embedding",
+            )
+        )
+        with emb_cm as emb_span:
+            try:
+                emb_service = self.embedding_service
+                if emb_service is None:
+                    emb_service = EmbeddingService()
+                hyde_vec = await emb_service.get_embedding(hyde_doc)
+                valid = bool(hyde_vec and len(hyde_vec) == 1536)
+                if hasattr(emb_span, "set_output"):
+                    emb_span.set_output(
+                        {"dimensions": len(hyde_vec) if hyde_vec else 0, "valid": valid}
+                    )
+                if not valid:
+                    return [0.0] * 1536
+                return hyde_vec
+            except Exception as e:
+                diag = classify_ai_pipeline_error(
+                    e,
+                    stage=QC_STAGE_3_RETRIEVE_EVIDENCE,
+                    component="rag.query_embedding",
+                )
+                if hasattr(emb_span, "record_qc_failure"):
+                    emb_span.record_qc_failure(diag)
+                logger.warning("transform_query_embedding_failed", error=str(e))
                 return [0.0] * 1536
-            return hyde_vec
-        except Exception as e:
-            logger.warning("transform_query_embedding_failed", error=str(e))
-            return [0.0] * 1536
 
     async def _transform_query_with_bundle(
         self,
@@ -1096,6 +1138,69 @@ class SessionChatService:
         bundle, hyde_vec = await self._transform_query_with_bundle(raw_query, history)
         return bundle.condensed_query, hyde_vec
 
+    @staticmethod
+    def _balance_chunks_across_documents(
+        chunks: list[dict[str, Any]],
+        target_doc_ids: list[Any],
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        """Interleave chunks across attached documents with a per-document minimum quota."""
+        if not chunks or len(target_doc_ids) <= 1 or limit <= 0:
+            return chunks[:limit]
+
+        target_order = [str(d) for d in target_doc_ids]
+        queues: dict[str, list[dict[str, Any]]] = {}
+        for chunk in chunks:
+            doc_key = str(chunk.get("document_id") or chunk.get("doc_id") or "")
+            queues.setdefault(doc_key, []).append(chunk)
+
+        if len(queues) <= 1:
+            return chunks[:limit]
+
+        # Order represented documents by their strongest chunk score (tie-broken by target_order)
+        def _doc_sort_key(doc_key: str) -> tuple[float, int]:
+            top_c = queues[doc_key][0]
+            top_score = float(
+                top_c.get("fused_score")
+                or top_c.get("rerank_score")
+                or top_c.get("rrf_score")
+                or top_c.get("cosine_sim")
+                or 0.0
+            )
+            order_idx = target_order.index(doc_key) if doc_key in target_order else 9999
+            return (-top_score, order_idx)
+
+        ordered_doc_ids = sorted(queues.keys(), key=_doc_sort_key)
+        num_docs = len(ordered_doc_ids)
+        min_quota = 2 if limit >= num_docs * 2 else 1
+
+        balanced: list[dict[str, Any]] = []
+        used_ids: set[int] = set()
+
+        for _round in range(min_quota):
+            for doc_key in ordered_doc_ids:
+                if len(balanced) >= limit:
+                    break
+                doc_list = queues[doc_key]
+                while doc_list:
+                    cand = doc_list.pop(0)
+                    if id(cand) not in used_ids:
+                        balanced.append(cand)
+                        used_ids.add(id(cand))
+                        break
+            if len(balanced) >= limit:
+                break
+
+        if len(balanced) < limit:
+            for chunk in chunks:
+                if len(balanced) >= limit:
+                    break
+                if id(chunk) not in used_ids:
+                    balanced.append(chunk)
+                    used_ids.add(id(chunk))
+
+        return balanced
+
     async def retrieve_hybrid_chunks(
         self,
         session_id: UUID,
@@ -1118,109 +1223,167 @@ class SessionChatService:
             return []
 
         fts_or_query, effective_fts = _build_bilingual_fts_queries(query_text, fts_extra_query)
+        multi_doc = len(target_doc_ids) > 1
+        per_doc_pool = max(6, math.ceil(25 / len(target_doc_ids))) if multi_doc else 25
+        sql_limit = max(limit, len(target_doc_ids) * per_doc_pool) if multi_doc else limit
 
         # 1. If a valid non-zero finite embedding is provided, perform CTE Vector + FTS RRF k=60
+        fts_score_expr = """
+            GREATEST(
+                COALESCE(
+                    ts_rank_cd(content_tsv, websearch_to_tsquery('english', :fts_or_query)),
+                    0.0
+                ),
+                COALESCE(ts_rank_cd(content_tsv, plainto_tsquery('english', :fts_query)), 0.0),
+                COALESCE(ts_rank_cd(content_tsv, plainto_tsquery('simple', :fts_query)), 0.0)
+            )
+        """.strip()
         if query_embedding is not None and _is_valid_embedding(query_embedding):
-            rrf_sql = text("""
-                WITH vector_ranks AS (
-                    SELECT id, document_id, chunk_index, page_number, content, bounding_boxes,
-                           (1.0 - (embedding <=> CAST(:hyde_vector AS vector))) AS cosine_sim,
-                           ROW_NUMBER() OVER (
-                               ORDER BY embedding <=> CAST(:hyde_vector AS vector)
-                           ) AS rank_vec
-                    FROM document_chunks
-                    WHERE document_id = ANY(:active_doc_ids)
-                      AND user_id = :user_id
-                      AND embedding IS NOT NULL
-                    ORDER BY embedding <=> CAST(:hyde_vector AS vector)
-                    LIMIT 25
-                ),
-                fts_ranks AS (
-                    SELECT id, document_id, chunk_index, page_number, content, bounding_boxes,
-                           GREATEST(
-                               COALESCE(
-                                   ts_rank_cd(
-                                       content_tsv, websearch_to_tsquery('english', :fts_or_query)
-                                   ),
-                                   0.0
-                               ),
-                               COALESCE(
-                                   ts_rank_cd(content_tsv, plainto_tsquery('english', :fts_query)),
-                                   0.0
-                               ),
-                               COALESCE(
-                                   ts_rank_cd(content_tsv, plainto_tsquery('simple', :fts_query)),
-                                   0.0
-                               )
-                           ) AS fts_score,
-                           ROW_NUMBER() OVER (
-                               ORDER BY GREATEST(
-                                   COALESCE(
-                                       ts_rank_cd(
-                                           content_tsv,
-                                           websearch_to_tsquery('english', :fts_or_query)
-                                       ),
-                                       0.0
-                                   ),
-                                   COALESCE(
-                                       ts_rank_cd(
-                                           content_tsv, plainto_tsquery('english', :fts_query)
-                                       ),
-                                       0.0
-                                   ),
-                                   COALESCE(
-                                       ts_rank_cd(
-                                           content_tsv, plainto_tsquery('simple', :fts_query)
-                                       ),
-                                       0.0
-                                   )
-                               ) DESC
-                           ) AS rank_fts
-                    FROM document_chunks
-                    WHERE document_id = ANY(:active_doc_ids)
-                      AND user_id = :user_id
-                      AND (
-                          content_tsv @@ websearch_to_tsquery('english', :fts_or_query)
-                          OR content_tsv @@ plainto_tsquery('english', :fts_query)
-                          OR content_tsv @@ plainto_tsquery('simple', :fts_query)
-                      )
-                    ORDER BY rank_fts ASC
-                    LIMIT 25
-                ),
-                combined AS (
+            if multi_doc:
+                rrf_sql = text(f"""
+                    WITH vector_candidates AS (
+                        SELECT id, document_id, chunk_index, page_number, content, bounding_boxes,
+                               (1.0 - (embedding <=> CAST(:hyde_vector AS vector))) AS cosine_sim,
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY document_id
+                                   ORDER BY embedding <=> CAST(:hyde_vector AS vector)
+                               ) AS doc_rank_vec,
+                               ROW_NUMBER() OVER (
+                                   ORDER BY embedding <=> CAST(:hyde_vector AS vector)
+                               ) AS rank_vec
+                        FROM document_chunks
+                        WHERE document_id = ANY(:active_doc_ids)
+                          AND user_id = :user_id
+                          AND embedding IS NOT NULL
+                    ),
+                    vector_ranks AS (
+                        SELECT id, document_id, chunk_index, page_number, content, bounding_boxes,
+                               cosine_sim, rank_vec
+                        FROM vector_candidates
+                        WHERE doc_rank_vec <= :per_doc_pool OR rank_vec <= 25
+                    ),
+                    fts_candidates AS (
+                        SELECT id, document_id, chunk_index, page_number, content, bounding_boxes,
+                               {fts_score_expr} AS fts_score,
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY document_id
+                                   ORDER BY {fts_score_expr} DESC
+                               ) AS doc_rank_fts,
+                               ROW_NUMBER() OVER (
+                                   ORDER BY {fts_score_expr} DESC
+                               ) AS rank_fts
+                        FROM document_chunks
+                        WHERE document_id = ANY(:active_doc_ids)
+                          AND user_id = :user_id
+                          AND (
+                              content_tsv @@ websearch_to_tsquery('english', :fts_or_query)
+                              OR content_tsv @@ plainto_tsquery('english', :fts_query)
+                              OR content_tsv @@ plainto_tsquery('simple', :fts_query)
+                          )
+                    ),
+                    fts_ranks AS (
+                        SELECT id, document_id, chunk_index, page_number, content, bounding_boxes,
+                               fts_score, rank_fts
+                        FROM fts_candidates
+                        WHERE doc_rank_fts <= :per_doc_pool OR rank_fts <= 25
+                    ),
+                    combined AS (
+                        SELECT
+                            COALESCE(v.id, f.id) AS chunk_id,
+                            COALESCE(v.cosine_sim, 0.0) AS max_cosine_sim,
+                            COALESCE(f.fts_score, 0.0) AS fts_score,
+                            (
+                                COALESCE(1.0 / (60.0 + v.rank_vec), 0.0) +
+                                COALESCE(1.0 / (60.0 + f.rank_fts), 0.0)
+                            ) AS rrf_score
+                        FROM vector_ranks v
+                        FULL OUTER JOIN fts_ranks f ON v.id = f.id
+                    )
                     SELECT
-                        COALESCE(v.id, f.id) AS chunk_id,
-                        COALESCE(v.cosine_sim, 0.0) AS max_cosine_sim,
-                        COALESCE(f.fts_score, 0.0) AS fts_score,
-                        (
-                            COALESCE(1.0 / (60.0 + v.rank_vec), 0.0) +
-                            COALESCE(1.0 / (60.0 + f.rank_fts), 0.0)
-                        ) AS rrf_score
-                    FROM vector_ranks v
-                    FULL OUTER JOIN fts_ranks f ON v.id = f.id
-                )
-                SELECT
-                    c.id AS chunk_id,
-                    c.document_id,
-                    c.chunk_index,
-                    c.page_number,
-                    c.content AS text_content,
-                    c.bounding_boxes,
-                    c.token_count,
-                    d.title AS document_title,
-                    d.filename,
-                    cb.max_cosine_sim,
-                    cb.fts_score,
-                    cb.rrf_score
-                FROM combined cb
-                JOIN document_chunks c ON cb.chunk_id = c.id
-                JOIN documents d ON c.document_id = d.id
-                ORDER BY cb.rrf_score DESC
-                LIMIT :limit;
-            """)
+                        c.id AS chunk_id,
+                        c.document_id,
+                        c.chunk_index,
+                        c.page_number,
+                        c.content AS text_content,
+                        c.bounding_boxes,
+                        c.token_count,
+                        d.title AS document_title,
+                        d.filename,
+                        cb.max_cosine_sim,
+                        cb.fts_score,
+                        cb.rrf_score
+                    FROM combined cb
+                    JOIN document_chunks c ON cb.chunk_id = c.id
+                    JOIN documents d ON c.document_id = d.id
+                    ORDER BY cb.rrf_score DESC
+                    LIMIT :limit;
+                """)
+            else:
+                rrf_sql = text(f"""
+                    WITH vector_ranks AS (
+                        SELECT id, document_id, chunk_index, page_number, content, bounding_boxes,
+                               (1.0 - (embedding <=> CAST(:hyde_vector AS vector))) AS cosine_sim,
+                               ROW_NUMBER() OVER (
+                                   ORDER BY embedding <=> CAST(:hyde_vector AS vector)
+                               ) AS rank_vec
+                        FROM document_chunks
+                        WHERE document_id = ANY(:active_doc_ids)
+                          AND user_id = :user_id
+                          AND embedding IS NOT NULL
+                        ORDER BY embedding <=> CAST(:hyde_vector AS vector)
+                        LIMIT 25
+                    ),
+                    fts_ranks AS (
+                        SELECT id, document_id, chunk_index, page_number, content, bounding_boxes,
+                               {fts_score_expr} AS fts_score,
+                               ROW_NUMBER() OVER (
+                                   ORDER BY {fts_score_expr} DESC
+                               ) AS rank_fts
+                        FROM document_chunks
+                        WHERE document_id = ANY(:active_doc_ids)
+                          AND user_id = :user_id
+                          AND (
+                              content_tsv @@ websearch_to_tsquery('english', :fts_or_query)
+                              OR content_tsv @@ plainto_tsquery('english', :fts_query)
+                              OR content_tsv @@ plainto_tsquery('simple', :fts_query)
+                          )
+                        ORDER BY rank_fts ASC
+                        LIMIT 25
+                    ),
+                    combined AS (
+                        SELECT
+                            COALESCE(v.id, f.id) AS chunk_id,
+                            COALESCE(v.cosine_sim, 0.0) AS max_cosine_sim,
+                            COALESCE(f.fts_score, 0.0) AS fts_score,
+                            (
+                                COALESCE(1.0 / (60.0 + v.rank_vec), 0.0) +
+                                COALESCE(1.0 / (60.0 + f.rank_fts), 0.0)
+                            ) AS rrf_score
+                        FROM vector_ranks v
+                        FULL OUTER JOIN fts_ranks f ON v.id = f.id
+                    )
+                    SELECT
+                        c.id AS chunk_id,
+                        c.document_id,
+                        c.chunk_index,
+                        c.page_number,
+                        c.content AS text_content,
+                        c.bounding_boxes,
+                        c.token_count,
+                        d.title AS document_title,
+                        d.filename,
+                        cb.max_cosine_sim,
+                        cb.fts_score,
+                        cb.rrf_score
+                    FROM combined cb
+                    JOIN document_chunks c ON cb.chunk_id = c.id
+                    JOIN documents d ON c.document_id = d.id
+                    ORDER BY cb.rrf_score DESC
+                    LIMIT :limit;
+                """)
 
             vec_str = "[" + ",".join(str(x) for x in query_embedding) + "]"
-            params = {
+            params: dict[str, Any] = {
                 "hyde_vector": vec_str,
                 "query_vec": vec_str,
                 "fts_or_query": fts_or_query,
@@ -1229,12 +1392,14 @@ class SessionChatService:
                 "active_doc_ids": target_doc_ids,
                 "doc_ids": target_doc_ids,
                 "user_id": user_id,
-                "limit": limit,
+                "limit": sql_limit,
             }
+            if multi_doc:
+                params["per_doc_pool"] = per_doc_pool
             res = await self.db.execute(rrf_sql, params)
             rows = res.fetchall()
             if rows:
-                return [
+                result_dicts = [
                     {
                         "chunk_id": str(getattr(r, "chunk_id", None) or getattr(r, "id", "")),
                         "id": str(getattr(r, "chunk_id", None) or getattr(r, "id", "")),
@@ -1256,46 +1421,89 @@ class SessionChatService:
                     }
                     for r in rows
                 ]
+                return (
+                    self._balance_chunks_across_documents(result_dicts, target_doc_ids, limit)
+                    if multi_doc
+                    else result_dicts
+                )
 
         # 2. FTS-only PostgreSQL ranking (also used cleanly when dense embedding is zero/invalid)
-        fts_fallback_sql = text("""
-            SELECT
-                c.id,
-                c.document_id,
-                c.chunk_index,
-                c.page_number,
-                c.content,
-                c.bounding_boxes,
-                c.token_count,
-                d.title AS document_title,
-                d.filename,
-                GREATEST(
-                    COALESCE(
-                        ts_rank_cd(c.content_tsv, websearch_to_tsquery('english', :fts_or_query)),
-                        0.0
-                    ),
-                    COALESCE(
-                        ts_rank_cd(c.content_tsv, plainto_tsquery('english', :fts_query)),
-                        0.0
-                    ),
-                    COALESCE(
-                        ts_rank_cd(c.content_tsv, plainto_tsquery('simple', :fts_query)),
-                        0.0
-                    )
-                ) AS fts_score
-            FROM document_chunks c
-            JOIN documents d ON c.document_id = d.id
-            WHERE c.document_id = ANY(:doc_ids)
-              AND c.user_id = :user_id
-              AND (
-                  c.content_tsv @@ websearch_to_tsquery('english', :fts_or_query)
-                  OR c.content_tsv @@ plainto_tsquery('english', :fts_query)
-                  OR c.content_tsv @@ plainto_tsquery('simple', :fts_query)
-                  OR c.content ILIKE :query_like
-              )
-            ORDER BY fts_score DESC, c.chunk_index ASC
-            LIMIT :limit;
-        """)
+        c_fts_score_expr = """
+            GREATEST(
+                COALESCE(
+                    ts_rank_cd(c.content_tsv, websearch_to_tsquery('english', :fts_or_query)),
+                    0.0
+                ),
+                COALESCE(ts_rank_cd(c.content_tsv, plainto_tsquery('english', :fts_query)), 0.0),
+                COALESCE(ts_rank_cd(c.content_tsv, plainto_tsquery('simple', :fts_query)), 0.0)
+            )
+        """.strip()
+        if multi_doc:
+            fts_fallback_sql = text(f"""
+                WITH fts_candidates AS (
+                    SELECT
+                        c.id,
+                        c.document_id,
+                        c.chunk_index,
+                        c.page_number,
+                        c.content,
+                        c.bounding_boxes,
+                        c.token_count,
+                        d.title AS document_title,
+                        d.filename,
+                        {c_fts_score_expr} AS fts_score
+                    FROM document_chunks c
+                    JOIN documents d ON c.document_id = d.id
+                    WHERE c.document_id = ANY(:doc_ids)
+                      AND c.user_id = :user_id
+                      AND (
+                          c.content_tsv @@ websearch_to_tsquery('english', :fts_or_query)
+                          OR c.content_tsv @@ plainto_tsquery('english', :fts_query)
+                          OR c.content_tsv @@ plainto_tsquery('simple', :fts_query)
+                          OR c.content ILIKE :query_like
+                      )
+                ),
+                ranked AS (
+                    SELECT *,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY document_id
+                               ORDER BY fts_score DESC, chunk_index ASC
+                           ) AS doc_rank_fts
+                    FROM fts_candidates
+                )
+                SELECT id, document_id, chunk_index, page_number, content, bounding_boxes,
+                       token_count, document_title, filename, fts_score
+                FROM ranked
+                WHERE doc_rank_fts <= :per_doc_pool
+                ORDER BY fts_score DESC, chunk_index ASC
+                LIMIT :limit;
+            """)
+        else:
+            fts_fallback_sql = text(f"""
+                SELECT
+                    c.id,
+                    c.document_id,
+                    c.chunk_index,
+                    c.page_number,
+                    c.content,
+                    c.bounding_boxes,
+                    c.token_count,
+                    d.title AS document_title,
+                    d.filename,
+                    {c_fts_score_expr} AS fts_score
+                FROM document_chunks c
+                JOIN documents d ON c.document_id = d.id
+                WHERE c.document_id = ANY(:doc_ids)
+                  AND c.user_id = :user_id
+                  AND (
+                      c.content_tsv @@ websearch_to_tsquery('english', :fts_or_query)
+                      OR c.content_tsv @@ plainto_tsquery('english', :fts_query)
+                      OR c.content_tsv @@ plainto_tsquery('simple', :fts_query)
+                      OR c.content ILIKE :query_like
+                  )
+                ORDER BY fts_score DESC, c.chunk_index ASC
+                LIMIT :limit;
+            """)
         params = {
             "fts_or_query": fts_or_query,
             "fts_query": effective_fts,
@@ -1303,11 +1511,13 @@ class SessionChatService:
             "query_like": f"%{query_text}%",
             "doc_ids": target_doc_ids,
             "user_id": user_id,
-            "limit": limit,
+            "limit": sql_limit,
         }
+        if multi_doc:
+            params["per_doc_pool"] = per_doc_pool
         res = await self.db.execute(fts_fallback_sql, params)
         rows = res.fetchall()
-        return [
+        fallback_dicts = [
             {
                 "chunk_id": str(r.id),
                 "id": str(r.id),
@@ -1335,6 +1545,11 @@ class SessionChatService:
             }
             for r in rows
         ]
+        return (
+            self._balance_chunks_across_documents(fallback_dicts, target_doc_ids, limit)
+            if multi_doc
+            else fallback_dicts
+        )
 
     async def _fetch_adjacent_chunks(
         self,
@@ -2930,6 +3145,13 @@ class SessionChatService:
                 except Exception as ex:
                     logger.warning("hybrid_candidates_rerank_failed", error=str(ex))
 
+            if len(target_doc_ids) > 1 and hybrid_candidates:
+                hybrid_candidates = self._balance_chunks_across_documents(
+                    hybrid_candidates,
+                    target_doc_ids=target_doc_ids,
+                    limit=max(limit, len(hybrid_candidates)),
+                )
+
             # 4. Evaluate CRAG and conditionally expand context
             is_formula = bool(formula_info) or any(c.get("is_formula") for c in hybrid_candidates)
             crag_verdict, crag_chunks, crag_abstain = await self.evaluate_crag_and_expand(
@@ -3012,11 +3234,11 @@ class SessionChatService:
 
             lexical_query = (english_query or "").strip() or condensed_query or question
             ranked_chunks = self._score_and_rank_chunks(all_chunks, lexical_query)
-            current_tokens = 0
             max_chunks = limit
             global_token_budget = 3500
             relevance_cutoff = 0.35
 
+            candidate_dicts: list[dict[str, Any]] = []
             for item, score in ranked_chunks:
                 if score < relevance_cutoff:
                     continue
@@ -3025,49 +3247,44 @@ class SessionChatService:
                 if not cnt.strip() or len(cnt.strip()) < 20:
                     continue
                 tok_cnt = getattr(chk, "token_count", None) or max(1, int(len(cnt.split()) * 1.3))
-                if selected_chunks and (current_tokens + tok_cnt > global_token_budget):
-                    break
 
                 doc_title = item[1] if len(item) > 1 else None
                 doc_fn = item[2] if len(item) > 2 else None
 
                 page_num = chk.page_number or 1
-                raw_bboxes = chk.bounding_boxes or []
-                norm_bboxes = []
-                if raw_bboxes:
-                    for b in raw_bboxes:
-                        if isinstance(b, (list, tuple)):
-                            if len(b) == 4:
-                                norm_bboxes.append(
-                                    [float(b[0]), float(b[1]), float(b[2]), float(b[3]), page_num]
-                                )
-                            elif len(b) >= 5:
-                                norm_bboxes.append(
-                                    [float(b[0]), float(b[1]), float(b[2]), float(b[3]), int(b[4])]
-                                )
-                            else:
-                                norm_bboxes.append([0.1, 0.1, 0.9, 0.2, page_num])
-                        else:
-                            norm_bboxes.append([0.1, 0.1, 0.9, 0.2, page_num])
-                else:
-                    norm_bboxes = [[0.1, 0.1, 0.9, 0.2, page_num]]
+                norm_bboxes = self._normalize_chunk_bboxes(chk.bounding_boxes, page_num)
 
-                chunk_dict = {
-                    "chunk_id": str(chk.id),
-                    "id": str(chk.id),
-                    "document_id": str(chk.document_id),
-                    "chunk_index": chk.chunk_index,
-                    "page_number": page_num,
-                    "content": cnt,
-                    "text_content": cnt,
-                    "bounding_boxes": norm_bboxes,
-                    "token_count": tok_cnt,
-                    "document_title": doc_title or doc_fn or "Tài liệu học thuật",
-                    "filename": doc_fn,
-                    "rrf_score": score,
-                    "cosine_sim": score,
-                    "max_cosine_sim": score,
-                }
+                candidate_dicts.append(
+                    {
+                        "chunk_id": str(chk.id),
+                        "id": str(chk.id),
+                        "document_id": str(chk.document_id),
+                        "chunk_index": chk.chunk_index,
+                        "page_number": page_num,
+                        "content": cnt,
+                        "text_content": cnt,
+                        "bounding_boxes": norm_bboxes,
+                        "token_count": tok_cnt,
+                        "document_title": doc_title or doc_fn or "Tài liệu học thuật",
+                        "filename": doc_fn,
+                        "rrf_score": score,
+                        "cosine_sim": score,
+                        "max_cosine_sim": score,
+                    }
+                )
+
+            if len(target_doc_ids) > 1 and candidate_dicts:
+                candidate_dicts = self._balance_chunks_across_documents(
+                    candidate_dicts,
+                    target_doc_ids=target_doc_ids,
+                    limit=max(max_chunks, len(target_doc_ids)),
+                )
+
+            current_tokens = 0
+            for chunk_dict in candidate_dicts:
+                tok_cnt = int(chunk_dict.get("token_count") or 1)
+                if selected_chunks and (current_tokens + tok_cnt > global_token_budget):
+                    break
                 selected_chunks.append(chunk_dict)
                 current_tokens += tok_cnt
                 if len(selected_chunks) >= max_chunks:
@@ -3104,6 +3321,12 @@ class SessionChatService:
             max_cap = limit
         else:
             max_cap = 10
+
+        if len(target_doc_ids) > 1 and (limit is None or limit > 5):
+            represented_docs = len(
+                {str(c.get("document_id") or "") for c in selected_chunks if c.get("document_id")}
+            )
+            max_cap = max(max_cap, represented_docs)
 
         post_crag_token_budget = 5000
         retained_chunks: list[dict[str, Any]] = []
@@ -4507,52 +4730,83 @@ class SessionChatService:
         if active_thread_id is not None:
             start_payload["thread_id"] = str(active_thread_id)
 
-        trace_metadata = {"scope": request.scope}
+        root_trace_session_id = (
+            str(active_thread_id) if active_thread_id is not None else str(session_id)
+        )
+        trace_metadata: dict[str, Any] = {
+            "workspace": "reading",
+            "research_session_id": str(session_id),
+            "scope": request.scope,
+            "model": resolved_model,
+            "reasoning_effort": effort_str,
+        }
+        if active_thread_id is not None:
+            trace_metadata["thread_id"] = str(active_thread_id)
         if request_id:
             trace_metadata["request_id"] = request_id
 
         trace_span = self.ai_tracing.trace(
-            name="session_chat",
-            session_id=session_id,
+            name="reading.chat.turn",
+            session_id=root_trace_session_id,
             user_id=user_id,
             document_id=request.focused_document_id,
             metadata=trace_metadata,
+            tags=build_trace_tags(workspace="reading", model=resolved_model),
             input=request.question,
         )
         trace_span.__enter__()
         active_trace_id = resolve_active_trace_id(ai_tracing=self.ai_tracing, span=trace_span)
         retry_directive = build_retry_system_directive(getattr(request, "feedback_context", None))
+
+        memory_svc = ConversationMemoryService(ai_tracing=self.ai_tracing)
+        db_is_async = isinstance(self.db, AsyncSession) or inspect.iscoroutinefunction(
+            getattr(self.db, "execute", None)
+        )
+        stage_outcomes: dict[str, Any] = {}
+        retrieval_count = 0
+        citation_verified_ratio: float | None = None
+        memory_retained: bool | None = None
+        tool_error_count = 0
+        abstained_cleanly = False
+
         try:
             evt_start = emit("start", start_payload)
             if evt_start:
                 yield evt_start
 
-            # 0. Admit Turn: Input Guardrail & Anchor Memory Loader
+            # Stage 1: Load Memory (Short & Long Term) + Input Guardrail + Document Anchors
+            history_turns: list[SessionTurnModel] = []
+            chat_history_for_transform: list[dict[str, str]] = []
+            agent_conversation_history: list[dict[str, str]] = []
+            all_prior_turns: list[TurnPair] = []
+            active_documents: list[DocumentModel] = []
+            abstract_only_docs: list[DocumentModel] = []
+            abstract_warning = ""
+            memory_bundle = MemoryContextBundle(
+                memory_mode="first_turn",
+                short_term_turns=[],
+                short_term_preview=[],
+                long_term_digest=None,
+                long_term_digest_used=False,
+            )
+
             with self.ai_tracing.span(
-                name="admit_turn",
-                input=request.question,
-                as_type="guardrail",
-            ) as admit_span:
-                with self.ai_tracing.span(
-                    name="input_guardrail_scan",
-                    input=request.question,
-                    metadata={"phase": "input_guardrail"},
-                    as_type="guardrail",
-                ) as guard_span:
-                    input_guard = AIGuardrailsService.scan_user_input(request.question)
-                    guard_span.set_output(
+                name=QC_STAGE_1_LOAD_MEMORY,
+                input={
+                    "question": request.question,
+                    "thread_id": str(active_thread_id) if active_thread_id else None,
+                    "research_session_id": str(session_id),
+                },
+                as_type="span",
+            ) as stage1_span:
+                input_guard = AIGuardrailsService.scan_user_input(request.question)
+                if not input_guard.is_safe:
+                    stage1_span.set_output(
                         {
-                            "is_safe": input_guard.is_safe,
+                            "status": "blocked_by_guardrail",
                             "violation_type": input_guard.violation_type,
                         }
                     )
-                    guard_span.score(name="input_safety", value=1.0 if input_guard.is_safe else 0.0)
-
-                if not input_guard.is_safe:
-                    admit_span.set_output(
-                        {"status": "blocked", "violation_type": input_guard.violation_type}
-                    )
-                    trace_span.set_output({"finish_reason": "blocked_by_guardrail"})
                     logger.warning(
                         "chat_query_blocked_by_guardrail",
                         session_id=str(session_id),
@@ -4570,10 +4824,7 @@ class SessionChatService:
                             f"Phát hiện cảnh báo an toàn ({input_guard.violation_type}). "
                             "Kích hoạt cơ chế từ chối học thuật (Academic Abstention Guardrail)."
                         )
-                    evt_reasoning = emit(
-                        "reasoning",
-                        {"thought": thought_msg},
-                    )
+                    evt_reasoning = emit("reasoning", {"thought": thought_msg})
                     if evt_reasoning:
                         yield evt_reasoning
 
@@ -4623,17 +4874,29 @@ class SessionChatService:
                         logger.error("failed_to_persist_guardrail_turn", error=str(db_err))
                         await self._safe_db_rollback()
 
+                    finalize_qc_trace_verdict(
+                        trace_span,
+                        stage_outcomes={
+                            QC_STAGE_1_LOAD_MEMORY: {
+                                "status": "ok",
+                                "guardrail_blocked": True,
+                                "violation_type": input_guard.violation_type,
+                            },
+                            QC_STAGE_2_NORMALIZE_QUESTION: {"status": "skipped"},
+                            QC_STAGE_3_RETRIEVE_EVIDENCE: {"status": "skipped"},
+                            QC_STAGE_4_GENERATE_ANSWER: {"status": "skipped"},
+                            QC_STAGE_5_VERIFY_AND_SAVE: {"status": "ok"},
+                        },
+                        retrieval_count=0,
+                        abstained_cleanly=True,
+                        answer_preview=refusal_text[:300],
+                    )
                     evt_done = emit("done", done_payload)
                     if evt_done:
                         yield evt_done
                     yield "data: [DONE]\n\n"
-
                     return
 
-                # Retrieve recent conversation turns for conversational memory and query improvement
-                history_turns: list[SessionTurnModel] = []
-                chat_history_for_transform: list[dict[str, str]] = []
-                agent_conversation_history: list[dict[str, str]] = []
                 try:
                     recent_turns_stmt = select(SessionTurnModel).where(
                         SessionTurnModel.session_id == session_id
@@ -4644,10 +4907,18 @@ class SessionChatService:
                         )
                     recent_turns_stmt = recent_turns_stmt.order_by(
                         SessionTurnModel.created_at.desc()
-                    ).limit(20)
+                    ).limit(100)
                     r_res = await self._safe_db_execute(recent_turns_stmt)
                     history_turns = list(reversed(r_res.scalars().all())) if r_res else []
-                    for turn in history_turns[-5:]:
+                    for idx, turn in enumerate(history_turns, start=1):
+                        all_prior_turns.append(
+                            TurnPair(
+                                question=turn.question or "",
+                                answer=turn.answer or "",
+                                turn_number=idx,
+                            )
+                        )
+                    for turn in history_turns[-SHORT_TERM_TURNS:]:
                         if turn.question:
                             chat_history_for_transform.append(
                                 {"role": "user", "content": turn.question}
@@ -4674,16 +4945,11 @@ class SessionChatService:
                 except Exception as ex:
                     logger.debug("could_not_load_turn_history", error=str(ex))
 
-                active_documents: list[DocumentModel] = []
-                abstract_only_docs: list[DocumentModel] = []
-                abstract_warning = ""
-
                 if target_doc_ids:
                     doc_stmt = select(DocumentModel).where(DocumentModel.id.in_(target_doc_ids))
                     doc_res = await self._safe_db_execute(doc_stmt)
                     active_documents = list(doc_res.scalars().all()) if doc_res else []
 
-                    # Check for abstract-only or parsing documents
                     abstract_only_docs = [
                         d for d in active_documents if d.status in ("abstract_only", "parsing")
                     ]
@@ -4700,120 +4966,96 @@ class SessionChatService:
                             "không xuất hiện trong phần Tóm tắt này."
                         )
 
-                with self.ai_tracing.span(
-                    name="anchor_memory_loader",
-                    input={"target_doc_ids": [str(d) for d in target_doc_ids]},
-                    metadata={
-                        "doc_count": len(active_documents),
-                        "abstract_only_count": len(abstract_only_docs),
-                    },
-                    as_type="span",
-                ) as anchor_span:
-                    anchor_span.set_output(
-                        {
-                            "loaded_documents_count": len(active_documents),
-                            "document_titles": [d.title or d.filename for d in active_documents],
-                            "abstract_only_count": len(abstract_only_docs),
-                            "has_abstract_warning": bool(abstract_warning),
-                        }
-                    )
-                admit_span.set_output(
-                    {"status": "admitted", "documents_count": len(active_documents)}
-                )
+                if active_thread_id is not None and db_is_async:
+                    try:
+                        memory_bundle = await memory_svc.load_turn_memory(
+                            self.db,
+                            workspace="reading",
+                            thread_id=active_thread_id,
+                            all_prior_turns=all_prior_turns,
+                            workspace_anchors_count=len(active_documents),
+                        )
+                    except Exception as mem_err:
+                        logger.warning("reading_load_turn_memory_failed", error=str(mem_err))
 
-            # 1. Task Decomposer (chain) — single QueryRewriteBundle call reused by retrieval
+                turn_number = len(all_prior_turns) + 1
+                stage1_span.set_metadata(
+                    {
+                        "memory_mode": memory_bundle.memory_mode,
+                        "turn_number": turn_number,
+                        "thread_id": str(active_thread_id) if active_thread_id else None,
+                    }
+                )
+                stage1_span.set_output(
+                    {
+                        "status": "loaded",
+                        "memory_mode": memory_bundle.memory_mode,
+                        "short_term_turns": len(memory_bundle.short_term_turns),
+                        "long_term_digest_used": memory_bundle.long_term_digest_used,
+                        "documents_count": len(active_documents),
+                        "abstract_only_count": len(abstract_only_docs),
+                    }
+                )
+                stage_outcomes[QC_STAGE_1_LOAD_MEMORY] = {
+                    "status": "ok",
+                    "memory_mode": memory_bundle.memory_mode,
+                    "long_term_digest_used": memory_bundle.long_term_digest_used,
+                }
+
+            # Stage 2: Normalize & Understand Question
             precomputed_query_bundle: QueryRewriteBundle | None = None
             with self.ai_tracing.span(
-                name="task_decomposer",
-                input={"question": request.question},
-                as_type="chain",
-            ) as decomp_span:
-                with self.ai_tracing.span(
-                    name="query_condenser",
-                    input={
-                        "raw_query": request.question,
-                        "chat_history_len": len(chat_history_for_transform),
-                    },
-                    as_type="span",
-                ) as cond_span:
-                    condense_mocked = "_condense_query" in self.__dict__ or isinstance(
-                        self._condense_query, NonCallableMock
+                name=QC_STAGE_2_NORMALIZE_QUESTION,
+                input={
+                    "question": request.question,
+                    "chat_history_len": len(chat_history_for_transform),
+                },
+                as_type="span",
+            ) as stage2_span:
+                condense_mocked = "_condense_query" in self.__dict__ or isinstance(
+                    self._condense_query, NonCallableMock
+                )
+                if condense_mocked:
+                    condensed_query = await self._condense_query(
+                        request.question, chat_history_for_transform
                     )
-                    if condense_mocked:
-                        condensed_query = await self._condense_query(
-                            request.question, chat_history_for_transform
-                        )
-                    else:
-                        precomputed_query_bundle = await self.rewrite_query_bundle(
-                            request.question, chat_history_for_transform
-                        )
-                        condensed_query = precomputed_query_bundle.condensed_query
-                    cond_span.set_output(
-                        {
-                            "condensed_query": condensed_query,
-                            "english_query": (
-                                precomputed_query_bundle.english_query
-                                if precomputed_query_bundle
-                                else None
-                            ),
-                        }
-                    )
-
-                with self.ai_tracing.generation(
-                    name="sub_query_planner",
-                    input={"condensed_query": condensed_query},
-                ) as sub_span:
-                    sub_queries = [condensed_query]
-                    sub_span.set_output({"sub_queries": sub_queries})
-
-                with self.ai_tracing.span(
-                    name="goal_review_merge",
-                    input={"sub_queries": sub_queries},
-                    as_type="span",
-                ) as goal_span:
-                    merged_goal = condensed_query
-                    goal_span.set_output({"merged_goal": merged_goal})
-
-                with self.ai_tracing.span(
-                    name="category_merge",
-                    metadata={"question_length": len(request.question)},
-                    as_type="span",
-                ) as cat_span:
-                    intent, ambiguity, interactive_options = self._classify_intent_and_ambiguity(
+                else:
+                    precomputed_query_bundle = await self.rewrite_query_bundle(
                         request.question,
-                        interactive_response=request.interactive_response,
+                        chat_history_for_transform,
+                        trace_span_name="llm.query_rewrite",
                     )
-                    ambiguity_score = (
-                        0.0
-                        if ambiguity == AmbiguityType.NONE
-                        else (1.0 if ambiguity == AmbiguityType.UNDER_SPECIFIED_TARGET else 0.5)
-                    )
-                    cat_span.set_output(
-                        {
-                            "intent": intent.value,
-                            "ambiguity": ambiguity.value,
-                            "ambiguity_score": ambiguity_score,
-                            "has_options": bool(interactive_options),
-                        }
-                    )
+                    condensed_query = precomputed_query_bundle.condensed_query
 
-                with self.ai_tracing.span(
-                    name="finalize",
-                    input={
-                        "merged_goal": merged_goal,
+                intent, ambiguity, interactive_options = self._classify_intent_and_ambiguity(
+                    request.question,
+                    interactive_response=request.interactive_response,
+                )
+                selected_skill, synthesizer_name = self._resolve_capability_skill(
+                    question=request.question,
+                    intent=intent,
+                    ambiguity=ambiguity,
+                    target_doc_ids=target_doc_ids,
+                    interactive_options=interactive_options,
+                )
+                stage2_span.set_output(
+                    {
+                        "condensed_query": condensed_query,
+                        "english_query": (
+                            precomputed_query_bundle.english_query
+                            if precomputed_query_bundle
+                            else None
+                        ),
                         "intent": intent.value,
                         "ambiguity": ambiguity.value,
-                    },
-                    as_type="span",
-                ) as fin_span:
-                    task_plan = {
-                        "selected_goal": merged_goal,
-                        "intent": intent.value,
-                        "ambiguity": ambiguity.value,
-                        "sub_queries": sub_queries,
+                        "selected_skill": selected_skill,
                     }
-                    fin_span.set_output(task_plan)
-                    decomp_span.set_output(task_plan)
+                )
+                stage_outcomes[QC_STAGE_2_NORMALIZE_QUESTION] = {
+                    "status": "ok",
+                    "intent": intent.value,
+                    "selected_skill": selected_skill,
+                }
 
             # Evaluate LLM capability prior to emitting static CoT steps
             is_openai_mocked = False
@@ -4852,7 +5094,6 @@ class SessionChatService:
                 and (not is_test_env or is_mocked_client)
             )
 
-            # Transparent CoT Reasoning Stream (Step 1 gated on non-LLM paths)
             if not can_use_llm:
                 step1 = (
                     f"• [Bước 1 — Phân tích ý định & câu hỏi]: Xác định trọng tâm nghiên cứu và "
@@ -4869,867 +5110,798 @@ class SessionChatService:
                 if evt_opts:
                     yield evt_opts
 
-            # 2. Tool Discoverer (chain)
-            with self.ai_tracing.span(
-                name="tool_discoverer",
-                input={"intent": intent.value, "question": request.question},
-                as_type="chain",
-            ) as tool_disc_span:
-                with self.ai_tracing.span(
-                    name="skills_discovery",
-                    input={"available_skills_count": len(ALL_CAPABILITY_SKILLS)},
-                    as_type="span",
-                ) as skills_span:
-                    discovered_skills = list(ALL_CAPABILITY_SKILLS)
-                    skills_span.set_output({"skills": discovered_skills})
-
-                with self.ai_tracing.span(
-                    name="skill_router",
-                    input={
-                        "intent": intent.value,
-                        "ambiguity": ambiguity.value,
-                        "has_interactive_options": bool(interactive_options),
-                    },
-                    as_type="span",
-                ) as router_span:
-                    selected_skill, synthesizer_name = self._resolve_capability_skill(
-                        question=request.question,
-                        intent=intent,
-                        ambiguity=ambiguity,
-                        target_doc_ids=target_doc_ids,
-                        interactive_options=interactive_options,
-                    )
-                    router_span.set_output(
-                        {
-                            "selected_skill": selected_skill,
-                            "synthesizer_name": synthesizer_name,
-                        }
-                    )
-                    tool_disc_span.set_output(
-                        {
-                            "selected_skill": selected_skill,
-                            "synthesizer_name": synthesizer_name,
-                        }
-                    )
-
-            # 3. Plan Trigger (chain)
+            # Stage 3: Retrieve Evidence
             selected_chunks: list[tuple[Any, float]] = []
+            retrieved_chunks: list[dict[str, Any]] = []
             citations: list[dict[str, Any]] = []
+            crag_abstain = False
+            retrieval_limit = (
+                max(8, min(12, len(target_doc_ids) * 2)) if len(target_doc_ids) > 1 else 8
+            )
+
+            with self.ai_tracing.retriever(
+                name=QC_STAGE_3_RETRIEVE_EVIDENCE,
+                input={
+                    "question": condensed_query or request.question,
+                    "target_doc_ids": [str(d) for d in target_doc_ids],
+                },
+                metadata={"doc_count": len(target_doc_ids), "scope": request.scope},
+            ) as stage3_span:
+                try:
+                    (
+                        retrieved_chunks,
+                        citations,
+                        crag_abstain,
+                    ) = await self.retrieve_and_prepare_context(
+                        session_id=session_id,
+                        user_id=user_id,
+                        question=request.question,
+                        target_doc_ids=target_doc_ids,
+                        chat_history=chat_history_for_transform,
+                        limit=retrieval_limit,
+                        precomputed_bundle=precomputed_query_bundle,
+                    )
+                    for item in retrieved_chunks:
+                        selected_chunks.append((item, item.get("rrf_score", 0.5)))
+                    retrieval_count = len(retrieved_chunks)
+                    if crag_abstain:
+                        abstained_cleanly = True
+                    stage3_span.set_output(
+                        {
+                            "total_chunks": len(retrieved_chunks),
+                            "citations_count": len(citations),
+                            "crag_abstain": crag_abstain,
+                            "covered_doc_ids": list(
+                                dict.fromkeys(
+                                    str(c.get("document_id") or "")
+                                    for c in retrieved_chunks
+                                    if c.get("document_id")
+                                )
+                            ),
+                        }
+                    )
+                    if not target_doc_ids and retrieval_count == 0:
+                        stage_outcomes[QC_STAGE_3_RETRIEVE_EVIDENCE] = {
+                            "status": "skipped",
+                            "reason": "no_attached_documents",
+                        }
+                    elif retrieval_count == 0 and not crag_abstain:
+                        stage_outcomes[QC_STAGE_3_RETRIEVE_EVIDENCE] = {
+                            "status": "warning",
+                            "qc_error_category": "EMPTY_EVIDENCE_RETRIEVAL",
+                        }
+                    else:
+                        stage_outcomes[QC_STAGE_3_RETRIEVE_EVIDENCE] = {
+                            "status": "ok",
+                            "chunks": retrieval_count,
+                            "crag_abstain": crag_abstain,
+                        }
+                except Exception as ret_exc:
+                    ret_diag = classify_ai_pipeline_error(
+                        ret_exc,
+                        stage=QC_STAGE_3_RETRIEVE_EVIDENCE,
+                        component="retrieve_and_prepare_context",
+                    )
+                    stage3_span.record_qc_failure(ret_diag)
+                    stage_outcomes[QC_STAGE_3_RETRIEVE_EVIDENCE] = ret_diag
+                    retrieved_chunks, citations, crag_abstain = [], [], True
+                    abstained_cleanly = True
+
+                if hasattr(self.ai_tracing, "record_online_scores"):
+                    self.ai_tracing.record_online_scores(
+                        {
+                            "retrieval_chunk_count": float(len(retrieved_chunks)),
+                            "retrieval_empty": 1.0 if len(retrieved_chunks) == 0 else 0.0,
+                        },
+                        session_id=root_trace_session_id,
+                    )
+
+            if crag_abstain:
+                thought_abstain = (
+                    "Độ tin cậy truy xuất dưới ngưỡng an toàn (tau < 0.20). "
+                    "Kích hoạt cơ chế từ chối học thuật chủ động "
+                    "(CRAG Active Abstention) để ngăn ngừa ảo giác."
+                )
+                evt_crag = emit("reasoning", {"thought": thought_abstain})
+                if evt_crag:
+                    yield evt_crag
+
+            should_use_llm = can_use_llm and not crag_abstain
+
+            if not can_use_llm:
+                reasoning_trace = self._build_structured_reasoning_trace(
+                    question=request.question,
+                    intent=intent,
+                    active_documents=active_documents,
+                    selected_chunks=selected_chunks,
+                    model=resolved_model,
+                    reasoning_effort=effort_str,
+                )
+                for step in reasoning_trace[1:]:
+                    thought_parts.append(step + "\n")
+                    evt_step = emit("thought", {"type": "thought", "thought": step + "\n"})
+                    if evt_step:
+                        yield evt_step
+
+            # Stage 4: Generate Answer & Tools
+            answer_parts: list[str] = []
+            bridge_hint_payload = None
+            finish_reason = "stop"
+            stream_usage: dict[str, int] | None = None
+            final_answer = ""
+            done_payload: dict[str, Any] = {}
+
             with self.ai_tracing.span(
-                name="plan_trigger",
-                input={"selected_skill": selected_skill, "synthesizer_name": synthesizer_name},
-                as_type="chain",
-            ):
-                with self.ai_tracing.span(
-                    name=f"capability:{selected_skill}",
-                    input={"skill": selected_skill},
-                    as_type="chain",
-                ):
-                    with self.ai_tracing.span(
-                        name=f"subgraph:{selected_skill}",
-                        input={"skill": selected_skill},
-                        as_type="chain",
-                    ):
-                        # Retrieval subgraph (real-time spans wrapping actual execution)
-                        with self.ai_tracing.span(
-                            name=f"{selected_skill}:retrieve",
-                            input={
-                                "question": request.question,
-                                "target_doc_ids": [str(d) for d in target_doc_ids],
-                            },
-                            as_type="retriever",
-                        ) as ret_span:
-                            with self.ai_tracing.span(
-                                name="embedding_encode",
-                                input={"query": condensed_query or request.question},
-                                as_type="embedding",
-                            ) as emb_span:
-                                emb_span.set_output(
-                                    {"model": "text-embedding-3-small", "dimensions": 1536}
-                                )
+                name=QC_STAGE_4_GENERATE_ANSWER,
+                input={
+                    "question": request.question,
+                    "should_use_llm": should_use_llm,
+                    "model": resolved_model,
+                    "memory_mode": memory_bundle.memory_mode,
+                },
+                as_type="span",
+            ) as stage4_span:
+                gen_start_time = time.perf_counter()
 
-                            kb_name = (
-                                active_documents[0].title
-                                if active_documents and active_documents[0].title
-                                else (getattr(session, "title", None) or "verischolar-kb")
+                evt_cit = emit("citations", {"citations": citations})
+                if evt_cit:
+                    yield evt_cit
+
+                auth_diagnostic_msg = (
+                    "⚠️ Lỗi xác thực mô hình: API Key"
+                    " không hợp lệ hoặc đã hết hạn"
+                    " (HTTP 401 Unauthorized). Vui lòng"
+                    " kiểm tra cấu hình OPENAI_API_KEY"
+                    " trong file .env."
+                )
+
+                def _is_auth_error(exc: Any) -> bool:
+                    return (
+                        type(exc).__name__ in ("AuthenticationError", "PermissionDeniedError")
+                        or getattr(exc, "status_code", None) == 401
+                        or (
+                            isinstance(exc, httpx.HTTPStatusError)
+                            and getattr(exc.response, "status_code", None) == 401
+                        )
+                        or (
+                            "401" in str(exc)
+                            and any(
+                                k in str(exc).lower()
+                                for k in (
+                                    "unauthorized",
+                                    "auth",
+                                    "api key",
+                                    "error code: 401",
+                                )
                             )
-                            rag_formatter = (
-                                getattr(self.ai_tracing, "format_ragflow_retrieval_io", None)
-                                or format_ragflow_retrieval_io
+                        )
+                    )
+
+                if should_use_llm:
+                    gen_metadata: dict[str, Any] = {
+                        "should_use_llm": should_use_llm,
+                        "intent": intent.value,
+                        "skill": selected_skill,
+                        "memory_mode": memory_bundle.memory_mode,
+                    }
+                    gen_metadata.update(
+                        build_reasoning_trace_metadata(
+                            model=resolved_model,
+                            reasoning_effort=effort_str,
+                            thought_duration_seconds=None,
+                        )
+                    )
+                    gen_span = self.ai_tracing.generation(
+                        name=f"llm.response.{resolved_model}",
+                        model=resolved_model,
+                        input=request.question,
+                        metadata=gen_metadata,
+                    )
+                    gen_span.__enter__()
+                    try:
+                        system_prompt = self._build_socratic_system_prompt(
+                            abstract_warning=abstract_warning
+                        )
+
+                        doc_anchor = await self._build_document_anchor_context(active_documents)
+                        if doc_anchor:
+                            system_prompt += f"\n\n{doc_anchor}"
+
+                        if memory_bundle.long_term_digest_used and memory_bundle.long_term_digest:
+                            system_prompt += (
+                                "\n\n### Long-Term Session Memory Digest\n"
+                                f"{memory_bundle.long_term_digest.strip()}"
                             )
-                            with self.ai_tracing.span(
-                                name="knowledge_base.ragflow",
-                                input={"question": request.question, "kb_id": str(session_id)},
-                                as_type="retriever",
-                            ) as ragflow_span:
-                                (
-                                    retrieved_chunks,
-                                    citations,
-                                    crag_abstain,
-                                ) = await self.retrieve_and_prepare_context(
-                                    session_id=session_id,
-                                    user_id=user_id,
-                                    question=request.question,
-                                    target_doc_ids=target_doc_ids,
-                                    chat_history=chat_history_for_transform,
-                                    limit=8,
-                                    precomputed_bundle=precomputed_query_bundle,
-                                )
-                                for item in retrieved_chunks:
-                                    selected_chunks.append((item, item.get("rrf_score", 0.5)))
-                                rag_in, rag_out = rag_formatter(
-                                    question=request.question,
-                                    chunks=retrieved_chunks,
-                                    kb_id=str(session_id),
-                                    kb_name=kb_name,
-                                )
-                                ragflow_span.set_input(rag_in)
-                                ragflow_span.set_output(rag_out)
 
-                            with self.ai_tracing.span(
-                                name="semantic_reranker",
-                                input={"candidates_count": len(retrieved_chunks)},
-                                as_type="span",
-                            ) as rerank_span:
-                                top_scores = [
-                                    c.get("score")
-                                    or c.get("rerank_score")
-                                    or c.get("rrf_score", 0.0)
-                                    for c in citations[:5]
-                                ]
-                                rerank_span.set_output(
-                                    {
-                                        "reranker_model": "flashrank-ms-marco-MiniLM-L-12-v2",
-                                        "top_scores": top_scores,
-                                    }
-                                )
+                        clean_question = input_guard.sanitized_input or request.question
+                        prefetched_evidence = self._enrich_chunks_for_agent(
+                            retrieved_chunks, citations
+                        )
 
-                            with self.ai_tracing.span(
-                                name="crag_confidence_gate",
-                                input={
-                                    "citations_count": len(citations),
-                                    "crag_abstain": crag_abstain,
-                                },
-                                as_type="guardrail",
-                            ) as crag_span:
-                                crag_span.set_output(
-                                    {
-                                        "crag_status": "abstain" if crag_abstain else "pass",
-                                        "crag_abstain": crag_abstain,
-                                        "expanded_chunks": len(retrieved_chunks),
-                                    }
-                                )
-
-                            ret_span.set_output(
-                                {
-                                    "total_chunks": len(retrieved_chunks),
-                                    "citations_count": len(citations),
-                                    "crag_abstain": crag_abstain,
-                                }
+                        async def _retrieve_evidence_for_agent(
+                            query: str,
+                            target_section: str | None = None,
+                            **kwargs: Any,
+                        ) -> list[dict[str, Any]]:
+                            return await self._retrieve_evidence_for_agent(
+                                session_id=session_id,
+                                user_id=user_id,
+                                query=query,
+                                target_doc_ids=target_doc_ids,
+                                chat_history=chat_history_for_transform,
+                                target_section=target_section,
+                                limit=8,
                             )
-                            if hasattr(self.ai_tracing, "record_online_scores"):
-                                self.ai_tracing.record_online_scores(
-                                    {
-                                        "retrieval_chunk_count": float(len(retrieved_chunks)),
-                                        "retrieval_empty": 1.0
-                                        if len(retrieved_chunks) == 0
-                                        else 0.0,
-                                    },
+
+                        async def _get_structure_for_agent(
+                            document_id: str | None = None,
+                            **kwargs: Any,
+                        ) -> Any:
+                            return await self._get_structure_for_agent(
+                                active_documents=active_documents,
+                                document_id=document_id,
+                            )
+
+                        async def _inspect_page_visual_callback(
+                            document_id: str | None = None,
+                            page_number: int = 1,
+                            focus: str | None = None,
+                            **kwargs: Any,
+                        ) -> tuple[str, dict[str, int], dict[str, Any]]:
+                            return await self._inspect_page_visual_for_agent(
+                                active_documents=active_documents,
+                                client=client,
+                                resolved_model=resolved_model,
+                                document_id=document_id,
+                                page_number=page_number,
+                                focus=focus,
+                                **kwargs,
+                            )
+
+                        agent = SocraticAgent(
+                            openai_client=client,
+                            retrieve_evidence_fn=_retrieve_evidence_for_agent,
+                            get_structure_fn=_get_structure_for_agent,
+                            inspect_page_visual_fn=_inspect_page_visual_callback,
+                            ai_tracing=self.ai_tracing,
+                        )
+
+                        consume_delta = self._consume_streaming_delta
+                        bridge_buffer = ""
+
+                        async for agent_evt in agent.execute_turn(
+                            user_query=clean_question,
+                            session_id=str(session_id),
+                            model=resolved_model,
+                            reasoning_effort=effort_str,
+                            conversation_history=agent_conversation_history,
+                            document_ids=[str(d) for d in target_doc_ids],
+                            system_prompt=system_prompt,
+                            max_tool_iterations=4,
+                            prefetched_evidence=prefetched_evidence or None,
+                            dynamic_directive=retry_directive or None,
+                            current_turn_images=current_turn_images or None,
+                            quotes=requested_quotes or None,
+                        ):
+                            if await is_disconnected():
+                                logger.warning(
+                                    "sse_client_disconnected",
                                     session_id=str(session_id),
                                 )
+                                finish_reason = "interrupted"
+                                break
 
-                        if crag_abstain:
-                            thought_abstain = (
-                                "Độ tin cậy truy xuất dưới ngưỡng an toàn (tau < 0.20). "
-                                "Kích hoạt cơ chế từ chối học thuật chủ động "
-                                "(CRAG Active Abstention) để ngăn ngừa ảo giác."
-                            )
-                            evt_crag = emit("reasoning", {"thought": thought_abstain})
-                            if evt_crag:
-                                yield evt_crag
-
-                        # Determine if real LLM generation should be executed
-                        should_use_llm = can_use_llm and not crag_abstain
-
-                        # Multi-step academic Reasoning Trace (Steps 2, 3, 4 gated on non-LLM)
-                        if not can_use_llm:
-                            reasoning_trace = self._build_structured_reasoning_trace(
-                                question=request.question,
-                                intent=intent,
-                                active_documents=active_documents,
-                                selected_chunks=selected_chunks,
-                                model=resolved_model,
-                                reasoning_effort=effort_str,
-                            )
-                            for step in reasoning_trace[1:]:
-                                thought_parts.append(step + "\n")
-                                evt_step = emit(
-                                    "thought",
-                                    {"type": "thought", "thought": step + "\n"},
+                            evt_type = agent_evt.get("type")
+                            if evt_type == "reasoning":
+                                thought_txt = agent_evt.get("content", "") or (
+                                    agent_evt.get("data", {}).get("content", "")
+                                    if isinstance(agent_evt.get("data"), dict)
+                                    else ""
                                 )
-                                if evt_step:
-                                    yield evt_step
+                                if thought_txt:
+                                    thought_parts.append(thought_txt)
+                                    evt_th = emit(
+                                        "reasoning",
+                                        {"thought": thought_txt, "content": thought_txt},
+                                    )
+                                    if evt_th:
+                                        yield evt_th
+                            elif evt_type == "citations":
+                                new_cits = agent_evt.get("citations", [])
+                                if new_cits:
+                                    citations = new_cits
+                                    evt_c = emit("citations", {"citations": citations})
+                                    if evt_c:
+                                        yield evt_c
+                            elif evt_type == "token":
+                                delta_tok = agent_evt.get("content", "")
+                                if delta_tok:
+                                    (
+                                        bridge_buffer,
+                                        hint_cand,
+                                        tok_to_emit,
+                                    ) = consume_delta(delta_tok, bridge_buffer)
+                                    if hint_cand and not bridge_hint_payload:
+                                        bridge_hint_payload = hint_cand
+                                    if tok_to_emit:
+                                        answer_parts.append(tok_to_emit)
+                                        tok_evt = emit("token", {"token": tok_to_emit})
+                                        if tok_evt:
+                                            yield tok_evt
+                            elif evt_type == "done":
+                                if agent_evt.get("usage"):
+                                    stream_usage = agent_evt["usage"]
+                                if agent_evt.get("citations"):
+                                    citations = agent_evt["citations"]
+                                full_cnt = agent_evt.get("full_content", "")
+                                if full_cnt and not answer_parts:
+                                    answer_parts.append(full_cnt)
+                            elif evt_type == "error":
+                                err_code_evt = str(agent_evt.get("code", "") or "")
+                                err_msg = str(agent_evt.get("message", "") or "")
+                                logger.warning(
+                                    "socratic_agent_stream_error",
+                                    session_id=str(session_id),
+                                    error=err_msg,
+                                )
+                                synth_exc = RuntimeError(
+                                    f"{err_code_evt}: {err_msg}" if err_code_evt else err_msg
+                                )
+                                diag = classify_ai_pipeline_error(
+                                    synth_exc,
+                                    stage=QC_STAGE_4_GENERATE_ANSWER,
+                                    component=f"llm.response.{resolved_model}",
+                                )
+                                gen_span.record_qc_failure(diag)
+                                stage4_span.record_qc_failure(diag)
+                                stage_outcomes[QC_STAGE_4_GENERATE_ANSWER] = diag
+                                if (
+                                    diag.qc_error_category == "AUTH_API_KEY_INVALID_OR_EXPIRED"
+                                    or _is_auth_error(err_msg)
+                                ):
+                                    answer_parts.append(auth_diagnostic_msg)
+                                    tok_evt = emit("token", {"token": auth_diagnostic_msg})
+                                    if tok_evt:
+                                        yield tok_evt
+                                    err_evt = emit(
+                                        "error",
+                                        {
+                                            "code": "OPENAI_AUTH_FAILED",
+                                            "message": auth_diagnostic_msg,
+                                        },
+                                    )
+                                    if err_evt:
+                                        yield err_evt
+                                else:
+                                    err_evt = emit(
+                                        "error",
+                                        {
+                                            "code": err_code_evt or "STREAM_RUNTIME_ERROR",
+                                            "message": err_msg,
+                                        },
+                                    )
+                                    if err_evt:
+                                        yield err_evt
 
-                        # Synthesize subgraph
-                        with self.ai_tracing.span(
-                            name="synthesize",
-                            input={
-                                "selected_skill": selected_skill,
-                                "citations_count": len(citations),
-                            },
-                            as_type="chain",
-                        ) as synth_chain_span:
-                            with self.ai_tracing.span(
-                                name=synthesizer_name,
-                                input={
-                                    "citations_count": len(citations),
-                                    "crag_abstain": crag_abstain,
+                        if bridge_buffer:
+                            (
+                                cleaned_buf,
+                                hint_streaming,
+                            ) = extract_and_strip_bridge_hint(bridge_buffer)
+                            if hint_streaming and not bridge_hint_payload:
+                                bridge_hint_payload = hint_streaming
+                            if cleaned_buf:
+                                answer_parts.append(cleaned_buf)
+                                tok_evt = emit("token", {"token": cleaned_buf})
+                                if tok_evt:
+                                    yield tok_evt
+                            bridge_buffer = ""
+
+                    except Exception as e:
+                        logger.warning("llm_chat_stream_failed_fallback", error=str(e))
+                        diag = classify_ai_pipeline_error(
+                            e,
+                            stage=QC_STAGE_4_GENERATE_ANSWER,
+                            component=f"llm.response.{resolved_model}",
+                        )
+                        gen_span.record_qc_failure(diag)
+                        stage4_span.record_qc_failure(diag)
+                        stage_outcomes[QC_STAGE_4_GENERATE_ANSWER] = diag
+                        if (
+                            diag.qc_error_category == "AUTH_API_KEY_INVALID_OR_EXPIRED"
+                            or _is_auth_error(e)
+                        ):
+                            answer_parts.append(auth_diagnostic_msg)
+                            tok_evt = emit("token", {"token": auth_diagnostic_msg})
+                            if tok_evt:
+                                yield tok_evt
+                            err_evt = emit(
+                                "error",
+                                {
+                                    "code": "OPENAI_AUTH_FAILED",
+                                    "message": auth_diagnostic_msg,
                                 },
-                                as_type="chain",
-                            ) as specific_synth_span:
-                                start_time = time.perf_counter()
-
-                                model_name = (
-                                    resolved_model if should_use_llm else "socratic_fallback"
-                                )
-                                provider = "openai" if should_use_llm else "socratic"
-                                chat_span_name = f"chat {provider}/{model_name}"
-
-                                gen_metadata = {
-                                    "should_use_llm": should_use_llm,
-                                    "intent": intent.value,
-                                    "skill": selected_skill,
-                                }
-                                gen_metadata.update(
-                                    build_reasoning_trace_metadata(
-                                        model=model_name,
-                                        reasoning_effort=effort_str if should_use_llm else None,
-                                        thought_duration_seconds=None,
-                                    )
-                                )
-
-                                gen_span = self.ai_tracing.generation(
-                                    name=chat_span_name,
-                                    model=model_name,
-                                    input=request.question,
-                                    metadata=gen_metadata,
-                                )
-                                gen_span.__enter__()
-
-                                evt_cit = emit("citations", {"citations": citations})
-                                if evt_cit:
-                                    yield evt_cit
-
-                                answer_parts: list[str] = []
-                                bridge_hint_payload = None
-                                finish_reason = "stop"
-                                stream_usage: dict[str, int] | None = None
-
-                                auth_diagnostic_msg = (
-                                    "⚠️ Lỗi xác thực mô hình: API Key"
-                                    " không hợp lệ hoặc đã hết hạn"
-                                    " (HTTP 401 Unauthorized). Vui lòng"
-                                    " kiểm tra cấu hình OPENAI_API_KEY"
-                                    " trong file .env."
-                                )
-
-                                def _is_auth_error(exc: Any) -> bool:
-                                    return (
-                                        type(exc).__name__
-                                        in ("AuthenticationError", "PermissionDeniedError")
-                                        or getattr(exc, "status_code", None) == 401
-                                        or (
-                                            isinstance(exc, httpx.HTTPStatusError)
-                                            and getattr(exc.response, "status_code", None) == 401
-                                        )
-                                        or (
-                                            "401" in str(exc)
-                                            and any(
-                                                k in str(exc).lower()
-                                                for k in (
-                                                    "unauthorized",
-                                                    "auth",
-                                                    "api key",
-                                                    "error code: 401",
-                                                )
-                                            )
-                                        )
-                                    )
-
-                                if should_use_llm:
-                                    try:
-                                        system_prompt = self._build_socratic_system_prompt(
-                                            abstract_warning=abstract_warning
-                                        )
-
-                                        doc_anchor = await self._build_document_anchor_context(
-                                            active_documents
-                                        )
-                                        if doc_anchor:
-                                            system_prompt += f"\n\n{doc_anchor}"
-
-                                        clean_question = (
-                                            input_guard.sanitized_input or request.question
-                                        )
-                                        prefetched_evidence = self._enrich_chunks_for_agent(
-                                            retrieved_chunks, citations
-                                        )
-
-                                        async def _retrieve_evidence_for_agent(
-                                            query: str,
-                                            target_section: str | None = None,
-                                            **kwargs: Any,
-                                        ) -> list[dict[str, Any]]:
-                                            return await self._retrieve_evidence_for_agent(
-                                                session_id=session_id,
-                                                user_id=user_id,
-                                                query=query,
-                                                target_doc_ids=target_doc_ids,
-                                                chat_history=chat_history_for_transform,
-                                                target_section=target_section,
-                                                limit=8,
-                                            )
-
-                                        async def _get_structure_for_agent(
-                                            document_id: str | None = None,
-                                            **kwargs: Any,
-                                        ) -> Any:
-                                            return await self._get_structure_for_agent(
-                                                active_documents=active_documents,
-                                                document_id=document_id,
-                                            )
-
-                                        async def _inspect_page_visual_callback(
-                                            document_id: str | None = None,
-                                            page_number: int = 1,
-                                            focus: str | None = None,
-                                            **kwargs: Any,
-                                        ) -> tuple[str, dict[str, int], dict[str, Any]]:
-                                            return await self._inspect_page_visual_for_agent(
-                                                active_documents=active_documents,
-                                                client=client,
-                                                resolved_model=resolved_model,
-                                                document_id=document_id,
-                                                page_number=page_number,
-                                                focus=focus,
-                                                **kwargs,
-                                            )
-
-                                        agent = SocraticAgent(
-                                            openai_client=client,
-                                            retrieve_evidence_fn=_retrieve_evidence_for_agent,
-                                            get_structure_fn=_get_structure_for_agent,
-                                            inspect_page_visual_fn=_inspect_page_visual_callback,
-                                            ai_tracing=self.ai_tracing,
-                                        )
-
-                                        consume_delta = self._consume_streaming_delta
-                                        bridge_buffer = ""
-
-                                        async for agent_evt in agent.execute_turn(
-                                            user_query=clean_question,
-                                            session_id=str(session_id),
-                                            model=resolved_model,
-                                            reasoning_effort=effort_str,
-                                            conversation_history=agent_conversation_history,
-                                            document_ids=[str(d) for d in target_doc_ids],
-                                            system_prompt=system_prompt,
-                                            max_tool_iterations=4,
-                                            prefetched_evidence=prefetched_evidence or None,
-                                            dynamic_directive=retry_directive or None,
-                                            current_turn_images=current_turn_images or None,
-                                            quotes=requested_quotes or None,
-                                        ):
-                                            if await is_disconnected():
-                                                logger.warning(
-                                                    "sse_client_disconnected",
-                                                    session_id=str(session_id),
-                                                )
-                                                finish_reason = "interrupted"
-                                                break
-
-                                            evt_type = agent_evt.get("type")
-                                            if evt_type == "reasoning":
-                                                thought_txt = agent_evt.get("content", "") or (
-                                                    agent_evt.get("data", {}).get("content", "")
-                                                    if isinstance(agent_evt.get("data"), dict)
-                                                    else ""
-                                                )
-                                                if thought_txt:
-                                                    thought_parts.append(thought_txt)
-                                                    evt_th = emit(
-                                                        "reasoning",
-                                                        {
-                                                            "thought": thought_txt,
-                                                            "content": thought_txt,
-                                                        },
-                                                    )
-                                                    if evt_th:
-                                                        yield evt_th
-                                            elif evt_type == "citations":
-                                                new_cits = agent_evt.get("citations", [])
-                                                if new_cits:
-                                                    citations = new_cits
-                                                    evt_c = emit(
-                                                        "citations",
-                                                        {"citations": citations},
-                                                    )
-                                                    if evt_c:
-                                                        yield evt_c
-                                            elif evt_type == "token":
-                                                delta_tok = agent_evt.get("content", "")
-                                                if delta_tok:
-                                                    (
-                                                        bridge_buffer,
-                                                        hint_cand,
-                                                        tok_to_emit,
-                                                    ) = consume_delta(delta_tok, bridge_buffer)
-                                                    if hint_cand and not bridge_hint_payload:
-                                                        bridge_hint_payload = hint_cand
-                                                    if tok_to_emit:
-                                                        answer_parts.append(tok_to_emit)
-                                                        tok_evt = emit(
-                                                            "token", {"token": tok_to_emit}
-                                                        )
-                                                        if tok_evt:
-                                                            yield tok_evt
-                                            elif evt_type == "done":
-                                                if agent_evt.get("usage"):
-                                                    stream_usage = agent_evt["usage"]
-                                                if agent_evt.get("citations"):
-                                                    citations = agent_evt["citations"]
-                                                full_cnt = agent_evt.get("full_content", "")
-                                                if full_cnt and not answer_parts:
-                                                    answer_parts.append(full_cnt)
-                                            elif evt_type == "error":
-                                                err_msg = agent_evt.get("message", "")
-                                                logger.warning(
-                                                    "socratic_agent_stream_error",
-                                                    session_id=str(session_id),
-                                                    error=err_msg,
-                                                )
-                                                gen_span.update(
-                                                    level="ERROR",
-                                                    status_message=err_msg,
-                                                )
-                                                if _is_auth_error(err_msg):
-                                                    answer_parts.append(auth_diagnostic_msg)
-                                                    tok_evt = emit(
-                                                        "token",
-                                                        {"token": auth_diagnostic_msg},
-                                                    )
-                                                    if tok_evt:
-                                                        yield tok_evt
-                                                    err_evt = emit(
-                                                        "error",
-                                                        {
-                                                            "code": "OPENAI_AUTH_FAILED",
-                                                            "message": auth_diagnostic_msg,
-                                                        },
-                                                    )
-                                                    if err_evt:
-                                                        yield err_evt
-                                                else:
-                                                    err_evt = emit(
-                                                        "error",
-                                                        {
-                                                            "code": agent_evt.get(
-                                                                "code",
-                                                                "STREAM_RUNTIME_ERROR",
-                                                            ),
-                                                            "message": err_msg,
-                                                        },
-                                                    )
-                                                    if err_evt:
-                                                        yield err_evt
-
-                                        if bridge_buffer:
-                                            (
-                                                cleaned_buf,
-                                                hint_streaming,
-                                            ) = extract_and_strip_bridge_hint(bridge_buffer)
-                                            if hint_streaming and not bridge_hint_payload:
-                                                bridge_hint_payload = hint_streaming
-                                            if cleaned_buf:
-                                                answer_parts.append(cleaned_buf)
-                                                tok_evt = emit("token", {"token": cleaned_buf})
-                                                if tok_evt:
-                                                    yield tok_evt
-                                            bridge_buffer = ""
-
-                                    except Exception as e:
-                                        logger.warning(
-                                            "llm_chat_stream_failed_fallback",
-                                            error=str(e),
-                                        )
-                                        stream_err = (
-                                            f"Stream Exception: {type(e).__name__}: {str(e)}"
-                                        )
-                                        gen_span.update(level="ERROR", status_message=stream_err)
-                                        if _is_auth_error(e):
-                                            answer_parts.append(auth_diagnostic_msg)
-                                            tok_evt = emit("token", {"token": auth_diagnostic_msg})
-                                            if tok_evt:
-                                                yield tok_evt
-                                            err_evt = emit(
-                                                "error",
-                                                {
-                                                    "code": "OPENAI_AUTH_FAILED",
-                                                    "message": auth_diagnostic_msg,
-                                                },
-                                            )
-                                            if err_evt:
-                                                yield err_evt
-                                else:
-                                    if hasattr(gen_span, "mark_fallback"):
-                                        gen_span.mark_fallback(
-                                            reason="Non-streaming fallback path executed",
-                                            error_code="LLM_CLIENT_UNAVAILABLE_FALLBACK",
-                                        )
-
-                                # Fallback or Test Environment or crag_abstain: Socratic Response
-                                if not answer_parts and finish_reason != "interrupted":
-                                    has_step1 = any(
-                                        "Bước 1" in t or "Step 1" in t for t in thought_parts
-                                    )
-                                    if not has_step1:
-                                        fb_trace = self._build_structured_reasoning_trace(
-                                            question=request.question,
-                                            intent=intent,
-                                            active_documents=active_documents,
-                                            selected_chunks=selected_chunks,
-                                            model=resolved_model,
-                                            reasoning_effort=effort_str,
-                                        )
-                                        for st in fb_trace:
-                                            thought_parts.append(st + "\n")
-                                            evt_st = emit(
-                                                "thought",
-                                                {"type": "thought", "thought": st + "\n"},
-                                            )
-                                            if evt_st:
-                                                yield evt_st
-
-                                    full_text, refined_citations = self._generate_answer_by_intent(
-                                        intent=intent,
-                                        question=request.question,
-                                        citations=citations,
-                                        target_doc_ids=target_doc_ids,
-                                        abstract_only_docs=abstract_only_docs,
-                                        crag_abstain=crag_abstain,
-                                        active_documents=active_documents,
-                                        selected_chunks=selected_chunks,
-                                    )
-                                    if refined_citations and not citations:
-                                        citations = refined_citations
-                                        evt_cit = emit("citations", {"citations": citations})
-                                        if evt_cit:
-                                            yield evt_cit
-                                    clean_full_text, hint_fallback = extract_and_strip_bridge_hint(
-                                        full_text
-                                    )
-                                    if hint_fallback and not bridge_hint_payload:
-                                        bridge_hint_payload = hint_fallback
-                                    tokens = clean_full_text.split(" ")
-                                    for token in tokens:
-                                        if await is_disconnected():
-                                            logger.warning(
-                                                "sse_client_disconnected",
-                                                session_id=str(session_id),
-                                            )
-                                            finish_reason = "interrupted"
-                                            break
-
-                                        token_chunk = token + " "
-                                        answer_parts.append(token_chunk)
-                                        evt_token = emit("token", {"token": token_chunk})
-                                        if evt_token:
-                                            yield evt_token
-
-                                final_answer = "".join(answer_parts).strip()
-                                cleaned_final, hint_final = extract_and_strip_bridge_hint(
-                                    final_answer
-                                )
-                                if hint_final and not bridge_hint_payload:
-                                    bridge_hint_payload = hint_final
-                                final_answer = cleaned_final
-
-                                enriched_citations = enrich_citations_with_semantic_labels(
-                                    final_answer, citations
-                                )
-                                if enriched_citations != citations:
-                                    citations = enriched_citations
-                                    evt_cit_enriched = emit("citations", {"citations": citations})
-                                    if evt_cit_enriched:
-                                        yield evt_cit_enriched
-
-                                latency_ms = (time.perf_counter() - start_time) * 1000
-                                full_thought = "".join(thought_parts) if thought_parts else None
-
-                                cached_input_tokens = 0
-                                if stream_usage:
-                                    from api.services.ai_tracing_service import extract_openai_usage
-
-                                    norm_usage = extract_openai_usage(stream_usage)
-                                    prompt_tokens = norm_usage.input_tokens
-                                    cached_input_tokens = norm_usage.cached_input_tokens
-                                    completion_tokens = norm_usage.output_tokens
-                                    reasoning_tokens = norm_usage.reasoning_tokens
-                                    total_tokens = norm_usage.total_tokens
-                                else:
-                                    prompt_tokens = len(request.question.split()) * 2
-                                    completion_tokens = max(1, len(final_answer.split()))
-                                    reasoning_tokens = (
-                                        len(full_thought.split()) * 2 if full_thought else 0
-                                    )
-                                    total_tokens = (
-                                        prompt_tokens + completion_tokens + reasoning_tokens
-                                    )
-
-                                done_payload = {
-                                    "type": "done",
-                                    "finish_reason": finish_reason,
-                                    "prompt_tokens": prompt_tokens,
-                                    "cached_input_tokens": cached_input_tokens,
-                                    "completion_tokens": completion_tokens,
-                                    "reasoning_tokens": reasoning_tokens,
-                                    "total_tokens": total_tokens,
-                                    "latency_ms": round(latency_ms, 1),
-                                    "citations_count": len(citations),
-                                    "intent": intent.value,
-                                    "ambiguity_type": ambiguity.value,
-                                }
-
-                                gen_span.set_output(final_answer)
-                                if stream_usage and hasattr(gen_span, "set_normalized_usage"):
-                                    gen_span.set_normalized_usage(norm_usage)
-                                else:
-                                    gen_span.set_usage(
-                                        prompt_tokens=prompt_tokens,
-                                        completion_tokens=completion_tokens,
-                                        total_tokens=total_tokens,
-                                        reasoning_tokens=reasoning_tokens,
-                                    )
-                                gen_span.set_metadata(
-                                    {
-                                        "finish_reason": finish_reason,
-                                        "latency_ms": round(latency_ms, 1),
-                                        "cached_input_tokens": cached_input_tokens,
-                                        "cache_hit_ratio": round(
-                                            cached_input_tokens / prompt_tokens, 4
-                                        )
-                                        if prompt_tokens > 0
-                                        else 0.0,
-                                        "thought_preview": full_thought[:200]
-                                        if full_thought
-                                        else None,
-                                    }
-                                )
-                                gen_span.__exit__(None, None, None)
-                                specific_synth_span.set_output({"final_answer": final_answer})
-                                synth_chain_span.set_output({"final_answer": final_answer})
-
-            # 4. Closing Turn: Bridge hint resolver, output guardrail, persist session turn
-            with self.ai_tracing.span(
-                name="turn.closing",
-                input={"turn_id": str(turn_id), "citations_count": len(citations)},
-                as_type="chain",
-            ) as closing_span:
-                hint_event_data = None
-                with self.ai_tracing.span(
-                    name="bridge_hint_resolver",
-                    input={"has_bridge_hint": bridge_hint_payload is not None},
-                    as_type="span",
-                ) as hint_span:
-                    if bridge_hint_payload is not None:
-                        paper_title = f"Reference [{bridge_hint_payload.ref_index}]"
-                        authors: list[str] = []
-                        year: int | None = None
-                        doi: str | None = None
-                        arxiv_id: str | None = None
-
-                        try:
-                            ref_stmt = select(ReferenceItemModel).where(
-                                ReferenceItemModel.ref_index == bridge_hint_payload.ref_index,
                             )
-                            if target_doc_ids:
-                                ref_stmt = ref_stmt.where(
-                                    ReferenceItemModel.document_id.in_(target_doc_ids)
-                                )
-                            ref_res = await self._safe_db_execute(ref_stmt)
-                            ref_item = ref_res.scalars().first() if ref_res else None
-                            if ref_item:
-                                if ref_item.parsed_title:
-                                    paper_title = ref_item.parsed_title
-                                if ref_item.parsed_authors:
-                                    authors = ref_item.parsed_authors
-                                year = ref_item.parsed_year
-                                doi = ref_item.doi
-                                arxiv_id = ref_item.arxiv_id
-                        except Exception as ref_err:
+                            if err_evt:
+                                yield err_evt
+                    finally:
+                        pass
+
+                # Deterministic fallback when offline, no LLM key, or CRAG abstention
+                if not answer_parts and finish_reason != "interrupted":
+                    has_step1 = any("Bước 1" in t or "Step 1" in t for t in thought_parts)
+                    if not has_step1:
+                        fb_trace = self._build_structured_reasoning_trace(
+                            question=request.question,
+                            intent=intent,
+                            active_documents=active_documents,
+                            selected_chunks=selected_chunks,
+                            model=resolved_model,
+                            reasoning_effort=effort_str,
+                        )
+                        for st in fb_trace:
+                            thought_parts.append(st + "\n")
+                            evt_st = emit("thought", {"type": "thought", "thought": st + "\n"})
+                            if evt_st:
+                                yield evt_st
+
+                    full_text, refined_citations = self._generate_answer_by_intent(
+                        intent=intent,
+                        question=request.question,
+                        citations=citations,
+                        target_doc_ids=target_doc_ids,
+                        abstract_only_docs=abstract_only_docs,
+                        crag_abstain=crag_abstain,
+                        active_documents=active_documents,
+                        selected_chunks=selected_chunks,
+                    )
+                    if refined_citations and not citations:
+                        citations = refined_citations
+                        evt_cit = emit("citations", {"citations": citations})
+                        if evt_cit:
+                            yield evt_cit
+                    clean_full_text, hint_fallback = extract_and_strip_bridge_hint(full_text)
+                    if hint_fallback and not bridge_hint_payload:
+                        bridge_hint_payload = hint_fallback
+                    tokens = clean_full_text.split(" ")
+                    for token in tokens:
+                        if await is_disconnected():
                             logger.warning(
-                                "failed_to_lookup_bridge_hint_reference", error=str(ref_err)
+                                "sse_client_disconnected",
+                                session_id=str(session_id),
                             )
+                            finish_reason = "interrupted"
+                            break
 
-                        hint_event_data = {
-                            "ref_index": bridge_hint_payload.ref_index,
-                            "concept_name": bridge_hint_payload.concept_name,
-                            "paper_title": paper_title,
-                            "authors": authors,
-                            "year": year,
-                            "doi": doi,
-                            "arxiv_id": arxiv_id,
-                            "reason": bridge_hint_payload.reason,
-                            "can_ingest": True,
-                        }
-                        evt_hint = emit("bridge_hint", hint_event_data)
-                        if evt_hint:
-                            yield evt_hint
-                    hint_span.set_output({"hint_data": hint_event_data})
+                        token_chunk = token + " "
+                        answer_parts.append(token_chunk)
+                        evt_token = emit("token", {"token": token_chunk})
+                        if evt_token:
+                            yield evt_token
 
-                with self.ai_tracing.span(
-                    name="output_grounding_guardrail",
-                    input={"answer_length": len(final_answer), "citations_count": len(citations)},
-                    as_type="guardrail",
-                ) as out_guard_span:
-                    valid_cids = [c["citation_id"] for c in citations]
-                    out_guard = AIGuardrailsService.verify_output_grounding(
-                        final_answer, valid_cids
-                    )
-                    if not out_guard.is_grounded:
-                        logger.warning(
-                            "chat_output_guardrail_unfounded_claims",
-                            session_id=str(session_id),
-                            warning=out_guard.warning,
-                            hallucinated=out_guard.hallucinated_citations,
-                            has_leak=out_guard.has_system_leak,
-                        )
-                        final_answer = out_guard.sanitized_output
-                    out_guard_span.set_output(
-                        {
-                            "is_grounded": out_guard.is_grounded,
-                            "warning": out_guard.warning,
-                            "hallucinated": out_guard.hallucinated_citations,
-                        }
-                    )
-                    out_guard_span.score(
-                        name="groundedness", value=1.0 if out_guard.is_grounded else 0.0
-                    )
+                final_answer = "".join(answer_parts).strip()
+                cleaned_final, hint_final = extract_and_strip_bridge_hint(final_answer)
+                if hint_final and not bridge_hint_payload:
+                    bridge_hint_payload = hint_final
+                final_answer = cleaned_final
 
-                with self.ai_tracing.span(
-                    name="persist_session_turn",
-                    input={
-                        "turn_id": str(turn_id),
-                        "prompt_tokens": done_payload["prompt_tokens"],
-                        "completion_tokens": done_payload["completion_tokens"],
-                    },
-                    as_type="span",
-                ) as persist_span:
-                    cited_indices = list(
-                        dict.fromkeys(
-                            [
-                                *extract_citation_markers(final_answer),
-                                *(idx for idx, _ in parse_cite_tags(final_answer)),
-                            ]
-                        )
-                    )
-                    if cited_indices:
-                        active_cids = {f"cit_{idx}" for idx in cited_indices}
-                        persisted_citations = [
-                            c for c in citations if c.get("citation_id") in active_cids
-                        ]
-                        if not persisted_citations:
-                            persisted_citations = citations
+                enriched_citations = enrich_citations_with_semantic_labels(final_answer, citations)
+                if enriched_citations != citations:
+                    citations = enriched_citations
+                    evt_cit_enriched = emit("citations", {"citations": citations})
+                    if evt_cit_enriched:
+                        yield evt_cit_enriched
+
+                latency_ms = (time.perf_counter() - gen_start_time) * 1000
+                full_thought = "".join(thought_parts) if thought_parts else None
+
+                cached_input_tokens = 0
+                if stream_usage:
+                    norm_usage = extract_openai_usage(stream_usage)
+                    prompt_tokens = norm_usage.input_tokens
+                    cached_input_tokens = norm_usage.cached_input_tokens
+                    completion_tokens = norm_usage.output_tokens
+                    reasoning_tokens = norm_usage.reasoning_tokens
+                    total_tokens = norm_usage.total_tokens
+                else:
+                    prompt_tokens = len(request.question.split()) * 2
+                    completion_tokens = max(1, len(final_answer.split()))
+                    reasoning_tokens = len(full_thought.split()) * 2 if full_thought else 0
+                    total_tokens = prompt_tokens + completion_tokens + reasoning_tokens
+
+                done_payload = {
+                    "type": "done",
+                    "finish_reason": finish_reason,
+                    "prompt_tokens": prompt_tokens,
+                    "cached_input_tokens": cached_input_tokens,
+                    "completion_tokens": completion_tokens,
+                    "reasoning_tokens": reasoning_tokens,
+                    "total_tokens": total_tokens,
+                    "latency_ms": round(latency_ms, 1),
+                    "citations_count": len(citations),
+                    "intent": intent.value,
+                    "ambiguity_type": ambiguity.value,
+                }
+
+                if should_use_llm:
+                    gen_span.set_output(final_answer)
+                    if stream_usage and hasattr(gen_span, "set_normalized_usage"):
+                        gen_span.set_normalized_usage(norm_usage)
                     else:
-                        persisted_citations = citations
-
-                    follow_up_suggestions = build_follow_up_suggestions(
-                        request.question, final_answer, workspace_type="reading"
-                    )
-                    persisted_quotes_metadata = requested_quotes if requested_quotes else None
-                    updated_attachments_metadata = (
-                        await update_attachments_summary_from_answer(
-                            self.db,
-                            user_id,
-                            attachments_metadata,
-                            final_answer,
+                        gen_span.set_usage(
+                            prompt_tokens=prompt_tokens,
+                            completion_tokens=completion_tokens,
+                            total_tokens=total_tokens,
+                            reasoning_tokens=reasoning_tokens,
                         )
-                        if attachments_metadata
-                        else None
+                    gen_span.set_metadata(
+                        {
+                            "finish_reason": finish_reason,
+                            "latency_ms": round(latency_ms, 1),
+                            "cached_input_tokens": cached_input_tokens,
+                            "cache_hit_ratio": round(cached_input_tokens / prompt_tokens, 4)
+                            if prompt_tokens > 0
+                            else 0.0,
+                            "thought_preview": full_thought[:200] if full_thought else None,
+                        }
                     )
-                    done_payload["follow_up_suggestions"] = follow_up_suggestions
-                    done_payload["quotes_metadata"] = persisted_quotes_metadata
-                    done_payload["attachments_metadata"] = updated_attachments_metadata
+                    gen_span.__exit__(None, None, None)
 
-                    turn_model = SessionTurnModel(
-                        id=turn_id,
-                        user_id=user_id,
-                        session_id=session_id,
-                        thread_id=active_thread_id,
+                stage4_span.set_output(
+                    {
+                        "finish_reason": finish_reason,
+                        "answer_length": len(final_answer),
+                        "citations_count": len(citations),
+                        "used_llm": should_use_llm,
+                    }
+                )
+                if QC_STAGE_4_GENERATE_ANSWER not in stage_outcomes:
+                    stage_outcomes[QC_STAGE_4_GENERATE_ANSWER] = {
+                        "status": "ok",
+                        "model": resolved_model if should_use_llm else "socratic_fallback",
+                    }
+
+            # Stage 5: Verify Quality & Save Memory
+            with self.ai_tracing.span(
+                name=QC_STAGE_5_VERIFY_AND_SAVE,
+                input={"turn_id": str(turn_id), "citations_count": len(citations)},
+                as_type="span",
+            ) as stage5_span:
+                hint_event_data = None
+                if bridge_hint_payload is not None:
+                    paper_title = f"Reference [{bridge_hint_payload.ref_index}]"
+                    authors: list[str] = []
+                    year: int | None = None
+                    doi: str | None = None
+                    arxiv_id: str | None = None
+
+                    try:
+                        ref_stmt = select(ReferenceItemModel).where(
+                            ReferenceItemModel.ref_index == bridge_hint_payload.ref_index,
+                        )
+                        if target_doc_ids:
+                            ref_stmt = ref_stmt.where(
+                                ReferenceItemModel.document_id.in_(target_doc_ids)
+                            )
+                        ref_res = await self._safe_db_execute(ref_stmt)
+                        ref_item = ref_res.scalars().first() if ref_res else None
+                        if ref_item:
+                            if ref_item.parsed_title:
+                                paper_title = ref_item.parsed_title
+                            if ref_item.parsed_authors:
+                                authors = ref_item.parsed_authors
+                            year = ref_item.parsed_year
+                            doi = ref_item.doi
+                            arxiv_id = ref_item.arxiv_id
+                    except Exception as ref_err:
+                        logger.warning("failed_to_lookup_bridge_hint_reference", error=str(ref_err))
+
+                    hint_event_data = {
+                        "ref_index": bridge_hint_payload.ref_index,
+                        "concept_name": bridge_hint_payload.concept_name,
+                        "paper_title": paper_title,
+                        "authors": authors,
+                        "year": year,
+                        "doi": doi,
+                        "arxiv_id": arxiv_id,
+                        "reason": bridge_hint_payload.reason,
+                        "can_ingest": True,
+                    }
+                    evt_hint = emit("bridge_hint", hint_event_data)
+                    if evt_hint:
+                        yield evt_hint
+
+                valid_cids = [c["citation_id"] for c in citations]
+                out_guard = AIGuardrailsService.verify_output_grounding(final_answer, valid_cids)
+                if not out_guard.is_grounded:
+                    logger.warning(
+                        "chat_output_guardrail_unfounded_claims",
+                        session_id=str(session_id),
+                        warning=out_guard.warning,
+                        hallucinated=out_guard.hallucinated_citations,
+                        has_leak=out_guard.has_system_leak,
+                    )
+                    final_answer = out_guard.sanitized_output
+
+                cited_indices = list(
+                    dict.fromkeys(
+                        [
+                            *extract_citation_markers(final_answer),
+                            *(idx for idx, _ in parse_cite_tags(final_answer)),
+                        ]
+                    )
+                )
+                if out_guard.hallucinated_citations:
+                    total_cited_refs = len(cited_indices) + len(out_guard.hallucinated_citations)
+                    valid_cited_refs = max(
+                        0, total_cited_refs - len(out_guard.hallucinated_citations)
+                    )
+                    citation_verified_ratio = round(valid_cited_refs / max(1, total_cited_refs), 4)
+                elif cited_indices:
+                    active_cids = {f"cit_{idx}" for idx in cited_indices}
+                    matched = [c for c in citations if c.get("citation_id") in active_cids]
+                    citation_verified_ratio = round(len(matched) / len(cited_indices), 4)
+                elif citations:
+                    citation_verified_ratio = 1.0
+
+                if cited_indices:
+                    active_cids = {f"cit_{idx}" for idx in cited_indices}
+                    persisted_citations = [
+                        c for c in citations if c.get("citation_id") in active_cids
+                    ]
+                    if not persisted_citations:
+                        persisted_citations = citations
+                else:
+                    persisted_citations = citations
+
+                follow_up_suggestions = build_follow_up_suggestions(
+                    request.question, final_answer, workspace_type="reading"
+                )
+                persisted_quotes_metadata = requested_quotes if requested_quotes else None
+                updated_attachments_metadata = (
+                    await update_attachments_summary_from_answer(
+                        self.db,
+                        user_id,
+                        attachments_metadata,
+                        final_answer,
+                    )
+                    if attachments_metadata
+                    else None
+                )
+                done_payload["follow_up_suggestions"] = follow_up_suggestions
+                done_payload["quotes_metadata"] = persisted_quotes_metadata
+                done_payload["attachments_metadata"] = updated_attachments_metadata
+
+                turn_model = SessionTurnModel(
+                    id=turn_id,
+                    user_id=user_id,
+                    session_id=session_id,
+                    thread_id=active_thread_id,
+                    question=request.question,
+                    answer=final_answer,
+                    citations=persisted_citations,
+                    prompt_tokens=done_payload["prompt_tokens"],
+                    completion_tokens=done_payload["completion_tokens"],
+                    latency_ms=int(done_payload["latency_ms"]),
+                    finish_reason=finish_reason,
+                    trace_id=active_trace_id
+                    or resolve_active_trace_id(ai_tracing=self.ai_tracing, span=trace_span),
+                    quotes_metadata=persisted_quotes_metadata,
+                    attachments_metadata=updated_attachments_metadata,
+                    follow_up_suggestions=follow_up_suggestions,
+                    created_at=datetime.now(UTC),
+                )
+                await self._safe_db_add(turn_model)
+                persisted_ok = False
+                try:
+                    await self._safe_db_commit()
+                    persisted_ok = True
+                except Exception as db_err:
+                    logger.error("failed_to_persist_session_turn", error=str(db_err))
+                    await self._safe_db_rollback()
+
+                if (
+                    resolved_thread is not None
+                    and len(history_turns) == 0
+                    and is_placeholder_thread_title(getattr(resolved_thread, "title", None))
+                ):
+                    try:
+                        title_client = await resolve_user_async_openai_client(
+                            user_id=user_id,
+                            db=self.db,
+                            explicit_client=self.openai_client,
+                            timeout=15.0,
+                        )
+                        auto_title = await generate_concise_thread_title(
+                            request.question,
+                            final_answer[:400],
+                            client=title_client,
+                            model="gpt-6-luna",
+                        )
+                        resolved_thread.title = auto_title
+                        resolved_thread.updated_at = datetime.now(UTC)
+                        await self._safe_db_commit()
+                    except Exception as title_err:
+                        logger.warning(
+                            "reading_thread_autoname_failed",
+                            thread_id=str(active_thread_id),
+                            error=str(title_err),
+                        )
+
+                all_turns_after = [
+                    *all_prior_turns,
+                    TurnPair(
                         question=request.question,
                         answer=final_answer,
-                        citations=persisted_citations,
-                        prompt_tokens=done_payload["prompt_tokens"],
-                        completion_tokens=done_payload["completion_tokens"],
-                        latency_ms=int(done_payload["latency_ms"]),
-                        finish_reason=finish_reason,
-                        trace_id=active_trace_id
-                        or resolve_active_trace_id(ai_tracing=self.ai_tracing, span=trace_span),
-                        quotes_metadata=persisted_quotes_metadata,
-                        attachments_metadata=updated_attachments_metadata,
-                        follow_up_suggestions=follow_up_suggestions,
-                        created_at=datetime.now(UTC),
+                        turn_number=len(all_prior_turns) + 1,
+                    ),
+                ]
+                memory_compacted = False
+                if active_thread_id is not None and db_is_async:
+                    compaction_client = (
+                        client
+                        if (has_llm_key or self.openai_client is not None)
+                        and hasattr(client, "responses")
+                        and type(client).__name__ != "LocalMockOpenAIClient"
+                        else None
                     )
-                    await self._safe_db_add(turn_model)
                     try:
-                        await self._safe_db_commit()
-                        persist_span.set_output({"status": "persisted", "turn_id": str(turn_id)})
-                    except Exception as db_err:
-                        logger.error("failed_to_persist_session_turn", error=str(db_err))
-                        await self._safe_db_rollback()
-                        persist_span.set_output({"status": "failed", "error": str(db_err)})
+                        memory_compacted = await memory_svc.refresh_long_term_memory_if_needed(
+                            self.db,
+                            workspace="reading",
+                            thread_id=active_thread_id,
+                            all_turns=all_turns_after,
+                            openai_client=compaction_client,
+                            model=resolved_model,
+                            trace_span=trace_span,
+                        )
+                    except Exception as comp_err:
+                        logger.warning("reading_memory_compaction_failed", error=str(comp_err))
 
-                    if (
-                        resolved_thread is not None
-                        and len(history_turns) == 0
-                        and is_placeholder_thread_title(getattr(resolved_thread, "title", None))
-                    ):
-                        try:
-                            title_client = await resolve_user_async_openai_client(
-                                user_id=user_id,
-                                db=self.db,
-                                explicit_client=self.openai_client,
-                                timeout=15.0,
-                            )
-                            auto_title = await generate_concise_thread_title(
-                                request.question,
-                                final_answer[:400],
-                                client=title_client,
-                                model="gpt-6-luna",
-                            )
-                            resolved_thread.title = auto_title
-                            resolved_thread.updated_at = datetime.now(UTC)
-                            await self._safe_db_commit()
-                        except Exception as title_err:
-                            logger.warning(
-                                "reading_thread_autoname_failed",
-                                thread_id=str(active_thread_id),
-                                error=str(title_err),
-                            )
+                if len(all_turns_after) > SHORT_TERM_TURNS:
+                    memory_retained = bool(memory_compacted or memory_bundle.long_term_digest_used)
+                else:
+                    memory_retained = True
 
-                    if active_thread_id is not None:
-                        done_payload["thread_id"] = str(active_thread_id)
-                    if resolved_thread is not None and getattr(resolved_thread, "title", None):
-                        done_payload["thread_title"] = resolved_thread.title
+                if active_thread_id is not None:
+                    done_payload["thread_id"] = str(active_thread_id)
+                if resolved_thread is not None and getattr(resolved_thread, "title", None):
+                    done_payload["thread_title"] = resolved_thread.title
 
-                closing_span.set_output({"status": "completed"})
+                if not out_guard.is_grounded and out_guard.hallucinated_citations:
+                    stage_outcomes[QC_STAGE_5_VERIFY_AND_SAVE] = {
+                        "status": "error",
+                        "grounding_status": "citation_mismatch",
+                    }
+                elif not out_guard.is_grounded:
+                    stage_outcomes[QC_STAGE_5_VERIFY_AND_SAVE] = {
+                        "status": "error",
+                        "grounding_status": "hallucination_or_unverified",
+                    }
+                else:
+                    stage_outcomes[QC_STAGE_5_VERIFY_AND_SAVE] = {
+                        "status": "ok",
+                        "persisted": persisted_ok,
+                        "memory_compacted": memory_compacted,
+                        "memory_retained": memory_retained,
+                    }
+
+                stage5_span.set_output(
+                    {
+                        "persisted": persisted_ok,
+                        "is_grounded": out_guard.is_grounded,
+                        "citation_verified_ratio": citation_verified_ratio,
+                        "memory_compacted": memory_compacted,
+                        "memory_retained": memory_retained,
+                        "has_bridge_hint": hint_event_data is not None,
+                    }
+                )
 
             evt_done = emit("done", done_payload)
             if evt_done:
                 yield evt_done
             yield "data: [DONE]\n\n"
 
-            trace_span.set_output(final_answer)
             trace_span.set_metadata(
                 {
                     "finish_reason": finish_reason,
@@ -5741,7 +5913,19 @@ class SessionChatService:
                     "ambiguity_type": ambiguity.value,
                     "latency_ms": done_payload["latency_ms"],
                     "selected_skill": selected_skill,
+                    "memory_mode": memory_bundle.memory_mode,
+                    "research_session_id": str(session_id),
                 }
+            )
+            finalize_qc_trace_verdict(
+                trace_span,
+                stage_outcomes=stage_outcomes,
+                retrieval_count=retrieval_count,
+                citation_verified_ratio=citation_verified_ratio,
+                memory_retained=memory_retained,
+                tool_error_count=tool_error_count,
+                abstained_cleanly=abstained_cleanly,
+                answer_preview=final_answer[:300] if final_answer else None,
             )
             trace_span.score(name="groundedness", value=1.0 if out_guard.is_grounded else 0.0)
             trace_span.score(name="citations_count", value=float(len(citations)))

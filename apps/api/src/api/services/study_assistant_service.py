@@ -28,6 +28,24 @@ from api.schemas.study import (
     StudyThreadResponse,
     SynthesisConfigRequest,
 )
+from api.services.ai_tracing_service import (
+    QC_STAGE_1_LOAD_MEMORY,
+    QC_STAGE_2_NORMALIZE_QUESTION,
+    QC_STAGE_3_RETRIEVE_EVIDENCE,
+    QC_STAGE_4_GENERATE_ANSWER,
+    QC_STAGE_5_VERIFY_AND_SAVE,
+    AITracingService,
+    build_trace_tags,
+    classify_ai_pipeline_error,
+    extract_openai_usage,
+    finalize_qc_trace_verdict,
+    get_ai_tracing_service,
+)
+from api.services.conversation_memory_service import (
+    SHORT_TERM_TURNS,
+    ConversationMemoryService,
+    TurnPair,
+)
 from api.services.follow_up_service import build_follow_up_suggestions
 from api.services.openai_client_factory import resolve_user_async_openai_client
 from api.services.thread_title_service import (
@@ -492,10 +510,12 @@ class StudyAssistantService:
         db: AsyncSession,
         openai_client: Any | None = None,
         embedding_service: Any | None = None,
+        ai_tracing: AITracingService | None = None,
     ) -> None:
         self.db = db
         self.openai_client = openai_client
         self.embedding_service = embedding_service
+        self.ai_tracing = ai_tracing or get_ai_tracing_service()
 
     # ------------------------------------------------------------------
     # Thread CRUD (backed by ResearchSessionModel workspace_type="notes")
@@ -818,10 +838,28 @@ class StudyAssistantService:
             getattr(chunk, "embedding", None) is not None for chunk in candidate_chunks
         )
         if has_chunk_embeddings and self.embedding_service is not None and query.strip():
-            try:
-                query_embedding = await self.embedding_service.get_embedding(query)
-            except Exception as exc:
-                logger.warning("study_rag_query_embedding_fallback", error=str(exc))
+            with self.ai_tracing.embedding(
+                name="rag.query_embedding",
+                model="text-embedding-3-small",
+                input={"text_chars": len(query)},
+            ) as emb_span:
+                try:
+                    query_embedding = await self.embedding_service.get_embedding(query)
+                    emb_span.set_output(
+                        {
+                            "dimensions": len(query_embedding) if query_embedding else 0,
+                            "valid": bool(query_embedding),
+                        }
+                    )
+                except Exception as exc:
+                    emb_span.record_qc_failure(
+                        classify_ai_pipeline_error(
+                            exc,
+                            stage=QC_STAGE_3_RETRIEVE_EVIDENCE,
+                            component="rag.query_embedding",
+                        )
+                    )
+                    logger.warning("study_rag_query_embedding_fallback", error=str(exc))
 
         scored: list[tuple[float, int, DocumentChunkModel]] = []
         for pos, chunk in enumerate(candidate_chunks):
@@ -881,7 +919,7 @@ class StudyAssistantService:
         payload: StudyChatStreamRequest,
         explicit_client: Any | None = None,
     ) -> AsyncIterator[str]:
-        """Execute Dual-Layer RAG and yield SSE frames."""
+        """Execute Dual-Layer RAG with 5-stage QC tracing and Dual Memory, yielding SSE frames."""
         thread = await self.get_owned_thread(user_id=user_id, thread_id=thread_id)
         resolved_model = _resolve_study_model(payload.model)
 
@@ -892,212 +930,546 @@ class StudyAssistantService:
             )
         reasoning_param = build_responses_reasoning_param(resolved_model, effective_effort)
 
-        # Load prior conversation history (to know if this is turn 1 and maintain context)
-        hist_stmt = (
-            select(StudyMessageModel)
-            .where(
-                StudyMessageModel.user_id == user_id,
-                StudyMessageModel.thread_id == thread.id,
-            )
-            .order_by(StudyMessageModel.created_at.desc(), StudyMessageModel.id.desc())
-            .limit(MAX_HISTORY_MESSAGES)
-        )
-        prior_messages = list((await self.db.execute(hist_stmt)).scalars().all())
-        is_first_turn = len(prior_messages) == 0
-        prior_messages.reverse()
+        memory_svc = ConversationMemoryService(ai_tracing=self.ai_tracing)
+        stage_outcomes: dict[str, Any] = {}
+        current_stage = QC_STAGE_1_LOAD_MEMORY
+        retrieval_count = 0
+        citation_verified_ratio: float | None = None
+        memory_retained: bool | None = None
 
-        yield _format_sse(
-            "thinking",
-            {
-                "stage": "retrieving",
-                "content": "Retrieving selected notes and matching paper passages...",
+        with self.ai_tracing.trace(
+            name="notes.study.turn",
+            session_id=str(thread.id),
+            user_id=user_id,
+            metadata={
+                "workspace": "notes",
+                "thread_id": str(thread.id),
+                "model": resolved_model,
+                "reasoning_effort": effective_effort or "medium",
+                "has_synthesis_config": payload.synthesis_config is not None,
+                "selected_notes_count": len(payload.selected_note_ids or []),
             },
-        )
-
-        try:
-            context = await self._retrieve_dual_layer_context(
-                db=self.db,
-                user_id=user_id,
-                query=payload.message,
-                selected_note_ids=list(payload.selected_note_ids or []),
-                active_lesson_id=payload.active_lesson_id,
-            )
-
-            # Emit Layer 2 citations immediately after retrieval so UI can bind [1]..[k] chips
-            yield _format_sse(
-                "citations",
-                {
-                    "citations": context.source_attributions,
-                    "source_attributions": context.source_attributions,
-                },
-            )
-
-            developer_prompt = _build_developer_prompt(payload.synthesis_config)
-            user_turn_prompt = _build_user_turn_content(payload.message, context)
-
-            responses_input: list[dict[str, Any]] = [
-                {"role": "developer", "content": developer_prompt}
-            ]
-            for prev in prior_messages:
-                if prev.content:
-                    responses_input.append({"role": prev.role, "content": prev.content})
-            responses_input.append({"role": "user", "content": user_turn_prompt})
-
-            client = await resolve_user_async_openai_client(
-                user_id=user_id,
-                db=self.db,
-                explicit_client=explicit_client or self.openai_client,
-            )
-
-            reasoning_chunks: list[str] = []
-            output_chunks: list[str] = []
-
-            if client is not None:
-                req_kwargs: dict[str, Any] = {
-                    "model": resolved_model,
-                    "input": responses_input,
-                    "stream": True,
-                }
-                if reasoning_param is not None:
-                    req_kwargs["reasoning"] = reasoning_param
-
-                stream = await client.responses.create(**req_kwargs)
-                async for event in stream:
-                    parts = iter_responses_reasoning_and_text_deltas(
-                        event,
-                        has_prior_summary_text=bool(reasoning_chunks),
-                    )
-                    for part in parts:
-                        if part["type"] == "reasoning":
-                            text = part["text"]
-                            reasoning_chunks.append(text)
-                            yield _format_sse(
-                                "thinking",
-                                {"stage": "reasoning", "content": text},
-                            )
-                        elif part["type"] == "delta":
-                            text = part["text"]
-                            output_chunks.append(text)
-                            yield _format_sse(
-                                "token",
-                                {"token": text, "content": text},
-                            )
-            else:
-                fallback_text = _build_offline_fallback_answer(
-                    query=payload.message,
-                    context=context,
-                    synthesis_config=payload.synthesis_config,
-                )
-                output_chunks.append(fallback_text)
-                yield _format_sse(
-                    "token",
-                    {"token": fallback_text, "content": fallback_text},
-                )
-
-            full_content = "".join(output_chunks).strip()
-            if not full_content:
-                full_content = _build_offline_fallback_answer(
-                    query=payload.message,
-                    context=context,
-                    synthesis_config=payload.synthesis_config,
-                )
-            full_reasoning = "".join(reasoning_chunks).strip() or None
-            follow_ups = build_follow_up_suggestions(
-                payload.message,
-                full_content,
-                workspace_type="notes",
-            )
-            synthesis_config_dict = (
-                payload.synthesis_config.model_dump()
-                if payload.synthesis_config is not None
-                else None
-            )
-
-            now = datetime.now(UTC)
-            user_msg = StudyMessageModel(
-                id=uuid4(),
-                user_id=user_id,
-                thread_id=thread.id,
-                role="user",
-                content=payload.message,
-                selected_note_ids=list(payload.selected_note_ids or []),
-                synthesis_config=synthesis_config_dict,
-                source_attributions=[],
-                follow_up_suggestions=[],
-                created_at=now,
-                updated_at=now,
-            )
-            assistant_ts = now + timedelta(milliseconds=1)
-            assistant_msg = StudyMessageModel(
-                id=uuid4(),
-                user_id=user_id,
-                thread_id=thread.id,
-                role="assistant",
-                content=full_content,
-                reasoning_trace=full_reasoning,
-                selected_note_ids=list(payload.selected_note_ids or []),
-                synthesis_config=synthesis_config_dict,
-                source_attributions=list(context.source_attributions),
-                follow_up_suggestions=follow_ups,
-                created_at=assistant_ts,
-                updated_at=assistant_ts,
-            )
-            thread.updated_at = assistant_ts
-            self.db.add(user_msg)
-            self.db.add(assistant_msg)
-            await self.db.commit()
-
-            # Auto-name thread on turn 1 if still holding a placeholder title
-            if is_first_turn and is_placeholder_thread_title(thread.title):
-                new_title = await generate_concise_thread_title(
-                    payload.message,
-                    full_content[:400],
-                    client=client,
-                    model=resolved_model,
-                )
-                if new_title and new_title != thread.title:
-                    thread.title = new_title
-                    thread.updated_at = datetime.now(UTC)
-                    await self.db.commit()
-                    yield _format_sse(
-                        "title",
-                        {"thread_id": str(thread.id), "title": new_title},
-                    )
-
-            yield _format_sse(
-                "done",
-                {
-                    "thread_id": str(thread.id),
-                    "message_id": str(assistant_msg.id),
-                    "content": full_content,
-                    "reasoning_trace": full_reasoning,
-                    "citations": context.source_attributions,
-                    "source_attributions": context.source_attributions,
-                    "follow_up_suggestions": follow_ups,
-                    "title": thread.title,
-                    "model": resolved_model,
-                },
-            )
-        except Exception as exc:
+            tags=build_trace_tags(workspace="notes", model=resolved_model),
+            input=payload.message,
+        ) as trace_span:
             try:
-                await self.db.rollback()
-            except Exception as rollback_exc:
-                logger.warning(
-                    "study_assistant_stream_rollback_failed",
+                # Stage 1: Load Memory (Short & Long Term)
+                current_stage = QC_STAGE_1_LOAD_MEMORY
+                with self.ai_tracing.span(
+                    name=QC_STAGE_1_LOAD_MEMORY,
+                    input={
+                        "thread_id": str(thread.id),
+                        "selected_note_ids_count": len(payload.selected_note_ids or []),
+                    },
+                    as_type="span",
+                ) as stage1_span:
+                    hist_stmt = (
+                        select(StudyMessageModel)
+                        .where(
+                            StudyMessageModel.user_id == user_id,
+                            StudyMessageModel.thread_id == thread.id,
+                        )
+                        .order_by(StudyMessageModel.created_at.asc(), StudyMessageModel.id.asc())
+                    )
+                    prior_messages = list((await self.db.execute(hist_stmt)).scalars().all())
+                    is_first_turn = len(prior_messages) == 0
+
+                    all_prior_turns: list[TurnPair] = []
+                    pending_q: str | None = None
+                    for msg in prior_messages:
+                        if msg.role == "user":
+                            if pending_q is not None:
+                                all_prior_turns.append(
+                                    TurnPair(
+                                        question=pending_q,
+                                        answer="",
+                                        turn_number=len(all_prior_turns) + 1,
+                                    )
+                                )
+                            pending_q = msg.content or ""
+                        elif msg.role == "assistant":
+                            all_prior_turns.append(
+                                TurnPair(
+                                    question=pending_q or "",
+                                    answer=msg.content or "",
+                                    turn_number=len(all_prior_turns) + 1,
+                                )
+                            )
+                            pending_q = None
+                    if pending_q is not None:
+                        all_prior_turns.append(
+                            TurnPair(
+                                question=pending_q,
+                                answer="",
+                                turn_number=len(all_prior_turns) + 1,
+                            )
+                        )
+
+                    memory_bundle = await memory_svc.load_turn_memory(
+                        self.db,
+                        workspace="notes",
+                        thread_id=thread.id,
+                        all_prior_turns=all_prior_turns,
+                        workspace_anchors_count=len(payload.selected_note_ids or []),
+                    )
+                    turn_number = len(all_prior_turns) + 1
+                    stage1_span.set_metadata(
+                        {
+                            "memory_mode": memory_bundle.memory_mode,
+                            "turn_number": turn_number,
+                            "thread_id": str(thread.id),
+                        }
+                    )
+                    stage1_span.set_output(
+                        {
+                            "memory_mode": memory_bundle.memory_mode,
+                            "short_term_turns": len(memory_bundle.short_term_turns),
+                            "long_term_digest_used": memory_bundle.long_term_digest_used,
+                            "total_prior_turns": len(all_prior_turns),
+                        }
+                    )
+                    stage_outcomes[QC_STAGE_1_LOAD_MEMORY] = {
+                        "status": "ok",
+                        "memory_mode": memory_bundle.memory_mode,
+                        "long_term_digest_used": memory_bundle.long_term_digest_used,
+                    }
+
+                # Stage 2: Normalize & Understand Question
+                current_stage = QC_STAGE_2_NORMALIZE_QUESTION
+                with self.ai_tracing.span(
+                    name=QC_STAGE_2_NORMALIZE_QUESTION,
+                    input={
+                        "message": payload.message,
+                        "has_synthesis_config": payload.synthesis_config is not None,
+                    },
+                    as_type="span",
+                ) as stage2_span:
+                    normalized_query = " ".join((payload.message or "").split()).strip()
+                    developer_prompt = _build_developer_prompt(payload.synthesis_config)
+                    stage2_span.set_output(
+                        {
+                            "normalized_query": normalized_query,
+                            "format_type": (
+                                payload.synthesis_config.format_type
+                                if payload.synthesis_config
+                                else "conversational"
+                            ),
+                            "depth": (
+                                payload.synthesis_config.depth
+                                if payload.synthesis_config
+                                else "balanced"
+                            ),
+                            "model": resolved_model,
+                        }
+                    )
+                    stage_outcomes[QC_STAGE_2_NORMALIZE_QUESTION] = {"status": "ok"}
+
+                yield _format_sse(
+                    "thinking",
+                    {
+                        "stage": "retrieving",
+                        "content": "Retrieving selected notes and matching paper passages...",
+                    },
+                )
+
+                # Stage 3: Retrieve Evidence
+                current_stage = QC_STAGE_3_RETRIEVE_EVIDENCE
+                with self.ai_tracing.retriever(
+                    name=QC_STAGE_3_RETRIEVE_EVIDENCE,
+                    input={
+                        "query": normalized_query,
+                        "selected_note_ids": list(payload.selected_note_ids or []),
+                        "active_lesson_id": (
+                            str(payload.active_lesson_id) if payload.active_lesson_id else None
+                        ),
+                    },
+                ) as stage3_span:
+                    context = await self._retrieve_dual_layer_context(
+                        db=self.db,
+                        user_id=user_id,
+                        query=normalized_query or payload.message,
+                        selected_note_ids=list(payload.selected_note_ids or []),
+                        active_lesson_id=payload.active_lesson_id,
+                    )
+                    retrieval_count = (
+                        len(context.notes)
+                        + len(context.chunks)
+                        + (1 if context.active_lesson is not None else 0)
+                    )
+                    stage3_span.set_output(
+                        {
+                            "notes_count": len(context.notes),
+                            "chunks_count": len(context.chunks),
+                            "has_active_lesson": context.active_lesson is not None,
+                            "attributions_count": len(context.source_attributions),
+                        }
+                    )
+                    if (
+                        retrieval_count == 0
+                        and not payload.selected_note_ids
+                        and payload.active_lesson_id is None
+                    ):
+                        stage_outcomes[QC_STAGE_3_RETRIEVE_EVIDENCE] = {
+                            "status": "skipped",
+                            "reason": "no_notes_or_lesson_selected",
+                        }
+                    elif retrieval_count == 0:
+                        stage_outcomes[QC_STAGE_3_RETRIEVE_EVIDENCE] = {
+                            "status": "warning",
+                            "qc_error_category": "EMPTY_EVIDENCE_RETRIEVAL",
+                        }
+                    else:
+                        stage_outcomes[QC_STAGE_3_RETRIEVE_EVIDENCE] = {
+                            "status": "ok",
+                            "notes_count": len(context.notes),
+                            "chunks_count": len(context.chunks),
+                        }
+
+                # Emit Layer 2 citations immediately after retrieval so UI can bind [1]..[k] chips
+                yield _format_sse(
+                    "citations",
+                    {
+                        "citations": context.source_attributions,
+                        "source_attributions": context.source_attributions,
+                    },
+                )
+
+                # Stage 4: Generate Answer & Tools
+                current_stage = QC_STAGE_4_GENERATE_ANSWER
+                user_turn_prompt = _build_user_turn_content(payload.message, context)
+
+                responses_input: list[dict[str, Any]] = [
+                    {"role": "developer", "content": developer_prompt}
+                ]
+                if memory_bundle.long_term_digest_used and memory_bundle.long_term_digest:
+                    responses_input.append(
+                        {
+                            "role": "developer",
+                            "content": (
+                                "### Long-Term Session Memory Digest\n"
+                                f"{memory_bundle.long_term_digest.strip()}"
+                            ),
+                        }
+                    )
+                for turn in memory_bundle.short_term_turns:
+                    if turn.question:
+                        responses_input.append({"role": "user", "content": turn.question})
+                    if turn.answer:
+                        responses_input.append({"role": "assistant", "content": turn.answer})
+                responses_input.append({"role": "user", "content": user_turn_prompt})
+
+                client = await resolve_user_async_openai_client(
+                    user_id=user_id,
+                    db=self.db,
+                    explicit_client=explicit_client or self.openai_client,
+                )
+
+                reasoning_chunks: list[str] = []
+                output_chunks: list[str] = []
+
+                with self.ai_tracing.span(
+                    name=QC_STAGE_4_GENERATE_ANSWER,
+                    input={
+                        "model": resolved_model,
+                        "has_client": client is not None,
+                        "memory_mode": memory_bundle.memory_mode,
+                    },
+                    as_type="span",
+                ) as stage4_span:
+                    if client is not None:
+                        with self.ai_tracing.generation(
+                            name=f"llm.response.{resolved_model}",
+                            model=resolved_model,
+                            input=user_turn_prompt,
+                            metadata={
+                                "workspace": "notes",
+                                "thread_id": str(thread.id),
+                                "memory_mode": memory_bundle.memory_mode,
+                            },
+                        ) as gen_span:
+                            try:
+                                req_kwargs: dict[str, Any] = {
+                                    "model": resolved_model,
+                                    "input": responses_input,
+                                    "stream": True,
+                                }
+                                if reasoning_param is not None:
+                                    req_kwargs["reasoning"] = reasoning_param
+
+                                stream = await client.responses.create(**req_kwargs)
+                                async for event in stream:
+                                    event_type = getattr(event, "type", None) or (
+                                        event.get("type") if isinstance(event, dict) else None
+                                    )
+                                    if event_type in ("response.completed", "response.done"):
+                                        usage = extract_openai_usage(event)
+                                        gen_span.set_normalized_usage(usage)
+
+                                    parts = iter_responses_reasoning_and_text_deltas(
+                                        event,
+                                        has_prior_summary_text=bool(reasoning_chunks),
+                                    )
+                                    for part in parts:
+                                        if part["type"] == "reasoning":
+                                            text = part["text"]
+                                            reasoning_chunks.append(text)
+                                            yield _format_sse(
+                                                "thinking",
+                                                {"stage": "reasoning", "content": text},
+                                            )
+                                        elif part["type"] == "delta":
+                                            text = part["text"]
+                                            output_chunks.append(text)
+                                            yield _format_sse(
+                                                "token",
+                                                {"token": text, "content": text},
+                                            )
+                                gen_span.set_output("".join(output_chunks).strip())
+                            except Exception as llm_exc:
+                                diag = classify_ai_pipeline_error(
+                                    llm_exc,
+                                    stage=QC_STAGE_4_GENERATE_ANSWER,
+                                    component=f"llm.response.{resolved_model}",
+                                )
+                                gen_span.record_qc_failure(diag)
+                                stage4_span.record_qc_failure(diag)
+                                stage_outcomes[QC_STAGE_4_GENERATE_ANSWER] = diag
+                                raise
+                    else:
+                        fallback_text = _build_offline_fallback_answer(
+                            query=payload.message,
+                            context=context,
+                            synthesis_config=payload.synthesis_config,
+                        )
+                        output_chunks.append(fallback_text)
+                        yield _format_sse(
+                            "token",
+                            {"token": fallback_text, "content": fallback_text},
+                        )
+
+                    full_content = "".join(output_chunks).strip()
+                    if not full_content:
+                        full_content = _build_offline_fallback_answer(
+                            query=payload.message,
+                            context=context,
+                            synthesis_config=payload.synthesis_config,
+                        )
+                    stage4_span.set_output(
+                        {
+                            "answer_length": len(full_content),
+                            "used_llm": client is not None,
+                        }
+                    )
+                    stage_outcomes[QC_STAGE_4_GENERATE_ANSWER] = {
+                        "status": "ok",
+                        "model": resolved_model if client is not None else "notes_fallback",
+                    }
+
+                # Stage 5: Verify Quality & Save Memory
+                current_stage = QC_STAGE_5_VERIFY_AND_SAVE
+                with self.ai_tracing.span(
+                    name=QC_STAGE_5_VERIFY_AND_SAVE,
+                    input={
+                        "thread_id": str(thread.id),
+                        "attributions_count": len(context.source_attributions),
+                    },
+                    as_type="span",
+                ) as stage5_span:
+                    # Verify [n] numeric citations against retrieved Layer 2 attributions
+                    cited_nums = [
+                        int(m) for m in re.findall(r"(?<!\[)\[(\d+)\](?!\()", full_content)
+                    ]
+                    valid_indices = {
+                        int(attr["index"])
+                        for attr in context.source_attributions
+                        if attr.get("index") is not None
+                    }
+                    if cited_nums:
+                        valid_count = sum(1 for idx in cited_nums if idx in valid_indices)
+                        citation_verified_ratio = round(valid_count / len(cited_nums), 4)
+                    elif context.source_attributions:
+                        citation_verified_ratio = 1.0
+                    else:
+                        citation_verified_ratio = None
+
+                    dual_layer_verified = bool(context.notes and context.chunks)
+
+                    full_reasoning = "".join(reasoning_chunks).strip() or None
+                    follow_ups = build_follow_up_suggestions(
+                        payload.message,
+                        full_content,
+                        workspace_type="notes",
+                    )
+                    synthesis_config_dict = (
+                        payload.synthesis_config.model_dump()
+                        if payload.synthesis_config is not None
+                        else None
+                    )
+
+                    now = datetime.now(UTC)
+                    user_msg = StudyMessageModel(
+                        id=uuid4(),
+                        user_id=user_id,
+                        thread_id=thread.id,
+                        role="user",
+                        content=payload.message,
+                        selected_note_ids=list(payload.selected_note_ids or []),
+                        synthesis_config=synthesis_config_dict,
+                        source_attributions=[],
+                        follow_up_suggestions=[],
+                        created_at=now,
+                        updated_at=now,
+                    )
+                    assistant_ts = now + timedelta(milliseconds=1)
+                    assistant_msg = StudyMessageModel(
+                        id=uuid4(),
+                        user_id=user_id,
+                        thread_id=thread.id,
+                        role="assistant",
+                        content=full_content,
+                        reasoning_trace=full_reasoning,
+                        selected_note_ids=list(payload.selected_note_ids or []),
+                        synthesis_config=synthesis_config_dict,
+                        source_attributions=list(context.source_attributions),
+                        follow_up_suggestions=follow_ups,
+                        created_at=assistant_ts,
+                        updated_at=assistant_ts,
+                    )
+                    thread.updated_at = assistant_ts
+                    self.db.add(user_msg)
+                    self.db.add(assistant_msg)
+                    await self.db.commit()
+
+                    # Auto-name thread on turn 1 if still holding a placeholder title
+                    if is_first_turn and is_placeholder_thread_title(thread.title):
+                        new_title = await generate_concise_thread_title(
+                            payload.message,
+                            full_content[:400],
+                            client=client,
+                            model=resolved_model,
+                        )
+                        if new_title and new_title != thread.title:
+                            thread.title = new_title
+                            thread.updated_at = datetime.now(UTC)
+                            await self.db.commit()
+                            yield _format_sse(
+                                "title",
+                                {"thread_id": str(thread.id), "title": new_title},
+                            )
+
+                    all_turns_after = [
+                        *all_prior_turns,
+                        TurnPair(
+                            question=payload.message,
+                            answer=full_content,
+                            turn_number=len(all_prior_turns) + 1,
+                        ),
+                    ]
+                    memory_compacted = await memory_svc.refresh_long_term_memory_if_needed(
+                        self.db,
+                        workspace="notes",
+                        thread_id=thread.id,
+                        all_turns=all_turns_after,
+                        openai_client=client,
+                        model=resolved_model,
+                        trace_span=trace_span,
+                    )
+                    if len(all_turns_after) > SHORT_TERM_TURNS:
+                        memory_retained = bool(
+                            memory_compacted or memory_bundle.long_term_digest_used
+                        )
+                    else:
+                        memory_retained = True
+
+                    if citation_verified_ratio is not None and citation_verified_ratio < 1.0:
+                        stage_outcomes[QC_STAGE_5_VERIFY_AND_SAVE] = {
+                            "status": "error",
+                            "grounding_status": "citation_mismatch",
+                            "citation_verified_ratio": citation_verified_ratio,
+                        }
+                    else:
+                        stage_outcomes[QC_STAGE_5_VERIFY_AND_SAVE] = {
+                            "status": "ok",
+                            "citation_verified_ratio": citation_verified_ratio,
+                            "dual_layer_verified": dual_layer_verified,
+                            "memory_compacted": memory_compacted,
+                            "memory_retained": memory_retained,
+                        }
+
+                    stage5_span.set_output(
+                        {
+                            "citation_verified_ratio": citation_verified_ratio,
+                            "dual_layer_verified": dual_layer_verified,
+                            "memory_compacted": memory_compacted,
+                            "memory_retained": memory_retained,
+                        }
+                    )
+
+                finalize_qc_trace_verdict(
+                    trace_span,
+                    stage_outcomes=stage_outcomes,
+                    retrieval_count=retrieval_count,
+                    citation_verified_ratio=citation_verified_ratio,
+                    memory_retained=memory_retained,
+                    tool_error_count=0,
+                    abstained_cleanly=False,
+                    answer_preview=full_content[:300],
+                )
+
+                yield _format_sse(
+                    "done",
+                    {
+                        "thread_id": str(thread.id),
+                        "message_id": str(assistant_msg.id),
+                        "content": full_content,
+                        "reasoning_trace": full_reasoning,
+                        "citations": context.source_attributions,
+                        "source_attributions": context.source_attributions,
+                        "follow_up_suggestions": follow_ups,
+                        "title": thread.title,
+                        "model": resolved_model,
+                    },
+                )
+            except Exception as exc:
+                try:
+                    await self.db.rollback()
+                except Exception as rollback_exc:
+                    logger.warning(
+                        "study_assistant_stream_rollback_failed",
+                        user_id=str(user_id),
+                        thread_id=str(thread_id),
+                        error=str(rollback_exc),
+                    )
+                if current_stage not in stage_outcomes or not isinstance(
+                    stage_outcomes[current_stage], Exception
+                ):
+                    if not hasattr(stage_outcomes.get(current_stage), "qc_error_category"):
+                        diag = classify_ai_pipeline_error(
+                            exc,
+                            stage=current_stage,
+                            component="StudyAssistantService.stream_message",
+                        )
+                        stage_outcomes[current_stage] = diag
+                        trace_span.record_qc_failure(diag)
+                finalize_qc_trace_verdict(
+                    trace_span,
+                    stage_outcomes=stage_outcomes,
+                    retrieval_count=retrieval_count,
+                    citation_verified_ratio=citation_verified_ratio,
+                    memory_retained=memory_retained,
+                    tool_error_count=0,
+                    abstained_cleanly=False,
+                )
+                logger.exception(
+                    "study_assistant_stream_failed",
                     user_id=str(user_id),
                     thread_id=str(thread_id),
-                    error=str(rollback_exc),
+                    error=str(exc),
                 )
-            logger.exception(
-                "study_assistant_stream_failed",
-                user_id=str(user_id),
-                thread_id=str(thread_id),
-                error=str(exc),
-            )
-            yield _format_sse(
-                "error",
-                {
-                    "code": "STUDY_STREAM_FAILED",
-                    "message": "Failed to generate Study Assistant response.",
-                },
-            )
+                yield _format_sse(
+                    "error",
+                    {
+                        "code": "STUDY_STREAM_FAILED",
+                        "message": "Failed to generate Study Assistant response.",
+                    },
+                )
