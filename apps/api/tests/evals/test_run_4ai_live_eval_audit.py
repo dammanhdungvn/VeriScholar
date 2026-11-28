@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -466,3 +467,198 @@ def test_run_4ai_live_eval_timeout_constants_and_reading_snippet_fallback() -> N
     assert events == [
         ("citations", {"citations": [{"citation_id": "cit_1", "snippet": "28.4 BLEU"}]})
     ]
+
+
+@pytest.mark.asyncio
+async def test_restore_note_states_uses_explicit_update_without_orm_mutation() -> None:
+    from scripts.run_4ai_live_eval import _restore_note_states
+
+    note_id = uuid.uuid4()
+    orig_doc_id = uuid.uuid4()
+    mock_db = MagicMock()
+    mock_db.execute = AsyncMock()
+    mock_db.commit = AsyncMock()
+    mock_db.rollback = AsyncMock()
+
+    await _restore_note_states(mock_db, [(note_id, False, orig_doc_id)])
+
+    mock_db.execute.assert_awaited_once()
+    stmt = mock_db.execute.call_args.args[0]
+    compiled = stmt.compile()
+    assert compiled.isupdate is True
+    assert compiled.params["is_source_detached"] is False
+    assert compiled.params["document_id"] == orig_doc_id
+    assert note_id in compiled.params.values()
+    mock_db.commit.assert_awaited_once()
+    mock_db.rollback.assert_not_called()
+
+    # Rollback guard if commit raises
+    failing_db = MagicMock()
+    failing_db.execute = AsyncMock()
+    failing_db.commit = AsyncMock(side_effect=RuntimeError("db gone"))
+    failing_db.rollback = AsyncMock()
+    await _restore_note_states(failing_db, [(note_id, True, None)])
+    failing_db.rollback.assert_awaited_once()
+
+
+def test_audit_langfuse_trace_v2_respects_retry_after_and_exponential_backoff_on_429() -> None:
+    from scripts.run_4ai_live_eval import audit_langfuse_trace_v2
+
+    obs = _make_valid_5_stage_observations(trace_id="trace-429-1", session_id="sess-429-1")
+    attempts = {"count": 0}
+    sleeps: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            return httpx.Response(429, headers={"Retry-After": "4"}, text="rate limited")
+        if attempts["count"] == 2:
+            return httpx.Response(429, text="rate limited without header")
+        if attempts["count"] == 3:
+            return httpx.Response(429, text="still rate limited")
+        return httpx.Response(200, json={"data": obs})
+
+    transport = httpx.MockTransport(handler)
+    with httpx.Client(transport=transport) as client:
+        res = audit_langfuse_trace_v2(
+            trace_id="trace-429-1",
+            session_id="sess-429-1",
+            expected_memory_mode="short_and_long_term",
+            expected_long_term_digest_used=True,
+            max_retries=5,
+            retry_delay_seconds=2.0,
+            sleep_fn=sleeps.append,
+            http_client=client,
+            langfuse_host="https://example.langfuse.local",
+            public_key="pk-test",
+            secret_key="sk-test",
+        )
+
+    assert res.passed is True
+    assert attempts["count"] == 4
+    assert sleeps[0] == pytest.approx(4.0)
+    # Exponential backoff without Retry-After grows across attempts (not flat 2.5s)
+    assert sleeps[1] > 2.5
+    assert sleeps[2] > sleeps[1]
+
+
+def test_audit_pending_traces_paces_burst_requests() -> None:
+    from scripts.run_4ai_live_eval import CaseEvalResult, audit_pending_traces_v2
+
+    obs_1 = _make_valid_5_stage_observations(trace_id="trace-p1", session_id="sess-p1")
+    obs_2 = _make_valid_5_stage_observations(trace_id="trace-p2", session_id="sess-p2")
+    sleeps: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        tid = request.url.params.get("traceId")
+        data = obs_1 if tid == "trace-p1" else obs_2
+        return httpx.Response(200, json={"data": data})
+
+    results = [
+        CaseEvalResult(
+            case_id="C1",
+            suite="graph",
+            workspace="graph",
+            title="Case 1",
+            model="gpt-6-luna",
+            status="PASS",
+            trace_id="trace-p1",
+            session_id="sess-p1",
+        ),
+        CaseEvalResult(
+            case_id="C2",
+            suite="graph",
+            workspace="graph",
+            title="Case 2",
+            model="gpt-6-luna",
+            status="PASS",
+            trace_id="trace-p2",
+            session_id="sess-p2",
+        ),
+    ]
+    pending = [
+        (
+            0,
+            {
+                "trace_id": "trace-p1",
+                "session_id": "sess-p1",
+                "expected_memory_mode": "short_and_long_term",
+                "expected_long_term_digest_used": True,
+                "expected_qc_verdict": "PASS",
+            },
+        ),
+        (
+            1,
+            {
+                "trace_id": "trace-p2",
+                "session_id": "sess-p2",
+                "expected_memory_mode": "short_and_long_term",
+                "expected_long_term_digest_used": True,
+                "expected_qc_verdict": "PASS",
+            },
+        ),
+    ]
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        audit_pending_traces_v2(
+            results=results,
+            pending_audits=pending,
+            http_client=client,
+            min_interval_seconds=2.0,
+            sleep_fn=sleeps.append,
+            langfuse_host="https://example.langfuse.local",
+            public_key="pk-test",
+            secret_key="sk-test",
+        )
+
+    assert all(r.langfuse_audit is not None and r.langfuse_audit.passed for r in results)
+    assert len(sleeps) == 1
+    assert sleeps[0] > 0.0
+
+
+def test_resolve_graph_scoped_folder_id_fails_loudly_on_missing_folder() -> None:
+    from evals.dataset_loader import GoldenEvalCase
+    from scripts.run_4ai_live_eval import _resolve_graph_scoped_folder_id
+
+    lookup = MagicMock()
+    lookup.resolve_folder_id.return_value = None
+
+    iso_case = GoldenEvalCase(
+        id="GRAPH-ISO-01",
+        suite="graph",
+        workspace="graph",
+        category="folder_isolation",
+        title="Folder isolation check",
+        model="gpt-6-luna",
+        folder_name="01_Attention_Scaling_And_Transformers",
+        prompt="Summarize folder entities.",
+        expected_facts=["Attention"],
+        forbidden_claims=[],
+        human_qc_criteria="Strict folder scope.",
+    )
+    folder_id, err = _resolve_graph_scoped_folder_id(lookup, iso_case)
+    assert folder_id is None
+    assert err is not None
+    assert "01_Attention_Scaling_And_Transformers" in err
+
+    resolved_uuid = uuid.uuid4()
+    lookup.resolve_folder_id.return_value = resolved_uuid
+    folder_id_ok, err_ok = _resolve_graph_scoped_folder_id(lookup, iso_case)
+    assert folder_id_ok == resolved_uuid
+    assert err_ok is None
+
+    unscoped_case = GoldenEvalCase(
+        id="GRAPH-NEEDLE-100P-01",
+        suite="graph",
+        workspace="graph",
+        category="100p_needle",
+        title="Needle check",
+        model="gpt-6-luna",
+        prompt="Find needle.",
+        expected_facts=["FlashAttention-2"],
+        forbidden_claims=[],
+        human_qc_criteria="Cross-corpus needle.",
+    )
+    folder_id_none, err_none = _resolve_graph_scoped_folder_id(lookup, unscoped_case)
+    assert folder_id_none is None
+    assert err_none is None

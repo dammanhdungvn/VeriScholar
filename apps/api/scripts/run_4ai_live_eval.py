@@ -18,6 +18,7 @@ import json
 import re
 import sys
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -79,7 +80,7 @@ from evals.dataset_loader import (  # noqa: E402
     GoldenMultiTurnChain,
     load_golden_suites,
 )
-from sqlalchemy import delete, select  # noqa: E402
+from sqlalchemy import delete, select, update  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
 logger = structlog.get_logger("scripts.run_4ai_live_eval")
@@ -427,6 +428,41 @@ def audit_observations_v2(
     )
 
 
+LANGFUSE_AUDIT_MIN_INTERVAL_SECONDS = 2.1
+
+
+def _parse_retry_after_seconds(resp: httpx.Response | None) -> float | None:
+    """Parse numeric Retry-After header seconds if present and non-negative."""
+    if resp is None:
+        return None
+    raw = resp.headers.get("Retry-After")
+    if not raw:
+        return None
+    try:
+        parsed = float(raw.strip())
+    except ValueError:
+        return None
+    return min(max(parsed, 0.0), 60.0)
+
+
+def _compute_audit_retry_delay(
+    resp: httpx.Response | None,
+    attempt: int,
+    base_delay: float,
+) -> float:
+    """Compute retry delay honoring Retry-After and exponential backoff on HTTP 429."""
+    if resp is not None and resp.status_code == 429:
+        retry_after = _parse_retry_after_seconds(resp)
+        if retry_after is not None:
+            return retry_after
+        if base_delay <= 0:
+            return 0.0
+        return min(max(base_delay, 3.0) * (2**attempt), 60.0)
+    if base_delay <= 0:
+        return 0.0
+    return min(base_delay * (1.0 + 0.25 * attempt), 8.0)
+
+
 def audit_langfuse_trace_v2(
     trace_id: str,
     session_id: str,
@@ -438,6 +474,7 @@ def audit_langfuse_trace_v2(
     expected_root_name: str | None = None,
     max_retries: int = 12,
     retry_delay_seconds: float = 2.0,
+    sleep_fn: Callable[[float], None] | None = None,
     http_client: httpx.Client | None = None,
     langfuse_host: str | None = None,
     public_key: str | None = None,
@@ -474,6 +511,7 @@ def audit_langfuse_trace_v2(
 
     own_client = http_client is None
     client = http_client or httpx.Client(timeout=20.0)
+    sleeper = sleep_fn or time.sleep
     last_observations: list[dict[str, Any]] = []
     last_http_error: str | None = None
     prev_obs_count: int | None = None
@@ -481,10 +519,11 @@ def audit_langfuse_trace_v2(
 
     try:
         for attempt in range(max(1, max_retries)):
+            last_resp: httpx.Response | None = None
             try:
-                resp = client.get(url, auth=(pk, sk), params=params)
-                if resp.status_code == 200:
-                    payload = resp.json()
+                last_resp = client.get(url, auth=(pk, sk), params=params)
+                if last_resp.status_code == 200:
+                    payload = last_resp.json()
                     obs_list = payload.get("data") if isinstance(payload, dict) else None
                     if isinstance(obs_list, list) and obs_list:
                         last_observations = obs_list
@@ -507,19 +546,15 @@ def audit_langfuse_trace_v2(
                             or attempt == max_retries - 1
                         ):
                             break
-                if resp.status_code == 429:
-                    last_http_error = f"HTTP {resp.status_code}: {resp.text[:200]}"
-                    if attempt < max_retries - 1 and retry_delay_seconds > 0:
-                        time.sleep(2.5)
-                        continue
                 else:
-                    last_http_error = f"HTTP {resp.status_code}: {resp.text[:200]}"
+                    last_http_error = f"HTTP {last_resp.status_code}: {last_resp.text[:200]}"
             except Exception as exc:
                 last_http_error = f"{type(exc).__name__}: {exc}"
 
-            if attempt < max_retries - 1 and retry_delay_seconds > 0:
-                delay = min(retry_delay_seconds * (1.0 + 0.25 * attempt), 8.0)
-                time.sleep(delay)
+            if attempt < max_retries - 1:
+                delay = _compute_audit_retry_delay(last_resp, attempt, retry_delay_seconds)
+                if delay > 0:
+                    sleeper(delay)
     finally:
         if own_client:
             client.close()
@@ -547,6 +582,47 @@ def audit_langfuse_trace_v2(
         expected_qc_error_category=expected_qc_error_category,
         expected_root_name=expected_root_name,
     )
+
+
+def audit_pending_traces_v2(
+    *,
+    results: list[CaseEvalResult],
+    pending_audits: list[tuple[int, dict[str, Any]]],
+    http_client: httpx.Client,
+    min_interval_seconds: float = LANGFUSE_AUDIT_MIN_INTERVAL_SECONDS,
+    sleep_fn: Callable[[float], None] | None = None,
+    langfuse_host: str | None = None,
+    public_key: str | None = None,
+    secret_key: str | None = None,
+) -> None:
+    """Audit pending traces sequentially with gentle pacing to stay under Langfuse rate limits."""
+    sleeper = sleep_fn or time.sleep
+    last_call_ts: float | None = None
+    for result_idx, audit_kwargs in pending_audits:
+        if last_call_ts is not None and min_interval_seconds > 0:
+            elapsed = time.monotonic() - last_call_ts
+            wait_for = min_interval_seconds - elapsed
+            if wait_for > 0:
+                sleeper(wait_for)
+        last_call_ts = time.monotonic()
+        lf_audit = audit_langfuse_trace_v2(
+            http_client=http_client,
+            sleep_fn=sleeper,
+            langfuse_host=langfuse_host,
+            public_key=public_key,
+            secret_key=secret_key,
+            **audit_kwargs,
+        )
+        target_res = results[result_idx]
+        target_res.langfuse_audit = lf_audit
+        if not lf_audit.passed:
+            target_res.status = "FAIL"
+            audit_err = f"Langfuse audit failed: {'; '.join(lf_audit.errors)}"
+            target_res.failure_reason = (
+                f"{target_res.failure_reason} | {audit_err}"
+                if target_res.failure_reason
+                else audit_err
+            )
 
 
 _JUDGE_JSON_SCHEMA: dict[str, Any] = {
@@ -1508,6 +1584,46 @@ TURN_TIMEOUT_SECONDS = 150.0
 JUDGE_TIMEOUT_SECONDS = 90.0
 
 
+async def _restore_note_states(
+    db: AsyncSession,
+    saved_note_states: list[tuple[UUID, bool, UUID | None]],
+) -> None:
+    """Restore detached/document note flags via explicit UPDATE (safe after rollback)."""
+    if not saved_note_states:
+        return
+    try:
+        for note_id, orig_detached, orig_doc_id in saved_note_states:
+            await db.execute(
+                update(ResearchNoteModel)
+                .where(ResearchNoteModel.id == note_id)
+                .values(
+                    is_source_detached=orig_detached,
+                    document_id=orig_doc_id,
+                )
+            )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+
+
+def _resolve_graph_scoped_folder_id(
+    lookup: _CorpusLookup,
+    case: GoldenEvalCase,
+) -> tuple[UUID | None, str | None]:
+    """Resolve folder UUID for folder_isolation cases, failing loudly if missing."""
+    if case.category != "folder_isolation":
+        return None, None
+    if not case.folder_name:
+        return None, f"Missing folder_name for folder_isolation case {case.id}."
+    folder_id = lookup.resolve_folder_id(case.folder_name)
+    if folder_id is None:
+        return (
+            None,
+            f"Could not resolve folder '{case.folder_name}' for folder_isolation case {case.id}.",
+        )
+    return folder_id, None
+
+
 async def run_live_evaluation(
     *,
     email: str = DEFAULT_USER_EMAIL,
@@ -1725,7 +1841,7 @@ async def run_live_evaluation(
             used_model = model_override or case.model
             fix = case.note_fixture or {}
             is_detached = bool(fix.get("is_source_detached"))
-            saved_note_states: list[tuple[ResearchNoteModel, bool, UUID | None]] = []
+            saved_note_states: list[tuple[UUID, bool, UUID | None]] = []
 
             thread = ResearchSessionModel(
                 id=uuid4(),
@@ -1739,7 +1855,7 @@ async def run_live_evaluation(
             try:
                 if is_detached:
                     for n in matched_notes:
-                        saved_note_states.append((n, n.is_source_detached, n.document_id))
+                        saved_note_states.append((n.id, bool(n.is_source_detached), n.document_id))
                         n.is_source_detached = True
                         n.document_id = None
                     await db.commit()
@@ -1818,14 +1934,7 @@ async def run_live_evaluation(
                     )
                 )
             finally:
-                for n, orig_det, orig_did in saved_note_states:
-                    n.is_source_detached = orig_det
-                    n.document_id = orig_did
-                if saved_note_states:
-                    try:
-                        await db.commit()
-                    except Exception:
-                        await db.rollback()
+                await _restore_note_states(db, saved_note_states)
                 if not save_review_artifacts:
                     try:
                         await db.delete(thread)
@@ -1841,11 +1950,20 @@ async def run_live_evaluation(
         graph_cases = [c for c in pack.by_suite("graph") if _matches_filter(c.id)]
         for case in graph_cases:
             used_model = model_override or case.model
-            scoped_folder_id = (
-                lookup.resolve_folder_id(case.folder_name)
-                if case.category == "folder_isolation"
-                else None
-            )
+            scoped_folder_id, folder_err = _resolve_graph_scoped_folder_id(lookup, case)
+            if folder_err:
+                _record_result(
+                    CaseEvalResult(
+                        case_id=case.id,
+                        suite="graph",
+                        workspace="graph",
+                        title=case.title,
+                        model=used_model,
+                        status="FAIL",
+                        failure_reason=folder_err,
+                    )
+                )
+                continue
             thread = ResearchSessionModel(
                 id=uuid4(),
                 user_id=lookup.user.id,
@@ -2373,18 +2491,11 @@ async def run_live_evaluation(
         await asyncio.sleep(6.0)
         ai_tracing.flush()
         with httpx.Client(timeout=20.0) as lf_http:
-            for result_idx, audit_kwargs in pending_audits:
-                lf_audit = audit_langfuse_trace_v2(http_client=lf_http, **audit_kwargs)
-                target_res = results[result_idx]
-                target_res.langfuse_audit = lf_audit
-                if not lf_audit.passed:
-                    target_res.status = "FAIL"
-                    audit_err = f"Langfuse audit failed: {'; '.join(lf_audit.errors)}"
-                    target_res.failure_reason = (
-                        f"{target_res.failure_reason} | {audit_err}"
-                        if target_res.failure_reason
-                        else audit_err
-                    )
+            audit_pending_traces_v2(
+                results=results,
+                pending_audits=pending_audits,
+                http_client=lf_http,
+            )
 
     return _write_report_files(results)
 
