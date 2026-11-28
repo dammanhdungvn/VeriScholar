@@ -1298,24 +1298,45 @@ class SessionChatService:
                             ) AS rrf_score
                         FROM vector_ranks v
                         FULL OUTER JOIN fts_ranks f ON v.id = f.id
+                    ),
+                    ranked_combined AS (
+                        SELECT
+                            c.id AS chunk_id,
+                            c.document_id,
+                            c.chunk_index,
+                            c.page_number,
+                            c.content AS text_content,
+                            c.bounding_boxes,
+                            c.token_count,
+                            d.title AS document_title,
+                            d.filename,
+                            cb.max_cosine_sim,
+                            cb.fts_score,
+                            cb.rrf_score,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY c.document_id
+                                ORDER BY cb.rrf_score DESC, c.chunk_index ASC
+                            ) AS doc_rrf_rank
+                        FROM combined cb
+                        JOIN document_chunks c ON cb.chunk_id = c.id
+                        JOIN documents d ON c.document_id = d.id
                     )
                     SELECT
-                        c.id AS chunk_id,
-                        c.document_id,
-                        c.chunk_index,
-                        c.page_number,
-                        c.content AS text_content,
-                        c.bounding_boxes,
-                        c.token_count,
-                        d.title AS document_title,
-                        d.filename,
-                        cb.max_cosine_sim,
-                        cb.fts_score,
-                        cb.rrf_score
-                    FROM combined cb
-                    JOIN document_chunks c ON cb.chunk_id = c.id
-                    JOIN documents d ON c.document_id = d.id
-                    ORDER BY cb.rrf_score DESC
+                        chunk_id,
+                        document_id,
+                        chunk_index,
+                        page_number,
+                        text_content,
+                        bounding_boxes,
+                        token_count,
+                        document_title,
+                        filename,
+                        max_cosine_sim,
+                        fts_score,
+                        rrf_score
+                    FROM ranked_combined
+                    WHERE doc_rrf_rank <= :per_doc_pool
+                    ORDER BY rrf_score DESC
                     LIMIT :limit;
                 """)
             else:
@@ -1749,36 +1770,9 @@ class SessionChatService:
                         int(x.get("chunk_index") or 0),
                     )
                 )
-                seen_ids: set[str] = set()
-                merged: list[dict[str, Any]] = []
-                for c in candidate_chunks:
-                    cid = str(c.get("chunk_id") or c.get("id"))
-                    if cid not in seen_ids:
-                        seen_ids.add(cid)
-                        merged.append(c)
-
-                for c in adjacent_chunks:
-                    cid = str(c.get("chunk_id") or c.get("id"))
-                    if cid not in seen_ids:
-                        seen_ids.add(cid)
-                        merged.append(c)
-
-                MAX_EVIDENCE_TOKENS = 3500
-                final_chunks: list[dict[str, Any]] = []
-                current_tokens = 0
-                for c in merged:
-                    cnt = c.get("content") or c.get("text_content") or ""
-                    tok_cnt = c.get("token_count")
-                    if tok_cnt is None:
-                        tok_cnt = max(1, int(len(cnt.split()) * 1.3))
-                    else:
-                        tok_cnt = int(tok_cnt)
-
-                    if final_chunks and (current_tokens + tok_cnt > MAX_EVIDENCE_TOKENS):
-                        break
-                    final_chunks.append(c)
-                    current_tokens += tok_cnt
-
+                final_chunks = self._merge_and_budget_crag_chunks(
+                    candidate_chunks, adjacent_chunks, max_evidence_tokens=3500
+                )
                 return "CORRECT", final_chunks, False
             return "CORRECT", candidate_chunks, False
 
@@ -1790,42 +1784,71 @@ class SessionChatService:
                     int(x.get("chunk_index") or 0),
                 )
             )
-            # Combine and deduplicate by chunk_id
-            seen_ids = set()
-            merged = []
-            for c in candidate_chunks:
-                cid = str(c.get("chunk_id") or c.get("id"))
-                if cid not in seen_ids:
-                    seen_ids.add(cid)
-                    merged.append(c)
-
-            for c in adjacent_chunks:
-                cid = str(c.get("chunk_id") or c.get("id"))
-                if cid not in seen_ids:
-                    seen_ids.add(cid)
-                    merged.append(c)
-
-            # Cap combined context at MAX_EVIDENCE_TOKENS = 3500
-            MAX_EVIDENCE_TOKENS = 3500
-            final_chunks = []
-            current_tokens = 0
-            for c in merged:
-                cnt = c.get("content") or c.get("text_content") or ""
-                tok_cnt = c.get("token_count")
-                if tok_cnt is None:
-                    tok_cnt = max(1, int(len(cnt.split()) * 1.3))
-                else:
-                    tok_cnt = int(tok_cnt)
-
-                if final_chunks and (current_tokens + tok_cnt > MAX_EVIDENCE_TOKENS):
-                    break
-                final_chunks.append(c)
-                current_tokens += tok_cnt
-
+            final_chunks = self._merge_and_budget_crag_chunks(
+                candidate_chunks, adjacent_chunks, max_evidence_tokens=3500
+            )
             return "AMBIGUOUS_EXPANDED", final_chunks, False
 
         # tau < 0.20 -> ACTIVE_ABSTENTION
         return "ACTIVE_ABSTENTION", candidate_chunks, True
+
+    @staticmethod
+    def _merge_and_budget_crag_chunks(
+        candidate_chunks: list[dict[str, Any]],
+        adjacent_chunks: list[dict[str, Any]],
+        max_evidence_tokens: int = 3500,
+    ) -> list[dict[str, Any]]:
+        """Merge candidate and adjacent chunks while preserving >=1 chunk per paper."""
+        seen_ids: set[str] = set()
+        merged: list[dict[str, Any]] = []
+        covered_seed_docs: set[str] = set()
+        deferred_candidates: list[dict[str, Any]] = []
+        for c in candidate_chunks:
+            cid = str(c.get("chunk_id") or c.get("id"))
+            if cid in seen_ids:
+                continue
+            seen_ids.add(cid)
+            doc_key = str(c.get("document_id") or "")
+            if doc_key and doc_key not in covered_seed_docs:
+                covered_seed_docs.add(doc_key)
+                merged.append(c)
+            else:
+                deferred_candidates.append(c)
+        merged.extend(deferred_candidates)
+
+        for c in adjacent_chunks:
+            cid = str(c.get("chunk_id") or c.get("id"))
+            if cid not in seen_ids:
+                seen_ids.add(cid)
+                merged.append(c)
+
+        final_chunks: list[dict[str, Any]] = []
+        covered_docs: set[str] = set()
+        current_tokens = 0
+        for c in merged:
+            cnt = c.get("content") or c.get("text_content") or ""
+            tok_cnt = c.get("token_count")
+            if tok_cnt is None:
+                tok_cnt = max(1, int(len(cnt.split()) * 1.3))
+            else:
+                tok_cnt = int(tok_cnt)
+
+            doc_key = str(c.get("document_id") or "")
+            needs_doc_coverage = bool(
+                len(covered_seed_docs) > 1 and doc_key and doc_key not in covered_docs
+            )
+            if (
+                final_chunks
+                and not needs_doc_coverage
+                and (current_tokens + tok_cnt > max_evidence_tokens)
+            ):
+                break
+            final_chunks.append(c)
+            if doc_key:
+                covered_docs.add(doc_key)
+            current_tokens += tok_cnt
+
+        return final_chunks
 
     @staticmethod
     def _extract_formula_symbols(query: str) -> list[str]:
@@ -3331,7 +3354,9 @@ class SessionChatService:
         post_crag_token_budget = 5000
         retained_chunks: list[dict[str, Any]] = []
         retained_citations: list[dict[str, Any]] = []
+        covered_retained_docs: set[str] = set()
         accumulated_tokens = 0
+        multi_doc_pool = len(target_doc_ids) > 1
 
         for idx, chunk in enumerate(selected_chunks):
             if len(retained_chunks) >= max_cap:
@@ -3342,9 +3367,19 @@ class SessionChatService:
                 tok_cnt = max(1, int(len(cnt.split()) * 1.3))
             else:
                 tok_cnt = int(raw_tok)
-            if retained_chunks and (accumulated_tokens + tok_cnt > post_crag_token_budget):
+            doc_key = str(chunk.get("document_id") or "")
+            needs_doc_coverage = bool(
+                multi_doc_pool and doc_key and doc_key not in covered_retained_docs
+            )
+            if (
+                retained_chunks
+                and not needs_doc_coverage
+                and (accumulated_tokens + tok_cnt > post_crag_token_budget)
+            ):
                 break
             retained_chunks.append(chunk)
+            if doc_key:
+                covered_retained_docs.add(doc_key)
             if idx < len(citations):
                 retained_citations.append(citations[idx])
             accumulated_tokens += tok_cnt
@@ -4768,6 +4803,7 @@ class SessionChatService:
         memory_retained: bool | None = None
         tool_error_count = 0
         abstained_cleanly = False
+        current_stage = QC_STAGE_1_LOAD_MEMORY
 
         try:
             evt_start = emit("start", start_payload)
@@ -5003,6 +5039,7 @@ class SessionChatService:
                 }
 
             # Stage 2: Normalize & Understand Question
+            current_stage = QC_STAGE_2_NORMALIZE_QUESTION
             precomputed_query_bundle: QueryRewriteBundle | None = None
             with self.ai_tracing.span(
                 name=QC_STAGE_2_NORMALIZE_QUESTION,
@@ -5111,6 +5148,7 @@ class SessionChatService:
                     yield evt_opts
 
             # Stage 3: Retrieve Evidence
+            current_stage = QC_STAGE_3_RETRIEVE_EVIDENCE
             selected_chunks: list[tuple[Any, float]] = []
             retrieved_chunks: list[dict[str, Any]] = []
             citations: list[dict[str, Any]] = []
@@ -5224,6 +5262,7 @@ class SessionChatService:
                         yield evt_step
 
             # Stage 4: Generate Answer & Tools
+            current_stage = QC_STAGE_4_GENERATE_ANSWER
             answer_parts: list[str] = []
             bridge_hint_payload = None
             finish_reason = "stop"
@@ -5291,241 +5330,286 @@ class SessionChatService:
                             thought_duration_seconds=None,
                         )
                     )
-                    gen_span = self.ai_tracing.generation(
+                    with self.ai_tracing.generation(
                         name=f"llm.response.{resolved_model}",
                         model=resolved_model,
                         input=request.question,
                         metadata=gen_metadata,
-                    )
-                    gen_span.__enter__()
-                    try:
-                        system_prompt = self._build_socratic_system_prompt(
-                            abstract_warning=abstract_warning
-                        )
-
-                        doc_anchor = await self._build_document_anchor_context(active_documents)
-                        if doc_anchor:
-                            system_prompt += f"\n\n{doc_anchor}"
-
-                        if memory_bundle.long_term_digest_used and memory_bundle.long_term_digest:
-                            system_prompt += (
-                                "\n\n### Long-Term Session Memory Digest\n"
-                                f"{memory_bundle.long_term_digest.strip()}"
+                    ) as gen_span:
+                        try:
+                            system_prompt = self._build_socratic_system_prompt(
+                                abstract_warning=abstract_warning
                             )
 
-                        clean_question = input_guard.sanitized_input or request.question
-                        prefetched_evidence = self._enrich_chunks_for_agent(
-                            retrieved_chunks, citations
-                        )
+                            doc_anchor = await self._build_document_anchor_context(active_documents)
+                            if doc_anchor:
+                                system_prompt += f"\n\n{doc_anchor}"
 
-                        async def _retrieve_evidence_for_agent(
-                            query: str,
-                            target_section: str | None = None,
-                            **kwargs: Any,
-                        ) -> list[dict[str, Any]]:
-                            return await self._retrieve_evidence_for_agent(
-                                session_id=session_id,
-                                user_id=user_id,
-                                query=query,
-                                target_doc_ids=target_doc_ids,
-                                chat_history=chat_history_for_transform,
-                                target_section=target_section,
-                                limit=8,
+                            if (
+                                memory_bundle.long_term_digest_used
+                                and memory_bundle.long_term_digest
+                            ):
+                                system_prompt += (
+                                    "\n\n### Long-Term Session Memory Digest\n"
+                                    f"{memory_bundle.long_term_digest.strip()}"
+                                )
+
+                            clean_question = input_guard.sanitized_input or request.question
+                            prefetched_evidence = self._enrich_chunks_for_agent(
+                                retrieved_chunks, citations
                             )
 
-                        async def _get_structure_for_agent(
-                            document_id: str | None = None,
-                            **kwargs: Any,
-                        ) -> Any:
-                            return await self._get_structure_for_agent(
-                                active_documents=active_documents,
-                                document_id=document_id,
+                            async def _retrieve_evidence_for_agent(
+                                query: str,
+                                target_section: str | None = None,
+                                **kwargs: Any,
+                            ) -> list[dict[str, Any]]:
+                                return await self._retrieve_evidence_for_agent(
+                                    session_id=session_id,
+                                    user_id=user_id,
+                                    query=query,
+                                    target_doc_ids=target_doc_ids,
+                                    chat_history=chat_history_for_transform,
+                                    target_section=target_section,
+                                    limit=8,
+                                )
+
+                            async def _get_structure_for_agent(
+                                document_id: str | None = None,
+                                **kwargs: Any,
+                            ) -> Any:
+                                return await self._get_structure_for_agent(
+                                    active_documents=active_documents,
+                                    document_id=document_id,
+                                )
+
+                            async def _inspect_page_visual_callback(
+                                document_id: str | None = None,
+                                page_number: int = 1,
+                                focus: str | None = None,
+                                **kwargs: Any,
+                            ) -> tuple[str, dict[str, int], dict[str, Any]]:
+                                return await self._inspect_page_visual_for_agent(
+                                    active_documents=active_documents,
+                                    client=client,
+                                    resolved_model=resolved_model,
+                                    document_id=document_id,
+                                    page_number=page_number,
+                                    focus=focus,
+                                    **kwargs,
+                                )
+
+                            agent = SocraticAgent(
+                                openai_client=client,
+                                retrieve_evidence_fn=_retrieve_evidence_for_agent,
+                                get_structure_fn=_get_structure_for_agent,
+                                inspect_page_visual_fn=_inspect_page_visual_callback,
+                                ai_tracing=self.ai_tracing,
                             )
 
-                        async def _inspect_page_visual_callback(
-                            document_id: str | None = None,
-                            page_number: int = 1,
-                            focus: str | None = None,
-                            **kwargs: Any,
-                        ) -> tuple[str, dict[str, int], dict[str, Any]]:
-                            return await self._inspect_page_visual_for_agent(
-                                active_documents=active_documents,
-                                client=client,
-                                resolved_model=resolved_model,
-                                document_id=document_id,
-                                page_number=page_number,
-                                focus=focus,
-                                **kwargs,
-                            )
-
-                        agent = SocraticAgent(
-                            openai_client=client,
-                            retrieve_evidence_fn=_retrieve_evidence_for_agent,
-                            get_structure_fn=_get_structure_for_agent,
-                            inspect_page_visual_fn=_inspect_page_visual_callback,
-                            ai_tracing=self.ai_tracing,
-                        )
-
-                        consume_delta = self._consume_streaming_delta
-                        bridge_buffer = ""
-
-                        async for agent_evt in agent.execute_turn(
-                            user_query=clean_question,
-                            session_id=str(session_id),
-                            model=resolved_model,
-                            reasoning_effort=effort_str,
-                            conversation_history=agent_conversation_history,
-                            document_ids=[str(d) for d in target_doc_ids],
-                            system_prompt=system_prompt,
-                            max_tool_iterations=4,
-                            prefetched_evidence=prefetched_evidence or None,
-                            dynamic_directive=retry_directive or None,
-                            current_turn_images=current_turn_images or None,
-                            quotes=requested_quotes or None,
-                        ):
-                            if await is_disconnected():
-                                logger.warning(
-                                    "sse_client_disconnected",
-                                    session_id=str(session_id),
-                                )
-                                finish_reason = "interrupted"
-                                break
-
-                            evt_type = agent_evt.get("type")
-                            if evt_type == "reasoning":
-                                thought_txt = agent_evt.get("content", "") or (
-                                    agent_evt.get("data", {}).get("content", "")
-                                    if isinstance(agent_evt.get("data"), dict)
-                                    else ""
-                                )
-                                if thought_txt:
-                                    thought_parts.append(thought_txt)
-                                    evt_th = emit(
-                                        "reasoning",
-                                        {"thought": thought_txt, "content": thought_txt},
-                                    )
-                                    if evt_th:
-                                        yield evt_th
-                            elif evt_type == "citations":
-                                new_cits = agent_evt.get("citations", [])
-                                if new_cits:
-                                    citations = new_cits
-                                    evt_c = emit("citations", {"citations": citations})
-                                    if evt_c:
-                                        yield evt_c
-                            elif evt_type == "token":
-                                delta_tok = agent_evt.get("content", "")
-                                if delta_tok:
-                                    (
-                                        bridge_buffer,
-                                        hint_cand,
-                                        tok_to_emit,
-                                    ) = consume_delta(delta_tok, bridge_buffer)
-                                    if hint_cand and not bridge_hint_payload:
-                                        bridge_hint_payload = hint_cand
-                                    if tok_to_emit:
-                                        answer_parts.append(tok_to_emit)
-                                        tok_evt = emit("token", {"token": tok_to_emit})
-                                        if tok_evt:
-                                            yield tok_evt
-                            elif evt_type == "done":
-                                if agent_evt.get("usage"):
-                                    stream_usage = agent_evt["usage"]
-                                if agent_evt.get("citations"):
-                                    citations = agent_evt["citations"]
-                                full_cnt = agent_evt.get("full_content", "")
-                                if full_cnt and not answer_parts:
-                                    answer_parts.append(full_cnt)
-                            elif evt_type == "error":
-                                err_code_evt = str(agent_evt.get("code", "") or "")
-                                err_msg = str(agent_evt.get("message", "") or "")
-                                logger.warning(
-                                    "socratic_agent_stream_error",
-                                    session_id=str(session_id),
-                                    error=err_msg,
-                                )
-                                synth_exc = RuntimeError(
-                                    f"{err_code_evt}: {err_msg}" if err_code_evt else err_msg
-                                )
-                                diag = classify_ai_pipeline_error(
-                                    synth_exc,
-                                    stage=QC_STAGE_4_GENERATE_ANSWER,
-                                    component=f"llm.response.{resolved_model}",
-                                )
-                                gen_span.record_qc_failure(diag)
-                                stage4_span.record_qc_failure(diag)
-                                stage_outcomes[QC_STAGE_4_GENERATE_ANSWER] = diag
-                                if (
-                                    diag.qc_error_category == "AUTH_API_KEY_INVALID_OR_EXPIRED"
-                                    or _is_auth_error(err_msg)
-                                ):
-                                    answer_parts.append(auth_diagnostic_msg)
-                                    tok_evt = emit("token", {"token": auth_diagnostic_msg})
-                                    if tok_evt:
-                                        yield tok_evt
-                                    err_evt = emit(
-                                        "error",
-                                        {
-                                            "code": "OPENAI_AUTH_FAILED",
-                                            "message": auth_diagnostic_msg,
-                                        },
-                                    )
-                                    if err_evt:
-                                        yield err_evt
-                                else:
-                                    err_evt = emit(
-                                        "error",
-                                        {
-                                            "code": err_code_evt or "STREAM_RUNTIME_ERROR",
-                                            "message": err_msg,
-                                        },
-                                    )
-                                    if err_evt:
-                                        yield err_evt
-
-                        if bridge_buffer:
-                            (
-                                cleaned_buf,
-                                hint_streaming,
-                            ) = extract_and_strip_bridge_hint(bridge_buffer)
-                            if hint_streaming and not bridge_hint_payload:
-                                bridge_hint_payload = hint_streaming
-                            if cleaned_buf:
-                                answer_parts.append(cleaned_buf)
-                                tok_evt = emit("token", {"token": cleaned_buf})
-                                if tok_evt:
-                                    yield tok_evt
+                            consume_delta = self._consume_streaming_delta
                             bridge_buffer = ""
 
-                    except Exception as e:
-                        logger.warning("llm_chat_stream_failed_fallback", error=str(e))
-                        diag = classify_ai_pipeline_error(
-                            e,
-                            stage=QC_STAGE_4_GENERATE_ANSWER,
-                            component=f"llm.response.{resolved_model}",
-                        )
-                        gen_span.record_qc_failure(diag)
-                        stage4_span.record_qc_failure(diag)
-                        stage_outcomes[QC_STAGE_4_GENERATE_ANSWER] = diag
-                        if (
-                            diag.qc_error_category == "AUTH_API_KEY_INVALID_OR_EXPIRED"
-                            or _is_auth_error(e)
-                        ):
-                            answer_parts.append(auth_diagnostic_msg)
-                            tok_evt = emit("token", {"token": auth_diagnostic_msg})
-                            if tok_evt:
-                                yield tok_evt
-                            err_evt = emit(
-                                "error",
-                                {
-                                    "code": "OPENAI_AUTH_FAILED",
-                                    "message": auth_diagnostic_msg,
-                                },
+                            async for agent_evt in agent.execute_turn(
+                                user_query=clean_question,
+                                session_id=str(session_id),
+                                model=resolved_model,
+                                reasoning_effort=effort_str,
+                                conversation_history=agent_conversation_history,
+                                document_ids=[str(d) for d in target_doc_ids],
+                                system_prompt=system_prompt,
+                                max_tool_iterations=4,
+                                prefetched_evidence=prefetched_evidence or None,
+                                dynamic_directive=retry_directive or None,
+                                current_turn_images=current_turn_images or None,
+                                quotes=requested_quotes or None,
+                            ):
+                                if await is_disconnected():
+                                    logger.warning(
+                                        "sse_client_disconnected",
+                                        session_id=str(session_id),
+                                    )
+                                    finish_reason = "interrupted"
+                                    break
+
+                                evt_type = agent_evt.get("type")
+                                if evt_type == "reasoning":
+                                    thought_txt = agent_evt.get("content", "") or (
+                                        agent_evt.get("data", {}).get("content", "")
+                                        if isinstance(agent_evt.get("data"), dict)
+                                        else ""
+                                    )
+                                    if thought_txt:
+                                        thought_parts.append(thought_txt)
+                                        evt_th = emit(
+                                            "reasoning",
+                                            {"thought": thought_txt, "content": thought_txt},
+                                        )
+                                        if evt_th:
+                                            yield evt_th
+                                elif evt_type == "citations":
+                                    new_cits = agent_evt.get("citations", [])
+                                    if new_cits:
+                                        citations = new_cits
+                                        evt_c = emit("citations", {"citations": citations})
+                                        if evt_c:
+                                            yield evt_c
+                                elif evt_type == "token":
+                                    delta_tok = agent_evt.get("content", "")
+                                    if delta_tok:
+                                        (
+                                            bridge_buffer,
+                                            hint_cand,
+                                            tok_to_emit,
+                                        ) = consume_delta(delta_tok, bridge_buffer)
+                                        if hint_cand and not bridge_hint_payload:
+                                            bridge_hint_payload = hint_cand
+                                        if tok_to_emit:
+                                            answer_parts.append(tok_to_emit)
+                                            tok_evt = emit("token", {"token": tok_to_emit})
+                                            if tok_evt:
+                                                yield tok_evt
+                                elif evt_type == "done":
+                                    if agent_evt.get("usage"):
+                                        stream_usage = agent_evt["usage"]
+                                    if agent_evt.get("citations"):
+                                        citations = agent_evt["citations"]
+                                    full_cnt = agent_evt.get("full_content", "")
+                                    if full_cnt and not answer_parts:
+                                        answer_parts.append(full_cnt)
+                                elif evt_type == "error":
+                                    err_code_evt = str(agent_evt.get("code", "") or "")
+                                    err_msg = str(agent_evt.get("message", "") or "")
+                                    logger.warning(
+                                        "socratic_agent_stream_error",
+                                        session_id=str(session_id),
+                                        error=err_msg,
+                                    )
+                                    synth_exc = RuntimeError(
+                                        f"{err_code_evt}: {err_msg}" if err_code_evt else err_msg
+                                    )
+                                    diag = classify_ai_pipeline_error(
+                                        synth_exc,
+                                        stage=QC_STAGE_4_GENERATE_ANSWER,
+                                        component=f"llm.response.{resolved_model}",
+                                    )
+                                    gen_span.record_qc_failure(diag)
+                                    stage4_span.record_qc_failure(diag)
+                                    stage_outcomes[QC_STAGE_4_GENERATE_ANSWER] = diag
+                                    if (
+                                        diag.qc_error_category == "AUTH_API_KEY_INVALID_OR_EXPIRED"
+                                        or _is_auth_error(err_msg)
+                                    ):
+                                        answer_parts.append(auth_diagnostic_msg)
+                                        tok_evt = emit("token", {"token": auth_diagnostic_msg})
+                                        if tok_evt:
+                                            yield tok_evt
+                                        err_evt = emit(
+                                            "error",
+                                            {
+                                                "code": "OPENAI_AUTH_FAILED",
+                                                "message": auth_diagnostic_msg,
+                                            },
+                                        )
+                                        if err_evt:
+                                            yield err_evt
+                                    else:
+                                        err_evt = emit(
+                                            "error",
+                                            {
+                                                "code": err_code_evt or "STREAM_RUNTIME_ERROR",
+                                                "message": err_msg,
+                                            },
+                                        )
+                                        if err_evt:
+                                            yield err_evt
+
+                            if bridge_buffer:
+                                (
+                                    cleaned_buf,
+                                    hint_streaming,
+                                ) = extract_and_strip_bridge_hint(bridge_buffer)
+                                if hint_streaming and not bridge_hint_payload:
+                                    bridge_hint_payload = hint_streaming
+                                if cleaned_buf:
+                                    answer_parts.append(cleaned_buf)
+                                    tok_evt = emit("token", {"token": cleaned_buf})
+                                    if tok_evt:
+                                        yield tok_evt
+                                bridge_buffer = ""
+
+                        except Exception as e:
+                            logger.warning("llm_chat_stream_failed_fallback", error=str(e))
+                            diag = classify_ai_pipeline_error(
+                                e,
+                                stage=QC_STAGE_4_GENERATE_ANSWER,
+                                component=f"llm.response.{resolved_model}",
                             )
-                            if err_evt:
-                                yield err_evt
-                    finally:
-                        pass
+                            gen_span.record_qc_failure(diag)
+                            stage4_span.record_qc_failure(diag)
+                            stage_outcomes[QC_STAGE_4_GENERATE_ANSWER] = diag
+                            if (
+                                diag.qc_error_category == "AUTH_API_KEY_INVALID_OR_EXPIRED"
+                                or _is_auth_error(e)
+                            ):
+                                answer_parts.append(auth_diagnostic_msg)
+                                tok_evt = emit("token", {"token": auth_diagnostic_msg})
+                                if tok_evt:
+                                    yield tok_evt
+                                err_evt = emit(
+                                    "error",
+                                    {
+                                        "code": "OPENAI_AUTH_FAILED",
+                                        "message": auth_diagnostic_msg,
+                                    },
+                                )
+                                if err_evt:
+                                    yield err_evt
+
+                        gen_answer_raw = "".join(answer_parts).strip()
+                        cleaned_gen_answer, _ = extract_and_strip_bridge_hint(gen_answer_raw)
+                        gen_latency_ms = (time.perf_counter() - gen_start_time) * 1000
+                        gen_thought = "".join(thought_parts) if thought_parts else None
+                        gen_span.set_output(cleaned_gen_answer)
+                        if stream_usage:
+                            gen_norm_usage = extract_openai_usage(stream_usage)
+                            if hasattr(gen_span, "set_normalized_usage"):
+                                gen_span.set_normalized_usage(gen_norm_usage)
+                            else:
+                                gen_span.set_usage(
+                                    prompt_tokens=gen_norm_usage.input_tokens,
+                                    completion_tokens=gen_norm_usage.output_tokens,
+                                    total_tokens=gen_norm_usage.total_tokens,
+                                    reasoning_tokens=gen_norm_usage.reasoning_tokens,
+                                )
+                            gen_prompt_tok = gen_norm_usage.input_tokens
+                            gen_cached_tok = gen_norm_usage.cached_input_tokens
+                        else:
+                            gen_prompt_tok = len(request.question.split()) * 2
+                            gen_comp_tok = (
+                                max(1, len(cleaned_gen_answer.split())) if cleaned_gen_answer else 0
+                            )
+                            gen_reas_tok = len(gen_thought.split()) * 2 if gen_thought else 0
+                            gen_cached_tok = 0
+                            gen_span.set_usage(
+                                prompt_tokens=gen_prompt_tok,
+                                completion_tokens=gen_comp_tok,
+                                total_tokens=gen_prompt_tok + gen_comp_tok + gen_reas_tok,
+                                reasoning_tokens=gen_reas_tok,
+                            )
+                        gen_span.set_metadata(
+                            {
+                                "finish_reason": finish_reason,
+                                "latency_ms": round(gen_latency_ms, 1),
+                                "cached_input_tokens": gen_cached_tok,
+                                "cache_hit_ratio": (
+                                    round(gen_cached_tok / gen_prompt_tok, 4)
+                                    if gen_prompt_tok > 0
+                                    else 0.0
+                                ),
+                                "thought_preview": gen_thought[:200] if gen_thought else None,
+                            }
+                        )
 
                 # Deterministic fallback when offline, no LLM key, or CRAG abstention
                 if not answer_parts and finish_reason != "interrupted":
@@ -5623,30 +5707,6 @@ class SessionChatService:
                     "ambiguity_type": ambiguity.value,
                 }
 
-                if should_use_llm:
-                    gen_span.set_output(final_answer)
-                    if stream_usage and hasattr(gen_span, "set_normalized_usage"):
-                        gen_span.set_normalized_usage(norm_usage)
-                    else:
-                        gen_span.set_usage(
-                            prompt_tokens=prompt_tokens,
-                            completion_tokens=completion_tokens,
-                            total_tokens=total_tokens,
-                            reasoning_tokens=reasoning_tokens,
-                        )
-                    gen_span.set_metadata(
-                        {
-                            "finish_reason": finish_reason,
-                            "latency_ms": round(latency_ms, 1),
-                            "cached_input_tokens": cached_input_tokens,
-                            "cache_hit_ratio": round(cached_input_tokens / prompt_tokens, 4)
-                            if prompt_tokens > 0
-                            else 0.0,
-                            "thought_preview": full_thought[:200] if full_thought else None,
-                        }
-                    )
-                    gen_span.__exit__(None, None, None)
-
                 stage4_span.set_output(
                     {
                         "finish_reason": finish_reason,
@@ -5662,6 +5722,7 @@ class SessionChatService:
                     }
 
             # Stage 5: Verify Quality & Save Memory
+            current_stage = QC_STAGE_5_VERIFY_AND_SAVE
             with self.ai_tracing.span(
                 name=QC_STAGE_5_VERIFY_AND_SAVE,
                 input={"turn_id": str(turn_id), "citations_count": len(citations)},
@@ -5929,6 +5990,27 @@ class SessionChatService:
             )
             trace_span.score(name="groundedness", value=1.0 if out_guard.is_grounded else 0.0)
             trace_span.score(name="citations_count", value=float(len(citations)))
+        except Exception as exc:
+            diag = classify_ai_pipeline_error(
+                exc,
+                stage=current_stage,
+                component="SessionChatService._stream_chat_generator",
+            )
+            trace_span.record_qc_failure(diag)
+            if current_stage not in stage_outcomes or not hasattr(
+                stage_outcomes[current_stage], "qc_error_category"
+            ):
+                stage_outcomes[current_stage] = diag
+            finalize_qc_trace_verdict(
+                trace_span,
+                stage_outcomes=stage_outcomes,
+                retrieval_count=retrieval_count,
+                citation_verified_ratio=citation_verified_ratio,
+                memory_retained=memory_retained,
+                tool_error_count=tool_error_count,
+                abstained_cleanly=abstained_cleanly,
+            )
+            raise
         finally:
             trace_span.__exit__(None, None, None)
 

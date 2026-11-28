@@ -13,7 +13,9 @@ Covers:
 
 from __future__ import annotations
 
+import asyncio
 import json
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -930,28 +932,26 @@ async def test_reading_five_paper_balanced_retrieval_prevents_starvation(
         )
         all_docs.append(d)
 
-    # Seed 15 high-overlap chunks on Paper 1 so global top-k would otherwise fill exclusively with Paper 1
-    for j in range(1, 16):
-        db_session.add(
-            DocumentChunkModel(
-                id=uuid4(),
-                document_id=doc1.id,
-                user_id=user.id,
-                chunk_index=j,
-                page_number=2,
-                content=(
-                    f"Paper 1 efficiency benchmark transformer memory utilization GPU speedup section {j}."
-                ),
-                embedding=[0.09] * 1536,
-                bounding_boxes=[[0.1, 0.1, 0.9, 0.3, 2]],
-                content_tsv=func.to_tsvector(
-                    "english",
-                    f"Paper 1 efficiency benchmark transformer memory utilization GPU speedup section {j}",
-                ),
+    # Seed 40 high-similarity, high-FTS-density chunks each on Paper 1 and Paper 2 (80 dominant chunks total)
+    # so unpartitioned global RRF SQL top-30 would fill exclusively with Papers 1 & 2 and starve Papers 3-5.
+    for dominant_idx, dominant_doc in enumerate((doc1, all_docs[1]), start=1):
+        for j in range(1, 41):
+            content_text = f"Paper {dominant_idx} efficiency benchmark memory GPU efficiency benchmark memory GPU section {j}."
+            db_session.add(
+                DocumentChunkModel(
+                    id=uuid4(),
+                    document_id=dominant_doc.id,
+                    user_id=user.id,
+                    chunk_index=j,
+                    page_number=2,
+                    content=content_text,
+                    embedding=[0.95, 0.05] + [0.0] * 1534,
+                    bounding_boxes=[[0.1, 0.1, 0.9, 0.3, 2]],
+                    content_tsv=func.to_tsvector("english", content_text),
+                )
             )
-        )
 
-    for d, (title, text_body) in zip(all_docs[1:], extra_specs, strict=True):
+    for d, (_title, text_body) in zip(all_docs[2:], extra_specs[1:], strict=True):
         db_session.add(
             DocumentChunkModel(
                 id=uuid4(),
@@ -960,7 +960,7 @@ async def test_reading_five_paper_balanced_retrieval_prevents_starvation(
                 chunk_index=0,
                 page_number=1,
                 content=f"{text_body} Efficiency benchmark memory GPU.",
-                embedding=[0.05] * 1536,
+                embedding=[0.55, 0.83] + [0.0] * 1534,
                 bounding_boxes=[[0.1, 0.1, 0.9, 0.3, 1]],
                 content_tsv=func.to_tsvector(
                     "english",
@@ -971,11 +971,24 @@ async def test_reading_five_paper_balanced_retrieval_prevents_starvation(
     await db_session.commit()
 
     chat_service = SessionChatService(db=db_session)
+    query_vec = [1.0, 0.0] + [0.0] * 1534
     monkeypatch.setattr(
         chat_service,
         "embedding_service",
-        MagicMock(get_embedding=AsyncMock(return_value=[0.08] * 1536)),
+        MagicMock(get_embedding=AsyncMock(return_value=query_vec)),
     )
+
+    hybrid_rows = await chat_service.retrieve_hybrid_chunks(
+        session_id=sess.id,
+        user_id=user.id,
+        query_text="Compare efficiency benchmark memory GPU across all 5 papers",
+        query_embedding=query_vec,
+        target_doc_ids=[d.id for d in all_docs],
+        limit=10,
+    )
+    hybrid_doc_ids = {str(c["document_id"]) for c in hybrid_rows}
+    for d in all_docs:
+        assert str(d.id) in hybrid_doc_ids, f"Paper {d.title} was starved in RRF SQL hybrid_rows!"
 
     chunks, citations, abstain = await chat_service.retrieve_and_prepare_context(
         session_id=sess.id,
@@ -992,6 +1005,134 @@ async def test_reading_five_paper_balanced_retrieval_prevents_starvation(
     for d in all_docs:
         assert str(d.id) in represented_doc_ids, f"Paper {d.title} was starved in chunks!"
         assert str(d.id) in cited_doc_ids, f"Paper {d.title} was starved in citations!"
+
+    # Also verify CRAG expansion (has_formula path) retains all 5 papers
+    crag_status, crag_chunks, _crag_abstain = await chat_service.evaluate_crag_and_expand(
+        candidate_chunks=hybrid_rows,
+        is_formula_query=True,
+    )
+    assert crag_status in ("CORRECT", "AMBIGUOUS_EXPANDED")
+    crag_doc_ids = {str(c["document_id"]) for c in crag_chunks}
+    for d in all_docs:
+        assert str(d.id) in crag_doc_ids, f"Paper {d.title} was dropped by CRAG expansion!"
+
+
+@pytest.mark.asyncio
+async def test_reading_gen_span_closes_on_early_sse_disconnect(
+    db_session: AsyncSession,
+    sample_test_env: tuple[UserModel, ResearchSessionModel, SessionThreadModel, DocumentModel],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Early SSE client disconnect (.aclose()) mid-Stage-4 must exit llm.response.<model> gen_span cleanly."""
+    user, sess, thread, doc = sample_test_env
+    spy = SpyAITracingService()
+
+    async def _slow_stream():
+        yield SimpleNamespace(type="response.output_text.delta", delta="First partial token")
+        await asyncio.sleep(0.05)
+        yield SimpleNamespace(
+            type="response.output_text.delta", delta="Second token never consumed"
+        )
+
+    mock_client = MagicMock()
+    mock_client.responses = MagicMock()
+    mock_client.responses.create = AsyncMock(return_value=_slow_stream())
+
+    chat_service = SessionChatService(db=db_session, ai_tracing=spy, openai_client=mock_client)
+    monkeypatch.setattr("api.services.session_chat_service.settings.ENVIRONMENT", "development")
+
+    with patch.object(
+        chat_service, "retrieve_and_prepare_context", new_callable=AsyncMock
+    ) as mock_ret:
+        mock_ret.return_value = (
+            [
+                {
+                    "chunk_id": str(uuid4()),
+                    "document_id": str(doc.id),
+                    "document_title": doc.title,
+                    "content": "Transformer uses multi-head attention.",
+                    "page_number": 1,
+                    "chunk_index": 0,
+                    "rrf_score": 0.9,
+                }
+            ],
+            [
+                {
+                    "citation_id": "cit_1",
+                    "document_id": str(doc.id),
+                    "document_title": doc.title,
+                    "page_number": 1,
+                    "bounding_boxes": [[0.1, 0.1, 0.9, 0.3, 1]],
+                    "snippet": "Transformer uses multi-head attention.",
+                }
+            ],
+            False,
+        )
+
+        sse_stream = chat_service.stream_chat(
+            session_id=sess.id,
+            user_id=user.id,
+            request=SessionChatMessageRequest(
+                question="Explain multi-head attention.",
+                scope="single_paper",
+                focused_document_id=doc.id,
+                thread_id=thread.id,
+            ),
+            is_disconnected=AsyncMock(return_value=False),
+        )
+        try:
+            async for chunk in sse_stream:
+                if "event: token" in chunk:
+                    break
+        finally:
+            await sse_stream.aclose()
+
+    gen_spans = [s for s in spy.spans if s.name.startswith("llm.response.")]
+    assert len(gen_spans) == 1
+    assert gen_spans[0].entered is True
+    assert gen_spans[0].exited is True
+    assert spy.traces[0].exited is True
+
+
+@pytest.mark.asyncio
+async def test_reading_outer_qc_handler_records_failure_on_stage2_exception(
+    db_session: AsyncSession,
+    sample_test_env: tuple[UserModel, ResearchSessionModel, SessionThreadModel, DocumentModel],
+) -> None:
+    """Uncaught Stage 2 exception must trigger outer QC handler: FAIL verdict + qc_failed_stage + SSE error."""
+    user, sess, thread, doc = sample_test_env
+    spy = SpyAITracingService()
+    chat_service = SessionChatService(db=db_session, ai_tracing=spy)
+
+    with patch.object(
+        chat_service,
+        "rewrite_query_bundle",
+        new_callable=AsyncMock,
+        side_effect=RuntimeError("Unexpected Stage 2 query normalizer crash"),
+    ):
+        events: list[str] = [
+            chunk
+            async for chunk in chat_service.stream_chat(
+                session_id=sess.id,
+                user_id=user.id,
+                request=SessionChatMessageRequest(
+                    question="What is FlashAttention?",
+                    scope="single_paper",
+                    focused_document_id=doc.id,
+                    thread_id=thread.id,
+                ),
+                is_disconnected=AsyncMock(return_value=False),
+            )
+        ]
+
+    combined_sse = "".join(events)
+    assert "STREAM_RUNTIME_ERROR" in combined_sse
+    root = spy.traces[0]
+    assert root.exited is True
+    assert root.metadata.get("qc_verdict") == "FAIL"
+    assert root.metadata.get("qc_failed_stage") == QC_STAGE_2_NORMALIZE_QUESTION
+    assert root.qc_failures
+    assert root.qc_failures[0].qc_failed_stage == QC_STAGE_2_NORMALIZE_QUESTION
 
 
 @pytest.mark.asyncio

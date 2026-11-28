@@ -319,6 +319,17 @@ async def test_study_assistant_emits_5_stage_qc_trace_and_injects_dual_memory_on
     assert "What dataset is used?" in serialized_input
     assert "INT8 16GB" in serialized_input
 
+    # Verify Layer 2 prompt explicitly directs cross-checking & correcting user note inaccuracies against PDF passages (NOTES-CORRECT)
+    dev_prompt_lower = stream_call["input"][0]["content"].lower()
+    assert "layer 1" in dev_prompt_lower and "layer 2" in dev_prompt_lower
+    assert (
+        "inaccurac" in dev_prompt_lower
+        or "error" in dev_prompt_lower
+        or "incorrect" in dev_prompt_lower
+    )
+    assert "correct" in dev_prompt_lower
+    assert "ground truth" in dev_prompt_lower
+
     # Verify Langfuse trace structure: notes.study.turn + Steps 1-5 + OTel session_id
     from langfuse import LangfuseOtelSpanAttributes as A
 
