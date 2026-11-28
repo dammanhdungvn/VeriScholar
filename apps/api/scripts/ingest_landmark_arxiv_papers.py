@@ -63,6 +63,7 @@ ARXIV_PDF_URL_TEMPLATE = "https://arxiv.org/pdf/{arxiv_id}.pdf"
 ARXIV_USER_AGENT = "VeriScholar/1.0 (+https://verischolar.org; scholarly-corpus-ingestor)"
 
 CURATED_ARXIV_LANDMARKS: list[dict[str, str]] = [
+    # --- LLMs (17) ---
     {
         "arxiv_id": "1810.04805",
         "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
@@ -89,6 +90,69 @@ CURATED_ARXIV_LANDMARKS: list[dict[str, str]] = [
         "domain_hint": "LLMs",
     },
     {
+        "arxiv_id": "1707.06347",
+        "title": "Proximal Policy Optimization Algorithms",
+        "domain_hint": "LLMs",
+    },
+    {
+        "arxiv_id": "2210.03629",
+        "title": "ReAct: Synergizing Reasoning and Acting in Language Models",
+        "domain_hint": "LLMs",
+    },
+    {
+        "arxiv_id": "1706.03762",
+        "title": "Attention Is All You Need",
+        "domain_hint": "LLMs",
+    },
+    {
+        "arxiv_id": "2302.13971",
+        "title": "LLaMA: Open and Efficient Foundation Language Models",
+        "domain_hint": "LLMs",
+    },
+    {
+        "arxiv_id": "2307.09288",
+        "title": "Llama 2: Open Foundation and Fine-Tuned Chat Models",
+        "domain_hint": "LLMs",
+    },
+    {
+        "arxiv_id": "2203.02155",
+        "title": "Training language models to follow instructions with human feedback",
+        "domain_hint": "LLMs",
+    },
+    {
+        "arxiv_id": "2305.14314",
+        "title": "QLoRA: Efficient Finetuning of Quantized LLMs",
+        "domain_hint": "LLMs",
+    },
+    {
+        "arxiv_id": "2312.00752",
+        "title": "Mamba: Linear-Time Sequence Modeling with Selective State Spaces",
+        "domain_hint": "LLMs",
+    },
+    {
+        "arxiv_id": "2401.04088",
+        "title": "Mixtral of Experts",
+        "domain_hint": "LLMs",
+    },
+    {
+        "arxiv_id": "2405.04434",
+        "title": (
+            "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model"
+        ),
+        "domain_hint": "LLMs",
+    },
+    {
+        "arxiv_id": "2212.08073",
+        "title": "Constitutional AI: Harmlessness from AI Feedback",
+        "domain_hint": "LLMs",
+    },
+    {
+        "arxiv_id": "2104.09864",
+        "title": "RoFormer: Enhanced Transformer with Rotary Position Embedding",
+        "domain_hint": "LLMs",
+    },
+    # --- RAG (18) ---
+    {
         "arxiv_id": "2005.11401",
         "title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
         "domain_hint": "RAG",
@@ -98,6 +162,95 @@ CURATED_ARXIV_LANDMARKS: list[dict[str, str]] = [
         "title": "Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection",
         "domain_hint": "RAG",
     },
+    {
+        "arxiv_id": "2004.04906",
+        "title": "Dense Passage Retrieval for Open-Domain Question Answering",
+        "domain_hint": "RAG",
+    },
+    {
+        "arxiv_id": "2004.12832",
+        "title": (
+            "ColBERT: Efficient and Effective Passage Search via Contextualized "
+            "Late Interaction over BERT"
+        ),
+        "domain_hint": "RAG",
+    },
+    {
+        "arxiv_id": "2112.01488",
+        "title": "ColBERTv2: Effective and Efficient Retrieval via Lightweight Late Interaction",
+        "domain_hint": "RAG",
+    },
+    {
+        "arxiv_id": "2404.16130",
+        "title": "From Local to Global: A Graph RAG Approach to Query-Focused Summarization",
+        "domain_hint": "RAG",
+    },
+    {
+        "arxiv_id": "2212.10496",
+        "title": "Precise Zero-Shot Dense Retrieval without Relevance Labels",
+        "domain_hint": "RAG",
+    },
+    {
+        "arxiv_id": "2104.08663",
+        "title": (
+            "BEIR: A Heterogenous Benchmark for Zero-shot Evaluation of "
+            "Information Retrieval Models"
+        ),
+        "domain_hint": "RAG",
+    },
+    {
+        "arxiv_id": "2309.07597",
+        "title": "C-Pack: Packed Resources For General Chinese Embeddings",
+        "domain_hint": "RAG",
+    },
+    {
+        "arxiv_id": "2201.10005",
+        "title": "Text and Code Embeddings by Contrastive Pre-Training",
+        "domain_hint": "RAG",
+    },
+    {
+        "arxiv_id": "2305.06983",
+        "title": "Active Retrieval Augmented Generation",
+        "domain_hint": "RAG",
+    },
+    {
+        "arxiv_id": "2401.15884",
+        "title": "Corrective Retrieval Augmented Generation",
+        "domain_hint": "RAG",
+    },
+    {
+        "arxiv_id": "2002.08909",
+        "title": "REALM: Retrieval-Augmented Language Model Pre-Training",
+        "domain_hint": "RAG",
+    },
+    {
+        "arxiv_id": "2112.04426",
+        "title": "Improving language models by retrieving from trillions of tokens",
+        "domain_hint": "RAG",
+    },
+    {
+        "arxiv_id": "2208.03299",
+        "title": "Atlas: Few-shot Learning with Retrieval Augmented Language Models",
+        "domain_hint": "RAG",
+    },
+    {
+        "arxiv_id": "2401.18059",
+        "title": "RAPTOR: Recursive Abstractive Processing for Tree-Organized Retrieval",
+        "domain_hint": "RAG",
+    },
+    {
+        "arxiv_id": "2312.10997",
+        "title": "Retrieval-Augmented Generation for Large Language Models: A Survey",
+        "domain_hint": "RAG",
+    },
+    {
+        "arxiv_id": "2007.01282",
+        "title": (
+            "Leveraging Passage Retrieval with Generative Models for Open Domain Question Answering"
+        ),
+        "domain_hint": "RAG",
+    },
+    # --- Computer Vision (18) ---
     {
         "arxiv_id": "2010.11929",
         "title": "An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale",
@@ -114,26 +267,473 @@ CURATED_ARXIV_LANDMARKS: list[dict[str, str]] = [
         "domain_hint": "Computer Vision",
     },
     {
+        "arxiv_id": "2304.02643",
+        "title": "Segment Anything",
+        "domain_hint": "Computer Vision",
+    },
+    {
+        "arxiv_id": "2003.08934",
+        "title": "NeRF: Representing Scenes as Neural Radiance Fields for View Synthesis",
+        "domain_hint": "Computer Vision",
+    },
+    {
+        "arxiv_id": "2112.10752",
+        "title": "High-Resolution Image Synthesis with Latent Diffusion Models",
+        "domain_hint": "Computer Vision",
+    },
+    {
+        "arxiv_id": "1703.06870",
+        "title": "Mask R-CNN",
+        "domain_hint": "Computer Vision",
+    },
+    {
+        "arxiv_id": "2405.14458",
+        "title": "YOLOv10: Real-Time End-to-End Object Detection",
+        "domain_hint": "Computer Vision",
+    },
+    {
+        "arxiv_id": "1506.02640",
+        "title": "You Only Look Once: Unified, Real-Time Object Detection",
+        "domain_hint": "Computer Vision",
+    },
+    {
+        "arxiv_id": "2103.14030",
+        "title": "Swin Transformer: Hierarchical Vision Transformer using Shifted Windows",
+        "domain_hint": "Computer Vision",
+    },
+    {
+        "arxiv_id": "2308.04079",
+        "title": "3D Gaussian Splatting for Real-Time Radiance Field Rendering",
+        "domain_hint": "Computer Vision",
+    },
+    {
+        "arxiv_id": "2204.14198",
+        "title": "Flamingo: a Visual Language Model for Few-Shot Learning",
+        "domain_hint": "Computer Vision",
+    },
+    {
+        "arxiv_id": "2301.12597",
+        "title": (
+            "BLIP-2: Bootstrapping Language-Image Pre-training with Frozen "
+            "Image Encoders and Large Language Models"
+        ),
+        "domain_hint": "Computer Vision",
+    },
+    {
+        "arxiv_id": "2304.08485",
+        "title": "Visual Instruction Tuning",
+        "domain_hint": "Computer Vision",
+    },
+    {
+        "arxiv_id": "2104.14294",
+        "title": "Emerging Properties in Self-Supervised Vision Transformers",
+        "domain_hint": "Computer Vision",
+    },
+    {
+        "arxiv_id": "2111.06377",
+        "title": "Masked Autoencoders Are Scalable Vision Learners",
+        "domain_hint": "Computer Vision",
+    },
+    {
+        "arxiv_id": "2005.12872",
+        "title": "End-to-End Object Detection with Transformers",
+        "domain_hint": "Computer Vision",
+    },
+    {
+        "arxiv_id": "2302.05543",
+        "title": "Adding Conditional Control to Text-to-Image Diffusion Models",
+        "domain_hint": "Computer Vision",
+    },
+    # --- AI Systems (17) ---
+    {
         "arxiv_id": "2205.14135",
         "title": "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness",
         "domain_hint": "AI Systems",
     },
     {
         "arxiv_id": "2309.06180",
+        "title": "Efficient Memory Management for Large Language Model Serving with PagedAttention",
+        "domain_hint": "AI Systems",
+    },
+    {
+        "arxiv_id": "2307.08691",
+        "title": "FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning",
+        "domain_hint": "AI Systems",
+    },
+    {
+        "arxiv_id": "1909.08053",
         "title": (
-            "Efficient Memory Management for Large Language Model Serving with PagedAttention"
+            "Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism"
         ),
         "domain_hint": "AI Systems",
     },
     {
-        "arxiv_id": "1707.06347",
-        "title": "Proximal Policy Optimization Algorithms",
-        "domain_hint": "LLMs",
+        "arxiv_id": "1910.02054",
+        "title": "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models",
+        "domain_hint": "AI Systems",
     },
     {
-        "arxiv_id": "2210.03629",
-        "title": "ReAct: Synergizing Reasoning and Acting in Language Models",
-        "domain_hint": "LLMs",
+        "arxiv_id": "2211.17192",
+        "title": "Fast Inference from Transformers via Speculative Decoding",
+        "domain_hint": "AI Systems",
+    },
+    {
+        "arxiv_id": "2306.14048",
+        "title": (
+            "H2O: Heavy-Hitter Oracle for Efficient Generative Inference of Large Language Models"
+        ),
+        "domain_hint": "AI Systems",
+    },
+    {
+        "arxiv_id": "2211.10438",
+        "title": (
+            "SmoothQuant: Accurate and Efficient Post-Training Quantization for "
+            "Large Language Models"
+        ),
+        "domain_hint": "AI Systems",
+    },
+    {
+        "arxiv_id": "2306.00978",
+        "title": "AWQ: Activation-aware Weight Quantization for LLM Compression and Acceleration",
+        "domain_hint": "AI Systems",
+    },
+    {
+        "arxiv_id": "2210.17323",
+        "title": (
+            "GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers"
+        ),
+        "domain_hint": "AI Systems",
+    },
+    {
+        "arxiv_id": "2309.17453",
+        "title": "Efficient Streaming Language Models with Attention Sinks",
+        "domain_hint": "AI Systems",
+    },
+    {
+        "arxiv_id": "2312.07104",
+        "title": "SGLang: Efficient Execution of Structured Language Model Programs",
+        "domain_hint": "AI Systems",
+    },
+    {
+        "arxiv_id": "2305.13245",
+        "title": (
+            "GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints"
+        ),
+        "domain_hint": "AI Systems",
+    },
+    {
+        "arxiv_id": "1911.02150",
+        "title": "Fast Transformer Decoding: One Write-Head is All You Need",
+        "domain_hint": "AI Systems",
+    },
+    {
+        "arxiv_id": "2401.08671",
+        "title": (
+            "DeepSpeed-FastGen: High-throughput Text Generation for LLMs via "
+            "MII and DeepSpeed-Inference"
+        ),
+        "domain_hint": "AI Systems",
+    },
+    {
+        "arxiv_id": "2208.07339",
+        "title": "LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale",
+        "domain_hint": "AI Systems",
+    },
+    {
+        "arxiv_id": "2407.08608",
+        "title": "FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision",
+        "domain_hint": "AI Systems",
+    },
+    # --- Graph ML (18) ---
+    {
+        "arxiv_id": "1609.02907",
+        "title": "Semi-Supervised Classification with Graph Convolutional Networks",
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "1710.10903",
+        "title": "Graph Attention Networks",
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "1706.02216",
+        "title": "Inductive Representation Learning on Large Graphs",
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "1810.00826",
+        "title": "How Powerful are Graph Neural Networks?",
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "1902.10197",
+        "title": "RotatE: Knowledge Graph Embedding by Relational Rotation in Complex Space",
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "1606.06357",
+        "title": "Complex Embeddings for Simple Link Prediction",
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "1703.06103",
+        "title": "Modeling Relational Data with Graph Convolutional Networks",
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "1905.07953",
+        "title": (
+            "Cluster-GCN: An Efficient Algorithm for Training Deep and Large "
+            "Graph Convolutional Networks"
+        ),
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "1607.00653",
+        "title": "node2vec: Scalable Feature Learning for Networks",
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "1403.6652",
+        "title": "DeepWalk: Online Learning of Social Representations",
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "1704.01212",
+        "title": "Neural Message Passing for Quantum Chemistry",
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "1611.07308",
+        "title": "Variational Graph Auto-Encoders",
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "2005.00687",
+        "title": "Open Graph Benchmark: Datasets for Machine Learning on Graphs",
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "2106.05234",
+        "title": "Do Transformers Really Perform Bad for Graph Representation?",
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "1809.10341",
+        "title": "Deep Graph Infomax",
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "1903.03894",
+        "title": "GNNExplainer: Generating Explanations for Graph Neural Networks",
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "2105.14491",
+        "title": "How Attentive are Graph Attention Networks?",
+        "domain_hint": "Graph ML",
+    },
+    {
+        "arxiv_id": "1907.04931",
+        "title": "GraphSAINT: Graph Sampling Based Inductive Learning Method",
+        "domain_hint": "Graph ML",
+    },
+    # --- Distributed Systems (17) ---
+    {
+        "arxiv_id": "1712.05889",
+        "title": "Ray: A Distributed Framework for Emerging AI Applications",
+        "domain_hint": "Distributed Systems",
+    },
+    {
+        "arxiv_id": "2201.12023",
+        "title": (
+            "Alpa: Automating Inter- and Intra-Operator Parallelism for Distributed Deep Learning"
+        ),
+        "domain_hint": "Distributed Systems",
+    },
+    {
+        "arxiv_id": "1802.05799",
+        "title": "Horovod: fast and easy distributed deep learning in TensorFlow",
+        "domain_hint": "Distributed Systems",
+    },
+    {
+        "arxiv_id": "1811.06965",
+        "title": "GPipe: Efficient Training of Giant Neural Networks using Pipeline Parallelism",
+        "domain_hint": "Distributed Systems",
+    },
+    {
+        "arxiv_id": "2303.06865",
+        "title": (
+            "FlexGen: High-Throughput Generative Inference of Large Language Models "
+            "with a Single GPU"
+        ),
+        "domain_hint": "Distributed Systems",
+    },
+    {
+        "arxiv_id": "2401.09670",
+        "title": (
+            "DistServe: Disaggregating Prefill and Decoding for Goodput-optimized "
+            "Large Language Model Serving"
+        ),
+        "domain_hint": "Distributed Systems",
+    },
+    {
+        "arxiv_id": "2403.02310",
+        "title": "Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve",
+        "domain_hint": "Distributed Systems",
+    },
+    {
+        "arxiv_id": "1812.03651",
+        "title": "Serverless Computing: One Step Forward, Two Steps Back",
+        "domain_hint": "Distributed Systems",
+    },
+    {
+        "arxiv_id": "1603.04467",
+        "title": "TensorFlow: Large-Scale Machine Learning on Heterogeneous Distributed Systems",
+        "domain_hint": "Distributed Systems",
+    },
+    {
+        "arxiv_id": "2006.09503",
+        "title": "Memory-Efficient Pipeline-Parallel DNN Training",
+        "domain_hint": "Distributed Systems",
+    },
+    {
+        "arxiv_id": "2203.12533",
+        "title": "Pathways: Asynchronous Distributed Dataflow for ML",
+        "domain_hint": "Distributed Systems",
+    },
+    {
+        "arxiv_id": "2402.15627",
+        "title": "MegaScale: Scaling Large Language Model Training to More Than 10,000 GPUs",
+        "domain_hint": "Distributed Systems",
+    },
+    {
+        "arxiv_id": "1806.03377",
+        "title": "PipeDream: Fast and Efficient Pipeline Parallel DNN Training",
+        "domain_hint": "Distributed Systems",
+    },
+    {
+        "arxiv_id": "2104.04473",
+        "title": "Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM",
+        "domain_hint": "Distributed Systems",
+    },
+    {
+        "arxiv_id": "2205.05198",
+        "title": "Reducing Activation Recomputation in Large Transformer Models",
+        "domain_hint": "Distributed Systems",
+    },
+    {
+        "arxiv_id": "2308.16369",
+        "title": "SARATHI: Efficient LLM Inference by Piggybacking Decodes with Chunked Prefills",
+        "domain_hint": "Distributed Systems",
+    },
+    {
+        "arxiv_id": "2401.11181",
+        "title": (
+            "Inference without Interference: Disaggregate LLM Inference for "
+            "Mixed Downstream Workloads"
+        ),
+        "domain_hint": "Distributed Systems",
+    },
+    # --- Software Engineering (18) ---
+    {
+        "arxiv_id": "2107.03374",
+        "title": "Evaluating Large Language Models Trained on Code",
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2002.08155",
+        "title": "CodeBERT: A Pre-Trained Model for Programming and Natural Languages",
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2009.08366",
+        "title": "GraphCodeBERT: Pre-training Code Representations with Data Flow",
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2305.06161",
+        "title": "StarCoder: may the source be with you!",
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2308.12950",
+        "title": "Code Llama: Open Foundation Models for Code",
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2310.06770",
+        "title": "SWE-bench: Can Language Models Resolve Real-World GitHub Issues?",
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2405.15793",
+        "title": "SWE-agent: Agent-Computer Interfaces Enable Automated Software Engineering",
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2203.07814",
+        "title": "Competition-Level Code Generation with AlphaCode",
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2204.05999",
+        "title": "InCoder: A Generative Model for Code Infilling and Synthesis",
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2401.14196",
+        "title": (
+            "DeepSeek-Coder: When the Large Language Model Meets Programming -- "
+            "The Rise of Code Intelligence"
+        ),
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2402.19173",
+        "title": "StarCoder 2 and The Stack v2: The Next Generation",
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2404.05427",
+        "title": "AutoCodeRover: Autonomous Program Improvement",
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2303.17568",
+        "title": (
+            "CodeGeeX: A Pre-Trained Model for Code Generation with Multilingual "
+            "Benchmarking on HumanEval-X"
+        ),
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2109.00859",
+        "title": (
+            "CodeT5: Identifier-aware Unified Pre-trained Encoder-Decoder Models "
+            "for Code Understanding and Generation"
+        ),
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2306.08568",
+        "title": "WizardCoder: Empowering Code Large Language Models with Evol-Instruct",
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2312.02120",
+        "title": "Magicoder: Empowering Code Generation with OSS-Instruct",
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2108.07732",
+        "title": "Program Synthesis with Large Language Models",
+        "domain_hint": "Software Engineering",
+    },
+    {
+        "arxiv_id": "2207.10397",
+        "title": "CodeT: Code Generation with Generated Tests",
+        "domain_hint": "Software Engineering",
     },
 ]
 
@@ -173,33 +773,61 @@ def _ensure_cas_blob(content_bytes: bytes, blobs_dir: Path) -> tuple[str, str, i
 
 
 async def _default_arxiv_fetcher(arxiv_id: str) -> bytes | None:
-    """Download a full PDF from arXiv with scholarly User-Agent, returning None on error."""
+    """Download a full PDF from arXiv with polite retry/backoff on 429/503."""
     url = ARXIV_PDF_URL_TEMPLATE.format(arxiv_id=arxiv_id)
     headers = {"User-Agent": ARXIV_USER_AGENT}
-    try:
-        async with httpx.AsyncClient(
-            follow_redirects=True,
-            timeout=45.0,
-            headers=headers,
-        ) as client:
-            response = await client.get(url)
-            if response.status_code != 200 or not response.content:
-                logger.warning(
-                    "arxiv.fetch_non_200",
-                    arxiv_id=arxiv_id,
-                    url=url,
-                    status_code=response.status_code,
-                )
-                return None
-            return response.content
-    except Exception as exc:
-        logger.warning(
-            "arxiv.fetch_failed",
-            arxiv_id=arxiv_id,
-            url=url,
-            error=str(exc),
-        )
-        return None
+    max_attempts = 3
+    for attempt in range(1, max_attempts + 1):
+        try:
+            async with httpx.AsyncClient(
+                follow_redirects=True,
+                timeout=45.0,
+                headers=headers,
+            ) as client:
+                response = await client.get(url)
+                if response.status_code in (429, 503):
+                    retry_after = response.headers.get("retry-after")
+                    try:
+                        delay = (
+                            max(1.0, min(15.0, float(retry_after)))
+                            if retry_after
+                            else 2.0 * attempt
+                        )
+                    except ValueError:
+                        delay = 2.0 * attempt
+                    logger.warning(
+                        "arxiv.rate_limited_retrying",
+                        arxiv_id=arxiv_id,
+                        status_code=response.status_code,
+                        attempt=attempt,
+                        delay_seconds=delay,
+                    )
+                    if attempt < max_attempts:
+                        await asyncio.sleep(delay)
+                        continue
+                    return None
+                if response.status_code != 200 or not response.content:
+                    logger.warning(
+                        "arxiv.fetch_non_200",
+                        arxiv_id=arxiv_id,
+                        url=url,
+                        status_code=response.status_code,
+                    )
+                    return None
+                return response.content
+        except Exception as exc:
+            logger.warning(
+                "arxiv.fetch_failed",
+                arxiv_id=arxiv_id,
+                url=url,
+                attempt=attempt,
+                error=str(exc),
+            )
+            if attempt < max_attempts:
+                await asyncio.sleep(0.05)
+                continue
+            return None
+    return None
 
 
 async def _ensure_paper_graph_node(
@@ -475,7 +1103,11 @@ async def _ingest_validated_pdf(
     doc_doi = _clean_text(meta.doi) if (meta and meta.doi) else fallback_doi
     clean_filename = (_clean_text(filename) or "paper.pdf")[:255]
 
-    domain_name = classify_paper_domain(doc_title, current_folder_name=domain_hint)
+    domain_name = classify_paper_domain(
+        doc_title,
+        current_folder_name=domain_hint,
+        prefer_folder_hint=bool(domain_hint),
+    )
     target_folder_id = folder_by_name.get(domain_name)
 
     doc_id = uuid4()
@@ -529,6 +1161,31 @@ async def _ingest_validated_pdf(
     return new_doc
 
 
+def _compute_folder_quotas(
+    current_counts: dict[str, int],
+    target_total: int,
+) -> dict[str, int]:
+    """Compute balanced target document counts across the 7 canonical domain folders."""
+    canonical_names = [entry["name"] for entry in CANONICAL_DOMAIN_FOLDERS]
+    num_folders = len(canonical_names)
+    base_quota = target_total // num_folders
+    remainder = target_total % num_folders
+
+    # Give +1 remainder slots first to folders that already have higher existing counts
+    # (without exceeding base_quota + 1), breaking ties by canonical order.
+    ranked = sorted(
+        canonical_names,
+        key=lambda name: (
+            -min(current_counts.get(name, 0), base_quota + 1),
+            canonical_names.index(name),
+        ),
+    )
+    quotas: dict[str, int] = {}
+    for idx, name in enumerate(ranked):
+        quotas[name] = base_quota + (1 if idx < remainder else 0)
+    return quotas
+
+
 async def recover_and_ingest_for_user(
     db: AsyncSession,
     user_id: UUID,
@@ -537,6 +1194,7 @@ async def recover_and_ingest_for_user(
     execute: bool = False,
     download_arxiv: bool = True,
     fetcher: Callable[[str], Awaitable[bytes | None]] | None = None,
+    target_total: int | None = 100,
 ) -> dict[str, int]:
     """Recover genuine library papers, purge auto-seeded notes, and ingest real arXiv landmarks.
 
@@ -727,10 +1385,57 @@ async def recover_and_ingest_for_user(
                 known_titles.add(norm_stem)
             ingested_data_papers += 1
 
-    # 5. Fetch & ingest curated real arXiv landmarks
+    # 5. Fetch & ingest curated real arXiv landmarks balanced across all 7 folders
     if download_arxiv:
         active_fetcher = fetcher or _default_arxiv_fetcher
+        folder_name_by_id: dict[UUID, str] = {fid: fname for fname, fid in folder_by_name.items()}
+        current_counts: dict[str, int] = {entry["name"]: 0 for entry in CANONICAL_DOMAIN_FOLDERS}
+        if execute:
+            current_persistent = list(
+                (
+                    await db.execute(
+                        select(DocumentModel).where(
+                            DocumentModel.user_id == user_id,
+                            DocumentModel.is_persistent.is_(True),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        else:
+            current_persistent = list(persistent_docs)
+
+        for doc in current_persistent:
+            fname = folder_name_by_id.get(doc.folder_id) if doc.folder_id else None
+            if fname in current_counts:
+                current_counts[fname] += 1
+        current_total_persistent = len(current_persistent)
+        if not execute:
+            current_total_persistent += promoted_documents + ingested_data_papers
+
+        quotas_by_folder = (
+            _compute_folder_quotas(current_counts, target_total)
+            if target_total is not None and target_total > 0
+            else None
+        )
+
+        # Interleave entries round-robin by folder so all 7 domains fill evenly
+        entries_by_domain: dict[str, list[dict[str, str]]] = {
+            entry["name"]: [] for entry in CANONICAL_DOMAIN_FOLDERS
+        }
         for entry in CURATED_ARXIV_LANDMARKS:
+            entries_by_domain.setdefault(entry.get("domain_hint", "LLMs"), []).append(entry)
+
+        ordered_entries: list[dict[str, str]] = []
+        max_len = max((len(v) for v in entries_by_domain.values()), default=0)
+        for idx in range(max_len):
+            for domain_entry in CANONICAL_DOMAIN_FOLDERS:
+                bucket = entries_by_domain.get(domain_entry["name"], [])
+                if idx < len(bucket):
+                    ordered_entries.append(bucket[idx])
+
+        for entry in ordered_entries:
             arxiv_id = entry["arxiv_id"].strip()
             curated_title = entry["title"].strip()
             domain_hint = entry.get("domain_hint", "LLMs")
@@ -742,8 +1447,16 @@ async def recover_and_ingest_for_user(
                 skipped_existing += 1
                 continue
 
+            if quotas_by_folder is not None and target_total is not None:
+                if current_total_persistent >= target_total:
+                    break
+                if current_counts.get(domain_hint, 0) >= quotas_by_folder.get(domain_hint, 0):
+                    continue
+
             if not execute:
                 ingested_arxiv += 1
+                current_counts[domain_hint] = current_counts.get(domain_hint, 0) + 1
+                current_total_persistent += 1
                 continue
 
             try:
@@ -752,6 +1465,9 @@ async def recover_and_ingest_for_user(
                 logger.warning("arxiv.fetcher_exception", arxiv_id=arxiv_id, error=str(exc))
                 failed_arxiv += 1
                 continue
+
+            if active_fetcher is _default_arxiv_fetcher:
+                await asyncio.sleep(0.35)
 
             if not pdf_bytes:
                 logger.warning("arxiv.fetch_empty", arxiv_id=arxiv_id)
@@ -800,6 +1516,8 @@ async def recover_and_ingest_for_user(
                 persistent_by_title[norm_doc_title] = new_doc
                 known_titles.add(norm_doc_title)
             ingested_arxiv += 1
+            current_counts[domain_hint] = current_counts.get(domain_hint, 0) + 1
+            current_total_persistent += 1
 
     # 6. Commit & invalidate graph cache
     if execute:
@@ -847,8 +1565,19 @@ async def main() -> None:
         action="store_true",
         help="Run local recovery and data/papers ingestion without downloading from arXiv.",
     )
+    parser.add_argument(
+        "--target-total",
+        type=int,
+        default=100,
+        help=(
+            "Target total persistent papers balanced across 7 canonical folders "
+            "(50..120, default: 100)."
+        ),
+    )
     args = parser.parse_args()
-    should_execute = bool(args.execute and not args.dry_run)
+    if args.target_total < 50 or args.target_total > 120:
+        raise SystemExit("--target-total must be between 50 and 120.")
+    should_execute = not bool(args.dry_run)
     blobs_dir = Path(settings.STORAGE_DIR)
 
     async with AsyncSessionLocal() as session:
@@ -864,6 +1593,7 @@ async def main() -> None:
             blobs_dir=blobs_dir,
             execute=should_execute,
             download_arxiv=not args.skip_arxiv_download,
+            target_total=args.target_total,
         )
         print(
             {

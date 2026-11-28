@@ -97,21 +97,29 @@ _DOMAIN_KEYWORD_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "pagedattention",
             "llm serving",
             "model parallelism",
-            "operator parallelism",
-            "distributed deep learning",
             "training trillion parameter",
             "memory optimizations toward training",
             "io-awareness",
             "megatron-lm",
             "zero:",
-            "alpa:",
-            "ray:",
-            "tensorflow:",
+            "zero-offload",
+            "zero-infinity",
             "speculative decoding",
             "vllm",
             "kv-cache",
             "kv cache",
             "inference serving",
+            "heavy-hitter oracle",
+            "smoothquant",
+            "awq:",
+            "gptq:",
+            "attention sinks",
+            "sglang",
+            "multi-query transformer",
+            "fast transformer decoding",
+            "deepspeed-fastgen",
+            "llm.int8",
+            "ring attention",
         ),
     ),
     (
@@ -151,6 +159,15 @@ _DOMAIN_KEYWORD_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "complex embeddings",
             "translating embeddings",
             "graphsage",
+            "gnnexplainer",
+            "graphsaint",
+            "cluster-gcn",
+            "node2vec",
+            "deepwalk",
+            "open graph benchmark",
+            "deep graph infomax",
+            "graph representation",
+            "relational data with graph",
         ),
     ),
     (
@@ -169,6 +186,9 @@ _DOMAIN_KEYWORD_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "chinese embedding",
             "contrastive pre-training",
             "question answering",
+            "passage retrieval",
+            "raptor:",
+            "realm:",
         ),
     ),
     (
@@ -180,6 +200,8 @@ _DOMAIN_KEYWORD_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "models for code",
             "neural code completion",
             "program repair",
+            "program synthesis",
+            "program improvement",
             "bug fixing",
             "type prediction",
             "compiler",
@@ -193,11 +215,52 @@ _DOMAIN_KEYWORD_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "parsing system",
             "programming",
             "formal verification",
+            "swe-agent",
+            "autocoderover",
+            "autodev",
+            "deepseek-coder",
+            "magicoder",
+            "wizardcoder",
+            "codet5",
+            "codegeex",
+            "codet:",
+            "incoder",
+            "alphacode",
+            "code generation",
+            "code infilling",
+            "code actions",
+            "unit test generation",
         ),
     ),
     (
         "Distributed Systems",
         (
+            "ray:",
+            "alpa:",
+            "horovod",
+            "orca:",
+            "sarathi-serve",
+            "sarathi:",
+            "distserve",
+            "gpipe",
+            "flexgen",
+            "pipedream",
+            "pipeline parallelism",
+            "pipeline-parallel",
+            "pipeline parallel",
+            "operator parallelism",
+            "distributed deep learning",
+            "distributed framework",
+            "distributed dataflow",
+            "distributed systems",
+            "distributed neural network",
+            "tensorflow:",
+            "pathways:",
+            "megascale",
+            "disaggregated",
+            "disaggregate llm inference",
+            "gpu clusters",
+            "datacenter",
             "consensus",
             "paxos",
             "raft",
@@ -250,6 +313,10 @@ _DOMAIN_KEYWORD_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 _CV_WORD_RE = re.compile(r"\bclip\b", re.IGNORECASE)
 _RAG_WORD_RE = re.compile(r"\brag\b", re.IGNORECASE)
+_DISTRIBUTED_WORD_RE = re.compile(
+    r"\b(?:ray|alpa|horovod|orca|sarathi-serve|sarathi|distserve|gpipe|flexgen)\b",
+    re.IGNORECASE,
+)
 
 
 def _slugify_folder_name(name: str) -> str:
@@ -257,8 +324,30 @@ def _slugify_folder_name(name: str) -> str:
     return re.sub(r"[\W_]+", "-", name.strip().lower(), flags=re.UNICODE).strip("-")
 
 
-def classify_paper_domain(title: str | None, current_folder_name: str | None = None) -> str:
+def _resolve_folder_hint(folder_name: str | None) -> str | None:
+    """Resolve a folder name or legacy alias to one of the 7 canonical domain names."""
+    if not folder_name:
+        return None
+    folder_key = folder_name.strip().lower()
+    if folder_key in _CANONICAL_NAME_LOWER:
+        return _CANONICAL_NAME_LOWER[folder_key]
+    if folder_key in _LEGACY_FOLDER_FALLBACK:
+        return _LEGACY_FOLDER_FALLBACK[folder_key]
+    return None
+
+
+def classify_paper_domain(
+    title: str | None,
+    current_folder_name: str | None = None,
+    *,
+    prefer_folder_hint: bool = False,
+) -> str:
     """Classify a paper into one of the 7 canonical domain folder names."""
+    if prefer_folder_hint:
+        hinted_domain = _resolve_folder_hint(current_folder_name)
+        if hinted_domain is not None:
+            return hinted_domain
+
     normalized = (title or "").strip().lower()
     if normalized:
         for phrase, domain in _DOMAIN_EXACT_OVERRIDES:
@@ -268,6 +357,9 @@ def classify_paper_domain(title: str | None, current_folder_name: str | None = N
         if _CV_WORD_RE.search(normalized):
             return "Computer Vision"
 
+        if _DISTRIBUTED_WORD_RE.search(normalized):
+            return "Distributed Systems"
+
         for domain, keywords in _DOMAIN_KEYWORD_RULES:
             if any(kw in normalized for kw in keywords):
                 return domain
@@ -275,12 +367,9 @@ def classify_paper_domain(title: str | None, current_folder_name: str | None = N
         if _RAG_WORD_RE.search(normalized):
             return "RAG"
 
-    if current_folder_name:
-        folder_key = current_folder_name.strip().lower()
-        if folder_key in _CANONICAL_NAME_LOWER:
-            return _CANONICAL_NAME_LOWER[folder_key]
-        if folder_key in _LEGACY_FOLDER_FALLBACK:
-            return _LEGACY_FOLDER_FALLBACK[folder_key]
+    hinted_domain = _resolve_folder_hint(current_folder_name)
+    if hinted_domain is not None:
+        return hinted_domain
 
     return "LLMs"
 

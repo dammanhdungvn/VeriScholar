@@ -477,8 +477,10 @@ async def test_curated_landmarks_catalog_quality_gate_and_dry_run(
         "1707.06347",
         "2210.03629",
     }
-    assert len(script_mod.CURATED_ARXIV_LANDMARKS) == 14
-    assert {entry["arxiv_id"] for entry in script_mod.CURATED_ARXIV_LANDMARKS} == expected_ids
+    assert len(script_mod.CURATED_ARXIV_LANDMARKS) >= 90
+    assert expected_ids.issubset(
+        {entry["arxiv_id"] for entry in script_mod.CURATED_ARXIV_LANDMARKS}
+    )
     for entry in script_mod.CURATED_ARXIV_LANDMARKS:
         assert entry["title"].strip()
         assert entry["domain_hint"].strip()

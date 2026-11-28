@@ -57,6 +57,108 @@ class GraphExtractionService:
         self.embedding_service = embedding_service
         self.openai_client = openai_client
 
+    @staticmethod
+    def sample_multisection_text(text: str, max_chars: int = 18000) -> str:
+        """Sample Intro, Method/Formulas, and Experiments/Results across long documents."""
+        cleaned = (text or "").strip()
+        if len(cleaned) <= max_chars or max_chars < 600:
+            return cleaned[:max_chars]
+
+        separator = "\n\n[... SECTION BREAK ...]\n\n"
+        usable = max(300, max_chars - 2 * len(separator))
+        intro_budget = int(usable * 0.36)
+        mid_budget = int(usable * 0.34)
+        late_budget = usable - intro_budget - mid_budget
+
+        intro_slice = cleaned[:intro_budget].rstrip()
+
+        mid_start = max(intro_budget, int(len(cleaned) * 0.33))
+        nl_mid = cleaned.find("\n", mid_start)
+        if nl_mid != -1 and nl_mid - mid_start < 300:
+            mid_start = nl_mid + 1
+        mid_slice = cleaned[mid_start : mid_start + mid_budget].strip()
+
+        # Start late slice around ~65% to capture experiments/results before references
+        late_start = min(
+            max(mid_start + mid_budget, int(len(cleaned) * 0.65)),
+            max(mid_start + mid_budget, len(cleaned) - late_budget),
+        )
+        nl_late = cleaned.find("\n", late_start)
+        if nl_late != -1 and nl_late - late_start < 300:
+            late_start = nl_late + 1
+        late_slice = cleaned[late_start : late_start + late_budget].strip()
+
+        parts = [p for p in (intro_slice, mid_slice, late_slice) if p]
+        return separator.join(parts)[:max_chars]
+
+    async def _compute_name_embeddings(self, names: list[str]) -> dict[str, list[float]]:
+        """Compute embedding vectors for distinct entity names, batching when supported."""
+        if self.embedding_service is None or not names:
+            return {}
+        unique_names = list(dict.fromkeys(n.strip() for n in names if n and n.strip()))
+        if not unique_names:
+            return {}
+
+        batch_fn = getattr(type(self.embedding_service), "get_embeddings_batch", None)
+        if callable(batch_fn) and len(unique_names) > 1:
+            try:
+                vectors = await self.embedding_service.get_embeddings_batch(
+                    unique_names, batch_size=128
+                )
+                if len(vectors) == len(unique_names):
+                    return dict(zip(unique_names, vectors))
+            except Exception as err:
+                logger.warning("batch_embedding_failed_for_entities", error=str(err))
+
+        resolved: dict[str, list[float]] = {}
+        for name in unique_names:
+            try:
+                resolved[name] = await self.embedding_service.get_embedding(name)
+            except Exception as err:
+                logger.warning("embedding_failed_for_entity", entity_name=name, error=str(err))
+        return resolved
+
+    async def backfill_missing_node_embeddings(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        batch_size: int = 128,
+    ) -> int:
+        """Populate 1536d embeddings on any graph_nodes rows missing embeddings for user_id."""
+        if self.embedding_service is None:
+            return 0
+
+        updated = 0
+        while True:
+            stmt = (
+                select(GraphNodeModel)
+                .where(
+                    GraphNodeModel.user_id == user_id,
+                    GraphNodeModel.embedding.is_(None),
+                )
+                .order_by(GraphNodeModel.created_at.asc(), GraphNodeModel.id.asc())
+                .limit(batch_size)
+            )
+            batch = list((await db.execute(stmt)).scalars().all())
+            if not batch:
+                break
+
+            names = [(n.display_name or n.canonical_name or "entity").strip() for n in batch]
+            vec_map = await self._compute_name_embeddings(names)
+            batch_updated = 0
+            for node, name in zip(batch, names):
+                vec = vec_map.get(name)
+                if vec is not None:
+                    node.embedding = vec
+                    db.add(node)
+                    batch_updated += 1
+            await db.flush()
+            updated += batch_updated
+            if batch_updated == 0:
+                break
+
+        return updated
+
     async def extract_paper_entities(self, document_id: UUID, text: str) -> ExtractedGraphPayload:
         """Extract academic entities and relations from paper text.
 
@@ -225,10 +327,11 @@ class GraphExtractionService:
             },
         }
 
+        sampled_text = self.sample_multisection_text(text, max_chars=18000)
         try:
             extracted_prompt = get_prompt_manager().get_prompt(
                 "extraction/graph_entities",
-                variables={"text": text[:12000]},
+                variables={"text": sampled_text},
             )
             system_prompt = extracted_prompt.system_prompt
         except Exception:
@@ -254,7 +357,7 @@ class GraphExtractionService:
             "model": effective_model,
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": text[:12000]},
+                {"role": "user", "content": sampled_text},
             ],
             "response_format": {"type": "json_schema", "json_schema": json_schema},
             **dispatch_params,
@@ -577,6 +680,10 @@ class GraphExtractionService:
                 )
                 existing_names.add(normalize_canonical_name(c.name))
 
+        precomputed_embeddings = await self._compute_name_embeddings(
+            [entity.name for entity in entities_to_process]
+        )
+
         for entity in entities_to_process:
             # MetricResult nodes are contextual bindings specific to an evaluation/document
             if entity.type == "MetricResult":
@@ -600,8 +707,8 @@ class GraphExtractionService:
                 canonical_name = _safe_canonical_name(canonical_name, max_len=250)
 
             # Compute embedding if service available
-            v_entity: list[float] | None = None
-            if self.embedding_service is not None:
+            v_entity: list[float] | None = precomputed_embeddings.get(entity.name.strip())
+            if v_entity is None and self.embedding_service is not None:
                 try:
                     v_entity = await self.embedding_service.get_embedding(entity.name)
                 except Exception as err:
@@ -647,10 +754,16 @@ class GraphExtractionService:
                 # Update aliases in metadata_json if new variation
                 meta = dict(matched_node.metadata_json or {})
                 aliases = list(meta.get("aliases") or [])
+                needs_update = False
                 if entity.name not in aliases and entity.name != matched_node.display_name:
                     aliases.append(entity.name)
                     meta["aliases"] = aliases
                     matched_node.metadata_json = meta
+                    needs_update = True
+                if matched_node.embedding is None and v_entity is not None:
+                    matched_node.embedding = v_entity
+                    needs_update = True
+                if needs_update:
                     db.add(matched_node)
 
                 resolved_node_id = matched_node.id
@@ -795,6 +908,16 @@ class GraphExtractionService:
                 tgt_canon = normalize_canonical_name(rel.target_name)
                 if len(tgt_canon) > 250:
                     tgt_canon = _safe_canonical_name(tgt_canon, max_len=250)
+                tgt_vec: list[float] | None = None
+                if self.embedding_service is not None:
+                    try:
+                        tgt_vec = await self.embedding_service.get_embedding(rel.target_name)
+                    except Exception as err:
+                        logger.warning(
+                            "embedding_failed_for_dynamic_node",
+                            entity_name=rel.target_name,
+                            error=str(err),
+                        )
                 tgt_node = GraphNodeModel(
                     user_id=user_id,
                     document_id=None,
@@ -803,6 +926,7 @@ class GraphExtractionService:
                     display_name=rel.target_name[:255],
                     description=f"Prerequisite formula: {rel.target_name}",
                     metadata_json={},
+                    embedding=tgt_vec,
                 )
                 db.add(tgt_node)
                 await db.flush()
@@ -813,6 +937,16 @@ class GraphExtractionService:
                 tgt_canon = normalize_canonical_name(rel.target_name)
                 if len(tgt_canon) > 250:
                     tgt_canon = _safe_canonical_name(tgt_canon, max_len=250)
+                tgt_vec = None
+                if self.embedding_service is not None:
+                    try:
+                        tgt_vec = await self.embedding_service.get_embedding(rel.target_name)
+                    except Exception as err:
+                        logger.warning(
+                            "embedding_failed_for_dynamic_node",
+                            entity_name=rel.target_name,
+                            error=str(err),
+                        )
                 tgt_node = GraphNodeModel(
                     user_id=user_id,
                     document_id=document_id,
@@ -821,6 +955,7 @@ class GraphExtractionService:
                     display_name=rel.target_name[:255],
                     description=f"Theoretical/Architecture bottleneck: {rel.target_name}",
                     metadata_json={},
+                    embedding=tgt_vec,
                 )
                 db.add(tgt_node)
                 await db.flush()
@@ -878,22 +1013,31 @@ class GraphExtractionService:
             edges_created += 1
 
         # Step 4: Summarize benchmarks + formulas into Paper node metadata_json
-        stmt_paper = select(GraphNodeModel).where(
-            GraphNodeModel.user_id == user_id,
-            GraphNodeModel.document_id == document_id,
-            GraphNodeModel.node_type == "Paper",
+        stmt_paper = (
+            select(GraphNodeModel)
+            .where(
+                GraphNodeModel.user_id == user_id,
+                GraphNodeModel.document_id == document_id,
+                GraphNodeModel.node_type == "Paper",
+            )
+            .order_by(GraphNodeModel.created_at.asc())
+            .limit(1)
         )
         res_paper = await db.execute(stmt_paper)
-        paper_node = res_paper.scalar_one_or_none()
+        paper_node = res_paper.scalars().first()
         if not paper_node:
             for ent in entities_to_process:
                 if ent.type == "Paper":
-                    stmt_p2 = select(GraphNodeModel).where(
-                        GraphNodeModel.user_id == user_id,
-                        GraphNodeModel.node_type == "Paper",
-                        GraphNodeModel.canonical_name == normalize_canonical_name(ent.name),
+                    stmt_p2 = (
+                        select(GraphNodeModel)
+                        .where(
+                            GraphNodeModel.user_id == user_id,
+                            GraphNodeModel.node_type == "Paper",
+                            GraphNodeModel.canonical_name == normalize_canonical_name(ent.name),
+                        )
+                        .limit(1)
                     )
-                    paper_node = (await db.execute(stmt_p2)).scalar_one_or_none()
+                    paper_node = (await db.execute(stmt_p2)).scalars().first()
                     if paper_node:
                         break
 
@@ -937,6 +1081,17 @@ class GraphExtractionService:
             if formula_summaries:
                 p_meta["formulas"] = formula_summaries
             paper_node.metadata_json = p_meta
+            if paper_node.embedding is None and self.embedding_service is not None:
+                try:
+                    paper_node.embedding = await self.embedding_service.get_embedding(
+                        paper_node.display_name or paper_node.canonical_name
+                    )
+                except Exception as err:
+                    logger.warning(
+                        "embedding_failed_for_paper_node",
+                        document_id=str(document_id),
+                        error=str(err),
+                    )
             db.add(paper_node)
 
         await db.flush()
