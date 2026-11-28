@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import openai
 from api.services.ai_tracing_service import (
@@ -334,3 +336,85 @@ def test_sanitize_payload_retains_qc_technical_keys_and_scrubs_secrets() -> None
 
     redacted = sanitize_payload(payload, content_mode="redacted")
     assert "[REDACTED_EMAIL]" in redacted["qc_human_diagnosis"]
+
+
+def test_finalize_qc_trace_verdict_preserves_warn_and_degraded_with_explicit_category() -> None:
+    fake_client = _FakeLangfuseClient()
+    tracer = AITracingService(enabled=False, content_mode="redacted")
+    tracer.client = fake_client
+
+    with tracer.trace(name="reading.chat.turn", session_id="thread-warn-explicit") as root_warn:
+        summary_warn = finalize_qc_trace_verdict(
+            root_warn,
+            stage_outcomes={
+                "1. Load Memory (Short & Long Term)": {"status": "ok"},
+                "3. Retrieve Evidence": {
+                    "status": "warn",
+                    "qc_error_category": "EMPTY_EVIDENCE_RETRIEVAL",
+                },
+            },
+            retrieval_count=0,
+            abstained_cleanly=False,
+        )
+    assert summary_warn["qc_verdict"] == "WARN_DEGRADED"
+    assert summary_warn["level"] == "WARNING"
+    assert summary_warn["qc_error_category"] == "EMPTY_EVIDENCE_RETRIEVAL"
+    assert summary_warn["qc_failed_stage"] == "3. Retrieve Evidence"
+
+    with tracer.trace(
+        name="graph.assistant.turn", session_id="thread-degraded-explicit"
+    ) as root_deg:
+        summary_deg = finalize_qc_trace_verdict(
+            root_deg,
+            stage_outcomes={
+                "1. Load Memory (Short & Long Term)": {"status": "ok"},
+                "4. Generate Answer & Tools": {
+                    "status": "degraded",
+                    "qc_error_category": "RATE_LIMIT_TRANSIENT",
+                },
+            },
+            retrieval_count=2,
+            citation_verified_ratio=1.0,
+        )
+    assert summary_deg["qc_verdict"] == "WARN_DEGRADED"
+    assert summary_deg["level"] == "WARNING"
+    assert summary_deg["qc_error_category"] == "RATE_LIMIT_TRANSIENT"
+    assert summary_deg["qc_failed_stage"] == "4. Generate Answer & Tools"
+
+
+def test_finalize_qc_trace_verdict_serializes_qc_error_diagnosis_in_stage_outcomes() -> None:
+    fake_client = _FakeLangfuseClient()
+    tracer = AITracingService(enabled=False, content_mode="redacted")
+    tracer.client = fake_client
+
+    direct_diag = classify_ai_pipeline_error(
+        openai.APITimeoutError(
+            request=httpx.Request("POST", "https://api.openai.com/v1/responses")
+        ),
+        stage="2. Normalize & Understand Question",
+        component="llm.query_rewrite",
+    )
+    nested_diag = classify_ai_pipeline_error(
+        RuntimeError("CLSI pdflatex exited with code 1"),
+        stage="4. Generate Answer & Tools",
+        component="tool.compile_latex",
+    )
+
+    with tracer.trace(name="writing.coauthor.turn", session_id="thread-diag-json") as root_span:
+        summary = finalize_qc_trace_verdict(
+            root_span,
+            stage_outcomes={
+                "2. Normalize & Understand Question": direct_diag,
+                "4. Generate Answer & Tools": {"status": "error", "diagnosis": nested_diag},
+            },
+            retrieval_count=1,
+        )
+
+    serialized = json.dumps(summary)
+    assert "UPSTREAM_TIMEOUT_OR_NETWORK" in serialized
+    assert "LATEX_COMPILE_ERROR" in serialized
+    assert isinstance(summary["stage_outcomes"]["2. Normalize & Understand Question"], dict)
+    assert isinstance(summary["stage_outcomes"]["4. Generate Answer & Tools"]["diagnosis"], dict)
+    raw_output = fake_client.spans[0].updates[-1]["output"]
+    assert isinstance(raw_output["stage_outcomes"]["2. Normalize & Understand Question"], dict)
+    assert isinstance(raw_output["stage_outcomes"]["4. Generate Answer & Tools"]["diagnosis"], dict)

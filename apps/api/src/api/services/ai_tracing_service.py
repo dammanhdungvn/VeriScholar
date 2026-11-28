@@ -2636,7 +2636,11 @@ def _build_diagnosis_from_stage_outcomes(
         if (
             verdict_up == "FAIL"
             or status_low in {"error", "fail", "failed"}
-            or (has_explicit_cat and verdict_up != "WARN_DEGRADED" and status_low != "warning")
+            or (
+                has_explicit_cat
+                and verdict_up not in {"WARN_DEGRADED", "WARN"}
+                and status_low not in {"warning", "warn", "degraded"}
+            )
         ):
             if has_explicit_cat and specific_fail is None:
                 specific_fail = QCErrorDiagnosis(
@@ -2663,7 +2667,11 @@ def _build_diagnosis_from_stage_outcomes(
                 )
             elif generic_fail_stage is None:
                 generic_fail_stage = stage
-        elif verdict_up == "WARN_DEGRADED" or status_low in {"warning", "warn", "degraded"}:
+        elif verdict_up in {"WARN_DEGRADED", "WARN"} or status_low in {
+            "warning",
+            "warn",
+            "degraded",
+        }:
             if has_explicit_cat and specific_warn is None:
                 specific_warn = QCErrorDiagnosis(
                     qc_verdict="WARN_DEGRADED",
@@ -2691,6 +2699,24 @@ def _build_diagnosis_from_stage_outcomes(
                 generic_warn_stage = stage
 
     return specific_fail, specific_warn, generic_fail_stage, generic_warn_stage, stage3_skipped
+
+
+def _serialize_stage_outcomes(stage_outcomes: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Convert any QCErrorDiagnosis entries inside stage_outcomes into JSON-safe dicts."""
+    if not stage_outcomes:
+        return {}
+    serialized: dict[str, Any] = {}
+    for stage, outcome in stage_outcomes.items():
+        if isinstance(outcome, QCErrorDiagnosis):
+            serialized[str(stage)] = outcome.to_metadata()
+        elif isinstance(outcome, Mapping):
+            norm_outcome = dict(outcome)
+            if isinstance(norm_outcome.get("diagnosis"), QCErrorDiagnosis):
+                norm_outcome["diagnosis"] = norm_outcome["diagnosis"].to_metadata()
+            serialized[str(stage)] = norm_outcome
+        else:
+            serialized[str(stage)] = outcome
+    return serialized
 
 
 def finalize_qc_trace_verdict(
@@ -2829,7 +2855,7 @@ def finalize_qc_trace_verdict(
         "memory_retained": memory_retained,
         "tool_error_count": tool_error_count,
         "abstained_cleanly": abstained_cleanly,
-        "stage_outcomes": dict(stage_outcomes or {}),
+        "stage_outcomes": _serialize_stage_outcomes(stage_outcomes),
     }
     if clean_preview is not None:
         summary["answer_preview"] = clean_preview
