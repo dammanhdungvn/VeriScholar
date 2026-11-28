@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 
 import structlog
 from api.agents.graph_agent import GraphAgent
+from api.core.config import resolve_openai_model, settings
 from api.db.models.document import DocumentModel
 from api.db.models.folder import FolderModel
 from api.db.models.graph import GraphEdgeModel, GraphNodeModel
@@ -36,7 +37,24 @@ from api.schemas.library import (
     LibraryGraphResponseData,
     LibraryGraphResponseEnvelope,
 )
-from api.services.ai_tracing_service import AITracingService, resolve_active_trace_id
+from api.services.ai_tracing_service import (
+    QC_STAGE_1_LOAD_MEMORY,
+    QC_STAGE_2_NORMALIZE_QUESTION,
+    QC_STAGE_3_RETRIEVE_EVIDENCE,
+    QC_STAGE_4_GENERATE_ANSWER,
+    QC_STAGE_5_VERIFY_AND_SAVE,
+    AITracingService,
+    build_trace_tags,
+    classify_ai_pipeline_error,
+    finalize_qc_trace_verdict,
+    resolve_active_trace_id,
+)
+from api.services.conversation_memory_service import (
+    SHORT_TERM_TURNS,
+    ConversationMemoryService,
+    MemoryContextBundle,
+    TurnPair,
+)
 from api.services.feedback_service import (
     FeedbackContextPayload,
     FeedbackService,
@@ -759,7 +777,7 @@ class GraphChatStreamRequest(BaseModel):
         default=None, description="Optional ID of existing graph chat thread."
     )
     model: str | None = Field(
-        default=None, description="Model identifier override (e.g. 'gpt-4o')."
+        default=None, description="Model identifier override (e.g. 'gpt-6-luna')."
     )
     reasoning_effort: str | None = Field(
         default=None, description="Reasoning effort override ('low', 'medium', 'high')."
@@ -1158,40 +1176,47 @@ async def stream_graph_chat(
         for item in (request.history or [])
         if isinstance(item, dict) and item.get("content") is not None
     ]
-    if request.thread_id is not None and not hydrated_history and not is_mock:
-        hist_stmt = (
+    all_prior_msgs_raw: list[Any] = []
+    if request.thread_id is not None and not is_mock:
+        all_hist_stmt = (
             select(GraphMessageModel)
             .where(
                 GraphMessageModel.user_id == current_user.id,
                 GraphMessageModel.thread_id == thread.id,
                 GraphMessageModel.role.in_(("user", "assistant")),
             )
-            .order_by(GraphMessageModel.created_at.desc(), GraphMessageModel.id.desc())
-            .limit(12)
+            .order_by(GraphMessageModel.created_at.asc(), GraphMessageModel.id.asc())
         )
-        hist_rows = list((await db.execute(hist_stmt)).scalars().all())
-        hist_rows.reverse()
-        hydrated_history = [
-            {
-                "role": row.role,
-                "content": format_history_turn_content(
-                    row.content,
-                    quotes_metadata=getattr(row, "quotes_metadata", None),
-                    attachments_metadata=getattr(row, "attachments_metadata", None),
-                ),
-            }
-            for row in hist_rows
-            if row.content is not None
-        ]
+        all_prior_msgs_raw = list((await db.execute(all_hist_stmt)).scalars().all())
+        if not hydrated_history:
+            recent_rows = all_prior_msgs_raw[-12:]
+            hydrated_history = [
+                {
+                    "role": row.role,
+                    "content": format_history_turn_content(
+                        row.content,
+                        quotes_metadata=getattr(row, "quotes_metadata", None),
+                        attachments_metadata=getattr(row, "attachments_metadata", None),
+                    ),
+                }
+                for row in recent_rows
+                if row.content is not None
+            ]
 
-    agent = GraphAgent(
-        graph_rag_service=graph_rag_service,
-        model=request.model,
-        reasoning_effort=request.reasoning_effort,
-        max_react_turns=8,
+    active_tracing = (
+        ai_tracing or getattr(graph_rag_service, "ai_tracing", None) or get_ai_tracing_service()
     )
+    canonical_model = resolve_openai_model(request.model)
+    agent_init_kwargs: dict[str, Any] = {
+        "graph_rag_service": graph_rag_service,
+        "model": request.model,
+        "reasoning_effort": request.reasoning_effort,
+        "max_react_turns": 8,
+    }
+    if "ai_tracing" in inspect.signature(GraphAgent.__init__).parameters:
+        agent_init_kwargs["ai_tracing"] = active_tracing
+    agent = GraphAgent(**agent_init_kwargs)
     retry_directive = build_retry_system_directive(request.feedback_context)
-    active_tracing = ai_tracing or getattr(graph_rag_service, "ai_tracing", None)
 
     async def sse_stream():
         # Emit event: thread first
@@ -1206,6 +1231,7 @@ async def stream_graph_chat(
         assistant_msg_id = uuid4()
         persisted = False
         persisted_ok = False
+        stream_failed = False
 
         reasoning_tokens: list[str] = []
         content_tokens: list[str] = []
@@ -1226,29 +1252,28 @@ async def stream_graph_chat(
             list(attachments_metadata) if attachments_metadata else None
         )
 
-        trace_span = None
-        entered_trace_span = False
-        if active_tracing is not None and callable(getattr(active_tracing, "trace", None)):
-            try:
-                trace_span = active_tracing.trace(
-                    name="graph_chat",
-                    session_id=thread.id,
-                    user_id=current_user.id,
-                    metadata={
-                        "workspace_type": "graph",
-                        "folder_id": str(effective_folder_id) if effective_folder_id else None,
-                    },
-                    input=request.message,
-                )
-                if trace_span is not None and hasattr(trace_span, "__enter__"):
-                    trace_span.__enter__()
-                    entered_trace_span = True
-            except Exception as trace_exc:
-                logger.debug("graph_chat_trace_enter_failed", error=str(trace_exc))
-                trace_span = None
-                entered_trace_span = False
+        memory_svc = ConversationMemoryService(ai_tracing=active_tracing)
+        stage_outcomes: dict[str, Any] = {}
+        current_stage = QC_STAGE_1_LOAD_MEMORY
+        retrieval_count = 0
+        tool_error_count = 0
+        memory_retained: bool | None = None
+        abstained_cleanly = False
+        stage3_nodes: list[dict[str, Any]] = []
+        stage3_evidence: list[dict[str, Any]] = []
+        scoped_folder_ids: list[UUID] | None = (
+            [effective_folder_id] if effective_folder_id is not None else None
+        )
+        all_prior_turns: list[TurnPair] = []
+        memory_bundle = MemoryContextBundle(
+            memory_mode="first_turn",
+            short_term_turns=[],
+            short_term_preview=[],
+            long_term_digest=None,
+            long_term_digest_used=False,
+        )
 
-        async def _persist_turn() -> bool:
+        async def _persist_turn(trace_span_obj: Any = None) -> bool:
             nonlocal persisted, persisted_ok, follow_up_suggestions, persisted_attachments_metadata
             if persisted:
                 return persisted_ok
@@ -1273,7 +1298,7 @@ async def stream_graph_chat(
             persisted_attachments_metadata = updated_attachments_metadata
             active_trace_id = resolve_active_trace_id(
                 ai_tracing=active_tracing,
-                span=trace_span,
+                span=trace_span_obj,
             )
             turn_ts = datetime.now(UTC)
             user_msg = GraphMessageModel(
@@ -1363,71 +1388,551 @@ async def stream_graph_chat(
                 persisted_ok = False
                 return False
 
-        try:
-            async for ev in agent.stream_chat(
-                user_id=current_user.id,
-                message=request.message,
-                conversation_history=hydrated_history,
-                folder_id=effective_folder_id,
-                model=request.model,
-                reasoning_effort=request.reasoning_effort,
-                db=db,
-                retry_directive=retry_directive,
-                current_turn_images=current_turn_images or None,
-                quotes=requested_quotes or None,
-            ):
-                ev_name = ev.get("event") or ev.get("type", "message")
-                ev_data = ev.get("data", {})
-                if ev_name == "reasoning":
-                    rc = ev_data.get("content") or ""
-                    if rc:
-                        reasoning_tokens.append(str(rc))
-                elif ev_name == "reasoning_done":
-                    dur = ev_data.get("duration_seconds")
-                    if isinstance(dur, (int, float)):
-                        thought_duration_seconds = round(
-                            (thought_duration_seconds or 0.0) + float(dur), 2
-                        )
-                elif ev_name == "timeline_item":
-                    if ev_data.get("status") in ("done", "error"):
-                        it_id = ev_data.get("id")
-                        existing_idx = next(
-                            (i for i, x in enumerate(timeline_events) if x.get("id") == it_id),
-                            None,
-                        )
-                        if existing_idx is not None:
-                            timeline_events[existing_idx] = ev_data
-                        else:
-                            timeline_events.append(ev_data)
-                elif ev_name == "delta":
-                    dc = ev_data.get("content") or ""
-                    if dc:
-                        content_tokens.append(str(dc))
-                elif ev_name == "done":
-                    final_answer = ev_data.get("answer")
-                    if ev_data.get("reasoning_trace") and not reasoning_tokens:
-                        reasoning_tokens.append(str(ev_data["reasoning_trace"]))
-                    tl_done = ev_data.get("timeline_events")
-                    if isinstance(tl_done, list) and tl_done:
-                        timeline_events = list(tl_done)
-                    if isinstance(ev_data.get("thought_duration_seconds"), (int, float)):
-                        thought_duration_seconds = float(ev_data["thought_duration_seconds"])
-                    if isinstance(ev_data.get("worked_seconds"), (int, float)):
-                        worked_seconds = float(ev_data["worked_seconds"])
-                    raw_attrs = ev_data.get("source_attributions")
-                    if isinstance(raw_attrs, list) and raw_attrs:
-                        source_attributions = list(raw_attrs)
-                    elif tool_observations:
-                        from api.services.source_attribution_helper import (
-                            extract_graph_attributions,
-                        )
+        with active_tracing.trace(
+            name="graph.assistant.turn",
+            session_id=str(thread.id),
+            user_id=current_user.id,
+            metadata={
+                "workspace": "graph",
+                "workspace_type": "graph",
+                "thread_id": str(thread.id),
+                "folder_id": str(effective_folder_id) if effective_folder_id else None,
+                "model": canonical_model,
+                "reasoning_effort": request.reasoning_effort or "medium",
+            },
+            tags=build_trace_tags(workspace="graph", model=canonical_model),
+            input=request.message,
+        ) as trace_span:
+            try:
+                # Stage 1: Load Memory (Short & Long Term)
+                current_stage = QC_STAGE_1_LOAD_MEMORY
+                with active_tracing.span(
+                    name=QC_STAGE_1_LOAD_MEMORY,
+                    input={
+                        "thread_id": str(thread.id),
+                        "folder_id": str(effective_folder_id) if effective_folder_id else None,
+                    },
+                    as_type="span",
+                ) as stage1_span:
+                    pending_q: str | None = None
+                    if all_prior_msgs_raw:
+                        for row in all_prior_msgs_raw:
+                            if row.role == "user":
+                                if pending_q is not None:
+                                    all_prior_turns.append(
+                                        TurnPair(
+                                            question=pending_q,
+                                            answer="",
+                                            turn_number=len(all_prior_turns) + 1,
+                                        )
+                                    )
+                                pending_q = row.content or ""
+                            elif row.role == "assistant":
+                                all_prior_turns.append(
+                                    TurnPair(
+                                        question=pending_q or "",
+                                        answer=row.content or "",
+                                        turn_number=len(all_prior_turns) + 1,
+                                    )
+                                )
+                                pending_q = None
+                        if pending_q is not None:
+                            all_prior_turns.append(
+                                TurnPair(
+                                    question=pending_q,
+                                    answer="",
+                                    turn_number=len(all_prior_turns) + 1,
+                                )
+                            )
+                    elif hydrated_history:
+                        for msg_item in hydrated_history:
+                            role = msg_item.get("role")
+                            content = str(msg_item.get("content") or "")
+                            if role == "user":
+                                if pending_q is not None:
+                                    all_prior_turns.append(
+                                        TurnPair(
+                                            question=pending_q,
+                                            answer="",
+                                            turn_number=len(all_prior_turns) + 1,
+                                        )
+                                    )
+                                pending_q = content
+                            elif role == "assistant":
+                                all_prior_turns.append(
+                                    TurnPair(
+                                        question=pending_q or "",
+                                        answer=content,
+                                        turn_number=len(all_prior_turns) + 1,
+                                    )
+                                )
+                                pending_q = None
+                        if pending_q is not None:
+                            all_prior_turns.append(
+                                TurnPair(
+                                    question=pending_q,
+                                    answer="",
+                                    turn_number=len(all_prior_turns) + 1,
+                                )
+                            )
 
-                        source_attributions = extract_graph_attributions(tool_observations)
-                    raw_followups = ev_data.get("follow_up_suggestions")
-                    if isinstance(raw_followups, list) and raw_followups:
-                        follow_up_suggestions = list(raw_followups)
-                    persist_ok = await _persist_turn()
-                    ev_data = dict(ev_data)
+                    if not is_mock:
+                        memory_bundle = await memory_svc.load_turn_memory(
+                            db,
+                            workspace="graph",
+                            thread_id=thread.id,
+                            all_prior_turns=all_prior_turns,
+                            workspace_anchors_count=1 if effective_folder_id else 0,
+                        )
+                    stage1_span.set_metadata(
+                        {
+                            "memory_mode": memory_bundle.memory_mode,
+                            "turn_number": len(all_prior_turns) + 1,
+                            "thread_id": str(thread.id),
+                        }
+                    )
+                    stage1_span.set_output(
+                        {
+                            "memory_mode": memory_bundle.memory_mode,
+                            "short_term_turns": len(memory_bundle.short_term_turns),
+                            "long_term_digest_used": memory_bundle.long_term_digest_used,
+                            "total_prior_turns": len(all_prior_turns),
+                        }
+                    )
+                    stage_outcomes[QC_STAGE_1_LOAD_MEMORY] = {
+                        "status": "ok",
+                        "memory_mode": memory_bundle.memory_mode,
+                        "long_term_digest_used": memory_bundle.long_term_digest_used,
+                    }
+
+                # Stage 2: Normalize & Understand Question
+                current_stage = QC_STAGE_2_NORMALIZE_QUESTION
+                with active_tracing.span(
+                    name=QC_STAGE_2_NORMALIZE_QUESTION,
+                    input={
+                        "message": request.message,
+                        "folder_id": str(effective_folder_id) if effective_folder_id else None,
+                    },
+                    as_type="span",
+                ) as stage2_span:
+                    normalized_query = " ".join((request.message or "").split()).strip()
+                    if effective_folder_id is not None and not is_mock:
+                        from api.services.folder_service import get_descendant_folder_ids
+
+                        try:
+                            scoped_folder_ids = list(
+                                await get_descendant_folder_ids(
+                                    db,
+                                    current_user.id,
+                                    effective_folder_id,
+                                    include_subfolders=True,
+                                )
+                            )
+                        except Exception:
+                            scoped_folder_ids = [effective_folder_id]
+                    stage2_span.set_output(
+                        {
+                            "normalized_query": normalized_query,
+                            "model": canonical_model,
+                            "reasoning_effort": request.reasoning_effort or "medium",
+                            "scoped_folders_count": (
+                                len(scoped_folder_ids) if scoped_folder_ids else 0
+                            ),
+                            "has_quotes": bool(requested_quotes),
+                            "images_count": len(current_turn_images),
+                        }
+                    )
+                    stage_outcomes[QC_STAGE_2_NORMALIZE_QUESTION] = {"status": "ok"}
+
+                # Stage 3: Retrieve Evidence
+                current_stage = QC_STAGE_3_RETRIEVE_EVIDENCE
+                with active_tracing.retriever(
+                    name=QC_STAGE_3_RETRIEVE_EVIDENCE,
+                    input={
+                        "query": normalized_query,
+                        "folder_id": str(effective_folder_id) if effective_folder_id else None,
+                    },
+                ) as stage3_span:
+                    if (
+                        graph_rag_service is not None
+                        and not is_mock
+                        and not isinstance(graph_rag_service, (Mock, MagicMock))
+                        and hasattr(graph_rag_service, "query_graph")
+                    ):
+                        try:
+                            stage3_res = await graph_rag_service.query_graph(
+                                db=db,
+                                user_id=current_user.id,
+                                query=normalized_query or request.message,
+                                mode="hybrid",
+                                folder_id=effective_folder_id,
+                                top_k=8,
+                                model=canonical_model,
+                                reasoning_effort=request.reasoning_effort,
+                                synthesize=False,
+                            )
+                            sub = (
+                                stage3_res.get("subgraph") if isinstance(stage3_res, dict) else {}
+                            ) or {}
+                            stage3_nodes = list(sub.get("nodes") or [])
+                            ev_from_res = (
+                                stage3_res.get("evidence_chunks")
+                                if isinstance(stage3_res, dict)
+                                else None
+                            )
+                            stage3_evidence = list(ev_from_res or sub.get("evidence") or [])
+                            retrieval_count = len(stage3_nodes) + len(stage3_evidence)
+                        except Exception as ret_exc:
+                            logger.warning("graph_stage3_preretrival_failed", error=str(ret_exc))
+                    stage3_span.set_output(
+                        {
+                            "nodes_count": len(stage3_nodes),
+                            "evidence_count": len(stage3_evidence),
+                            "is_mock": is_mock,
+                        }
+                    )
+                    stage_outcomes[QC_STAGE_3_RETRIEVE_EVIDENCE] = {
+                        "status": "ok" if retrieval_count > 0 else "pending_agent_tools",
+                        "nodes_count": len(stage3_nodes),
+                        "evidence_count": len(stage3_evidence),
+                    }
+
+                # Stage 4: Generate Answer & Tools
+                current_stage = QC_STAGE_4_GENERATE_ANSWER
+                deferred_done_event: tuple[str, dict[str, Any]] | None = None
+                with active_tracing.span(
+                    name=QC_STAGE_4_GENERATE_ANSWER,
+                    input={
+                        "model": canonical_model,
+                        "memory_mode": memory_bundle.memory_mode,
+                    },
+                    as_type="span",
+                ) as stage4_span:
+                    try:
+                        stream_kwargs: dict[str, Any] = {
+                            "user_id": current_user.id,
+                            "message": request.message,
+                            "conversation_history": hydrated_history,
+                            "folder_id": effective_folder_id,
+                            "model": request.model,
+                            "reasoning_effort": request.reasoning_effort,
+                            "db": db,
+                            "retry_directive": retry_directive,
+                            "current_turn_images": current_turn_images or None,
+                            "quotes": requested_quotes or None,
+                        }
+                        stream_sig = inspect.signature(agent.stream_chat)
+                        if "memory_bundle" in stream_sig.parameters or any(
+                            p.kind == inspect.Parameter.VAR_KEYWORD
+                            for p in stream_sig.parameters.values()
+                        ):
+                            stream_kwargs["memory_bundle"] = memory_bundle
+
+                        async for ev in agent.stream_chat(**stream_kwargs):
+                            ev_name = ev.get("event") or ev.get("type", "message")
+                            ev_data = ev.get("data", {})
+                            if ev_name == "reasoning":
+                                rc = ev_data.get("content") or ""
+                                if rc:
+                                    reasoning_tokens.append(str(rc))
+                            elif ev_name == "reasoning_done":
+                                dur = ev_data.get("duration_seconds")
+                                if isinstance(dur, (int, float)):
+                                    thought_duration_seconds = round(
+                                        (thought_duration_seconds or 0.0) + float(dur), 2
+                                    )
+                            elif ev_name == "timeline_item":
+                                if ev_data.get("status") in ("done", "error"):
+                                    it_id = ev_data.get("id")
+                                    existing_idx = next(
+                                        (
+                                            i
+                                            for i, x in enumerate(timeline_events)
+                                            if x.get("id") == it_id
+                                        ),
+                                        None,
+                                    )
+                                    if existing_idx is not None:
+                                        timeline_events[existing_idx] = ev_data
+                                    else:
+                                        timeline_events.append(ev_data)
+                            elif ev_name == "delta":
+                                dc = ev_data.get("content") or ""
+                                if dc:
+                                    content_tokens.append(str(dc))
+                            elif ev_name == "done":
+                                final_answer = ev_data.get("answer")
+                                if ev_data.get("reasoning_trace") and not reasoning_tokens:
+                                    reasoning_tokens.append(str(ev_data["reasoning_trace"]))
+                                tl_done = ev_data.get("timeline_events")
+                                if isinstance(tl_done, list) and tl_done:
+                                    timeline_events = list(tl_done)
+                                td_sec = ev_data.get("thought_duration_seconds")
+                                if isinstance(td_sec, (int, float)):
+                                    thought_duration_seconds = float(td_sec)
+                                if isinstance(ev_data.get("worked_seconds"), (int, float)):
+                                    worked_seconds = float(ev_data["worked_seconds"])
+                                raw_attrs = ev_data.get("source_attributions")
+                                if isinstance(raw_attrs, list) and raw_attrs:
+                                    source_attributions = list(raw_attrs)
+                                elif tool_observations:
+                                    from api.services.source_attribution_helper import (
+                                        extract_graph_attributions,
+                                    )
+
+                                    source_attributions = extract_graph_attributions(
+                                        tool_observations
+                                    )
+                                raw_followups = ev_data.get("follow_up_suggestions")
+                                if isinstance(raw_followups, list) and raw_followups:
+                                    follow_up_suggestions = list(raw_followups)
+                                deferred_done_event = (ev_name, dict(ev_data))
+                                continue
+                            elif ev_name == "tool_call":
+                                tool_calls.append(ev_data)
+                            elif ev_name == "graph_spotlight":
+                                spotlight_events.append(ev_data)
+                            elif ev_name == "observation":
+                                obs_name = ev_data.get("name", "")
+                                obs_res = ev_data.get("result")
+                                tool_observations.append({"name": obs_name, "result": obs_res})
+                                if isinstance(obs_res, dict) and obs_res.get("status") == "error":
+                                    tool_error_count += 1
+                                if obs_name in ("search_academic_web_arxiv", "search_arxiv"):
+                                    if (
+                                        isinstance(obs_res, dict)
+                                        and "papers" in obs_res
+                                        and isinstance(obs_res["papers"], list)
+                                    ):
+                                        arxiv_candidates.extend(obs_res["papers"])
+                                    elif isinstance(obs_res, list):
+                                        arxiv_candidates.extend(obs_res)
+                                    elif obs_res:
+                                        arxiv_candidates.append(obs_res)
+
+                            serialized = json.dumps(ev_data, ensure_ascii=False, default=str)
+                            yield f"event: {ev_name}\ndata: {serialized}\n\n"
+
+                        ans_text = "".join(content_tokens).strip() or final_answer or ""
+                        stage4_span.set_output(
+                            {
+                                "answer_chars": len(ans_text),
+                                "tool_calls_count": len(tool_calls),
+                                "tool_error_count": tool_error_count,
+                            }
+                        )
+                        stage_outcomes[QC_STAGE_4_GENERATE_ANSWER] = {
+                            "status": "ok" if tool_error_count == 0 else "error",
+                            "model": canonical_model,
+                            "tool_error_count": tool_error_count,
+                        }
+                    except Exception as stage4_exc:
+                        diag = classify_ai_pipeline_error(
+                            stage4_exc,
+                            stage=QC_STAGE_4_GENERATE_ANSWER,
+                            component="GraphAgent.stream_chat",
+                        )
+                        stage4_span.record_qc_failure(diag)
+                        stage_outcomes[QC_STAGE_4_GENERATE_ANSWER] = diag
+                        raise
+
+                # Stage 5: Verify Quality & Save Memory
+                current_stage = QC_STAGE_5_VERIFY_AND_SAVE
+                with active_tracing.span(
+                    name=QC_STAGE_5_VERIFY_AND_SAVE,
+                    input={
+                        "thread_id": str(thread.id),
+                        "folder_id": str(effective_folder_id) if effective_folder_id else None,
+                    },
+                    as_type="span",
+                ) as stage5_span:
+                    persist_ok = await _persist_turn(trace_span)
+                    buffered_content = (
+                        "".join(content_tokens).strip() or final_answer or "Hoàn thành."
+                    )
+
+                    # Tally total retrieval hits across Stage 3 + Stage 4 graph/arxiv tools
+                    tool_nodes: list[dict[str, Any]] = []
+                    tool_evidence: list[dict[str, Any]] = []
+                    for obs in tool_observations:
+                        obs_res = obs.get("result")
+                        if not isinstance(obs_res, dict):
+                            continue
+                        raw_sub = obs_res.get("subgraph")
+                        sub = raw_sub if isinstance(raw_sub, dict) else {}
+                        for n in obs_res.get("nodes") or sub.get("nodes") or []:
+                            if isinstance(n, dict):
+                                tool_nodes.append(n)
+                        for ev_item in obs_res.get("evidence_chunks") or sub.get("evidence") or []:
+                            if isinstance(ev_item, dict):
+                                tool_evidence.append(ev_item)
+                        for p in obs_res.get("papers") or []:
+                            if isinstance(p, dict):
+                                tool_nodes.append(p)
+                    total_hits = (
+                        len(stage3_nodes)
+                        + len(stage3_evidence)
+                        + len(tool_nodes)
+                        + len(tool_evidence)
+                    )
+                    retrieval_count = max(retrieval_count, total_hits)
+                    if retrieval_count == 0 and any(
+                        phrase in buffered_content.lower()
+                        for phrase in (
+                            "no matching papers found",
+                            "không tìm thấy",
+                            "empty",
+                            "insufficient",
+                        )
+                    ):
+                        abstained_cleanly = True
+
+                    if (
+                        stage_outcomes.get(QC_STAGE_3_RETRIEVE_EVIDENCE, {}).get("status")
+                        == "pending_agent_tools"
+                    ):
+                        stage_outcomes[QC_STAGE_3_RETRIEVE_EVIDENCE] = {
+                            "status": "ok" if retrieval_count > 0 else "warning",
+                            "nodes_count": len(stage3_nodes) + len(tool_nodes),
+                            "evidence_count": len(stage3_evidence) + len(tool_evidence),
+                        }
+
+                    # FOLDER_ISOLATION_LEAK audit when folder_id is scoped
+                    isolated_cross_folder_count = 0
+                    if effective_folder_id is not None:
+                        allowed_folder_strs = {
+                            str(fid) for fid in (scoped_folder_ids or [effective_folder_id])
+                        }
+                        candidate_doc_ids: set[UUID] = set()
+                        for item in [*stage3_nodes, *stage3_evidence, *tool_nodes, *tool_evidence]:
+                            if not isinstance(item, dict):
+                                continue
+                            item_meta = (
+                                item.get("metadata")
+                                if isinstance(item.get("metadata"), dict)
+                                else {}
+                            )
+                            explicit_fid = item.get("folder_id") or item_meta.get("folder_id")
+                            if (
+                                explicit_fid is not None
+                                and str(explicit_fid) not in allowed_folder_strs
+                            ):
+                                isolated_cross_folder_count += 1
+                            raw_doc_id = (
+                                item.get("document_id")
+                                or item.get("paper_id")
+                                or item_meta.get("document_id")
+                                or item_meta.get("paper_id")
+                            )
+                            if raw_doc_id:
+                                try:
+                                    candidate_doc_ids.add(UUID(str(raw_doc_id)))
+                                except ValueError:
+                                    pass
+                        if candidate_doc_ids and not is_mock:
+                            doc_scope_stmt = select(
+                                DocumentModel.id, DocumentModel.folder_id
+                            ).where(DocumentModel.id.in_(list(candidate_doc_ids)))
+                            doc_scope_rows = (await db.execute(doc_scope_stmt)).all()
+                            for _, doc_fid in doc_scope_rows:
+                                if doc_fid is None or str(doc_fid) not in allowed_folder_strs:
+                                    isolated_cross_folder_count += 1
+
+                    memory_compacted = False
+                    all_turns_after = [
+                        *all_prior_turns,
+                        TurnPair(
+                            question=request.message,
+                            answer=buffered_content,
+                            turn_number=len(all_prior_turns) + 1,
+                        ),
+                    ]
+                    if not is_mock:
+                        try:
+                            from api.adapters.mock_llm import (
+                                resolve_openai_key_for_user,
+                                should_use_mock_llm,
+                            )
+                            from api.services.openai_client_factory import (
+                                create_async_openai_client,
+                            )
+
+                            compaction_client: Any = getattr(
+                                graph_rag_service, "openai_client", None
+                            )
+                            if compaction_client is None:
+                                eff_key = await resolve_openai_key_for_user(
+                                    user_id=current_user.id, db=db
+                                )
+                                if (
+                                    eff_key
+                                    and not should_use_mock_llm(eff_key)
+                                    and not str(eff_key).startswith("sk-mock")
+                                ):
+                                    compaction_client = create_async_openai_client(
+                                        api_key=str(eff_key or ""),
+                                        base_url=getattr(settings, "OPENAI_BASE_URL", None),
+                                    )
+                            memory_compacted = await memory_svc.refresh_long_term_memory_if_needed(
+                                db,
+                                workspace="graph",
+                                thread_id=thread.id,
+                                all_turns=all_turns_after,
+                                openai_client=compaction_client,
+                                model=canonical_model,
+                                trace_span=trace_span,
+                            )
+                        except Exception as comp_err:
+                            logger.warning("graph_memory_compaction_failed", error=str(comp_err))
+
+                    if len(all_turns_after) > SHORT_TERM_TURNS:
+                        memory_retained = bool(
+                            memory_compacted or memory_bundle.long_term_digest_used
+                        )
+                    else:
+                        memory_retained = True
+
+                    if isolated_cross_folder_count > 0:
+                        stage_outcomes[QC_STAGE_5_VERIFY_AND_SAVE] = {
+                            "status": "error",
+                            "folder_isolation_ok": False,
+                            "isolated_cross_folder_count": isolated_cross_folder_count,
+                            "qc_failure_location": f"{QC_STAGE_5_VERIFY_AND_SAVE} -> scope_guard",
+                            "qc_human_diagnosis": (
+                                f"Scope leak detected: {isolated_cross_folder_count} retrieved "
+                                f"entity/chunk(s) outside active folder {effective_folder_id}."
+                            ),
+                        }
+                    else:
+                        stage_outcomes[QC_STAGE_5_VERIFY_AND_SAVE] = {
+                            "status": "ok",
+                            "persisted": persist_ok,
+                            "folder_isolation_ok": True,
+                            "memory_compacted": memory_compacted,
+                            "memory_retained": memory_retained,
+                        }
+                    stage5_span.set_output(
+                        {
+                            "persisted": persist_ok,
+                            "isolated_cross_folder_count": isolated_cross_folder_count,
+                            "memory_compacted": memory_compacted,
+                            "memory_retained": memory_retained,
+                            "retrieval_count": retrieval_count,
+                        }
+                    )
+
+                finalize_qc_trace_verdict(
+                    trace_span,
+                    stage_outcomes=stage_outcomes,
+                    retrieval_count=retrieval_count,
+                    memory_retained=memory_retained,
+                    tool_error_count=tool_error_count,
+                    abstained_cleanly=abstained_cleanly,
+                    answer_preview=buffered_content[:300],
+                )
+
+                if deferred_done_event is not None:
+                    ev_name, ev_data = deferred_done_event
                     if source_attributions and not ev_data.get("source_attributions"):
                         ev_data["source_attributions"] = source_attributions
                     if follow_up_suggestions:
@@ -1438,40 +1943,39 @@ async def stream_graph_chat(
                         ev_data["message_id"] = str(assistant_msg_id)
                     ev_data["thread_id"] = str(thread.id)
                     ev_data["thread_title"] = thread.title
-                elif ev_name == "tool_call":
-                    tool_calls.append(ev_data)
-                elif ev_name == "graph_spotlight":
-                    spotlight_events.append(ev_data)
-                elif ev_name == "observation":
-                    tool_observations.append(
-                        {"name": ev_data.get("name", ""), "result": ev_data.get("result")}
+                    serialized = json.dumps(ev_data, ensure_ascii=False, default=str)
+                    yield f"event: {ev_name}\ndata: {serialized}\n\n"
+            except Exception as exc:
+                stream_failed = True
+                if not is_mock and hasattr(db, "rollback"):
+                    try:
+                        await db.rollback()
+                    except Exception:
+                        pass
+                if current_stage not in stage_outcomes or not hasattr(
+                    stage_outcomes.get(current_stage), "qc_error_category"
+                ):
+                    diag = classify_ai_pipeline_error(
+                        exc,
+                        stage=current_stage,
+                        component="library.stream_graph_chat",
                     )
-                    if ev_data.get("name") in ("search_academic_web_arxiv", "search_arxiv"):
-                        res = ev_data.get("result")
-                        if (
-                            isinstance(res, dict)
-                            and "papers" in res
-                            and isinstance(res["papers"], list)
-                        ):
-                            arxiv_candidates.extend(res["papers"])
-                        elif isinstance(res, list):
-                            arxiv_candidates.extend(res)
-                        elif res:
-                            arxiv_candidates.append(res)
-
-                serialized = json.dumps(ev_data, ensure_ascii=False, default=str)
-                yield f"event: {ev_name}\ndata: {serialized}\n\n"
-        except Exception as exc:
-            logger.error("graph_chat_stream_error", error=str(exc))
-            err_data = json.dumps({"error": str(exc), "status": "failed"}, ensure_ascii=False)
-            yield f"event: error\ndata: {err_data}\n\n"
-        finally:
-            await _persist_turn()
-            if entered_trace_span and trace_span is not None:
-                try:
-                    trace_span.__exit__(None, None, None)
-                except Exception as exit_exc:
-                    logger.debug("graph_chat_trace_exit_failed", error=str(exit_exc))
+                    stage_outcomes[current_stage] = diag
+                    trace_span.record_qc_failure(diag)
+                finalize_qc_trace_verdict(
+                    trace_span,
+                    stage_outcomes=stage_outcomes,
+                    retrieval_count=retrieval_count,
+                    memory_retained=memory_retained,
+                    tool_error_count=tool_error_count,
+                    abstained_cleanly=abstained_cleanly,
+                )
+                logger.error("graph_chat_stream_error", error=str(exc))
+                err_data = json.dumps({"error": str(exc), "status": "failed"}, ensure_ascii=False)
+                yield f"event: error\ndata: {err_data}\n\n"
+            finally:
+                if not stream_failed and not persisted:
+                    await _persist_turn(trace_span)
 
     return StreamingResponse(
         sse_stream(),
