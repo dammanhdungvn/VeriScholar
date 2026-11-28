@@ -254,6 +254,7 @@ async def test_latex_coauthor_agent_persistent_workspace_and_timeline_events(tmp
     mock_span_ctx.__enter__.return_value = mock_span_obj
     mock_span_ctx.__exit__.return_value = False
     mock_tracing.span.return_value = mock_span_ctx
+    mock_tracing.tool.return_value = mock_span_ctx
 
     agent = LatexCoauthorAgent(
         openai_client=mock_client,
@@ -344,8 +345,8 @@ async def test_latex_coauthor_agent_persistent_workspace_and_timeline_events(tmp
     assert created_any, "workspace_sync must report created chapters/ch1.tex"
 
     # 5. Verify tracing called with scrubbed metadata
-    assert mock_tracing.span.called
-    span_calls = mock_tracing.span.call_args_list
+    assert mock_tracing.tool.called or mock_tracing.span.called
+    span_calls = list(mock_tracing.span.call_args_list) + list(mock_tracing.tool.call_args_list)
     span_names = [
         call.kwargs.get("name") or (call.args[0] if call.args else "") for call in span_calls
     ]

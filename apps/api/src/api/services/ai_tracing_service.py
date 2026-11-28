@@ -1934,11 +1934,13 @@ class AITracingService:
                         snippet_chars=self.snippet_chars,
                     )
 
+            # Langfuse score ingestion API requires exactly one of traceId or sessionId.
+            effective_session_id = None if trace_id else (str(session_id) if session_id else None)
             create_kwargs: dict[str, Any] = {
                 "name": name,
                 "value": value,
                 "trace_id": trace_id,
-                "session_id": str(session_id) if session_id else None,
+                "session_id": effective_session_id,
                 "comment": safe_comment,
                 "metadata": safe_metadata,
             }

@@ -1760,6 +1760,10 @@ class SessionChatService:
         )
 
         has_formula = is_formula_query or any(c.get("is_formula") for c in candidate_chunks)
+        represented_docs = len(
+            {str(c.get("document_id") or "") for c in candidate_chunks if c.get("document_id")}
+        )
+        crag_token_budget = 8500 if represented_docs >= 3 else 3500
 
         if tau >= 0.35:
             if has_formula:
@@ -1771,7 +1775,7 @@ class SessionChatService:
                     )
                 )
                 final_chunks = self._merge_and_budget_crag_chunks(
-                    candidate_chunks, adjacent_chunks, max_evidence_tokens=3500
+                    candidate_chunks, adjacent_chunks, max_evidence_tokens=crag_token_budget
                 )
                 return "CORRECT", final_chunks, False
             return "CORRECT", candidate_chunks, False
@@ -1785,7 +1789,7 @@ class SessionChatService:
                 )
             )
             final_chunks = self._merge_and_budget_crag_chunks(
-                candidate_chunks, adjacent_chunks, max_evidence_tokens=3500
+                candidate_chunks, adjacent_chunks, max_evidence_tokens=crag_token_budget
             )
             return "AMBIGUOUS_EXPANDED", final_chunks, False
 
@@ -3349,14 +3353,18 @@ class SessionChatService:
             represented_docs = len(
                 {str(c.get("document_id") or "") for c in selected_chunks if c.get("document_id")}
             )
-            max_cap = max(max_cap, represented_docs)
+            multi_cap = min(25, max(limit or 0, len(target_doc_ids) * 4))
+            max_cap = max(max_cap, represented_docs, multi_cap)
 
-        post_crag_token_budget = 5000
+        post_crag_token_budget = (
+            9000 if len(target_doc_ids) >= 4 else (6500 if len(target_doc_ids) >= 2 else 5000)
+        )
         retained_chunks: list[dict[str, Any]] = []
         retained_citations: list[dict[str, Any]] = []
-        covered_retained_docs: set[str] = set()
+        doc_retained_counts: dict[str, int] = {}
         accumulated_tokens = 0
         multi_doc_pool = len(target_doc_ids) > 1
+        min_doc_quota = 2 if (multi_doc_pool and max_cap >= len(target_doc_ids) * 2) else 1
 
         for idx, chunk in enumerate(selected_chunks):
             if len(retained_chunks) >= max_cap:
@@ -3369,7 +3377,7 @@ class SessionChatService:
                 tok_cnt = int(raw_tok)
             doc_key = str(chunk.get("document_id") or "")
             needs_doc_coverage = bool(
-                multi_doc_pool and doc_key and doc_key not in covered_retained_docs
+                multi_doc_pool and doc_key and doc_retained_counts.get(doc_key, 0) < min_doc_quota
             )
             if (
                 retained_chunks
@@ -3379,7 +3387,7 @@ class SessionChatService:
                 break
             retained_chunks.append(chunk)
             if doc_key:
-                covered_retained_docs.add(doc_key)
+                doc_retained_counts[doc_key] = doc_retained_counts.get(doc_key, 0) + 1
             if idx < len(citations):
                 retained_citations.append(citations[idx])
             accumulated_tokens += tok_cnt
@@ -5154,7 +5162,7 @@ class SessionChatService:
             citations: list[dict[str, Any]] = []
             crag_abstain = False
             retrieval_limit = (
-                max(8, min(12, len(target_doc_ids) * 2)) if len(target_doc_ids) > 1 else 8
+                max(8, min(25, len(target_doc_ids) * 5)) if len(target_doc_ids) > 1 else 8
             )
 
             with self.ai_tracing.retriever(
@@ -5364,6 +5372,11 @@ class SessionChatService:
                                 target_section: str | None = None,
                                 **kwargs: Any,
                             ) -> list[dict[str, Any]]:
+                                agent_limit = (
+                                    max(8, min(20, len(target_doc_ids) * 4))
+                                    if len(target_doc_ids) > 1
+                                    else 8
+                                )
                                 return await self._retrieve_evidence_for_agent(
                                     session_id=session_id,
                                     user_id=user_id,
@@ -5371,7 +5384,7 @@ class SessionChatService:
                                     target_doc_ids=target_doc_ids,
                                     chat_history=chat_history_for_transform,
                                     target_section=target_section,
-                                    limit=8,
+                                    limit=agent_limit,
                                 )
 
                             async def _get_structure_for_agent(

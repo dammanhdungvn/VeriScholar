@@ -782,3 +782,70 @@ def test_get_study_assistant_service_wires_embedding_service() -> None:
     svc = get_study_assistant_service(db=fake_db, embedding_service=fake_embedding)  # type: ignore[arg-type]
     assert svc.db is fake_db
     assert svc.embedding_service is fake_embedding
+
+
+@pytest.mark.asyncio
+async def test_study_assistant_multi_note_synthesis_guarantees_per_document_coverage(
+    db_session: AsyncSession,
+    current_user: UserModel,
+) -> None:
+    """When 5 notes span 5 distinct papers, Layer 2 ensures every paper receives >= 1 passage."""
+    docs: list[DocumentModel] = []
+    notes: list[ResearchNoteModel] = []
+    for idx in range(5):
+        doc = DocumentModel(
+            id=uuid4(),
+            user_id=current_user.id,
+            title=f"Paper {idx + 1}",
+            filename=f"paper_{idx + 1}.pdf",
+            status="ready",
+            content_hash=f"hash_cov_{idx}_{uuid4().hex[:6]}",
+            file_size_bytes=1024,
+            is_persistent=True,
+        )
+        docs.append(doc)
+        db_session.add(doc)
+        await db_session.flush()
+        # Paper 0 has many dense keyword matches; Paper 4 only has 1 subtle match
+        for c_idx in range(3):
+            content = (
+                f"Transformer attention scaling memory tiling paging quantization paper {idx + 1} chunk {c_idx}"
+                if idx == 0
+                else f"Paper {idx + 1} distinct mechanism details chunk {c_idx}"
+            )
+            chunk = DocumentChunkModel(
+                id=uuid4(),
+                user_id=current_user.id,
+                document_id=doc.id,
+                chunk_index=c_idx,
+                page_number=c_idx + 1,
+                content=content,
+                bounding_boxes=[],
+                token_count=16,
+            )
+            db_session.add(chunk)
+        note = ResearchNoteModel(
+            id=uuid4(),
+            user_id=current_user.id,
+            document_id=doc.id,
+            selected_text=f"Key excerpt from Paper {idx + 1}",
+            user_note=f"Transformer attention scaling note {idx + 1}",
+            page_number=1,
+            bounding_boxes=[],
+            tags=["synthesis"],
+            frozen_snapshot={"document_title": doc.title},
+            is_source_detached=False,
+        )
+        notes.append(note)
+        db_session.add(note)
+    await db_session.commit()
+
+    service = StudyAssistantService(db=db_session)
+    context = await service._retrieve_dual_layer_context(
+        db=db_session,
+        user_id=current_user.id,
+        query="Synthesize Transformer attention scaling memory tiling paging quantization",
+        selected_note_ids=[str(n.id) for n in notes],
+    )
+    covered_docs = {str(c["document_id"]) for c in context.chunks}
+    assert len(covered_docs) == 5, f"Expected all 5 papers covered, got {len(covered_docs)}"

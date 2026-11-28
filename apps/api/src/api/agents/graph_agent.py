@@ -345,20 +345,42 @@ class GraphAgent:
             return f"{base}\n\n{retry_directive}"
         return base
 
-    def get_responses_tool_definitions(self) -> list[dict[str, Any]]:
+    _FOLDER_SCOPED_OMITTED_TOOLS: frozenset[str] = frozenset(
+        {"search_academic_web_arxiv", "search_arxiv"}
+    )
+
+    def get_responses_tool_definitions(
+        self, folder_id: UUID | str | None = None
+    ) -> list[dict[str, Any]]:
         """Return OpenAI tool schemas conforming to flat Responses API format."""
+        if folder_id is not None:
+            return [
+                t
+                for t in RESPONSES_GRAPH_TOOLS
+                if t.get("name") not in self._FOLDER_SCOPED_OMITTED_TOOLS
+            ]
         return RESPONSES_GRAPH_TOOLS
 
-    def get_chat_completions_tool_definitions(self) -> list[dict[str, Any]]:
+    def get_chat_completions_tool_definitions(
+        self, folder_id: UUID | str | None = None
+    ) -> list[dict[str, Any]]:
         """Return OpenAI tool schemas conforming to nested Chat Completions format."""
+        if folder_id is not None:
+            return [
+                t
+                for t in CHAT_COMPLETIONS_GRAPH_TOOLS
+                if t.get("function", {}).get("name") not in self._FOLDER_SCOPED_OMITTED_TOOLS
+            ]
         return CHAT_COMPLETIONS_GRAPH_TOOLS
 
-    def get_openai_tool_definitions(self, flat: bool = True) -> list[dict[str, Any]]:
+    def get_openai_tool_definitions(
+        self, flat: bool = True, folder_id: UUID | str | None = None
+    ) -> list[dict[str, Any]]:
         """Return OpenAI tool schemas (flat by default for Responses API)."""
         return (
-            self.get_responses_tool_definitions()
+            self.get_responses_tool_definitions(folder_id=folder_id)
             if flat
-            else self.get_chat_completions_tool_definitions()
+            else self.get_chat_completions_tool_definitions(folder_id=folder_id)
         )
 
     @staticmethod
@@ -390,6 +412,8 @@ class GraphAgent:
             )
 
         norm_nodes: list[dict[str, Any]] = []
+        node_name_by_id: dict[str, str] = {}
+        doc_title_by_id: dict[str, str] = {}
         for n in raw_nodes:
             if not isinstance(n, dict):
                 continue
@@ -418,36 +442,56 @@ class GraphAgent:
                 if extra_key in n and n[extra_key] is not None and extra_key not in norm_meta:
                     norm_meta[extra_key] = n[extra_key]
 
+            node_name = str(n.get("name") or n.get("label") or "")
+            node_id = str(n.get("id") or "")
+            if node_id and node_name:
+                node_name_by_id[node_id] = node_name
+            if str(node_type or "").lower() == "paper" and doc_id and node_name:
+                doc_title_by_id[str(doc_id)] = node_name
+
             entry: dict[str, Any] = {
                 "id": n.get("id"),
                 "document_id": doc_id,
                 "paper_id": paper_id,
                 "type": node_type,
-                "name": n.get("name") or n.get("label") or "",
+                "name": node_name,
                 "role": n.get("role"),
                 "metadata": norm_meta,
             }
+            if n.get("description"):
+                entry["description"] = str(n["description"])[:400]
             norm_nodes.append(entry)
 
         norm_edges: list[dict[str, Any]] = []
         for e in raw_edges:
             if not isinstance(e, dict):
                 continue
-            norm_edges.append(
-                {
-                    "id": e.get("id"),
-                    "source": e.get("source"),
-                    "target": e.get("target"),
-                    "type": e.get("type") or e.get("relation") or e.get("relationship"),
-                }
-            )
+            src_id = str(e.get("source") or "")
+            tgt_id = str(e.get("target") or "")
+            edge_entry: dict[str, Any] = {
+                "id": e.get("id"),
+                "source": e.get("source"),
+                "target": e.get("target"),
+                "type": e.get("type") or e.get("relation") or e.get("relationship"),
+            }
+            if src_id in node_name_by_id:
+                edge_entry["source_name"] = node_name_by_id[src_id]
+            if tgt_id in node_name_by_id:
+                edge_entry["target_name"] = node_name_by_id[tgt_id]
+            norm_edges.append(edge_entry)
 
         norm_evidence: list[dict[str, Any]] = []
-        for ev in raw_evidence[:8]:
+        for ev in raw_evidence[:12]:
             if not isinstance(ev, dict):
                 continue
+            ev_doc_id = ev.get("document_id")
+            ev_doc_title = (
+                ev.get("document_title")
+                or ev.get("title")
+                or (doc_title_by_id.get(str(ev_doc_id)) if ev_doc_id else None)
+            )
             ev_entry: dict[str, Any] = {
-                "document_id": ev.get("document_id"),
+                "document_id": ev_doc_id,
                 "page_number": ev.get("page_number"),
                 "chunk_text": str(
                     ev.get("chunk_text") or ev.get("content") or ev.get("excerpt") or ""
@@ -455,8 +499,8 @@ class GraphAgent:
             }
             if ev.get("chunk_id") or ev.get("id"):
                 ev_entry["chunk_id"] = ev.get("chunk_id") or ev.get("id")
-            if ev.get("document_title") or ev.get("title"):
-                ev_entry["document_title"] = ev.get("document_title") or ev.get("title")
+            if ev_doc_title:
+                ev_entry["document_title"] = ev_doc_title
             if ev.get("score") is not None or ev.get("similarity") is not None:
                 ev_entry["score"] = (
                     ev.get("score") if ev.get("score") is not None else ev.get("similarity")
@@ -1004,7 +1048,7 @@ class GraphAgent:
             format_quotes_context,
         )
 
-        tools = self.get_responses_tool_definitions()
+        tools = self.get_responses_tool_definitions(folder_id=folder_id)
         reasoning_param = build_responses_reasoning_param(canonical_model, effective_reasoning)
 
         # GPT-6+ Prompt Caching layout: static system instructions in leading `developer`
@@ -1040,7 +1084,20 @@ class GraphAgent:
                     initial_inputs.append({"role": r, "content": str(c)})
         quotes_block = format_quotes_context(quotes)
         base_msg = f"{quotes_block}\n\n{message}" if quotes_block else message
-        user_content = f"{base_msg}\n\n{retry_directive}" if retry_directive else base_msg
+        scope_guard = (
+            "\n\n[STRICT FOLDER SCOPE ACTIVE: You are restricted exclusively to papers inside "
+            "the selected folder. If search_knowledge_graph or search_formula_in_graph return "
+            "0 matching papers/nodes/chunks for the requested work or metric, you MUST cleanly "
+            "abstain and state that no matching paper was found in the selected folder. NEVER "
+            "search outside the folder and NEVER supply figures or claims from general memory.]"
+            if folder_id is not None
+            else ""
+        )
+        user_content = (
+            f"{base_msg}{scope_guard}\n\n{retry_directive}"
+            if retry_directive
+            else f"{base_msg}{scope_guard}"
+        )
         initial_inputs.append(build_responses_user_message(user_content, current_turn_images))
         current_input: Any = initial_inputs
 
@@ -1476,7 +1533,7 @@ class GraphAgent:
             elif callable(client):
                 create_fn = client
 
-        tools = self.get_chat_completions_tool_definitions()
+        tools = self.get_chat_completions_tool_definitions(folder_id=folder_id)
         dispatch_params = get_openai_dispatch_params(
             canonical_model, reasoning_effort=effective_reasoning
         )
@@ -1754,6 +1811,14 @@ class GraphAgent:
                 path_order=args.get("path_order"),
             )
         elif name in ("search_academic_web_arxiv", "search_arxiv"):
+            if folder_id is not None:
+                return {
+                    "status": "error",
+                    "error": (
+                        "External ArXiv search is disabled while scoped to a specific folder. "
+                        "Cleanly abstain and state that no matching paper was found in the folder."
+                    ),
+                }
             handler = getattr(self, "search_academic_web_arxiv")
             return await handler(
                 query=args.get("query", ""),

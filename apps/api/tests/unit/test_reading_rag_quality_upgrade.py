@@ -2317,3 +2317,78 @@ async def test_retrieve_and_prepare_context_offloads_sync_reranker_to_thread(mon
     assert abstain is False
     assert len(chunks) == 1
     assert len(citations) == 1
+
+
+@pytest.mark.asyncio
+async def test_retrieve_and_prepare_context_scales_5_paper_retention_beyond_10_chunks(
+    monkeypatch,
+) -> None:
+    """5-paper sessions retain >= 2 chunks/paper and up to 20 chunks within expanded budget."""
+    from api.services.session_chat_service import QueryRewriteBundle
+
+    session_id = uuid4()
+    user_id = uuid4()
+    doc_ids = [uuid4() for _ in range(5)]
+
+    fake_db = MagicMock()
+    fake_embedding = MagicMock()
+    fake_embedding.get_embedding = AsyncMock(return_value=[0.1] * 1536)
+
+    service = SessionChatService(
+        db=fake_db,
+        embedding_service=fake_embedding,
+        reranker_service=None,
+    )
+
+    pool: list[dict[str, object]] = []
+    for d_idx, did in enumerate(doc_ids):
+        for c_idx in range(4):
+            cid = uuid4()
+            pool.append(
+                {
+                    "id": str(cid),
+                    "chunk_id": str(cid),
+                    "document_id": str(did),
+                    "chunk_index": c_idx,
+                    "page_number": c_idx + 1,
+                    "content": f"Paper {d_idx} section {c_idx} benchmark metric details.",
+                    "text_content": f"Paper {d_idx} section {c_idx} benchmark metric details.",
+                    "bounding_boxes": [[0.1, 0.1, 0.9, 0.2, c_idx + 1]],
+                    "token_count": 350,
+                    "document_title": f"Paper {d_idx}",
+                    "filename": f"paper_{d_idx}.pdf",
+                    "rrf_score": 0.04 - 0.001 * c_idx,
+                    "max_cosine_sim": 0.85,
+                }
+            )
+
+    monkeypatch.setattr(service, "retrieve_hybrid_chunks", AsyncMock(return_value=pool))
+    monkeypatch.setattr(
+        service,
+        "evaluate_crag_and_expand",
+        AsyncMock(return_value=("CORRECT", pool, False)),
+    )
+
+    precomputed = QueryRewriteBundle(
+        condensed_query="Compare 5 papers",
+        english_query="Compare 5 papers metrics",
+        hyde_passage="Compare 5 papers metrics and mechanisms.",
+    )
+    chunks, citations, abstain = await service.retrieve_and_prepare_context(
+        session_id=session_id,
+        user_id=user_id,
+        question="Compare all 5 papers.",
+        target_doc_ids=doc_ids,
+        limit=25,
+        precomputed_bundle=precomputed,
+    )
+
+    assert abstain is False
+    assert len(chunks) == 20
+    assert len(citations) == 20
+    per_doc_counts: dict[str, int] = {}
+    for ch in chunks:
+        did_str = str(ch["document_id"])
+        per_doc_counts[did_str] = per_doc_counts.get(did_str, 0) + 1
+    assert len(per_doc_counts) == 5
+    assert all(cnt == 4 for cnt in per_doc_counts.values())

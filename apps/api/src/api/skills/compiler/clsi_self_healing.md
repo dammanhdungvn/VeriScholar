@@ -34,6 +34,16 @@ This skill provides diagnostic patterns and automated remediation strategies for
   1. Either replace with standard alternatives (e.g., replace `cleveref` with standard `\ref` and explicit labels `Section~\ref{...}`).
   2. Remove non-essential styling packages if redundant.
 
+### Pattern F: "LaTeX Error: File `IEEEtran.cls' (or other `.cls`) not found"
+- **Symptom:**
+  ```text
+  ! LaTeX Error: File `IEEEtran.cls' not found.
+  ```
+- **Root Cause:** Venue class file (`IEEEtran.cls`, `acmart.cls`, etc.) is not installed in the container TeX Live distribution and not uploaded in the project workspace.
+- **Remediation Action:**
+  1. Check `list_directory` to see if the `.cls` file exists locally in the project.
+  2. If absent, immediately adapt the preamble to an installed standard class such as `\documentclass[10pt,twocolumn]{article}` with `\usepackage{amsmath,booktabs,geometry}` and IEEE-style `\section`, `\author`, and `\bibliographystyle{plain}` so `run_latex_compiler()` succeeds cleanly, and note the class fallback in your final explanation.
+
 ### Pattern C: "Runaway argument?" or "Paragraph ended before \XYZ was complete"
 - **Symptom:**
   ```text

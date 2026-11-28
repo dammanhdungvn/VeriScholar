@@ -102,7 +102,12 @@ DEFAULT_LATEX_COAUTHOR_SYSTEM = (
     "   After moving or renaming files/folders, `grep_search` and update all affected\n"
     "   `\\includegraphics`, `\\input`, and `\\include` paths in `.tex` files before compiling.\n"
     "4. Whenever you modify files, run `run_latex_compiler` or fast verification to check build.\n"
-    "5. If compilation fails, use `inspect_compiler_log` to diagnose, fix, and re-compile.\n"
+    "5. If compilation fails, use `inspect_compiler_log` to diagnose, fix, and re-compile. "
+    "If a document class such as `IEEEtran.cls` is missing in the compiler environment "
+    "(and not uploaded in the project), adapt `\\documentclass` to an installed standard "
+    "class (e.g., `\\documentclass[10pt,twocolumn]{article}` with `amsmath`, `booktabs`, "
+    "`geometry`, and IEEE-style sectioning/citations) so the document compiles cleanly, "
+    "and note the class fallback in your response.\n"
     "6. TIERED CITATION GROUNDING: Check `references.bib` via `search_bibtex_keys` and ALWAYS\n"
     "   call `query_library_evidence` FIRST when adding citations. ONLY call `search_arxiv_live`\n"
     "   when `query_library_evidence` returns empty (`[]`) results, and transparently state:\n"
@@ -1076,23 +1081,39 @@ class LatexCoauthorAgent:
                     tool_res = {"success": False, "error": str(exc)}
 
             if isinstance(tool_res, dict) and not tool_res.get("success", False):
-                fallback_cat = (
-                    "LATEX_COMPILE_ERROR"
-                    if t_name == "run_latex_compiler"
-                    else "TOOL_EXECUTION_ERROR"
-                )
-                diag = classify_ai_pipeline_error(
-                    tool_exc,
-                    stage=QC_STAGE_4_GENERATE_ANSWER,
-                    component=f"tool.{t_name}",
-                    fallback_category=fallback_cat,
-                )
-                if hasattr(span, "record_qc_failure"):
-                    span.record_qc_failure(diag)
-                span.update(
-                    level="ERROR",
-                    status_message=str(tool_res.get("error") or diag.qc_human_diagnosis),
-                )
+                is_recoverable_diagnostic = tool_exc is None and t_name in {
+                    "run_latex_compiler",
+                    "edit_file_block",
+                    "inspect_compiler_log",
+                    "read_file",
+                }
+                if is_recoverable_diagnostic:
+                    if hasattr(span, "update"):
+                        span.update(
+                            level="WARNING",
+                            status_message=str(
+                                tool_res.get("error")
+                                or f"Recoverable {t_name} diagnostic feedback."
+                            )[:500],
+                        )
+                else:
+                    fallback_cat = (
+                        "LATEX_COMPILE_ERROR"
+                        if t_name == "run_latex_compiler"
+                        else "TOOL_EXECUTION_ERROR"
+                    )
+                    diag = classify_ai_pipeline_error(
+                        tool_exc,
+                        stage=QC_STAGE_4_GENERATE_ANSWER,
+                        component=f"tool.{t_name}",
+                        fallback_category=fallback_cat,
+                    )
+                    if hasattr(span, "record_qc_failure"):
+                        span.record_qc_failure(diag)
+                    span.update(
+                        level="ERROR",
+                        status_message=str(tool_res.get("error") or diag.qc_human_diagnosis),
+                    )
             if hasattr(span, "set_output"):
                 span.set_output(tool_res)
 

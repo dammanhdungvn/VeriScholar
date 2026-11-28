@@ -188,19 +188,39 @@ _QUERY_STOPWORDS: frozenset[str] = frozenset(
 )
 
 
-def _extract_query_content_tokens(query: str, max_tokens: int = 8) -> list[str]:
+def _extract_query_content_tokens(query: str, max_tokens: int = 12) -> list[str]:
     """Extract deduplicated non-stopword domain tokens from a query string."""
-    raw_tokens = re.findall(r"[^\W_]+(?:-[^\W_]+)*", query or "", flags=re.UNICODE)
+    raw_tokens = re.findall(
+        r"\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?[x×%]?|[^\W_]+(?:-[^\W_]+)*",
+        query or "",
+        flags=re.UNICODE,
+    )
     filtered: list[str] = []
     seen: set[str] = set()
+
+    def _push(token: str) -> None:
+        clean = token.strip()
+        if not clean:
+            return
+        low = clean.lower()
+        if low in _QUERY_STOPWORDS or low in seen or len(filtered) >= max_tokens:
+            return
+        seen.add(low)
+        filtered.append(clean)
+
     for tok in raw_tokens:
         if len(tok) < 2:
             continue
-        low = tok.lower()
-        if low in _QUERY_STOPWORDS or low in seen:
-            continue
-        seen.add(low)
-        filtered.append(tok)
+        # Normalize metric tokens like "7.4x" -> "7.4" or "6-10x" -> "6–10" / "10"
+        m_range = re.match(r"^(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)[x×%]?$", tok, re.I)
+        m_num = re.match(r"^(\d+(?:\.\d+)?)[x×%]$", tok, re.I)
+        if m_range:
+            _push(f"{m_range.group(1)}–{m_range.group(2)}")
+            _push(f"{m_range.group(1)}-{m_range.group(2)}")
+        elif m_num:
+            _push(m_num.group(1))
+        else:
+            _push(tok)
         if len(filtered) >= max_tokens:
             return filtered
 
@@ -1916,7 +1936,7 @@ class GraphRAGService:
         if not clean_query and query_vec is None:
             return {"nodes": [], "edges": [], "evidence": []}
 
-        content_tokens = _extract_query_content_tokens(clean_query, max_tokens=8)
+        content_tokens = _extract_query_content_tokens(clean_query, max_tokens=12)
         min_hits = (
             1
             if len(content_tokens) == 1
@@ -2003,6 +2023,7 @@ class GraphRAGService:
                         n.node_type,
                         n.canonical_name,
                         n.display_name,
+                        n.description,
                         n.metadata_json,
                         n.document_id
                     FROM graph_nodes n
@@ -2030,6 +2051,7 @@ class GraphRAGService:
                     SELECT DISTINCT ON (c.document_id)
                         c.id AS chunk_id,
                         c.document_id,
+                        d.title AS document_title,
                         c.page_number,
                         c.content AS chunk_text,
                         c.bounding_boxes AS bbox,
@@ -2038,13 +2060,22 @@ class GraphRAGService:
                                  AND (
                                      COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
                                  ) ILIKE CAST(:pattern AS text)
-                            THEN 0.98
+                            THEN 1.00
                             WHEN CAST(:alias_regex AS text) IS NOT NULL
                                  AND (
                                      COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
                                  ) ~* CAST(:alias_regex AS text)
-                            THEN 0.94
-                            ELSE 0.92
+                            THEN 0.96
+                            ELSE 0.80 + 0.03 * LEAST(
+                                6,
+                                (
+                                    SELECT COUNT(*)
+                                    FROM unnest(CAST(:token_patterns AS text[])) AS tp
+                                    WHERE (
+                                        COALESCE(d.title, '') || ' ' || COALESCE(c.content, '')
+                                    ) ILIKE tp
+                                )
+                            )
                         END AS score
                     FROM document_chunks c
                     JOIN documents d ON d.id = c.document_id
@@ -2087,6 +2118,7 @@ class GraphRAGService:
                         n.node_type,
                         n.canonical_name,
                         n.display_name,
+                        n.description,
                         n.metadata_json,
                         n.document_id,
                         CASE
@@ -2095,7 +2127,31 @@ class GraphRAGService:
                                      n.canonical_name ILIKE CAST(:pattern AS text)
                                      OR n.display_name ILIKE CAST(:pattern AS text)
                                  )
-                            THEN 1.0
+                            THEN 1.05
+                            WHEN CAST(:min_hits AS int) > 0
+                                 AND (
+                                     SELECT COUNT(*)
+                                     FROM unnest(CAST(:token_patterns AS text[])) AS tp
+                                     WHERE (
+                                         n.canonical_name ILIKE tp
+                                         OR n.display_name ILIKE tp
+                                         OR COALESCE(n.description, '') ILIKE tp
+                                         OR COALESCE(CAST(n.metadata_json AS text), '') ILIKE tp
+                                     )
+                                 ) >= :min_hits
+                            THEN 0.84 + 0.04 * LEAST(
+                                6,
+                                (
+                                    SELECT COUNT(*)
+                                    FROM unnest(CAST(:token_patterns AS text[])) AS tp
+                                    WHERE (
+                                        n.canonical_name ILIKE tp
+                                        OR n.display_name ILIKE tp
+                                        OR COALESCE(n.description, '') ILIKE tp
+                                        OR COALESCE(CAST(n.metadata_json AS text), '') ILIKE tp
+                                    )
+                                )
+                            )
                             WHEN kc.document_id IS NOT NULL
                             THEN kc.score
                             WHEN CAST(:alias_regex AS text) IS NOT NULL
@@ -2108,7 +2164,7 @@ class GraphRAGService:
                                      ) ~* CAST(:alias_regex AS text)
                                  )
                             THEN 0.93
-                            ELSE 0.90
+                            ELSE 0.85
                         END AS score
                     FROM graph_nodes n
                     LEFT JOIN documents d ON d.id = n.document_id
@@ -2182,6 +2238,7 @@ class GraphRAGService:
                         n.node_type,
                         n.canonical_name,
                         n.display_name,
+                        n.description,
                         n.metadata_json,
                         n.document_id,
                         1 - (n.embedding <=> CAST(:query_vec AS vector)) AS score
@@ -2203,6 +2260,7 @@ class GraphRAGService:
                     SELECT DISTINCT ON (c.document_id)
                         c.id AS chunk_id,
                         c.document_id,
+                        d.title AS document_title,
                         c.page_number,
                         c.content AS chunk_text,
                         c.bounding_boxes AS bbox,
@@ -2226,6 +2284,7 @@ class GraphRAGService:
                         n.node_type,
                         n.canonical_name,
                         n.display_name,
+                        n.description,
                         n.metadata_json,
                         n.document_id,
                         mc.score
@@ -2269,6 +2328,7 @@ class GraphRAGService:
                         node_type,
                         canonical_name,
                         display_name,
+                        description,
                         metadata_json,
                         document_id,
                         SUM(rrf_score) AS similarity
@@ -2278,6 +2338,7 @@ class GraphRAGService:
                             node_type,
                             canonical_name,
                             display_name,
+                            description,
                             metadata_json,
                             document_id,
                             (1.0 / (10.0 + rnk)) AS rrf_score
@@ -2288,6 +2349,7 @@ class GraphRAGService:
                             node_type,
                             canonical_name,
                             display_name,
+                            description,
                             metadata_json,
                             document_id,
                             (1.0 / (10.0 + rnk)) AS rrf_score
@@ -2298,12 +2360,15 @@ class GraphRAGService:
                             node_type,
                             canonical_name,
                             display_name,
+                            description,
                             metadata_json,
                             document_id,
                             (1.8 / (5.0 + rnk)) AS rrf_score
                         FROM ranked_kw_nodes
                     ) combined_candidates
-                    GROUP BY id, node_type, canonical_name, display_name, metadata_json, document_id
+                    GROUP BY
+                        id, node_type, canonical_name, display_name,
+                        description, metadata_json, document_id
                 ),
                 diversified_anchors AS (
                     SELECT
@@ -2323,6 +2388,7 @@ class GraphRAGService:
                         node_type,
                         canonical_name,
                         display_name,
+                        description,
                         metadata_json,
                         document_id,
                         similarity
@@ -2338,11 +2404,12 @@ class GraphRAGService:
                     SELECT DISTINCT ON (chunk_id)
                         chunk_id,
                         document_id,
+                        document_title,
                         page_number,
                         chunk_text,
                         bbox
                     FROM (
-                        SELECT chunk_id, document_id, page_number, chunk_text, bbox
+                        SELECT chunk_id, document_id, document_title, page_number, chunk_text, bbox
                         FROM matched_vec_chunks
                         WHERE document_id IN (
                             SELECT DISTINCT document_id
@@ -2350,7 +2417,7 @@ class GraphRAGService:
                             WHERE document_id IS NOT NULL
                         )
                         UNION ALL
-                        SELECT chunk_id, document_id, page_number, chunk_text, bbox
+                        SELECT chunk_id, document_id, document_title, page_number, chunk_text, bbox
                         FROM matched_kw_chunks
                         WHERE document_id IN (
                             SELECT DISTINCT document_id
@@ -2361,6 +2428,7 @@ class GraphRAGService:
                         SELECT
                             c.id AS chunk_id,
                             c.document_id,
+                            d.title AS document_title,
                             c.page_number,
                             c.content AS chunk_text,
                             c.bounding_boxes AS bbox
@@ -2410,6 +2478,7 @@ class GraphRAGService:
                         node_type,
                         canonical_name,
                         display_name,
+                        description,
                         metadata_json,
                         document_id,
                         score AS similarity,
@@ -2425,6 +2494,7 @@ class GraphRAGService:
                         node_type,
                         canonical_name,
                         display_name,
+                        description,
                         metadata_json,
                         document_id,
                         similarity
@@ -2440,11 +2510,12 @@ class GraphRAGService:
                     SELECT DISTINCT ON (chunk_id)
                         chunk_id,
                         document_id,
+                        document_title,
                         page_number,
                         chunk_text,
                         bbox
                     FROM (
-                        SELECT chunk_id, document_id, page_number, chunk_text, bbox
+                        SELECT chunk_id, document_id, document_title, page_number, chunk_text, bbox
                         FROM matched_kw_chunks
                         WHERE document_id IN (
                             SELECT DISTINCT document_id
@@ -2455,6 +2526,7 @@ class GraphRAGService:
                         SELECT
                             c.id AS chunk_id,
                             c.document_id,
+                            d.title AS document_title,
                             c.page_number,
                             c.content AS chunk_text,
                             c.bounding_boxes AS bbox
@@ -2610,6 +2682,8 @@ class GraphRAGService:
                 "role": role,
                 "community_id": 0,
             }
+            if n.get("description"):
+                node_item["description"] = str(n["description"])[:500]
             if "year" in meta:
                 node_item["year"] = meta["year"]
             if meta:
@@ -2632,6 +2706,7 @@ class GraphRAGService:
                 {
                     "chunk_id": str(ev.get("chunk_id") or ev.get("id")),
                     "document_id": str(ev["document_id"]) if ev.get("document_id") else None,
+                    "document_title": ev.get("document_title"),
                     "page_number": ev.get("page_number"),
                     "chunk_text": ev.get("chunk_text") or "",
                     "bbox": ev.get("bbox") or [],

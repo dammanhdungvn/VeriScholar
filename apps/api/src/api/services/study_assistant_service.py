@@ -60,9 +60,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 logger = structlog.get_logger("api.services.study_assistant")
 
 DEFAULT_STUDY_MODEL = "gpt-6-luna"
-MAX_LAYER2_CHUNKS = 6
-MAX_CANDIDATE_CHUNKS = 240
-MIN_CANDIDATE_CHUNKS_PER_DOC = 24
+MAX_LAYER2_CHUNKS = 8
+MAX_CANDIDATE_CHUNKS = 1400
+MIN_CANDIDATE_CHUNKS_PER_DOC = 250
 MAX_HISTORY_MESSAGES = 10
 
 _TOKEN_RE = re.compile(
@@ -877,7 +877,35 @@ class StudyAssistantService:
             scored.append((score, -pos, chunk))
 
         scored.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
-        top_chunks = scored[: max(1, top_k)]
+        effective_top_k = (
+            min(15, max(top_k, len(valid_owned_doc_ids) * 3))
+            if len(valid_owned_doc_ids) > 1
+            else max(1, top_k)
+        )
+        if len(valid_owned_doc_ids) > 1:
+            # Guarantee per-document Layer 2 coverage via round-robin before global top-score fill
+            by_doc: dict[UUID, list[tuple[float, int, DocumentChunkModel]]] = {}
+            for entry in scored:
+                by_doc.setdefault(entry[2].document_id, []).append(entry)
+            top_chunks: list[tuple[float, int, DocumentChunkModel]] = []
+            selected_chunk_ids: set[UUID] = set()
+            for round_idx in range(3):
+                for doc_uid in valid_owned_doc_ids:
+                    doc_entries = by_doc.get(doc_uid, [])
+                    if round_idx < len(doc_entries) and len(top_chunks) < effective_top_k:
+                        chosen = doc_entries[round_idx]
+                        if chosen[2].id not in selected_chunk_ids:
+                            top_chunks.append(chosen)
+                            selected_chunk_ids.add(chosen[2].id)
+            for entry in scored:
+                if len(top_chunks) >= effective_top_k:
+                    break
+                if entry[2].id not in selected_chunk_ids:
+                    top_chunks.append(entry)
+                    selected_chunk_ids.add(entry[2].id)
+            top_chunks.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
+        else:
+            top_chunks = scored[:effective_top_k]
 
         for idx, (score, _neg_pos, chunk) in enumerate(top_chunks, start=1):
             doc = doc_lookup.get(chunk.document_id)

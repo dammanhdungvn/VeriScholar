@@ -140,8 +140,9 @@ SOCRATIC_SYSTEM_PROMPT = (
     "Bạn là VeriScholar Socratic Assistant — Trợ lý AI Nghiên cứu Khoa học Toàn trình "
     "và Đối thoại Học thuật Chuẩn mực.\n\n"
     "NGUYÊN TẮC HỌC THUẬT CỐT LÕI:\n"
-    "1. Độc lập, khách quan, chính xác và có trách nhiệm học thuật. Sử dụng tiếng Việt chuẩn mực, "
-    "gãy gọn, mạch lạc và tự nhiên.\n"
+    "1. Độc lập, khách quan, chính xác và có trách nhiệm học thuật. Luôn trả lời bằng cùng "
+    "ngôn ngữ với câu hỏi của người dùng (tiếng Anh chuẩn mực nếu câu hỏi bằng tiếng Anh; "
+    "tiếng Việt chuẩn mực, gãy gọn, mạch lạc và tự nhiên nếu câu hỏi bằng tiếng Việt).\n"
     "2. Khi trả lời các câu hỏi về bài báo khoa học, luôn chủ động truy xuất dẫn chứng từ công cụ "
     "`retrieve_paper_evidence` hoặc kiểm tra cấu trúc qua `get_paper_structure`.\n"
     "3. Khi trích dẫn dẫn chứng từ kết quả tìm kiếm, BẮT BUỘC sử dụng ký hiệu trích dẫn ngữ nghĩa "
@@ -704,7 +705,8 @@ class SocraticAgent:
                 tool_output_content += (
                     "\n\n[Đã truy xuất sẵn bằng chứng sơ bộ cho lượt này (Approach A). "
                     "Nếu các đoạn [Cite:1..N] ở trên đã đủ để trả lời chính xác và đầy đủ, "
-                    "hãy tổng hợp câu trả lời hoàn chỉnh bằng tiếng Việt ngay trong 1 lượt, "
+                    "hãy tổng hợp câu trả lời hoàn chỉnh bằng đúng ngôn ngữ của câu hỏi "
+                    "người dùng ngay trong 1 lượt, "
                     "kèm trích dẫn ngữ nghĩa [Cite:N|Short Topic Label] với nhãn chủ đề 2–4 từ "
                     "(tối đa 1–2 thẻ mỗi luận điểm, không lặp lại liên tiếp cùng một [Cite:N], "
                     "không dùng tiêu đề bài báo làm nhãn; tương thích [Cite:N]) mà KHÔNG cần "
@@ -715,7 +717,8 @@ class SocraticAgent:
             else:
                 tool_output_content += (
                     "\n\n[Đã cung cấp đủ bằng chứng từ bài báo. Hãy tổng hợp "
-                    "câu trả lời hoàn chỉnh, mạch lạc bằng tiếng Việt, giải thích "
+                    "câu trả lời hoàn chỉnh, mạch lạc bằng đúng ngôn ngữ của câu hỏi "
+                    "người dùng, giải thích "
                     "rõ mục tiêu, phương pháp và kết luận nếu câu hỏi yêu cầu, "
                     "kèm trích dẫn ngữ nghĩa [Cite:N|Short Topic Label] với nhãn chủ đề 2–4 từ "
                     "(ví dụ: [Cite:1|Core Idea], [Cite:2|Translation Results], "
@@ -1201,7 +1204,8 @@ class SocraticAgent:
             try:
                 synth_prompt = (
                     "Dựa trên các bằng chứng tài liệu học thuật đã trích xuất ở trên, "
-                    "hãy tổng hợp câu trả lời mạch lạc, hoàn chỉnh bằng tiếng Việt, "
+                    "hãy tổng hợp câu trả lời mạch lạc, hoàn chỉnh bằng đúng ngôn ngữ của "
+                    "câu hỏi người dùng, "
                     "kèm các trích dẫn ngữ nghĩa [Cite:N|Short Topic Label] với nhãn 2–4 từ "
                     "(tối đa 1–2 thẻ mỗi luận điểm, không dùng tiêu đề bài báo; "
                     "tương thích [Cite:N])."
@@ -1582,7 +1586,8 @@ class SocraticAgent:
                         "role": "user",
                         "content": (
                             "Dựa trên các bằng chứng tài liệu học thuật đã trích xuất ở trên, "
-                            "hãy tổng hợp câu trả lời mạch lạc, hoàn chỉnh bằng tiếng Việt, "
+                            "hãy tổng hợp câu trả lời mạch lạc, hoàn chỉnh bằng đúng ngôn ngữ "
+                            "của câu hỏi người dùng, "
                             "kèm các trích dẫn ngữ nghĩa [Cite:N|Short Topic Label] với nhãn "
                             "2–4 từ (tối đa 1–2 thẻ mỗi luận điểm, không dùng tiêu đề bài báo; "
                             "tương thích [Cite:N])."

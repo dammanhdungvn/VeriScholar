@@ -597,3 +597,153 @@ async def test_writing_coauthor_detects_clsi_compile_failure_as_latex_compile_er
     assert comp_meta["qc_verdict"] == "FAIL"
     assert comp_meta["qc_error_category"] == "LATEX_COMPILE_ERROR"
     assert comp_meta["qc_failed_stage"] == QC_STAGE_5_VERIFY_AND_SAVE
+
+
+@pytest.mark.asyncio
+async def test_writing_coauthor_recovered_compile_and_edit_errors_do_not_contradict_pass_verdict(
+    db_session: AsyncSession,
+    writing_env: tuple[UserModel, DraftModel, ResearchSessionModel],
+) -> None:
+    """Intermediate edit_file_block miss + initial broken compile that heal cleanly must yield qc_verdict=PASS with zero ERROR spans."""
+    user, draft, thread = writing_env
+
+    async def _step1_bad_edit_and_compile() -> AsyncIterator[Any]:
+        yield SimpleNamespace(
+            type="response.output_item.done",
+            output_index=0,
+            item={
+                "id": "fc_edit_miss",
+                "type": "function_call",
+                "call_id": "call_edit_miss",
+                "name": "edit_file_block",
+                "arguments": json.dumps(
+                    {
+                        "path": "main.tex",
+                        "target_block": "NON_EXISTENT_LINE",
+                        "replacement_block": "NEW_LINE",
+                    }
+                ),
+            },
+        )
+        yield SimpleNamespace(
+            type="response.output_item.done",
+            output_index=1,
+            item={
+                "id": "fc_comp_fail",
+                "type": "function_call",
+                "call_id": "call_comp_fail",
+                "name": "run_latex_compiler",
+                "arguments": "{}",
+            },
+        )
+        yield SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(
+                id="resp_heal_1",
+                usage=SimpleNamespace(input_tokens=100, output_tokens=20, total_tokens=120),
+            ),
+        )
+
+    async def _step2_good_edit_and_compile() -> AsyncIterator[Any]:
+        yield SimpleNamespace(
+            type="response.output_item.done",
+            output_index=0,
+            item={
+                "id": "fc_edit_ok",
+                "type": "function_call",
+                "call_id": "call_edit_ok",
+                "name": "edit_file_block",
+                "arguments": json.dumps(
+                    {
+                        "path": "main.tex",
+                        "target_block": "Attention models \\cite{vaswani2017}.",
+                        "replacement_block": "Healed Attention models \\cite{vaswani2017}.",
+                    }
+                ),
+            },
+        )
+        yield SimpleNamespace(
+            type="response.output_item.done",
+            output_index=1,
+            item={
+                "id": "fc_comp_ok",
+                "type": "function_call",
+                "call_id": "call_comp_ok",
+                "name": "run_latex_compiler",
+                "arguments": "{}",
+            },
+        )
+        yield SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(
+                id="resp_heal_2",
+                usage=SimpleNamespace(input_tokens=120, output_tokens=20, total_tokens=140),
+            ),
+        )
+
+    async def _step3_final() -> AsyncIterator[Any]:
+        yield SimpleNamespace(
+            type="response.output_text.delta",
+            delta="Healed main.tex and compiled cleanly.",
+        )
+        yield SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(
+                id="resp_heal_3",
+                usage=SimpleNamespace(input_tokens=140, output_tokens=15, total_tokens=155),
+            ),
+        )
+
+    idx = 0
+
+    async def _create(**kwargs: Any) -> Any:
+        nonlocal idx
+        idx += 1
+        if idx == 1:
+            return _step1_bad_edit_and_compile()
+        if idx == 2:
+            return _step2_good_edit_and_compile()
+        return _step3_final()
+
+    client = SimpleNamespace(responses=SimpleNamespace(create=AsyncMock(side_effect=_create)))
+    fake_compiler = MagicMock()
+    fake_compiler.compile = AsyncMock(
+        side_effect=[
+            {
+                "success": False,
+                "pdf_path": None,
+                "diagnostics": [{"line": 1, "message": "err"}],
+                "error": "err",
+            },
+            {"success": True, "pdf_path": "/tmp/fake.pdf", "diagnostics": []},
+        ]
+    )
+
+    fake_lf = _FakeLangfuseClient()
+    tracer = AITracingService(enabled=False, content_mode="full")
+    tracer.client = fake_lf
+
+    svc = DraftService(
+        db=db_session,
+        clsi_compiler=fake_compiler,
+        ai_tracing=tracer,
+        openai_client=client,
+    )
+    events = [
+        ev
+        async for ev in svc.stream_chat_assist(
+            user_id=user.id,
+            draft_id=draft.id,
+            thread_id=thread.id,
+            thread=thread,
+            message="Heal and compile main.tex",
+        )
+    ]
+    assert any((e.get("event") or e.get("type")) == "done" for e in events)
+    comp_meta = fake_lf.spans[0].updates[-1]["metadata"]
+    assert comp_meta["qc_verdict"] == "PASS"
+    assert comp_meta["tool_error_count"] == 0
+    error_updates = [
+        u for sp in fake_lf.spans for u in sp.updates if str(u.get("level", "")).upper() == "ERROR"
+    ]
+    assert error_updates == []

@@ -1628,6 +1628,7 @@ class DraftService:
         citation_verified_ratio: float | None = None
         memory_retained: bool | None = None
         tool_error_count = 0
+        failed_tool_keys: set[str] = set()
         last_compile_passed: bool | None = None
         all_prior_turns: list[TurnPair] = []
         conversation_history: list[dict[str, str]] = []
@@ -1944,11 +1945,12 @@ class DraftService:
                                             except OSError:
                                                 pass
                                 else:
-                                    if (
-                                        isinstance(obs_res, dict)
-                                        and obs_res.get("success") is False
-                                    ):
-                                        tool_error_count += 1
+                                    if isinstance(obs_res, dict):
+                                        if obs_res.get("success") is False:
+                                            failed_tool_keys.add(obs_name)
+                                        elif obs_res.get("success") is True:
+                                            failed_tool_keys.discard(obs_name)
+                                        tool_error_count = len(failed_tool_keys)
                                     if obs_name in (
                                         "query_library_evidence",
                                         "search_bibtex_keys",

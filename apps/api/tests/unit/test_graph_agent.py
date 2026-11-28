@@ -411,3 +411,119 @@ async def test_graph_agent_chat_completions_fallback():
     assert "graph_spotlight" in event_names
     assert "delta" in event_names
     assert "done" in event_names
+
+
+@pytest.mark.asyncio
+async def test_graph_agent_folder_scope_omits_arxiv_tools_and_blocks_external_search():
+    """Strict folder_id scope omits ArXiv external tools and blocks direct external search calls."""
+    mock_graph_rag = MagicMock()
+    mock_graph_rag.query_graph = AsyncMock(
+        return_value={
+            "status": "success",
+            "subgraph": {"nodes": [], "edges": []},
+            "evidence_chunks": [],
+        }
+    )
+    mock_openai = MagicMock()
+    mock_openai.responses = MagicMock()
+    captured_tool_names: list[list[str]] = []
+
+    async def _create(**kwargs: Any) -> Any:
+        captured_tool_names.append([t["name"] for t in kwargs.get("tools", [])])
+        return _build_streaming_generator(
+            _make_responses_text_chunks(text="No matching paper was found in the selected folder.")
+        )
+
+    mock_openai.responses.create = AsyncMock(side_effect=_create)
+    agent = GraphAgent(graph_rag_service=mock_graph_rag, openai_client=mock_openai)
+    scoped_folder = uuid4()
+
+    events = [
+        ev
+        async for ev in agent.stream_chat(
+            user_id=uuid4(),
+            folder_id=scoped_folder,
+            message="What is SA-1B mask count?",
+            db=MagicMock(),
+        )
+    ]
+    assert captured_tool_names
+    assert "search_knowledge_graph" in captured_tool_names[0]
+    assert "search_academic_web_arxiv" not in captured_tool_names[0]
+    assert "search_arxiv" not in captured_tool_names[0]
+    assert any(ev.get("event") == "done" for ev in events)
+
+    # Belt-and-suspenders: direct _execute_tool blocks ArXiv search when folder_id is set
+    blocked = await agent._execute_tool(
+        name="search_academic_web_arxiv",
+        args={"query": "Segment Anything"},
+        user_id=uuid4(),
+        folder_id=scoped_folder,
+        db=MagicMock(),
+    )
+    assert blocked["status"] == "error"
+
+
+def test_graph_agent_normalizes_evidence_document_title_and_edge_names():
+    """_normalize_graph_search_result enriches evidence document_title and readable edge names."""
+    p_id = str(uuid4())
+    m_id = str(uuid4())
+    d_id = str(uuid4())
+    raw = {
+        "status": "success",
+        "subgraph": {
+            "nodes": [
+                {"id": p_id, "document_id": d_id, "type": "Paper", "name": "DistServe"},
+                {"id": m_id, "document_id": d_id, "type": "MetricResult", "name": "7.4x requests"},
+            ],
+            "edges": [
+                {"id": "e1", "source": p_id, "target": m_id, "type": "ACHIEVES"},
+            ],
+        },
+        "evidence_chunks": [
+            {
+                "chunk_id": "c1",
+                "document_id": d_id,
+                "page_number": 1,
+                "chunk_text": "DistServe achieves 7.4x.",
+            },
+        ],
+    }
+    norm = GraphAgent._normalize_graph_search_result(raw, query="DistServe 7.4x", mode="hybrid")
+    assert norm["evidence_chunks"][0]["document_title"] == "DistServe"
+    assert norm["edges"][0]["source_name"] == "DistServe"
+    assert norm["edges"][0]["target_name"] == "7.4x requests"
+
+
+def test_graph_rag_decimal_token_extraction_and_description_preservation() -> None:
+    from api.services.graph_rag_service import _extract_query_content_tokens
+
+    tokens_colbert = _extract_query_content_tokens(
+        "Which retrieval paper achieves 40.8% MRR@10 on MS MARCO 50k with 6-10x footprint reduction?"
+    )
+    assert "40.8" in tokens_colbert
+    assert "6–10" in tokens_colbert or "6-10" in tokens_colbert
+
+    tokens_dist = _extract_query_content_tokens("7.4x more requests under latency constraints")
+    assert "7.4" in tokens_dist
+
+    p_id = str(uuid4())
+    raw = {
+        "status": "success",
+        "subgraph": {
+            "nodes": [
+                {
+                    "id": p_id,
+                    "type": "Concept",
+                    "name": "Residual compression",
+                    "description": "Reduces footprint by 6-10x via centroid residuals.",
+                }
+            ],
+            "edges": [],
+        },
+        "evidence_chunks": [],
+    }
+    norm = GraphAgent._normalize_graph_search_result(
+        raw, query="Residual compression", mode="hybrid"
+    )
+    assert norm["nodes"][0]["description"] == "Reduces footprint by 6-10x via centroid residuals."

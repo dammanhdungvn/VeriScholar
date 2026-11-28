@@ -248,7 +248,7 @@ def test_record_score_zdr_preserves_safe_enum_metadata_omits_free_text_details_a
     assert kwargs["name"] == "user_feedback"
     assert kwargs["value"] == 0.0
     assert kwargs["trace_id"] == "tr-1"
-    assert kwargs["session_id"] == "s-1"
+    assert kwargs["session_id"] is None  # Langfuse API forbids sending both traceId and sessionId
     assert kwargs["comment"] is None
     assert kwargs["metadata"]["rating"] == "negative"
     assert kwargs["metadata"]["category"] == "incorrect_information"
