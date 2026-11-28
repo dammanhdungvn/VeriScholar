@@ -225,7 +225,10 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
                         ADD COLUMN IF NOT EXISTS draft_id UUID
                             REFERENCES drafts(id) ON DELETE CASCADE,
                         ADD COLUMN IF NOT EXISTS folder_id UUID
-                            REFERENCES folders(id) ON DELETE SET NULL;
+                            REFERENCES folders(id) ON DELETE SET NULL,
+                        ADD COLUMN IF NOT EXISTS memory_summary TEXT NULL,
+                        ADD COLUMN IF NOT EXISTS memory_summary_turn_count INTEGER
+                            DEFAULT 0 NOT NULL;
 
                         ALTER TABLE research_sessions
                             DROP CONSTRAINT IF EXISTS ck_research_sessions_workspace_type;
@@ -309,6 +312,17 @@ async def ensure_database_schema(conn: AsyncConnection) -> None:
 
                         CREATE INDEX IF NOT EXISTS idx_session_docs_document 
                         ON session_documents (document_id);
+                    END IF;
+
+                    -- session_threads upgrades
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.tables
+                        WHERE table_name = 'session_threads'
+                    ) THEN
+                        ALTER TABLE session_threads
+                        ADD COLUMN IF NOT EXISTS memory_summary TEXT NULL,
+                        ADD COLUMN IF NOT EXISTS memory_summary_turn_count INTEGER
+                            DEFAULT 0 NOT NULL;
                     END IF;
 
                     -- session_turns upgrades

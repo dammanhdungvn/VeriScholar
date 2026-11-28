@@ -65,6 +65,13 @@ class ResearchSessionModel(IdentifiableTimestampedModel):
     folder_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("folders.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    memory_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    memory_summary_turn_count: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default="0",
+        nullable=False,
+    )
 
     draft_messages: Mapped[list["DraftMessageModel"]] = relationship(
         "DraftMessageModel",
@@ -100,6 +107,8 @@ class ResearchSessionModel(IdentifiableTimestampedModel):
     def __init__(self, **kwargs: Any) -> None:
         if "workspace_type" not in kwargs:
             kwargs["workspace_type"] = "reading"
+        if "memory_summary_turn_count" not in kwargs:
+            kwargs["memory_summary_turn_count"] = 0
         super().__init__(**kwargs)
 
 
@@ -144,6 +153,13 @@ class SessionThreadModel(IdentifiableTimestampedModel):
         String(255),
         nullable=False,
         default="New Chat",
+    )
+    memory_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    memory_summary_turn_count: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default="0",
+        nullable=False,
     )
 
     __table_args__ = (
