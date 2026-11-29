@@ -21,7 +21,11 @@ from api.db.models.user import UserModel
 from api.services.ai_tracing_service import AITracingService
 from api.services.auth_service import AuthService
 from api.services.conversation_memory_service import MemoryContextBundle, TurnPair
-from api.services.graph_rag_service import GraphRAGService, condense_graph_followup_query
+from api.services.graph_rag_service import (
+    GraphRAGService,
+    _extract_first_entity_from_text,
+    condense_graph_followup_query,
+)
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -408,3 +412,225 @@ async def test_execute_2_step_cte_raises_chunk_cap_and_boosts_quantitative_chunk
     ev_texts = [ev["chunk_text"] for ev in bundle["evidence"]]
     assert len(ev_texts) == 4  # Capped at <= 4 chunks per doc when top_k >= 8
     assert any("87.7%" in t for t in ev_texts)
+
+
+def test_extract_first_entity_and_condense_ignore_sentence_openers() -> None:
+    """Sentence-initial modals/verbs must never shadow Ring Attention, PagedAttention, or arXiv IDs."""
+    assert (
+        _extract_first_entity_from_text("Could you summarize Ring Attention?") == "Ring Attention"
+    )
+    assert _extract_first_entity_from_text("Analyze PagedAttention throughput") == "PagedAttention"
+    assert (
+        _extract_first_entity_from_text("Can FlashAttention-2 reduce memory?") == "FlashAttention-2"
+    )
+    assert (
+        _extract_first_entity_from_text("Could you summarize arXiv:2309.06180?")
+        == "arXiv:2309.06180"
+    )
+
+    for turn1_q, expected_anchor in [
+        ("Could you summarize Ring Attention?", "Ring Attention"),
+        ("Analyze PagedAttention throughput", "PagedAttention"),
+        ("Could you summarize arXiv:2309.06180?", "arXiv:2309.06180"),
+    ]:
+        bundle = MemoryContextBundle(
+            memory_mode="short_term_only",
+            short_term_turns=[
+                TurnPair(question=turn1_q, answer="Summary provided.", turn_number=1)
+            ],
+            short_term_preview=[],
+            long_term_digest=None,
+            long_term_digest_used=False,
+        )
+        resolved = condense_graph_followup_query("What speedup does it report?", bundle)
+        assert resolved.startswith(f"{expected_anchor}: ")
+        assert not resolved.startswith("Could:")
+        assert not resolved.startswith("Analyze:")
+
+
+@pytest.mark.asyncio
+async def test_stage3_attributions_retained_when_spotlight_called_without_search_tool(
+    async_client: AsyncClient,
+    auth_headers: dict[str, str],
+    coref_user: UserModel,
+    db_session: AsyncSession,
+) -> None:
+    """Stage-3 attributions survive when Stage 4 calls spotlight_canvas_subgraph without re-searching."""
+    paper_node_id = str(uuid4())
+    doc_id = str(uuid4())
+    stage3_nodes = [
+        {
+            "id": paper_node_id,
+            "type": "Paper",
+            "name": "PagedAttention",
+            "document_id": doc_id,
+            "metadata": {"title": "PagedAttention", "year": 2023, "document_id": doc_id},
+        }
+    ]
+    stage3_evidence = [
+        {
+            "chunk_id": str(uuid4()),
+            "document_id": doc_id,
+            "document_title": "PagedAttention",
+            "page_number": 2,
+            "chunk_text": "PagedAttention cuts KV-cache waste under 4%.",
+        }
+    ]
+
+    # A. Direct GraphAgent.stream_chat calling spotlight_canvas_subgraph only
+    async def _spotlight_only_step1() -> AsyncIterator[Any]:
+        yield SimpleNamespace(
+            type="response.output_item.added",
+            output_index=0,
+            item={
+                "id": "fc_spot",
+                "type": "function_call",
+                "call_id": "call_spot_1",
+                "name": "spotlight_canvas_subgraph",
+                "arguments": json.dumps({"node_ids": [paper_node_id]}),
+            },
+        )
+        yield SimpleNamespace(
+            type="response.output_item.done",
+            output_index=0,
+            item={
+                "id": "fc_spot",
+                "type": "function_call",
+                "call_id": "call_spot_1",
+                "name": "spotlight_canvas_subgraph",
+                "arguments": json.dumps({"node_ids": [paper_node_id]}),
+            },
+        )
+        yield SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(
+                id="resp_spot_1",
+                usage=SimpleNamespace(input_tokens=120, output_tokens=15, total_tokens=135),
+            ),
+        )
+
+    async def _spotlight_only_step2() -> AsyncIterator[Any]:
+        yield SimpleNamespace(
+            type="response.output_text.delta",
+            delta="PagedAttention keeps KV-cache waste under 4%.",
+        )
+        yield SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(
+                id="resp_spot_2",
+                usage=SimpleNamespace(input_tokens=160, output_tokens=20, total_tokens=180),
+            ),
+        )
+
+    step_idx = 0
+
+    async def _create_fn(**kwargs: Any) -> Any:
+        nonlocal step_idx
+        step_idx += 1
+        return _spotlight_only_step1() if step_idx == 1 else _spotlight_only_step2()
+
+    agent = GraphAgent(
+        openai_client=SimpleNamespace(
+            responses=SimpleNamespace(create=AsyncMock(side_effect=_create_fn))
+        )
+    )
+    agent_events = [
+        ev
+        async for ev in agent.stream_chat(
+            user_id=coref_user.id,
+            message="Spotlight PagedAttention",
+            stage3_nodes=stage3_nodes,
+            stage3_evidence=stage3_evidence,
+        )
+    ]
+    done_ev = next(e for e in agent_events if e["event"] == "done")
+    assert done_ev["data"]["source_attributions"]
+    assert any(
+        a.get("title") == "PagedAttention" or a.get("document_id") == doc_id
+        for a in done_ev["data"]["source_attributions"]
+    )
+
+    # B. library.stream_graph_chat with non-empty spotlight observation and empty done attrs
+    folder = FolderModel(id=uuid4(), user_id=coref_user.id, name="Spotlight Attrs")
+    thread = ResearchSessionModel(
+        id=uuid4(),
+        user_id=coref_user.id,
+        workspace_type="graph",
+        folder_id=folder.id,
+        title="Spotlight Attrs Thread",
+    )
+    db_session.add_all([folder, thread])
+    await db_session.commit()
+
+    async def _mock_query_graph(**kwargs: Any) -> dict[str, Any]:
+        return {
+            "subgraph": {"nodes": stage3_nodes},
+            "evidence_chunks": stage3_evidence,
+        }
+
+    async def _mock_stream_spotlight(*args: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
+        yield {
+            "event": "observation",
+            "data": {
+                "name": "spotlight_canvas_subgraph",
+                "result": {"status": "success", "node_ids": [paper_node_id]},
+            },
+        }
+        yield {"event": "delta", "data": {"content": "PagedAttention cuts KV-cache waste."}}
+        yield {
+            "event": "done",
+            "data": {
+                "answer": "PagedAttention cuts KV-cache waste.",
+                "source_attributions": [],
+                "status": "completed",
+            },
+        }
+
+    from api.deps import get_ai_tracing_service as dep_tracing
+    from api.deps import get_graph_rag_service as dep_rag
+    from api.main import app
+
+    tracer = AITracingService(enabled=False, content_mode="full")
+    rag_svc = GraphRAGService(embedding_service=None, ai_tracing=tracer)
+    app.dependency_overrides[dep_tracing] = lambda: tracer
+    app.dependency_overrides[dep_rag] = lambda: rag_svc
+    done_payload: dict[str, Any] = {}
+    try:
+        with (
+            patch.object(rag_svc, "query_graph", side_effect=_mock_query_graph),
+            patch(
+                "api.agents.graph_agent.GraphAgent.stream_chat",
+                side_effect=_mock_stream_spotlight,
+            ),
+        ):
+            async with async_client.stream(
+                "POST",
+                "/api/v1/library/graph/chat:stream",
+                headers=auth_headers,
+                json={
+                    "message": "Spotlight PagedAttention",
+                    "thread_id": str(thread.id),
+                    "folder_id": str(folder.id),
+                },
+            ) as resp:
+                assert resp.status_code == 200
+                raw_sse = (await resp.aread()).decode("utf-8")
+                for block in raw_sse.strip().split("\n\n"):
+                    ev_name = None
+                    ev_data = None
+                    for line in block.splitlines():
+                        if line.startswith("event: "):
+                            ev_name = line[7:].strip()
+                        elif line.startswith("data: "):
+                            ev_data = json.loads(line[6:])
+                    if ev_name == "done" and isinstance(ev_data, dict):
+                        done_payload = ev_data
+    finally:
+        app.dependency_overrides.pop(dep_tracing, None)
+        app.dependency_overrides.pop(dep_rag, None)
+
+    assert done_payload.get("source_attributions")
+    assert any(
+        a.get("title") == "PagedAttention" or a.get("document_id") == doc_id
+        for a in done_payload["source_attributions"]
+    )

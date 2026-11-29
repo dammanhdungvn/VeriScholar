@@ -387,12 +387,19 @@ _GRAPH_ENTITY_STOPWORDS: frozenset[str] = frozenset(
         "a",
         "about",
         "accuracy",
+        "actually",
+        "additionally",
         "ai",
+        "also",
         "an",
+        "analyse",
+        "analyze",
         "and",
         "answer",
+        "any",
         "api",
         "approach",
+        "are",
         "arxiv",
         "as",
         "assistant",
@@ -400,128 +407,246 @@ _GRAPH_ENTITY_STOPWORDS: frozenset[str] = frozenset(
         "bài",
         "bạn",
         "báo",
+        "based",
+        "because",
+        "below",
         "benchmark",
+        "besides",
         "between",
         "bf16",
+        "both",
+        "briefly",
         "budget",
+        "but",
         "by",
         "các",
+        "can",
+        "cần",
+        "check",
         "cho",
         "citation",
+        "clearly",
+        "có",
         "compare",
+        "consider",
         "context",
+        "could",
         "cpu",
         "của",
+        "currently",
         "dataset",
+        "đây",
+        "để",
+        "define",
+        "derive",
         "describe",
+        "detail",
+        "determine",
         "did",
+        "discuss",
         "do",
         "does",
+        "đối",
         "dùng",
         "dưới",
         "english",
+        "evaluate",
+        "every",
+        "examine",
         "explain",
         "figure",
+        "finally",
         "find",
         "first",
+        "following",
         "for",
         "format",
         "fp16",
         "fp32",
         "from",
+        "further",
+        "furthermore",
+        "generally",
+        "giả",
         "giải",
+        "giúp",
         "give",
+        "given",
         "gpu",
         "graph",
         "hardware",
         "hãy",
         "hệ",
+        "here",
+        "hiện",
         "how",
+        "however",
+        "identify",
+        "imagine",
         "in",
+        "initially",
+        "instead",
         "int4",
         "int8",
+        "interpret",
         "into",
+        "investigate",
         "is",
         "it",
         "its",
+        "khi",
         "không",
         "kv",
         "kv-cache",
+        "làm",
         "language",
         "latency",
+        "let",
+        "liệt",
         "list",
         "llm",
         "llms",
+        "look",
+        "may",
+        "maybe",
         "memory",
         "method",
+        "might",
         "mô",
         "more",
+        "moreover",
         "most",
         "một",
+        "must",
+        "need",
+        "nếu",
+        "never",
+        "next",
         "ngân",
         "nghiên",
+        "ngoài",
+        "nhưng",
         "những",
         "nlp",
         "no",
         "none",
         "notation",
         "note",
+        "now",
+        "observe",
         "of",
+        "often",
         "on",
+        "only",
         "or",
+        "other",
+        "otherwise",
+        "outline",
         "over",
+        "overall",
         "paper",
         "papers",
         "pdf",
+        "perhaps",
+        "phải",
         "phân",
         "phương",
         "please",
+        "provide",
         "question",
         "rag",
         "ram",
+        "recall",
+        "recently",
+        "regarding",
+        "review",
         "second",
+        "secondly",
         "section",
+        "see",
+        "several",
+        "shall",
+        "should",
         "show",
+        "similarly",
+        "since",
+        "so",
+        "some",
         "sota",
+        "specifically",
+        "state",
+        "still",
+        "study",
+        "suggest",
         "summarize",
+        "suppose",
+        "sure",
         "system",
+        "tại",
         "table",
+        "take",
         "tell",
         "than",
+        "thank",
+        "thanks",
         "that",
         "the",
         "their",
+        "then",
         "theo",
         "there",
+        "therefore",
         "these",
         "they",
         "third",
         "this",
         "those",
+        "though",
         "throughput",
         "thuật",
+        "thử",
+        "thus",
         "tiếng",
+        "tìm",
         "to",
+        "today",
         "tôi",
         "tóm",
         "trên",
         "trình",
         "trong",
+        "trước",
         "turn",
+        "tuy",
         "under",
+        "understand",
+        "unlike",
         "user",
         "using",
+        "về",
+        "verify",
+        "vì",
         "việt",
         "với",
         "vram",
+        "vậy",
+        "well",
         "what",
         "when",
         "where",
+        "whether",
         "which",
+        "while",
         "who",
         "why",
+        "will",
         "with",
+        "without",
+        "would",
+        "xem",
+        "xin",
         "yes",
+        "yet",
     }
 )
 
@@ -581,8 +706,8 @@ def _extract_first_entity_from_text(text: str) -> str | None:
         if _is_valid_entity_candidate(raw) and len(raw.split()) <= 10:
             return raw
 
-    # 2. Scan technical identifiers and multi-word Title-Case phrases in order of appearance
-    candidates: list[tuple[int, str]] = []
+    # 2. High-precision entities first: CamelCase/hyphenated identifiers & Title-Case phrases
+    strong_candidates: list[tuple[int, str]] = []
     tech_re = re.compile(
         r"(?<![A-Za-z0-9_])("
         r"[A-Z][a-z]+[A-Z][A-Za-z0-9-]*"
@@ -594,37 +719,38 @@ def _extract_first_entity_from_text(text: str) -> str | None:
     for m in tech_re.finditer(text):
         cand = m.group(1).strip()
         if _is_valid_entity_candidate(cand):
-            candidates.append((m.start(), cand))
+            strong_candidates.append((m.start(), cand))
 
     phrase_re = re.compile(
         r"\b([A-Z][A-Za-z0-9-]+(?:\s+(?:(?:Is|All|You|Need|For|Of|In|On|To|With|And|The|By|From|Via|As|At|A|An)|[A-Z][A-Za-z0-9-]+)){1,7})\b"
     )
     for m in phrase_re.finditer(text):
         words = m.group(1).split()
-        while words and words[0].lower() in _GRAPH_ENTITY_STOPWORDS:
+        while words and words[0].lower() in (_GRAPH_ENTITY_STOPWORDS | _TITLE_CONNECTOR_WORDS):
             words.pop(0)
         while words and words[-1].lower() in _TITLE_CONNECTOR_WORDS:
             words.pop()
         if len(words) >= 2:
             phrase = " ".join(words)
             if _is_valid_entity_candidate(phrase):
-                candidates.append((m.start(), phrase))
+                strong_candidates.append((m.start(), phrase))
 
-    single_cap_re = re.compile(r"\b([A-Z][A-Za-z0-9]{2,})\b")
-    for m in single_cap_re.finditer(text):
-        cand = m.group(1).strip()
-        if _is_valid_entity_candidate(cand):
-            candidates.append((m.start(), cand))
+    if strong_candidates:
+        strong_candidates.sort(key=lambda item: (item[0], -len(item[1])))
+        return strong_candidates[0][1]
 
-    if candidates:
-        # Sort by earliest position; break ties in favor of multi-word/longer specific entity
-        candidates.sort(key=lambda item: (item[0], -len(item[1])))
-        return candidates[0][1]
-
+    # 3. arXiv identifier before low-precision single capitalized words
     arxiv_match = re.search(r"\b(?:arXiv:)?(\d{4}\.\d{4,5}(?:v\d+)?)\b", text, re.IGNORECASE)
     if arxiv_match:
         raw_match = arxiv_match.group(0).strip()
         return raw_match if raw_match.lower().startswith("arxiv:") else f"arXiv:{raw_match}"
+
+    # 4. Fallback to single capitalized proper nouns (excluding sentence-opening stopwords)
+    single_cap_re = re.compile(r"\b([A-Z][A-Za-z0-9]{2,})\b")
+    for m in single_cap_re.finditer(text):
+        cand = m.group(1).strip()
+        if _is_valid_entity_candidate(cand):
+            return cand
     return None
 
 

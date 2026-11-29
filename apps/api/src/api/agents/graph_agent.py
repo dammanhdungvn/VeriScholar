@@ -1602,20 +1602,12 @@ class GraphAgent:
         )
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
-        attr_observations = tool_observations or (
-            [
-                {
-                    "name": "search_knowledge_graph",
-                    "result": {
-                        "subgraph": {"nodes": stage3_nodes or []},
-                        "evidence_chunks": stage3_evidence or [],
-                    },
-                }
-            ]
-            if (stage3_nodes or stage3_evidence)
-            else []
+        source_attributions = self._build_source_attributions(
+            tool_observations,
+            client,
+            stage3_nodes=stage3_nodes,
+            stage3_evidence=stage3_evidence,
         )
-        source_attributions = self._build_source_attributions(attr_observations, client)
         from api.services.follow_up_service import build_follow_up_suggestions
 
         follow_up_suggestions = build_follow_up_suggestions(
@@ -1858,20 +1850,12 @@ class GraphAgent:
         )
         worked_seconds = max(0.0, round(time.perf_counter() - loop_start_time, 2))
         full_reasoning = "".join(full_reasoning_parts).strip()
-        attr_observations = tool_observations or (
-            [
-                {
-                    "name": "search_knowledge_graph",
-                    "result": {
-                        "subgraph": {"nodes": stage3_nodes or []},
-                        "evidence_chunks": stage3_evidence or [],
-                    },
-                }
-            ]
-            if (stage3_nodes or stage3_evidence)
-            else []
+        source_attributions = self._build_source_attributions(
+            tool_observations,
+            client,
+            stage3_nodes=stage3_nodes,
+            stage3_evidence=stage3_evidence,
         )
-        source_attributions = self._build_source_attributions(attr_observations, client)
         from api.services.follow_up_service import build_follow_up_suggestions
 
         follow_up_suggestions = build_follow_up_suggestions(
@@ -1894,14 +1878,37 @@ class GraphAgent:
         }
 
     @staticmethod
+    def _build_stage3_observation(
+        stage3_nodes: list[dict[str, Any]] | None,
+        stage3_evidence: list[dict[str, Any]] | None,
+    ) -> list[dict[str, Any]]:
+        if not (stage3_nodes or stage3_evidence):
+            return []
+        return [
+            {
+                "name": "search_knowledge_graph",
+                "result": {
+                    "subgraph": {"nodes": list(stage3_nodes or [])},
+                    "evidence_chunks": list(stage3_evidence or []),
+                },
+            }
+        ]
+
+    @staticmethod
     def _build_source_attributions(
         tool_observations: list[dict[str, Any]],
         client: Any,
+        stage3_nodes: list[dict[str, Any]] | None = None,
+        stage3_evidence: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         from api.adapters.mock_llm import LocalMockOpenAIClient, build_mock_source_attributions
         from api.services.source_attribution_helper import extract_graph_attributions
 
         attributions = extract_graph_attributions(tool_observations)
+        if not attributions and (stage3_nodes or stage3_evidence):
+            attributions = extract_graph_attributions(
+                GraphAgent._build_stage3_observation(stage3_nodes, stage3_evidence)
+            )
         if not attributions and isinstance(client, LocalMockOpenAIClient):
             return build_mock_source_attributions("graph")
         return attributions

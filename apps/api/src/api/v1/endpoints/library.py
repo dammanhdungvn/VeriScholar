@@ -1694,30 +1694,23 @@ async def stream_graph_chat(
                                 raw_attrs = ev_data.get("source_attributions")
                                 if isinstance(raw_attrs, list) and raw_attrs:
                                     source_attributions = list(raw_attrs)
-                                elif tool_observations:
+                                else:
                                     from api.services.source_attribution_helper import (
                                         extract_graph_attributions,
                                     )
 
-                                    source_attributions = extract_graph_attributions(
-                                        tool_observations
-                                    )
-                                elif stage3_nodes or stage3_evidence:
-                                    from api.services.source_attribution_helper import (
-                                        extract_graph_attributions,
-                                    )
-
-                                    source_attributions = extract_graph_attributions(
-                                        [
-                                            {
-                                                "name": "search_knowledge_graph",
-                                                "result": {
-                                                    "subgraph": {"nodes": stage3_nodes},
-                                                    "evidence_chunks": stage3_evidence,
-                                                },
-                                            }
-                                        ]
-                                    )
+                                    if tool_observations:
+                                        source_attributions = extract_graph_attributions(
+                                            tool_observations
+                                        )
+                                    if not source_attributions and (
+                                        stage3_nodes or stage3_evidence
+                                    ):
+                                        source_attributions = extract_graph_attributions(
+                                            GraphAgent._build_stage3_observation(
+                                                stage3_nodes, stage3_evidence
+                                            )
+                                        )
                                 raw_followups = ev_data.get("follow_up_suggestions")
                                 if isinstance(raw_followups, list) and raw_followups:
                                     follow_up_suggestions = list(raw_followups)
