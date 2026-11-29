@@ -192,6 +192,50 @@ _QUERY_STOPWORDS: frozenset[str] = frozenset(
 )
 
 
+def extract_bibtex_paper_hints(bib_text: str) -> tuple[list[str], list[str]]:
+    """Extract clean paper titles and arXiv IDs from a draft's BibTeX content."""
+    if not bib_text or not bib_text.strip():
+        return [], []
+
+    titles: list[str] = []
+    seen_titles: set[str] = set()
+    for match in re.finditer(r"(?<![a-zA-Z])title\s*=\s*([{\"'])", bib_text, flags=re.IGNORECASE):
+        opener = match.group(1)
+        idx = match.end()
+        raw_chars: list[str] = []
+        if opener == "{":
+            depth = 1
+            while idx < len(bib_text) and depth > 0:
+                ch = bib_text[idx]
+                if ch == "{":
+                    depth += 1
+                    raw_chars.append(ch)
+                elif ch == "}":
+                    depth -= 1
+                    if depth > 0:
+                        raw_chars.append(ch)
+                else:
+                    raw_chars.append(ch)
+                idx += 1
+        else:
+            while idx < len(bib_text) and bib_text[idx] != opener:
+                raw_chars.append(bib_text[idx])
+                idx += 1
+        cleaned = re.sub(r"\s+", " ", "".join(raw_chars).replace("{", "").replace("}", "")).strip()
+        if len(cleaned) >= 6 and cleaned.lower() not in seen_titles:
+            seen_titles.add(cleaned.lower())
+            titles.append(cleaned)
+
+    arxiv_ids: list[str] = []
+    seen_arxiv: set[str] = set()
+    for aid in re.findall(r"\b(\d{4}\.\d{4,5})(?:v\d+)?\b", bib_text):
+        if aid not in seen_arxiv:
+            seen_arxiv.add(aid)
+            arxiv_ids.append(aid)
+
+    return titles, arxiv_ids
+
+
 def _extract_query_content_tokens(query: str, max_tokens: int = 12) -> list[str]:
     """Extract deduplicated non-stopword domain tokens from a query string."""
     raw_tokens = re.findall(
@@ -2084,6 +2128,8 @@ class GraphRAGService:
         query: str,
         top_k: int = 6,
         folder_id: UUID | None = None,
+        preferred_titles: list[str] | None = None,
+        preferred_arxiv_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Retrieve grounded library chunks and citation hints without LLM synthesis."""
         clamped_top_k = max(1, min(20, top_k))
@@ -2183,6 +2229,59 @@ class GraphRAGService:
             tokens = _extract_query_content_tokens(sanitized_query, max_tokens=8)
             chunk_rows: list[Any] = []
             qualified_vec_count = 0
+
+            preferred_doc_ids: set[str] = set()
+            clean_pref_titles = [t.strip() for t in (preferred_titles or []) if t and t.strip()]
+            clean_pref_arxiv = [a.strip() for a in (preferred_arxiv_ids or []) if a and a.strip()]
+            if clean_pref_titles or clean_pref_arxiv:
+                try:
+                    pref_clauses = [
+                        DocumentModel.title.ilike(f"%{t[:160]}%") for t in clean_pref_titles[:12]
+                    ]
+                    for aid in clean_pref_arxiv[:12]:
+                        pref_clauses.append(DocumentModel.filename.ilike(f"%{aid}%"))
+                        pref_clauses.append(DocumentModel.doi.ilike(f"%{aid}%"))
+                    if pref_clauses:
+                        pref_doc_stmt = select(DocumentModel.id).where(
+                            DocumentModel.user_id == user_id,
+                            or_(*pref_clauses),
+                        )
+                        if scoped_folder_ids is not None:
+                            pref_doc_stmt = pref_doc_stmt.where(
+                                DocumentModel.folder_id.in_(scoped_folder_ids)
+                            )
+                        pref_doc_rows = (await db.execute(pref_doc_stmt)).all()
+                        preferred_doc_uids = [r[0] for r in pref_doc_rows if r and r[0]]
+                        preferred_doc_ids = {str(uid) for uid in preferred_doc_uids}
+                        if preferred_doc_uids and query_vec is not None:
+                            p_dist = DocumentChunkModel.embedding.cosine_distance(query_vec)
+                            p_stmt = (
+                                select(
+                                    DocumentChunkModel.id,
+                                    DocumentChunkModel.document_id,
+                                    DocumentChunkModel.page_number,
+                                    DocumentChunkModel.content,
+                                    DocumentModel.title,
+                                    DocumentModel.authors,
+                                    DocumentModel.publication_year,
+                                    (1 - p_dist).label("score"),
+                                )
+                                .join(
+                                    DocumentModel,
+                                    DocumentChunkModel.document_id == DocumentModel.id,
+                                )
+                                .where(
+                                    DocumentChunkModel.user_id == user_id,
+                                    DocumentChunkModel.document_id.in_(preferred_doc_uids),
+                                    DocumentChunkModel.embedding.isnot(None),
+                                )
+                                .order_by(p_dist)
+                                .limit(clamped_top_k * 2)
+                            )
+                            p_res = await db.execute(p_stmt)
+                            chunk_rows.extend(p_res.all() if hasattr(p_res, "all") else [])
+                except Exception as err:
+                    logger.warning("writing_evidence_preferred_scope_failed", error=str(err))
 
             if query_vec is None and not tokens:
                 ret_span.set_output({"evidence_count": 0})
@@ -2332,19 +2431,27 @@ class GraphRAGService:
                     if year and not existing_meta.get("year"):
                         existing_meta["year"] = year
 
+                is_preferred_doc = did in preferred_doc_ids
                 raw_score = _field(row, "score", None)
                 haystack = f"{title or ''} {content}"
                 if isinstance(raw_score, (int, float)):
                     score_val = max(0.0, min(1.0, float(raw_score)))
-                    if score_val < DEFAULT_MIN_SIMILARITY and not _passes_lexical_gate(
-                        haystack, tokens, sanitized_query
+                    if (
+                        not is_preferred_doc
+                        and score_val < DEFAULT_MIN_SIMILARITY
+                        and not _passes_lexical_gate(haystack, tokens, sanitized_query)
                     ):
                         continue
                 else:
-                    if not _passes_lexical_gate(haystack, tokens, sanitized_query):
+                    if not is_preferred_doc and not _passes_lexical_gate(
+                        haystack, tokens, sanitized_query
+                    ):
                         continue
                     _, ratio = _lexical_overlap_stats(haystack, tokens)
                     score_val = 0.5 + 0.4 * ratio if tokens else 0.5
+
+                if is_preferred_doc:
+                    score_val = min(1.0, max(0.65, score_val) + 0.12)
 
                 key = (did, cid, page_num)
                 if key not in candidates or score_val > candidates[key]["score"]:
@@ -2434,9 +2541,11 @@ class GraphRAGService:
                     vkey = (vex["document_id"], vex["chunk_id"], vex["page_number"])
                     candidates[vkey] = vex
 
-            ranked = sorted(candidates.values(), key=lambda c: c["score"], reverse=True)[
-                :clamped_top_k
-            ]
+            ranked = sorted(
+                candidates.values(),
+                key=lambda c: (1 if c["document_id"] in preferred_doc_ids else 0, c["score"]),
+                reverse=True,
+            )[:clamped_top_k]
             results: list[dict[str, Any]] = []
             for item in ranked:
                 did = item["document_id"]

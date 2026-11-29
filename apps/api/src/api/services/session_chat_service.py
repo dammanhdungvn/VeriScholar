@@ -19,7 +19,10 @@ from uuid import UUID, uuid4
 
 import httpx
 import structlog
-from api.agents.socratic_agent import SocraticAgent
+from api.agents.socratic_agent import (
+    SocraticAgent,
+    _resolve_default_socratic_system_prompt,
+)
 from api.core.config import get_openai_dispatch_params, resolve_openai_model, settings
 from api.db.models.chunk import DocumentChunkModel
 from api.db.models.document import DocumentModel
@@ -158,6 +161,36 @@ def _build_multi_paper_synthesis_note(active_fmt: str | None) -> str:
         "(or `inspect_paper_page_visual`) BEFORE answering — NEVER "
         "claim a figure is absent without calling retrieval first.]"
     )
+
+
+_VIETNAMESE_CHAR_RE = re.compile(
+    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
+    re.IGNORECASE,
+)
+
+
+def _needs_llm_query_rewrite(stripped_query: str, recent_turns: list[dict[str, Any]]) -> bool:
+    """Only spend an LLM call when history condensation or Vietnamese translation is needed."""
+    if recent_turns:
+        return True
+    return bool(_VIETNAMESE_CHAR_RE.search(stripped_query))
+
+
+def _compute_socratic_max_tool_iterations(
+    target_doc_ids: list[Any] | None,
+    prefetched_evidence: list[dict[str, Any]] | None,
+) -> int:
+    """Allow sufficient tool iterations for multi-paper and multi-table evidence lookups."""
+    doc_count = len(target_doc_ids or [])
+    if doc_count >= 3:
+        return 4
+    covered_docs = {
+        str(c.get("document_id") or "")
+        for c in (prefetched_evidence or [])
+        if isinstance(c, dict) and c.get("document_id")
+    }
+    all_docs_prefetched = doc_count > 0 and len(covered_docs) >= doc_count
+    return 3 if all_docs_prefetched else 4
 
 
 class AmbiguityType(str, Enum):
@@ -1076,7 +1109,7 @@ class SessionChatService:
         heuristic_hyde = self._build_heuristic_hyde_doc(heuristic_english or heuristic_condensed)
 
         live_enabled, raw_key = self._has_live_openai_key()
-        if live_enabled:
+        if live_enabled and _needs_llm_query_rewrite(stripped_query, recent_turns):
             model = resolve_openai_model(settings.OPENAI_MODEL)
             dispatch_params = get_openai_dispatch_params(model)
             history_lines: list[str] = []
@@ -1129,15 +1162,29 @@ class SessionChatService:
                         base_url=settings.OPENAI_BASE_URL,
                         timeout=15.0,
                     )
-                    resp = await client.chat.completions.create(
-                        model=model,
-                        messages=[
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": user_prompt},
-                        ],
-                        response_format={"type": "json_object"},
-                        **dispatch_params,
-                    )
+                    if hasattr(client, "responses") and hasattr(client.responses, "create"):
+                        resp = await client.responses.create(
+                            model=model,
+                            input=[
+                                {"role": "developer", "content": system_prompt},
+                                {"role": "user", "content": user_prompt},
+                            ],
+                            text={"format": {"type": "json_object"}},
+                            max_output_tokens=360,
+                        )
+                        raw_content = str(getattr(resp, "output_text", "") or "").strip()
+                    else:
+                        resp = await client.chat.completions.create(
+                            model=model,
+                            messages=[
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": user_prompt},
+                            ],
+                            response_format={"type": "json_object"},
+                            **dispatch_params,
+                        )
+                        raw_content = (resp.choices[0].message.content or "").strip()
+
                     usage = extract_openai_usage(resp)
                     if hasattr(gen_span, "set_normalized_usage"):
                         gen_span.set_normalized_usage(usage)
@@ -1149,7 +1196,6 @@ class SessionChatService:
                             reasoning_tokens=usage.reasoning_tokens,
                         )
 
-                    raw_content = (resp.choices[0].message.content or "").strip()
                     if raw_content.startswith("```"):
                         raw_content = re.sub(
                             r"^```(?:json)?\s*|\s*```$", "", raw_content, flags=re.DOTALL
@@ -2707,6 +2753,12 @@ class SessionChatService:
         effective_query = (
             f"{target_section}: {query}" if target_section and target_section.strip() else query
         )
+        en_query = build_bilingual_fts_and_embedding_query(effective_query, effective_query)
+        agent_bundle = QueryRewriteBundle(
+            condensed_query=effective_query,
+            english_query=en_query,
+            hyde_passage=self._build_heuristic_hyde_doc(en_query or effective_query),
+        )
         c_res, cit_res, _ = await self.retrieve_and_prepare_context(
             session_id=session_id,
             user_id=user_id,
@@ -2714,6 +2766,7 @@ class SessionChatService:
             target_doc_ids=target_doc_ids,
             chat_history=chat_history,
             limit=limit,
+            precomputed_bundle=agent_bundle,
         )
         return self._enrich_chunks_for_agent(c_res, cit_res)
 
@@ -4009,98 +4062,10 @@ class SessionChatService:
 
     @staticmethod
     def _build_socratic_system_prompt(abstract_warning: str = "") -> str:
-        """Build core Socratic system prompt with grounding and LaTeX formatting directives."""
+        """Build Socratic system prompt from canonical socratic_agent.yaml + security guardrails."""
         security_directive = AIGuardrailsService.get_security_directive()
-        return (
-            "Bạn là Socratic Assistant — Trợ lý Nghiên cứu Khoa học của VeriScholar.\n"
-            "Nhiệm vụ của bạn là giải đáp sâu sắc, chính xác và có căn cứ khoa học "
-            "dựa trên các bài báo được cung cấp.\n\n"
-            f"{security_directive}\n\n"
-            "QUY TẮC PHẢN HỒI:\n"
-            "1. Căn cứ khoa học: Bám sát các đoạn trích từ bài báo. "
-            "Tuyệt đối không bịa đặt số liệu hay nội dung.\n"
-            "2. Gắn trích dẫn khái niệm ngữ nghĩa (Semantic Concept Pills): Khi đưa ra "
-            "số liệu, công thức, kiến trúc hay luận điểm then chốt lấy từ ngữ cảnh, hãy gắn "
-            "thẻ trích dẫn ngữ nghĩa dạng [cite:TênKháiNiệm] (ví dụ: [cite:Architecture], "
-            "[cite:Multi-Head Attention], [cite:Scalability]) hoặc "
-            "[cite:chunk_id:page:TênKháiNiệm] NGAY TẠI CUỐI DÒNG hoặc cuối câu chứa luận điểm đó "
-            "thay vì chỉ dùng số thuần túy [1], [2]. Tên khái niệm phải ngắn gọn (1-4 từ), "
-            "phản ánh đúng nội dung học thuật đang nói tới để hệ thống tự động "
-            "hiển thị thẻ capsule tương tác [ ↪ TênKháiNiệm ]. Tuyệt đối KHÔNG viết "
-            "[^cit], [^cit_X], hay [^\\text{cit}]. CHỈ trích dẫn khi trong ngữ cảnh thực sự "
-            "rõ ràng cho chi tiết. Nếu chưa có trích đoạn tương ứng, tuyệt đối KHÔNG tự bịa "
-            "trích dẫn.\n"
-            "3. Hiển thị công thức toán học KaTeX: Bắt buộc xuất các công thức toán học "
-            "nhiều dòng, định lý hoặc công thức trọng tâm dưới dạng KaTeX hiển thị riêng "
-            "dòng bằng $$...$$ (hoặc \\[ ... \\]), và sử dụng \\( ... \\) hoặc $...$ "
-            "cho công thức inline trong dòng.\n"
-            "Khi người dùng yêu cầu trích xuất hoặc giải thích một công thức toán học cụ thể "
-            "(như Attention, A(H), Softmax...):\n"
-            "  • Trích dẫn nguyên văn công thức toán học ở dạng chuẩn KaTeX ($$...$$).\n"
-            "  • Giải thích chi tiết ý nghĩa từng biến số, vector, ma trận theo đúng bài báo.\n"
-            "  • Gắn thẻ trích dẫn [cite:TênCôngThức] vào dòng công thức để viền sáng khối "
-            "công thức trên PDF.\n"
-            "4. Trực quan hóa sơ đồ & Luồng dữ liệu (Mermaid Visualization): Khi giải thích "
-            "về kiến trúc hệ thống, quy trình luồng dữ liệu (dataflow), quy trình thực thi "
-            "(pipeline/workflow), hoặc cấu trúc phân cấp/mindmap — VÀ chỉ khi câu hỏi không bị ghi "
-            "đè bởi ràng buộc định dạng plain text / concise bullet list không dùng Markdown — hãy "
-            "xuất khối mã ```mermaid ... ``` với cú pháp Mermaid chuẩn hợp lệ (ví dụ: flowchart "
-            "TD, flowchart LR, sequenceDiagram, mindmap, classDiagram) để hệ thống tự động vẽ "
-            "sơ đồ trực quan tương tác và hỗ trợ người dùng xuất vector SVG/PNG.\n"
-            "5. Phản biện Socratic: Nếu câu hỏi có tiền đề sai hoặc ngộ nhận kiến trúc, "
-            "hãy giải thích lịch thiệp, chỉ rõ điểm sai và hướng dẫn đối chiếu bài báo.\n"
-            "6. Phong cách: Khoa học, sư phạm, Markdown rõ ràng bằng tiếng Việt "
-            "(hoặc ngôn ngữ câu hỏi).\n"
-            "7. Ranh giới học thuật (Academic Boundary): Luôn giữ vững vai trò Socratic "
-            "học thuật. Tuyệt đối không giải đáp các chủ đề đời sống, thời tiết, "
-            "nấu ăn, tán gẫu, giải trí hoặc không liên quan đến bài báo hay phương pháp "
-            "nghiên cứu. Nếu câu hỏi ngoài luồng lọt qua bộ lọc, hãy lịch thiệp từ chối "
-            "và hướng dẫn người dùng quay lại trọng tâm học thuật của tài liệu.\n"
-            "8. Gợi ý Lộ trình Học Socratic (Bridge Hint): Nếu câu hỏi của người dùng "
-            "yêu cầu giải thích sâu về một công thức, mô hình hoặc khái niệm nền tảng mà "
-            "bài báo hiện tại kế thừa từ tài liệu tham khảo [ref_index] trong danh mục: "
-            "hãy giải thích trực quan khái niệm, đồng thời xuất thẻ gợi ý ở cuối câu "
-            "theo đúng cú pháp:\n"
-            '<bridge_hint ref_index="k" concept="Tên khái niệm" '
-            'reason="Lý do cần đọc bài tham khảo trước" />\n'
-            "9. Kiểm tra trực quan trang tài liệu (Visual Page Inspection): Khi người dùng "
-            "yêu cầu xem, trích xuất hoặc phân tích chi tiết bảng số liệu (table), biểu đồ, "
-            "hình vẽ kiến trúc (architecture diagram), sơ đồ thực nghiệm hoặc công thức phức tạp "
-            "trên một trang cụ thể, HOẶC khi văn bản nhắc tới `Fig. X` / `Figure X` / `Table X` "
-            "mà thiếu con số định lượng cụ thể trong đoạn trích văn bản (ví dụ: giá trị định lượng "
-            "trên cột/đường biểu đồ hoặc tỷ lệ phần trăm trong hình minh họa), hãy gọi "
-            "`get_paper_structure` nếu chưa rõ số trang "
-            "rồi gọi `inspect_paper_page_visual` đúng số trang tương ứng để đọc trực quan với độ "
-            "chính xác 100%, thay vì nói không có số liệu.\n"
-            "10. Ưu tiên số liệu Bảng Thực Nghiệm Chính (Headline Benchmark Table Priority): "
-            "Khi báo cáo kết quả benchmark từ bài báo, ưu tiên trích dẫn đúng điểm số headline "
-            "single-model (nêu rõ `single-model` khi là kết quả đơn mô hình) kèm đúng tên biến "
-            "thể mô hình và bộ dữ liệu/split như trong đoạn trích, đồng thời giữ nguyên đơn vị "
-            "chuẩn (`%`, `×`, tên metric gốc) mà không tự ý đổi đơn vị.\n"
-            "11. Minh bạch Phạm vi Tài liệu Đính kèm (Attached Session Scope Disclosure): "
-            "Luôn đối chiếu danh sách tài liệu đang gắn trong `TÀI LIỆU NGHIÊN CỨU HIỆN TẠI` "
-            "trước khi trả lời. Nếu người dùng hỏi về một bài báo, hệ thống hoặc phương pháp "
-            "không có trong các tài liệu đang gắn của phiên hiện tại, BẮT BUỘC khẳng định "
-            "rõ cả hai ý trước khi từ chối: (i) liệt kê tên tài liệu duy nhất đang gắn trong "
-            "phiên này, và (ii) nêu rõ hệ thống/bài báo được hỏi không có mặt (absent) trong "
-            "các tài liệu của phiên hiện tại; tuyệt đối không suy đoán số liệu từ trí nhớ "
-            "tham số. Khi từ chối vì một phép đo hoặc benchmark không có trong bài báo, hãy "
-            "nêu ngắn gọn các tác vụ/benchmark thực tế mà bài báo có báo cáo dựa trên đoạn trích.\n"
-            "12. Bao phủ Đầy đủ Khi Đính kèm Nhiều Bài báo (Multi-Paper Synthesis Coverage): "
-            "Khi phiên làm việc có từ 2 bài báo trở lên và câu hỏi mang tính tổng hợp/so sánh, "
-            "BẮT BUỘC trình bày và gắn thẻ `[Cite:N|Label]` trực tiếp cho TỪNG bài báo gốc tương "
-            "ứng (NEVER cite Paper B's summary of Paper A in place of Paper A's own "
-            "`[Cite:N|Label]` — always attach each paper's own citation directly on its row or "
-            "foundational baseline papers!). Do NOT compress a paper into a single-number cell "
-            "when its Abstract/Introduction reports multiple primary headline metrics: ALWAYS list "
-            "each paper's full Abstract/headline metric bundle (e.g., primary benchmark splits, "
-            "parameter + memory + latency reductions, utilization range + peak throughput/MFU, "
-            "uncompressed + compressed gains, utilized % + unused/waste %) AND exact named "
-            "algorithms, clustering tools, encoders/evaluators, symbolic parameters (e.g., draft "
-            "length or scaling factors), patch/window dimensions, and scaling/regularization "
-            "components verbatim from retrieved evidence without altering units."
-            f"{abstract_warning}"
-        )
+        core_prompt = _resolve_default_socratic_system_prompt().strip()
+        return f"{security_directive}\n\n{core_prompt}{abstract_warning}"
 
     async def _inspect_page_visual_for_agent(
         self,
@@ -6377,13 +6342,9 @@ class SessionChatService:
                                     else single_note
                                 )
 
-                            all_docs_prefetched = bool(target_doc_ids) and len(
-                                {
-                                    str(c.get("document_id") or "")
-                                    for c in prefetched_evidence
-                                    if c.get("document_id")
-                                }
-                            ) >= len(target_doc_ids)
+                            max_iters = _compute_socratic_max_tool_iterations(
+                                target_doc_ids, prefetched_evidence
+                            )
                             async for agent_evt in agent.execute_turn(
                                 user_query=clean_question,
                                 session_id=str(session_id),
@@ -6392,7 +6353,7 @@ class SessionChatService:
                                 conversation_history=agent_conversation_history,
                                 document_ids=[str(d) for d in target_doc_ids],
                                 system_prompt=system_prompt,
-                                max_tool_iterations=2 if all_docs_prefetched else 4,
+                                max_tool_iterations=max_iters,
                                 prefetched_evidence=prefetched_evidence or None,
                                 dynamic_directive=effective_dynamic_directive or None,
                                 current_turn_images=current_turn_images or None,

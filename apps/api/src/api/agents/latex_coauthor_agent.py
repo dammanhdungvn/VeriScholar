@@ -746,8 +746,26 @@ class LatexCoauthorAgent:
                             return attr in children or attr in getattr(obj, "__dict__", {})
 
                         if _has_real_method(self.graph_rag_service, "retrieve_writing_evidence"):
+                            from api.services.graph_rag_service import extract_bibtex_paper_hints
+
+                            live_bib = bib_content or ""
+                            try:
+                                if bib_path.is_file():
+                                    live_bib = bib_path.read_text(encoding="utf-8", errors="ignore")
+                            except Exception:
+                                pass
+                            pref_titles, pref_arxiv = extract_bibtex_paper_hints(live_bib)
+                            extra_scope: dict[str, Any] = {}
+                            if pref_titles:
+                                extra_scope["preferred_titles"] = pref_titles
+                            if pref_arxiv:
+                                extra_scope["preferred_arxiv_ids"] = pref_arxiv
                             return await self.graph_rag_service.retrieve_writing_evidence(
-                                db=db, user_id=resolved_uid, query=query, top_k=10
+                                db=db,
+                                user_id=resolved_uid,
+                                query=query,
+                                top_k=10,
+                                **extra_scope,
                             )
                         if _has_real_method(self.graph_rag_service, "query_evidence"):
                             return await self.graph_rag_service.query_evidence(

@@ -523,11 +523,24 @@ def test_compute_ai_tree_hash_changes_on_uncommitted_ai_service_modification(
     endpoint_file.write_text("def route(): return 'ok'\n", encoding="utf-8")
     css_file.write_text("body { color: #111; }\n", encoding="utf-8")
 
-    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
-    subprocess.run(["git", "config", "user.email", "ci@example.org"], cwd=repo, check=True)
-    subprocess.run(["git", "config", "user.name", "CI"], cwd=repo, check=True)
-    subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
-    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+    import os
+
+    clean_git_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    subprocess.run(["git", "init"], cwd=repo, env=clean_git_env, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "config", "user.email", "ci@example.org"], cwd=repo, env=clean_git_env, check=True
+    )
+    subprocess.run(["git", "config", "user.name", "CI"], cwd=repo, env=clean_git_env, check=True)
+    subprocess.run(
+        ["git", "add", "."], cwd=repo, env=clean_git_env, check=True, capture_output=True
+    )
+    subprocess.run(
+        ["git", "commit", "-m", "init"],
+        cwd=repo,
+        env=clean_git_env,
+        check=True,
+        capture_output=True,
+    )
 
     baseline_hash = compute_ai_tree_hash(repo)
     assert len(baseline_hash) == 64
