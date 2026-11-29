@@ -338,8 +338,8 @@ def render_qc_catalog_markdown(pack: GoldenSuitePack) -> str:
             "pdflatex multi-fault healing, cross-section consistency, BibTeX hygiene, multi-file"
         ),
         "memory": (
-            "Turn-1 constraints, Turns 2-4 coref, Turn-5/9 overwrites, "
-            "Turn-6/11 compactions, Turn-12 synthesis"
+            "Turn-1 constraints, Turns 2-4 coref, Turn-5 overwrite, "
+            "Turn-6 compaction, Turn-9 synthesis"
         ),
         "qc_faults": (
             "All 13 QC_ERROR_CATEGORIES: auth/quota/rate/timeout/model/hallucination/"

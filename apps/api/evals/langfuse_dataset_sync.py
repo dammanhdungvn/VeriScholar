@@ -38,7 +38,7 @@ _SUITE_DESCRIPTIONS: dict[str, str] = {
     "notes": "Study Studio & Notes Assistant (/notes) misconception, synthesis, lesson, detached.",
     "graph": "Knowledge Graph Agent (/graph) 100-paper needle, alias, multi-hop, isolation checks.",
     "writing": "LaTeX Co-Author (/writing) CLSI healing, BibTeX, multi-file, and consistency.",
-    "memory": "Dual-Memory 12-turn continuity chains across all 4 assistant workspaces.",
+    "memory": "Dual-Memory 9-turn continuity chains across all 4 assistant workspaces.",
     "qc_faults": "Langfuse 5-stage QC fault probes across all 13 canonical error categories.",
 }
 
@@ -222,7 +222,7 @@ def main() -> None:
         "--suite",
         default="all",
         choices=[*LANGFUSE_DATASET_NAMES.keys(), "all"],
-        help="Suite to synchronize (defaults to all 220 checkpoints).",
+        help="Suite to synchronize (defaults to all 76 checkpoints).",
     )
     args = parser.parse_args()
 

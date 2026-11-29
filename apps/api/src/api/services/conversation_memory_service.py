@@ -527,7 +527,7 @@ def _has_active_constraints(bundle: MemoryContextBundle) -> bool:
 
 _SUBSTANTIVE_TASK_RE = re.compile(
     r"(?:\b(?:explain|summarize|summary|compare|contrast|analyze|analyse|derive|prove|"
-    r"calculate|compute|list|name|what|which|how|why|when|where|tell me|show me|"
+    r"calculate|compute|(?<!bullet\s)list|name|what|which|how|why|when|where|tell me|show me|"
     r"give me|extract|inspect|trace|map|spotlight|check|audit|verify|compile|fix|"
     r"draft|write|rewrite|add|insert|recommend|suggest|design|propose|synthesis|synthesize|"
     r"giải thích|tóm tắt|tổng hợp|tổng kết|so sánh|phân tích|chứng minh|tính|liệt kê|nêu|"

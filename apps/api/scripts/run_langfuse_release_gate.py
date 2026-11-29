@@ -973,7 +973,7 @@ def run_langfuse_release_gate(
                 exp_res = lf_client.run_experiment(
                     name="verischolar-memory-release-gate",
                     run_name=resolved_run_name,
-                    description=f"VeriScholar memory ({mode}) 12-turn continuity experiment",
+                    description=f"VeriScholar memory ({mode}) 9-turn continuity experiment",
                     data=wave_items,
                     task=_memory_task,
                     evaluators=[_item_evaluator],
@@ -1176,7 +1176,7 @@ def main(argv: list[str] | None = None) -> int:
         "--mode",
         default="smoke",
         choices=["smoke", "full"],
-        help="Execution mode: 'smoke' (~45 checkpoints) or 'full' (220 checkpoints + receipt).",
+        help="Execution mode: 'smoke' (15 checkpoints) or 'full' (76 checkpoints + receipt).",
     )
     parser.add_argument(
         "--max-concurrency",

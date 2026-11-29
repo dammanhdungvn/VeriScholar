@@ -90,6 +90,75 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = structlog.get_logger("api.services.session_chat")
 
+_PLAIN_FORMAT_MARKERS: tuple[str, ...] = (
+    "concise bullet list",
+    "plain text",
+    "no markdown",
+    "without markdown",
+    "bullet list",
+    "gạch đầu dòng",
+    "văn bản thuần",
+)
+_TABLE_FORMAT_MARKERS: tuple[str, ...] = (
+    "markdown table",
+    "bảng markdown",
+)
+
+
+def _resolve_active_format_lock(fmt_sources: list[str]) -> str | None:
+    """Resolve the latest explicit output-format constraint across memory & recent turns."""
+    for fsrc in reversed(fmt_sources):
+        fl = (fsrc or "").lower()
+        if not fl:
+            continue
+        plain_pos = max((fl.rfind(marker) for marker in _PLAIN_FORMAT_MARKERS), default=-1)
+        table_pos = max((fl.rfind(marker) for marker in _TABLE_FORMAT_MARKERS), default=-1)
+        if plain_pos < 0 and table_pos < 0:
+            continue
+        if plain_pos >= table_pos:
+            return "plain_bullets"
+        return "markdown_table"
+    return None
+
+
+def _build_multi_paper_synthesis_note(active_fmt: str | None) -> str:
+    """Build multi-paper synthesis guidance compatible with any active output format lock."""
+    layout_guidance = (
+        "group concise numbered or '• ' plain-text items clearly per paper with its Paper Title "
+        "[Cite:N|Label] (STRICTLY honor ACTIVE FORMAT LOCK above — NO headings or tables)"
+        if active_fmt == "plain_bullets"
+        else "after any brief overview table, follow immediately with a tight `### Paper Title "
+        "[Cite:N|Label]` block (3-4 dense, concise factual bullets per paper — avoid filler "
+        "prose so nothing truncates)"
+    )
+    return (
+        "[MULTI-PAPER SYNTHESIS REMINDER: Cite EVERY attached paper "
+        "directly using its OWN [Cite:N|Label] index (check document "
+        "titles in [Cite:1..K] — NEVER cite Paper B's summary of "
+        "Paper A in place of Paper A's [Cite:N]). NEVER compress a "
+        "multi-paper synthesis into ONLY a condensed summary "
+        f"with abbreviated cells: {layout_guidance} listing: "
+        "(a) ALL exact named architectural components, encoder/decoder "
+        "backbones & pretraining methods, training/optimization "
+        "objectives (alignment goals, loss, prediction target), "
+        "special control/reflection token names, clustering/search/"
+        "graph algorithms, exact patch/window/layer/context sizes, "
+        "symbolic/formula parameters, and scaling/regularization "
+        "rules; AND (b) ALL headline quantitative results from "
+        "Abstract & Main Results tables verbatim with exact "
+        "dataset/split/task qualifiers, task counts alongside "
+        "accuracy/AP, coupled absolute + relative efficiency "
+        "figures, utilized % + unused/waste %, and training corpus/"
+        "scale sizes. NEVER replace an exact dimension, algorithm, "
+        "dataset, or symbolic parameter with a vague paraphrase, and "
+        "NEVER claim one variant is weaker/slower unless explicitly "
+        "stated in retrieved excerpts. If any attached paper lacks "
+        "asked details, training-corpus totals, or quantitative "
+        "results in [Cite:1..K], ALWAYS call `retrieve_paper_evidence` "
+        "(or `inspect_paper_page_visual`) BEFORE answering — NEVER "
+        "claim a figure is absent without calling retrieval first.]"
+    )
+
 
 class AmbiguityType(str, Enum):
     """Categorization of query ambiguity aligned with AT-CoT framework."""
@@ -3998,8 +4067,9 @@ class SessionChatService:
             "yêu cầu xem, trích xuất hoặc phân tích chi tiết bảng số liệu (table), biểu đồ, "
             "hình vẽ kiến trúc (architecture diagram), sơ đồ thực nghiệm hoặc công thức phức tạp "
             "trên một trang cụ thể, HOẶC khi văn bản nhắc tới `Fig. X` / `Figure X` / `Table X` "
-            "mà thiếu con số định lượng cụ thể trong đoạn trích văn bản (ví dụ: tỷ lệ phần trăm "
-            "lãng phí KV-cache ở `Fig. 2`), hãy gọi `get_paper_structure` nếu chưa rõ số trang "
+            "mà thiếu con số định lượng cụ thể trong đoạn trích văn bản (ví dụ: giá trị định lượng "
+            "trên cột/đường biểu đồ hoặc tỷ lệ phần trăm trong hình minh họa), hãy gọi "
+            "`get_paper_structure` nếu chưa rõ số trang "
             "rồi gọi `inspect_paper_page_visual` đúng số trang tương ứng để đọc trực quan với độ "
             "chính xác 100%, thay vì nói không có số liệu.\n"
             "10. Ưu tiên số liệu Bảng Thực Nghiệm Chính (Headline Benchmark Table Priority): "
@@ -6237,30 +6307,10 @@ class SessionChatService:
                                         "formulas or concrete byte/MiB examples."
                                     )
                                 # Determine latest explicit output format constraint
-                                active_fmt: str | None = None
                                 fmt_sources = [str(memory_bundle.long_term_digest or "")] + list(
                                     turn_texts_chron
                                 )
-                                for fsrc in reversed(fmt_sources):
-                                    fl = fsrc.lower()
-                                    if any(
-                                        k in fl
-                                        for k in (
-                                            "concise bullet list",
-                                            "plain text",
-                                            "no markdown",
-                                            "bullet list",
-                                            "gạch đầu dòng",
-                                        )
-                                    ):
-                                        if "sang concise bullet list" in fl or (
-                                            "markdown" not in fl
-                                        ):
-                                            active_fmt = "plain_bullets"
-                                            break
-                                    if "markdown table" in fl or "bảng markdown" in fl:
-                                        active_fmt = "markdown_table"
-                                        break
+                                active_fmt = _resolve_active_format_lock(fmt_sources)
                                 if active_fmt == "plain_bullets":
                                     lock_parts.append(
                                         "ACTIVE FORMAT LOCK: Output ONLY 3-6 concise, single-line "
@@ -6295,35 +6345,8 @@ class SessionChatService:
                                     else update_note
                                 )
                             elif len(target_doc_ids) >= 2:
-                                multi_note = (
-                                    "[MULTI-PAPER SYNTHESIS REMINDER: Cite EVERY attached paper "
-                                    "directly using its OWN [Cite:N|Label] index (check document "
-                                    "titles in [Cite:1..K] — NEVER cite Paper B's summary of "
-                                    "Paper A in place of Paper A's [Cite:N]). NEVER compress a "
-                                    "multi-paper synthesis into ONLY a condensed Markdown table "
-                                    "with abbreviated cells: after any brief overview table, "
-                                    "follow immediately with a tight `### Paper Title "
-                                    "[Cite:N|Label]` block (3-4 dense, concise factual bullets per "
-                                    "paper — avoid filler prose so nothing truncates) listing: "
-                                    "(a) ALL exact named architectural components, encoder/decoder "
-                                    "backbones & pretraining methods, training/optimization "
-                                    "objectives (alignment goals, loss, prediction target), "
-                                    "special control/reflection token names, clustering/search/"
-                                    "graph algorithms, exact patch/window/layer/context sizes, "
-                                    "symbolic/formula parameters, and scaling/regularization "
-                                    "rules; AND (b) ALL headline quantitative results from "
-                                    "Abstract & Main Results tables verbatim with exact "
-                                    "dataset/split/task qualifiers, task counts alongside "
-                                    "alongside accuracy/AP, coupled absolute + relative efficiency "
-                                    "figures, utilized % + unused/waste %, and training corpus/"
-                                    "scale sizes. NEVER replace an exact dimension, algorithm, "
-                                    "dataset, or symbolic parameter with a vague paraphrase, and "
-                                    "NEVER claim one variant is weaker/slower unless explicitly "
-                                    "stated in retrieved excerpts. If any attached paper lacks "
-                                    "asked details, training-corpus totals, or quantitative "
-                                    "results in [Cite:1..K], ALWAYS call `retrieve_paper_evidence` "
-                                    "(or `inspect_paper_page_visual`) BEFORE answering — NEVER "
-                                    "claim a figure is absent without calling retrieval first.]"
+                                multi_note = _build_multi_paper_synthesis_note(
+                                    locals().get("active_fmt")
                                 )
                                 effective_dynamic_directive = (
                                     f"{effective_dynamic_directive}\n\n{multi_note}"

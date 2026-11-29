@@ -2474,7 +2474,9 @@ class GraphRAGService:
         candidate_items: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
         """Render and extract unquantified Figure waste charts (e.g. Fig. 2) from PDF bytes."""
-        if not getattr(settings, "OPENAI_API_KEY", None):
+        if getattr(settings, "ENVIRONMENT", "development") == "test" or not getattr(
+            settings, "OPENAI_API_KEY", None
+        ):
             return []
         vis_targets: list[tuple[str, int, str]] = []
         seen_vis: set[tuple[str, int]] = set()

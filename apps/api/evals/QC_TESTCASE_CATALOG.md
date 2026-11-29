@@ -16,7 +16,7 @@
 | `02_notes_study_studio.json` | `notes` | 7 | Misconception correction, dual-layer checks, multi-note synthesis, revise, lessons, detached |
 | `03_graph_knowledge_agent.json` | `graph` | 7 | 100-paper needle, cross-vocab alias convergence, multi-hop, folder isolation |
 | `04_writing_latex_coauthor.json` | `writing` | 6 | pdflatex multi-fault healing, cross-section consistency, BibTeX hygiene, multi-file |
-| `05_memory_continuity_multiturn.json` | `4 workspaces` | 4 chains (36 turns) | Turn-1 constraints, Turns 2-4 coref, Turn-5/9 overwrites, Turn-6/11 compactions, Turn-12 synthesis |
+| `05_memory_continuity_multiturn.json` | `4 workspaces` | 4 chains (36 turns) | Turn-1 constraints, Turns 2-4 coref, Turn-5 overwrite, Turn-6 compaction, Turn-9 synthesis |
 | `06_qc_fault_and_hallucination_probes.json` | `qc_faults` | 13 | All 13 QC_ERROR_CATEGORIES: auth/quota/rate/timeout/model/hallucination/citation/empty/leak/LaTeX/memory/tool/internal |
 
 ## Suite 01 — Reading Assistant (`/reading`, SocraticAssistant)
