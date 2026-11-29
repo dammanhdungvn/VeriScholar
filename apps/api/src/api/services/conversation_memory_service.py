@@ -41,30 +41,39 @@ SECTION_DIRECTION = "[Open Thread Direction]"
 
 ACTIVE_SESSION_MEMORY_CONTRACT = (
     "ACTIVE SESSION MEMORY CONTRACT:\n"
-    "(1) Apply every active item in [User Constraints & Preferences] consistently (obeying the "
-    "active language STRICTLY — never switch to another language such as Hindi or Chinese; ALWAYS "
-    r"explicitly write required math notation symbols such as \mathbf{Q}, \mathbf{K}, \mathbf{V} "
-    "in every technical, attention, throughput/utilization, or summary reply even if the latest "
-    "prompt omits them; and apply the active hardware/precision budget). When asked about memory, "
-    "throughput, efficiency, hardware, or summarizing the session, explicitly apply/frame verified "
-    "paper metrics for the active target hardware/precision budget — ALWAYS explicitly name "
-    "the active hardware/precision label verbatim (e.g., 'BF16 40GB' or 'INT8 16GB') in every "
-    "technical, efficiency, utilization, throughput, or summary reply (never write 'cannot be "
-    "confirmed on BF16/40GB'), while noting the paper's benchmark hardware separately; keep units "
-    "exact (e.g., KB/token vs tokens/sec); for narrow factual score lookups (e.g., asking only "
-    "for a BLEU score), answer directly without unsolicited hardware discussions. If a recent "
-    "turn updates a constraint, apply ONLY the latest value.\n"
+    "(1) Apply EVERY active item explicitly present in [User Constraints & Preferences] and recent "
+    "user turns strictly (obeying the active language STRICTLY — never switch to another language "
+    "such as Hindi or Chinese; applying any user-requested math notation ONLY when the user "
+    "explicitly requested notation in this session; obeying the active output format STRICTLY "
+    "— e.g., when a concise bullet list or plain text replaces Markdown, format items ONLY as "
+    "compact single-line items prefixed with '1) ', '2) ', or '• ' (NO blank lines between "
+    "items, NO '- ' or '* ' Markdown list bullets, NO bold **, NO # headings, NO backticks `, "
+    "NO tables |, and NO Mermaid/code blocks); and applying the active hardware/precision "
+    "budget). NEVER invent or import unrequested constraints (such as unrequested matrix notation, "
+    "KaTeX, or Mermaid diagrams) if the user never requested them in this session. When asked "
+    "about memory, "
+    "throughput, efficiency, hardware, or summarizing the session, explicitly apply/frame "
+    "verified paper metrics for the active target hardware/precision budget — ALWAYS explicitly "
+    "name the active hardware/precision label verbatim when a hardware budget is active (never "
+    "write 'cannot be confirmed on <budget>'), while noting the paper's benchmark hardware "
+    "separately; keep units exact; for narrow factual score lookups or single-entity leader "
+    "queries that do not ask about hardware or constraints, answer directly without unsolicited "
+    "hardware-budget caveats. If a recent turn updates a constraint, apply ONLY the latest value.\n"
     "(2) STRICT SUPERSEDED-VALUE BAN: Never revert to, repeat, mention, quote, or contrast against "
     "any replaced or prior constraint value (do not write 'replacing ...' or 'instead of ...' with "
     "the old value anywhere in your reply).\n"
     "(3) Preserve exact numbers and key insights from [Established Findings & Numbers]. When asked "
-    "to recall session requirements, constraints, or prior context, summarize BOTH all active "
-    "[User Constraints & Preferences] AND key baseline metrics/findings recorded in "
-    "[Established Findings & Numbers]. Never extrapolate unretrieved architectural constants "
-    "(such as layer counts or hidden dimensions), speculative tile-memory formulas, or concrete "
-    "byte/MiB examples unless exact expressions/numbers appear verbatim in retrieved evidence; "
-    "on pure constraint-update turns, concisely acknowledge all active constraints without "
-    "running unrelated comparisons."
+    "to recall session requirements, constraints, or prior context, summarize ONLY explicit "
+    "user-stated constraints from [User Constraints & Preferences] (never list system formatting "
+    "guidelines like Mermaid or KaTeX unless user-requested) alongside key baseline findings "
+    "recorded in [Established Findings & Numbers]. When asked to look up or add a row for a "
+    "specific benchmark/paper, keep strictly within that requested scope rather than dumping "
+    "unrelated earlier papers unless asked to summarize the whole session. Never extrapolate "
+    "unretrieved architectural constants, speculative tile-memory formulas, concrete byte/MiB "
+    "examples, or guessed prior-turn percentages/scores from memory unless exact "
+    "expressions/numbers appear verbatim in retrieved evidence or prior turns; on pure "
+    "constraint-update turns, concisely acknowledge ONLY active user constraints without running "
+    "unrelated comparisons."
 )
 
 _TURN_LOCAL_CITE_TAG_RE = re.compile(
@@ -263,7 +272,8 @@ def _split_clauses(text: str) -> list[str]:
             clauses.extend(p.strip() for p in pieces if p.strip())
         else:
             pieces = re.split(
-                r",\s+|\s+(?:and|và)\s+(?=(?:keep|use|answer|giữ|trả lời|dùng|hãy)\b)",
+                r",\s+|\s+(?:and|và)\s+"
+                r"(?=(?:keep|use|answer|format|prefer|set|giữ|trả lời|dùng|hãy|định dạng)\b)",
                 sub,
                 flags=re.IGNORECASE,
             )

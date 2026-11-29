@@ -72,6 +72,7 @@ MAX_HISTORY_MESSAGES = 10
 
 _TOKEN_RE = re.compile(
     r"[a-zA-Z0-9_àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]+"
+    r"(?:\.[0-9]+)?[x×%]?"
 )
 _STOPWORDS: frozenset[str] = frozenset(
     {
@@ -241,9 +242,14 @@ def _tokenize(text: str) -> list[str]:
     """Tokenize text into lowercase informative keywords."""
     if not text:
         return []
-    return [
-        tok for tok in _TOKEN_RE.findall(text.lower()) if len(tok) >= 2 and tok not in _STOPWORDS
-    ]
+    normalized = text.lower().replace("×", "x")
+    out: list[str] = []
+    for tok in _TOKEN_RE.findall(normalized):
+        if len(tok) >= 2 and tok not in _STOPWORDS:
+            out.append(tok)
+            if len(tok) >= 4 and tok.endswith("s") and not tok.endswith("ss"):
+                out.append(tok[:-1])
+    return out
 
 
 def _clean_snippet(raw: str, max_chars: int = 360) -> str:
@@ -345,8 +351,9 @@ def _cosine_similarity(vec_a: Any, vec_b: Any) -> float:
 
 _STUDY_QUANT_QUERY_RE = re.compile(
     r"(?:%|metric|speedup|reduction|bleu|tflops|memory|waste|attention|formula|equation|"
-    r"verify|beam|quant|smoothquant|saving|savings|how\s+much|rate|score|accuracy|"
-    r"utilization|fragmentation|công thức|tốc độ|bộ nhớ|giảm|bảng|số liệu|bao nhiêu)",
+    r"verify|beam|quant|saving|savings|how\s+much|rate|score|accuracy|"
+    r"utilization|fragmentation|kv-cache|inter-operator|intra-operator|latency|throughput|"
+    r"công thức|tốc độ|bộ nhớ|giảm|bảng|số liệu|bao nhiêu|lãng phí|chỉ số)",
     re.IGNORECASE,
 )
 _STUDY_QUANT_CHUNK_RE = re.compile(
@@ -401,6 +408,15 @@ def _score_chunk(
     if has_quant_signal and _STUDY_QUANT_CHUNK_RE.search(content_lower):
         score += 0.85
 
+    # Boost exact decimal / multiplier / percentage literal matches (e.g. 2.6x, 4%, 95.83%)
+    norm_q = query_lower.replace("×", "x")
+    norm_c = content_lower.replace("×", "x")
+    q_nums = {m.group(0) for m in re.finditer(r"\b\d+(?:\.\d+)?(?:x|%)\b|\b\d+\.\d+\b", norm_q)}
+    if q_nums:
+        num_hits = sum(1 for num_tok in q_nums if num_tok in norm_c)
+        if num_hits:
+            score += 2.2 * min(num_hits, 3)
+
     # Vector cosine similarity boost when embeddings are available
     chunk_embedding = getattr(chunk, "embedding", None)
     if query_embedding is not None and chunk_embedding is not None:
@@ -451,34 +467,37 @@ def _build_developer_prompt(synthesis_config: SynthesisConfigRequest | None) -> 
         "primary focus and personal synthesis context. Read BOTH the `Verbatim Quote` and "
         "`Researcher Memo` of every selected note before concluding any detail is missing or "
         "misstated. When expanding an Active Study Lesson's bullets with metrics, add EVERY "
-        "requested benchmark number directly inside that bullet itself (e.g., both 28.4 BLEU "
-        "EN-DE and 41.8 BLEU EN-FR inside the Scaled Dot-Product Attention bullet). When "
-        "revising/explaining why an algorithm removes an earlier RL loop (e.g., DPO vs PPO), "
-        "explicitly preserve both the theoretical mechanism named in the note/PDF (such as "
-        "closed-form reward reparameterization via the optimal-to-reference policy ratio) and the "
-        "PPO instability/sampling cost avoided.\n"
+        "requested benchmark number directly inside that bullet itself (including paired split or "
+        "language-pair results). When explaining why an algorithm simplifies or replaces an "
+        "earlier training/inference loop, state both the core mathematical reparameterization or "
+        "objective and the replaced sampling/optimization cost.\n"
         "2. Unified Citation Indexing: Cite every selected note you draw from or audit using its "
         "exact `[1]..[N]` marker, and use Layer 2 (Supporting PDF Passages `[N+1]..[N+M]`, or "
         "`[1]..[M]` when 0 notes are selected) as ground truth to verify details, fill missing "
         "context, and cite deeper PDF claims inline with `[N+1]..[N+M]`. Never re-number Layer 2 "
         "back to `[1]` when Layer 1 notes `[1]..[N]` exist. When N selected notes `[1]..[N]` are "
         "provided for synthesis, cite EVERY selected note `[1]..[N]` inline at least once "
-        "(do not omit any selected note's citation). When synthesizing Layer 1 and Layer 2, "
-        "whenever a user note contains a factual, numeric, task/language-pair swap, rank, "
-        "weight-freezing/latency, or formula inaccuracy or unsupported claim, explicitly flag the "
-        "flawed claim, contrast it against Layer 2, and state the exact ground-truth numbers, "
-        "ranks, freezing/latency mechanics, or correction (e.g., dividing QK^T by \\sqrt{d_k} "
-        "rather than multiplying by \\sqrt{d_k}) from Layer 2 — NEVER stop at calling a wrong "
-        "scaling/score claim 'unverified' when Layer 2 or standard paper context confirms the true "
-        "scaling/value, and never validate a swapped score or inverted formula. When synthesizing "
-        "Layer 1 and Layer 2, always preserve exact Layer 1 terminology (such as non-contiguous "
-        "virtual blocks and copy-on-write sharing) alongside Layer 2 architectural mappings (e.g., "
-        "how block tables map logical to physical KV blocks) and all reported quantitative saving/"
-        "benchmark ranges. When a visual figure reports high token/memory utilization (e.g., 96.3% "
-        "used), explicitly state both the observed utilization and the resulting waste percentage "
-        "(e.g., ~3.7%, under 4%). Conversely, if a note's claim IS supported by Layer 2, confirm "
-        "it is accurate clearly without inventing false corrections or nitpicking valid phrasing. "
-        "State prose corrections faithfully without inventing unretrieved multi-term equations.\n"
+        "(do not omit any selected note's citation). NEVER copy or echo in-paper bibliography "
+        "bracket numbers from PDF text as citations — ONLY write bracket citations `[k]` that "
+        "belong to Layer 1 (`1..N`) or Layer 2 (`N+1..N+M`) sources provided in this turn. When "
+        "updating an Active Study Lesson while Layer 1 selected notes `[1]..[N]` exist and "
+        "Research Gaps bullets are requested, ground and cite those Research Gaps bullets "
+        "exclusively in `[1]..[N]`. "
+        "When synthesizing Layer 1 and Layer 2, whenever a user note contains a factual, numeric, "
+        "task/split swap, rank, freezing/latency, or formula inaccuracy or unsupported claim, "
+        "explicitly flag the flawed claim, contrast it against Layer 2, and state the exact "
+        "ground-truth numbers, ranks, mechanics, or algebraic correction from Layer 2 — NEVER stop "
+        "at calling an incorrect scaling/score claim 'unverified' when Layer 2 confirms the true "
+        "value, and never validate a swapped score or inverted formula. Always preserve exact "
+        "Layer 1 terminology, mathematical properties (such as injectivity, aggregation + MLP), "
+        "and execution runtime environments alongside Layer 2 mappings and reported benchmark "
+        "ranges. When a visual figure or text reports a high utilization/share percentage, "
+        "explicitly report both the observed utilization and its complementary unused/waste "
+        "percentage (`100% - utilized%`). Conversely, if a note's core claim IS supported by "
+        "Layer 2, confirm it as accurate directly WITHOUT inventing false nitpicks or phrasing "
+        "complaints, and NEVER add unretrieved cluster or hardware counts (e.g., GPU counts per "
+        "node) beyond what Layer 2 states. State prose corrections faithfully without inventing "
+        "unretrieved multi-term equations.\n"
         "4. Detached Source Transparency: When any Layer 1 note is marked `[source_detached]`, "
         "rely strictly on its frozen snapshot (`Verbatim Quote`, `Researcher Memo`, metadata) and "
         "explicitly state that the source PDF is detached so uncached PDF tables or deeper pages "
@@ -986,7 +1005,7 @@ class StudyAssistantService:
 
         scored.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
         effective_top_k = (
-            min(30, max(top_k, len(valid_owned_doc_ids) * 6))
+            min(36, max(top_k, len(valid_owned_doc_ids) * 8))
             if len(valid_owned_doc_ids) > 1
             else max(24, top_k)
         )
@@ -997,7 +1016,7 @@ class StudyAssistantService:
                 by_doc.setdefault(entry[2].document_id, []).append(entry)
             top_chunks: list[tuple[float, int, DocumentChunkModel]] = []
             selected_chunk_ids: set[UUID] = set()
-            for round_idx in range(4):
+            for round_idx in range(6):
                 for doc_uid in valid_owned_doc_ids:
                     doc_entries = by_doc.get(doc_uid, [])
                     if round_idx < len(doc_entries) and len(top_chunks) < effective_top_k:
@@ -1015,12 +1034,45 @@ class StudyAssistantService:
         else:
             top_chunks = scored[:effective_top_k]
 
+        short_prev_keys = [
+            (ch.document_id, int(ch.chunk_index) - 1)
+            for _s, _p, ch in top_chunks
+            if len((ch.content or "").strip()) < 280 and int(getattr(ch, "chunk_index", 0) or 0) > 0
+        ]
+        prev_chunk_map: dict[tuple[UUID, int], str] = {}
+        if short_prev_keys:
+            try:
+                prev_doc_ids = list({d for d, _idx in short_prev_keys})
+                prev_indices = list({idx for _d, idx in short_prev_keys})
+                prev_rows = (
+                    (
+                        await db.execute(
+                            select(DocumentChunkModel).where(
+                                DocumentChunkModel.document_id.in_(prev_doc_ids),
+                                DocumentChunkModel.chunk_index.in_(prev_indices),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                for pchk in prev_rows:
+                    prev_chunk_map[(pchk.document_id, int(pchk.chunk_index))] = (
+                        pchk.content or ""
+                    ).strip()
+            except Exception:
+                prev_chunk_map = {}
+
         layer2_start = len(context.notes) + 1
         for idx, (score, _neg_pos, chunk) in enumerate(top_chunks, start=layer2_start):
             doc = doc_lookup.get(chunk.document_id)
             doc_title = (doc.title or doc.filename) if doc is not None else "Untitled Document"
             bboxes = list(chunk.bounding_boxes or [])
-            snippet = _clean_snippet(chunk.content, max_chars=360)
+            chunk_text = chunk.content or ""
+            prev_text = prev_chunk_map.get((chunk.document_id, int(chunk.chunk_index) - 1))
+            if prev_text and prev_text not in chunk_text:
+                chunk_text = f"{prev_text}\n{chunk_text}"
+            snippet = _clean_snippet(chunk_text, max_chars=360)
             context.chunks.append(
                 {
                     "index": idx,
@@ -1028,7 +1080,7 @@ class StudyAssistantService:
                     "document_id": str(chunk.document_id),
                     "document_title": doc_title,
                     "page_number": int(chunk.page_number),
-                    "content": chunk.content,
+                    "content": chunk_text,
                 }
             )
             context.source_attributions.append(
@@ -1087,6 +1139,60 @@ class StudyAssistantService:
                 candidate_pages.append((doc_uid, int(note.page_number), fig_match.group(0)))
 
         if not candidate_pages:
+            # Also scan Layer-2 chunks when query/active_lesson seeks waste/percentage metrics
+            # on a page referencing a Figure/Table without an explicit aggregate waste number.
+            waste_doc_ids: list[UUID] = []
+            for chunk in context.chunks:
+                c_txt = str(chunk.get("content") or "")
+                if not re.search(r"waste|fragmentation|near-zero", c_txt, re.IGNORECASE):
+                    continue
+                try:
+                    doc_uid = UUID(str(chunk.get("document_id")))
+                except (TypeError, ValueError):
+                    continue
+                if doc_uid in doc_lookup and doc_uid not in waste_doc_ids:
+                    waste_doc_ids.append(doc_uid)
+                fig_match = _STUDY_FIG_REF_RE.search(c_txt)
+                if not fig_match:
+                    continue
+                pg_num = int(chunk.get("page_number") or 1)
+                key = (doc_uid, pg_num)
+                if key not in seen_pages and doc_uid in doc_lookup:
+                    seen_pages.add(key)
+                    candidate_pages.append((doc_uid, pg_num, fig_match.group(0)))
+            if not candidate_pages and waste_doc_ids:
+                try:
+                    fig_stmt = (
+                        select(DocumentChunkModel)
+                        .where(
+                            DocumentChunkModel.document_id.in_(waste_doc_ids),
+                            DocumentChunkModel.page_number <= 8,
+                            (
+                                DocumentChunkModel.content.ilike("%Fig. %")
+                                | DocumentChunkModel.content.ilike("%Figure %")
+                            ),
+                            (
+                                DocumentChunkModel.content.ilike("%waste%")
+                                | DocumentChunkModel.content.ilike("%fragmentation%")
+                                | DocumentChunkModel.content.ilike("%utilization%")
+                            ),
+                        )
+                        .order_by(DocumentChunkModel.page_number.asc())
+                        .limit(2)
+                    )
+                    for fchk in (await self.db.execute(fig_stmt)).scalars().all():
+                        fm2 = _STUDY_FIG_REF_RE.search(fchk.content or "")
+                        if fm2:
+                            key = (fchk.document_id, int(fchk.page_number or 2))
+                            if key not in seen_pages:
+                                seen_pages.add(key)
+                                candidate_pages.append(
+                                    (fchk.document_id, int(fchk.page_number or 2), fm2.group(0))
+                                )
+                except Exception:
+                    pass
+
+        if not candidate_pages:
             return
 
         from pathlib import Path
@@ -1128,7 +1234,8 @@ class StudyAssistantService:
                     model="gpt-6-luna",
                     focus=(
                         f"{fig_label} on page {page_num}: transcribe every bar/chart value, "
-                        "percentage, legend label, and exact metric shown in the figure."
+                        "used % and wasted/unused % (including 100% - used%), legend label, "
+                        "and exact metric shown in the figure."
                     ),
                 )
             except Exception as exc:
@@ -1359,12 +1466,20 @@ class StudyAssistantService:
                         selected_note_ids=list(payload.selected_note_ids or []),
                         active_lesson_id=payload.active_lesson_id,
                     )
-                    if context.notes:
-                        doc_ids_for_vis = [
+                    if context.notes or context.chunks:
+                        doc_ids_set: set[UUID] = {
                             UUID(str(n.document_id))
                             for n in context.notes
                             if not n.is_source_detached and n.document_id
-                        ]
+                        }
+                        for ch in context.chunks:
+                            raw_did = ch.get("document_id")
+                            if raw_did:
+                                try:
+                                    doc_ids_set.add(UUID(str(raw_did)))
+                                except (TypeError, ValueError):
+                                    pass
+                        doc_ids_for_vis = list(doc_ids_set)
                         if doc_ids_for_vis:
                             vis_docs = {
                                 d.id: d

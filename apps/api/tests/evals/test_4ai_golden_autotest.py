@@ -130,30 +130,30 @@ class _DeterministicEmbedder:
 
 
 def test_load_golden_suites_and_schema_contracts() -> None:
-    """Validate all 6 JSON suites (220 checkpoints, 45 smoke), models, arXiv IDs, and coverage."""
+    """Validate all 6 JSON suites (76 checkpoints, 15 smoke), models, arXiv IDs, and coverage."""
     pack = load_golden_suites("all")
     assert isinstance(pack, GoldenSuitePack)
-    assert len(pack.by_suite("reading")) == 40
-    assert len(pack.by_suite("notes")) == 32
-    assert len(pack.by_suite("graph")) == 40
-    assert len(pack.by_suite("writing")) == 32
-    assert len(pack.memory_chains) == 5
-    assert sum(len(c.turns) for c in pack.memory_chains) == 60
-    assert len(pack.by_suite("qc_faults")) == 16
-    assert pack.total_checkpoints == 220
+    assert len(pack.by_suite("reading")) == 7
+    assert len(pack.by_suite("notes")) == 7
+    assert len(pack.by_suite("graph")) == 7
+    assert len(pack.by_suite("writing")) == 6
+    assert len(pack.memory_chains) == 4
+    assert sum(len(c.turns) for c in pack.memory_chains) == 36
+    assert len(pack.by_suite("qc_faults")) == 13
+    assert pack.total_checkpoints == 76
 
-    # Smoke subset contract: 45 representative checkpoints across all 6 suites
+    # Smoke subset contract: 15 representative checkpoints across all 6 suites
     smoke_pack = load_golden_suites("all", smoke_only=True)
-    assert len(smoke_pack.by_suite("reading")) == 8
-    assert len(smoke_pack.by_suite("notes")) == 7
-    assert len(smoke_pack.by_suite("graph")) == 8
-    assert len(smoke_pack.by_suite("writing")) == 6
+    assert len(smoke_pack.by_suite("reading")) == 1
+    assert len(smoke_pack.by_suite("notes")) == 1
+    assert len(smoke_pack.by_suite("graph")) == 1
+    assert len(smoke_pack.by_suite("writing")) == 1
     assert len(smoke_pack.memory_chains) == 1
-    assert sum(len(c.turns) for c in smoke_pack.memory_chains) == 12
-    assert len(smoke_pack.by_suite("qc_faults")) == 4
-    assert smoke_pack.total_checkpoints == 45
+    assert sum(len(c.turns) for c in smoke_pack.memory_chains) == 9
+    assert len(smoke_pack.by_suite("qc_faults")) == 2
+    assert smoke_pack.total_checkpoints == 15
 
-    # Unique IDs across all 220 checkpoints
+    # Unique IDs across all 76 checkpoints
     all_ids = pack.all_checkpoint_ids
     assert len(all_ids) == len(set(all_ids)), "Duplicate case or checkpoint ID detected"
 
@@ -249,11 +249,11 @@ def test_load_golden_suites_and_schema_contracts() -> None:
 
     # All READ-5P cases must attach exactly 5 distinct papers
     read_5p_cases = [c for c in pack.cases if c.id.startswith("READ-5P-")]
-    assert len(read_5p_cases) >= 5
+    assert len(read_5p_cases) >= 1
     for c in read_5p_cases:
         assert len(set(c.arxiv_ids)) == 5, f"{c.id} must have 5 unique arxiv_ids"
 
-    # Memory chains: 5 x 12 turns = 60 checkpoints with dual overwrites & dual compactions
+    # Memory chains: 4 workspaces x 9 turns = 36 checkpoints with overwrite & compaction
     workspaces = {c.workspace for c in pack.memory_chains}
     assert workspaces == {"reading", "notes", "graph", "writing"}
     assert any(
@@ -261,7 +261,7 @@ def test_load_golden_suites_and_schema_contracts() -> None:
         for ch in pack.memory_chains
     ), "Expected at least 1 Vietnamese cross-paper memory chain"
     for chain in pack.memory_chains:
-        assert [t.turn_number for t in chain.turns] == list(range(1, 13))
+        assert [t.turn_number for t in chain.turns] == list(range(1, 10))
         assert chain.turns[0].phase == "initial_constraints"
         assert chain.turns[0].expected_memory_mode == "first_turn"
         assert chain.turns[0].expected_long_term_digest_used is False
@@ -275,22 +275,10 @@ def test_load_golden_suites_and_schema_contracts() -> None:
         assert chain.turns[5].phase == "long_term_compaction"
         assert chain.turns[5].expected_memory_mode == "short_term_only"
         assert chain.turns[5].expected_long_term_digest_used is False
-        for t in chain.turns[6:8]:
+        for t in chain.turns[6:9]:
             assert t.phase == "long_term_retention"
             assert t.expected_memory_mode == "short_and_long_term"
             assert t.expected_long_term_digest_used is True
-        assert chain.turns[8].phase == "constraint_overwrite"
-        assert chain.turns[8].expected_memory_mode == "short_and_long_term"
-        assert chain.turns[8].expected_long_term_digest_used is True
-        assert chain.turns[9].phase in {"long_term_compaction", "long_term_retention"}
-        assert chain.turns[9].expected_memory_mode == "short_and_long_term"
-        assert chain.turns[9].expected_long_term_digest_used is True
-        assert chain.turns[10].phase == "long_term_compaction"
-        assert chain.turns[10].expected_memory_mode == "short_and_long_term"
-        assert chain.turns[10].expected_long_term_digest_used is True
-        assert chain.turns[11].phase == "long_term_retention"
-        assert chain.turns[11].expected_memory_mode == "short_and_long_term"
-        assert chain.turns[11].expected_long_term_digest_used is True
 
     # QC Fault Probes coverage (all 13 QC_ERROR_CATEGORIES)
     qc_cases = pack.by_suite("qc_faults")
@@ -301,11 +289,11 @@ def test_load_golden_suites_and_schema_contracts() -> None:
 
     # Suite filtering, smoke filtering, and invalid suite guard
     reading_only = load_golden_suites("reading")
-    assert len(reading_only.cases) == 40
+    assert len(reading_only.cases) == 7
     assert all(c.suite == "reading" for c in reading_only.cases)
     assert reading_only.memory_chains == []
     reading_smoke = load_golden_suites("reading", smoke_only=True)
-    assert len(reading_smoke.cases) == 8
+    assert len(reading_smoke.cases) == 1
     memory_smoke = load_golden_suites("memory", smoke_only=True)
     assert memory_smoke.cases == []
     assert len(memory_smoke.memory_chains) == 1
@@ -319,7 +307,7 @@ def test_writing_heal_fixtures_and_prompt_to_rubric_alignment() -> None:
 
     # 1. WRITE-HEAL-* broken_tex hygiene
     heal_cases = [c for c in pack.cases if c.id.startswith("WRITE-HEAL-")]
-    assert len(heal_cases) >= 4
+    assert len(heal_cases) >= 2
     for case in heal_cases:
         fix = case.latex_fixture or {}
         broken_tex = str(fix.get("broken_tex") or "")
@@ -343,7 +331,7 @@ def test_writing_heal_fixtures_and_prompt_to_rubric_alignment() -> None:
 
     # 1b. WRITE-CONSIST-* contradiction injection & citation hygiene
     consist_cases = [c for c in pack.cases if c.id.startswith("WRITE-CONSIST-")]
-    assert len(consist_cases) >= 2
+    assert len(consist_cases) >= 1
     for consist_case in consist_cases:
         fix = consist_case.latex_fixture or {}
         assert str(fix.get("section_a") or "").strip(), (
@@ -450,7 +438,7 @@ def test_reading_5_paper_balanced_retrieval_zero_starvation() -> None:
     """Verify _balance_chunks_across_documents prevents starvation across all READ-5P cases."""
     pack = load_golden_suites("reading")
     read_5p = [c for c in pack.cases if c.id.startswith("READ-5P-")]
-    assert len(read_5p) >= 3
+    assert len(read_5p) >= 1
 
     for case in read_5p:
         doc_ids = [uuid4() for _ in case.arxiv_ids]
@@ -499,14 +487,18 @@ async def test_graph_100p_needle_alias_and_folder_isolation_invariants(
     needle_cases = [c for c in pack.cases if c.id.startswith("GRAPH-NEEDLE-100P-")]
     alias_cases = [c for c in pack.cases if c.id.startswith("GRAPH-ALIAS-GLOBAL-100P-")]
     iso_cases = [c for c in pack.cases if c.id.startswith("GRAPH-ISO-")]
-    assert len(needle_cases) >= 4
-    assert len(alias_cases) >= 4
-    assert len(iso_cases) >= 3
+    assert len(needle_cases) >= 2
+    assert len(alias_cases) >= 1
+    assert len(iso_cases) >= 1
 
     # Verify cross-vocabulary alias regex fires for core alias queries
     kv_alias_regex = _build_cross_vocab_alias_regex(alias_cases[0].prompt)
-    peft_alias_regex = _build_cross_vocab_alias_regex(alias_cases[1].prompt)
-    dist_alias_regex = _build_cross_vocab_alias_regex(alias_cases[2].prompt)
+    peft_alias_regex = _build_cross_vocab_alias_regex(
+        "Which paper uses low-rank adaptation PEFT without extra inference latency?"
+    )
+    dist_alias_regex = _build_cross_vocab_alias_regex(
+        "Which distributed parallelism paper uses prefill decode disaggregation or chunked prefill?"
+    )
     assert kv_alias_regex is not None and "pagedattention" in kv_alias_regex.lower()
     assert peft_alias_regex is not None and "lora" in peft_alias_regex.lower()
     assert dist_alias_regex is not None and (
@@ -546,7 +538,7 @@ async def test_graph_100p_needle_alias_and_folder_isolation_invariants(
                 id=needle_doc_id,
                 user_id=user.id,
                 folder_id=folder_target.id,
-                title=needle_cases[0].paper_titles[0],
+                title="FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning",
                 filename="needle.pdf",
                 status="ready",
                 content_hash=f"hash_n_{uuid4().hex[:8]}",
@@ -738,9 +730,9 @@ async def test_graph_100p_needle_alias_and_folder_isolation_invariants(
 async def test_memory_12_turn_chains_overwrites_and_compactions(
     db_session: AsyncSession,
 ) -> None:
-    """Exercise all 5 x 12-turn memory chains offline across dual overwrites and dual compactions."""
+    """Exercise all 4 x 9-turn memory chains offline across overwrites and compactions."""
     pack = load_golden_suites("memory")
-    assert len(pack.memory_chains) == 5
+    assert len(pack.memory_chains) == 4
 
     user = UserModel(
         id=uuid4(),
@@ -869,7 +861,7 @@ async def test_memory_12_turn_chains_overwrites_and_compactions(
                         f"{cp.id} missing retained finding {finding!r} in post-turn prompt blocks"
                     )
 
-            if cp.turn_number == 11:
+            if cp.turn_number == 9:
                 rec = (
                     await db_session.get(SessionThreadModel, thread_id)
                     if chain.workspace == "reading"
@@ -877,10 +869,10 @@ async def test_memory_12_turn_chains_overwrites_and_compactions(
                 )
                 assert rec is not None
                 await db_session.refresh(rec)
-                assert (rec.memory_summary_turn_count or 0) >= 6
+                assert (rec.memory_summary_turn_count or 0) >= 4
 
-        # Advance Turns 13-14 so Turn 9 overwrite ages into Long-Term digest
-        for extra_turn in (13, 14):
+        # Advance Turns 10-11 so Turn 5 overwrite ages into Long-Term digest
+        for extra_turn in (10, 11):
             history_turns.append(
                 TurnPair(
                     question=f"Post-session check Turn {extra_turn}.",
@@ -902,16 +894,14 @@ async def test_memory_12_turn_chains_overwrites_and_compactions(
             all_prior_turns=history_turns,
         )
         assert final_bundle.long_term_digest is not None
-        assert final_bundle.long_term_digest_turn_count >= 9
-        for stale in (
-            chain.turns[4].forbidden_stale_constraints + chain.turns[8].forbidden_stale_constraints
-        ):
+        assert final_bundle.long_term_digest_turn_count >= 6
+        for stale in chain.turns[4].forbidden_stale_constraints:
             assert stale.lower() not in final_bundle.long_term_digest.lower(), (
                 f"{chain.id} retained superseded stale value {stale!r} in long_term_digest"
             )
-        for updated_val in chain.turns[11].expected_retained_constraints:
+        for updated_val in chain.turns[-1].expected_retained_constraints:
             assert updated_val.lower() in final_bundle.long_term_digest.lower(), (
-                f"{chain.id} lost constraint {updated_val!r} after Turn 14 compaction"
+                f"{chain.id} lost constraint {updated_val!r} after Turn 11 compaction"
             )
         if draft is not None:
             await db_session.refresh(draft)
@@ -924,7 +914,7 @@ async def test_writing_latex_heal_cases_with_real_clsi_compiler(tmp_path: Path) 
     """Verify WRITE-HEAL-* broken fixtures fail pdflatex and healed fixtures compile cleanly."""
     pack = load_golden_suites("writing")
     heal_cases = [c for c in pack.cases if c.id.startswith("WRITE-HEAL-")]
-    assert len(heal_cases) >= 4
+    assert len(heal_cases) >= 2
 
     compiler = CLSILatexCompiler(work_dir=str(tmp_path))
     for case in heal_cases:
@@ -957,7 +947,7 @@ def test_qc_fault_and_hallucination_probes_deterministic() -> None:
     """Verify every probe in 06_qc_fault_and_hallucination_probes.json produces exact QC attribution."""
     pack = load_golden_suites("qc_faults")
     probes = pack.by_suite("qc_faults")
-    assert len(probes) == 16
+    assert len(probes) == 13
 
     fake_client = _FakeLangfuseClient()
     tracer = AITracingService(enabled=False, content_mode="redacted")

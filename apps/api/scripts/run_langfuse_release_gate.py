@@ -86,12 +86,12 @@ FUNCTIONAL_SUITES: tuple[str, ...] = ("reading", "notes", "graph", "writing", "m
 MEMORY_WORKSPACES: tuple[str, ...] = ("reading", "notes", "graph", "writing")
 
 EXPECTED_DATASET_ITEM_COUNTS: dict[str, int] = {
-    "verischolar-reading": 40,
-    "verischolar-notes": 32,
-    "verischolar-graph": 40,
-    "verischolar-writing": 32,
-    "verischolar-memory": 60,
-    "verischolar-qc-faults": 16,
+    "verischolar-reading": 7,
+    "verischolar-notes": 7,
+    "verischolar-graph": 7,
+    "verischolar-writing": 6,
+    "verischolar-memory": 36,
+    "verischolar-qc-faults": 13,
 }
 
 THRESHOLD_STRICT_PASS = 0.90

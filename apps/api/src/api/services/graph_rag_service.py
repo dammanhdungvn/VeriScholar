@@ -10,6 +10,7 @@ Provides:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import re
@@ -1134,6 +1135,29 @@ class GraphRAGService:
                     nodes = wiki_bundle["nodes"]
                     edges = wiki_bundle["edges"]
                     evidence_chunks = wiki_bundle["evidence"]
+
+                if re.search(
+                    r"(?:%|percent|waste|fragmentation|near-zero|utilization|throughput|chart|plot)",
+                    f"{sanitized_query} "
+                    + " ".join(str(e.get("chunk_text") or "")[:200] for e in evidence_chunks),
+                    re.IGNORECASE,
+                ):
+                    vis_extras = await self._extract_visual_figure_waste_excerpts(
+                        db=db,
+                        candidate_items=evidence_chunks,
+                    )
+                    for vex in reversed(vis_extras):
+                        evidence_chunks.insert(
+                            0,
+                            {
+                                "chunk_id": vex["chunk_id"],
+                                "document_id": vex["document_id"],
+                                "document_title": vex.get("document_title"),
+                                "page_number": vex["page_number"],
+                                "chunk_text": vex["excerpt"],
+                                "score": vex["score"],
+                            },
+                        )
 
                 _, retrieval_output = AITracingService.format_ragflow_retrieval_io(
                     question=sanitized_query,
@@ -2368,6 +2392,48 @@ class GraphRAGService:
                         "score": 0.72,
                     }
 
+            # Surface quantitative MetricResult nodes and unquantified Figure charts (e.g., Fig. 2
+            # KV-cache waste bars) when verifying numeric percentage/waste claims.
+            for node in cte_bundle.get("nodes", []):
+                if not isinstance(node, dict):
+                    continue
+                if node.get("type") not in ("MetricResult", "Paper"):
+                    continue
+                ndesc = str(node.get("description") or "").strip()
+                nname = str(node.get("name") or "").strip()
+                ndid = str(node.get("document_id") or "")
+                if not ndesc or not ndid:
+                    continue
+                nkey = (ndid, f"node-{node.get('id')}", 1)
+                if nkey not in candidates:
+                    candidates[nkey] = {
+                        "chunk_id": f"node-{node.get('id')}",
+                        "document_id": ndid,
+                        "document_title": doc_meta_by_id.get(ndid, {}).get("title"),
+                        "authors": doc_meta_by_id.get(ndid, {}).get("authors"),
+                        "year": doc_meta_by_id.get(ndid, {}).get("year"),
+                        "page_number": 1,
+                        "excerpt": f"[{node.get('type')}] {nname}: {ndesc}",
+                        "score": 0.76,
+                    }
+
+            vis_signal_text = f"{sanitized_query} " + " ".join(
+                str(c.get("excerpt") or c.get("document_title") or "")[:200]
+                for c in list(candidates.values())[:8]
+            )
+            if re.search(
+                r"(?:%|percent|waste|fragmentation|near-zero|utilization|throughput|chart|plot)",
+                vis_signal_text,
+                re.IGNORECASE,
+            ):
+                vis_extras = await self._extract_visual_figure_waste_excerpts(
+                    db=db,
+                    candidate_items=list(candidates.values()),
+                )
+                for vex in vis_extras:
+                    vkey = (vex["document_id"], vex["chunk_id"], vex["page_number"])
+                    candidates[vkey] = vex
+
             ranked = sorted(candidates.values(), key=lambda c: c["score"], reverse=True)[
                 :clamped_top_k
             ]
@@ -2389,6 +2455,7 @@ class GraphRAGService:
                         "chunk_id": item["chunk_id"],
                         "document_id": did,
                         "document_title": title or "Untitled Paper",
+                        "year": year,
                         "page_number": item["page_number"],
                         "citation_key_hint": cite_hint,
                         "bibtex_entry": bib_entry,
@@ -2399,6 +2466,160 @@ class GraphRAGService:
 
             ret_span.set_output({"evidence_count": len(results)})
             return results
+
+    async def _extract_visual_figure_waste_excerpts(
+        self,
+        *,
+        db: AsyncSession,
+        candidate_items: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Render and extract unquantified Figure waste charts (e.g. Fig. 2) from PDF bytes."""
+        if not getattr(settings, "OPENAI_API_KEY", None):
+            return []
+        vis_targets: list[tuple[str, int, str]] = []
+        seen_vis: set[tuple[str, int]] = set()
+        waste_doc_ids: list[UUID] = []
+        fig_nums_to_resolve: list[tuple[str, str, int]] = []
+        for c_val in candidate_items:
+            if not isinstance(c_val, dict):
+                continue
+            c_txt = str(c_val.get("excerpt") or c_val.get("chunk_text") or "")
+            if not re.search(
+                r"waste|fragmentation|near-zero|utilization",
+                c_txt,
+                re.IGNORECASE,
+            ):
+                continue
+            v_did = str(c_val.get("document_id") or "")
+            if v_did:
+                try:
+                    uid = UUID(v_did)
+                    if uid not in waste_doc_ids:
+                        waste_doc_ids.append(uid)
+                except ValueError:
+                    pass
+            fm = re.search(r"\b(?:Fig\.|Figure)\s+(\d+)\b", c_txt, re.IGNORECASE)
+            if not fm:
+                continue
+            v_pg = int(c_val.get("page_number") or 2)
+            fig_nums_to_resolve.append((v_did, fm.group(1), v_pg))
+
+        if waste_doc_ids:
+            try:
+                from sqlalchemy import and_
+
+                cap_clauses = [
+                    and_(
+                        or_(
+                            DocumentChunkModel.content.ilike("Figure %"),
+                            DocumentChunkModel.content.ilike("Fig. %"),
+                        ),
+                        or_(
+                            DocumentChunkModel.content.ilike("%waste%"),
+                            DocumentChunkModel.content.ilike("%fragmentation%"),
+                            DocumentChunkModel.content.ilike("%utilization%"),
+                        ),
+                    ),
+                ]
+                for _vd, fnum, _vp in fig_nums_to_resolve:
+                    cap_clauses.append(DocumentChunkModel.content.ilike(f"Figure {fnum}.%"))
+                    cap_clauses.append(DocumentChunkModel.content.ilike(f"Figure {fnum}:%"))
+                    cap_clauses.append(DocumentChunkModel.content.ilike(f"Fig. {fnum}.%"))
+                cap_stmt = (
+                    select(DocumentChunkModel)
+                    .where(
+                        DocumentChunkModel.document_id.in_(waste_doc_ids),
+                        or_(*cap_clauses),
+                    )
+                    .order_by(DocumentChunkModel.page_number.asc())
+                    .limit(4)
+                )
+                for fchk in (await db.execute(cap_stmt)).scalars().all():
+                    fm2 = re.search(r"\b(?:Fig\.|Figure)\s+(\d+)\b", fchk.content or "", re.I)
+                    if fm2:
+                        did_str = str(fchk.document_id)
+                        pg_num = int(fchk.page_number or 2)
+                        if (did_str, pg_num) not in seen_vis:
+                            seen_vis.add((did_str, pg_num))
+                            vis_targets.append((did_str, pg_num, fm2.group(0)))
+            except Exception:
+                pass
+
+        for v_did, fnum, v_pg in fig_nums_to_resolve:
+            if v_did and (v_did, v_pg) not in seen_vis:
+                seen_vis.add((v_did, v_pg))
+                vis_targets.append((v_did, v_pg, f"Fig. {fnum}"))
+
+        if not vis_targets:
+            return []
+
+        extracted_items: list[dict[str, Any]] = []
+        try:
+            from pathlib import Path
+
+            from api.services.openai_client_factory import create_async_openai_client
+            from api.services.visual_inspection_service import (
+                execute_vision_extraction,
+                render_pdf_page_to_png_base64,
+            )
+            from core.adapters.storage.local import LocalStorageAdapter
+
+            storage_inst = LocalStorageAdapter(base_directory=settings.STORAGE_DIR)
+            vis_client = create_async_openai_client()
+            for v_did, v_pg, fig_lbl in vis_targets[:2]:
+                try:
+                    doc_obj = await db.get(DocumentModel, UUID(v_did))
+                except Exception:
+                    doc_obj = None
+                c_hash = getattr(doc_obj, "content_hash", None) if doc_obj is not None else None
+                if doc_obj is None or not c_hash:
+                    continue
+                pdf_bytes: bytes | None = None
+                try:
+                    if await storage_inst.blob_exists(c_hash):
+                        pdf_bytes = await storage_inst.read_blob(c_hash)
+                except Exception:
+                    pdf_bytes = None
+                if pdf_bytes is None:
+                    direct_path = Path(settings.STORAGE_DIR) / c_hash[:2] / c_hash[2:4] / c_hash
+                    if direct_path.is_file():
+                        pdf_bytes = direct_path.read_bytes()
+                    elif direct_path.with_suffix(".pdf").is_file():
+                        pdf_bytes = direct_path.with_suffix(".pdf").read_bytes()
+                if pdf_bytes is None:
+                    continue
+                img_url = await asyncio.to_thread(
+                    render_pdf_page_to_png_base64,
+                    pdf_bytes,
+                    v_pg,
+                    150,
+                )
+                vis_txt, _ = await execute_vision_extraction(
+                    openai_client=vis_client,
+                    model="gpt-6-luna",
+                    image_data_url=img_url,
+                    focus=(
+                        f"{fig_lbl} on page {v_pg}: transcribe every bar value, "
+                        "used % and wasted/unused % (including 100% - used%), "
+                        "legend label, and metric."
+                    ),
+                )
+                if vis_txt and vis_txt.strip():
+                    extracted_items.append(
+                        {
+                            "chunk_id": f"visual-{v_did}-p{v_pg}",
+                            "document_id": v_did,
+                            "document_title": getattr(doc_obj, "title", None),
+                            "authors": getattr(doc_obj, "authors", None),
+                            "year": getattr(doc_obj, "publication_year", None),
+                            "page_number": v_pg,
+                            "excerpt": f"[Visual Figure {fig_lbl} p.{v_pg}] {vis_txt.strip()}",
+                            "score": 0.99,
+                        }
+                    )
+        except Exception as vis_err:
+            logger.debug("graph_visual_fig_fallback_skipped", error=str(vis_err))
+        return extracted_items
 
     async def retrieve_subgraph(
         self,

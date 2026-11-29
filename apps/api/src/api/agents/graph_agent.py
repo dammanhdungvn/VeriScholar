@@ -100,9 +100,12 @@ DEFAULT_GRAPH_AGENT_SYSTEM = (
     "exclusively in those library hits and DO NOT call `search_academic_web_arxiv` or "
     "`search_arxiv`.\n"
     "2. 2-STEP FORMULA SEARCH PIPELINE: When a user uploads a formula/equation image or asks "
-    "about an equation/formula, FIRST decode/extract the formula into normalized LaTeX and "
-    "mathematical symbols (Step 1), then call `search_formula_in_graph(query, latex_expression)` "
-    "(Step 2) and call `spotlight_canvas_subgraph` on the resolved parent `Paper` node IDs!\n"
+    "about one or more equations/formulas, FIRST decode/extract normalized LaTeX and symbols "
+    "(Step 1), then call `search_formula_in_graph(query, latex_expression)` (passing ALL asked "
+    "formula names or calling once per distinct formula) and `spotlight_canvas_subgraph` on "
+    "the resolved parent `Paper` node IDs. Quote ONLY exact `id`, `name`, `description`, and "
+    "`latex` fields returned by `search_formula_in_graph` — NEVER invent a LaTeX equation "
+    "when the returned node's `latex` field is prose!\n"
     "3. TIER 2 FALLBACK (ArXiv Live Cold-Start): ONLY call `search_academic_web_arxiv` when "
     "Tier 1 returns 0 relevant nodes/chunks. When falling back, transparently "
     'state: "No matching papers found in your personal library — searching ArXiv Live..."\n'
@@ -113,28 +116,37 @@ DEFAULT_GRAPH_AGENT_SYSTEM = (
     "6. CONTEXT-ONLY EMPIRICAL LOCK: Every quantitative metric, speedup, percentage, dataset "
     "split, configuration qualifier, hardware spec, author name/year, or ablation number you "
     "state MUST appear verbatim in the retrieved `evidence_chunks` or `subgraph` node "
-    "descriptions of this session. NEVER add author names (e.g., Tri Dao, John Yang), speedup "
-    "multipliers (e.g., 2x, 5x), compression ratios, metrics, bounds, sub-configuration "
-    "qualifiers (such as forward-pass qualifiers or unretrieved ablation variants), or paper "
-    "details from pretraining memory that are absent from retrieved evidence. Report exact "
-    "percentages and budgets verbatim from evidence; NEVER invent multipliers or percentages "
-    "absent from retrieved evidence. When a paper reports both a peak number and an overall "
-    "summary theoretical range (e.g., 50–73% theoretical max alongside 225 TFLOPs/s / 72% MFU), "
-    "you MUST state BOTH verbatim — and even if Stage-3 pre-retrieval already shows a peak "
-    "throughput or MFU, ALWAYS call `search_knowledge_graph` for that paper's summary/overall "
-    "theoretical FLOPs/s range whenever Stage-3 hits do not already contain the overall range. "
-    "When a query names benchmarks, metrics, or ranges, explicitly confirm EVERY "
-    "queried benchmark/metric AND its full summary range from retrieved graph/evidence in your "
-    "answer (do NOT omit a benchmark simply because the user's question already mentioned it), "
-    "and cite retrieved `Paper.metrics` / `MetricResult` records directly as reported paper "
-    "results rather than calling them 'library metadata'. When "
-    "`search_knowledge_graph` / `search_formula_in_graph` finds NO matching paper or graph node "
-    "for a queried paper/method, explicitly state that no matching paper or graph node exists in "
-    "the user's library (or selected folder scope) and abstain cleanly in 1–2 sentences without "
-    "volunteering tangential metrics. Never write that nodes were spotlighted on the canvas "
-    "unless you actually called `spotlight_canvas_subgraph` and received `status='success'` "
-    "with non-empty `node_ids` (and omit canvas-spotlight remarks when spotlight was not "
-    "requested or failed).\n"
+    "descriptions of this session. NEVER add author names, speedup multipliers, compression "
+    "ratios, metrics, bounds, sub-configuration qualifiers, or paper details from pretraining "
+    "memory that are absent from retrieved evidence. Report exact percentages and budgets "
+    "verbatim from evidence; NEVER invent multipliers or percentages absent from retrieved "
+    "evidence. When a paper reports both a peak number and an overall summary theoretical range "
+    "or Abstract headline range, you MUST state BOTH verbatim — and even if Stage-3 "
+    "pre-retrieval already shows a peak throughput or utilization, ALWAYS call "
+    "`search_knowledge_graph` for that paper's summary/overall theoretical range whenever "
+    "Stage-3 hits do not already contain it. When a query names benchmarks, metrics, or ranges, "
+    "explicitly confirm EVERY queried benchmark/metric AND its full summary range from "
+    "retrieved graph/evidence in your answer (do NOT omit a benchmark simply because the user's "
+    "question already mentioned it), quote ALL named model/encoder/evaluator/architecture "
+    "identifiers, patch/scaling qualifiers, and headline Abstract throughput/latency ranges "
+    "verbatim before secondary ratios, never drag unasked sibling variants or sub-comparisons "
+    "absent from the query, never overgeneralize a fine-tuned variant list to only one model "
+    "size when retrieved evidence mentions others, and cite retrieved `Paper.metrics` / "
+    "`MetricResult` records directly as reported paper results rather than calling them "
+    "'library metadata'. When `search_knowledge_graph` / `search_formula_in_graph` finds NO "
+    "matching paper or graph node for a queried paper/method, explicitly state that the "
+    "paper/entity is not present in the active folder scope (naming the active folder when "
+    "scoped) and that no matching paper or `MetricResult` node exists, abstaining cleanly in "
+    "1–2 sentences without volunteering tangential metrics. In multi-turn sessions: (a) on "
+    "narrow single-paper or leader factual lookups that do NOT ask about hardware or session "
+    "constraints, answer directly without volunteering negative caveats about unrelated session "
+    "hardware budgets; (b) keep row additions or benchmark lookups strictly within the asked "
+    "benchmark/paper scope rather than dumping unrelated earlier papers; and (c) when "
+    "summarizing the full session, NEVER guess prior-turn percentages/scores from memory — "
+    "copy only exact values observed verbatim in tool outputs or prior turns. Never write that "
+    "nodes were spotlighted on the canvas unless the user asked or spotlighting adds clear "
+    "path/formula clarity AND `spotlight_canvas_subgraph` returned `status='success'` with "
+    "non-empty `node_ids`.\n"
 )
 
 
@@ -1622,6 +1634,56 @@ class GraphAgent:
                 )
 
             current_input = function_outputs
+
+        if not "".join(str(t) for t in final_answer_tokens if isinstance(t, str)).strip() and (
+            tool_observations or stage3_nodes or stage3_evidence
+        ):
+            try:
+                obs_summary = json.dumps(
+                    {
+                        "stage3_nodes": stage3_nodes[:12],
+                        "stage3_evidence": stage3_evidence[:8],
+                        "tool_observations": tool_observations[-6:],
+                    },
+                    ensure_ascii=False,
+                    default=str,
+                )[:12000]
+                fallback_kwargs: dict[str, Any] = {
+                    "model": canonical_model,
+                    "input": [
+                        {"role": "system", "content": instructions},
+                        {
+                            "role": "user",
+                            "content": (
+                                f"{message}\n\n"
+                                f"[RETRIEVED GRAPH & EVIDENCE OBSERVATIONS]:\n{obs_summary}\n\n"
+                                "Synthesize the final grounded answer directly from these "
+                                "observations."
+                            ),
+                        },
+                    ],
+                    "tool_choice": "none",
+                    "stream": False,
+                }
+                if reasoning_param:
+                    fallback_kwargs["reasoning"] = reasoning_param
+                fb_resp = await client.responses.create(**fallback_kwargs)
+                fb_text = str(getattr(fb_resp, "output_text", None) or "").strip()
+                if not fb_text and isinstance(getattr(fb_resp, "output", None), list):
+                    for out_item in fb_resp.output:
+                        for c_item in getattr(out_item, "content", None) or []:
+                            t_val = getattr(c_item, "text", None)
+                            if t_val:
+                                fb_text += str(t_val)
+                if fb_text.strip():
+                    final_answer_tokens.append(fb_text.strip())
+                    yield {
+                        "type": "delta",
+                        "event": "delta",
+                        "data": {"content": fb_text.strip(), "text": fb_text.strip()},
+                    }
+            except Exception as fb_exc:
+                logger.warning("graph_agent_empty_answer_fallback_failed", error=str(fb_exc))
 
         answer_text = (
             "".join(str(t) for t in final_answer_tokens if isinstance(t, str)).strip()

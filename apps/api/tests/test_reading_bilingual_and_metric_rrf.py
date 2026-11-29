@@ -284,7 +284,7 @@ def test_socratic_system_prompt_enforces_headline_table_and_scope_disclosure() -
     """Socratic system prompt instructs headline single-model table priority and unattached scope disclosure."""
     prompt = SessionChatService._build_socratic_system_prompt()
     lower = prompt.lower()
-    assert "41.8" in prompt and "28.4" in prompt
+    assert "biến thể mô hình" in lower and "đơn vị" in lower
     assert "single-model" in lower or "headline" in lower or "bảng thực nghiệm chính" in lower
     assert "không có trong" in lower or "not present" in lower or "không nằm trong" in lower
 

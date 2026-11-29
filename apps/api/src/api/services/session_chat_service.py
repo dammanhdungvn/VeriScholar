@@ -264,9 +264,9 @@ _VI_TO_EN_ACADEMIC_GLOSSARY: tuple[tuple[str, str], ...] = (
     ("thông lượng", "throughput goodput"),
     ("độ trễ", "latency"),
     ("hiệu năng", "performance throughput speedup"),
-    ("độ chính xác", "accuracy score bleu mrr"),
-    ("lượng tử hóa", "quantization w8a8 int8 int4"),
-    ("phân trang", "paging virtual block table copy-on-write fragmentation"),
+    ("độ chính xác", "accuracy score metric"),
+    ("lượng tử hóa", "quantization"),
+    ("phân trang", "paging virtual memory blocks fragmentation"),
     ("độ phức tạp tính toán", "computational complexity"),
     ("độ phức tạp bộ nhớ", "memory complexity"),
     ("độ phức tạp", "complexity"),
@@ -1967,7 +1967,9 @@ class SessionChatService:
         represented_docs = len(
             {str(c.get("document_id") or "") for c in candidate_chunks if c.get("document_id")}
         )
-        crag_token_budget = 8500 if represented_docs >= 3 else 3500
+        crag_token_budget = (
+            22000 if represented_docs >= 4 else (16000 if represented_docs >= 2 else 3500)
+        )
 
         if tau >= 0.35:
             if has_formula:
@@ -2010,6 +2012,7 @@ class SessionChatService:
         seen_ids: set[str] = set()
         merged: list[dict[str, Any]] = []
         covered_seed_docs: set[str] = set()
+        priority_candidates: list[dict[str, Any]] = []
         deferred_candidates: list[dict[str, Any]] = []
         for c in candidate_chunks:
             cid = str(c.get("chunk_id") or c.get("id"))
@@ -2020,8 +2023,11 @@ class SessionChatService:
             if doc_key and doc_key not in covered_seed_docs:
                 covered_seed_docs.add(doc_key)
                 merged.append(c)
+            elif c.get("is_formula") or c.get("is_headline_p1") or c.get("is_headline_emp"):
+                priority_candidates.append(c)
             else:
                 deferred_candidates.append(c)
+        merged.extend(priority_candidates)
         merged.extend(deferred_candidates)
 
         for c in adjacent_chunks:
@@ -2845,7 +2851,7 @@ class SessionChatService:
 
         is_quant = is_quantitative_query(question) or is_quantitative_query(condensed_query)
         hybrid_fetch_limit = (
-            min(36, max(limit or 0, 14, 6 * len(target_doc_ids)))
+            min(44, max(limit or 0, 16, 8 * len(target_doc_ids)))
             if len(target_doc_ids) > 1 and (limit is None or limit > 5)
             else limit
         )
@@ -3310,11 +3316,25 @@ class SessionChatService:
             except Exception as ex:
                 logger.debug("formula_symbolic_boost_failed", error=str(ex))
 
-        # 3d. Multi-paper synthesis coverage: ensure each attached doc has a Page-1 Abstract
-        # headline chunk when comparing/synthesizing >= 2 papers with sufficient budget.
-        if len(target_doc_ids) >= 2 and (limit is None or limit >= 8) and self.db is not None:
+        # 3d. Headline/Empirical synthesis coverage: ensure each attached doc retains its early
+        # Abstract/Intro chunk (pages 1-2) and numeric empirical table/results chunks.
+        # For single-paper queries, only augment when retrieval already found real relevance
+        # so out-of-paper CRAG abstention is never bypassed.
+        has_single_doc_signal = len(target_doc_ids) >= 2 or any(
+            float(c.get("max_cosine_sim") or c.get("cosine_sim") or 0.0) >= 0.20
+            or float(c.get("fts_score") or 0.0) > 0.0
+            for c in hybrid_candidates
+        )
+        if (
+            len(target_doc_ids) >= 1
+            and has_single_doc_signal
+            and (limit is None or limit >= 8)
+            and self.db is not None
+        ):
             try:
-                existing_ids = {str(c.get("chunk_id") or c.get("id")) for c in hybrid_candidates}
+                existing_by_id = {
+                    str(c.get("chunk_id") or c.get("id")): c for c in hybrid_candidates
+                }
                 doc_p1_stmt = (
                     select(
                         DocumentChunkModel,
@@ -3325,7 +3345,7 @@ class SessionChatService:
                     .where(
                         DocumentChunkModel.document_id.in_(target_doc_ids),
                         DocumentChunkModel.page_number <= 14,
-                        func.length(DocumentChunkModel.content) >= 200,
+                        func.length(DocumentChunkModel.content) >= 180,
                     )
                     .order_by(
                         DocumentChunkModel.document_id.asc(),
@@ -3333,24 +3353,42 @@ class SessionChatService:
                             (DocumentChunkModel.content.ilike("%abstract%"), 0),
                             (
                                 (DocumentChunkModel.page_number == 1)
-                                & (DocumentChunkModel.chunk_index >= 1)
-                                & (~DocumentChunkModel.content.ilike("%@%")),
+                                & (func.length(DocumentChunkModel.content) >= 450)
+                                & (
+                                    (~DocumentChunkModel.content.ilike("%@%"))
+                                    | (func.length(DocumentChunkModel.content) >= 700)
+                                ),
                                 1,
                             ),
                             (
-                                DocumentChunkModel.content.ilike("%Table 1%")
-                                | DocumentChunkModel.content.ilike("%Fig. 2%")
-                                | DocumentChunkModel.content.ilike("%Figure 2%")
-                                | DocumentChunkModel.content.ilike("%model FLOPs utilization%")
-                                | DocumentChunkModel.content.ilike("%TFLOP%")
-                                | DocumentChunkModel.content.ilike("%BLEU%")
-                                | DocumentChunkModel.content.ilike("%trainable parameters%")
-                                | DocumentChunkModel.content.ilike("%KV-cache%")
-                                | DocumentChunkModel.content.ilike("%waste%"),
+                                (DocumentChunkModel.page_number == 2)
+                                & (
+                                    DocumentChunkModel.content.op("~")(r"[0-9]+(?:\.[0-9]+)?%")
+                                    | DocumentChunkModel.content.ilike("%×%")
+                                ),
                                 2,
                             ),
-                            (DocumentChunkModel.page_number == 1, 3),
-                            else_=4,
+                            (
+                                (
+                                    DocumentChunkModel.content.op("~")(
+                                        r"(?:Table|Fig\.|Figure)\s+[0-9]+"
+                                    )
+                                    | DocumentChunkModel.content.ilike("%Experimental%")
+                                    | DocumentChunkModel.content.ilike("%Experiments%")
+                                    | DocumentChunkModel.content.ilike("%Results%")
+                                    | DocumentChunkModel.content.ilike("%Evaluation%")
+                                    | DocumentChunkModel.content.ilike("%Conclusions%")
+                                    | DocumentChunkModel.content.ilike("%Performance%")
+                                    | DocumentChunkModel.content.ilike("%Pretraining%")
+                                    | DocumentChunkModel.content.ilike("%Setup%")
+                                )
+                                & DocumentChunkModel.content.op("~")(
+                                    r"[0-9]+\.[0-9]+|[0-9]+(?:\.[0-9]+)?%"
+                                ),
+                                3,
+                            ),
+                            (DocumentChunkModel.page_number == 1, 4),
+                            else_=5,
                         ).asc(),
                         DocumentChunkModel.page_number.asc(),
                         DocumentChunkModel.chunk_index.asc(),
@@ -3358,56 +3396,88 @@ class SessionChatService:
                 )
                 p1_res = await self._safe_db_execute(doc_p1_stmt)
                 p1_rows = p1_res.all() if p1_res is not None else []
-                seen_p1_docs: set[Any] = set()
-                seen_emp_docs: set[Any] = set()
+                seen_p1_counts: dict[Any, int] = {}
+                seen_emp_counts: dict[Any, int] = {}
                 for chk, dtitle, dfilename in p1_rows:
                     doc_k = chk.document_id
-                    if doc_k in seen_p1_docs and doc_k in seen_emp_docs:
+                    if seen_p1_counts.get(doc_k, 0) >= 2 and seen_emp_counts.get(doc_k, 0) >= 2:
                         continue
                     chk_txt = getattr(chk, "content", "") or ""
-                    if chk.page_number == 1 and chk.chunk_index == 0 and "@" in chk_txt:
+                    if (
+                        chk.page_number == 1
+                        and chk.chunk_index == 0
+                        and "@" in chk_txt
+                        and len(chk_txt) < 700
+                    ):
                         continue
-                    is_p1 = chk.page_number == 1
+                    is_p1 = (
+                        chk.page_number == 1
+                        and (
+                            "abstract" in chk_txt.lower()
+                            or (len(chk_txt) >= 450 and ("@" not in chk_txt or len(chk_txt) >= 700))
+                        )
+                    ) or (
+                        chk.page_number == 2
+                        and (
+                            "abstract" in chk_txt.lower()
+                            or bool(re.search(r"\d+(?:\.\d+)?\s*(?:%|×)", chk_txt))
+                        )
+                    )
                     is_emp = bool(
-                        re.search(
-                            r"(?:Table\s+1|Fig\.\s*2|Figure\s+2|model FLOPs utilization|"
-                            r"TFLOP|BLEU|trainable parameters|waste)",
+                        not re.search(r"(?:\.\s*){5,}", chk_txt)
+                        and re.search(
+                            r"(?:\b(?:Table|Fig\.|Figure)\s+\d+|"
+                            r"\b(?:Results?|Experiments?|Experimental|Evaluation|Conclusions?|"
+                            r"Performance|Pretraining|Training|Corpus|Setup|Methodology|"
+                            r"Objective)\b)",
+                            chk_txt,
+                            re.IGNORECASE,
+                        )
+                        and re.search(
+                            r"\d+\.\d+|\d+(?:\.\d+)?%|\d+\s*(?:trillion|billion|million|FPS)\b",
                             chk_txt,
                             re.IGNORECASE,
                         )
                     )
-                    if is_p1 and doc_k not in seen_p1_docs:
-                        seen_p1_docs.add(doc_k)
-                    elif (not is_p1) and is_emp and doc_k not in seen_emp_docs:
-                        seen_emp_docs.add(doc_k)
+                    if is_p1 and seen_p1_counts.get(doc_k, 0) < 2:
+                        seen_p1_counts[doc_k] = seen_p1_counts.get(doc_k, 0) + 1
+                    elif is_emp and seen_emp_counts.get(doc_k, 0) < 2:
+                        seen_emp_counts[doc_k] = seen_emp_counts.get(doc_k, 0) + 1
                     else:
                         continue
                     cid_str = str(chk.id)
-                    if cid_str in existing_ids:
+                    if cid_str in existing_by_id:
+                        existing_item = existing_by_id[cid_str]
+                        existing_item["is_section_boosted"] = True
+                        if is_p1:
+                            existing_item["is_headline_p1"] = True
+                        elif is_emp:
+                            existing_item["is_headline_emp"] = True
                         continue
                     cos_sim = self._compute_vector_cosine_sim(
                         getattr(chk, "embedding", None), hyde_vec
                     )
-                    hybrid_candidates.append(
-                        {
-                            "chunk_id": cid_str,
-                            "id": cid_str,
-                            "document_id": str(chk.document_id),
-                            "chunk_index": chk.chunk_index,
-                            "page_number": chk.page_number,
-                            "content": chk.content,
-                            "text_content": chk.content,
-                            "bounding_boxes": chk.bounding_boxes,
-                            "token_count": chk.token_count,
-                            "document_title": dtitle or dfilename or "Tài liệu",
-                            "filename": dfilename,
-                            "cosine_sim": cos_sim,
-                            "max_cosine_sim": cos_sim,
-                            "rrf_score": 0.45,
-                            "is_section_boosted": True,
-                        }
-                    )
-                    existing_ids.add(cid_str)
+                    new_item = {
+                        "chunk_id": cid_str,
+                        "id": cid_str,
+                        "document_id": str(chk.document_id),
+                        "chunk_index": chk.chunk_index,
+                        "page_number": chk.page_number,
+                        "content": chk.content,
+                        "text_content": chk.content,
+                        "bounding_boxes": chk.bounding_boxes,
+                        "token_count": chk.token_count,
+                        "document_title": dtitle or dfilename or "Tài liệu",
+                        "filename": dfilename,
+                        "cosine_sim": cos_sim,
+                        "max_cosine_sim": cos_sim,
+                        "rrf_score": 0.45,
+                        "is_section_boosted": True,
+                        "is_headline_p1": is_p1,
+                        "is_headline_emp": (not is_p1) and is_emp,
+                    }
+                    hybrid_candidates.append(new_item)
+                    existing_by_id[cid_str] = new_item
             except Exception as ex:
                 logger.debug("multi_paper_p1_coverage_failed", error=str(ex))
 
@@ -3671,11 +3741,11 @@ class SessionChatService:
             represented_docs = len(
                 {str(c.get("document_id") or "") for c in selected_chunks if c.get("document_id")}
             )
-            multi_cap = min(30, max(18, 5 * len(target_doc_ids)))
+            multi_cap = min(50, max(24, 9 * len(target_doc_ids)))
             max_cap = max(max_cap, represented_docs, multi_cap)
 
         post_crag_token_budget = (
-            11500 if len(target_doc_ids) >= 4 else (8000 if len(target_doc_ids) >= 2 else 5000)
+            22000 if len(target_doc_ids) >= 4 else (16000 if len(target_doc_ids) >= 2 else 5000)
         )
         retained_chunks: list[dict[str, Any]] = []
         retained_citations: list[dict[str, Any]] = []
@@ -3722,6 +3792,39 @@ class SessionChatService:
                 if idx < len(citations):
                     retained_citations.append(citations[idx])
                 accumulated_tokens += tok_cnt
+
+        # Pass 1B: preserve each paper's Abstract (p.1-2) and headline empirical results chunks
+        # against Cohere rerank/CRAG truncation so multi-paper syntheses retain headline stats.
+        doc_p1_retained: dict[str, int] = {}
+        doc_emp_retained: dict[str, int] = {}
+        for idx, chunk in enumerate(selected_chunks):
+            if idx in retained_indices or len(retained_chunks) >= max_cap:
+                continue
+            doc_key = str(chunk.get("document_id") or "")
+            is_h_p1 = bool(chunk.get("is_headline_p1"))
+            is_h_emp = bool(chunk.get("is_headline_emp"))
+            if is_h_p1 and doc_p1_retained.get(doc_key, 0) < 2:
+                doc_p1_retained[doc_key] = doc_p1_retained.get(doc_key, 0) + 1
+            elif is_h_emp and doc_emp_retained.get(doc_key, 0) < 2:
+                doc_emp_retained[doc_key] = doc_emp_retained.get(doc_key, 0) + 1
+            else:
+                continue
+            cnt = str(chunk.get("content") or chunk.get("text_content") or "")
+            raw_tok = chunk.get("token_count")
+            tok_cnt = (
+                max(1, int(len(cnt.split()) * 1.3))
+                if raw_tok is None or int(raw_tok) <= 0
+                else int(raw_tok)
+            )
+            if retained_chunks and (accumulated_tokens + tok_cnt > post_crag_token_budget):
+                continue
+            retained_chunks.append(chunk)
+            retained_indices.add(idx)
+            if doc_key:
+                doc_retained_counts[doc_key] = doc_retained_counts.get(doc_key, 0) + 1
+            if idx < len(citations):
+                retained_citations.append(citations[idx])
+            accumulated_tokens += tok_cnt
 
         # Pass 2: retain remaining chunks honoring per-paper quota and token budget
         for idx, chunk in enumerate(selected_chunks):
@@ -3870,9 +3973,10 @@ class SessionChatService:
             "công thức trên PDF.\n"
             "4. Trực quan hóa sơ đồ & Luồng dữ liệu (Mermaid Visualization): Khi giải thích "
             "về kiến trúc hệ thống, quy trình luồng dữ liệu (dataflow), quy trình thực thi "
-            "(pipeline/workflow), hoặc cấu trúc phân cấp/mindmap, hãy chủ động xuất khối "
-            "mã ```mermaid ... ``` với cú pháp Mermaid chuẩn hợp lệ (ví dụ: flowchart TD, "
-            "flowchart LR, sequenceDiagram, mindmap, classDiagram) để hệ thống tự động vẽ "
+            "(pipeline/workflow), hoặc cấu trúc phân cấp/mindmap — VÀ chỉ khi câu hỏi không bị ghi "
+            "đè bởi ràng buộc định dạng plain text / concise bullet list không dùng Markdown — hãy "
+            "xuất khối mã ```mermaid ... ``` với cú pháp Mermaid chuẩn hợp lệ (ví dụ: flowchart "
+            "TD, flowchart LR, sequenceDiagram, mindmap, classDiagram) để hệ thống tự động vẽ "
             "sơ đồ trực quan tương tác và hỗ trợ người dùng xuất vector SVG/PNG.\n"
             "5. Phản biện Socratic: Nếu câu hỏi có tiền đề sai hoặc ngộ nhận kiến trúc, "
             "hãy giải thích lịch thiệp, chỉ rõ điểm sai và hướng dẫn đối chiếu bài báo.\n"
@@ -3900,33 +4004,31 @@ class SessionChatService:
             "chính xác 100%, thay vì nói không có số liệu.\n"
             "10. Ưu tiên số liệu Bảng Thực Nghiệm Chính (Headline Benchmark Table Priority): "
             "Khi báo cáo kết quả benchmark từ bài báo, ưu tiên trích dẫn đúng điểm số headline "
-            "single-model (nêu rõ `single-model` khi là kết quả đơn mô hình, ví dụ `41.8 BLEU` "
-            "single-model trên WMT14 EN-FR và `28.4 BLEU` trên WMT14 EN-DE), và chỉ gắn tên biến "
-            "thể mô hình cụ thể (như `Transformer (big)`) đúng với bảng/đoạn văn được trích xuất, "
-            "đồng thời giữ nguyên đơn vị chuẩn (`%`, `×`, `BLEU`, `TFLOPs/s`, `MFU`, `MRR@10`).\n"
+            "single-model (nêu rõ `single-model` khi là kết quả đơn mô hình) kèm đúng tên biến "
+            "thể mô hình và bộ dữ liệu/split như trong đoạn trích, đồng thời giữ nguyên đơn vị "
+            "chuẩn (`%`, `×`, tên metric gốc) mà không tự ý đổi đơn vị.\n"
             "11. Minh bạch Phạm vi Tài liệu Đính kèm (Attached Session Scope Disclosure): "
             "Luôn đối chiếu danh sách tài liệu đang gắn trong `TÀI LIỆU NGHIÊN CỨU HIỆN TẠI` "
             "trước khi trả lời. Nếu người dùng hỏi về một bài báo, hệ thống hoặc phương pháp "
-            "không có trong các tài liệu đang gắn của phiên hiện tại, phải nêu rõ bài báo/hệ "
-            "thống đó không nằm trong các tài liệu đính kèm của phiên trước khi từ chối trả lời "
-            "và tuyệt đối không suy đoán số liệu từ trí nhớ tham số. Khi từ chối vì một phép đo "
-            "hoặc benchmark không có trong bài báo, hãy nêu ngắn gọn các tác vụ/benchmark thực tế "
-            "mà bài báo có báo cáo (ví dụ WMT 2014 translation, WSJ constituency parsing) dựa trên "
-            "đoạn trích.\n"
+            "không có trong các tài liệu đang gắn của phiên hiện tại, BẮT BUỘC khẳng định "
+            "rõ cả hai ý trước khi từ chối: (i) liệt kê tên tài liệu duy nhất đang gắn trong "
+            "phiên này, và (ii) nêu rõ hệ thống/bài báo được hỏi không có mặt (absent) trong "
+            "các tài liệu của phiên hiện tại; tuyệt đối không suy đoán số liệu từ trí nhớ "
+            "tham số. Khi từ chối vì một phép đo hoặc benchmark không có trong bài báo, hãy "
+            "nêu ngắn gọn các tác vụ/benchmark thực tế mà bài báo có báo cáo dựa trên đoạn trích.\n"
             "12. Bao phủ Đầy đủ Khi Đính kèm Nhiều Bài báo (Multi-Paper Synthesis Coverage): "
-            "Khi phiên làm việc có từ 2 bài báo trở lên và câu hỏi mang tính tổng hợp/so sánh "
-            "(3–5 bài), BẮT BUỘC trình bày và gắn thẻ `[Cite:N|Label]` trực tiếp cho TỪNG bài báo "
-            "gốc tương ứng (NEVER cite Paper B's summary of Paper A in place of Paper A's own "
+            "Khi phiên làm việc có từ 2 bài báo trở lên và câu hỏi mang tính tổng hợp/so sánh, "
+            "BẮT BUỘC trình bày và gắn thẻ `[Cite:N|Label]` trực tiếp cho TỪNG bài báo gốc tương "
+            "ứng (NEVER cite Paper B's summary of Paper A in place of Paper A's own "
             "`[Cite:N|Label]` — always attach each paper's own citation directly on its row or "
-            "section, including foundational baseline papers!). Even when a prompt asks for "
-            "'one reported headline metric' in a multi-paper table, ALWAYS include each paper's "
-            "complementary abstract/headline metric bundle together (e.g., primary benchmark "
-            "scores across evaluated language pairs/tasks, parameter + memory + inference-latency "
-            "impacts, kernel speedup + theoretical utilization range + peak TFLOPs/s & MFU, and "
-            "memory waste/fragmentation percentage + serving throughput), preserve exact technical "
-            "terms (`O(N^2)` attention matrix materialization, `SRAM tiling`, `block table`, "
-            "`copy-on-write sharing`, `internal/external fragmentation`), and keep exact units "
-            "from the paper (such as `KB/token`, never changing to `KiB/token`)."
+            "foundational baseline papers!). Do NOT compress a paper into a single-number cell "
+            "when its Abstract/Introduction reports multiple primary headline metrics: ALWAYS list "
+            "each paper's full Abstract/headline metric bundle (e.g., primary benchmark splits, "
+            "parameter + memory + latency reductions, utilization range + peak throughput/MFU, "
+            "uncompressed + compressed gains, utilized % + unused/waste %) AND exact named "
+            "algorithms, clustering tools, encoders/evaluators, symbolic parameters (e.g., draft "
+            "length or scaling factors), patch/window dimensions, and scaling/regularization "
+            "components verbatim from retrieved evidence without altering units."
             f"{abstract_warning}"
         )
 
@@ -5597,8 +5699,8 @@ class SessionChatService:
                         # text chunks mention a figure for a requested quantitative %/waste metric.
                         has_percent_or_waste_q = bool(
                             re.search(
-                                r"(?:%|percent|waste|lãng phí|bao nhiêu|below|under|"
-                                r"dưới|chart|fig)",
+                                r"(?:%|percent|waste|fragmentation|lãng phí|bao nhiêu|below|"
+                                r"under|dưới|chart|fig)",
                                 request.question,
                                 re.IGNORECASE,
                             )
@@ -5607,25 +5709,98 @@ class SessionChatService:
                                 and is_quantitative_query(request.question)
                             )
                         )
-                        has_unquantified_fig_chunk = len(active_documents) >= 2 and any(
-                            re.search(
-                                r"(?:near-zero|waste|fragmentation).{0,160}\b(?:Fig\.|Figure)\s+\d+\b",
-                                str(rc.get("content") or rc.get("text_content") or ""),
-                                re.IGNORECASE | re.DOTALL,
+                        has_unquantified_fig_chunk = any(
+                            (
+                                re.search(
+                                    r"(?:near-zero|waste|fragmentation)",
+                                    rc_s,
+                                    re.IGNORECASE,
+                                )
+                                and (
+                                    re.search(
+                                        r"\b(?:Fig\.|Figure)\s+\d+\b",
+                                        rc_s,
+                                        re.IGNORECASE,
+                                    )
+                                    or not re.search(
+                                        r"\d+(?:\.\d+)?%\s*(?:waste|unused|fragmentation)",
+                                        rc_s,
+                                        re.IGNORECASE,
+                                    )
+                                )
                             )
                             for rc in retrieved_chunks
+                            for rc_s in [str(rc.get("content") or rc.get("text_content") or "")]
                         )
                         if has_percent_or_waste_q or has_unquantified_fig_chunk:
                             seen_fig_pages: set[tuple[str, int]] = set()
                             fig_targets: list[tuple[str, int, str]] = []
+                            waste_caption_doc_ids: set[str] = set()
                             for rc in retrieved_chunks:
                                 rc_txt = str(rc.get("content") or rc.get("text_content") or "")
-                                for fm in re.finditer(
-                                    r"\b(?:Fig\.|Figure)\s+(\d+)\b", rc_txt, re.IGNORECASE
+                                d_id = str(rc.get("document_id") or "")
+                                p_num = int(rc.get("page_number") or 1)
+                                fig_matches = list(
+                                    re.finditer(
+                                        r"\b(?:Fig\.|Figure)\s+(\d+)\b", rc_txt, re.IGNORECASE
+                                    )
+                                )
+                                if (
+                                    not fig_matches
+                                    and d_id
+                                    and self.db is not None
+                                    and d_id not in waste_caption_doc_ids
+                                    and re.search(
+                                        r"near-zero|memory\s+wastes?|fragmentation",
+                                        rc_txt,
+                                        re.IGNORECASE,
+                                    )
                                 ):
+                                    waste_caption_doc_ids.add(d_id)
+                                    try:
+                                        wcap_stmt = (
+                                            select(
+                                                DocumentChunkModel.page_number,
+                                                DocumentChunkModel.content,
+                                            )
+                                            .where(
+                                                DocumentChunkModel.document_id == UUID(d_id),
+                                                DocumentChunkModel.page_number <= 8,
+                                                or_(
+                                                    DocumentChunkModel.content.ilike("Figure %"),
+                                                    DocumentChunkModel.content.ilike("Fig. %"),
+                                                    DocumentChunkModel.content.ilike("%\nFigure %"),
+                                                ),
+                                                or_(
+                                                    DocumentChunkModel.content.ilike("%waste%"),
+                                                    DocumentChunkModel.content.ilike(
+                                                        "%fragmentation%"
+                                                    ),
+                                                ),
+                                            )
+                                            .order_by(DocumentChunkModel.page_number.asc())
+                                            .limit(1)
+                                        )
+                                        wcap_res = await self._safe_db_execute(wcap_stmt)
+                                        wcap_row = (
+                                            wcap_res.first() if wcap_res is not None else None
+                                        )
+                                        if wcap_row is not None:
+                                            wcap_p = int(wcap_row[0] or 1)
+                                            wcap_m = re.search(
+                                                r"\b(?:Fig\.|Figure)\s+(\d+)\b",
+                                                str(wcap_row[1] or ""),
+                                                re.IGNORECASE,
+                                            )
+                                            wcap_lbl = wcap_m.group(0) if wcap_m else "Figure"
+                                            key = (d_id, wcap_p)
+                                            if key not in seen_fig_pages:
+                                                seen_fig_pages.add(key)
+                                                fig_targets.append((d_id, wcap_p, f"0:{wcap_lbl}"))
+                                    except Exception:
+                                        pass
+                                for fm in fig_matches:
                                     fig_num = fm.group(1)
-                                    d_id = str(rc.get("document_id") or "")
-                                    p_num = int(rc.get("page_number") or 1)
                                     if not d_id:
                                         continue
                                     # Resolve the page containing the actual Figure caption
@@ -5681,7 +5856,7 @@ class SessionChatService:
                                         ):
                                             prio = 1
                                         elif re.search(
-                                            r"utilization|vllm|memory|throughput",
+                                            r"utilization|memory|throughput|efficiency|latency",
                                             rc_txt,
                                             re.IGNORECASE,
                                         ):
@@ -5714,8 +5889,10 @@ class SessionChatService:
                                         document_id=d_id,
                                         page_number=p_num,
                                         focus=(
-                                            f"{fig_lbl} on page {p_num}: transcribe all bar "
-                                            "values, percentages, legend labels, and metrics."
+                                            f"{fig_lbl} on page {p_num}: transcribe every bar "
+                                            "value, percentage (used % AND wasted/unused % "
+                                            "including 100% minus used %), legend label, and "
+                                            "metric."
                                         ),
                                     )
                                 except Exception:
@@ -6014,11 +6191,13 @@ class SessionChatService:
                             if isinstance(
                                 memory_bundle, MemoryContextBundle
                             ) and _has_active_constraints(memory_bundle):
+                                turn_texts_chron = [
+                                    str(t.question or "")
+                                    for t in (memory_bundle.short_term_turns or [])
+                                ] + [str(clean_question or request.question or "")]
                                 mem_block_txt = (
                                     f"{memory_bundle.long_term_digest or ''}\n"
-                                    + "\n".join(
-                                        t.question for t in (memory_bundle.short_term_turns or [])
-                                    )
+                                    + "\n".join(turn_texts_chron)
                                 ).lower()
                                 lock_parts: list[str] = []
                                 if "tiếng việt" in mem_block_txt or "vietnamese" in mem_block_txt:
@@ -6038,20 +6217,63 @@ class SessionChatService:
                                     for k in (
                                         "bf16",
                                         "int8",
+                                        "int4",
                                         "fp16",
                                         "40gb",
                                         "40 gb",
                                         "16gb",
                                         "24gb",
+                                        "8gb",
+                                        "48gb",
+                                        "80gb",
                                     )
                                 ):
                                     lock_parts.append(
                                         "ACTIVE HARDWARE FRAMING: Explicitly name the active "
-                                        "hardware/precision constraint verbatim (e.g., BF16 40GB "
-                                        "or INT8 16GB) in your technical/efficiency reply, connect "
-                                        "verified paper metrics directly to it without disclaiming "
+                                        "hardware/precision constraint verbatim in your "
+                                        "technical/efficiency reply, connect verified paper "
+                                        "metrics directly to it without disclaiming "
                                         "applicability, and NEVER invent unretrieved tile-memory "
                                         "formulas or concrete byte/MiB examples."
+                                    )
+                                # Determine latest explicit output format constraint
+                                active_fmt: str | None = None
+                                fmt_sources = [str(memory_bundle.long_term_digest or "")] + list(
+                                    turn_texts_chron
+                                )
+                                for fsrc in reversed(fmt_sources):
+                                    fl = fsrc.lower()
+                                    if any(
+                                        k in fl
+                                        for k in (
+                                            "concise bullet list",
+                                            "plain text",
+                                            "no markdown",
+                                            "bullet list",
+                                            "gạch đầu dòng",
+                                        )
+                                    ):
+                                        if "sang concise bullet list" in fl or (
+                                            "markdown" not in fl
+                                        ):
+                                            active_fmt = "plain_bullets"
+                                            break
+                                    if "markdown table" in fl or "bảng markdown" in fl:
+                                        active_fmt = "markdown_table"
+                                        break
+                                if active_fmt == "plain_bullets":
+                                    lock_parts.append(
+                                        "ACTIVE FORMAT LOCK: Output ONLY 3-6 concise, single-line "
+                                        "plain-text items starting with '1) ', '2) ', or '• ' "
+                                        "(NO blank lines between items). STRICTLY FORBIDDEN: NO "
+                                        "'- ' or '* ' Markdown list bullets, NO headings (#, ##), "
+                                        "NO bold (**), NO italics (*), NO backticks (`), NO "
+                                        "Markdown tables (|), and NO Mermaid or code blocks (```)."
+                                    )
+                                elif active_fmt == "markdown_table":
+                                    lock_parts.append(
+                                        "ACTIVE FORMAT LOCK: Present findings in a clean "
+                                        "Markdown table."
                                     )
                                 if lock_parts:
                                     lock_str = "[" + " | ".join(lock_parts) + "]"
@@ -6075,19 +6297,33 @@ class SessionChatService:
                             elif len(target_doc_ids) >= 2:
                                 multi_note = (
                                     "[MULTI-PAPER SYNTHESIS REMINDER: Cite EVERY attached paper "
-                                    "directly using its OWN [Cite:N|Label] index (check doc titles "
-                                    "in [Cite:1..K] — NEVER cite Paper B's summary of Paper A in "
-                                    "place of Paper A's own [Cite:N]). Even if the prompt asks for "
-                                    "'one reported headline metric', include each paper's full "
-                                    "complementary abstract/headline metrics together while "
-                                    "preserving named benchmark qualifiers verbatim (e.g., MLPerf "
-                                    "1.1, WMT14 EN-DE, WSJ): primary translation scores, parameter "
-                                    "+ GPU memory + inference-latency impacts, kernel speedup + "
-                                    "overall theoretical FLOPs/s range (such as 25-40% or 50-73%) "
-                                    "+ peak TFLOPs/s & MFU + warp work partitioning & sequence-"
-                                    "length parallelism, and KV-cache waste % + serving "
-                                    "throughput alongside O(N^2) matrix materialization / HBM "
-                                    "reads/writes, SRAM tiling, and zero extra inference latency.]"
+                                    "directly using its OWN [Cite:N|Label] index (check document "
+                                    "titles in [Cite:1..K] — NEVER cite Paper B's summary of "
+                                    "Paper A in place of Paper A's [Cite:N]). NEVER compress a "
+                                    "multi-paper synthesis into ONLY a condensed Markdown table "
+                                    "with abbreviated cells: after any brief overview table, "
+                                    "follow immediately with a tight `### Paper Title "
+                                    "[Cite:N|Label]` block (3-4 dense, concise factual bullets per "
+                                    "paper — avoid filler prose so nothing truncates) listing: "
+                                    "(a) ALL exact named architectural components, encoder/decoder "
+                                    "backbones & pretraining methods, training/optimization "
+                                    "objectives (alignment goals, loss, prediction target), "
+                                    "special control/reflection token names, clustering/search/"
+                                    "graph algorithms, exact patch/window/layer/context sizes, "
+                                    "symbolic/formula parameters, and scaling/regularization "
+                                    "rules; AND (b) ALL headline quantitative results from "
+                                    "Abstract & Main Results tables verbatim with exact "
+                                    "dataset/split/task qualifiers, task counts alongside "
+                                    "alongside accuracy/AP, coupled absolute + relative efficiency "
+                                    "figures, utilized % + unused/waste %, and training corpus/"
+                                    "scale sizes. NEVER replace an exact dimension, algorithm, "
+                                    "dataset, or symbolic parameter with a vague paraphrase, and "
+                                    "NEVER claim one variant is weaker/slower unless explicitly "
+                                    "stated in retrieved excerpts. If any attached paper lacks "
+                                    "asked details, training-corpus totals, or quantitative "
+                                    "results in [Cite:1..K], ALWAYS call `retrieve_paper_evidence` "
+                                    "(or `inspect_paper_page_visual`) BEFORE answering — NEVER "
+                                    "claim a figure is absent without calling retrieval first.]"
                                 )
                                 effective_dynamic_directive = (
                                     f"{effective_dynamic_directive}\n\n{multi_note}"
@@ -6096,20 +6332,21 @@ class SessionChatService:
                                 )
                             elif len(target_doc_ids) == 1:
                                 single_note = (
-                                    "[SINGLE-PAPER PRECISION REMINDER: Before answering, inspect "
-                                    "the prefetched [Cite:1..N] chunks above. (1) If the prompt "
-                                    "asks about KV-cache paging/sharing in Vietnamese and "
-                                    "`copy-on-write` does NOT appear in [Cite:1..N], you MUST "
-                                    "call `retrieve_paper_evidence(query='copy-on-write sharing "
-                                    "block table')` first and preserve `KV-Cache`, `block table`, "
-                                    "`copy-on-write sharing`, and `fragmentation` verbatim. "
-                                    "(2) If the prompt asks about an out-of-paper benchmark/"
-                                    "classification task and specific evaluation corpus names "
-                                    "(such as `WSJ` / `Wall Street Journal` or `WMT 2014`) are "
-                                    "missing from [Cite:1..N], call `retrieve_paper_evidence("
-                                    "query='evaluation datasets benchmarks WSJ constituency "
-                                    "parsing translation')` first before abstaining so you cite "
-                                    "all evaluated datasets accurately.]"
+                                    "[SINGLE-PAPER PRECISION REMINDER: Inspect prefetched "
+                                    "[Cite:1..N] chunks before answering. (1) If an asked "
+                                    "mechanism step, theoretical motivation, training-corpus/scale "
+                                    "size, or coupled efficiency metric (e.g., speedup paired with "
+                                    "parameter/FLOPs or memory reductions, utilization paired with "
+                                    "unused/waste %) is absent from [Cite:1..N], call "
+                                    "`retrieve_paper_evidence` (or `inspect_paper_page_visual` for "
+                                    "referenced figures or tables) BEFORE answering — NEVER say "
+                                    "the figure is absent without searching first. (2) Preserve "
+                                    "English CS/ML terms verbatim in Vietnamese replies, "
+                                    "explicitly name attached document(s) and state the queried "
+                                    "system is absent when declining out-of-scope queries, NEVER "
+                                    "claim one variant is weaker/less powerful unless explicitly "
+                                    "stated in retrieved excerpts, and NEVER invent unretrieved "
+                                    "section lists or swap memory OOM vs time N/A.]"
                                 )
                                 effective_dynamic_directive = (
                                     f"{effective_dynamic_directive}\n\n{single_note}"
@@ -6117,6 +6354,13 @@ class SessionChatService:
                                     else single_note
                                 )
 
+                            all_docs_prefetched = bool(target_doc_ids) and len(
+                                {
+                                    str(c.get("document_id") or "")
+                                    for c in prefetched_evidence
+                                    if c.get("document_id")
+                                }
+                            ) >= len(target_doc_ids)
                             async for agent_evt in agent.execute_turn(
                                 user_query=clean_question,
                                 session_id=str(session_id),
@@ -6125,7 +6369,7 @@ class SessionChatService:
                                 conversation_history=agent_conversation_history,
                                 document_ids=[str(d) for d in target_doc_ids],
                                 system_prompt=system_prompt,
-                                max_tool_iterations=4,
+                                max_tool_iterations=2 if all_docs_prefetched else 4,
                                 prefetched_evidence=prefetched_evidence or None,
                                 dynamic_directive=effective_dynamic_directive or None,
                                 current_turn_images=current_turn_images or None,

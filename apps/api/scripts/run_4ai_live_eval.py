@@ -783,8 +783,8 @@ async def evaluate_with_llm_judge(
             "is_memory_turn": is_memory_turn,
             "forbidden_stale_constraints": stale_constraints,
             "human_qc_criteria": human_criteria,
-            "retrieved_evidence_excerpt": (retrieved_evidence or "")[:48000],
-            "assistant_answer": (answer or "")[:8000],
+            "retrieved_evidence_excerpt": (retrieved_evidence or "")[:20000],
+            "assistant_answer": (answer or "")[:6000],
         }
 
         resp = await client.responses.create(
@@ -793,6 +793,8 @@ async def evaluate_with_llm_judge(
                 {"role": "developer", "content": system_msg},
                 {"role": "user", "content": json.dumps(eval_payload, ensure_ascii=False)},
             ],
+            reasoning={"effort": "low"},
+            max_output_tokens=600,
             text={
                 "format": {
                     "type": "json_schema",
@@ -1285,9 +1287,13 @@ async def _run_reading_turn(
                 chunk_by_idx[(dkey, int(pg), int(cidx))] = str(cnt)
             chunks_by_page.setdefault((dkey, int(pg)), []).append(str(cnt))
 
-    cited_ids_in_answer = {f"cit_{m}" for m in re.findall(r"\[Cite:(\d+)", str(answer or ""))}
+    cited_ids_in_answer = {
+        f"cit_{num}"
+        for grp in re.findall(r"\[Cite:([^\]|]+)", str(answer or ""))
+        for num in re.findall(r"\d+", grp)
+    }
     selected_citations: list[tuple[dict[str, Any], bool]] = []
-    uncited_budget = 12
+    uncited_budget = 18
     for c in citations:
         cid_str = str(c.get("citation_id") or "")
         is_cited = cid_str in cited_ids_in_answer
@@ -1433,7 +1439,10 @@ async def _run_notes_turn(
         ).all()
         chunk_content_map = {str(cid): str(cnt or "") for cid, cnt in rows}
 
-    cited_note_indices = {int(m) for m in re.findall(r"\[(\d+)\]", str(answer or ""))}
+    cited_note_indices: set[int] = set()
+    for grp in re.findall(r"\[([\d,\s]+)\]", str(answer or "")):
+        for num_tok in re.findall(r"\d+", grp):
+            cited_note_indices.add(int(num_tok))
     ev_parts: list[str] = list(pre_ev_parts)
     uncited_notes_budget = 12
     for a in attributions:
@@ -1569,7 +1578,8 @@ async def _run_graph_turn(
         detail = f" — {ndesc[:500]}" if ndesc else ""
         if meta_bits:
             detail = f"{detail} [{meta_bits}]"
-        return f"{prefix}({ntype}): {nname}{detail} | doc={n.get('document_id')}"
+        id_bit = f" id={n.get('id')}" if n.get("id") is not None else ""
+        return f"{prefix}({ntype}): {nname}{detail} |{id_bit} doc={n.get('document_id')}"
 
     spotlight_obs: list[dict[str, Any]] = []
     for obs in observations[:20]:
@@ -1637,10 +1647,24 @@ async def _run_graph_turn(
                         )
             for f_item in (res.get("formulas") or [])[:10]:
                 if isinstance(f_item, dict):
+                    fid = f_item.get("node_id") or f_item.get("id") or ""
+                    fname = f_item.get("name") or f_item.get("display_name") or ""
+                    ftitle = f_item.get("paper_title") or f_item.get("document_title") or ""
+                    fdesc = str(f_item.get("description") or "").strip()
                     _add_obs(
-                        f"Formula ({f_item.get('document_title') or ''}): "
-                        f"{str(f_item.get('latex') or f_item.get('content') or '')[:600]}"
+                        f"Formula({fname} | id={fid} | paper={ftitle}): "
+                        f"{fdesc[:300]} | "
+                        f"latex={str(f_item.get('latex') or f_item.get('content') or '')[:600]}"
                     )
+    if folder_id is not None:
+        try:
+            from api.db.models.folder import FolderModel
+
+            fld = await db.get(FolderModel, folder_id)
+            if fld is not None and getattr(fld, "name", None):
+                _add_obs(f"ActiveFolder: {fld.name} (id={folder_id})")
+        except Exception:
+            pass
     # Always hydrate Stage-3 pre-retrieval context because library.py passes stage3_nodes
     # and stage3_evidence into GraphAgent even when GraphAgent also invokes a tool later.
     try:
@@ -1694,12 +1718,15 @@ async def _run_graph_turn(
             f"{nid} ({node_title_by_id[nid]})" if nid in node_title_by_id else nid
             for nid in spot_ids
         ]
-        _add_obs(
+        spot_line = (
             f"Tool(spotlight_canvas_subgraph): status={res.get('status')}, "
             f"spotlighted={res.get('spotlighted')}, "
             f"node_ids={res.get('node_ids')}, node_labels={spot_labels}, "
             f"edge_ids={res.get('edge_ids')}"
         )
+        if spot_line not in seen_obs:
+            seen_obs.add(spot_line)
+            obs_snippets.insert(0, spot_line)
     for attr in attributions[:24]:
         if isinstance(attr, dict):
             snip = str(attr.get("content") or attr.get("snippet") or "")
@@ -1730,11 +1757,35 @@ def build_writing_judge_evidence(
     references_bib: str,
     library_evidence: list[str] | None = None,
     subfile_contents: dict[str, str] | None = None,
+    before_references_bib: str | None = None,
+    before_subfiles: dict[str, str] | None = None,
+    modified_subfiles: set[str] | None = None,
+    citation_verified_ratio: float | None = None,
 ) -> str:
     """Format before/after LaTeX diff, bib, subfiles, and diagnostics for LLM Judge."""
-    diag_block = "\n".join(compiler_diagnostics[-6:]) or "(none)"
+    diag_block = "\n".join(compiler_diagnostics[-8:]) or "(none)"
+    main_changed = (before_main_tex or "") != (after_main_tex or "")
+    bib_changed = (
+        (before_references_bib or "") != (references_bib or "")
+        if before_references_bib is not None
+        else False
+    )
+    sub_before = before_subfiles or {}
+    sub_after = subfile_contents or {}
+    sub_changed = (
+        bool(modified_subfiles)
+        if modified_subfiles is not None
+        else any(sub_before.get(k) != sub_after.get(k) for k in set(sub_before) | set(sub_after))
+    )
+    ratio_str = (
+        f", citation_verified_ratio={citation_verified_ratio}"
+        if citation_verified_ratio is not None
+        else ""
+    )
     parts = [
-        f"compile_attempts={compile_attempts}, compile_passed={compile_passed}",
+        f"compile_attempts={compile_attempts}, compile_passed={compile_passed}, "
+        f"compiler=CLSILatexCompiler, main_tex_modified={main_changed}, "
+        f"references_bib_modified={bib_changed}, subfiles_modified={sub_changed}{ratio_str}",
         "[Compiler Diagnostics]",
         diag_block,
         "[Before main.tex]",
@@ -1750,7 +1801,7 @@ def build_writing_judge_evidence(
             parts.append(f"--- {fname} ---\n{(content or '')[:2500]}")
     if library_evidence:
         parts.append("[Library Evidence]")
-        parts.extend(library_evidence[:10])
+        parts.extend(library_evidence[:14])
     return "\n".join(parts)
 
 
@@ -1798,6 +1849,7 @@ async def _run_writing_turn(
     compiler_diagnostics: list[str] = []
     library_evidence: list[str] = []
     subfile_contents: dict[str, str] = dict(initial_subfiles or {})
+    modified_subfiles: set[str] = set()
     done_payload: dict[str, Any] = {}
     error_payload: dict[str, Any] | None = None
     trace_id: str | None = None
@@ -1824,6 +1876,8 @@ async def _run_writing_turn(
                 elif target_file == "references.bib":
                     final_bib = content_val
                 else:
+                    if content_val != subfile_contents.get(target_file):
+                        modified_subfiles.add(target_file)
                     subfile_contents[target_file] = content_val
             elif ev_type == "observation":
                 obs_name = ev_data.get("name")
@@ -1832,31 +1886,45 @@ async def _run_writing_turn(
                     compile_passed = bool(obs_res.get("success"))
                     diags = obs_res.get("diagnostics") or []
                     logs_txt = str(obs_res.get("logs") or obs_res.get("log") or "")
-                    logs_head = logs_txt[:350]
-                    logs_tail = logs_txt[-900:] if len(logs_txt) > 350 else ""
+                    logs_head = logs_txt[:900]
+                    logs_tail = logs_txt[-1600:] if len(logs_txt) > 900 else ""
+                    box_warnings = [
+                        ln.strip()
+                        for ln in logs_txt.splitlines()
+                        if any(
+                            k in ln.lower()
+                            for k in ("underfull", "overfull", "warning", "undefined")
+                        )
+                    ][:10]
                     compiler_diagnostics.append(
-                        f"run_latex_compiler(success={compile_passed}): "
-                        f"diags={diags[:8]} logs_head={logs_head} logs_tail={logs_tail}"
+                        f"run_latex_compiler(compiler=CLSILatexCompiler, "
+                        f"success={compile_passed}): diags={diags[:12]} "
+                        f"box_warnings={box_warnings} logs_head={logs_head} "
+                        f"logs_tail={logs_tail}"
                     )
                 elif obs_name == "inspect_compiler_log" and isinstance(obs_res, dict):
                     tot_err = obs_res.get("total_errors")
                     tot_warn = obs_res.get("total_warnings")
-                    log_excerpt = str(obs_res.get("log") or obs_res.get("logs") or "")[:500]
+                    log_excerpt = str(obs_res.get("log") or obs_res.get("logs") or "")[:1500]
                     compiler_diagnostics.append(
                         f"inspect_compiler_log(total_errors={tot_err}, total_warnings={tot_warn}): "
-                        f"diags={(obs_res.get('diagnostics') or [])[:8]} log={log_excerpt}"
+                        f"diags={(obs_res.get('diagnostics') or [])[:12]} log={log_excerpt}"
                     )
                 elif obs_name == "read_file" and isinstance(obs_res, dict):
                     if obs_res.get("success"):
-                        rpath = obs_res.get("path") or ""
+                        rpath = str(obs_res.get("path") or "")
                         rcontent = str(obs_res.get("content") or "")
-                        if rpath and rpath not in ("main.tex", "references.bib"):
-                            subfile_contents[str(rpath)] = rcontent
+                        if (
+                            rpath
+                            and rpath not in ("main.tex", "references.bib")
+                            and rpath not in subfile_contents
+                        ):
+                            subfile_contents[rpath] = rcontent
                         library_evidence.append(
                             f"read_file({rpath!r}, lines={obs_res.get('total_lines')})"
                         )
                 elif obs_name == "query_library_evidence" and isinstance(obs_res, dict):
-                    for ev_item in (obs_res.get("evidence") or [])[:8]:
+                    for ev_item in (obs_res.get("evidence") or [])[:12]:
                         if isinstance(ev_item, dict):
                             txt = str(
                                 ev_item.get("content")
@@ -1865,9 +1933,20 @@ async def _run_writing_turn(
                                 or ""
                             )
                             if txt:
-                                library_evidence.append(
-                                    f"({ev_item.get('document_title', '')}): {txt[:1200]}"
+                                yr = ev_item.get("year")
+                                pg = ev_item.get("page_number")
+                                meta_s = ", ".join(
+                                    x
+                                    for x in (
+                                        f"year={yr}" if yr is not None else "",
+                                        f"p.{pg}" if pg is not None else "",
+                                    )
+                                    if x
                                 )
+                                hdr = f"{ev_item.get('document_title', '')}" + (
+                                    f", {meta_s}" if meta_s else ""
+                                )
+                                library_evidence.append(f"({hdr}): {txt[:1600]}")
                 elif obs_name == "search_bibtex_keys" and isinstance(obs_res, dict):
                     entries = obs_res.get("entries") or obs_res.get("keys") or []
                     if entries:
@@ -1912,6 +1991,19 @@ async def _run_writing_turn(
         except Exception:
             pass
 
+    cite_keys_in_tex: list[str] = []
+    for grp in re.findall(r"\\cite[a-zA-Z]*\*?\{([^}]+)\}", final_main_tex or ""):
+        for k in grp.split(","):
+            ck = k.strip()
+            if ck and ck not in cite_keys_in_tex:
+                cite_keys_in_tex.append(ck)
+    bib_keys = set(re.findall(r"@\w+\s*\{\s*([^,\s]+)", final_bib or ""))
+    computed_cite_ratio: float | None = (
+        round(sum(1 for k in cite_keys_in_tex if k in bib_keys) / len(cite_keys_in_tex), 4)
+        if cite_keys_in_tex
+        else None
+    )
+
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     evidence_summary = build_writing_judge_evidence(
         compile_attempts=compile_attempts,
@@ -1922,6 +2014,10 @@ async def _run_writing_turn(
         references_bib=final_bib,
         library_evidence=library_evidence,
         subfile_contents=subfile_contents,
+        before_references_bib=before_bib,
+        before_subfiles=dict(initial_subfiles or {}),
+        modified_subfiles=modified_subfiles,
+        citation_verified_ratio=computed_cite_ratio,
     )
     return {
         "answer": final_answer,

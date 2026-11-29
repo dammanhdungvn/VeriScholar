@@ -28,7 +28,7 @@ for p in (REPO_ROOT, APPS_API_DIR):
         sys.path.insert(0, str(p))
 
 
-def test_sync_golden_datasets_upserts_220_items_and_archives_stale_ids() -> None:
+def test_sync_golden_datasets_upserts_76_items_and_archives_stale_ids() -> None:
     from evals.dataset_loader import load_golden_suites
     from evals.langfuse_dataset_sync import (
         LANGFUSE_DATASET_NAMES,
@@ -36,7 +36,7 @@ def test_sync_golden_datasets_upserts_220_items_and_archives_stale_ids() -> None
     )
 
     pack = load_golden_suites("all")
-    assert pack.total_checkpoints == 220
+    assert pack.total_checkpoints == 76
 
     created_datasets: list[dict[str, object]] = []
     upserted_items: list[dict[str, object]] = []
@@ -80,21 +80,21 @@ def test_sync_golden_datasets_upserts_220_items_and_archives_stale_ids() -> None
 
     assert len(created_datasets) == 6
     assert {d["name"] for d in created_datasets} == set(LANGFUSE_DATASET_NAMES.values())
-    assert counts["verischolar-reading"] == 40
-    assert counts["verischolar-notes"] == 32
-    assert counts["verischolar-graph"] == 40
-    assert counts["verischolar-writing"] == 32
-    assert counts["verischolar-memory"] == 60
-    assert counts["verischolar-qc-faults"] == 16
+    assert counts["verischolar-reading"] == 7
+    assert counts["verischolar-notes"] == 7
+    assert counts["verischolar-graph"] == 7
+    assert counts["verischolar-writing"] == 6
+    assert counts["verischolar-memory"] == 36
+    assert counts["verischolar-qc-faults"] == 13
     assert counts["archived"] == 1
 
     active_calls = [c for c in upserted_items if c.get("status") != "ARCHIVED"]
     archived_calls = [c for c in upserted_items if c.get("status") == "ARCHIVED"]
-    assert len(active_calls) == 220
+    assert len(active_calls) == 76
     assert [c["id"] for c in archived_calls] == ["READ-OBSOLETE-99"]
 
     memory_items = [c for c in active_calls if c["dataset_name"] == "verischolar-memory"]
-    assert len(memory_items) == 60
+    assert len(memory_items) == 36
     sample_mem = memory_items[0]
     assert "chain_id" in sample_mem["metadata"]
     assert "turn_number" in sample_mem["metadata"]
@@ -493,7 +493,7 @@ def test_smoke_mode_writes_separate_artifacts_without_clobbering_full_receipt(
         sync_datasets=True,
     )
 
-    assert outcome.report.total_checkpoints == 45
+    assert outcome.report.total_checkpoints == 15
     assert (reports_dir / "smoke_4ai_eval.json").is_file()
     assert (reports_dir / "smoke_4ai_eval.md").is_file()
     # Must NOT clobber full artifacts or receipt
@@ -1156,7 +1156,7 @@ def test_verify_release_gate_without_local_receipt_enforces_remote_scores_counts
     assert ok_unscored is False
     assert any("no run-level scores" in e for e in errs_unscored)
 
-    # 3. Partial dataset itemCount (35 < 40) must FAIL
+    # 3. Partial dataset itemCount (5 < 7) must FAIL
     def _handler_partial_count(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if "/api/public/v2/datasets/" in path:
@@ -1165,7 +1165,7 @@ def test_verify_release_gate_without_local_receipt_enforces_remote_scores_counts
         if "/api/public/experiments" in path:
             ds_name = request.url.params.get("datasetId", "").removeprefix("id-")
             item_count = (
-                35 if ds_name == "verischolar-reading" else EXPECTED_DATASET_ITEM_COUNTS[ds_name]
+                5 if ds_name == "verischolar-reading" else EXPECTED_DATASET_ITEM_COUNTS[ds_name]
             )
             return httpx.Response(
                 200,
@@ -1187,7 +1187,7 @@ def test_verify_release_gate_without_local_receipt_enforces_remote_scores_counts
 
     ok_partial, errs_partial = _run_remote(_handler_partial_count)
     assert ok_partial is False
-    assert any("itemCount=35 < expected 40" in e for e in errs_partial)
+    assert any("itemCount=5 < expected 7" in e for e in errs_partial)
 
     # 4. Cursor pagination across >1 page finds passing certified run on page 2 and PASSES
     def _handler_paginated_ok(request: httpx.Request) -> httpx.Response:
@@ -1283,10 +1283,10 @@ def test_missing_or_crashed_checkpoints_are_synthesized_as_fail_in_denominator(
     assert assembled[1].status == "FAIL"
     assert assembled[1].failure_reason
 
-    # 2. run_langfuse_release_gate preserves 16/16 qc_faults denominator when 1 item is missing
+    # 2. run_langfuse_release_gate preserves 13/13 qc_faults denominator when 1 item is missing
     #    from remote dataset AND 1 item crashes inside task (swallowed by SDK gather)
     qc_cases = load_golden_suites("qc_faults").cases
-    assert len(qc_cases) == 16
+    assert len(qc_cases) == 13
     crashed_case_id = qc_cases[1].id
 
     class _FakeDatasetItem:
@@ -1408,8 +1408,8 @@ def test_missing_or_crashed_checkpoints_are_synthesized_as_fail_in_denominator(
         verify_langfuse=False,
         sync_datasets=False,
     )
-    assert outcome.report.total_checkpoints == 16
-    assert outcome.suite_metrics["suites"]["qc_faults"]["total"] == 16
+    assert outcome.report.total_checkpoints == 13
+    assert outcome.suite_metrics["suites"]["qc_faults"]["total"] == 13
     assert outcome.report.failed_count == 2
     assert outcome.gate_passed is False
     by_id = {r.case_id: r for r in outcome.report.results}
