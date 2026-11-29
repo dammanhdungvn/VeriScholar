@@ -92,6 +92,7 @@ playwright-screenshots/
 # Evaluation Artifacts (Raw Payloads & JSON fixtures)
 tests/.artifacts/
 test-results.xml
+apps/api/evals/reports/
 
 # Teamwork scratch
 .agents/teamwork/

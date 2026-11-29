@@ -122,18 +122,21 @@ if [[ "$FAST_MODE" == "true" ]]; then
         npm --prefix apps/web run build
     fi
 elif [[ "$SKIP_GATE" != "true" ]]; then
-    echo "-> [Gate 1/4] Running Ruff linter & format check..."
+    echo "-> [Gate 1/5] Running Ruff linter & format check..."
     uv run ruff check .
     uv run ruff format --check .
 
-    echo "-> [Gate 2/4] Running Backend pytest suite..."
+    echo "-> [Gate 2/5] Running Backend pytest suite..."
     uv run pytest
 
-    echo "-> [Gate 3/4] Running Frontend vitest suite..."
+    echo "-> [Gate 3/5] Running Frontend vitest suite..."
     npm --prefix apps/web run test
 
-    echo "-> [Gate 4/4] Building Frontend bundle..."
+    echo "-> [Gate 4/5] Building Frontend bundle..."
     npm --prefix apps/web run build
+
+    echo "-> [Gate 5/5] Verifying >=90% AI Release Gate (Langfuse Experiment)..."
+    uv run python scripts/verify_ai_release_gate.py
 else
     echo "-> [Gate Skipped] --skip-gate provided. Ensuring frontend dist exists..."
     if [[ ! -d "apps/web/dist" ]] && [[ "$DRY_RUN" != "true" ]]; then

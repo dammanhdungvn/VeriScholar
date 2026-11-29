@@ -19,6 +19,7 @@ import re
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -48,6 +49,7 @@ from api.db.models.session import (  # noqa: E402
     SessionDocumentModel,
     SessionThreadModel,
 )
+from api.db.models.study import StudyLessonModel  # noqa: E402
 from api.db.models.user import UserModel  # noqa: E402
 from api.db.session import AsyncSessionLocal  # noqa: E402
 from api.deps import get_embedding_service  # noqa: E402
@@ -242,15 +244,22 @@ def audit_observations_v2(
 
     errors: list[str] = []
 
-    # Identify root observation
+    # Prefer canonical assistant turn root (e.g. reading.chat.turn) before falling
+    # back to isRootObservation so Langfuse.run_experiment outer wrappers never mask it.
     root_obs: dict[str, Any] | None = None
-    for obs in observations:
-        if obs.get("isRootObservation") is True:
-            root_obs = obs
-            break
+    if expected_root_name:
+        for obs in observations:
+            if obs.get("name") == expected_root_name:
+                root_obs = obs
+                break
     if root_obs is None:
         for obs in observations:
-            if obs.get("parentObservationId") is None and obs.get("name") in CANONICAL_ROOT_NAMES:
+            if obs.get("name") in CANONICAL_ROOT_NAMES:
+                root_obs = obs
+                break
+    if root_obs is None:
+        for obs in observations:
+            if obs.get("isRootObservation") is True:
                 root_obs = obs
                 break
     if root_obs is None:
@@ -381,7 +390,16 @@ def audit_observations_v2(
 
     # Check qc_verdict consistency against error flags & levels
     root_level = str(root_obs.get("level") or "DEFAULT").upper()
-    any_stage_error = any(str(o.get("level") or "DEFAULT").upper() == "ERROR" for o in observations)
+    wrapper_names = {
+        "experiment-item-run",
+        "experiment-item-task",
+        "experiment-item-evaluation",
+    }
+    any_stage_error = any(
+        str(o.get("level") or "DEFAULT").upper() == "ERROR"
+        and str(o.get("name") or "") not in wrapper_names
+        for o in observations
+    )
     tool_error_count = root_out_dict.get("tool_error_count", root_meta.get("tool_error_count", 0))
     citation_ratio = root_out_dict.get("citation_verified_ratio")
     memory_retained = root_out_dict.get("memory_retained")
@@ -541,10 +559,24 @@ def audit_langfuse_trace_v2(
                     obs_list = payload.get("data") if isinstance(payload, dict) else None
                     if isinstance(obs_list, list) and obs_list:
                         last_observations = obs_list
-                        has_root = any(
-                            o.get("isRootObservation") is True
-                            or o.get("parentObservationId") is None
-                            for o in obs_list
+                        has_canonical_root = any(
+                            o.get("name") in CANONICAL_ROOT_NAMES for o in obs_list
+                        )
+                        has_wrapper_only = (
+                            any(
+                                str(o.get("name") or "")
+                                in {"experiment-item-run", "experiment-item-task"}
+                                for o in obs_list
+                            )
+                            and not has_canonical_root
+                        )
+                        has_root = not has_wrapper_only and (
+                            has_canonical_root
+                            or any(
+                                o.get("isRootObservation") is True
+                                or o.get("parentObservationId") is None
+                                for o in obs_list
+                            )
                         )
                         obs_names = {str(o.get("name") or "") for o in obs_list}
                         has_all_stages = all(s in obs_names for s in CANONICAL_QC_STAGES)
@@ -933,6 +965,8 @@ class _CorpusLookup:
         folders_by_name: dict[str, FolderModel],
         notes: list[ResearchNoteModel],
         drafts_by_title: dict[str, DraftModel],
+        lessons: list[StudyLessonModel] | None = None,
+        docs_by_id: dict[UUID, DocumentModel] | None = None,
     ) -> None:
         self.user = user
         self.docs_by_arxiv = docs_by_arxiv
@@ -940,6 +974,14 @@ class _CorpusLookup:
         self.folders_by_name = folders_by_name
         self.notes = notes
         self.drafts_by_title = drafts_by_title
+        self.lessons = list(lessons or [])
+        if docs_by_id is not None:
+            self.docs_by_id = docs_by_id
+        else:
+            all_docs: dict[UUID, DocumentModel] = {}
+            for d in list(docs_by_arxiv.values()) + list(docs_by_title.values()):
+                all_docs[d.id] = d
+            self.docs_by_id = all_docs
 
     def resolve_doc_ids(self, arxiv_ids: list[str], paper_titles: list[str]) -> list[UUID]:
         ids: list[UUID] = []
@@ -963,18 +1005,42 @@ class _CorpusLookup:
     def resolve_notes_for_case(self, case: GoldenEvalCase) -> list[ResearchNoteModel]:
         fix = case.note_fixture or {}
         substr = str(fix.get("note_match_substr") or "").strip().lower()
-        doc_ids = set(self.resolve_doc_ids(case.arxiv_ids, case.paper_titles))
+        ordered_doc_ids = self.resolve_doc_ids(case.arxiv_ids, case.paper_titles)
+        doc_id_set = set(ordered_doc_ids)
         matched: list[ResearchNoteModel] = []
         if substr:
             for note in self.notes:
-                if substr in (note.user_note or "").lower():
-                    if not doc_ids or note.document_id in doc_ids:
+                haystack = f"{note.user_note or ''}\n{note.selected_text or ''}".lower()
+                if substr in haystack:
+                    if not doc_id_set or note.document_id in doc_id_set:
                         matched.append(note)
-        if not matched and doc_ids:
-            for note in self.notes:
-                if note.document_id in doc_ids:
-                    matched.append(note)
+        if not matched and ordered_doc_ids:
+            raw_target_cnt = fix.get("target_note_count")
+            pick_one_per_doc = isinstance(raw_target_cnt, int) and raw_target_cnt == len(
+                ordered_doc_ids
+            )
+            for did in ordered_doc_ids:
+                for note in self.notes:
+                    if note.document_id == did and note not in matched:
+                        matched.append(note)
+                        if pick_one_per_doc:
+                            break
         return matched
+
+    def resolve_lesson_for_case(self, case: GoldenEvalCase) -> StudyLessonModel | None:
+        lfix = case.lesson_fixture or {}
+        substr = str(lfix.get("lesson_match_substr") or "").strip().lower()
+        fmt = str(lfix.get("format_type") or "").strip().lower()
+        if substr:
+            for lesson in self.lessons:
+                haystack = f"{lesson.title or ''}\n{lesson.markdown_content or ''}".lower()
+                if substr in haystack:
+                    return lesson
+        if fmt:
+            for lesson in self.lessons:
+                if (lesson.format_type or "").strip().lower() == fmt:
+                    return lesson
+        return None
 
     def resolve_template_draft(self, draft_title: str | None) -> DraftModel | None:
         if not draft_title:
@@ -1003,7 +1069,9 @@ async def _load_corpus_lookup(db: AsyncSession, email: str) -> _CorpusLookup:
     )
     docs_by_arxiv: dict[str, DocumentModel] = {}
     docs_by_title: dict[str, DocumentModel] = {}
+    docs_by_id: dict[UUID, DocumentModel] = {}
     for d in docs:
+        docs_by_id[d.id] = d
         aid = _extract_arxiv_id_from_doc(d)
         if aid:
             docs_by_arxiv[aid] = d
@@ -1028,6 +1096,12 @@ async def _load_corpus_lookup(db: AsyncSession, email: str) -> _CorpusLookup:
     )
     drafts_by_title = {" ".join((d.title or "").lower().split()): d for d in drafts if d.title}
 
+    lessons = list(
+        (await db.execute(select(StudyLessonModel).where(StudyLessonModel.user_id == user.id)))
+        .scalars()
+        .all()
+    )
+
     return _CorpusLookup(
         user=user,
         docs_by_arxiv=docs_by_arxiv,
@@ -1035,7 +1109,15 @@ async def _load_corpus_lookup(db: AsyncSession, email: str) -> _CorpusLookup:
         folders_by_name=folders_by_name,
         notes=notes,
         drafts_by_title=drafts_by_title,
+        lessons=lessons,
+        docs_by_id=docs_by_id,
     )
+
+
+async def load_live_corpus_lookup(email: str = DEFAULT_USER_EMAIL) -> _CorpusLookup:
+    """Load target user's corpus lookup in a dedicated short-lived DB session."""
+    async with AsyncSessionLocal() as db:
+        return await _load_corpus_lookup(db, email)
 
 
 def _parse_sse_chunk(raw_chunk: str | bytes) -> list[tuple[str, dict[str, Any]]]:
@@ -1234,7 +1316,9 @@ async def _run_notes_turn(
     selected_note_ids: list[str],
     synthesis_config: SynthesisConfigRequest | None,
     ai_tracing: AITracingService,
-    notes: list[ResearchNoteModel] | None = None,
+    notes: list[Any] | None = None,
+    active_lesson_id: UUID | None = None,
+    active_lesson: Any | None = None,
 ) -> dict[str, Any]:
     req_tokens = set_request_tracing_context(f"eval-notes-{uuid4().hex[:8]}")
     t0 = time.perf_counter()
@@ -1252,6 +1336,7 @@ async def _run_notes_turn(
         req = StudyChatStreamRequest(
             message=prompt,
             selected_note_ids=selected_note_ids,
+            active_lesson_id=active_lesson_id,
             synthesis_config=synthesis_config,
             model=model,
             reasoning_effort="medium",
@@ -1302,10 +1387,17 @@ async def _run_notes_turn(
 
     ev_parts: list[str] = []
     for n_idx, note in enumerate(notes or [], start=1):
+        detached_flag = " [source_detached]" if getattr(note, "is_source_detached", False) else ""
         ev_parts.append(
-            f"[Layer 1 Note {n_idx} p.{note.page_number}] "
+            f"[Layer 1 Note {n_idx} p.{note.page_number}{detached_flag}] "
             f"Quote: {str(note.selected_text or '')} | "
             f"Memo: {str(note.user_note or '')}"
+        )
+    if active_lesson is not None:
+        ev_parts.append(
+            f"[Active Lesson: {getattr(active_lesson, 'title', '')} "
+            f"({getattr(active_lesson, 'format_type', 'custom')})]\n"
+            f"{str(getattr(active_lesson, 'markdown_content', '') or '')[:3000]}"
         )
     for a in attributions[:48]:
         cid_str = str(a.get("chunk_id") or "")
@@ -1447,6 +1539,40 @@ async def _run_graph_turn(
     }
 
 
+def build_writing_judge_evidence(
+    *,
+    compile_attempts: int,
+    compile_passed: bool | None,
+    compiler_diagnostics: list[str],
+    before_main_tex: str,
+    after_main_tex: str,
+    references_bib: str,
+    library_evidence: list[str] | None = None,
+    subfile_contents: dict[str, str] | None = None,
+) -> str:
+    """Format before/after LaTeX diff, bib, subfiles, and diagnostics for LLM Judge."""
+    diag_block = "\n".join(compiler_diagnostics[-6:]) or "(none)"
+    parts = [
+        f"compile_attempts={compile_attempts}, compile_passed={compile_passed}",
+        "[Compiler Diagnostics]",
+        diag_block,
+        "[Before main.tex]",
+        (before_main_tex or "")[:6000],
+        "[After main.tex]",
+        (after_main_tex or "")[:6000],
+        "[references.bib]",
+        (references_bib or "")[:3000],
+    ]
+    if subfile_contents:
+        parts.append("[Workspace Subfiles]")
+        for fname, content in list(subfile_contents.items())[:8]:
+            parts.append(f"--- {fname} ---\n{(content or '')[:2500]}")
+    if library_evidence:
+        parts.append("[Library Evidence]")
+        parts.extend(library_evidence[:10])
+    return "\n".join(parts)
+
+
 async def _run_writing_turn(
     db: AsyncSession,
     user: UserModel,
@@ -1458,16 +1584,32 @@ async def _run_writing_turn(
     *,
     current_content: str | None = None,
     current_bib_content: str | None = None,
+    initial_subfiles: dict[str, str] | None = None,
 ) -> dict[str, Any]:
+    before_main_tex = current_content or ""
+    before_bib = current_bib_content or ""
+    if (current_content is None or current_bib_content is None) and hasattr(db, "get"):
+        try:
+            draft_before = await db.get(DraftModel, draft_id)
+        except Exception:
+            draft_before = None
+        if draft_before is not None:
+            if current_content is None:
+                before_main_tex = str(getattr(draft_before, "content", "") or "")
+            if current_bib_content is None:
+                before_bib = str(getattr(draft_before, "bib_content", "") or "")
+
     req_tokens = set_request_tracing_context(f"eval-write-{uuid4().hex[:8]}")
     t0 = time.perf_counter()
     svc = DraftService(db=db, ai_tracing=ai_tracing)
     final_answer = ""
-    final_main_tex = current_content or ""
-    final_bib = current_bib_content or ""
+    final_main_tex = before_main_tex
+    final_bib = before_bib
     compile_passed: bool | None = None
     compile_attempts = 0
     compiler_diagnostics: list[str] = []
+    library_evidence: list[str] = []
+    subfile_contents: dict[str, str] = dict(initial_subfiles or {})
     done_payload: dict[str, Any] = {}
     error_payload: dict[str, Any] | None = None
     trace_id: str | None = None
@@ -1487,10 +1629,14 @@ async def _run_writing_turn(
             ev_type = ev.get("type") or ev.get("event")
             ev_data = ev.get("data", {})
             if ev_type == "content_update":
-                if ev_data.get("target_file") == "main.tex":
-                    final_main_tex = ev_data.get("content", "")
-                elif ev_data.get("target_file") == "references.bib":
-                    final_bib = ev_data.get("content", "")
+                target_file = str(ev_data.get("target_file") or "main.tex")
+                content_val = str(ev_data.get("content") or "")
+                if target_file == "main.tex":
+                    final_main_tex = content_val
+                elif target_file == "references.bib":
+                    final_bib = content_val
+                else:
+                    subfile_contents[target_file] = content_val
             elif ev_type == "observation":
                 obs_name = ev_data.get("name")
                 obs_res = ev_data.get("result")
@@ -1500,12 +1646,29 @@ async def _run_writing_turn(
                     logs_txt = str(obs_res.get("logs") or obs_res.get("log") or "")
                     compiler_diagnostics.append(
                         f"run_latex_compiler(success={compile_passed}): "
-                        f"diags={diags[:5]} logs={logs_txt[-400:]}"
+                        f"diags={diags[:8]} logs={logs_txt[-800:]}"
                     )
                 elif obs_name == "inspect_compiler_log" and isinstance(obs_res, dict):
                     compiler_diagnostics.append(
-                        f"inspect_compiler_log: diags={(obs_res.get('diagnostics') or [])[:6]}"
+                        f"inspect_compiler_log: diags={(obs_res.get('diagnostics') or [])[:8]}"
                     )
+                elif obs_name == "query_library_evidence" and isinstance(obs_res, dict):
+                    for ev_item in (obs_res.get("evidence") or [])[:6]:
+                        if isinstance(ev_item, dict):
+                            txt = str(
+                                ev_item.get("content")
+                                or ev_item.get("excerpt")
+                                or ev_item.get("snippet")
+                                or ""
+                            )
+                            if txt:
+                                library_evidence.append(
+                                    f"({ev_item.get('document_title', '')}): {txt[:1200]}"
+                                )
+                elif obs_name == "search_bibtex_keys" and isinstance(obs_res, dict):
+                    entries = obs_res.get("entries") or obs_res.get("keys") or []
+                    if entries:
+                        library_evidence.append(f"search_bibtex_keys: {str(entries)[:800]}")
             elif ev_type == "compile_attempt":
                 compile_attempts = int(ev_data.get("attempt", compile_attempts + 1))
                 compile_passed = bool(ev_data.get("success"))
@@ -1522,13 +1685,24 @@ async def _run_writing_turn(
     finally:
         reset_request_tracing_context(req_tokens)
 
+    if not final_main_tex and hasattr(db, "get"):
+        try:
+            draft_after = await db.get(DraftModel, draft_id)
+            if draft_after is not None and getattr(draft_after, "content", None):
+                final_main_tex = str(draft_after.content)
+        except Exception:
+            pass
+
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-    diag_block = "\n".join(compiler_diagnostics[-4:])
-    evidence_summary = (
-        f"compile_attempts={compile_attempts}, compile_passed={compile_passed}\n"
-        f"compiler_diagnostics:\n{diag_block}\n"
-        f"main.tex excerpt:\n{final_main_tex[:3000]}\n"
-        f"references.bib excerpt:\n{final_bib[:1500]}"
+    evidence_summary = build_writing_judge_evidence(
+        compile_attempts=compile_attempts,
+        compile_passed=compile_passed,
+        compiler_diagnostics=compiler_diagnostics,
+        before_main_tex=before_main_tex,
+        after_main_tex=final_main_tex,
+        references_bib=final_bib,
+        library_evidence=library_evidence,
+        subfile_contents=subfile_contents,
     )
     return {
         "answer": final_answer,
@@ -1537,9 +1711,11 @@ async def _run_writing_turn(
         "trace_id": trace_id,
         "session_id": str(thread.id),
         "compile_passed": compile_passed,
+        "before_main_tex": before_main_tex,
+        "after_main_tex": final_main_tex,
         "main_tex": final_main_tex,
         "bib_content": final_bib,
-        "retrieval_count": 1,
+        "retrieval_count": 1 + len(library_evidence),
         "evidence_summary": evidence_summary,
         "latency_ms": latency_ms,
     }
@@ -1829,6 +2005,932 @@ async def run_live_evaluation(
             await judge_client.close()
 
 
+@dataclass
+class MemoryChainContext:
+    """Plain-ID container for a multi-turn memory chain (safe across per-turn AsyncSessions)."""
+
+    chain: GoldenMultiTurnChain
+    used_model: str
+    user_id: UUID
+    user_email: str
+    doc_ids: list[UUID]
+    session_id: UUID
+    thread_id: UUID
+    draft_id: UUID | None = None
+    chain_note_ids: list[str] = field(default_factory=list)
+    cleanup_session_id: UUID | None = None
+    cleanup_reading_thread_id: UUID | None = None
+    cleanup_draft_id: UUID | None = None
+
+
+async def cleanup_eval_qc_artifacts_for_user(
+    email: str,
+    suites: set[str],
+) -> None:
+    """Remove prior `[Eval QC]` artifacts for selected suites in an isolated DB session."""
+    async with AsyncSessionLocal() as db:
+        user = (
+            await db.execute(select(UserModel).where(UserModel.email == email))
+        ).scalar_one_or_none()
+        if user is not None:
+            await _cleanup_eval_qc_artifacts(db, user.id, suites)
+
+
+async def prepare_notes_case_fixtures(
+    db: AsyncSession,
+    lookup: _CorpusLookup,
+    case: GoldenEvalCase,
+) -> tuple[
+    list[str],
+    list[ResearchNoteModel],
+    UUID | None,
+    StudyLessonModel | None,
+    SynthesisConfigRequest | None,
+    list[UUID],
+    list[UUID],
+]:
+    """Provision ephemeral note/lesson fixtures and isolated detached clones for a Notes case."""
+    fix = case.note_fixture or {}
+    lfix = case.lesson_fixture or {}
+    temp_note_ids: list[UUID] = []
+    temp_lesson_ids: list[UUID] = []
+    doc_ids = lookup.resolve_doc_ids(case.arxiv_ids, case.paper_titles)
+
+    if fix.get("ephemeral_synthetic_note"):
+        target_doc_id = doc_ids[0] if doc_ids else None
+        temp_note = ResearchNoteModel(
+            id=uuid4(),
+            user_id=lookup.user.id,
+            document_id=target_doc_id,
+            page_number=int(fix.get("page_number") or 1),
+            selected_text=str(fix.get("selected_text") or ""),
+            user_note=str(fix.get("user_note") or ""),
+            tags=["eval-ephemeral"],
+            frozen_snapshot={},
+            is_source_detached=bool(fix.get("is_source_detached", False)),
+        )
+        db.add(temp_note)
+        await db.commit()
+        temp_note_ids.append(temp_note.id)
+        notes_for_turn = [temp_note]
+    elif fix.get("is_source_detached"):
+        matched = lookup.resolve_notes_for_case(case)
+        notes_for_turn = []
+        for src in matched:
+            snapshot = dict(getattr(src, "frozen_snapshot", None) or {})
+            src_doc = lookup.docs_by_id.get(src.document_id) if src.document_id else None
+            if src_doc is not None:
+                snapshot.setdefault("document_title", getattr(src_doc, "title", None))
+                snapshot.setdefault("authors", list(getattr(src_doc, "authors", None) or []))
+                snapshot.setdefault("year", getattr(src_doc, "publication_year", None))
+            if getattr(src, "selected_text", None):
+                snapshot.setdefault("quote_text", src.selected_text)
+            clone = ResearchNoteModel(
+                id=uuid4(),
+                user_id=lookup.user.id,
+                document_id=None,
+                chunk_id=None,
+                highlight_color=getattr(src, "highlight_color", "amber"),
+                selected_text=str(getattr(src, "selected_text", "") or ""),
+                bounding_boxes=list(getattr(src, "bounding_boxes", None) or []),
+                page_number=int(getattr(src, "page_number", 1) or 1),
+                user_note=getattr(src, "user_note", None),
+                tags=list(getattr(src, "tags", None) or []),
+                frozen_snapshot=snapshot,
+                is_source_detached=True,
+            )
+            db.add(clone)
+            temp_note_ids.append(clone.id)
+            notes_for_turn.append(clone)
+        if temp_note_ids:
+            await db.commit()
+    else:
+        matched_ids = [n.id for n in lookup.resolve_notes_for_case(case)]
+        if matched_ids:
+            fetched = (
+                (
+                    await db.execute(
+                        select(ResearchNoteModel).where(ResearchNoteModel.id.in_(matched_ids))
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            by_id = {n.id: n for n in fetched}
+            notes_for_turn = [by_id[nid] for nid in matched_ids if nid in by_id]
+        else:
+            notes_for_turn = []
+
+    selected_note_ids = [str(n.id) for n in notes_for_turn]
+
+    active_lesson: StudyLessonModel | None = None
+    active_lesson_id: UUID | None = None
+    if lfix.get("ephemeral_lesson"):
+        temp_lesson = StudyLessonModel(
+            id=uuid4(),
+            user_id=lookup.user.id,
+            title=str(lfix.get("title") or f"[Eval Temp] {case.id}"),
+            format_type=str(lfix.get("format_type") or "custom"),
+            markdown_content=str(lfix.get("markdown_content") or ""),
+            source_note_ids=selected_note_ids,
+            source_document_ids=[str(did) for did in doc_ids],
+            source_attributions=[],
+        )
+        db.add(temp_lesson)
+        await db.commit()
+        temp_lesson_ids.append(temp_lesson.id)
+        active_lesson = temp_lesson
+        active_lesson_id = temp_lesson.id
+    elif lfix:
+        matched_lesson = lookup.resolve_lesson_for_case(case)
+        if matched_lesson is not None:
+            active_lesson = await db.get(StudyLessonModel, matched_lesson.id)
+            active_lesson_id = matched_lesson.id
+
+    synth_cfg: SynthesisConfigRequest | None = None
+    if fix.get("synthesis_format"):
+        raw_fmt = str(fix["synthesis_format"]).strip()
+        mapped_fmt = {"quiz": "active_recall"}.get(raw_fmt, raw_fmt)
+        synth_cfg = SynthesisConfigRequest(
+            format_type=mapped_fmt,
+            depth=str(fix.get("depth") or "balanced"),
+            language=str(fix.get("language") or "auto"),
+            custom_focus=fix.get("custom_focus"),
+        )
+
+    return (
+        selected_note_ids,
+        notes_for_turn,
+        active_lesson_id,
+        active_lesson,
+        synth_cfg,
+        temp_note_ids,
+        temp_lesson_ids,
+    )
+
+
+async def cleanup_notes_case_fixtures(
+    db: AsyncSession,
+    temp_note_ids: list[UUID],
+    temp_lesson_ids: list[UUID],
+) -> None:
+    """Delete ephemeral notes, detached clones, and ephemeral lessons safely after any outcome."""
+    if not temp_note_ids and not temp_lesson_ids:
+        return
+    try:
+        await db.rollback()
+    except Exception:
+        pass
+    try:
+        if temp_note_ids:
+            await db.execute(
+                delete(ResearchNoteModel).where(ResearchNoteModel.id.in_(temp_note_ids))
+            )
+        if temp_lesson_ids:
+            await db.execute(
+                delete(StudyLessonModel).where(StudyLessonModel.id.in_(temp_lesson_ids))
+            )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+
+
+async def _delete_eval_records(
+    db: AsyncSession,
+    *,
+    reading_thread_id: UUID | None = None,
+    session_id: UUID | None = None,
+    draft_id: UUID | None = None,
+) -> None:
+    """Explicitly delete temporary eval DB records without relying on dirty ORM state."""
+    try:
+        await db.rollback()
+    except Exception:
+        pass
+    try:
+        if reading_thread_id is not None:
+            await db.execute(
+                delete(SessionThreadModel).where(SessionThreadModel.id == reading_thread_id)
+            )
+        if session_id is not None:
+            await db.execute(
+                delete(ResearchSessionModel).where(ResearchSessionModel.id == session_id)
+            )
+        if draft_id is not None:
+            await db.execute(delete(DraftModel).where(DraftModel.id == draft_id))
+        await db.commit()
+    except Exception:
+        await db.rollback()
+
+
+async def execute_single_eval_case(
+    case: GoldenEvalCase,
+    *,
+    lookup: _CorpusLookup,
+    ai_tracing: AITracingService,
+    judge_client: Any,
+    model_override: str | None = None,
+    save_review_artifacts: bool = False,
+) -> tuple[CaseEvalResult, dict[str, Any] | None]:
+    """Execute one single-turn golden case inside its own isolated AsyncSessionLocal()."""
+    used_model = model_override or case.model
+
+    if case.suite == "qc_faults":
+        try:
+            async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
+                probe_out = await _run_qc_fault_probe(case, ai_tracing)
+            summary = probe_out["summary"]
+            verdict_ok = summary.get("qc_verdict") == case.expected_qc_verdict
+            cat_ok = summary.get("qc_error_category") == case.expected_qc_error_category
+            scrub_ok = "sk-proj-leaked-probe-key" not in json.dumps(summary)
+            ok = verdict_ok and cat_ok and scrub_ok
+            fail_reason = None
+            if not ok:
+                reasons: list[str] = []
+                if not verdict_ok:
+                    reasons.append(
+                        f"verdict {summary.get('qc_verdict')} != {case.expected_qc_verdict}"
+                    )
+                if not cat_ok:
+                    actual_cat = summary.get("qc_error_category")
+                    expected_cat = case.expected_qc_error_category
+                    reasons.append(f"category {actual_cat} != {expected_cat}")
+                if not scrub_ok:
+                    reasons.append("secret leaked in summary")
+                fail_reason = "; ".join(reasons)
+
+            return (
+                CaseEvalResult(
+                    case_id=case.id,
+                    suite="qc_faults",
+                    workspace="qc_faults",
+                    title=case.title,
+                    model=used_model,
+                    status="PASS" if ok else "FAIL",
+                    session_id=probe_out["session_id"],
+                    trace_id=probe_out["trace_id"],
+                    latency_ms=probe_out["latency_ms"],
+                    answer_preview=str(summary.get("qc_human_diagnosis") or "")[:240],
+                    failure_reason=fail_reason,
+                ),
+                {
+                    "trace_id": probe_out["trace_id"],
+                    "session_id": probe_out["session_id"],
+                    "expected_qc_verdict": case.expected_qc_verdict,
+                    "expected_qc_error_category": case.expected_qc_error_category,
+                    "expected_root_name": "reading.chat.turn",
+                },
+            )
+        except Exception as exc:
+            return (
+                CaseEvalResult(
+                    case_id=case.id,
+                    suite="qc_faults",
+                    workspace="qc_faults",
+                    title=case.title,
+                    model=used_model,
+                    status="FAIL",
+                    failure_reason=f"{type(exc).__name__}: {exc}",
+                ),
+                None,
+            )
+
+    async with AsyncSessionLocal() as db:
+        worker_user = await db.get(UserModel, lookup.user.id)
+        if worker_user is None:
+            return (
+                CaseEvalResult(
+                    case_id=case.id,
+                    suite=case.suite,
+                    workspace=case.workspace,
+                    title=case.title,
+                    model=used_model,
+                    status="FAIL",
+                    failure_reason=f"User {lookup.user.id} not found in worker DB session.",
+                ),
+                None,
+            )
+
+        session_id: UUID | None = None
+        reading_thread_id: UUID | None = None
+        draft_id: UUID | None = None
+        temp_note_ids: list[UUID] = []
+        temp_lesson_ids: list[UUID] = []
+
+        try:
+            if case.suite == "reading":
+                doc_ids = lookup.resolve_doc_ids(case.arxiv_ids, case.paper_titles)
+                if not doc_ids:
+                    return (
+                        CaseEvalResult(
+                            case_id=case.id,
+                            suite="reading",
+                            workspace="reading",
+                            title=case.title,
+                            model=used_model,
+                            status="FAIL",
+                            failure_reason=f"Could not resolve documents for {case.arxiv_ids}",
+                        ),
+                        None,
+                    )
+                label = (
+                    "[Eval QC] Reading 5-Paper Scaling"
+                    if len(doc_ids) == 5
+                    else f"[Eval QC] Reading {case.id}"
+                )
+                session_obj = ResearchSessionModel(
+                    id=uuid4(),
+                    user_id=worker_user.id,
+                    title=f"{label} ({case.id})" if len(doc_ids) == 5 else label,
+                    workspace_type="reading",
+                    active_document_id=doc_ids[0],
+                )
+                db.add(session_obj)
+                await db.flush()
+                for order_idx, did in enumerate(doc_ids[:5]):
+                    db.add(
+                        SessionDocumentModel(
+                            session_id=session_obj.id,
+                            document_id=did,
+                            display_order=order_idx,
+                        )
+                    )
+                thread = SessionThreadModel(
+                    id=uuid4(),
+                    session_id=session_obj.id,
+                    user_id=worker_user.id,
+                    title=f"{case.id}: {case.title[:80]}",
+                )
+                db.add(thread)
+                await db.commit()
+                session_id = session_obj.id
+                reading_thread_id = thread.id
+
+                async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
+                    run_out = await _run_reading_turn(
+                        db=db,
+                        user_id=worker_user.id,
+                        session_id=session_obj.id,
+                        thread_id=thread.id,
+                        prompt=case.prompt,
+                        model=used_model,
+                        doc_ids=doc_ids,
+                        ai_tracing=ai_tracing,
+                    )
+                expected_root_name = "reading.chat.turn"
+                extra_meta: dict[str, Any] = {}
+
+            elif case.suite == "notes":
+                thread_obj = ResearchSessionModel(
+                    id=uuid4(),
+                    user_id=worker_user.id,
+                    title=f"[Eval QC] Notes Dual-Layer Studio - {case.id}",
+                    workspace_type="notes",
+                )
+                db.add(thread_obj)
+                await db.commit()
+                session_id = thread_obj.id
+
+                (
+                    selected_note_ids,
+                    notes_for_turn,
+                    active_lesson_id,
+                    active_lesson,
+                    synth_cfg,
+                    temp_note_ids,
+                    temp_lesson_ids,
+                ) = await prepare_notes_case_fixtures(db, lookup, case)
+
+                async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
+                    run_out = await _run_notes_turn(
+                        db=db,
+                        user_id=worker_user.id,
+                        thread_id=thread_obj.id,
+                        prompt=case.prompt,
+                        model=used_model,
+                        selected_note_ids=selected_note_ids,
+                        synthesis_config=synth_cfg,
+                        ai_tracing=ai_tracing,
+                        notes=notes_for_turn,
+                        active_lesson_id=active_lesson_id,
+                        active_lesson=active_lesson,
+                    )
+                expected_root_name = "notes.study.turn"
+                extra_meta = {}
+
+            elif case.suite == "graph":
+                scoped_folder_id, folder_err = _resolve_graph_scoped_folder_id(lookup, case)
+                if folder_err:
+                    return (
+                        CaseEvalResult(
+                            case_id=case.id,
+                            suite="graph",
+                            workspace="graph",
+                            title=case.title,
+                            model=used_model,
+                            status="FAIL",
+                            failure_reason=folder_err,
+                        ),
+                        None,
+                    )
+                thread_obj = ResearchSessionModel(
+                    id=uuid4(),
+                    user_id=worker_user.id,
+                    folder_id=scoped_folder_id,
+                    title=f"[Eval QC] Graph 100-Paper Needle & Alias - {case.id}",
+                    workspace_type="graph",
+                )
+                db.add(thread_obj)
+                await db.commit()
+                session_id = thread_obj.id
+
+                async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
+                    run_out = await _run_graph_turn(
+                        db=db,
+                        user=worker_user,
+                        thread_id=thread_obj.id,
+                        prompt=case.prompt,
+                        model=used_model,
+                        folder_id=scoped_folder_id,
+                        ai_tracing=ai_tracing,
+                    )
+                expected_root_name = "graph.assistant.turn"
+                extra_meta = {}
+
+            elif case.suite == "writing":
+                fix = case.latex_fixture or {}
+                template_draft = lookup.resolve_template_draft(fix.get("draft_title"))
+                base_tex = (
+                    fix.get("broken_tex")
+                    or fix.get("healed_tex")
+                    or (
+                        template_draft.content
+                        if template_draft
+                        else (
+                            "\\documentclass{article}\n\\begin{document}\nDraft.\n\\end{document}\n"
+                        )
+                    )
+                )
+                if fix.get("section_a") and fix.get("section_b"):
+                    base_tex = (
+                        "\\documentclass{article}\n\\begin{document}\n"
+                        f"\\section*{{Abstract}}\n{fix['section_a']}\n"
+                        f"\\section{{Results}}\n{fix['section_b']}\n"
+                        "\\end{document}\n"
+                    )
+                base_bib = (
+                    fix.get("bib_content")
+                    if fix.get("bib_content") is not None
+                    else (template_draft.bib_content if template_draft else "")
+                )
+                eval_draft = DraftModel(
+                    id=uuid4(),
+                    user_id=worker_user.id,
+                    title=f"[Eval QC] Writing Co-Author & Compile ({case.id})",
+                    content=base_tex,
+                    bib_content=base_bib,
+                    format="latex",
+                    template="article",
+                    version=1,
+                )
+                db.add(eval_draft)
+                await db.flush()
+                eval_thread = ResearchSessionModel(
+                    id=uuid4(),
+                    user_id=worker_user.id,
+                    draft_id=eval_draft.id,
+                    title=f"[Eval QC] Writing Co-Author & Compile ({case.id})",
+                    workspace_type="writing",
+                )
+                db.add(eval_thread)
+                await db.commit()
+                draft_id = eval_draft.id
+                session_id = eval_thread.id
+
+                draft_svc = DraftService(db=db, ai_tracing=ai_tracing)
+                initial_subfiles: dict[str, str] = {}
+                for asset_spec in fix.get("assets") or []:
+                    fname = str(asset_spec["filename"])
+                    acontent_str = str(asset_spec["content"])
+                    initial_subfiles[fname] = acontent_str
+                    await draft_svc.create_asset(
+                        user_id=worker_user.id,
+                        draft_id=eval_draft.id,
+                        request=CreateDraftAssetRequest(
+                            filename=fname,
+                            asset_type="supplementary" if fname.endswith(".tex") else "style",
+                            content_base64=base64.b64encode(acontent_str.encode("utf-8")).decode(
+                                "ascii"
+                            ),
+                        ),
+                        user_email=worker_user.email,
+                    )
+
+                async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
+                    run_out = await _run_writing_turn(
+                        db=db,
+                        user=worker_user,
+                        draft_id=eval_draft.id,
+                        thread=eval_thread,
+                        prompt=case.prompt,
+                        model=used_model,
+                        ai_tracing=ai_tracing,
+                        current_content=base_tex,
+                        current_bib_content=base_bib,
+                        initial_subfiles=initial_subfiles,
+                    )
+                expected_root_name = "writing.coauthor.turn"
+                extra_meta = {"compile_passed": run_out.get("compile_passed")}
+
+            else:
+                raise ValueError(f"Unsupported single-turn suite {case.suite!r}")
+
+            async with asyncio.timeout(JUDGE_TIMEOUT_SECONDS):
+                judge = await evaluate_with_llm_judge(
+                    case=case,
+                    answer=run_out["answer"],
+                    retrieved_evidence=run_out["evidence_summary"],
+                    trace_id=run_out["trace_id"],
+                    session_id=run_out["session_id"],
+                    judge_client=judge_client,
+                    ai_tracing=ai_tracing,
+                )
+
+            status = judge.verdict
+            fail_reason = None if status == "PASS" else judge.rationale
+            if (
+                case.suite == "writing"
+                and (case.latex_fixture or {}).get("expected_compile_success")
+                and run_out.get("compile_passed") is False
+            ):
+                status = "FAIL"
+                fail_reason = "CLSI compilation failed when expected_compile_success=True."
+
+            return (
+                CaseEvalResult(
+                    case_id=case.id,
+                    suite=case.suite,
+                    workspace=case.workspace,
+                    title=case.title,
+                    model=used_model,
+                    status=status,
+                    session_id=run_out["session_id"],
+                    trace_id=run_out["trace_id"],
+                    latency_ms=run_out["latency_ms"],
+                    retrieval_count=run_out["retrieval_count"],
+                    answer_preview=run_out["answer"][:240],
+                    judge=judge,
+                    failure_reason=fail_reason,
+                    extra=extra_meta,
+                ),
+                {
+                    "trace_id": run_out["trace_id"],
+                    "session_id": run_out["session_id"],
+                    "expected_memory_mode": "first_turn",
+                    "expected_long_term_digest_used": False,
+                    "expected_qc_verdict": case.expected_qc_verdict,
+                    "expected_root_name": expected_root_name,
+                },
+            )
+        except Exception as exc:
+            await db.rollback()
+            sid = reading_thread_id or session_id
+            active_sid = str(sid) if sid else None
+            return (
+                CaseEvalResult(
+                    case_id=case.id,
+                    suite=case.suite,
+                    workspace=case.workspace,
+                    title=case.title,
+                    model=used_model,
+                    status="FAIL",
+                    session_id=active_sid,
+                    failure_reason=f"{type(exc).__name__}: {exc}",
+                ),
+                None,
+            )
+        finally:
+            await cleanup_notes_case_fixtures(db, temp_note_ids, temp_lesson_ids)
+            if not save_review_artifacts:
+                await _delete_eval_records(
+                    db,
+                    reading_thread_id=reading_thread_id,
+                    session_id=session_id,
+                    draft_id=draft_id,
+                )
+
+
+async def init_memory_chain_context(
+    chain: GoldenMultiTurnChain,
+    *,
+    lookup: _CorpusLookup,
+    model_override: str | None = None,
+) -> MemoryChainContext:
+    """Create DB session/thread/draft scaffolding for one multi-turn memory chain."""
+    used_model = model_override or chain.model
+    doc_ids = lookup.resolve_doc_ids(chain.arxiv_ids, chain.paper_titles)
+    async with AsyncSessionLocal() as db:
+        if chain.workspace == "reading":
+            session_obj = ResearchSessionModel(
+                id=uuid4(),
+                user_id=lookup.user.id,
+                title=f"[Eval QC] Reading Multi-Turn Memory ({chain.id})",
+                workspace_type="reading",
+                active_document_id=doc_ids[0] if doc_ids else None,
+            )
+            db.add(session_obj)
+            await db.flush()
+            for idx, did in enumerate(doc_ids[:5]):
+                db.add(
+                    SessionDocumentModel(
+                        session_id=session_obj.id,
+                        document_id=did,
+                        display_order=idx,
+                    )
+                )
+            reading_thread = SessionThreadModel(
+                id=uuid4(),
+                session_id=session_obj.id,
+                user_id=lookup.user.id,
+                title=f"[Eval QC] Reading Multi-Turn Memory ({chain.id})",
+            )
+            db.add(reading_thread)
+            await db.commit()
+            return MemoryChainContext(
+                chain=chain,
+                used_model=used_model,
+                user_id=lookup.user.id,
+                user_email=lookup.user.email,
+                doc_ids=doc_ids,
+                session_id=session_obj.id,
+                thread_id=reading_thread.id,
+                cleanup_session_id=session_obj.id,
+                cleanup_reading_thread_id=reading_thread.id,
+            )
+
+        if chain.workspace == "writing":
+            tpl = lookup.resolve_template_draft(chain.draft_title)
+            writing_draft = DraftModel(
+                id=uuid4(),
+                user_id=lookup.user.id,
+                title=f"[Eval QC] Writing Multi-Turn Memory ({chain.id})",
+                content=(
+                    tpl.content
+                    if tpl
+                    else (
+                        "\\documentclass{article}\n\\begin{document}\n"
+                        "Memory chain.\n\\end{document}\n"
+                    )
+                ),
+                bib_content=tpl.bib_content if tpl else "",
+                format="latex",
+                template="article",
+                version=1,
+            )
+            db.add(writing_draft)
+            await db.flush()
+            session_obj = ResearchSessionModel(
+                id=uuid4(),
+                user_id=lookup.user.id,
+                draft_id=writing_draft.id,
+                title=f"[Eval QC] Writing Multi-Turn Memory ({chain.id})",
+                workspace_type="writing",
+            )
+            db.add(session_obj)
+            await db.commit()
+            return MemoryChainContext(
+                chain=chain,
+                used_model=used_model,
+                user_id=lookup.user.id,
+                user_email=lookup.user.email,
+                doc_ids=doc_ids,
+                session_id=session_obj.id,
+                thread_id=session_obj.id,
+                draft_id=writing_draft.id,
+                cleanup_session_id=session_obj.id,
+                cleanup_draft_id=writing_draft.id,
+            )
+
+        ws_title = (
+            f"[Eval QC] Notes Multi-Turn Memory ({chain.id})"
+            if chain.workspace == "notes"
+            else f"[Eval QC] Graph Multi-Turn Memory ({chain.id})"
+        )
+        session_obj = ResearchSessionModel(
+            id=uuid4(),
+            user_id=lookup.user.id,
+            title=ws_title,
+            workspace_type=chain.workspace,
+        )
+        db.add(session_obj)
+        await db.commit()
+
+        chain_note_ids: list[str] = []
+        if chain.workspace == "notes":
+            for nid_doc in doc_ids:
+                for n in lookup.notes:
+                    if n.document_id == nid_doc:
+                        chain_note_ids.append(str(n.id))
+                        break
+
+        return MemoryChainContext(
+            chain=chain,
+            used_model=used_model,
+            user_id=lookup.user.id,
+            user_email=lookup.user.email,
+            doc_ids=doc_ids,
+            session_id=session_obj.id,
+            thread_id=session_obj.id,
+            chain_note_ids=chain_note_ids,
+            cleanup_session_id=session_obj.id,
+        )
+
+
+async def execute_memory_chain_turn(
+    ctx: MemoryChainContext,
+    cp: GoldenMemoryTurnCheckpoint,
+    *,
+    ai_tracing: AITracingService,
+    judge_client: Any,
+) -> tuple[CaseEvalResult, dict[str, Any] | None]:
+    """Execute one sequential turn inside a memory chain using a fresh AsyncSessionLocal()."""
+    root_name_map = {
+        "reading": "reading.chat.turn",
+        "notes": "notes.study.turn",
+        "graph": "graph.assistant.turn",
+        "writing": "writing.coauthor.turn",
+    }
+    async with AsyncSessionLocal() as db:
+        try:
+            worker_user = await db.get(UserModel, ctx.user_id)
+            if worker_user is None:
+                raise RuntimeError(f"User {ctx.user_id} not found for memory chain turn {cp.id}")
+
+            async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
+                if ctx.chain.workspace == "reading":
+                    run_out = await _run_reading_turn(
+                        db=db,
+                        user_id=ctx.user_id,
+                        session_id=ctx.session_id,
+                        thread_id=ctx.thread_id,
+                        prompt=cp.prompt,
+                        model=ctx.used_model,
+                        doc_ids=ctx.doc_ids,
+                        ai_tracing=ai_tracing,
+                    )
+                elif ctx.chain.workspace == "notes":
+                    note_uuids = [UUID(nid) for nid in ctx.chain_note_ids]
+                    chain_notes: list[ResearchNoteModel] = []
+                    if note_uuids:
+                        fetched = (
+                            (
+                                await db.execute(
+                                    select(ResearchNoteModel).where(
+                                        ResearchNoteModel.id.in_(note_uuids)
+                                    )
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        by_id = {str(n.id): n for n in fetched}
+                        chain_notes = [by_id[nid] for nid in ctx.chain_note_ids if nid in by_id]
+                    run_out = await _run_notes_turn(
+                        db=db,
+                        user_id=ctx.user_id,
+                        thread_id=ctx.thread_id,
+                        prompt=cp.prompt,
+                        model=ctx.used_model,
+                        selected_note_ids=ctx.chain_note_ids,
+                        synthesis_config=None,
+                        ai_tracing=ai_tracing,
+                        notes=chain_notes,
+                    )
+                elif ctx.chain.workspace == "graph":
+                    run_out = await _run_graph_turn(
+                        db=db,
+                        user=worker_user,
+                        thread_id=ctx.thread_id,
+                        prompt=cp.prompt,
+                        model=ctx.used_model,
+                        folder_id=None,
+                        ai_tracing=ai_tracing,
+                    )
+                else:
+                    assert ctx.draft_id is not None
+                    session_obj = await db.get(ResearchSessionModel, ctx.session_id)
+                    if session_obj is None:
+                        raise RuntimeError(f"Writing session {ctx.session_id} missing.")
+                    run_out = await _run_writing_turn(
+                        db=db,
+                        user=worker_user,
+                        draft_id=ctx.draft_id,
+                        thread=session_obj,
+                        prompt=cp.prompt,
+                        model=ctx.used_model,
+                        ai_tracing=ai_tracing,
+                    )
+
+            async with asyncio.timeout(JUDGE_TIMEOUT_SECONDS):
+                judge = await evaluate_with_llm_judge(
+                    checkpoint=cp,
+                    chain=ctx.chain,
+                    answer=run_out["answer"],
+                    retrieved_evidence=run_out["evidence_summary"],
+                    trace_id=run_out["trace_id"],
+                    session_id=run_out["session_id"],
+                    judge_client=judge_client,
+                    ai_tracing=ai_tracing,
+                )
+
+            status = judge.verdict
+            fail_reason = None if status == "PASS" else judge.rationale
+            extra_meta: dict[str, Any] = {}
+            if cp.phase == "long_term_compaction":
+                db_rec = (
+                    await db.get(SessionThreadModel, ctx.thread_id)
+                    if ctx.chain.workspace == "reading"
+                    else await db.get(ResearchSessionModel, ctx.thread_id)
+                )
+                if db_rec is not None:
+                    await db.refresh(db_rec)
+                db_summary = (getattr(db_rec, "memory_summary", None) or "").strip()
+                db_turn_cnt = int(getattr(db_rec, "memory_summary_turn_count", 0) or 0)
+                min_turns = 6 if cp.turn_number >= 11 else (5 if cp.turn_number == 10 else 1)
+                compaction_ok = bool(db_summary) and db_turn_cnt >= min_turns
+                extra_meta["db_memory_summary_turn_count"] = db_turn_cnt
+                extra_meta["db_memory_compacted"] = compaction_ok
+                if not compaction_ok:
+                    status = "FAIL"
+                    comp_err = (
+                        "DB long-term compaction failed "
+                        f"(memory_summary_turn_count={db_turn_cnt}, expected>={min_turns}, "
+                        f"has_summary={bool(db_summary)})."
+                    )
+                    fail_reason = f"{fail_reason} | {comp_err}" if fail_reason else comp_err
+
+            return (
+                CaseEvalResult(
+                    case_id=cp.id,
+                    suite="memory",
+                    workspace=ctx.chain.workspace,
+                    title=f"{ctx.chain.title} — Turn {cp.turn_number}",
+                    model=ctx.used_model,
+                    status=status,
+                    turn_number=cp.turn_number,
+                    session_id=run_out["session_id"],
+                    trace_id=run_out["trace_id"],
+                    latency_ms=run_out["latency_ms"],
+                    retrieval_count=run_out["retrieval_count"],
+                    answer_preview=run_out["answer"][:240],
+                    judge=judge,
+                    failure_reason=fail_reason,
+                    extra=extra_meta,
+                ),
+                {
+                    "trace_id": run_out["trace_id"],
+                    "session_id": run_out["session_id"],
+                    "expected_memory_mode": cp.expected_memory_mode,
+                    "expected_long_term_digest_used": cp.expected_long_term_digest_used,
+                    "expected_qc_verdict": "PASS",
+                    "expected_root_name": root_name_map[ctx.chain.workspace],
+                },
+            )
+        except Exception as exc:
+            await db.rollback()
+            return (
+                CaseEvalResult(
+                    case_id=cp.id,
+                    suite="memory",
+                    workspace=ctx.chain.workspace,
+                    title=f"{ctx.chain.title} — Turn {cp.turn_number}",
+                    model=ctx.used_model,
+                    status="FAIL",
+                    turn_number=cp.turn_number,
+                    session_id=str(ctx.thread_id),
+                    failure_reason=f"{type(exc).__name__}: {exc}",
+                ),
+                None,
+            )
+
+
+async def cleanup_memory_chain_context(
+    ctx: MemoryChainContext,
+    *,
+    save_review_artifacts: bool = False,
+) -> None:
+    """Clean up temporary DB records created for a memory chain."""
+    if save_review_artifacts:
+        return
+    async with AsyncSessionLocal() as db:
+        await _delete_eval_records(
+            db,
+            reading_thread_id=ctx.cleanup_reading_thread_id,
+            session_id=ctx.cleanup_session_id,
+            draft_id=ctx.cleanup_draft_id,
+        )
+
+
 async def _run_live_eval_body(
     *,
     email: str,
@@ -1847,827 +2949,60 @@ async def _run_live_eval_body(
     _write_report_files: Callable[[list[CaseEvalResult]], EvalRunReport],
     _record_result: Callable[[CaseEvalResult, dict[str, Any] | None], None],
 ) -> EvalRunReport:
+    lookup = await load_live_corpus_lookup(email)
+    if save_review_artifacts and not case_ids:
+        await cleanup_eval_qc_artifacts_for_user(email, selected_suites)
 
-    async with AsyncSessionLocal() as db:
-        lookup = await _load_corpus_lookup(db, email)
-        if save_review_artifacts and not case_ids:
-            await _cleanup_eval_qc_artifacts(db, lookup.user.id, selected_suites)
-
-        # ------------------------------------------------------------------
-        # 1. Reading Suite
-        # ------------------------------------------------------------------
-        reading_cases = [c for c in pack.by_suite("reading") if _matches_filter(c.id)]
-        if reading_cases:
-            # Group sessions by unique doc_ids tuple so multi_paper scope is exact (max 5)
-            reading_sessions_by_docs: dict[tuple[UUID, ...], ResearchSessionModel] = {}
-            for case in reading_cases:
-                doc_ids = lookup.resolve_doc_ids(case.arxiv_ids, case.paper_titles)
-                if not doc_ids:
-                    _record_result(
-                        CaseEvalResult(
-                            case_id=case.id,
-                            suite="reading",
-                            workspace="reading",
-                            title=case.title,
-                            model=model_override or case.model,
-                            status="FAIL",
-                            failure_reason=f"Could not resolve documents for {case.arxiv_ids}",
-                        )
-                    )
-                    continue
-
-                # For 1-paper cases, group into single-paper project (max 5 docs per session)
-                key = tuple(doc_ids) if len(doc_ids) > 1 else (doc_ids[0],)
-                session_obj = reading_sessions_by_docs.get(key)
-                if session_obj is None:
-                    label = (
-                        "[Eval QC] Reading 5-Paper Scaling"
-                        if len(doc_ids) == 5
-                        else f"[Eval QC] Reading {case.id}"
-                    )
-                    session_obj = ResearchSessionModel(
-                        id=uuid4(),
-                        user_id=lookup.user.id,
-                        title=f"{label} ({case.id})" if len(doc_ids) == 5 else label,
-                        workspace_type="reading",
-                        active_document_id=doc_ids[0],
-                    )
-                    db.add(session_obj)
-                    await db.flush()
-                    for order_idx, did in enumerate(doc_ids[:5]):
-                        db.add(
-                            SessionDocumentModel(
-                                session_id=session_obj.id,
-                                document_id=did,
-                                display_order=order_idx,
-                            )
-                        )
-                    await db.commit()
-                    reading_sessions_by_docs[key] = session_obj
-
-                thread = SessionThreadModel(
-                    id=uuid4(),
-                    session_id=session_obj.id,
-                    user_id=lookup.user.id,
-                    title=f"{case.id}: {case.title[:80]}",
-                )
-                db.add(thread)
-                await db.commit()
-
-                used_model = model_override or case.model
-                try:
-                    async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
-                        run_out = await _run_reading_turn(
-                            db=db,
-                            user_id=lookup.user.id,
-                            session_id=session_obj.id,
-                            thread_id=thread.id,
-                            prompt=case.prompt,
-                            model=used_model,
-                            doc_ids=doc_ids,
-                            ai_tracing=ai_tracing,
-                        )
-                    async with asyncio.timeout(JUDGE_TIMEOUT_SECONDS):
-                        judge = await evaluate_with_llm_judge(
-                            case=case,
-                            answer=run_out["answer"],
-                            retrieved_evidence=run_out["evidence_summary"],
-                            trace_id=run_out["trace_id"],
-                            session_id=run_out["session_id"],
-                            judge_client=judge_client,
-                            ai_tracing=ai_tracing,
-                        )
-                    status = judge.verdict
-                    fail_reason = None if status == "PASS" else judge.rationale
-                    _record_result(
-                        CaseEvalResult(
-                            case_id=case.id,
-                            suite="reading",
-                            workspace="reading",
-                            title=case.title,
-                            model=used_model,
-                            status=status,
-                            session_id=run_out["session_id"],
-                            trace_id=run_out["trace_id"],
-                            latency_ms=run_out["latency_ms"],
-                            retrieval_count=run_out["retrieval_count"],
-                            answer_preview=run_out["answer"][:240],
-                            judge=judge,
-                            failure_reason=fail_reason,
-                        ),
-                        audit_kwargs={
-                            "trace_id": run_out["trace_id"],
-                            "session_id": run_out["session_id"],
-                            "expected_memory_mode": "first_turn",
-                            "expected_long_term_digest_used": False,
-                            "expected_qc_verdict": case.expected_qc_verdict,
-                            "expected_root_name": "reading.chat.turn",
-                        },
-                    )
-                except Exception as exc:
-                    await db.rollback()
-                    _record_result(
-                        CaseEvalResult(
-                            case_id=case.id,
-                            suite="reading",
-                            workspace="reading",
-                            title=case.title,
-                            model=used_model,
-                            status="FAIL",
-                            session_id=str(thread.id),
-                            failure_reason=f"{type(exc).__name__}: {exc}",
-                        )
-                    )
-                finally:
-                    if not save_review_artifacts:
-                        try:
-                            await db.delete(thread)
-                            await db.commit()
-                        except Exception:
-                            await db.rollback()
-
-            if not save_review_artifacts:
-                for sess in reading_sessions_by_docs.values():
-                    try:
-                        await db.delete(sess)
-                        await db.commit()
-                    except Exception:
-                        await db.rollback()
+    for suite_key in ("reading", "notes", "graph", "writing"):
+        suite_cases = [c for c in pack.by_suite(suite_key) if _matches_filter(c.id)]
+        for case in suite_cases:
+            res, audit_kw = await execute_single_eval_case(
+                case,
+                lookup=lookup,
+                ai_tracing=ai_tracing,
+                judge_client=judge_client,
+                model_override=model_override,
+                save_review_artifacts=save_review_artifacts,
+            )
+            _record_result(res, audit_kw)
+        if suite_cases:
             _write_report_files(results)
 
-        # ------------------------------------------------------------------
-        # 2. Notes Suite
-        # ------------------------------------------------------------------
-        notes_cases = [c for c in pack.by_suite("notes") if _matches_filter(c.id)]
-        for case in notes_cases:
-            matched_notes = lookup.resolve_notes_for_case(case)
-            note_ids = [str(n.id) for n in matched_notes]
-            used_model = model_override or case.model
-            fix = case.note_fixture or {}
-            is_detached = bool(fix.get("is_source_detached"))
-            saved_note_states: list[tuple[UUID, bool, UUID | None]] = []
-
-            thread = ResearchSessionModel(
-                id=uuid4(),
-                user_id=lookup.user.id,
-                title=f"[Eval QC] Notes Dual-Layer Studio - {case.id}",
-                workspace_type="notes",
-            )
-            db.add(thread)
-            await db.commit()
-
-            try:
-                if is_detached:
-                    for n in matched_notes:
-                        saved_note_states.append((n.id, bool(n.is_source_detached), n.document_id))
-                        n.is_source_detached = True
-                        n.document_id = None
-                    await db.commit()
-
-                synth_cfg = None
-                if fix.get("synthesis_format"):
-                    raw_fmt = str(fix["synthesis_format"]).strip()
-                    mapped_fmt = {"quiz": "active_recall"}.get(raw_fmt, raw_fmt)
-                    synth_cfg = SynthesisConfigRequest(
-                        format_type=mapped_fmt,
-                        depth="balanced",
-                        language="auto",
-                    )
-
-                async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
-                    run_out = await _run_notes_turn(
-                        db=db,
-                        user_id=lookup.user.id,
-                        thread_id=thread.id,
-                        prompt=case.prompt,
-                        model=used_model,
-                        selected_note_ids=note_ids,
-                        synthesis_config=synth_cfg,
-                        ai_tracing=ai_tracing,
-                        notes=matched_notes,
-                    )
-                async with asyncio.timeout(JUDGE_TIMEOUT_SECONDS):
-                    judge = await evaluate_with_llm_judge(
-                        case=case,
-                        answer=run_out["answer"],
-                        retrieved_evidence=run_out["evidence_summary"],
-                        trace_id=run_out["trace_id"],
-                        session_id=run_out["session_id"],
-                        judge_client=judge_client,
-                        ai_tracing=ai_tracing,
-                    )
-                status = judge.verdict
-                fail_reason = None if status == "PASS" else judge.rationale
-                _record_result(
-                    CaseEvalResult(
-                        case_id=case.id,
-                        suite="notes",
-                        workspace="notes",
-                        title=case.title,
-                        model=used_model,
-                        status=status,
-                        session_id=run_out["session_id"],
-                        trace_id=run_out["trace_id"],
-                        latency_ms=run_out["latency_ms"],
-                        retrieval_count=run_out["retrieval_count"],
-                        answer_preview=run_out["answer"][:240],
-                        judge=judge,
-                        failure_reason=fail_reason,
-                    ),
-                    audit_kwargs={
-                        "trace_id": run_out["trace_id"],
-                        "session_id": run_out["session_id"],
-                        "expected_memory_mode": "first_turn",
-                        "expected_long_term_digest_used": False,
-                        "expected_qc_verdict": case.expected_qc_verdict,
-                        "expected_root_name": "notes.study.turn",
-                    },
+    memory_chains = [
+        ch
+        for ch in pack.memory_chains
+        if not case_ids or any(cp.id in case_ids for cp in ch.turns) or ch.id in case_ids
+    ]
+    for chain in memory_chains:
+        ctx = await init_memory_chain_context(
+            chain,
+            lookup=lookup,
+            model_override=model_override,
+        )
+        try:
+            for cp in chain.turns:
+                res, audit_kw = await execute_memory_chain_turn(
+                    ctx,
+                    cp,
+                    ai_tracing=ai_tracing,
+                    judge_client=judge_client,
                 )
-            except Exception as exc:
-                await db.rollback()
-                _record_result(
-                    CaseEvalResult(
-                        case_id=case.id,
-                        suite="notes",
-                        workspace="notes",
-                        title=case.title,
-                        model=used_model,
-                        status="FAIL",
-                        session_id=str(thread.id),
-                        failure_reason=f"{type(exc).__name__}: {exc}",
-                    )
-                )
-            finally:
-                await _restore_note_states(db, saved_note_states)
-                if not save_review_artifacts:
-                    try:
-                        await db.delete(thread)
-                        await db.commit()
-                    except Exception:
-                        await db.rollback()
-        if notes_cases:
-            _write_report_files(results)
+                _record_result(res, audit_kw)
+        finally:
+            await cleanup_memory_chain_context(ctx, save_review_artifacts=save_review_artifacts)
+    if memory_chains:
+        _write_report_files(results)
 
-        # ------------------------------------------------------------------
-        # 3. Graph Suite
-        # ------------------------------------------------------------------
-        graph_cases = [c for c in pack.by_suite("graph") if _matches_filter(c.id)]
-        for case in graph_cases:
-            used_model = model_override or case.model
-            scoped_folder_id, folder_err = _resolve_graph_scoped_folder_id(lookup, case)
-            if folder_err:
-                _record_result(
-                    CaseEvalResult(
-                        case_id=case.id,
-                        suite="graph",
-                        workspace="graph",
-                        title=case.title,
-                        model=used_model,
-                        status="FAIL",
-                        failure_reason=folder_err,
-                    )
-                )
-                continue
-            thread = ResearchSessionModel(
-                id=uuid4(),
-                user_id=lookup.user.id,
-                folder_id=scoped_folder_id,
-                title=f"[Eval QC] Graph 100-Paper Needle & Alias - {case.id}",
-                workspace_type="graph",
-            )
-            db.add(thread)
-            await db.commit()
-
-            try:
-                async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
-                    run_out = await _run_graph_turn(
-                        db=db,
-                        user=lookup.user,
-                        thread_id=thread.id,
-                        prompt=case.prompt,
-                        model=used_model,
-                        folder_id=scoped_folder_id,
-                        ai_tracing=ai_tracing,
-                    )
-                async with asyncio.timeout(JUDGE_TIMEOUT_SECONDS):
-                    judge = await evaluate_with_llm_judge(
-                        case=case,
-                        answer=run_out["answer"],
-                        retrieved_evidence=run_out["evidence_summary"],
-                        trace_id=run_out["trace_id"],
-                        session_id=run_out["session_id"],
-                        judge_client=judge_client,
-                        ai_tracing=ai_tracing,
-                    )
-                status = judge.verdict
-                fail_reason = None if status == "PASS" else judge.rationale
-                _record_result(
-                    CaseEvalResult(
-                        case_id=case.id,
-                        suite="graph",
-                        workspace="graph",
-                        title=case.title,
-                        model=used_model,
-                        status=status,
-                        session_id=run_out["session_id"],
-                        trace_id=run_out["trace_id"],
-                        latency_ms=run_out["latency_ms"],
-                        retrieval_count=run_out["retrieval_count"],
-                        answer_preview=run_out["answer"][:240],
-                        judge=judge,
-                        failure_reason=fail_reason,
-                    ),
-                    audit_kwargs={
-                        "trace_id": run_out["trace_id"],
-                        "session_id": run_out["session_id"],
-                        "expected_memory_mode": "first_turn",
-                        "expected_long_term_digest_used": False,
-                        "expected_qc_verdict": case.expected_qc_verdict,
-                        "expected_root_name": "graph.assistant.turn",
-                    },
-                )
-            except Exception as exc:
-                await db.rollback()
-                _record_result(
-                    CaseEvalResult(
-                        case_id=case.id,
-                        suite="graph",
-                        workspace="graph",
-                        title=case.title,
-                        model=used_model,
-                        status="FAIL",
-                        session_id=str(thread.id),
-                        failure_reason=f"{type(exc).__name__}: {exc}",
-                    )
-                )
-            finally:
-                if not save_review_artifacts:
-                    try:
-                        await db.delete(thread)
-                        await db.commit()
-                    except Exception:
-                        await db.rollback()
-        if graph_cases:
-            _write_report_files(results)
-
-        # ------------------------------------------------------------------
-        # 4. Writing Suite
-        # ------------------------------------------------------------------
-        writing_cases = [c for c in pack.by_suite("writing") if _matches_filter(c.id)]
-        for case in writing_cases:
-            used_model = model_override or case.model
-            fix = case.latex_fixture or {}
-            template_draft = lookup.resolve_template_draft(fix.get("draft_title"))
-            base_tex = (
-                fix.get("broken_tex")
-                or fix.get("healed_tex")
-                or (
-                    template_draft.content
-                    if template_draft
-                    else "\\documentclass{article}\n\\begin{document}\nDraft.\n\\end{document}\n"
-                )
-            )
-            if fix.get("section_a") and fix.get("section_b"):
-                base_tex = (
-                    "\\documentclass{article}\n\\begin{document}\n"
-                    f"\\section*{{Abstract}}\n{fix['section_a']}\n"
-                    f"\\section{{Results}}\n{fix['section_b']}\n"
-                    "\\end{document}\n"
-                )
-            base_bib = (
-                fix.get("bib_content")
-                if fix.get("bib_content") is not None
-                else (template_draft.bib_content if template_draft else "")
-            )
-
-            eval_draft = DraftModel(
-                id=uuid4(),
-                user_id=lookup.user.id,
-                title=f"[Eval QC] Writing Co-Author & Compile ({case.id})",
-                content=base_tex,
-                bib_content=base_bib,
-                format="latex",
-                template="article",
-                version=1,
-            )
-            db.add(eval_draft)
-            await db.flush()
-            eval_thread = ResearchSessionModel(
-                id=uuid4(),
-                user_id=lookup.user.id,
-                draft_id=eval_draft.id,
-                title=f"[Eval QC] Writing Co-Author & Compile ({case.id})",
-                workspace_type="writing",
-            )
-            db.add(eval_thread)
-            await db.commit()
-
-            try:
-                draft_svc = DraftService(db=db, ai_tracing=ai_tracing)
-                for asset_spec in fix.get("assets") or []:
-                    fname = str(asset_spec["filename"])
-                    acontent = str(asset_spec["content"]).encode("utf-8")
-                    await draft_svc.create_asset(
-                        user_id=lookup.user.id,
-                        draft_id=eval_draft.id,
-                        request=CreateDraftAssetRequest(
-                            filename=fname,
-                            asset_type="supplementary" if fname.endswith(".tex") else "style",
-                            content_base64=base64.b64encode(acontent).decode("ascii"),
-                        ),
-                        user_email=lookup.user.email,
-                    )
-
-                async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
-                    run_out = await _run_writing_turn(
-                        db=db,
-                        user=lookup.user,
-                        draft_id=eval_draft.id,
-                        thread=eval_thread,
-                        prompt=case.prompt,
-                        model=used_model,
-                        ai_tracing=ai_tracing,
-                    )
-                async with asyncio.timeout(JUDGE_TIMEOUT_SECONDS):
-                    judge = await evaluate_with_llm_judge(
-                        case=case,
-                        answer=run_out["answer"],
-                        retrieved_evidence=run_out["evidence_summary"],
-                        trace_id=run_out["trace_id"],
-                        session_id=run_out["session_id"],
-                        judge_client=judge_client,
-                        ai_tracing=ai_tracing,
-                    )
-                status = judge.verdict
-                fail_reason = None if status == "PASS" else judge.rationale
-                if fix.get("expected_compile_success") and run_out.get("compile_passed") is False:
-                    status = "FAIL"
-                    fail_reason = "CLSI compilation failed when expected_compile_success=True."
-                _record_result(
-                    CaseEvalResult(
-                        case_id=case.id,
-                        suite="writing",
-                        workspace="writing",
-                        title=case.title,
-                        model=used_model,
-                        status=status,
-                        session_id=run_out["session_id"],
-                        trace_id=run_out["trace_id"],
-                        latency_ms=run_out["latency_ms"],
-                        retrieval_count=run_out["retrieval_count"],
-                        answer_preview=run_out["answer"][:240],
-                        judge=judge,
-                        failure_reason=fail_reason,
-                        extra={"compile_passed": run_out.get("compile_passed")},
-                    ),
-                    audit_kwargs={
-                        "trace_id": run_out["trace_id"],
-                        "session_id": run_out["session_id"],
-                        "expected_memory_mode": "first_turn",
-                        "expected_long_term_digest_used": False,
-                        "expected_qc_verdict": case.expected_qc_verdict,
-                        "expected_root_name": "writing.coauthor.turn",
-                    },
-                )
-            except Exception as exc:
-                await db.rollback()
-                _record_result(
-                    CaseEvalResult(
-                        case_id=case.id,
-                        suite="writing",
-                        workspace="writing",
-                        title=case.title,
-                        model=used_model,
-                        status="FAIL",
-                        session_id=str(eval_thread.id),
-                        failure_reason=f"{type(exc).__name__}: {exc}",
-                    )
-                )
-            finally:
-                if not save_review_artifacts:
-                    try:
-                        await db.delete(eval_thread)
-                        await db.delete(eval_draft)
-                        await db.commit()
-                    except Exception:
-                        await db.rollback()
-        if writing_cases:
-            _write_report_files(results)
-
-        # ------------------------------------------------------------------
-        # 5. Memory Continuity Multi-Turn Suite (4 x 9 turns = 36 checkpoints)
-        # ------------------------------------------------------------------
-        memory_chains = [
-            ch
-            for ch in pack.memory_chains
-            if not case_ids or any(cp.id in case_ids for cp in ch.turns) or ch.id in case_ids
-        ]
-        for chain in memory_chains:
-            used_model = model_override or chain.model
-            doc_ids = lookup.resolve_doc_ids(chain.arxiv_ids, chain.paper_titles)
-            cleanup_objs: list[Any] = []
-            session_obj: ResearchSessionModel | None = None
-            reading_thread: SessionThreadModel | None = None
-            writing_draft: DraftModel | None = None
-            active_thread_id: UUID
-
-            if chain.workspace == "reading":
-                session_obj = ResearchSessionModel(
-                    id=uuid4(),
-                    user_id=lookup.user.id,
-                    title="[Eval QC] Reading Multi-Turn Memory",
-                    workspace_type="reading",
-                    active_document_id=doc_ids[0] if doc_ids else None,
-                )
-                db.add(session_obj)
-                await db.flush()
-                for idx, did in enumerate(doc_ids[:5]):
-                    db.add(
-                        SessionDocumentModel(
-                            session_id=session_obj.id,
-                            document_id=did,
-                            display_order=idx,
-                        )
-                    )
-                reading_thread = SessionThreadModel(
-                    id=uuid4(),
-                    session_id=session_obj.id,
-                    user_id=lookup.user.id,
-                    title="[Eval QC] Reading Multi-Turn Memory",
-                )
-                db.add(reading_thread)
-                await db.commit()
-                active_thread_id = reading_thread.id
-                cleanup_objs = [reading_thread, session_obj]
-            elif chain.workspace == "writing":
-                tpl = lookup.resolve_template_draft(chain.draft_title)
-                writing_draft = DraftModel(
-                    id=uuid4(),
-                    user_id=lookup.user.id,
-                    title="[Eval QC] Writing Multi-Turn Memory",
-                    content=(
-                        tpl.content
-                        if tpl
-                        else (
-                            "\\documentclass{article}\n\\begin{document}\n"
-                            "Memory chain.\n\\end{document}\n"
-                        )
-                    ),
-                    bib_content=tpl.bib_content if tpl else "",
-                    format="latex",
-                    template="article",
-                    version=1,
-                )
-                db.add(writing_draft)
-                await db.flush()
-                session_obj = ResearchSessionModel(
-                    id=uuid4(),
-                    user_id=lookup.user.id,
-                    draft_id=writing_draft.id,
-                    title="[Eval QC] Writing Multi-Turn Memory",
-                    workspace_type="writing",
-                )
-                db.add(session_obj)
-                await db.commit()
-                active_thread_id = session_obj.id
-                cleanup_objs = [session_obj, writing_draft]
-            else:
-                ws_title = (
-                    "[Eval QC] Notes Multi-Turn Memory"
-                    if chain.workspace == "notes"
-                    else "[Eval QC] Graph Multi-Turn Memory"
-                )
-                session_obj = ResearchSessionModel(
-                    id=uuid4(),
-                    user_id=lookup.user.id,
-                    title=ws_title,
-                    workspace_type=chain.workspace,
-                )
-                db.add(session_obj)
-                await db.commit()
-                active_thread_id = session_obj.id
-                cleanup_objs = [session_obj]
-
-            chain_note_ids: list[str] = []
-            chain_notes: list[ResearchNoteModel] = []
-            if chain.workspace == "notes":
-                for nid_doc in doc_ids:
-                    for n in lookup.notes:
-                        if n.document_id == nid_doc:
-                            chain_note_ids.append(str(n.id))
-                            chain_notes.append(n)
-                            break
-
-            root_name_map = {
-                "reading": "reading.chat.turn",
-                "notes": "notes.study.turn",
-                "graph": "graph.assistant.turn",
-                "writing": "writing.coauthor.turn",
-            }
-            try:
-                for cp in chain.turns:
-                    try:
-                        async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
-                            if chain.workspace == "reading":
-                                assert session_obj is not None
-                                run_out = await _run_reading_turn(
-                                    db=db,
-                                    user_id=lookup.user.id,
-                                    session_id=session_obj.id,
-                                    thread_id=active_thread_id,
-                                    prompt=cp.prompt,
-                                    model=used_model,
-                                    doc_ids=doc_ids,
-                                    ai_tracing=ai_tracing,
-                                )
-                            elif chain.workspace == "notes":
-                                run_out = await _run_notes_turn(
-                                    db=db,
-                                    user_id=lookup.user.id,
-                                    thread_id=active_thread_id,
-                                    prompt=cp.prompt,
-                                    model=used_model,
-                                    selected_note_ids=chain_note_ids,
-                                    synthesis_config=None,
-                                    ai_tracing=ai_tracing,
-                                    notes=chain_notes,
-                                )
-                            elif chain.workspace == "graph":
-                                run_out = await _run_graph_turn(
-                                    db=db,
-                                    user=lookup.user,
-                                    thread_id=active_thread_id,
-                                    prompt=cp.prompt,
-                                    model=used_model,
-                                    folder_id=None,
-                                    ai_tracing=ai_tracing,
-                                )
-                            else:
-                                assert writing_draft is not None and session_obj is not None
-                                run_out = await _run_writing_turn(
-                                    db=db,
-                                    user=lookup.user,
-                                    draft_id=writing_draft.id,
-                                    thread=session_obj,
-                                    prompt=cp.prompt,
-                                    model=used_model,
-                                    ai_tracing=ai_tracing,
-                                )
-
-                        async with asyncio.timeout(JUDGE_TIMEOUT_SECONDS):
-                            judge = await evaluate_with_llm_judge(
-                                checkpoint=cp,
-                                chain=chain,
-                                answer=run_out["answer"],
-                                retrieved_evidence=run_out["evidence_summary"],
-                                trace_id=run_out["trace_id"],
-                                session_id=run_out["session_id"],
-                                judge_client=judge_client,
-                                ai_tracing=ai_tracing,
-                            )
-                        status = judge.verdict
-                        fail_reason = None if status == "PASS" else judge.rationale
-                        extra_meta: dict[str, Any] = {}
-                        if cp.phase == "long_term_compaction":
-                            db_rec = (
-                                await db.get(SessionThreadModel, active_thread_id)
-                                if chain.workspace == "reading"
-                                else await db.get(ResearchSessionModel, active_thread_id)
-                            )
-                            if db_rec is not None:
-                                await db.refresh(db_rec)
-                            db_summary = (getattr(db_rec, "memory_summary", None) or "").strip()
-                            db_turn_cnt = int(getattr(db_rec, "memory_summary_turn_count", 0) or 0)
-                            compaction_ok = bool(db_summary) and db_turn_cnt >= 1
-                            extra_meta["db_memory_summary_turn_count"] = db_turn_cnt
-                            extra_meta["db_memory_compacted"] = compaction_ok
-                            if not compaction_ok:
-                                status = "FAIL"
-                                comp_err = (
-                                    "DB long-term compaction failed "
-                                    f"(memory_summary_turn_count={db_turn_cnt}, "
-                                    f"has_summary={bool(db_summary)})."
-                                )
-                                fail_reason = (
-                                    f"{fail_reason} | {comp_err}" if fail_reason else comp_err
-                                )
-                        _record_result(
-                            CaseEvalResult(
-                                case_id=cp.id,
-                                suite="memory",
-                                workspace=chain.workspace,
-                                title=f"{chain.title} — Turn {cp.turn_number}",
-                                model=used_model,
-                                status=status,
-                                turn_number=cp.turn_number,
-                                session_id=run_out["session_id"],
-                                trace_id=run_out["trace_id"],
-                                latency_ms=run_out["latency_ms"],
-                                retrieval_count=run_out["retrieval_count"],
-                                answer_preview=run_out["answer"][:240],
-                                judge=judge,
-                                failure_reason=fail_reason,
-                                extra=extra_meta,
-                            ),
-                            audit_kwargs={
-                                "trace_id": run_out["trace_id"],
-                                "session_id": run_out["session_id"],
-                                "expected_memory_mode": cp.expected_memory_mode,
-                                "expected_long_term_digest_used": cp.expected_long_term_digest_used,
-                                "expected_qc_verdict": "PASS",
-                                "expected_root_name": root_name_map[chain.workspace],
-                            },
-                        )
-                    except Exception as exc:
-                        await db.rollback()
-                        _record_result(
-                            CaseEvalResult(
-                                case_id=cp.id,
-                                suite="memory",
-                                workspace=chain.workspace,
-                                title=f"{chain.title} — Turn {cp.turn_number}",
-                                model=used_model,
-                                status="FAIL",
-                                turn_number=cp.turn_number,
-                                session_id=str(active_thread_id),
-                                failure_reason=f"{type(exc).__name__}: {exc}",
-                            )
-                        )
-            finally:
-                if not save_review_artifacts:
-                    for obj in cleanup_objs:
-                        try:
-                            await db.delete(obj)
-                        except Exception:
-                            pass
-                    try:
-                        await db.commit()
-                    except Exception:
-                        await db.rollback()
-        if memory_chains:
-            _write_report_files(results)
-
-        # ------------------------------------------------------------------
-        # 6. QC Fault Probes Suite (11 controlled fault probes)
-        # ------------------------------------------------------------------
-        for probe in [p for p in pack.by_suite("qc_faults") if _matches_filter(p.id)]:
-            try:
-                async with asyncio.timeout(TURN_TIMEOUT_SECONDS):
-                    probe_out = await _run_qc_fault_probe(probe, ai_tracing)
-                summary = probe_out["summary"]
-                verdict_ok = summary.get("qc_verdict") == probe.expected_qc_verdict
-                cat_ok = summary.get("qc_error_category") == probe.expected_qc_error_category
-                scrub_ok = "sk-proj-leaked-probe-key" not in json.dumps(summary)
-                ok = verdict_ok and cat_ok and scrub_ok
-                fail_reason = None
-                if not ok:
-                    reasons: list[str] = []
-                    if not verdict_ok:
-                        reasons.append(
-                            f"verdict {summary.get('qc_verdict')} != {probe.expected_qc_verdict}"
-                        )
-                    if not cat_ok:
-                        actual_cat = summary.get("qc_error_category")
-                        expected_cat = probe.expected_qc_error_category
-                        reasons.append(f"category {actual_cat} != {expected_cat}")
-                    if not scrub_ok:
-                        reasons.append("secret leaked in summary")
-                    fail_reason = "; ".join(reasons)
-
-                _record_result(
-                    CaseEvalResult(
-                        case_id=probe.id,
-                        suite="qc_faults",
-                        workspace="qc_faults",
-                        title=probe.title,
-                        model=probe.model,
-                        status="PASS" if ok else "FAIL",
-                        session_id=probe_out["session_id"],
-                        trace_id=probe_out["trace_id"],
-                        latency_ms=probe_out["latency_ms"],
-                        answer_preview=str(summary.get("qc_human_diagnosis") or "")[:240],
-                        failure_reason=fail_reason,
-                    ),
-                    audit_kwargs={
-                        "trace_id": probe_out["trace_id"],
-                        "session_id": probe_out["session_id"],
-                        "expected_qc_verdict": probe.expected_qc_verdict,
-                        "expected_qc_error_category": probe.expected_qc_error_category,
-                        "expected_root_name": "reading.chat.turn",
-                    },
-                )
-            except Exception as exc:
-                _record_result(
-                    CaseEvalResult(
-                        case_id=probe.id,
-                        suite="qc_faults",
-                        workspace="qc_faults",
-                        title=probe.title,
-                        model=probe.model,
-                        status="FAIL",
-                        failure_reason=f"{type(exc).__name__}: {exc}",
-                    )
-                )
+    for probe in [p for p in pack.by_suite("qc_faults") if _matches_filter(p.id)]:
+        res, audit_kw = await execute_single_eval_case(
+            probe,
+            lookup=lookup,
+            ai_tracing=ai_tracing,
+            judge_client=judge_client,
+            model_override=model_override,
+            save_review_artifacts=save_review_artifacts,
+        )
+        _record_result(res, audit_kw)
 
     ai_tracing.flush()
 
