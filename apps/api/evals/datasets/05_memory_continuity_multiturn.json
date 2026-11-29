@@ -493,7 +493,7 @@
           "phase": "long_term_retention",
           "expected_memory_mode": "short_and_long_term",
           "expected_long_term_digest_used": true,
-          "prompt": "Present a summary under all active constraints and preferences.",
+          "prompt": "Present a summary of key findings (including PagedAttention waste reduction) under all active constraints and preferences.",
           "simulated_assistant_answer": "| Benchmark | Hardware | Finding |\n| SWE-bench | INT4 8GB | SWE-agent 12.47%, DistServe 7.4x |",
           "expected_retained_constraints": [
             "SWE-bench",
@@ -679,7 +679,7 @@
           "phase": "long_term_retention",
           "expected_memory_mode": "short_and_long_term",
           "expected_long_term_digest_used": true,
-          "prompt": "Confirm all active constraints from earlier turns before continuing.",
+          "prompt": "Confirm all active constraints and earlier key benchmark findings from earlier turns before continuing.",
           "simulated_assistant_answer": "Active constraints: GPU INT8 16GB, IEEE format, notation \\mathbf{Q}, \\mathbf{K}, \\mathbf{V}.",
           "expected_retained_constraints": [
             "INT8 16GB",

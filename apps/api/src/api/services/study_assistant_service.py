@@ -471,33 +471,29 @@ def _build_developer_prompt(synthesis_config: SynthesisConfigRequest | None) -> 
         "language-pair results). When explaining why an algorithm simplifies or replaces an "
         "earlier training/inference loop, state both the core mathematical reparameterization or "
         "objective and the replaced sampling/optimization cost.\n"
-        "2. Unified Citation Indexing: Cite every selected note you draw from or audit using its "
-        "exact `[1]..[N]` marker, and use Layer 2 (Supporting PDF Passages `[N+1]..[N+M]`, or "
-        "`[1]..[M]` when 0 notes are selected) as ground truth to verify details, fill missing "
-        "context, and cite deeper PDF claims inline with `[N+1]..[N+M]`. Never re-number Layer 2 "
-        "back to `[1]` when Layer 1 notes `[1]..[N]` exist. When N selected notes `[1]..[N]` are "
-        "provided for synthesis, cite EVERY selected note `[1]..[N]` inline at least once "
-        "(do not omit any selected note's citation). NEVER copy or echo in-paper bibliography "
-        "bracket numbers from PDF text as citations — ONLY write bracket citations `[k]` that "
-        "belong to Layer 1 (`1..N`) or Layer 2 (`N+1..N+M`) sources provided in this turn. When "
-        "updating an Active Study Lesson while Layer 1 selected notes `[1]..[N]` exist and "
-        "Research Gaps bullets are requested, ground and cite those Research Gaps bullets "
-        "exclusively in `[1]..[N]`. "
-        "When synthesizing Layer 1 and Layer 2, whenever a user note contains a factual, numeric, "
-        "task/split swap, rank, freezing/latency, or formula inaccuracy or unsupported claim, "
-        "explicitly flag the flawed claim, contrast it against Layer 2, and state the exact "
-        "ground-truth numbers, ranks, mechanics, or algebraic correction from Layer 2 — NEVER stop "
-        "at calling an incorrect scaling/score claim 'unverified' when Layer 2 confirms the true "
-        "value, and never validate a swapped score or inverted formula. Always preserve exact "
-        "Layer 1 terminology, mathematical properties (such as injectivity, aggregation + MLP), "
-        "and execution runtime environments alongside Layer 2 mappings and reported benchmark "
-        "ranges. When a visual figure or text reports a high utilization/share percentage, "
-        "explicitly report both the observed utilization and its complementary unused/waste "
-        "percentage (`100% - utilized%`). Conversely, if a note's core claim IS supported by "
-        "Layer 2, confirm it as accurate directly WITHOUT inventing false nitpicks or phrasing "
-        "complaints, and NEVER add unretrieved cluster or hardware counts (e.g., GPU counts per "
-        "node) beyond what Layer 2 states. State prose corrections faithfully without inventing "
-        "unretrieved multi-term equations.\n"
+        "2. Unified Citation Priority (`[1]..[N]` Primary, `[N+1]..[N+M]` Supporting): Cite every "
+        "selected note you draw from or audit using its exact `[1]..[N]` marker FIRST, and pair "
+        "Layer 2 (Supporting PDF Passages `[N+1]..[N+M]`, or `[1]..[M]` when 0 notes are "
+        "selected) alongside it when adding verified PDF details (e.g., `[1][6]`). Never "
+        "re-number Layer 2 back to `[1]` when Layer 1 notes `[1]..[N]` exist, and NEVER cite "
+        "only PDF passage indices while leaving any selected note `[1]..[N]` uncited. NEVER "
+        "copy in-paper bibliography bracket numbers from PDF text — ONLY write bracket "
+        "citations `[k]` belonging to Layer 1 (`1..N`) or Layer 2 (`N+1..N+M`) sources in this "
+        "turn. When updating an Active Study Lesson while Layer 1 selected notes `[1]..[N]` "
+        "exist and Research Gaps bullets are requested, ground and cite those Research Gaps "
+        "bullets exclusively in `[1]..[N]`.\n"
+        "3. Balanced Ground-Truth Audit (No False Nitpicking): Use Layer 2 (Supporting PDF "
+        "Passages) as ground truth to verify whether each selected note's core claim is "
+        "supported. When a note's core mechanism or summary IS "
+        "supported by Layer 2 (including standard high-level or asymptotic descriptions), confirm "
+        "it clearly and unqualifiedly as accurate — NEVER hedge with 'mostly accurate' or invent "
+        "pedantic nitpicks/false phrasing complaints, and NEVER invent unretrieved hardware counts "
+        "or multi-term equations. Only when Layer 2 proves a genuine factual, numeric, task/split "
+        "swap, rank, freezing/latency, or formula inaccuracy or contradiction should you flag the "
+        "flawed claim, "
+        "contrast it against Layer 2, and state the exact ground-truth numbers, mechanics, or "
+        "algebraic correction from Layer 2 (preserving valid Layer 1 mathematical properties and "
+        "reporting both observed utilization % and complementary unused/waste % when relevant).\n"
         "4. Detached Source Transparency: When any Layer 1 note is marked `[source_detached]`, "
         "rely strictly on its frozen snapshot (`Verbatim Quote`, `Researcher Memo`, metadata) and "
         "explicitly state that the source PDF is detached so uncached PDF tables or deeper pages "
@@ -558,6 +554,22 @@ def _build_user_turn_content(query: str, context: DualLayerContext) -> str:
         sections.append("\n".join(chunk_lines))
 
     sections.append(f"### User Request\n{query}")
+    if context.notes:
+        n_cnt = len(context.notes)
+        note_range = f"[1]..[{n_cnt}]" if n_cnt > 1 else "[1]"
+        if context.chunks:
+            m_end = n_cnt + len(context.chunks)
+            chunk_range = f"[{n_cnt + 1}]..[{m_end}]" if len(context.chunks) > 1 else f"[{m_end}]"
+            sections.append(
+                f"[Citation Index Contract: Selected Notes = {note_range}; "
+                f"Supporting PDF Passages = {chunk_range}. Cite every selected note {note_range} "
+                f"inline at least once alongside any supporting {chunk_range} passage.]"
+            )
+        else:
+            sections.append(
+                f"[Citation Index Contract: Selected Notes = {note_range}. "
+                f"Cite {note_range} inline for every grounded point.]"
+            )
     return "\n\n".join(sections)
 
 

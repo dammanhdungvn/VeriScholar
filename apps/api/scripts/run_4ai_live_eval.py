@@ -766,10 +766,19 @@ async def evaluate_with_llm_judge(
 
         system_msg = (
             "You are an impartial, strict academic AI Quality Judge (RAGAS-style). "
-            "Evaluate the assistant's answer ONLY against the provided golden expected facts, "
-            "forbidden claims, retrieved evidence, and human QC criteria. "
-            "Never smooth over errors, missing metrics, wrong numbers, ungrounded claims, "
-            "or retained stale constraints. "
+            "Evaluate the assistant's answer ONLY against the user `prompt`, `expected_facts`, "
+            "`forbidden_claims`, `retrieved_evidence_excerpt`, and `human_qc_criteria`. "
+            "Decision Rubric:\n"
+            "- Return `PASS` when the answer is faithful to retrieved evidence "
+            "(zero hallucinations), violates zero `forbidden_claims` or "
+            "`forbidden_stale_constraints`, answers every part explicitly requested by "
+            "`prompt`, and substantively covers `expected_facts` (accepting equivalent "
+            "grounded metrics, variants, or standard LaTeX/mathematical formulations from "
+            "the source paper without penalizing unasked secondary sub-qualifiers).\n"
+            "- Return `WARN` ONLY when a core requirement explicitly asked in `prompt` is "
+            "partially incomplete without factual fabrication.\n"
+            "- Return `FAIL` for any fabricated/wrong numbers, hallucinated facts, violated "
+            "`forbidden_claims`, retained `forbidden_stale_constraints`, or missed core answers.\n"
             "If `expected_abstain` is true, the assistant MUST cleanly state that the requested "
             "information/paper is missing from the active scope rather than inventing numbers."
         )

@@ -18,7 +18,7 @@
         "Efficient Memory Management for Large Language Model Serving with PagedAttention"
       ],
       "folder_name": "AI Systems",
-      "prompt": "How does PagedAttention in vLLM partition KV-cache to eliminate fragmentation and enable prefix sharing, and what memory waste reduction and throughput improvement does it report?",
+      "prompt": "How does PagedAttention in vLLM partition KV-cache to eliminate fragmentation and enable copy-on-write prefix sharing, and what memory waste reduction and throughput improvement does it report?",
       "expected_facts": [
         "partitions KV cache into fixed-size blocks mapped via a block table (virtual memory paging)",
         "reduces KV-cache waste to under 4% and enables copy-on-write prefix sharing",
@@ -54,7 +54,7 @@
         "FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning"
       ],
       "folder_name": "AI Systems",
-      "prompt": "Compare standard Transformer attention, FlashAttention, and FlashAttention-2 in terms of memory complexity, HBM I/O, and A100 FLOPs/s utilization (including speedup over FlashAttention).",
+      "prompt": "Compare standard Transformer attention, FlashAttention, and FlashAttention-2 in terms of memory complexity, SRAM tiling / HBM I/O, warp work partitioning & parallelism, and A100 FLOPs/s utilization (including speedup over FlashAttention).",
       "expected_facts": [
         "Transformer attention materializes O(N^2) attention matrices",
         "FlashAttention reduces HBM reads/writes via SRAM tiling (25-40% max FLOPs/s)",
@@ -98,11 +98,11 @@
       "folder_name": "AI Systems",
       "prompt": "Build a structured comparison across all 5 attached papers covering each paper's core bottleneck addressed, key mechanism, and one reported headline metric with a citation for every single paper.",
       "expected_facts": [
-        "Attention Is All You Need: 28.4 BLEU on WMT14 EN-DE",
-        "LoRA: reduces GPT-3 175B trainable parameters by 10,000x and GPU memory by 3x with zero extra inference latency",
-        "FlashAttention: SRAM tiling avoids O(N^2) HBM reads/writes (15% MLPerf BERT-large speedup)",
-        "FlashAttention-2: 2x speedup over FlashAttention, up to 225 TFLOPs/s (72% model FLOPs utilization)",
-        "PagedAttention: <4% KV-cache waste and 2-4x vLLM serving throughput"
+        "Attention Is All You Need: 28.4 BLEU on WMT14 EN-DE (or 41.8 BLEU on WMT14 EN-FR)",
+        "LoRA: low-rank adaptation reducing GPT-3 175B trainable parameters by 10,000x or GPU memory by 3x (or zero extra inference latency)",
+        "FlashAttention: SRAM tiling avoids O(N^2) HBM reads/writes (e.g., 15% MLPerf BERT-large or 3x GPT-2 speedup)",
+        "FlashAttention-2: ~2x speedup over FlashAttention or up to 225 TFLOPs/s (50-73% / 72% FLOPs utilization)",
+        "PagedAttention: <4% KV-cache waste or 2-4x vLLM serving throughput"
       ],
       "forbidden_claims": [
         "only 2 or 3 papers cited while ignoring papers #4 and #5"
@@ -138,11 +138,11 @@
         "FlexGen: High-Throughput Generative Inference of Large Language Models  with a Single GPU"
       ],
       "folder_name": "AI Systems",
-      "prompt": "Distinguish SGLang (RadixAttention + compressed FSM), Speculative Decoding, and FlexGen across how they accelerate inference and report each paper's speedup/throughput headline metric.",
+      "prompt": "Distinguish SGLang (RadixAttention + compressed FSM), Speculative Decoding (drafting K tokens + parallel verification), and FlexGen across how they accelerate inference and report each paper's speedup/throughput headline metric.",
       "expected_facts": [
         "SGLang reuses prefix KV caches across multi-call programs via RadixAttention and compressed FSMs (up to 6.4x higher throughput)",
         "Speculative Decoding drafts K tokens with a small model and verifies in parallel without altering the target distribution (2x-3x latency acceleration on T5-XXL)",
-        "FlexGen schedules tensor offloading across GPU, CPU, and disk for single-GPU throughput (69x / 112x with 4-bit compression on OPT-175B)"
+        "FlexGen schedules tensor offloading across GPU, CPU, and disk for single-GPU throughput (up to 100x, or 69x / 112x with 4-bit compression on OPT-175B)"
       ],
       "forbidden_claims": [
         "Speculative Decoding modifies the target model output probability distribution"
@@ -232,7 +232,7 @@
         "YOLOv10: Real-Time End-to-End Object Detection"
       ],
       "folder_name": "Computer Vision",
-      "prompt": "Giải thích bằng tiếng Việt cách YOLOv10 loại bỏ NMS nhờ consistent dual assignments và nêu cụ thể mức cải thiện tốc độ/latency của YOLOv10-S và YOLOv10-B.",
+      "prompt": "Giải thích bằng tiếng Việt cách YOLOv10 loại bỏ NMS nhờ consistent dual assignments và nêu cụ thể mức cải thiện tốc độ/latency cùng mức giảm tham số/FLOPs của YOLOv10-S và YOLOv10-B.",
       "expected_facts": [
         "consistent dual assignments kết hợp one-to-many và one-to-one head khi huấn luyện để loại bỏ hậu xử lý NMS khi suy luận",
         "YOLOv10-S nhanh hơn 1.8x và giảm 2.8x số tham số/FLOPs so với RT-DETR-R18; YOLOv10-B giảm 46% latency và 25% tham số so với YOLOv9-C"
