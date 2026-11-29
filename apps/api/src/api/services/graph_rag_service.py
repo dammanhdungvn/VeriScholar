@@ -1694,7 +1694,7 @@ class GraphRAGService:
                             "authors": doc.authors if doc else None,
                             "arxiv_id": doc_meta.get("arxiv_id"),
                             "page_number": ch.page_number,
-                            "chunk_text": (ch.content or "")[:600],
+                            "chunk_text": (ch.content or "")[:2400],
                             "score": round(ch_score, 4),
                         }
                     )
@@ -2200,11 +2200,17 @@ class GraphRAGService:
                 except Exception as err:
                     logger.warning("writing_evidence_vector_query_failed", error=str(err))
 
-            if qualified_vec_count < clamped_top_k and tokens:
+            numeric_tokens = [tok for tok in tokens if any(ch.isdigit() for ch in tok)]
+            if (qualified_vec_count < clamped_top_k or numeric_tokens) and tokens:
                 try:
-                    kw_filters = [
-                        DocumentChunkModel.content.ilike(f"%{tok}%") for tok in tokens
-                    ] + [DocumentModel.title.ilike(f"%{tok}%") for tok in tokens]
+                    if qualified_vec_count >= clamped_top_k and numeric_tokens:
+                        kw_filters = [
+                            DocumentChunkModel.content.ilike(f"%{tok}%") for tok in numeric_tokens
+                        ]
+                    else:
+                        kw_filters = [
+                            DocumentChunkModel.content.ilike(f"%{tok}%") for tok in tokens
+                        ] + [DocumentModel.title.ilike(f"%{tok}%") for tok in tokens]
                     lex_stmt = (
                         select(
                             DocumentChunkModel.id,
@@ -2217,10 +2223,27 @@ class GraphRAGService:
                         )
                         .join(DocumentModel, DocumentChunkModel.document_id == DocumentModel.id)
                         .where(*base_filters, or_(*kw_filters))
-                        .limit(clamped_top_k * 2)
+                        .limit(clamped_top_k * 5)
                     )
                     lex_res = await db.execute(lex_stmt)
-                    chunk_rows.extend(lex_res.all() if hasattr(lex_res, "all") else [])
+                    lex_rows = list(lex_res.all() if hasattr(lex_res, "all") else [])
+                    if numeric_tokens and lex_rows:
+                        lex_rows.sort(
+                            key=lambda r: (
+                                sum(
+                                    1
+                                    for nt in numeric_tokens
+                                    if nt.lower() in str(getattr(r, "content", "") or "").lower()
+                                ),
+                                sum(
+                                    1
+                                    for tk in tokens
+                                    if tk.lower() in str(getattr(r, "content", "") or "").lower()
+                                ),
+                            ),
+                            reverse=True,
+                        )
+                    chunk_rows.extend(lex_rows[: clamped_top_k * 2])
                 except Exception as err:
                     logger.warning("writing_evidence_lexical_query_failed", error=str(err))
 
@@ -2369,7 +2392,7 @@ class GraphRAGService:
                         "page_number": item["page_number"],
                         "citation_key_hint": cite_hint,
                         "bibtex_entry": bib_entry,
-                        "excerpt": item["excerpt"][:1200],
+                        "excerpt": item["excerpt"][:2400],
                         "score": round(float(item["score"]), 4),
                     }
                 )

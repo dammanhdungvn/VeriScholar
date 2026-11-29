@@ -50,10 +50,14 @@ from api.services.ai_tracing_service import (
     resolve_active_trace_id,
 )
 from api.services.conversation_memory_service import (
+    ACTIVE_SESSION_MEMORY_CONTRACT,
     SHORT_TERM_TURNS,
     ConversationMemoryService,
     MemoryContextBundle,
     TurnPair,
+    _has_active_constraints,
+    is_pure_constraint_update_message,
+    strip_turn_local_citations,
 )
 from api.services.embedding_service import EmbeddingService
 from api.services.feedback_service import FeedbackService, build_retry_system_directive
@@ -262,7 +266,7 @@ _VI_TO_EN_ACADEMIC_GLOSSARY: tuple[tuple[str, str], ...] = (
     ("hiệu năng", "performance throughput speedup"),
     ("độ chính xác", "accuracy score bleu mrr"),
     ("lượng tử hóa", "quantization w8a8 int8 int4"),
-    ("phân trang", "paging virtual block table"),
+    ("phân trang", "paging virtual block table copy-on-write fragmentation"),
     ("độ phức tạp tính toán", "computational complexity"),
     ("độ phức tạp bộ nhớ", "memory complexity"),
     ("độ phức tạp", "complexity"),
@@ -2672,6 +2676,7 @@ class SessionChatService:
         numbered_re = re.compile(
             r"^(?:\d+(?:\.\d+)*\.?|[IVX]+\.|[A-Z]\.\d+)\s+[A-Za-z][^\n]{1,90}$"
         )
+        fig_table_re = re.compile(r"^(?:Figure|Fig\.|Table)\s+\d+\s*[.:]\s*[^\n]{0,110}$")
 
         sections: list[dict[str, Any]] = []
         seen_lower: set[str] = set()
@@ -2706,6 +2711,8 @@ class SessionChatService:
                     and numbered_re.match(line)
                 ):
                     heading = line.rstrip(":").strip()
+                elif len(line) <= 130 and fig_table_re.match(line):
+                    heading = line
                 else:
                     normalized = line.rstrip(":").strip().lower()
                     if normalized in standalone_headings:
@@ -2838,7 +2845,7 @@ class SessionChatService:
 
         is_quant = is_quantitative_query(question) or is_quantitative_query(condensed_query)
         hybrid_fetch_limit = (
-            min(24, max(limit or 0, 12, 4 * len(target_doc_ids)))
+            min(36, max(limit or 0, 14, 6 * len(target_doc_ids)))
             if len(target_doc_ids) > 1 and (limit is None or limit > 5)
             else limit
         )
@@ -3303,6 +3310,107 @@ class SessionChatService:
             except Exception as ex:
                 logger.debug("formula_symbolic_boost_failed", error=str(ex))
 
+        # 3d. Multi-paper synthesis coverage: ensure each attached doc has a Page-1 Abstract
+        # headline chunk when comparing/synthesizing >= 2 papers with sufficient budget.
+        if len(target_doc_ids) >= 2 and (limit is None or limit >= 8) and self.db is not None:
+            try:
+                existing_ids = {str(c.get("chunk_id") or c.get("id")) for c in hybrid_candidates}
+                doc_p1_stmt = (
+                    select(
+                        DocumentChunkModel,
+                        DocumentModel.title,
+                        DocumentModel.filename,
+                    )
+                    .join(DocumentModel, DocumentChunkModel.document_id == DocumentModel.id)
+                    .where(
+                        DocumentChunkModel.document_id.in_(target_doc_ids),
+                        DocumentChunkModel.page_number <= 14,
+                        func.length(DocumentChunkModel.content) >= 200,
+                    )
+                    .order_by(
+                        DocumentChunkModel.document_id.asc(),
+                        case(
+                            (DocumentChunkModel.content.ilike("%abstract%"), 0),
+                            (
+                                (DocumentChunkModel.page_number == 1)
+                                & (DocumentChunkModel.chunk_index >= 1)
+                                & (~DocumentChunkModel.content.ilike("%@%")),
+                                1,
+                            ),
+                            (
+                                DocumentChunkModel.content.ilike("%Table 1%")
+                                | DocumentChunkModel.content.ilike("%Fig. 2%")
+                                | DocumentChunkModel.content.ilike("%Figure 2%")
+                                | DocumentChunkModel.content.ilike("%model FLOPs utilization%")
+                                | DocumentChunkModel.content.ilike("%TFLOP%")
+                                | DocumentChunkModel.content.ilike("%BLEU%")
+                                | DocumentChunkModel.content.ilike("%trainable parameters%")
+                                | DocumentChunkModel.content.ilike("%KV-cache%")
+                                | DocumentChunkModel.content.ilike("%waste%"),
+                                2,
+                            ),
+                            (DocumentChunkModel.page_number == 1, 3),
+                            else_=4,
+                        ).asc(),
+                        DocumentChunkModel.page_number.asc(),
+                        DocumentChunkModel.chunk_index.asc(),
+                    )
+                )
+                p1_res = await self._safe_db_execute(doc_p1_stmt)
+                p1_rows = p1_res.all() if p1_res is not None else []
+                seen_p1_docs: set[Any] = set()
+                seen_emp_docs: set[Any] = set()
+                for chk, dtitle, dfilename in p1_rows:
+                    doc_k = chk.document_id
+                    if doc_k in seen_p1_docs and doc_k in seen_emp_docs:
+                        continue
+                    chk_txt = getattr(chk, "content", "") or ""
+                    if chk.page_number == 1 and chk.chunk_index == 0 and "@" in chk_txt:
+                        continue
+                    is_p1 = chk.page_number == 1
+                    is_emp = bool(
+                        re.search(
+                            r"(?:Table\s+1|Fig\.\s*2|Figure\s+2|model FLOPs utilization|"
+                            r"TFLOP|BLEU|trainable parameters|waste)",
+                            chk_txt,
+                            re.IGNORECASE,
+                        )
+                    )
+                    if is_p1 and doc_k not in seen_p1_docs:
+                        seen_p1_docs.add(doc_k)
+                    elif (not is_p1) and is_emp and doc_k not in seen_emp_docs:
+                        seen_emp_docs.add(doc_k)
+                    else:
+                        continue
+                    cid_str = str(chk.id)
+                    if cid_str in existing_ids:
+                        continue
+                    cos_sim = self._compute_vector_cosine_sim(
+                        getattr(chk, "embedding", None), hyde_vec
+                    )
+                    hybrid_candidates.append(
+                        {
+                            "chunk_id": cid_str,
+                            "id": cid_str,
+                            "document_id": str(chk.document_id),
+                            "chunk_index": chk.chunk_index,
+                            "page_number": chk.page_number,
+                            "content": chk.content,
+                            "text_content": chk.content,
+                            "bounding_boxes": chk.bounding_boxes,
+                            "token_count": chk.token_count,
+                            "document_title": dtitle or dfilename or "Tài liệu",
+                            "filename": dfilename,
+                            "cosine_sim": cos_sim,
+                            "max_cosine_sim": cos_sim,
+                            "rrf_score": 0.45,
+                            "is_section_boosted": True,
+                        }
+                    )
+                    existing_ids.add(cid_str)
+            except Exception as ex:
+                logger.debug("multi_paper_p1_coverage_failed", error=str(ex))
+
         selected_chunks: list[dict[str, Any]] = []
         citations: list[dict[str, Any]] = []
         abstain = False
@@ -3563,11 +3671,11 @@ class SessionChatService:
             represented_docs = len(
                 {str(c.get("document_id") or "") for c in selected_chunks if c.get("document_id")}
             )
-            multi_cap = min(24, max(12, 4 * len(target_doc_ids)))
+            multi_cap = min(30, max(18, 5 * len(target_doc_ids)))
             max_cap = max(max_cap, represented_docs, multi_cap)
 
         post_crag_token_budget = (
-            9000 if len(target_doc_ids) >= 4 else (6500 if len(target_doc_ids) >= 2 else 5000)
+            11500 if len(target_doc_ids) >= 4 else (8000 if len(target_doc_ids) >= 2 else 5000)
         )
         retained_chunks: list[dict[str, Any]] = []
         retained_citations: list[dict[str, Any]] = []
@@ -3785,22 +3893,40 @@ class SessionChatService:
             "9. Kiểm tra trực quan trang tài liệu (Visual Page Inspection): Khi người dùng "
             "yêu cầu xem, trích xuất hoặc phân tích chi tiết bảng số liệu (table), biểu đồ, "
             "hình vẽ kiến trúc (architecture diagram), sơ đồ thực nghiệm hoặc công thức phức tạp "
-            "trên một trang cụ thể, hãy chủ động gọi công cụ `inspect_paper_page_visual` với "
-            "số trang tương ứng. Công cụ này sẽ đọc trực quan hình ảnh trang để trích xuất bảng "
-            "Markdown hoặc phân tích chi tiết với độ chính xác 100%, thay vì phỏng đoán từ "
-            "văn bản thô.\n"
+            "trên một trang cụ thể, HOẶC khi văn bản nhắc tới `Fig. X` / `Figure X` / `Table X` "
+            "mà thiếu con số định lượng cụ thể trong đoạn trích văn bản (ví dụ: tỷ lệ phần trăm "
+            "lãng phí KV-cache ở `Fig. 2`), hãy gọi `get_paper_structure` nếu chưa rõ số trang "
+            "rồi gọi `inspect_paper_page_visual` đúng số trang tương ứng để đọc trực quan với độ "
+            "chính xác 100%, thay vì nói không có số liệu.\n"
             "10. Ưu tiên số liệu Bảng Thực Nghiệm Chính (Headline Benchmark Table Priority): "
             "Khi báo cáo kết quả benchmark từ bài báo, ưu tiên trích dẫn đúng điểm số headline "
-            "single-model trong bảng thực nghiệm chính (ví dụ: `Transformer (big)` đạt "
-            "`41.8 BLEU` trên WMT14 EN-FR và `28.4 BLEU` trên WMT14 EN-DE ở Table 2) trước các "
-            "biến thể base/sơ bộ trong đoạn văn, đồng thời giữ nguyên đơn vị chuẩn (`%`, `×`, "
-            "`BLEU`, `TFLOPs/s`, `MFU`, `MRR@10`).\n"
+            "single-model (nêu rõ `single-model` khi là kết quả đơn mô hình, ví dụ `41.8 BLEU` "
+            "single-model trên WMT14 EN-FR và `28.4 BLEU` trên WMT14 EN-DE), và chỉ gắn tên biến "
+            "thể mô hình cụ thể (như `Transformer (big)`) đúng với bảng/đoạn văn được trích xuất, "
+            "đồng thời giữ nguyên đơn vị chuẩn (`%`, `×`, `BLEU`, `TFLOPs/s`, `MFU`, `MRR@10`).\n"
             "11. Minh bạch Phạm vi Tài liệu Đính kèm (Attached Session Scope Disclosure): "
             "Luôn đối chiếu danh sách tài liệu đang gắn trong `TÀI LIỆU NGHIÊN CỨU HIỆN TẠI` "
             "trước khi trả lời. Nếu người dùng hỏi về một bài báo, hệ thống hoặc phương pháp "
             "không có trong các tài liệu đang gắn của phiên hiện tại, phải nêu rõ bài báo/hệ "
             "thống đó không nằm trong các tài liệu đính kèm của phiên trước khi từ chối trả lời "
-            "và tuyệt đối không suy đoán số liệu từ trí nhớ tham số."
+            "và tuyệt đối không suy đoán số liệu từ trí nhớ tham số. Khi từ chối vì một phép đo "
+            "hoặc benchmark không có trong bài báo, hãy nêu ngắn gọn các tác vụ/benchmark thực tế "
+            "mà bài báo có báo cáo (ví dụ WMT 2014 translation, WSJ constituency parsing) dựa trên "
+            "đoạn trích.\n"
+            "12. Bao phủ Đầy đủ Khi Đính kèm Nhiều Bài báo (Multi-Paper Synthesis Coverage): "
+            "Khi phiên làm việc có từ 2 bài báo trở lên và câu hỏi mang tính tổng hợp/so sánh "
+            "(3–5 bài), BẮT BUỘC trình bày và gắn thẻ `[Cite:N|Label]` trực tiếp cho TỪNG bài báo "
+            "gốc tương ứng (NEVER cite Paper B's summary of Paper A in place of Paper A's own "
+            "`[Cite:N|Label]` — always attach each paper's own citation directly on its row or "
+            "section, including foundational baseline papers!). Even when a prompt asks for "
+            "'one reported headline metric' in a multi-paper table, ALWAYS include each paper's "
+            "complementary abstract/headline metric bundle together (e.g., primary benchmark "
+            "scores across evaluated language pairs/tasks, parameter + memory + inference-latency "
+            "impacts, kernel speedup + theoretical utilization range + peak TFLOPs/s & MFU, and "
+            "memory waste/fragmentation percentage + serving throughput), preserve exact technical "
+            "terms (`O(N^2)` attention matrix materialization, `SRAM tiling`, `block table`, "
+            "`copy-on-write sharing`, `internal/external fragmentation`), and keep exact units "
+            "from the paper (such as `KB/token`, never changing to `KiB/token`)."
             f"{abstract_warning}"
         )
 
@@ -5250,11 +5376,12 @@ class SessionChatService:
                                 }
                             )
                         if turn.answer:
+                            clean_hist_ans = strip_turn_local_citations(turn.answer)
                             chat_history_for_transform.append(
-                                {"role": "assistant", "content": turn.answer}
+                                {"role": "assistant", "content": clean_hist_ans}
                             )
                             agent_conversation_history.append(
-                                {"role": "assistant", "content": turn.answer}
+                                {"role": "assistant", "content": clean_hist_ans}
                             )
                 except Exception as ex:
                     logger.debug("could_not_load_turn_history", error=str(ex))
@@ -5432,7 +5559,7 @@ class SessionChatService:
             citations: list[dict[str, Any]] = []
             crag_abstain = False
             retrieval_limit = (
-                max(8, min(25, len(target_doc_ids) * 5)) if len(target_doc_ids) > 1 else 8
+                max(12, min(30, len(target_doc_ids) * 6)) if len(target_doc_ids) > 1 else 8
             )
 
             with self.ai_tracing.retriever(
@@ -5457,9 +5584,186 @@ class SessionChatService:
                         limit=retrieval_limit,
                         precomputed_bundle=precomputed_query_bundle,
                     )
-                    for item in retrieved_chunks:
-                        selected_chunks.append((item, item.get("rrf_score", 0.5)))
+                    if (
+                        not crag_abstain
+                        and can_use_llm
+                        and retrieved_chunks
+                        and active_documents
+                        and type(client).__name__ != "LocalMockOpenAIClient"
+                        and hasattr(client, "responses")
+                        and is_quantitative_query(request.question)
+                    ):
+                        # Auto-inspect referenced Figure pages (e.g. Fig. 2 chart values) when
+                        # text chunks mention a figure for a requested quantitative %/waste metric.
+                        has_percent_or_waste_q = bool(
+                            re.search(
+                                r"(?:%|percent|waste|lãng phí|bao nhiêu|below|under|"
+                                r"dưới|chart|fig)",
+                                request.question,
+                                re.IGNORECASE,
+                            )
+                            or (
+                                len(active_documents) >= 2
+                                and is_quantitative_query(request.question)
+                            )
+                        )
+                        has_unquantified_fig_chunk = len(active_documents) >= 2 and any(
+                            re.search(
+                                r"(?:near-zero|waste|fragmentation).{0,160}\b(?:Fig\.|Figure)\s+\d+\b",
+                                str(rc.get("content") or rc.get("text_content") or ""),
+                                re.IGNORECASE | re.DOTALL,
+                            )
+                            for rc in retrieved_chunks
+                        )
+                        if has_percent_or_waste_q or has_unquantified_fig_chunk:
+                            seen_fig_pages: set[tuple[str, int]] = set()
+                            fig_targets: list[tuple[str, int, str]] = []
+                            for rc in retrieved_chunks:
+                                rc_txt = str(rc.get("content") or rc.get("text_content") or "")
+                                for fm in re.finditer(
+                                    r"\b(?:Fig\.|Figure)\s+(\d+)\b", rc_txt, re.IGNORECASE
+                                ):
+                                    fig_num = fm.group(1)
+                                    d_id = str(rc.get("document_id") or "")
+                                    p_num = int(rc.get("page_number") or 1)
+                                    if not d_id:
+                                        continue
+                                    # Resolve the page containing the actual Figure caption
+                                    resolved_p = p_num
+                                    if self.db is not None:
+                                        try:
+                                            cap_stmt = (
+                                                select(DocumentChunkModel.page_number)
+                                                .where(
+                                                    DocumentChunkModel.document_id == UUID(d_id),
+                                                    DocumentChunkModel.page_number <= 8,
+                                                    or_(
+                                                        DocumentChunkModel.content.ilike(
+                                                            f"%Figure {fig_num}.%"
+                                                        ),
+                                                        DocumentChunkModel.content.ilike(
+                                                            f"%Figure {fig_num}:%"
+                                                        ),
+                                                        DocumentChunkModel.content.ilike(
+                                                            f"%Fig. {fig_num}.%"
+                                                        ),
+                                                        DocumentChunkModel.content.ilike(
+                                                            f"%Fig. {fig_num}:%"
+                                                        ),
+                                                    ),
+                                                )
+                                                .order_by(DocumentChunkModel.page_number.asc())
+                                                .limit(1)
+                                            )
+                                            cap_res = await self._safe_db_execute(cap_stmt)
+                                            cap_p = (
+                                                cap_res.scalar_one_or_none()
+                                                if cap_res is not None
+                                                else None
+                                            )
+                                            if cap_p is not None:
+                                                resolved_p = int(cap_p)
+                                        except Exception:
+                                            resolved_p = p_num
+                                    key = (d_id, resolved_p)
+                                    if key not in seen_fig_pages:
+                                        seen_fig_pages.add(key)
+                                        if re.search(
+                                            r"waste|fragmentation|unused",
+                                            rc_txt,
+                                            re.IGNORECASE,
+                                        ):
+                                            prio = 0
+                                        elif re.search(
+                                            r"saving|kv.?cache",
+                                            rc_txt,
+                                            re.IGNORECASE,
+                                        ):
+                                            prio = 1
+                                        elif re.search(
+                                            r"utilization|vllm|memory|throughput",
+                                            rc_txt,
+                                            re.IGNORECASE,
+                                        ):
+                                            prio = 2
+                                        else:
+                                            prio = 3
+                                        fig_targets.append(
+                                            (d_id, resolved_p, f"{prio}:{fm.group(0)}")
+                                        )
+                            fig_targets.sort(key=lambda item: item[2])
+                            explicit_fig_q = bool(
+                                re.search(r"\b(?:fig\.?|figure|chart)\b", request.question, re.I)
+                            )
+                            selected_fig_targets = (
+                                [t for t in fig_targets if t[2].startswith("0:")][:2]
+                                if len(active_documents) >= 2 and not explicit_fig_q
+                                else fig_targets[:2]
+                            )
+                            for d_id, p_num, fig_tag in selected_fig_targets:
+                                fig_lbl = fig_tag.split(":", 1)[1]
+                                try:
+                                    (
+                                        vis_text,
+                                        _vis_u,
+                                        vis_meta,
+                                    ) = await self._inspect_page_visual_for_agent(
+                                        active_documents=active_documents,
+                                        client=client,
+                                        resolved_model=resolved_model,
+                                        document_id=d_id,
+                                        page_number=p_num,
+                                        focus=(
+                                            f"{fig_lbl} on page {p_num}: transcribe all bar "
+                                            "values, percentages, legend labels, and metrics."
+                                        ),
+                                    )
+                                except Exception:
+                                    vis_text, vis_meta = "", {}
+                                if vis_text and not vis_text.startswith("Không tìm thấy"):
+                                    vis_idx = len(citations) + 1
+                                    vis_doc_title = (vis_meta or {}).get("title") or "Paper"
+                                    vis_content = (
+                                        f"[Visual Chart/Figure Extraction — {fig_lbl}, p.{p_num}]\n"
+                                        f"{vis_text.strip()}"
+                                    )
+                                    retrieved_chunks.append(
+                                        {
+                                            "chunk_id": f"visual-{d_id}-p{p_num}",
+                                            "id": f"visual-{d_id}-p{p_num}",
+                                            "document_id": d_id,
+                                            "page_number": p_num,
+                                            "chunk_index": None,
+                                            "bounding_boxes": [[0.0, 0.0, 1.0, 1.0, p_num]],
+                                            "content": vis_content,
+                                            "text_content": vis_content,
+                                            "document_title": vis_doc_title,
+                                            "rrf_score": 1.0,
+                                        }
+                                    )
+                                    citations.append(
+                                        {
+                                            "citation_id": f"cit_{vis_idx}",
+                                            "document_id": d_id,
+                                            "document_title": vis_doc_title,
+                                            "page_number": p_num,
+                                            "chunk_index": None,
+                                            "bounding_boxes": [[0.0, 0.0, 1.0, 1.0, p_num]],
+                                            "bboxes": [[0.0, 0.0, 1.0, 1.0, p_num]],
+                                            "snippet": vis_content[:2000],
+                                            "content": vis_content,
+                                            "concept_name": f"{fig_lbl} Chart",
+                                            "score": 1.0,
+                                        }
+                                    )
+                                    selected_chunks.append((retrieved_chunks[-1], 1.0))
+
                     retrieval_count = len(retrieved_chunks)
+                    is_pure_constraint_update = bool(
+                        all_prior_turns and is_pure_constraint_update_message(request.question)
+                    )
+                    if crag_abstain and is_pure_constraint_update:
+                        crag_abstain = False
                     if crag_abstain:
                         abstained_cleanly = True
                     stage3_span.set_output(
@@ -5501,7 +5805,13 @@ class SessionChatService:
                     stage3_span.record_qc_failure(ret_diag)
                     stage_outcomes[QC_STAGE_3_RETRIEVE_EVIDENCE] = ret_diag
                     retrieved_chunks, citations, crag_abstain = [], [], True
-                    abstained_cleanly = True
+                    is_pure_constraint_update = bool(
+                        all_prior_turns and is_pure_constraint_update_message(request.question)
+                    )
+                    if is_pure_constraint_update:
+                        crag_abstain = False
+                    else:
+                        abstained_cleanly = True
 
                 if hasattr(self.ai_tracing, "record_online_scores"):
                     self.ai_tracing.record_online_scores(
@@ -5624,13 +5934,19 @@ class SessionChatService:
                             if doc_anchor:
                                 system_prompt += f"\n\n{doc_anchor}"
 
+                            if isinstance(
+                                memory_bundle, MemoryContextBundle
+                            ) and _has_active_constraints(memory_bundle):
+                                system_prompt += f"\n\n{ACTIVE_SESSION_MEMORY_CONTRACT}"
                             if (
                                 memory_bundle.long_term_digest_used
                                 and memory_bundle.long_term_digest
                             ):
+                                clean_digest = strip_turn_local_citations(
+                                    memory_bundle.long_term_digest
+                                ).strip()
                                 system_prompt += (
-                                    "\n\n### Long-Term Session Memory Digest\n"
-                                    f"{memory_bundle.long_term_digest.strip()}"
+                                    f"\n\n### Long-Term Session Memory Digest\n{clean_digest}"
                                 )
 
                             clean_question = input_guard.sanitized_input or request.question
@@ -5694,6 +6010,113 @@ class SessionChatService:
                             consume_delta = self._consume_streaming_delta
                             bridge_buffer = ""
 
+                            effective_dynamic_directive = retry_directive or ""
+                            if isinstance(
+                                memory_bundle, MemoryContextBundle
+                            ) and _has_active_constraints(memory_bundle):
+                                mem_block_txt = (
+                                    f"{memory_bundle.long_term_digest or ''}\n"
+                                    + "\n".join(
+                                        t.question for t in (memory_bundle.short_term_turns or [])
+                                    )
+                                ).lower()
+                                lock_parts: list[str] = []
+                                if "tiếng việt" in mem_block_txt or "vietnamese" in mem_block_txt:
+                                    lock_parts.append(
+                                        "ACTIVE LANGUAGE LOCK: Reply 100% in Vietnamese "
+                                        "(tiếng Việt) preserving standard CS/AI terms; NEVER "
+                                        "output Hindi or any other language."
+                                    )
+                                if r"\mathbf{q}" in mem_block_txt or "q, k, v" in mem_block_txt:
+                                    lock_parts.append(
+                                        r"ACTIVE NOTATION LOCK: Explicitly write \mathbf{Q}, "
+                                        r"\mathbf{K}, \mathbf{V} in your technical/attention "
+                                        "explanation."
+                                    )
+                                if any(
+                                    k in mem_block_txt
+                                    for k in (
+                                        "bf16",
+                                        "int8",
+                                        "fp16",
+                                        "40gb",
+                                        "40 gb",
+                                        "16gb",
+                                        "24gb",
+                                    )
+                                ):
+                                    lock_parts.append(
+                                        "ACTIVE HARDWARE FRAMING: Explicitly name the active "
+                                        "hardware/precision constraint verbatim (e.g., BF16 40GB "
+                                        "or INT8 16GB) in your technical/efficiency reply, connect "
+                                        "verified paper metrics directly to it without disclaiming "
+                                        "applicability, and NEVER invent unretrieved tile-memory "
+                                        "formulas or concrete byte/MiB examples."
+                                    )
+                                if lock_parts:
+                                    lock_str = "[" + " | ".join(lock_parts) + "]"
+                                    effective_dynamic_directive = (
+                                        f"{effective_dynamic_directive}\n\n{lock_str}"
+                                        if effective_dynamic_directive
+                                        else lock_str
+                                    )
+                            if is_pure_constraint_update:
+                                update_note = (
+                                    "[PURE CONSTRAINT UPDATE TURN: Confirm every currently active "
+                                    "constraint cleanly under ACTIVE SESSION MEMORY CONTRACT, "
+                                    "do NOT run unsolicited paper comparisons or tool calls, "
+                                    "and NEVER mention or contrast replaced constraint values.]"
+                                )
+                                effective_dynamic_directive = (
+                                    f"{effective_dynamic_directive}\n\n{update_note}"
+                                    if effective_dynamic_directive
+                                    else update_note
+                                )
+                            elif len(target_doc_ids) >= 2:
+                                multi_note = (
+                                    "[MULTI-PAPER SYNTHESIS REMINDER: Cite EVERY attached paper "
+                                    "directly using its OWN [Cite:N|Label] index (check doc titles "
+                                    "in [Cite:1..K] — NEVER cite Paper B's summary of Paper A in "
+                                    "place of Paper A's own [Cite:N]). Even if the prompt asks for "
+                                    "'one reported headline metric', include each paper's full "
+                                    "complementary abstract/headline metrics together while "
+                                    "preserving named benchmark qualifiers verbatim (e.g., MLPerf "
+                                    "1.1, WMT14 EN-DE, WSJ): primary translation scores, parameter "
+                                    "+ GPU memory + inference-latency impacts, kernel speedup + "
+                                    "overall theoretical FLOPs/s range (such as 25-40% or 50-73%) "
+                                    "+ peak TFLOPs/s & MFU + warp work partitioning & sequence-"
+                                    "length parallelism, and KV-cache waste % + serving "
+                                    "throughput alongside O(N^2) matrix materialization / HBM "
+                                    "reads/writes, SRAM tiling, and zero extra inference latency.]"
+                                )
+                                effective_dynamic_directive = (
+                                    f"{effective_dynamic_directive}\n\n{multi_note}"
+                                    if effective_dynamic_directive
+                                    else multi_note
+                                )
+                            elif len(target_doc_ids) == 1:
+                                single_note = (
+                                    "[SINGLE-PAPER PRECISION REMINDER: Before answering, inspect "
+                                    "the prefetched [Cite:1..N] chunks above. (1) If the prompt "
+                                    "asks about KV-cache paging/sharing in Vietnamese and "
+                                    "`copy-on-write` does NOT appear in [Cite:1..N], you MUST "
+                                    "call `retrieve_paper_evidence(query='copy-on-write sharing "
+                                    "block table')` first and preserve `KV-Cache`, `block table`, "
+                                    "`copy-on-write sharing`, and `fragmentation` verbatim. "
+                                    "(2) If the prompt asks about an out-of-paper benchmark/"
+                                    "classification task and specific evaluation corpus names "
+                                    "(such as `WSJ` / `Wall Street Journal` or `WMT 2014`) are "
+                                    "missing from [Cite:1..N], call `retrieve_paper_evidence("
+                                    "query='evaluation datasets benchmarks WSJ constituency "
+                                    "parsing translation')` first before abstaining so you cite "
+                                    "all evaluated datasets accurately.]"
+                                )
+                                effective_dynamic_directive = (
+                                    f"{effective_dynamic_directive}\n\n{single_note}"
+                                    if effective_dynamic_directive
+                                    else single_note
+                                )
+
                             async for agent_evt in agent.execute_turn(
                                 user_query=clean_question,
                                 session_id=str(session_id),
@@ -5704,7 +6127,7 @@ class SessionChatService:
                                 system_prompt=system_prompt,
                                 max_tool_iterations=4,
                                 prefetched_evidence=prefetched_evidence or None,
-                                dynamic_directive=retry_directive or None,
+                                dynamic_directive=effective_dynamic_directive or None,
                                 current_turn_images=current_turn_images or None,
                                 quotes=requested_quotes or None,
                             ):

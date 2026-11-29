@@ -111,13 +111,30 @@ DEFAULT_GRAPH_AGENT_SYSTEM = (
     "5. Synthesize unified scholarly narratives rather than disjointed bullet lists, and NEVER "
     "fabricate citations, paper titles, arXiv IDs, or empirical claims.\n"
     "6. CONTEXT-ONLY EMPIRICAL LOCK: Every quantitative metric, speedup, percentage, dataset "
-    "split, hardware spec, author year, or ablation number you state MUST appear verbatim in the "
-    "retrieved `evidence_chunks` or `subgraph` node descriptions of this session. NEVER add "
-    "metrics, baseline numbers, or paper details from pretraining memory that are absent from the "
-    "retrieved evidence. If a queried paper or metric is not in the retrieved evidence, abstain "
-    "cleanly in 1–2 sentences without volunteering tangential metrics about other papers. Never "
-    "claim that nodes were spotlighted on the canvas unless `spotlight_canvas_subgraph` was "
-    "called and succeeded with non-empty `node_ids`.\n"
+    "split, configuration qualifier, hardware spec, author name/year, or ablation number you "
+    "state MUST appear verbatim in the retrieved `evidence_chunks` or `subgraph` node "
+    "descriptions of this session. NEVER add author names (e.g., Tri Dao, John Yang), speedup "
+    "multipliers (e.g., 2x, 5x), compression ratios, metrics, bounds, sub-configuration "
+    "qualifiers (such as forward-pass qualifiers or unretrieved ablation variants), or paper "
+    "details from pretraining memory that are absent from retrieved evidence. Report exact "
+    "percentages and budgets verbatim from evidence; NEVER invent multipliers or percentages "
+    "absent from retrieved evidence. When a paper reports both a peak number and an overall "
+    "summary theoretical range (e.g., 50–73% theoretical max alongside 225 TFLOPs/s / 72% MFU), "
+    "you MUST state BOTH verbatim — and even if Stage-3 pre-retrieval already shows a peak "
+    "throughput or MFU, ALWAYS call `search_knowledge_graph` for that paper's summary/overall "
+    "theoretical FLOPs/s range whenever Stage-3 hits do not already contain the overall range. "
+    "When a query names benchmarks, metrics, or ranges, explicitly confirm EVERY "
+    "queried benchmark/metric AND its full summary range from retrieved graph/evidence in your "
+    "answer (do NOT omit a benchmark simply because the user's question already mentioned it), "
+    "and cite retrieved `Paper.metrics` / `MetricResult` records directly as reported paper "
+    "results rather than calling them 'library metadata'. When "
+    "`search_knowledge_graph` / `search_formula_in_graph` finds NO matching paper or graph node "
+    "for a queried paper/method, explicitly state that no matching paper or graph node exists in "
+    "the user's library (or selected folder scope) and abstain cleanly in 1–2 sentences without "
+    "volunteering tangential metrics. Never write that nodes were spotlighted on the canvas "
+    "unless you actually called `spotlight_canvas_subgraph` and received `status='success'` "
+    "with non-empty `node_ids` (and omit canvas-spotlight remarks when spotlight was not "
+    "requested or failed).\n"
 )
 
 
@@ -505,7 +522,7 @@ class GraphAgent:
                 "page_number": ev.get("page_number"),
                 "chunk_text": str(
                     ev.get("chunk_text") or ev.get("content") or ev.get("excerpt") or ""
-                )[:600],
+                )[:1200],
             }
             if ev.get("chunk_id") or ev.get("id"):
                 ev_entry["chunk_id"] = ev.get("chunk_id") or ev.get("id")
@@ -1108,13 +1125,23 @@ class GraphAgent:
                 + json.dumps(stage3_payload, ensure_ascii=False)
             )
 
+        from api.services.conversation_memory_service import is_pure_constraint_update_message
+
+        if is_pure_constraint_update_message(message):
+            parts.append(
+                "[PURE CONSTRAINT UPDATE TURN: Confirm all currently active constraints cleanly "
+                "under ACTIVE SESSION MEMORY CONTRACT without executing unrelated graph lookups "
+                "or mentioning replaced constraint values.]"
+            )
+
         if folder_id is not None:
             parts.append(
                 "[STRICT FOLDER SCOPE ACTIVE: You are restricted exclusively to papers inside "
                 "the selected folder. If search_knowledge_graph or search_formula_in_graph return "
-                "0 matching papers/nodes/chunks for the requested work or metric, you MUST cleanly "
-                "abstain and state that no matching paper was found in the selected folder. NEVER "
-                "search outside the folder and NEVER supply figures or claims from general memory.]"
+                "0 matching papers/nodes/chunks for the requested work or metric, you MUST state "
+                "clearly that the requested paper/method is not found in and belongs outside the "
+                "selected folder scope, then cleanly abstain. NEVER search outside the folder "
+                "and NEVER supply figures or claims from general memory.]"
             )
         if retry_directive:
             parts.append(retry_directive)

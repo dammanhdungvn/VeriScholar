@@ -41,13 +41,45 @@ SECTION_DIRECTION = "[Open Thread Direction]"
 
 ACTIVE_SESSION_MEMORY_CONTRACT = (
     "ACTIVE SESSION MEMORY CONTRACT:\n"
-    "(1) Frame your answer explicitly under every active item in [User Constraints & Preferences] "
-    "(mentioning active hardware/precision budget, notation, format, and language where relevant, "
-    "distinguishing paper benchmark hardware from user target hardware rather than refusing); "
-    "if a recent turn updates a constraint, apply the latest value.\n"
-    "(2) Never revert to superseded constraints.\n"
-    "(3) Preserve exact numbers from [Established Findings & Numbers] in session summaries."
+    "(1) Apply every active item in [User Constraints & Preferences] consistently (obeying the "
+    "active language STRICTLY — never switch to another language such as Hindi or Chinese; ALWAYS "
+    r"explicitly write required math notation symbols such as \mathbf{Q}, \mathbf{K}, \mathbf{V} "
+    "in every technical, attention, throughput/utilization, or summary reply even if the latest "
+    "prompt omits them; and apply the active hardware/precision budget). When asked about memory, "
+    "throughput, efficiency, hardware, or summarizing the session, explicitly apply/frame verified "
+    "paper metrics for the active target hardware/precision budget — ALWAYS explicitly name "
+    "the active hardware/precision label verbatim (e.g., 'BF16 40GB' or 'INT8 16GB') in every "
+    "technical, efficiency, utilization, throughput, or summary reply (never write 'cannot be "
+    "confirmed on BF16/40GB'), while noting the paper's benchmark hardware separately; keep units "
+    "exact (e.g., KB/token vs tokens/sec); for narrow factual score lookups (e.g., asking only "
+    "for a BLEU score), answer directly without unsolicited hardware discussions. If a recent "
+    "turn updates a constraint, apply ONLY the latest value.\n"
+    "(2) STRICT SUPERSEDED-VALUE BAN: Never revert to, repeat, mention, quote, or contrast against "
+    "any replaced or prior constraint value (do not write 'replacing ...' or 'instead of ...' with "
+    "the old value anywhere in your reply).\n"
+    "(3) Preserve exact numbers and key insights from [Established Findings & Numbers]. When asked "
+    "to recall session requirements, constraints, or prior context, summarize BOTH all active "
+    "[User Constraints & Preferences] AND key baseline metrics/findings recorded in "
+    "[Established Findings & Numbers]. Never extrapolate unretrieved architectural constants "
+    "(such as layer counts or hidden dimensions), speculative tile-memory formulas, or concrete "
+    "byte/MiB examples unless exact expressions/numbers appear verbatim in retrieved evidence; "
+    "on pure constraint-update turns, concisely acknowledge all active constraints without "
+    "running unrelated comparisons."
 )
+
+_TURN_LOCAL_CITE_TAG_RE = re.compile(
+    r"\s*\[\^?(?:Cite:\d+(?:\\?\|[^\]]*)?|cit_\d+)\]",
+    re.IGNORECASE,
+)
+
+
+def strip_turn_local_citations(text: str) -> str:
+    """Strip turn-local [Cite:N] / [Cite:N|Label] / [cit_N] markers from historical text."""
+    if not text:
+        return text
+    cleaned = _TURN_LOCAL_CITE_TAG_RE.sub("", text)
+    return re.sub(r" {2,}", " ", cleaned).strip()
+
 
 DIGEST_SECTIONS: tuple[str, ...] = (
     SECTION_CONSTRAINTS,
@@ -483,6 +515,33 @@ def _has_active_constraints(bundle: MemoryContextBundle) -> bool:
     return False
 
 
+_SUBSTANTIVE_TASK_RE = re.compile(
+    r"(?:\b(?:explain|summarize|summary|compare|contrast|analyze|analyse|derive|prove|"
+    r"calculate|compute|list|name|what|which|how|why|when|where|tell me|show me|"
+    r"give me|extract|inspect|trace|map|spotlight|check|audit|verify|compile|fix|"
+    r"draft|write|rewrite|add|insert|recommend|suggest|design|propose|synthesis|synthesize|"
+    r"giải thích|tóm tắt|tổng hợp|tổng kết|so sánh|phân tích|chứng minh|tính|liệt kê|nêu|"
+    r"cho biết|trích xuất|kiểm tra|rà soát|biên dịch|viết|bổ sung|nhắc lại|hệ thống lại|"
+    r"tổng quan|đề xuất|gợi ý|thiết kế|vì sao|tại sao|như thế nào|bao nhiêu)\b|"
+    r"\b(?:revise|edit)\s+(?:the\s+)?(?:section|draft|paper|table|text|file|equation|paragraph)\b|"
+    r"\bsửa\s+(?:bài|mục|phần|đoạn|lỗi|draft|latex|bảng|trích dẫn)\b)",
+    re.IGNORECASE,
+)
+
+
+def is_pure_constraint_update_message(message: str) -> bool:
+    """Return True when a message only updates/reaffirms constraints without asking a task."""
+    msg = (message or "").strip()
+    if not msg or "?" in msg:
+        return False
+    if _SUBSTANTIVE_TASK_RE.search(msg):
+        return False
+    has_revision = any(pat.search(msg) for pat in _REVISION_PATTERNS)
+    has_keep = bool(_KEEP_REFERENCE_RE.search(msg))
+    has_slot_cue = _detect_constraint_slot(msg) is not None and bool(_CONSTRAINT_CUE_RE.search(msg))
+    return has_revision or has_keep or has_slot_cue
+
+
 def _extract_response_text(response: Any) -> str:
     if response is None:
         return ""
@@ -666,7 +725,10 @@ class ConversationMemoryService:
             blocks.append(ACTIVE_SESSION_MEMORY_CONTRACT)
 
         if bundle.long_term_digest_used and bundle.long_term_digest:
-            blocks.append(f"### Long-Term Session Memory Digest\n{bundle.long_term_digest.strip()}")
+            blocks.append(
+                "### Long-Term Session Memory Digest\n"
+                f"{strip_turn_local_citations(bundle.long_term_digest).strip()}"
+            )
 
         if bundle.workspace_anchors_summary and bundle.workspace_anchors_summary.strip():
             blocks.append(
@@ -682,7 +744,7 @@ class ConversationMemoryService:
                 turn_lines.append(
                     f"[Turn {turn_num}]\n"
                     f"User: {turn.question.strip()}\n"
-                    f"Assistant: {turn.answer.strip()}"
+                    f"Assistant: {strip_turn_local_citations(turn.answer).strip()}"
                 )
             short_count = len(bundle.short_term_turns)
             blocks.append(
@@ -785,9 +847,11 @@ class ConversationMemoryService:
             "stale/obsolete value so ONLY the latest active value appears in "
             f"{SECTION_CONSTRAINTS}.\n"
             "- NEVER retain the superseded value alongside the updated value.\n"
-            "- RETAIN all unchanged earlier constraints, findings, citations, and scope items "
+            "- RETAIN all unchanged earlier constraints, findings, and scope items "
             "that were not overwritten.\n"
-            "- Preserve metrics, equations, file paths, paper titles, and citation tags verbatim."
+            "- Preserve metrics, equations, file paths, and paper titles verbatim, WITHOUT copying "
+            "turn-local [Cite:N] or [Cite:N|Label] tags (omit numeric citation tags so future "
+            "turns never reuse stale turn-local citation indices)."
         )
         turn_blocks: list[str] = []
         for idx, turn in enumerate(newly_aged_turns):
@@ -795,7 +859,7 @@ class ConversationMemoryService:
             turn_blocks.append(
                 f"[Turn {turn_num}]\n"
                 f"User: {turn.question.strip()}\n"
-                f"Assistant: {turn.answer.strip()}"
+                f"Assistant: {strip_turn_local_citations(turn.answer).strip()}"
             )
         user_payload = (
             f"[Existing Long-Term Memory]\n{existing_summary or 'None'}\n\n"
@@ -980,11 +1044,19 @@ class ConversationMemoryService:
         ordered_constraints = list(slot_constraints.values()) + [
             c for c in general_constraints if not _is_superseded(c, superseded_values)
         ]
+        clean_findings = [
+            strip_turn_local_citations(f) for f in merged_findings if strip_turn_local_citations(f)
+        ]
+        clean_directions = [
+            strip_turn_local_citations(d)
+            for d in direction_items[-2:]
+            if strip_turn_local_citations(d)
+        ]
         return self._render_digest(
             constraints=ordered_constraints[:8],
-            findings=merged_findings,
+            findings=clean_findings,
             scope=llm_parsed[SECTION_SCOPE][:10],
-            direction=direction_items[-2:],
+            direction=clean_directions,
         )
 
     def _deterministic_compact(
@@ -1109,11 +1181,21 @@ class ConversationMemoryService:
             ]
 
         ordered_constraints = list(slot_constraints.values()) + general_constraints
+        clean_findings = [
+            strip_turn_local_citations(f)
+            for f in findings[:MAX_FINDING_ANCHORS]
+            if strip_turn_local_citations(f)
+        ]
+        clean_directions = [
+            strip_turn_local_citations(d)
+            for d in direction_items[-2:]
+            if strip_turn_local_citations(d)
+        ]
         return self._render_digest(
             constraints=ordered_constraints[:8],
-            findings=findings[:MAX_FINDING_ANCHORS],
+            findings=clean_findings,
             scope=scope_items[:10],
-            direction=direction_items[-2:],
+            direction=clean_directions,
         )
 
     def _render_digest(

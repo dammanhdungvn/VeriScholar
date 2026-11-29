@@ -7,6 +7,7 @@ module (enforced by `test_no_unmanaged_openai_clients` in
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from typing import Any
 from uuid import UUID
@@ -22,7 +23,31 @@ logger = structlog.get_logger("api.services.openai_client_factory")
 _ASYNC_CLIENTS: dict[tuple[str, str, float], AsyncOpenAI] = {}
 _SYNC_CLIENTS: dict[tuple[str, str, float], OpenAI] = {}
 _SHARED_ASYNC_HTTP: httpx.AsyncClient | None = None
+_SHARED_ASYNC_LOOP: asyncio.AbstractEventLoop | None = None
 _SHARED_SYNC_HTTP: httpx.Client | None = None
+
+
+def _get_running_loop_safe() -> asyncio.AbstractEventLoop | None:
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+
+def _reset_async_pool_if_stale() -> asyncio.AbstractEventLoop | None:
+    global _SHARED_ASYNC_HTTP, _SHARED_ASYNC_LOOP
+    current_loop = _get_running_loop_safe()
+    loop_changed = (
+        current_loop is not None
+        and _SHARED_ASYNC_LOOP is not None
+        and _SHARED_ASYNC_LOOP is not current_loop
+    )
+    pool_closed = isinstance(_SHARED_ASYNC_HTTP, httpx.AsyncClient) and _SHARED_ASYNC_HTTP.is_closed
+    if loop_changed or pool_closed:
+        _ASYNC_CLIENTS.clear()
+        _SHARED_ASYNC_HTTP = None
+        _SHARED_ASYNC_LOOP = None
+    return current_loop
 
 
 def _resolve_raw_key(api_key: Any) -> str:
@@ -42,7 +67,8 @@ def _key_fingerprint(raw_key: str) -> str:
 
 
 def _get_shared_async_http(timeout: float) -> httpx.AsyncClient:
-    global _SHARED_ASYNC_HTTP
+    global _SHARED_ASYNC_HTTP, _SHARED_ASYNC_LOOP
+    current_loop = _reset_async_pool_if_stale()
     if (
         _SHARED_ASYNC_HTTP is None
         or not isinstance(_SHARED_ASYNC_HTTP, httpx.AsyncClient)
@@ -54,7 +80,10 @@ def _get_shared_async_http(timeout: float) -> httpx.AsyncClient:
         )
         if isinstance(client, httpx.AsyncClient):
             _SHARED_ASYNC_HTTP = client
+            _SHARED_ASYNC_LOOP = current_loop
         return client
+    if _SHARED_ASYNC_LOOP is None and current_loop is not None:
+        _SHARED_ASYNC_LOOP = current_loop
     return _SHARED_ASYNC_HTTP
 
 
@@ -87,8 +116,11 @@ def create_async_openai_client(
     resolved_base_url = (base_url or getattr(settings, "OPENAI_BASE_URL", None) or "").strip()
     cache_key = (_key_fingerprint(resolved_key), resolved_base_url, float(timeout))
 
-    if use_pool and cache_key in _ASYNC_CLIENTS:
-        return _ASYNC_CLIENTS[cache_key]
+    if use_pool:
+        _reset_async_pool_if_stale()
+        cached = _ASYNC_CLIENTS.get(cache_key)
+        if cached is not None and not getattr(getattr(cached, "_client", None), "is_closed", False):
+            return cached
 
     kwargs: dict[str, Any] = {
         "api_key": resolved_key,
@@ -184,7 +216,7 @@ def create_openai_client(
 
 async def close_shared_openai_clients() -> None:
     """Close shared OpenAI HTTP connection pools gracefully on shutdown."""
-    global _SHARED_ASYNC_HTTP, _SHARED_SYNC_HTTP
+    global _SHARED_ASYNC_HTTP, _SHARED_ASYNC_LOOP, _SHARED_SYNC_HTTP
     _ASYNC_CLIENTS.clear()
     _SYNC_CLIENTS.clear()
 
@@ -194,6 +226,7 @@ async def close_shared_openai_clients() -> None:
         except Exception as exc:
             logger.debug("openai_async_http_close_failed", error=str(exc))
     _SHARED_ASYNC_HTTP = None
+    _SHARED_ASYNC_LOOP = None
 
     if _SHARED_SYNC_HTTP is not None and not _SHARED_SYNC_HTTP.is_closed:
         try:

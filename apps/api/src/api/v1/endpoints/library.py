@@ -1074,6 +1074,7 @@ async def stream_graph_chat(
     is_mock = isinstance(db, (Mock, MagicMock, AsyncMock)) or hasattr(db, "_mock_return_value")
 
     # 1. Ownership & existence validations
+    folder: FolderModel | None = None
     if request.folder_id is not None and not is_mock:
         folder_stmt = select(FolderModel).where(
             FolderModel.id == request.folder_id,
@@ -1149,6 +1150,20 @@ async def stream_graph_chat(
             await db.refresh(thread)
 
     effective_folder_id = request.folder_id if request.folder_id is not None else thread.folder_id
+    effective_folder_name: str | None = (
+        getattr(folder, "name", None) if folder is not None else None
+    )
+    if (
+        effective_folder_name is None
+        and effective_folder_id is not None
+        and not is_mock
+        and hasattr(db, "execute")
+    ):
+        fname_stmt = select(FolderModel.name).where(
+            FolderModel.id == effective_folder_id,
+            FolderModel.user_id == current_user.id,
+        )
+        effective_folder_name = (await db.execute(fname_stmt)).scalar_one_or_none()
 
     from api.services.chat_attachment_service import (
         ChatAttachmentService,
@@ -1217,6 +1232,11 @@ async def stream_graph_chat(
         agent_init_kwargs["ai_tracing"] = active_tracing
     agent = GraphAgent(**agent_init_kwargs)
     retry_directive = build_retry_system_directive(request.feedback_context)
+    if effective_folder_name:
+        folder_scope_note = f'[ACTIVE FOLDER SCOPE NAME: "{effective_folder_name}"]'
+        retry_directive = (
+            f"{retry_directive}\n\n{folder_scope_note}" if retry_directive else folder_scope_note
+        )
 
     async def sse_stream():
         # Emit event: thread first
@@ -1814,6 +1834,11 @@ async def stream_graph_chat(
                         phrase in buffered_content.lower()
                         for phrase in (
                             "no matching papers found",
+                            "no matching",
+                            "were not found",
+                            "not found in",
+                            "does not contain",
+                            "outside that folder",
                             "không tìm thấy",
                             "empty",
                             "insufficient",

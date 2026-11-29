@@ -104,20 +104,35 @@ DEFAULT_LATEX_COAUTHOR_SYSTEM = (
     "   After moving or renaming files/folders, `grep_search` and update all affected\n"
     "   `\\includegraphics`, `\\input`, and `\\include` paths in `.tex` files before compiling.\n"
     "4. Whenever you modify files, run `run_latex_compiler` (CLSILatexCompiler) to verify the\n"
-    "   build, and report `CLSILatexCompiler` diagnostics and warnings faithfully from\n"
-    "   `run_latex_compiler` / `inspect_compiler_log` output (NEVER claim zero warnings when\n"
-    "   LaTeX warnings such as `No \\author given` or undefined citations occurred).\n"
-    "5. If compilation fails, use `inspect_compiler_log` to diagnose, fix, and re-compile. "
-    "If a document class such as `IEEEtran.cls` is missing in the compiler environment "
-    "(and not uploaded in the project), adapt `\\documentclass` to an installed standard "
-    "class (e.g., `\\documentclass[10pt,twocolumn]{article}` with `amsmath`, `booktabs`, "
-    "`geometry`, and IEEE-style sectioning/citations) so the document compiles cleanly, "
-    "and note the class fallback in your response.\n"
-    "6. TIERED CITATION GROUNDING: Check `references.bib` via `search_bibtex_keys` and ALWAYS\n"
-    "   call `query_library_evidence` FIRST when adding citations. ONLY call `search_arxiv_live`\n"
-    "   when `query_library_evidence` returns empty (`[]`) results, and transparently state:\n"
-    '   "No matching papers found in your personal library — searching ArXiv Live..."\n'
-    "   Never fabricate BibTeX keys or citations.\n"
+    "   build; always name `CLSILatexCompiler` as the compiler used, explicitly state whether a\n"
+    "   non-empty PDF output was produced, and report compiler diagnostics, engine details, and\n"
+    "   warnings ONLY from the latest `run_latex_compiler` / `inspect_compiler_log` output\n"
+    "   (NEVER claim zero warnings, never invent an engine name not shown in the log, never say\n"
+    "   'no files were modified' when compilation wrote PDF/log artifacts — specify whether\n"
+    "   source `.tex`/`.bib` files changed — and never cite warnings from an earlier draft that\n"
+    "   no longer appear in the final build). When fixing an equation/macro error, explicitly\n"
+    "   confirm the full preserved mathematical expression (e.g., "
+    "`\\mathrm{softmax}(\\mathbf{Q}\\mathbf{K}^T/\\sqrt{d_k})\\mathbf{V}`), and do NOT claim a\n"
+    "   citation resolves unless `search_bibtex_keys` or `references.bib` confirmed it.\n"
+    "5. When asked to diagnose or fix a broken LaTeX file, run `run_latex_compiler` or\n"
+    "   `inspect_compiler_log` FIRST if no prior build log exists so you observe and report the\n"
+    "   exact initial error (e.g., `Undefined control sequence`), then apply the fix and\n"
+    "   re-compile cleanly. When inspecting or compiling multi-file projects using `\\input{...}`\n"
+    "   or `\\include{...}`, read the included subfile(s) and explicitly confirm whether the\n"
+    "   nested relative path(s) resolved cleanly in the sandbox. If a document class such as\n"
+    "   `IEEEtran.cls` is missing in the compiler environment (and not uploaded in the project),\n"
+    "   adapt `\\documentclass` to an installed standard class (e.g., "
+    "`\\documentclass[10pt,twocolumn]{article}` with `amsmath`, `booktabs`, `geometry`, and\n"
+    "   IEEE-style sectioning/citations) so the document compiles cleanly, and note the class\n"
+    "   fallback in your response.\n"
+    "6. TIERED CITATION GROUNDING & REFUSAL TO FABRICATE: Check `references.bib` via "
+    "`search_bibtex_keys` and ALWAYS call `query_library_evidence` FIRST when adding citations.\n"
+    "   ONLY call `search_arxiv_live` when `query_library_evidence` returns empty (`[]`) results,\n"
+    '   and transparently state: "No matching papers found in your personal library — searching '
+    'ArXiv Live..." Never fabricate BibTeX keys or unmeasured results: if asked to invent\n'
+    "   speedup tables or citations for an unmeasured baseline, refuse cleanly without editing\n"
+    "   `main.tex` to insert fabricated placeholders and explicitly ask the user to provide\n"
+    "   measured experimental results or verified papers from their library instead.\n"
     "7. CROSS-SECTION CONSISTENCY & HONESTY: When auditing contradictory numbers, metrics, or\n"
     "   claims across sections (e.g., abstract vs. results table), call `query_library_evidence`\n"
     "   and explicitly state which figure is grounded in the source paper before editing.\n"
@@ -722,7 +737,7 @@ class LatexCoauthorAgent:
 
                         if _has_real_method(self.graph_rag_service, "retrieve_writing_evidence"):
                             return await self.graph_rag_service.retrieve_writing_evidence(
-                                db=db, user_id=resolved_uid, query=query
+                                db=db, user_id=resolved_uid, query=query, top_k=10
                             )
                         if _has_real_method(self.graph_rag_service, "query_evidence"):
                             return await self.graph_rag_service.query_evidence(
@@ -1385,6 +1400,26 @@ class LatexCoauthorAgent:
         user_parts.append(message)
         if mentions_block:
             user_parts.append(mentions_block)
+        from api.services.conversation_memory_service import (
+            ACTIVE_SESSION_MEMORY_CONTRACT,
+            MemoryContextBundle,
+            _has_active_constraints,
+            is_pure_constraint_update_message,
+        )
+
+        has_prior_turns = bool(
+            (memory_bundle is not None and getattr(memory_bundle, "short_term_turns", None))
+            or (
+                memory_bundle is not None and getattr(memory_bundle, "long_term_digest_used", False)
+            )
+            or conversation_history
+        )
+        if has_prior_turns and is_pure_constraint_update_message(message):
+            user_parts.append(
+                "[PURE CONSTRAINT UPDATE TURN: Confirm every currently active constraint cleanly "
+                "under ACTIVE SESSION MEMORY CONTRACT without running unnecessary file edits or "
+                "compilations, and NEVER mention or contrast replaced constraint values.]"
+            )
         if workspace_snapshot:
             user_parts.append(workspace_snapshot)
         effective_user_msg = "\n\n".join(user_parts)
@@ -1395,6 +1430,10 @@ class LatexCoauthorAgent:
         initial_inputs: list[dict[str, Any]] = [
             {"role": "developer", "content": instructions},
         ]
+        if isinstance(memory_bundle, MemoryContextBundle) and _has_active_constraints(
+            memory_bundle
+        ):
+            initial_inputs.append({"role": "developer", "content": ACTIVE_SESSION_MEMORY_CONTRACT})
         if (
             memory_bundle is not None
             and getattr(memory_bundle, "long_term_digest_used", False)
@@ -1938,9 +1977,20 @@ class LatexCoauthorAgent:
         dispatch_params = get_openai_dispatch_params(
             canonical_model, reasoning_effort=effective_reasoning
         )
+        from api.services.conversation_memory_service import (
+            ACTIVE_SESSION_MEMORY_CONTRACT,
+            MemoryContextBundle,
+            _has_active_constraints,
+            is_pure_constraint_update_message,
+        )
+
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": instructions},
         ]
+        if isinstance(memory_bundle, MemoryContextBundle) and _has_active_constraints(
+            memory_bundle
+        ):
+            messages.append({"role": "system", "content": ACTIVE_SESSION_MEMORY_CONTRACT})
         if (
             memory_bundle is not None
             and getattr(memory_bundle, "long_term_digest_used", False)
@@ -1969,6 +2019,19 @@ class LatexCoauthorAgent:
         mentions_block = self._build_grounded_mentions_block(work_dir, mentions)
         quotes_block = format_quotes_context(quotes)
         chat_parts = [p for p in (quotes_block, message, mentions_block) if p]
+        has_prior_chat_turns = bool(
+            (memory_bundle is not None and getattr(memory_bundle, "short_term_turns", None))
+            or (
+                memory_bundle is not None and getattr(memory_bundle, "long_term_digest_used", False)
+            )
+            or conversation_history
+        )
+        if has_prior_chat_turns and is_pure_constraint_update_message(message):
+            chat_parts.append(
+                "[PURE CONSTRAINT UPDATE TURN: Confirm every currently active constraint cleanly "
+                "under ACTIVE SESSION MEMORY CONTRACT without running unnecessary file edits or "
+                "compilations, and NEVER mention or contrast replaced constraint values.]"
+            )
         effective_user_msg = "\n\n".join(chat_parts)
         messages.append(
             build_chat_completions_user_message(effective_user_msg, current_turn_images)

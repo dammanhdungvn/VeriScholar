@@ -1610,3 +1610,173 @@ def test_partial_suite_full_mode_writes_suite_artifact_without_clobbering_receip
     assert posted["forbidden_claim_violations"] == 0.0
     assert "overall_langfuse_audit_rate" not in posted
     assert "release_gate_passed" not in posted
+
+
+def test_case_id_filter_runs_only_selected_cases_and_isolates_artifacts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    from scripts.run_4ai_live_eval import CaseEvalResult, LangfuseAuditResult, LLMJudgeResult
+    from scripts.run_langfuse_release_gate import run_langfuse_release_gate
+
+    reports_dir = tmp_path / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    receipt_sentinel = {"sentinel": "keep-receipt", "gate_passed": True}
+    latest_json_sentinel = '{"sentinel": "keep-latest"}'
+    smoke_json_sentinel = '{"sentinel": "keep-smoke"}'
+    (reports_dir / "release_gate_receipt.json").write_text(
+        json.dumps(receipt_sentinel), encoding="utf-8"
+    )
+    (reports_dir / "latest_4ai_eval.json").write_text(latest_json_sentinel, encoding="utf-8")
+    (reports_dir / "smoke_4ai_eval.json").write_text(smoke_json_sentinel, encoding="utf-8")
+
+    class _FakeDatasetItem:
+        def __init__(self, item_id: str, ds_name: str, input_data: dict[str, object]) -> None:
+            self.id = item_id
+            self.dataset_name = ds_name
+            self.input = input_data
+            self.expected_output = {}
+            self.metadata = {}
+
+    class _FakeLangfuse:
+        def __init__(self) -> None:
+            self.datasets: dict[str, list[_FakeDatasetItem]] = {}
+            self.created_scores: list[dict[str, Any]] = []
+
+        def create_dataset(self, *, name: str, **kwargs: object) -> SimpleNamespace:
+            self.datasets.setdefault(name, [])
+            return SimpleNamespace(id=f"ds-{name}", name=name)
+
+        def create_dataset_item(
+            self,
+            *,
+            dataset_name: str,
+            id: str,
+            input: object = None,
+            status: str | None = None,
+            **kwargs: object,
+        ) -> SimpleNamespace:
+            if status != "ARCHIVED":
+                self.datasets.setdefault(dataset_name, []).append(
+                    _FakeDatasetItem(id, dataset_name, dict(input or {}))
+                )
+            return SimpleNamespace(id=id, dataset_name=dataset_name)
+
+        def get_dataset(self, name: str, **kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(
+                id=f"ds-{name}", name=name, items=list(self.datasets.get(name, []))
+            )
+
+        def run_experiment(
+            self,
+            *,
+            name: str,
+            run_name: str | None = None,
+            data: list[Any],
+            task: Any,
+            run_evaluators: list[Any] | None = None,
+            **kwargs: object,
+        ) -> SimpleNamespace:
+            async def _exec() -> list[SimpleNamespace]:
+                out = [
+                    SimpleNamespace(
+                        item=it,
+                        output=await task(item=it),
+                        evaluations=[],
+                        trace_id=f"tr-{it.id}",
+                        experiment_id=f"exp-{name}",
+                    )
+                    for it in data
+                ]
+                for reval in run_evaluators or []:
+                    rv = reval(item_results=out)
+                    if asyncio.iscoroutine(rv):
+                        await rv
+                return out
+
+            return SimpleNamespace(
+                name=name,
+                run_name=run_name,
+                item_results=asyncio.run(_exec()),
+                run_evaluations=[],
+                experiment_id=f"exp-{name}",
+            )
+
+        def create_score(self, **kwargs: object) -> None:
+            self.created_scores.append(dict(kwargs))
+
+        def flush(self) -> None:
+            return None
+
+    fake_lf = _FakeLangfuse()
+    fake_tracing = MagicMock()
+    fake_tracing.client = fake_lf
+    fake_tracing.flush = MagicMock()
+    executed_ids: list[str] = []
+
+    async def _fake_exec_single(
+        case: Any, **kwargs: object
+    ) -> tuple[CaseEvalResult, dict[str, Any] | None]:
+        executed_ids.append(case.id)
+        return (
+            CaseEvalResult(
+                case_id=case.id,
+                suite=case.suite,
+                workspace=case.workspace,
+                title=case.title,
+                model=case.model,
+                status="PASS",
+                judge=LLMJudgeResult(
+                    faithfulness=1.0,
+                    answer_relevance=1.0,
+                    memory_retention=None,
+                    verdict="PASS",
+                    rationale="OK.",
+                ),
+                langfuse_audit=LangfuseAuditResult(
+                    trace_id=f"tr-{case.id}",
+                    session_id=f"sess-{case.id}",
+                    passed=True,
+                    qc_verdict="PASS",
+                ),
+            ),
+            None,
+        )
+
+    monkeypatch.setattr(
+        "scripts.run_langfuse_release_gate.get_ai_tracing_service", lambda: fake_tracing
+    )
+    monkeypatch.setattr(
+        "scripts.run_langfuse_release_gate.create_async_openai_client",
+        lambda **kw: MagicMock(close=AsyncMock()),
+    )
+    monkeypatch.setattr(
+        "scripts.run_langfuse_release_gate.load_live_corpus_lookup",
+        AsyncMock(return_value=MagicMock()),
+    )
+    monkeypatch.setattr(
+        "scripts.run_langfuse_release_gate.execute_single_eval_case", _fake_exec_single
+    )
+
+    outcome = run_langfuse_release_gate(
+        mode="full",
+        suite="reading",
+        case_ids={"READ-5P-01", "READ-3P-01"},
+        reports_dir=reports_dir,
+        verify_langfuse=False,
+        sync_datasets=True,
+    )
+
+    assert set(executed_ids) == {"READ-3P-01", "READ-5P-01"}
+    assert outcome.report.total_checkpoints == 2
+    assert outcome.gate_passed is True
+    assert outcome.receipt_path is None
+    assert (reports_dir / "case_filter_4ai_eval.json").is_file()
+    assert (reports_dir / "case_filter_4ai_eval.md").is_file()
+    assert not (reports_dir / "suite_reading_4ai_eval.json").exists()
+    assert json.loads((reports_dir / "release_gate_receipt.json").read_text()) == receipt_sentinel
+    assert (reports_dir / "latest_4ai_eval.json").read_text() == latest_json_sentinel
+    assert (reports_dir / "smoke_4ai_eval.json").read_text() == smoke_json_sentinel
+    assert fake_lf.created_scores == []

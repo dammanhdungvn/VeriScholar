@@ -1891,7 +1891,7 @@ class DraftService:
                                 db=self.db,
                                 user_id=user_id,
                                 query=normalized_query or message,
-                                top_k=5,
+                                top_k=8,
                             )
                         except Exception as ret_exc:
                             logger.warning("writing_stage3_retrieval_failed", error=str(ret_exc))

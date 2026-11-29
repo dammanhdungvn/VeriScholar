@@ -35,7 +35,10 @@ for _path_entry in (REPO_ROOT, APPS_API_DIR, API_SRC, CORE_SRC):
 
 from api.db.session import engine  # noqa: E402
 from api.services.ai_tracing_service import get_ai_tracing_service  # noqa: E402
-from api.services.openai_client_factory import create_async_openai_client  # noqa: E402
+from api.services.openai_client_factory import (  # noqa: E402
+    close_shared_openai_clients,
+    create_async_openai_client,
+)
 from evals.dataset_loader import (  # noqa: E402
     ALLOWED_GPT6_MODELS,
     GoldenEvalCase,
@@ -715,8 +718,12 @@ def run_langfuse_release_gate(
     save_review_artifacts: bool = False,
     model_override: str | None = None,
     reports_dir: Path | None = None,
+    case_ids: set[str] | list[str] | tuple[str, ...] | None = None,
 ) -> ReleaseGateRunOutcome:
     """Execute golden evaluation via `Langfuse.run_experiment` and write scorecard/receipt."""
+    normalized_case_ids: set[str] = {
+        str(cid).strip() for cid in (case_ids or ()) if str(cid).strip()
+    }
     effective_verify_langfuse = (
         True if (verify_langfuse is None and mode == "full") else bool(verify_langfuse)
     )
@@ -756,7 +763,7 @@ def run_langfuse_release_gate(
         loop_id = id(asyncio.get_running_loop())
         jc = loop_judge_clients.get(loop_id)
         if jc is None:
-            jc = create_async_openai_client(timeout=90.0, max_retries=3)
+            jc = create_async_openai_client(timeout=90.0, max_retries=3, use_pool=False)
             loop_judge_clients[loop_id] = jc
         return jc
 
@@ -768,6 +775,10 @@ def run_langfuse_release_gate(
                 await jc.close()
             except Exception:
                 pass
+        try:
+            await close_shared_openai_clients()
+        except Exception:
+            pass
         try:
             await engine.dispose()
         except Exception:
@@ -790,6 +801,8 @@ def run_langfuse_release_gate(
         if suite_key == "memory":
             continue
         suite_cases = target_pack.by_suite(suite_key)
+        if normalized_case_ids:
+            suite_cases = [c for c in suite_cases if c.id in normalized_case_ids]
         if not suite_cases:
             continue
         cases_by_id: dict[str, GoldenEvalCase] = {c.id: c for c in suite_cases}
@@ -850,6 +863,7 @@ def run_langfuse_release_gate(
                 _make_suite_run_evaluator(
                     suite_key,
                     _cleanup_loop_resources,
+                    emit_scores=not bool(normalized_case_ids),
                     expected_total=len(suite_cases),
                     defer_canonical_scores=(mode == "full"),
                 )
@@ -862,7 +876,16 @@ def run_langfuse_release_gate(
             experiment_ids[suite_key] = str(exp_id)
 
     if "memory" in selected_suites and target_pack.memory_chains:
-        chains = target_pack.memory_chains
+        chains = [
+            ch
+            for ch in target_pack.memory_chains
+            if not normalized_case_ids
+            or ch.id in normalized_case_ids
+            or any(cp.id in normalized_case_ids for cp in ch.turns)
+        ]
+    else:
+        chains = []
+    if "memory" in selected_suites and chains:
         dataset_name = LANGFUSE_DATASET_NAMES["memory"]
         ds = lf_client.get_dataset(dataset_name, fetch_items_page_size=100)
         ds_items_by_id = {
@@ -943,7 +966,7 @@ def run_langfuse_release_gate(
                     "memory",
                     _cleanup_loop_resources,
                     override_outputs=mem_outputs if is_final_wave else None,
-                    emit_scores=is_final_wave,
+                    emit_scores=is_final_wave and not bool(normalized_case_ids),
                     expected_total=total_memory_checkpoints,
                     defer_canonical_scores=(mode == "full"),
                 )
@@ -1019,11 +1042,15 @@ def run_langfuse_release_gate(
     )
 
     suite_metrics = compute_suite_metrics(report)
-    eval_suites = REQUIRED_SUITES if suite == "all" else (suite,)
+    if normalized_case_ids:
+        executed_suites = tuple(dict.fromkeys(r.suite for r in ordered_results))
+        eval_suites = executed_suites or (REQUIRED_SUITES if suite == "all" else (suite,))
+    else:
+        eval_suites = REQUIRED_SUITES if suite == "all" else (suite,)
     gate_passed, failures = evaluate_release_thresholds(report, required_suites=eval_suites)
-    certifies_full_release = mode == "full" and suite == "all"
+    certifies_full_release = mode == "full" and suite == "all" and not normalized_case_ids
 
-    if mode == "full":
+    if mode == "full" and not normalized_case_ids:
         _publish_experiment_gate_scores(
             lf_client,
             experiment_ids=experiment_ids,
@@ -1033,7 +1060,14 @@ def run_langfuse_release_gate(
         )
 
     receipt_path: Path | None = None
-    if mode == "smoke":
+    if normalized_case_ids:
+        (out_dir / "case_filter_4ai_eval.json").write_text(
+            report.model_dump_json(indent=2), encoding="utf-8"
+        )
+        (out_dir / "case_filter_4ai_eval.md").write_text(
+            render_eval_report_markdown(report), encoding="utf-8"
+        )
+    elif mode == "smoke":
         (out_dir / "smoke_4ai_eval.json").write_text(
             report.model_dump_json(indent=2), encoding="utf-8"
         )
@@ -1176,11 +1210,25 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional output directory override for eval reports and release receipt.",
     )
+    parser.add_argument(
+        "--case-id",
+        action="append",
+        default=[],
+        help=(
+            "Optional comma-separated or repeated case IDs / memory chain IDs to filter execution."
+        ),
+    )
     args = parser.parse_args(argv)
     if args.model is not None and args.model not in ALLOWED_GPT6_MODELS:
         raise SystemExit(
             f"Unsupported model {args.model!r}. Allowed: {sorted(ALLOWED_GPT6_MODELS)}"
         )
+
+    parsed_case_ids: set[str] = set()
+    for raw in args.case_id or []:
+        for tok in str(raw).split(","):
+            if tok.strip():
+                parsed_case_ids.add(tok.strip())
 
     outcome = run_langfuse_release_gate(
         email=args.email,
@@ -1193,9 +1241,10 @@ def main(argv: list[str] | None = None) -> int:
         save_review_artifacts=bool(args.save_review_artifacts),
         model_override=args.model,
         reports_dir=Path(args.reports_dir) if args.reports_dir else None,
+        case_ids=parsed_case_ids or None,
     )
     _print_summary(outcome)
-    if outcome.mode == "full" and not outcome.gate_passed:
+    if (outcome.mode == "full" or parsed_case_ids) and not outcome.gate_passed:
         return 2
     return 0
 

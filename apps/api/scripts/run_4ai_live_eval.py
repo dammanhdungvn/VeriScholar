@@ -717,7 +717,7 @@ async def evaluate_with_llm_judge(
         judge_model = "gpt-6-luna"
 
     own_client = judge_client is None
-    client = judge_client or create_async_openai_client(timeout=90.0)
+    client = judge_client or create_async_openai_client(timeout=90.0, use_pool=False)
     tracing = ai_tracing or get_ai_tracing_service()
 
     try:
@@ -1227,7 +1227,21 @@ async def _run_reading_turn(
                         answer_tokens.append(str(tok))
                 elif ev_name == "citations":
                     if isinstance(ev_data.get("citations"), list):
-                        citations = ev_data["citations"]
+                        prev_by_id = {
+                            str(c.get("citation_id") or ""): c
+                            for c in citations
+                            if isinstance(c, dict) and c.get("citation_id")
+                        }
+                        merged_cits: list[dict[str, Any]] = []
+                        for c in ev_data["citations"]:
+                            if not isinstance(c, dict):
+                                continue
+                            cid_k = str(c.get("citation_id") or "")
+                            prev_c = prev_by_id.get(cid_k)
+                            if prev_c and prev_c.get("content") and not c.get("content"):
+                                c = {**c, "content": prev_c["content"]}
+                            merged_cits.append(c)
+                        citations = merged_cits
                 elif ev_name == "done":
                     done_payload = ev_data
                 elif ev_name == "error":
@@ -1271,11 +1285,28 @@ async def _run_reading_turn(
                 chunk_by_idx[(dkey, int(pg), int(cidx))] = str(cnt)
             chunks_by_page.setdefault((dkey, int(pg)), []).append(str(cnt))
 
+    cited_ids_in_answer = {f"cit_{m}" for m in re.findall(r"\[Cite:(\d+)", str(answer or ""))}
+    selected_citations: list[tuple[dict[str, Any], bool]] = []
+    uncited_budget = 12
+    for c in citations:
+        cid_str = str(c.get("citation_id") or "")
+        is_cited = cid_str in cited_ids_in_answer
+        if is_cited:
+            selected_citations.append((c, True))
+        elif uncited_budget > 0:
+            selected_citations.append((c, False))
+            uncited_budget -= 1
+
     ev_lines: list[str] = []
-    for c in citations[:48]:
+    for c, is_cited in selected_citations:
         raw_text = str(c.get("content") or "").strip()
         snip = str(c.get("snippet") or c.get("text_snippet") or "").strip()
-        if not raw_text:
+        is_full_page_visual = c.get("chunk_index") is None and (
+            c.get("bounding_boxes") == [[0.0, 0.0, 1.0, 1.0, c.get("page_number")]]
+            or c.get("bboxes") == [[0.0, 0.0, 1.0, 1.0, c.get("page_number")]]
+            or str(c.get("concept_name") or "").endswith("Chart")
+        )
+        if not raw_text and not is_full_page_visual:
             dkey = str(c.get("document_id") or "")
             pg_raw = c.get("page_number")
             cidx_raw = c.get("chunk_index")
@@ -1289,9 +1320,10 @@ async def _run_reading_turn(
                 if not raw_text and page_list:
                     raw_text = page_list[0]
         full_body = raw_text or snip
+        char_cap = 2000 if is_cited else 1200
         ev_lines.append(
             f"[{c.get('citation_id')}] ({c.get('document_title')}, p.{c.get('page_number')}): "
-            f"{full_body[:2500]}"
+            f"{full_body[:char_cap]}"
         )
 
     return {
@@ -1320,6 +1352,22 @@ async def _run_notes_turn(
     active_lesson_id: UUID | None = None,
     active_lesson: Any | None = None,
 ) -> dict[str, Any]:
+    # Snapshot ORM attributes before streaming so DB rollback on error cannot cause MissingGreenlet
+    pre_ev_parts: list[str] = []
+    for n_idx, note in enumerate(notes or [], start=1):
+        detached_flag = " [source_detached]" if getattr(note, "is_source_detached", False) else ""
+        pre_ev_parts.append(
+            f"[Layer 1 Note {n_idx} p.{note.page_number}{detached_flag}] "
+            f"Quote: {str(note.selected_text or '')} | "
+            f"Memo: {str(note.user_note or '')}"
+        )
+    if active_lesson is not None:
+        pre_ev_parts.append(
+            f"[Active Lesson: {getattr(active_lesson, 'title', '')} "
+            f"({getattr(active_lesson, 'format_type', 'custom')})]\n"
+            f"{str(getattr(active_lesson, 'markdown_content', '') or '')[:3000]}"
+        )
+
     req_tokens = set_request_tracing_context(f"eval-notes-{uuid4().hex[:8]}")
     t0 = time.perf_counter()
     answer_tokens: list[str] = []
@@ -1385,28 +1433,27 @@ async def _run_notes_turn(
         ).all()
         chunk_content_map = {str(cid): str(cnt or "") for cid, cnt in rows}
 
-    ev_parts: list[str] = []
-    for n_idx, note in enumerate(notes or [], start=1):
-        detached_flag = " [source_detached]" if getattr(note, "is_source_detached", False) else ""
-        ev_parts.append(
-            f"[Layer 1 Note {n_idx} p.{note.page_number}{detached_flag}] "
-            f"Quote: {str(note.selected_text or '')} | "
-            f"Memo: {str(note.user_note or '')}"
-        )
-    if active_lesson is not None:
-        ev_parts.append(
-            f"[Active Lesson: {getattr(active_lesson, 'title', '')} "
-            f"({getattr(active_lesson, 'format_type', 'custom')})]\n"
-            f"{str(getattr(active_lesson, 'markdown_content', '') or '')[:3000]}"
-        )
-    for a in attributions[:48]:
+    cited_note_indices = {int(m) for m in re.findall(r"\[(\d+)\]", str(answer or ""))}
+    ev_parts: list[str] = list(pre_ev_parts)
+    uncited_notes_budget = 12
+    for a in attributions:
+        idx_val = a.get("index")
+        try:
+            is_cited = int(idx_val) in cited_note_indices
+        except (TypeError, ValueError):
+            is_cited = False
+        if not is_cited:
+            if uncited_notes_budget <= 0:
+                continue
+            uncited_notes_budget -= 1
         cid_str = str(a.get("chunk_id") or "")
         full_chunk = str(
             a.get("content") or chunk_content_map.get(cid_str) or a.get("snippet") or ""
         )
+        char_cap = 1500 if is_cited else 1200
         ev_parts.append(
-            f"[{a.get('index')}] {a.get('document_title')} p.{a.get('page_number')}: "
-            f"{full_chunk[:2500]}"
+            f"[{idx_val}] {a.get('document_title')} p.{a.get('page_number')}: "
+            f"{full_chunk[:char_cap]}"
         )
     return {
         "answer": str(answer or ""),
@@ -1477,55 +1524,189 @@ async def _run_graph_turn(
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     answer = done_payload.get("answer") or "".join(answer_tokens).strip()
     obs_snippets: list[str] = []
-    for obs in observations[:8]:
+    seen_obs: set[str] = set()
+
+    def _add_obs(line: str) -> None:
+        if line and line not in seen_obs:
+            seen_obs.add(line)
+            obs_snippets.append(line)
+
+    node_title_by_id: dict[str, str] = {}
+    for obs in observations:
         res = obs.get("result")
         if isinstance(res, dict):
+            raw_nodes = res.get("nodes") or (res.get("subgraph") or {}).get("nodes") or []
+            for n in raw_nodes:
+                if isinstance(n, dict) and n.get("id") is not None:
+                    nid = str(n["id"])
+                    ntitle = str(
+                        n.get("name") or n.get("display_name") or n.get("canonical_name") or ""
+                    ).strip()
+                    if ntitle:
+                        node_title_by_id[nid] = ntitle
+
+    def _fmt_node_line(prefix: str, n: dict[str, Any]) -> str:
+        ntype = n.get("type") or n.get("node_type")
+        nname = n.get("name") or n.get("display_name") or n.get("canonical_name")
+        ndesc = str(n.get("description") or "").strip()
+        nmeta = n.get("metadata") if isinstance(n.get("metadata"), dict) else {}
+        meta_bits = ", ".join(
+            f"{k}={nmeta[k]}"
+            for k in ("value", "unit", "dataset", "metric_name", "year", "metrics")
+            if nmeta.get(k) is not None
+        )
+        if not meta_bits:
+            top_bits = ", ".join(f"{k}={n[k]}" for k in ("year", "metrics") if n.get(k) is not None)
+            meta_bits = top_bits
+        else:
+            extra = ", ".join(
+                f"{k}={n[k]}"
+                for k in ("year", "metrics")
+                if n.get(k) is not None and k not in nmeta
+            )
+            if extra:
+                meta_bits = f"{meta_bits}, {extra}"
+        detail = f" — {ndesc[:500]}" if ndesc else ""
+        if meta_bits:
+            detail = f"{detail} [{meta_bits}]"
+        return f"{prefix}({ntype}): {nname}{detail} | doc={n.get('document_id')}"
+
+    spotlight_obs: list[dict[str, Any]] = []
+    for obs in observations[:20]:
+        obs_name = str(obs.get("name") or "")
+        res = obs.get("result")
+        if isinstance(res, dict):
+            if obs_name in ("search_arxiv_live", "search_academic_web_arxiv", "search_arxiv"):
+                q_str = res.get("query") or ""
+                cnt = res.get("count")
+                papers_list = res.get("papers") or []
+                paper_titles = [
+                    f"{p.get('title')} (arXiv:{p.get('arxiv_id')})"
+                    for p in papers_list[:5]
+                    if isinstance(p, dict)
+                ]
+                err_str = f" error={res.get('error')}" if res.get("error") else ""
+                _add_obs(
+                    f"Tool({obs_name}): query={q_str!r}, count={cnt}, "
+                    f"papers={paper_titles}{err_str}"
+                )
+            elif obs_name == "spotlight_canvas_subgraph":
+                spotlight_obs.append(res)
             nodes = res.get("nodes") or (res.get("subgraph") or {}).get("nodes") or []
-            for n in nodes[:10]:
-                if isinstance(n, dict):
-                    ntype = n.get("type") or n.get("node_type")
-                    nname = n.get("name") or n.get("display_name") or n.get("canonical_name")
-                    ndesc = str(n.get("description") or "").strip()
-                    nmeta = n.get("metadata") if isinstance(n.get("metadata"), dict) else {}
-                    meta_bits = ", ".join(
-                        f"{k}={nmeta[k]}"
-                        for k in ("value", "unit", "dataset", "metric_name")
-                        if nmeta.get(k) is not None
-                    )
-                    detail = (
-                        f" — {ndesc[:500]}" if ndesc else (f" [{meta_bits}]" if meta_bits else "")
-                    )
-                    obs_snippets.append(
-                        f"Node({ntype}): {nname}{detail} | doc={n.get('document_id')}"
-                    )
+            # Prioritize MetricResult/Paper/Formula nodes so metric records aren't truncated out
+            prioritized_nodes = sorted(
+                [n for n in nodes if isinstance(n, dict)],
+                key=lambda n: (
+                    0
+                    if (n.get("type") or n.get("node_type"))
+                    in ("MetricResult", "Paper", "Formula", "Method", "Concept")
+                    else 1
+                ),
+            )
+            for n in prioritized_nodes[:25]:
+                _add_obs(_fmt_node_line("Node", n))
             edges = res.get("edges") or (res.get("subgraph") or {}).get("edges") or []
             for edge in edges[:12]:
                 if isinstance(edge, dict) and edge.get("source_name") and edge.get("target_name"):
                     src_n = edge["source_name"]
                     tgt_n = edge["target_name"]
-                    obs_snippets.append(f"Edge: {src_n} --[{edge.get('type')}]--> {tgt_n}")
+                    _add_obs(f"Edge: {src_n} --[{edge.get('type')}]--> {tgt_n}")
             evs = res.get("evidence_chunks") or (res.get("subgraph") or {}).get("evidence") or []
-            for ev in evs[:12]:
+            for ev in evs[:24]:
                 if isinstance(ev, dict):
                     ctext = str(
                         ev.get("chunk_text") or ev.get("content") or ev.get("excerpt") or ""
                     )
                     if ctext:
                         dtitle = ev.get("document_title") or ev.get("document_id") or ""
-                        obs_snippets.append(f"Chunk ({dtitle}): {ctext[:2500]}")
-            for f_item in (res.get("formulas") or [])[:6]:
+                        pg = ev.get("page_number")
+                        pg_sfx = f" p.{pg}" if pg is not None else ""
+                        _add_obs(f"Chunk ({dtitle}{pg_sfx}): {ctext[:2500]}")
+            for p_item in (res.get("papers") or [])[:15]:
+                if isinstance(p_item, dict):
+                    ptitle = str(p_item.get("title") or p_item.get("name") or "").strip()
+                    for id_key in ("id", "node_id", "document_id", "paper_id"):
+                        pid = p_item.get(id_key)
+                        if pid is not None and ptitle:
+                            node_title_by_id.setdefault(str(pid), ptitle)
+                    if ptitle:
+                        _add_obs(
+                            f"PaperNode: {ptitle} [year={p_item.get('year')}, "
+                            f"formulas={p_item.get('matched_formulas')}] "
+                            f"| doc={p_item.get('document_id')}"
+                        )
+            for f_item in (res.get("formulas") or [])[:10]:
                 if isinstance(f_item, dict):
-                    obs_snippets.append(
+                    _add_obs(
                         f"Formula ({f_item.get('document_title') or ''}): "
                         f"{str(f_item.get('latex') or f_item.get('content') or '')[:600]}"
                     )
-    for attr in attributions[:16]:
+    # Always hydrate Stage-3 pre-retrieval context because library.py passes stage3_nodes
+    # and stage3_evidence into GraphAgent even when GraphAgent also invokes a tool later.
+    try:
+        stage3_rag = GraphRAGService(embedding_service=get_embedding_service())
+        stage3_res = await stage3_rag.query_graph(
+            db=db,
+            user_id=user.id,
+            query=prompt,
+            mode="hybrid",
+            folder_id=folder_id,
+            top_k=8,
+            synthesize=False,
+        )
+        sub = (stage3_res.get("subgraph") if isinstance(stage3_res, dict) else {}) or {}
+        s3_nodes = sorted(
+            [n for n in (sub.get("nodes") or []) if isinstance(n, dict)],
+            key=lambda n: (
+                0
+                if (n.get("type") or n.get("node_type"))
+                in ("MetricResult", "Paper", "Formula", "Method", "Concept")
+                else 1
+            ),
+        )
+        for n in s3_nodes[:25]:
+            if n.get("id") is not None:
+                nid = str(n["id"])
+                ntitle = str(
+                    n.get("name") or n.get("display_name") or n.get("canonical_name") or ""
+                ).strip()
+                if ntitle and nid not in node_title_by_id:
+                    node_title_by_id[nid] = ntitle
+            _add_obs(_fmt_node_line("Stage3Node", n))
+        s3_evs = list(
+            (stage3_res.get("evidence_chunks") if isinstance(stage3_res, dict) else None)
+            or sub.get("evidence")
+            or []
+        )
+        for ev in s3_evs[:24]:
+            if isinstance(ev, dict):
+                ctext = str(ev.get("chunk_text") or ev.get("content") or ev.get("excerpt") or "")
+                if ctext:
+                    dtitle = ev.get("document_title") or ev.get("document_id") or ""
+                    pg = ev.get("page_number")
+                    pg_sfx = f" p.{pg}" if pg is not None else ""
+                    _add_obs(f"Stage3Chunk ({dtitle}{pg_sfx}): {ctext[:2500]}")
+    except Exception:
+        pass
+    for res in spotlight_obs:
+        spot_ids = [str(x) for x in (res.get("node_ids") or [])]
+        spot_labels = [
+            f"{nid} ({node_title_by_id[nid]})" if nid in node_title_by_id else nid
+            for nid in spot_ids
+        ]
+        _add_obs(
+            f"Tool(spotlight_canvas_subgraph): status={res.get('status')}, "
+            f"spotlighted={res.get('spotlighted')}, "
+            f"node_ids={res.get('node_ids')}, node_labels={spot_labels}, "
+            f"edge_ids={res.get('edge_ids')}"
+        )
+    for attr in attributions[:24]:
         if isinstance(attr, dict):
             snip = str(attr.get("content") or attr.get("snippet") or "")
             if snip:
                 doc_lbl = attr.get("document_title")
                 pg_lbl = attr.get("page_number")
-                obs_snippets.append(f"Attribution ({doc_lbl} p.{pg_lbl}): {snip[:1500]}")
+                _add_obs(f"Attribution ({doc_lbl} p.{pg_lbl}): {snip[:1500]}")
     return {
         "answer": str(answer or ""),
         "citations": attributions,
@@ -1534,7 +1715,7 @@ async def _run_graph_turn(
         "trace_id": trace_id,
         "session_id": str(thread_id),
         "retrieval_count": len(attributions) + len(obs_snippets),
-        "evidence_summary": "\n".join(obs_snippets[:48]),
+        "evidence_summary": "\n".join(obs_snippets[:160]),
         "latency_ms": latency_ms,
     }
 
@@ -1601,7 +1782,14 @@ async def _run_writing_turn(
 
     req_tokens = set_request_tracing_context(f"eval-write-{uuid4().hex[:8]}")
     t0 = time.perf_counter()
-    svc = DraftService(db=db, ai_tracing=ai_tracing)
+    svc = DraftService(
+        db=db,
+        graph_rag_service=GraphRAGService(
+            embedding_service=get_embedding_service(),
+            ai_tracing=ai_tracing,
+        ),
+        ai_tracing=ai_tracing,
+    )
     final_answer = ""
     final_main_tex = before_main_tex
     final_bib = before_bib
@@ -1644,16 +1832,31 @@ async def _run_writing_turn(
                     compile_passed = bool(obs_res.get("success"))
                     diags = obs_res.get("diagnostics") or []
                     logs_txt = str(obs_res.get("logs") or obs_res.get("log") or "")
+                    logs_head = logs_txt[:350]
+                    logs_tail = logs_txt[-900:] if len(logs_txt) > 350 else ""
                     compiler_diagnostics.append(
                         f"run_latex_compiler(success={compile_passed}): "
-                        f"diags={diags[:8]} logs={logs_txt[-800:]}"
+                        f"diags={diags[:8]} logs_head={logs_head} logs_tail={logs_tail}"
                     )
                 elif obs_name == "inspect_compiler_log" and isinstance(obs_res, dict):
+                    tot_err = obs_res.get("total_errors")
+                    tot_warn = obs_res.get("total_warnings")
+                    log_excerpt = str(obs_res.get("log") or obs_res.get("logs") or "")[:500]
                     compiler_diagnostics.append(
-                        f"inspect_compiler_log: diags={(obs_res.get('diagnostics') or [])[:8]}"
+                        f"inspect_compiler_log(total_errors={tot_err}, total_warnings={tot_warn}): "
+                        f"diags={(obs_res.get('diagnostics') or [])[:8]} log={log_excerpt}"
                     )
+                elif obs_name == "read_file" and isinstance(obs_res, dict):
+                    if obs_res.get("success"):
+                        rpath = obs_res.get("path") or ""
+                        rcontent = str(obs_res.get("content") or "")
+                        if rpath and rpath not in ("main.tex", "references.bib"):
+                            subfile_contents[str(rpath)] = rcontent
+                        library_evidence.append(
+                            f"read_file({rpath!r}, lines={obs_res.get('total_lines')})"
+                        )
                 elif obs_name == "query_library_evidence" and isinstance(obs_res, dict):
-                    for ev_item in (obs_res.get("evidence") or [])[:6]:
+                    for ev_item in (obs_res.get("evidence") or [])[:8]:
                         if isinstance(ev_item, dict):
                             txt = str(
                                 ev_item.get("content")
@@ -1669,6 +1872,22 @@ async def _run_writing_turn(
                     entries = obs_res.get("entries") or obs_res.get("keys") or []
                     if entries:
                         library_evidence.append(f"search_bibtex_keys: {str(entries)[:800]}")
+                elif obs_name == "search_arxiv_live" and isinstance(obs_res, dict):
+                    q_str = obs_res.get("query") or ""
+                    cnt = obs_res.get("count")
+                    papers_list = obs_res.get("papers") or []
+                    paper_briefs = [
+                        {
+                            "title": p.get("title"),
+                            "arxiv_id": p.get("arxiv_id"),
+                            "bibtex_key": p.get("bibtex_key"),
+                        }
+                        for p in papers_list[:5]
+                        if isinstance(p, dict)
+                    ]
+                    library_evidence.append(
+                        f"search_arxiv_live(query={q_str!r}, count={cnt}): {paper_briefs}"
+                    )
             elif ev_type == "compile_attempt":
                 compile_attempts = int(ev_data.get("attempt", compile_attempts + 1))
                 compile_passed = bool(ev_data.get("success"))
@@ -1934,7 +2153,7 @@ async def run_live_evaluation(
     """Execute Tier-2 live evaluation across selected suites and write MD + JSON scorecards."""
     pack = load_golden_suites(suite)
     ai_tracing = get_ai_tracing_service()
-    judge_client = create_async_openai_client(timeout=90.0, max_retries=3)
+    judge_client = create_async_openai_client(timeout=90.0, max_retries=3, use_pool=False)
     results: list[CaseEvalResult] = []
     pending_audits: list[tuple[int, dict[str, Any]]] = []
 
