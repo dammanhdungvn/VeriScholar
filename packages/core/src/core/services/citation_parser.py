@@ -13,8 +13,8 @@ from core.domain.exceptions import DomainError
 
 MAX_SESSION_DOCUMENTS: int = 5
 _SECTION_NUM_PREFIX_RE = re.compile(r"^\d+(?:\.\d+)*\.?\s+")
-_CITE_TAG_RE = re.compile(r"\[Cite:(\d+)(?:\|([^\]]+))?\]", re.IGNORECASE)
-_MARKER_RE = re.compile(r"\[\[?cite:(\d+)(?:\|[^\]]+)?\]\]?", re.IGNORECASE)
+_CITE_TAG_RE = re.compile(r"\[Cite:(\d+)(?:\\?\|([^\]]+))?\]", re.IGNORECASE)
+_MARKER_RE = re.compile(r"\[\[?cite:(\d+)(?:\\?\|[^\]]+)?\]\]?", re.IGNORECASE)
 
 
 class SessionTabLimitExceededError(DomainError):

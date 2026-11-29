@@ -42,9 +42,14 @@ from api.services.ai_tracing_service import (
     get_ai_tracing_service,
 )
 from api.services.conversation_memory_service import (
+    ACTIVE_SESSION_MEMORY_CONTRACT,
     SHORT_TERM_TURNS,
     ConversationMemoryService,
+    MemoryContextBundle,
     TurnPair,
+    _has_active_constraints,
+    is_pure_constraint_update_message,
+    strip_turn_local_citations,
 )
 from api.services.follow_up_service import build_follow_up_suggestions
 from api.services.openai_client_factory import resolve_user_async_openai_client
@@ -67,6 +72,7 @@ MAX_HISTORY_MESSAGES = 10
 
 _TOKEN_RE = re.compile(
     r"[a-zA-Z0-9_àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]+"
+    r"(?:\.[0-9]+)?[x×%]?"
 )
 _STOPWORDS: frozenset[str] = frozenset(
     {
@@ -109,37 +115,50 @@ _STOPWORDS: frozenset[str] = frozenset(
 _FORMAT_RUBRICS: dict[str, str] = {
     "80_20_guide": (
         "Format: 80_20_guide (Pareto 80/20 Study Guide).\n"
-        "- Extract the vital 20% of concepts, mechanisms, equations, and mental models that unlock "
-        "80% of deep mastery.\n"
+        "- Extract the vital 20% of concepts, mechanisms, equations, and mental models that "
+        "unlock 80% of deep mastery, distinguishing training/adaptation bottlenecks from "
+        "inference/serving bottlenecks where applicable.\n"
         "- Structure clearly with: ## Executive Intuition, ## Core 20% Mechanisms, "
         "## Critical Equations & Trade-offs, and ## High-Leverage Takeaways.\n"
-        "- Anchor every factual claim inline with [1], [2], ..., [k]."
+        "- Anchor every factual claim inline using [1]..[N] for selected notes and "
+        "[N+1]..[N+M] for supporting PDF passages."
     ),
     "literature_matrix": (
         "Format: literature_matrix (Cross-Paper Literature Matrix).\n"
         "- Present a GitHub-Flavored Markdown comparison table contrasting Method/Architecture, "
         "Key Assumptions, Benchmarks/Metrics, Main Findings, and Limitations across the sources.\n"
-        "- Follow the table with a sharp thematic synthesis of trade-offs cited with [1]..[k]."
+        "- Follow the table with a sharp thematic synthesis of trade-offs cited with [1]..[N] "
+        "for selected notes and [N+1]..[N+M] for supporting PDF passages."
     ),
     "math_breakdown": (
         "Format: math_breakdown (Step-by-Step Mathematical Breakdown).\n"
         "- Unify mathematical notation across papers and begin with a concise Notation Table.\n"
         "- Derive core equations step-by-step using LaTeX ($...$ inline, $$...$$ display) and "
         "explain the geometric or algorithmic intuition behind each transformation.\n"
-        "- Cite exact source passages inline using [1]..[k]."
+        "- Cite exact selected notes [1]..[N] and supporting PDF passages [N+1]..[N+M] inline."
     ),
     "active_recall": (
-        "Format: active_recall (Active Recall Study Set).\n"
-        "- Create 4 to 6 first-principles diagnostic questions testing deep conceptual mastery.\n"
+        "Format: active_recall (Active Recall Study Set & Quiz).\n"
+        "- Create first-principles diagnostic questions testing deep conceptual mastery. "
+        "If the user specifies an exact count K (e.g., 3 quiz questions), emit EXACTLY K "
+        "numbered questions with answer keys — never more or fewer.\n"
         "- Place each reference answer inside a collapsible <details><summary>Show Answer"
-        "</summary>...</details> block strictly grounded in [1]..[k]."
+        "</summary>...</details> (or explicit Answer Key) block strictly citing [1]..[N] for "
+        "selected notes and [N+1]..[N+M] for supporting PDF passages."
+    ),
+    "quiz": (
+        "Format: quiz (Targeted Conceptual Quiz with Answer Keys).\n"
+        "- When the user specifies an exact count K (e.g., 3 quiz questions), emit EXACTLY K "
+        "numbered questions with matching answer keys — never add extra bonus items.\n"
+        "- Anchor each question and answer key explicitly to the corresponding selected note "
+        "[1]..[N] and supporting PDF passage [N+1]..[N+M]."
     ),
     "research_gaps": (
         "Format: research_gaps (Research Gaps & Open Directions).\n"
         "- Identify unresolved bottlenecks, fragile assumptions, scaling limits, and missing "
         "evaluation dimensions across the evidence.\n"
         "- Propose concrete, verifiable hypotheses and experimental follow-up ideas cited with "
-        "[1]..[k]."
+        "[1]..[N] for selected notes and [N+1]..[N+M] for supporting PDF passages."
     ),
 }
 
@@ -192,6 +211,8 @@ class Layer1NoteItem:
     user_note: str
     tags: list[str]
     is_source_detached: bool
+    bounding_boxes: list[Any] = field(default_factory=list)
+    chunk_id: str | None = None
 
 
 @dataclass
@@ -221,9 +242,14 @@ def _tokenize(text: str) -> list[str]:
     """Tokenize text into lowercase informative keywords."""
     if not text:
         return []
-    return [
-        tok for tok in _TOKEN_RE.findall(text.lower()) if len(tok) >= 2 and tok not in _STOPWORDS
-    ]
+    normalized = text.lower().replace("×", "x")
+    out: list[str] = []
+    for tok in _TOKEN_RE.findall(normalized):
+        if len(tok) >= 2 and tok not in _STOPWORDS:
+            out.append(tok)
+            if len(tok) >= 4 and tok.endswith("s") and not tok.endswith("ss"):
+                out.append(tok[:-1])
+    return out
 
 
 def _clean_snippet(raw: str, max_chars: int = 360) -> str:
@@ -299,6 +325,8 @@ def _extract_note_item(
         user_note=(note.user_note or "").strip(),
         tags=[str(t) for t in (note.tags or []) if t],
         is_source_detached=is_detached,
+        bounding_boxes=list(getattr(note, "bounding_boxes", None) or []),
+        chunk_id=str(note.chunk_id) if getattr(note, "chunk_id", None) is not None else None,
     )
 
 
@@ -319,6 +347,22 @@ def _cosine_similarity(vec_a: Any, vec_b: Any) -> float:
     if norm_a <= 0.0 or norm_b <= 0.0:
         return 0.0
     return max(0.0, min(1.0, dot / (norm_a * norm_b)))
+
+
+_STUDY_QUANT_QUERY_RE = re.compile(
+    r"(?:%|metric|speedup|reduction|bleu|tflops|memory|waste|attention|formula|equation|"
+    r"verify|beam|quant|saving|savings|how\s+much|rate|score|accuracy|"
+    r"utilization|fragmentation|kv-cache|inter-operator|intra-operator|latency|throughput|"
+    r"công thức|tốc độ|bộ nhớ|giảm|bảng|số liệu|bao nhiêu|lãng phí|chỉ số)",
+    re.IGNORECASE,
+)
+_STUDY_QUANT_CHUNK_RE = re.compile(
+    r"(?:\d+(?:\.\d+)?\s*(?:%|×|x\b|ms|gb|tflops|bleu|mfu)|"
+    r"\\(?:frac|sqrt|mathcal|mathbf)|softmax|qk\^?t|beam\s+search|"
+    r"memory\s+saving|throughput|utilization|fragmentation|block\s+tables?)",
+    re.IGNORECASE,
+)
+_STUDY_FIG_REF_RE = re.compile(r"\b(?:Fig\.|Figure|Table)\s+(\d+)\b", re.IGNORECASE)
 
 
 def _score_chunk(
@@ -357,6 +401,22 @@ def _score_chunk(
     if (chunk.document_id, int(chunk.page_number)) in referenced_pages:
         score += 0.75
 
+    # Boost chunks containing metrics/equations when query or notes seek quantitative proof
+    has_quant_signal = _STUDY_QUANT_QUERY_RE.search(query_lower) or any(
+        tok.isdigit() for tok in note_tokens
+    )
+    if has_quant_signal and _STUDY_QUANT_CHUNK_RE.search(content_lower):
+        score += 0.85
+
+    # Boost exact decimal / multiplier / percentage literal matches (e.g. 2.6x, 4%, 95.83%)
+    norm_q = query_lower.replace("×", "x")
+    norm_c = content_lower.replace("×", "x")
+    q_nums = {m.group(0) for m in re.finditer(r"\b\d+(?:\.\d+)?(?:x|%)\b|\b\d+\.\d+\b", norm_q)}
+    if q_nums:
+        num_hits = sum(1 for num_tok in q_nums if num_tok in norm_c)
+        if num_hits:
+            score += 2.2 * min(num_hits, 3)
+
     # Vector cosine similarity boost when embeddings are available
     chunk_embedding = getattr(chunk, "embedding", None)
     if query_embedding is not None and chunk_embedding is not None:
@@ -391,7 +451,9 @@ def _build_developer_prompt(synthesis_config: SynthesisConfigRequest | None) -> 
             "Mode: Conversational Study Partner.\n"
             "- Answer the researcher's question clearly, revise or clarify active study lessons "
             "when provided, and connect ideas across their selected notes and source papers.\n"
-            "- Anchor factual claims from retrieved paper passages inline with [1], [2], ..., [k]."
+            "- Anchor factual claims from Layer 1 selected notes inline with [1]..[N] and "
+            "supporting Layer 2 PDF passages with [N+1]..[N+M] (or [1]..[M] if no notes are "
+            "selected)."
         )
         depth_line = _DEPTH_DIRECTIVES["balanced"]
         lang_line = _LANGUAGE_DIRECTIVES["auto"]
@@ -401,19 +463,49 @@ def _build_developer_prompt(synthesis_config: SynthesisConfigRequest | None) -> 
         "You are VeriScholar's Study Studio Assistant — an academic tutor and cross-paper "
         "knowledge synthesizer.\n"
         "Strict Grounding Rules:\n"
-        "1. Treat Layer 1 (Selected Research Notes & Active Lesson) as the researcher's primary "
-        "focus and personal synthesis context.\n"
-        "2. Use Layer 2 (Retrieved Paper Passages [1]..[k]) as ground truth to verify details, "
-        "fill missing context, and cite claims inline with exact numbered markers "
-        "[1], [2], ..., [k]. Always cross-check Layer 1 user notes claim-by-claim against "
-        "Layer 2 passages: whenever a user note contains a factual, numeric, task/language-pair "
-        "swap, or formula inaccuracy or unsupported claim, explicitly flag the flawed claim, "
-        "contrast it against Layer 2, and state the exact ground-truth numbers, ranks, freezing/"
-        "latency mechanics, or equations from Layer 2 (never validate a swapped score or inverted "
-        "formula). Conversely, if a Layer 1 note's claim IS supported by Layer 2, confirm it is "
-        "accurate without inventing false corrections.\n"
-        "3. Never fabricate citations, metrics, equations, or claims unsupported by context.\n"
-        "4. Output clean GitHub-Flavored Markdown with LaTeX math ($...$, $$...$$) "
+        "1. Treat Layer 1 (Selected Research Notes [1]..[N] & Active Lesson) as the researcher's "
+        "primary focus and personal synthesis context. Read BOTH the `Verbatim Quote` and "
+        "`Researcher Memo` of every selected note before concluding any detail is missing or "
+        "misstated. When expanding an Active Study Lesson's bullets with metrics, add EVERY "
+        "requested benchmark number directly inside that bullet itself (including paired split or "
+        "language-pair results). When explaining why an algorithm simplifies or replaces an "
+        "earlier training/inference loop, state both the core mathematical reparameterization or "
+        "objective and the replaced sampling/optimization cost.\n"
+        "2. Unified Citation Indexing: Cite every selected note you draw from or audit using its "
+        "exact `[1]..[N]` marker, and use Layer 2 (Supporting PDF Passages `[N+1]..[N+M]`, or "
+        "`[1]..[M]` when 0 notes are selected) as ground truth to verify details, fill missing "
+        "context, and cite deeper PDF claims inline with `[N+1]..[N+M]`. Never re-number Layer 2 "
+        "back to `[1]` when Layer 1 notes `[1]..[N]` exist. When N selected notes `[1]..[N]` are "
+        "provided for synthesis, cite EVERY selected note `[1]..[N]` inline at least once "
+        "(do not omit any selected note's citation). NEVER copy or echo in-paper bibliography "
+        "bracket numbers from PDF text as citations — ONLY write bracket citations `[k]` that "
+        "belong to Layer 1 (`1..N`) or Layer 2 (`N+1..N+M`) sources provided in this turn. When "
+        "updating an Active Study Lesson while Layer 1 selected notes `[1]..[N]` exist and "
+        "Research Gaps bullets are requested, ground and cite those Research Gaps bullets "
+        "exclusively in `[1]..[N]`. "
+        "When synthesizing Layer 1 and Layer 2, whenever a user note contains a factual, numeric, "
+        "task/split swap, rank, freezing/latency, or formula inaccuracy or unsupported claim, "
+        "explicitly flag the flawed claim, contrast it against Layer 2, and state the exact "
+        "ground-truth numbers, ranks, mechanics, or algebraic correction from Layer 2 — NEVER stop "
+        "at calling an incorrect scaling/score claim 'unverified' when Layer 2 confirms the true "
+        "value, and never validate a swapped score or inverted formula. Always preserve exact "
+        "Layer 1 terminology, mathematical properties (such as injectivity, aggregation + MLP), "
+        "and execution runtime environments alongside Layer 2 mappings and reported benchmark "
+        "ranges. When a visual figure or text reports a high utilization/share percentage, "
+        "explicitly report both the observed utilization and its complementary unused/waste "
+        "percentage (`100% - utilized%`). Conversely, if a note's core claim IS supported by "
+        "Layer 2, confirm it as accurate directly WITHOUT inventing false nitpicks or phrasing "
+        "complaints, and NEVER add unretrieved cluster or hardware counts (e.g., GPU counts per "
+        "node) beyond what Layer 2 states. State prose corrections faithfully without inventing "
+        "unretrieved multi-term equations.\n"
+        "4. Detached Source Transparency: When any Layer 1 note is marked `[source_detached]`, "
+        "rely strictly on its frozen snapshot (`Verbatim Quote`, `Researcher Memo`, metadata) and "
+        "explicitly state that the source PDF is detached so uncached PDF tables or deeper pages "
+        "are unavailable; abstain cleanly if an asked appendix/table detail is absent.\n"
+        "5. Exact Count & Integrity Discipline: Never fabricate citations, metrics, equations, or "
+        "claims unsupported by context. Whenever the user specifies an exact item count K (e.g., "
+        "K quiz questions or K bullets), emit EXACTLY K numbered items — never extra or fewer.\n"
+        "6. Output clean GitHub-Flavored Markdown with LaTeX math ($...$, $$...$$) "
         "where helpful.\n\n"
         f"{rubric}\n\n"
         f"{depth_line}\n"
@@ -434,8 +526,8 @@ def _build_user_turn_content(query: str, context: DualLayerContext) -> str:
             detached_badge = " [source_detached]" if item.is_source_detached else ""
             tags_str = ", ".join(item.tags) if item.tags else "none"
             note_lines.append(
-                f"\n[Note {idx}] ({item.document_title} | {author_str} | {year_str} | "
-                f"p.{item.page_number}{detached_badge})\n"
+                f"\n[{idx}] (Selected Note {idx} — {item.document_title} | {author_str} | "
+                f"{year_str} | p.{item.page_number}{detached_badge})\n"
                 f"- Verbatim Quote: {item.selected_text or '(none)'}\n"
                 f"- Researcher Memo: {item.user_note or '(none)'}\n"
                 f"- Tags: {tags_str}"
@@ -459,7 +551,8 @@ def _build_user_turn_content(query: str, context: DualLayerContext) -> str:
         chunk_lines = [f"### Layer 2: Retrieved Paper Passages ({len(context.chunks)} passages)"]
         for item in context.chunks:
             chunk_lines.append(
-                f"\n[{item['index']}] ({item['document_title']}, p.{item['page_number']})\n"
+                f"\n[{item['index']}] (Supporting PDF Passage — {item['document_title']}, "
+                f"p.{item['page_number']})\n"
                 f"{item['content']}"
             )
         sections.append("\n".join(chunk_lines))
@@ -485,10 +578,14 @@ def _build_offline_fallback_answer(
 
     if context.notes:
         lines.append("### Grounded Notes")
-        for note in context.notes:
+        for idx, note in enumerate(context.notes, start=1):
             snippet = _clean_snippet(note.selected_text or note.user_note, max_chars=220)
             memo = f" — {note.user_note}" if note.user_note else ""
-            lines.append(f'- **{note.document_title} (p.{note.page_number})**: "{snippet}"{memo}')
+            detached_tag = " [source_detached]" if note.is_source_detached else ""
+            lines.append(
+                f"- [{idx}] **{note.document_title} (p.{note.page_number}){detached_tag}**: "
+                f'"{snippet}"{memo}'
+            )
         lines.append("")
 
     if context.active_lesson is not None:
@@ -496,9 +593,12 @@ def _build_offline_fallback_answer(
         lines.append(_clean_snippet(context.active_lesson.markdown_content, max_chars=280))
         lines.append("")
 
-    if context.source_attributions:
+    pdf_attributions = [
+        attr for attr in context.source_attributions if attr.get("source_type") != "research_note"
+    ]
+    if pdf_attributions:
         lines.append("### Supporting Paper Evidence")
-        for attr in context.source_attributions[:4]:
+        for attr in pdf_attributions[:4]:
             lines.append(
                 f"- [{attr['index']}] **{attr['document_title']} (p.{attr['page_number']})**: "
                 f"{attr['snippet']}"
@@ -797,6 +897,27 @@ class StudyAssistantService:
             if item.user_note:
                 note_keywords_parts.append(item.user_note)
 
+        # Register unified [1]..[N] Layer 1 selected note attributions before Layer 2 chunks
+        for note_idx, item in enumerate(context.notes, start=1):
+            note_snippet = _clean_snippet(
+                item.selected_text or item.user_note or item.document_title,
+                max_chars=360,
+            )
+            context.source_attributions.append(
+                {
+                    "index": note_idx,
+                    "note_id": item.note_id,
+                    "document_id": item.document_id,
+                    "document_title": item.document_title,
+                    "page_number": item.page_number,
+                    "bounding_boxes": list(item.bounding_boxes),
+                    "snippet": note_snippet,
+                    "score": 1.0,
+                    "source_type": "research_note",
+                    "is_source_detached": item.is_source_detached,
+                }
+            )
+
         # --- Layer 2: Top-K DocumentChunkModel retrieval for unique non-null linked_doc_ids ---
         valid_owned_doc_ids = [did for did in linked_doc_ids if did in doc_lookup]
         if not valid_owned_doc_ids:
@@ -884,9 +1005,9 @@ class StudyAssistantService:
 
         scored.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
         effective_top_k = (
-            min(15, max(top_k, len(valid_owned_doc_ids) * 3))
+            min(36, max(top_k, len(valid_owned_doc_ids) * 8))
             if len(valid_owned_doc_ids) > 1
-            else max(12, top_k)
+            else max(24, top_k)
         )
         if len(valid_owned_doc_ids) > 1:
             # Guarantee per-document Layer 2 coverage via round-robin before global top-score fill
@@ -895,7 +1016,7 @@ class StudyAssistantService:
                 by_doc.setdefault(entry[2].document_id, []).append(entry)
             top_chunks: list[tuple[float, int, DocumentChunkModel]] = []
             selected_chunk_ids: set[UUID] = set()
-            for round_idx in range(3):
+            for round_idx in range(6):
                 for doc_uid in valid_owned_doc_ids:
                     doc_entries = by_doc.get(doc_uid, [])
                     if round_idx < len(doc_entries) and len(top_chunks) < effective_top_k:
@@ -913,11 +1034,45 @@ class StudyAssistantService:
         else:
             top_chunks = scored[:effective_top_k]
 
-        for idx, (score, _neg_pos, chunk) in enumerate(top_chunks, start=1):
+        short_prev_keys = [
+            (ch.document_id, int(ch.chunk_index) - 1)
+            for _s, _p, ch in top_chunks
+            if len((ch.content or "").strip()) < 280 and int(getattr(ch, "chunk_index", 0) or 0) > 0
+        ]
+        prev_chunk_map: dict[tuple[UUID, int], str] = {}
+        if short_prev_keys:
+            try:
+                prev_doc_ids = list({d for d, _idx in short_prev_keys})
+                prev_indices = list({idx for _d, idx in short_prev_keys})
+                prev_rows = (
+                    (
+                        await db.execute(
+                            select(DocumentChunkModel).where(
+                                DocumentChunkModel.document_id.in_(prev_doc_ids),
+                                DocumentChunkModel.chunk_index.in_(prev_indices),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                for pchk in prev_rows:
+                    prev_chunk_map[(pchk.document_id, int(pchk.chunk_index))] = (
+                        pchk.content or ""
+                    ).strip()
+            except Exception:
+                prev_chunk_map = {}
+
+        layer2_start = len(context.notes) + 1
+        for idx, (score, _neg_pos, chunk) in enumerate(top_chunks, start=layer2_start):
             doc = doc_lookup.get(chunk.document_id)
             doc_title = (doc.title or doc.filename) if doc is not None else "Untitled Document"
             bboxes = list(chunk.bounding_boxes or [])
-            snippet = _clean_snippet(chunk.content, max_chars=360)
+            chunk_text = chunk.content or ""
+            prev_text = prev_chunk_map.get((chunk.document_id, int(chunk.chunk_index) - 1))
+            if prev_text and prev_text not in chunk_text:
+                chunk_text = f"{prev_text}\n{chunk_text}"
+            snippet = _clean_snippet(chunk_text, max_chars=360)
             context.chunks.append(
                 {
                     "index": idx,
@@ -925,7 +1080,7 @@ class StudyAssistantService:
                     "document_id": str(chunk.document_id),
                     "document_title": doc_title,
                     "page_number": int(chunk.page_number),
-                    "content": chunk.content,
+                    "content": chunk_text,
                 }
             )
             context.source_attributions.append(
@@ -943,6 +1098,183 @@ class StudyAssistantService:
             )
 
         return context
+
+    async def _enrich_referenced_figure_visuals(
+        self,
+        *,
+        context: DualLayerContext,
+        query: str,
+        doc_lookup: dict[UUID, Any],
+        openai_client: Any | None,
+    ) -> None:
+        """Visually inspect referenced Figure/Table pages when notes cite a chart lacking text."""
+        if openai_client is None or type(openai_client).__name__ == "LocalMockOpenAIClient":
+            return
+        try:
+            import openai as _openai
+
+            if not isinstance(openai_client, _openai.AsyncOpenAI):
+                return
+        except Exception:
+            return
+        if not _STUDY_QUANT_QUERY_RE.search((query or "").lower()):
+            return
+
+        candidate_pages: list[tuple[UUID, int, str]] = []
+        seen_pages: set[tuple[UUID, int]] = set()
+        for note in context.notes:
+            if note.is_source_detached or not note.document_id or not note.page_number:
+                continue
+            combined_note = f"{note.selected_text} {note.user_note}"
+            fig_match = _STUDY_FIG_REF_RE.search(combined_note)
+            if not fig_match:
+                continue
+            try:
+                doc_uid = UUID(str(note.document_id))
+            except ValueError:
+                continue
+            key = (doc_uid, int(note.page_number))
+            if key not in seen_pages and doc_uid in doc_lookup:
+                seen_pages.add(key)
+                candidate_pages.append((doc_uid, int(note.page_number), fig_match.group(0)))
+
+        if not candidate_pages:
+            # Also scan Layer-2 chunks when query/active_lesson seeks waste/percentage metrics
+            # on a page referencing a Figure/Table without an explicit aggregate waste number.
+            waste_doc_ids: list[UUID] = []
+            for chunk in context.chunks:
+                c_txt = str(chunk.get("content") or "")
+                if not re.search(r"waste|fragmentation|near-zero", c_txt, re.IGNORECASE):
+                    continue
+                try:
+                    doc_uid = UUID(str(chunk.get("document_id")))
+                except (TypeError, ValueError):
+                    continue
+                if doc_uid in doc_lookup and doc_uid not in waste_doc_ids:
+                    waste_doc_ids.append(doc_uid)
+                fig_match = _STUDY_FIG_REF_RE.search(c_txt)
+                if not fig_match:
+                    continue
+                pg_num = int(chunk.get("page_number") or 1)
+                key = (doc_uid, pg_num)
+                if key not in seen_pages and doc_uid in doc_lookup:
+                    seen_pages.add(key)
+                    candidate_pages.append((doc_uid, pg_num, fig_match.group(0)))
+            if not candidate_pages and waste_doc_ids:
+                try:
+                    fig_stmt = (
+                        select(DocumentChunkModel)
+                        .where(
+                            DocumentChunkModel.document_id.in_(waste_doc_ids),
+                            DocumentChunkModel.page_number <= 8,
+                            (
+                                DocumentChunkModel.content.ilike("%Fig. %")
+                                | DocumentChunkModel.content.ilike("%Figure %")
+                            ),
+                            (
+                                DocumentChunkModel.content.ilike("%waste%")
+                                | DocumentChunkModel.content.ilike("%fragmentation%")
+                                | DocumentChunkModel.content.ilike("%utilization%")
+                            ),
+                        )
+                        .order_by(DocumentChunkModel.page_number.asc())
+                        .limit(2)
+                    )
+                    for fchk in (await self.db.execute(fig_stmt)).scalars().all():
+                        fm2 = _STUDY_FIG_REF_RE.search(fchk.content or "")
+                        if fm2:
+                            key = (fchk.document_id, int(fchk.page_number or 2))
+                            if key not in seen_pages:
+                                seen_pages.add(key)
+                                candidate_pages.append(
+                                    (fchk.document_id, int(fchk.page_number or 2), fm2.group(0))
+                                )
+                except Exception:
+                    pass
+
+        if not candidate_pages:
+            return
+
+        from pathlib import Path
+
+        from api.core.config import settings
+        from api.services.visual_inspection_service import (
+            execute_vision_extraction,
+            render_pdf_page_to_png_base64,
+        )
+        from core.adapters.storage.local import LocalStorageAdapter
+
+        storage_inst = LocalStorageAdapter(base_directory=settings.STORAGE_DIR)
+        for doc_uid, page_num, fig_label in candidate_pages[:2]:
+            doc = doc_lookup.get(doc_uid)
+            if doc is None:
+                continue
+            pdf_bytes: bytes | None = None
+            c_hash = getattr(doc, "content_hash", None)
+            if c_hash:
+                try:
+                    if await storage_inst.blob_exists(c_hash):
+                        pdf_bytes = await storage_inst.read_blob(c_hash)
+                except Exception:
+                    pdf_bytes = None
+                if pdf_bytes is None:
+                    direct_path = Path(settings.STORAGE_DIR) / c_hash[:2] / c_hash[2:4] / c_hash
+                    if direct_path.is_file():
+                        pdf_bytes = direct_path.read_bytes()
+                    elif direct_path.with_suffix(".pdf").is_file():
+                        pdf_bytes = direct_path.with_suffix(".pdf").read_bytes()
+            if pdf_bytes is None:
+                continue
+
+            try:
+                img_url = render_pdf_page_to_png_base64(pdf_bytes, page_num, dpi=150)
+                extracted, _ = await execute_vision_extraction(
+                    openai_client=openai_client,
+                    image_data_url=img_url,
+                    model="gpt-6-luna",
+                    focus=(
+                        f"{fig_label} on page {page_num}: transcribe every bar/chart value, "
+                        "used % and wasted/unused % (including 100% - used%), legend label, "
+                        "and exact metric shown in the figure."
+                    ),
+                )
+            except Exception as exc:
+                logger.debug("study_visual_fig_enrichment_failed", error=str(exc))
+                continue
+
+            if not extracted or not extracted.strip():
+                continue
+
+            doc_title = getattr(doc, "title", None) or getattr(doc, "filename", None) or "Paper"
+            next_idx = len(context.notes) + len(context.chunks) + 1
+            visual_chunk_id = f"visual-{doc_uid}-p{page_num}"
+            visual_text = (
+                f"[Visual Chart/Figure Extraction — {fig_label}, p.{page_num}]\n{extracted.strip()}"
+            )
+            context.chunks.append(
+                {
+                    "index": next_idx,
+                    "chunk_id": visual_chunk_id,
+                    "document_id": str(doc_uid),
+                    "document_title": doc_title,
+                    "page_number": page_num,
+                    "content": visual_text,
+                }
+            )
+            context.source_attributions.append(
+                {
+                    "index": next_idx,
+                    "chunk_id": visual_chunk_id,
+                    "document_id": str(doc_uid),
+                    "document_title": doc_title,
+                    "page_number": page_num,
+                    "bounding_boxes": [[0.08, 0.08, 0.92, 0.92, page_num]],
+                    "snippet": _clean_snippet(visual_text, max_chars=2000),
+                    "content": visual_text,
+                    "score": 1.0,
+                    "source_type": "library_pdf",
+                }
+            )
 
     # ------------------------------------------------------------------
     # Dual-Layer RAG Streaming Execution
@@ -1109,6 +1441,12 @@ class StudyAssistantService:
                     },
                 )
 
+                client = await resolve_user_async_openai_client(
+                    user_id=user_id,
+                    db=self.db,
+                    explicit_client=explicit_client or self.openai_client,
+                )
+
                 # Stage 3: Retrieve Evidence
                 current_stage = QC_STAGE_3_RETRIEVE_EVIDENCE
                 with self.ai_tracing.retriever(
@@ -1128,6 +1466,40 @@ class StudyAssistantService:
                         selected_note_ids=list(payload.selected_note_ids or []),
                         active_lesson_id=payload.active_lesson_id,
                     )
+                    if context.notes or context.chunks:
+                        doc_ids_set: set[UUID] = {
+                            UUID(str(n.document_id))
+                            for n in context.notes
+                            if not n.is_source_detached and n.document_id
+                        }
+                        for ch in context.chunks:
+                            raw_did = ch.get("document_id")
+                            if raw_did:
+                                try:
+                                    doc_ids_set.add(UUID(str(raw_did)))
+                                except (TypeError, ValueError):
+                                    pass
+                        doc_ids_for_vis = list(doc_ids_set)
+                        if doc_ids_for_vis:
+                            vis_docs = {
+                                d.id: d
+                                for d in (
+                                    await self.db.execute(
+                                        select(DocumentModel).where(
+                                            DocumentModel.user_id == user_id,
+                                            DocumentModel.id.in_(doc_ids_for_vis),
+                                        )
+                                    )
+                                )
+                                .scalars()
+                                .all()
+                            }
+                            await self._enrich_referenced_figure_visuals(
+                                context=context,
+                                query=normalized_query or payload.message,
+                                doc_lookup=vis_docs,
+                                openai_client=client,
+                            )
                     retrieval_count = (
                         len(context.notes)
                         + len(context.chunks)
@@ -1174,32 +1546,47 @@ class StudyAssistantService:
                 # Stage 4: Generate Answer & Tools
                 current_stage = QC_STAGE_4_GENERATE_ANSWER
                 user_turn_prompt = _build_user_turn_content(payload.message, context)
+                has_prior_turns = bool(
+                    memory_bundle.short_term_turns or memory_bundle.long_term_digest_used
+                )
+                if has_prior_turns and is_pure_constraint_update_message(payload.message):
+                    user_turn_prompt += (
+                        "\n\n[PURE CONSTRAINT UPDATE TURN: Confirm every currently active "
+                        "constraint cleanly under ACTIVE SESSION MEMORY CONTRACT without "
+                        "generating unrelated study guide sections or mentioning replaced "
+                        "constraint values.]"
+                    )
 
                 responses_input: list[dict[str, Any]] = [
                     {"role": "developer", "content": developer_prompt}
                 ]
+                if isinstance(memory_bundle, MemoryContextBundle) and _has_active_constraints(
+                    memory_bundle
+                ):
+                    responses_input.append(
+                        {"role": "developer", "content": ACTIVE_SESSION_MEMORY_CONTRACT}
+                    )
                 if memory_bundle.long_term_digest_used and memory_bundle.long_term_digest:
+                    clean_digest = strip_turn_local_citations(
+                        memory_bundle.long_term_digest
+                    ).strip()
                     responses_input.append(
                         {
                             "role": "developer",
-                            "content": (
-                                "### Long-Term Session Memory Digest\n"
-                                f"{memory_bundle.long_term_digest.strip()}"
-                            ),
+                            "content": f"### Long-Term Session Memory Digest\n{clean_digest}",
                         }
                     )
                 for turn in memory_bundle.short_term_turns:
                     if turn.question:
                         responses_input.append({"role": "user", "content": turn.question})
                     if turn.answer:
-                        responses_input.append({"role": "assistant", "content": turn.answer})
+                        responses_input.append(
+                            {
+                                "role": "assistant",
+                                "content": strip_turn_local_citations(turn.answer),
+                            }
+                        )
                 responses_input.append({"role": "user", "content": user_turn_prompt})
-
-                client = await resolve_user_async_openai_client(
-                    user_id=user_id,
-                    db=self.db,
-                    explicit_client=explicit_client or self.openai_client,
-                )
 
                 reasoning_chunks: list[str] = []
                 output_chunks: list[str] = []

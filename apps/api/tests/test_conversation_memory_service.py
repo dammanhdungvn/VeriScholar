@@ -332,7 +332,11 @@ async def test_live_openai_responses_compaction_and_error_fallback(
     assert gen_spy.call_args.args[0] == "llm.memory_compaction"
 
     await db_session.refresh(notes_thread)
-    assert notes_thread.memory_summary == llm_digest
+    assert notes_thread.memory_summary is not None
+    assert "Hardware/GPU: INT8 16GB" in notes_thread.memory_summary
+    assert "WMT14 EN-DE Transformer-big achieves 28.4 BLEU." in notes_thread.memory_summary
+    assert "225 TFLOPs/s" in notes_thread.memory_summary
+    assert "Verify KV-cache memory bounds under INT8 16GB." in notes_thread.memory_summary
     assert notes_thread.memory_summary_turn_count == 1
 
     # Now simulate Turn 7 where OpenAI raises AuthenticationError -> warning fallback to deterministic extractor

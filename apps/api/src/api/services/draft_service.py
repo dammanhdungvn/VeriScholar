@@ -173,8 +173,22 @@ def _collect_workspace_bib_and_cited_keys(
             if k not in cited_keys:
                 cited_keys.append(k)
 
-    _add_cited(final_main_tex)
-    _add_cited(answer_text)
+    effective_main_tex = final_main_tex or ""
+    if not effective_main_tex.strip() and work_dir_path.is_dir():
+        main_tex_file = work_dir_path / "main.tex"
+        if main_tex_file.is_file():
+            try:
+                effective_main_tex = main_tex_file.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                pass
+
+    has_workspace_tex = bool(effective_main_tex.strip()) or (
+        work_dir_path.is_dir() and any(p.is_file() for p in work_dir_path.rglob("*.tex"))
+    )
+
+    _add_cited(effective_main_tex)
+    if not has_workspace_tex:
+        _add_cited(answer_text)
 
     if work_dir_path.is_dir():
         for bib_file in work_dir_path.rglob("*.bib"):
@@ -185,7 +199,7 @@ def _collect_workspace_bib_and_cited_keys(
                 pass
 
         resolved_root = work_dir_path.resolve()
-        queue: list[str] = _extract_input_tex_refs(final_main_tex)
+        queue: list[str] = _extract_input_tex_refs(effective_main_tex)
         if touched_tex_paths:
             for touched in touched_tex_paths:
                 cleaned = str(touched).strip().lstrip("./")
@@ -1877,7 +1891,7 @@ class DraftService:
                                 db=self.db,
                                 user_id=user_id,
                                 query=normalized_query or message,
-                                top_k=5,
+                                top_k=8,
                             )
                         except Exception as ret_exc:
                             logger.warning("writing_stage3_retrieval_failed", error=str(ret_exc))

@@ -436,6 +436,53 @@ async def test_writing_coauthor_detects_missing_bibkey_and_429_insufficient_quot
     user, draft, thread = writing_env
 
     # 1. Nonexistent \cite{missing_key} in main.tex -> CITATION_MISMATCH_OR_FABRICATED
+    async def _bad_cite_edit() -> AsyncIterator[Any]:
+        yield SimpleNamespace(
+            type="response.output_item.added",
+            output_index=0,
+            item={
+                "id": "fc_bad_cite",
+                "type": "function_call",
+                "call_id": "call_bad_cite",
+                "name": "edit_file_block",
+                "arguments": json.dumps(
+                    {
+                        "path": "main.tex",
+                        "target_block": "Attention models \\cite{vaswani2017}.",
+                        "replacement_block": (
+                            "Attention models \\cite{vaswani2017,missing_key_2099}."
+                        ),
+                    }
+                ),
+            },
+        )
+        yield SimpleNamespace(
+            type="response.output_item.done",
+            output_index=0,
+            item={
+                "id": "fc_bad_cite",
+                "type": "function_call",
+                "call_id": "call_bad_cite",
+                "name": "edit_file_block",
+                "arguments": json.dumps(
+                    {
+                        "path": "main.tex",
+                        "target_block": "Attention models \\cite{vaswani2017}.",
+                        "replacement_block": (
+                            "Attention models \\cite{vaswani2017,missing_key_2099}."
+                        ),
+                    }
+                ),
+            },
+        )
+        yield SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(
+                id="resp_bad_cite_edit",
+                usage=SimpleNamespace(input_tokens=150, output_tokens=20, total_tokens=170),
+            ),
+        )
+
     async def _bad_cite_stream() -> AsyncIterator[Any]:
         yield SimpleNamespace(
             type="response.output_text.delta",
@@ -449,8 +496,15 @@ async def test_writing_coauthor_detects_missing_bibkey_and_429_insufficient_quot
             ),
         )
 
+    cite_idx = 0
+
+    async def _bad_cite_create(**kwargs: Any) -> Any:
+        nonlocal cite_idx
+        cite_idx += 1
+        return _bad_cite_edit() if cite_idx == 1 else _bad_cite_stream()
+
     bad_cite_client = SimpleNamespace(
-        responses=SimpleNamespace(create=AsyncMock(return_value=_bad_cite_stream()))
+        responses=SimpleNamespace(create=AsyncMock(side_effect=_bad_cite_create))
     )
     fake_lf_cite = _FakeLangfuseClient()
     tracer_cite = AITracingService(enabled=False, content_mode="full")

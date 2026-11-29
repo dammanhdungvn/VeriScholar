@@ -8,6 +8,7 @@ cross-encoder, active abstention gate, and graceful fail-safe fallback to token-
 from __future__ import annotations
 
 import re
+import time
 from typing import Any
 
 import httpx
@@ -65,23 +66,29 @@ class SemanticRerankerService:
         cohere_model = getattr(settings, "COHERE_RERANK_MODEL", None) or "rerank-v3.5"
 
         try:
-            with httpx.Client(timeout=8.0) as client:
-                resp = client.post(
-                    COHERE_RERANK_URL,
-                    headers={
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json",
-                        "Accept": "application/json",
-                    },
-                    json={
-                        "model": cohere_model,
-                        "query": query,
-                        "documents": documents,
-                        "top_n": len(candidates),
-                    },
-                )
-                resp.raise_for_status()
-                payload = resp.json()
+            payload: Any = None
+            with httpx.Client(timeout=20.0) as client:
+                for attempt in range(3):
+                    resp = client.post(
+                        COHERE_RERANK_URL,
+                        headers={
+                            "Authorization": f"Bearer {api_key}",
+                            "Content-Type": "application/json",
+                            "Accept": "application/json",
+                        },
+                        json={
+                            "model": cohere_model,
+                            "query": query,
+                            "documents": documents,
+                            "top_n": len(candidates),
+                        },
+                    )
+                    if resp.status_code == 429 and attempt < 2:
+                        time.sleep(0.8 * (attempt + 1))
+                        continue
+                    resp.raise_for_status()
+                    payload = resp.json()
+                    break
 
             results = payload.get("results") if isinstance(payload, dict) else None
             if not isinstance(results, list) or not results:

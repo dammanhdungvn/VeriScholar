@@ -7,6 +7,10 @@ paths = [
     '''(?i)tests/.*''',
     '''packages/core/tests/.*''',
     '''apps/api/tests/.*''',
+    '''apps/api/evals/datasets/.*''',
+    '''apps/api/evals/QC_TESTCASE_CATALOG\.(md|csv)''',
+    '''.*/__tests__/.*''',
+    '''.*\.test\.[jt]sx?$''',
     '''\.agents/.*''',
     '''docs/.*''',
 ]

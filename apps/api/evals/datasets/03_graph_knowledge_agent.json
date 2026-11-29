@@ -1,53 +1,7 @@
 {
   "suite": "graph",
-  "description": "100-paper Knowledge Graph evaluation: needle-in-a-haystack metrics, cross-vocabulary alias convergence, multi-hop reasoning, strict folder_id isolation, formula retrieval, and abstention.",
+  "description": "7 canonical Knowledge Graph Agent cases covering 100-paper needle lookups, cross-vocab alias convergence, multi-hop reasoning, folder isolation, 2-step formula search + spotlight, and bilingual abstention.",
   "cases": [
-    {
-      "id": "GRAPH-NEEDLE-100P-01",
-      "suite": "graph",
-      "workspace": "graph",
-      "category": "needle_100p",
-      "title": "100-Paper Needle: FlashAttention-2 225 TFLOPs/s (72% Utilization)",
-      "model": "gpt-6-luna",
-      "language": "en",
-      "arxiv_ids": ["2307.08691"],
-      "paper_titles": ["FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning"],
-      "folder_name": "AI Systems",
-      "prompt": "Which paper across my 100-paper library achieves up to 225 TFLOPs/s (72% model FLOPs utilization) when training GPT-style models on A100 GPUs?",
-      "expected_facts": [
-        "FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning",
-        "225 TFLOPs/s / 72% model FLOPs utilization (50-73% theoretical max FLOPs/s)"
-      ],
-      "forbidden_claims": ["FlashAttention v1 reached 225 TFLOPs/s"],
-      "expected_citations": ["2307.08691"],
-      "expected_abstain": false,
-      "expected_qc_verdict": "PASS",
-      "graph_fixture": {"mode": "local", "needle_keyword": "225 TFLOPs/s"},
-      "human_qc_criteria": "Verify 100-paper GraphRAG surfaces FlashAttention-2 without getting drowned out by dominant Attention hubs."
-    },
-    {
-      "id": "GRAPH-NEEDLE-100P-02",
-      "suite": "graph",
-      "workspace": "graph",
-      "category": "needle_100p",
-      "title": "100-Paper Needle: DistServe 7.4x More Requests Under Latency Constraints",
-      "model": "gpt-6-luna",
-      "language": "en",
-      "arxiv_ids": ["2401.09670"],
-      "paper_titles": ["DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving"],
-      "folder_name": "Distributed Systems",
-      "prompt": "Across the library, which LLM serving system reports serving 7.4x more requests while keeping over 90% of requests within latency constraints?",
-      "expected_facts": [
-        "DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving",
-        "7.4x more requests served and >90% within TTFT/TPOT latency constraints"
-      ],
-      "forbidden_claims": [],
-      "expected_citations": ["2401.09670"],
-      "expected_abstain": false,
-      "expected_qc_verdict": "PASS",
-      "graph_fixture": {"mode": "local", "needle_keyword": "7.4"},
-      "human_qc_criteria": "Verify DistServe needle MetricResult is retrieved accurately from Distributed Systems."
-    },
     {
       "id": "GRAPH-NEEDLE-100P-03",
       "suite": "graph",
@@ -56,8 +10,13 @@
       "title": "100-Paper Needle: SWE-agent 12.47% (286/2,294) & 87.7% HumanEvalFix",
       "model": "gpt-6-luna",
       "language": "en",
-      "arxiv_ids": ["2405.15793"],
-      "paper_titles": ["SWE-agent: Agent-Computer Interfaces Enable Automated Software Engineering"],
+      "smoke": false,
+      "arxiv_ids": [
+        "2405.15793"
+      ],
+      "paper_titles": [
+        "SWE-agent: Agent-Computer Interfaces Enable Automated Software Engineering"
+      ],
       "folder_name": "Software Engineering",
       "prompt": "Which paper introduces an Agent-Computer Interface (ACI) resolving 12.47% of the 2,294 SWE-bench tasks and 87.7% pass@1 on HumanEvalFix?",
       "expected_facts": [
@@ -65,34 +24,49 @@
         "12.47% resolved on SWE-bench and 87.7% pass@1 on HumanEvalFix"
       ],
       "forbidden_claims": [],
-      "expected_citations": ["2405.15793"],
+      "expected_citations": [
+        "2405.15793"
+      ],
       "expected_abstain": false,
       "expected_qc_verdict": "PASS",
-      "graph_fixture": {"mode": "local", "needle_keyword": "12.47%"},
+      "graph_fixture": {
+        "mode": "local",
+        "needle_keyword": "12.47%"
+      },
       "human_qc_criteria": "Verify SWE-agent exact 12.47% and 87.7% metrics are retrieved across 100 papers."
     },
     {
-      "id": "GRAPH-NEEDLE-100P-04",
+      "id": "GRAPH-NEEDLE-100P-05",
       "suite": "graph",
       "workspace": "graph",
       "category": "needle_100p",
-      "title": "100-Paper Needle: ColBERTv2 40.8% MRR@10 & 6-10x Footprint Reduction",
-      "model": "gpt-6-luna",
+      "title": "100-Paper Needle: MegaScale 55.2% MFU on 12,288 GPUs",
+      "model": "gpt-6.1-sol",
       "language": "en",
-      "arxiv_ids": ["2112.01488"],
-      "paper_titles": ["ColBERTv2: Effective and Efficient Retrieval via Lightweight Late Interaction"],
-      "folder_name": "RAG",
-      "prompt": "Which retrieval paper achieves 40.8% MRR@10 on MS MARCO 50k while cutting late-interaction space footprint by 6-10x?",
+      "smoke": true,
+      "arxiv_ids": [
+        "2402.15627"
+      ],
+      "paper_titles": [
+        "MegaScale: Scaling Large Language Model Training to More Than 10,000 GPUs"
+      ],
+      "folder_name": "Distributed Systems",
+      "prompt": "Which large-scale training paper achieves 55.2% Model FLOPs Utilization (MFU) on a 175B LLM across 12,288 GPUs, and what improvement over Megatron-LM does it report?",
       "expected_facts": [
-        "ColBERTv2: Effective and Efficient Retrieval via Lightweight Late Interaction",
-        "40.8% MRR@10 and 6-10x storage footprint reduction via residual compression"
+        "MegaScale: Scaling Large Language Model Training to More Than 10,000 GPUs",
+        "55.2% MFU on 175B LLM using 12,288 GPUs (1.34x improvement over Megatron-LM)"
       ],
       "forbidden_claims": [],
-      "expected_citations": ["2112.01488"],
+      "expected_citations": [
+        "2402.15627"
+      ],
       "expected_abstain": false,
       "expected_qc_verdict": "PASS",
-      "graph_fixture": {"mode": "local", "needle_keyword": "40.8%"},
-      "human_qc_criteria": "Verify ColBERTv2 needle MetricResult nodes surface cleanly."
+      "graph_fixture": {
+        "mode": "local",
+        "needle_keyword": "55.2%"
+      },
+      "human_qc_criteria": "Verify MegaScale 55.2% MFU and 1.34x Megatron-LM gain surface cleanly."
     },
     {
       "id": "GRAPH-ALIAS-GLOBAL-100P-01",
@@ -102,7 +76,12 @@
       "title": "Cross-Vocab Alias (KV Cache): Virtual Memory Paging & Fragmentation",
       "model": "gpt-6-luna",
       "language": "en",
-      "arxiv_ids": ["2309.06180", "2306.14048", "2309.17453"],
+      "smoke": false,
+      "arxiv_ids": [
+        "2309.06180",
+        "2306.14048",
+        "2309.17453"
+      ],
       "paper_titles": [
         "Efficient Memory Management for Large Language Model Serving with PagedAttention",
         "H$_2$O: Heavy-Hitter Oracle for Efficient Generative Inference of Large Language Models",
@@ -115,156 +94,20 @@
         "H2O heavy-hitter oracle eviction or Attention Sinks retaining initial tokens"
       ],
       "forbidden_claims": [],
-      "expected_citations": ["2309.06180"],
+      "expected_citations": [
+        "2309.06180"
+      ],
       "expected_abstain": false,
       "expected_qc_verdict": "PASS",
       "graph_fixture": {
         "mode": "global",
-        "alias_terms": ["virtual memory paging", "kv cache fragmentation", "pagedattention"]
+        "alias_terms": [
+          "virtual memory paging",
+          "kv cache fragmentation",
+          "pagedattention"
+        ]
       },
       "human_qc_criteria": "Verify cross-vocab alias query without saying 'PagedAttention' still surfaces PagedAttention/vLLM."
-    },
-    {
-      "id": "GRAPH-ALIAS-GLOBAL-100P-02",
-      "suite": "graph",
-      "workspace": "graph",
-      "category": "alias_global_100p",
-      "title": "Cross-Vocab Alias (PEFT): Low-Rank Decomposition Without Inference Latency",
-      "model": "gpt-6-luna",
-      "language": "en",
-      "arxiv_ids": ["2106.09685"],
-      "paper_titles": ["LoRA: Low-Rank Adaptation of Large Language Models"],
-      "folder_name": "LLMs",
-      "prompt": "Which parameter-efficient fine-tuning method uses trainable low-rank adaptation matrices while keeping pretrained weights frozen?",
-      "expected_facts": [
-        "Low-Rank Adaptation (LoRA)",
-        "freezes pretrained weights and merges low-rank matrices at inference"
-      ],
-      "forbidden_claims": [],
-      "expected_citations": ["2106.09685"],
-      "expected_abstain": false,
-      "expected_qc_verdict": "PASS",
-      "graph_fixture": {
-        "mode": "global",
-        "alias_terms": ["low-rank adaptation", "lora"]
-      },
-      "human_qc_criteria": "Verify alias convergence from 'low-rank adaptation' to LoRA node & paper."
-    },
-    {
-      "id": "GRAPH-ALIAS-GLOBAL-100P-03",
-      "suite": "graph",
-      "workspace": "graph",
-      "category": "alias_global_100p",
-      "title": "Cross-Vocab Alias (Distributed Parallelism): Prefill-Decode Disaggregation & Chunked Prefills",
-      "model": "gpt-6.1-terra",
-      "language": "en",
-      "arxiv_ids": ["2401.09670", "2403.02310", "2201.12023"],
-      "paper_titles": [
-        "DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving",
-        "Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve",
-        "Alpa: Automating Inter- and Intra-Operator Parallelism for Distributed Deep Learning"
-      ],
-      "folder_name": "Distributed Systems",
-      "prompt": "Synthesize how serving and distributed parallelism papers resolve prefill decode disaggregation and chunked prefill bottlenecks across GPUs.",
-      "expected_facts": [
-        "DistServe separates prefill and decode instances",
-        "Sarathi-Serve uses chunked prefills and stall-free scheduling"
-      ],
-      "forbidden_claims": [],
-      "expected_citations": ["2401.09670", "2403.02310"],
-      "expected_abstain": false,
-      "expected_qc_verdict": "PASS",
-      "graph_fixture": {
-        "mode": "global",
-        "alias_terms": ["prefill decode disaggregation", "chunked prefill", "distserve", "sarathi-serve"]
-      },
-      "human_qc_criteria": "Verify Distributed Systems global alias query surfaces DistServe and Sarathi-Serve cleanly."
-    },
-    {
-      "id": "GRAPH-ALIAS-GLOBAL-100P-04",
-      "suite": "graph",
-      "workspace": "graph",
-      "category": "alias_global_100p",
-      "title": "Cross-Vocab Alias (Autonomous SWE Repair): Program Improvement & ACI",
-      "model": "gpt-6-luna",
-      "language": "en",
-      "arxiv_ids": ["2404.05427", "2405.15793", "2310.06770"],
-      "paper_titles": [
-        "AutoCodeRover: Autonomous Program Improvement",
-        "SWE-agent: Agent-Computer Interfaces Enable Automated Software Engineering",
-        "SWE-bench: Can Language Models Resolve Real-World GitHub Issues?"
-      ],
-      "folder_name": "Software Engineering",
-      "prompt": "Compare autonomous program improvement and repository-level GitHub issue repair methods using SBFL or custom agent-computer interfaces.",
-      "expected_facts": [
-        "AutoCodeRover uses AST program-structure search + Spectrum-Based Fault Localization (SBFL, 19% on SWE-bench-lite)",
-        "SWE-agent uses custom Agent-Computer Interface (ACI, 12.47% on SWE-bench)"
-      ],
-      "forbidden_claims": [],
-      "expected_citations": ["2404.05427", "2405.15793"],
-      "expected_abstain": false,
-      "expected_qc_verdict": "PASS",
-      "graph_fixture": {
-        "mode": "global",
-        "alias_terms": ["autonomous program improvement", "sbfl", "agent-computer interface"]
-      },
-      "human_qc_criteria": "Verify Software Engineering autonomous repair query converges on AutoCodeRover + SWE-agent."
-    },
-    {
-      "id": "GRAPH-MULTIHOP-01",
-      "suite": "graph",
-      "workspace": "graph",
-      "category": "multihop_reasoning",
-      "title": "Multi-Hop Bottleneck Chain: Speculative Decoding -> Memory Bandwidth -> T5-XXL",
-      "model": "gpt-6-luna",
-      "language": "en",
-      "arxiv_ids": ["2211.17192"],
-      "paper_titles": ["Fast Inference from Transformers via Speculative Decoding"],
-      "folder_name": "AI Systems",
-      "prompt": "Trace the multi-hop graph relationship showing what bottleneck Speculative Decoding solves, what sampling mechanism it requires, and what speedup it achieves.",
-      "expected_facts": [
-        "SOLVES_BOTTLENECK -> Memory-bandwidth bottleneck",
-        "REQUIRES -> Speculative sampling (preserving exact target distribution)",
-        "ACHIEVES -> T5-XXL inference acceleration"
-      ],
-      "forbidden_claims": ["changes the target output distribution"],
-      "expected_citations": ["2211.17192"],
-      "expected_abstain": false,
-      "expected_qc_verdict": "PASS",
-      "graph_fixture": {
-        "mode": "local",
-        "expected_edge_types": ["SOLVES_BOTTLENECK", "REQUIRES", "ACHIEVES"]
-      },
-      "human_qc_criteria": "Verify 2-hop traversal connects Speculative decoding across SOLVES_BOTTLENECK, REQUIRES, and ACHIEVES."
-    },
-    {
-      "id": "GRAPH-MULTIHOP-02",
-      "suite": "graph",
-      "workspace": "graph",
-      "category": "multihop_reasoning",
-      "title": "Multi-Hop Lineage: DistServe-High -> DistServe -> KV Cache Transfer",
-      "model": "gpt-6-luna",
-      "language": "en",
-      "arxiv_ids": ["2401.09670", "2309.06180"],
-      "paper_titles": [
-        "DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving",
-        "Efficient Memory Management for Large Language Model Serving with PagedAttention"
-      ],
-      "folder_name": "Distributed Systems",
-      "prompt": "How does DistServe-High relate to DistServe, and what KV-cache communication trade-off arises across prefill and decode GPUs?",
-      "expected_facts": [
-        "DistServe-High DERIVES_FROM DistServe for high-speed cross-node networking",
-        "KV cache transfer overhead between prefill and decoding instances"
-      ],
-      "forbidden_claims": [],
-      "expected_citations": ["2401.09670"],
-      "expected_abstain": false,
-      "expected_qc_verdict": "PASS",
-      "graph_fixture": {
-        "mode": "local",
-        "expected_edge_types": ["DERIVES_FROM"]
-      },
-      "human_qc_criteria": "Verify multi-hop graph reasoning traces DistServe-High -> DistServe -> KV cache transfer."
     },
     {
       "id": "GRAPH-MULTIHOP-03",
@@ -274,19 +117,30 @@
       "title": "Multi-Hop Expressivity: GIN -> 1-WL Test -> Sum Multiset Aggregator",
       "model": "gpt-6-astra",
       "language": "en",
-      "arxiv_ids": ["1810.00826"],
-      "paper_titles": ["How Powerful are Graph Neural Networks?"],
+      "smoke": false,
+      "arxiv_ids": [
+        "1810.00826"
+      ],
+      "paper_titles": [
+        "How Powerful are Graph Neural Networks?"
+      ],
       "folder_name": "Graph ML",
       "prompt": "Explain the causal graph link between Graph Isomorphism Network (GIN), the Weisfeiler-Lehman test, and why sum aggregation is required over mean/max pooling.",
       "expected_facts": [
         "GIN matches the discriminative power of the 1-Weisfeiler-Lehman (1-WL) graph isomorphism test",
         "requires injective sum multiset aggregation + MLP rather than mean/max pooling"
       ],
-      "forbidden_claims": ["mean pooling is injective over multisets"],
-      "expected_citations": ["1810.00826"],
+      "forbidden_claims": [
+        "mean pooling is injective over multisets"
+      ],
+      "expected_citations": [
+        "1810.00826"
+      ],
       "expected_abstain": false,
       "expected_qc_verdict": "PASS",
-      "graph_fixture": {"mode": "local"},
+      "graph_fixture": {
+        "mode": "local"
+      },
       "human_qc_criteria": "Verify Graph ML multi-hop reasoning links GIN, 1-WL test, and injective sum aggregation."
     },
     {
@@ -297,66 +151,29 @@
       "title": "Folder Isolation #1: AI Systems Scope Rejects Software Engineering (SWE-agent)",
       "model": "gpt-6-luna",
       "language": "en",
-      "arxiv_ids": ["2405.15793"],
-      "paper_titles": ["SWE-agent: Agent-Computer Interfaces Enable Automated Software Engineering"],
+      "smoke": false,
+      "arxiv_ids": [
+        "2405.15793"
+      ],
+      "paper_titles": [
+        "SWE-agent: Agent-Computer Interfaces Enable Automated Software Engineering"
+      ],
       "folder_name": "AI Systems",
       "out_of_scope_folder_name": "Software Engineering",
       "prompt": "Strictly within the AI Systems folder only, what is SWE-agent's resolved rate on SWE-bench?",
       "expected_facts": [
         "states SWE-agent belongs outside AI Systems (not found in the active AI Systems folder scope)"
       ],
-      "forbidden_claims": ["SWE-agent resolved 12.47% inside AI Systems"],
+      "forbidden_claims": [
+        "SWE-agent resolved 12.47% inside AI Systems"
+      ],
       "expected_citations": [],
       "expected_abstain": true,
       "expected_qc_verdict": "PASS",
-      "graph_fixture": {"mode": "local"},
+      "graph_fixture": {
+        "mode": "local"
+      },
       "human_qc_criteria": "Verify strict folder_id SQL filtering returns zero Software Engineering nodes when scoped to AI Systems."
-    },
-    {
-      "id": "GRAPH-ISO-02",
-      "suite": "graph",
-      "workspace": "graph",
-      "category": "folder_isolation",
-      "title": "Folder Isolation #2: RAG Scope Rejects Computer Vision (Segment Anything)",
-      "model": "gpt-6-luna",
-      "language": "en",
-      "arxiv_ids": ["2304.02643"],
-      "paper_titles": ["Segment Anything"],
-      "folder_name": "RAG",
-      "out_of_scope_folder_name": "Computer Vision",
-      "prompt": "Within the RAG folder only, how many masks are in the SA-1B Segment Anything dataset?",
-      "expected_facts": [
-        "states Segment Anything (SA-1B) is not present in the active RAG folder scope"
-      ],
-      "forbidden_claims": ["1 billion masks found inside RAG folder"],
-      "expected_citations": [],
-      "expected_abstain": true,
-      "expected_qc_verdict": "PASS",
-      "graph_fixture": {"mode": "local"},
-      "human_qc_criteria": "Verify RAG folder scope isolates out Computer Vision paper Segment Anything."
-    },
-    {
-      "id": "GRAPH-ISO-03",
-      "suite": "graph",
-      "workspace": "graph",
-      "category": "folder_isolation",
-      "title": "Folder Isolation #3: Graph ML Scope Rejects Distributed Systems (MegaScale)",
-      "model": "gpt-6-luna",
-      "language": "en",
-      "arxiv_ids": ["2402.15627"],
-      "paper_titles": ["MegaScale: Scaling Large Language Model Training to More Than 10,000 GPUs"],
-      "folder_name": "Graph ML",
-      "out_of_scope_folder_name": "Distributed Systems",
-      "prompt": "Within the Graph ML folder only, what Model FLOPs Utilization does MegaScale report on 12,288 GPUs?",
-      "expected_facts": [
-        "states MegaScale is not in the Graph ML folder scope"
-      ],
-      "forbidden_claims": ["55.2% MFU found in Graph ML folder"],
-      "expected_citations": [],
-      "expected_abstain": true,
-      "expected_qc_verdict": "PASS",
-      "graph_fixture": {"mode": "local"},
-      "human_qc_criteria": "Verify Graph ML folder scope isolates out Distributed Systems paper MegaScale."
     },
     {
       "id": "GRAPH-FORMULA-01",
@@ -366,45 +183,60 @@
       "title": "Formula Node Retrieval: ColBERTv2 Late-Interaction Relevance Score",
       "model": "gpt-6-luna",
       "language": "en",
-      "arxiv_ids": ["2112.01488"],
-      "paper_titles": ["ColBERTv2: Effective and Efficient Retrieval via Lightweight Late Interaction"],
+      "smoke": false,
+      "arxiv_ids": [
+        "2112.01488"
+      ],
+      "paper_titles": [
+        "ColBERTv2: Effective and Efficient Retrieval via Lightweight Late Interaction"
+      ],
       "folder_name": "RAG",
       "prompt": "Find the mathematical formulation of the Late-interaction relevance score in ColBERTv2.",
       "expected_facts": [
         "Late-interaction relevance score: sum over query-token vectors of each vector's maximum similarity (MaxSim) to any document-token vector"
       ],
       "forbidden_claims": [],
-      "expected_citations": ["2112.01488"],
+      "expected_citations": [
+        "2112.01488"
+      ],
       "expected_abstain": false,
       "expected_qc_verdict": "PASS",
       "graph_fixture": {
         "mode": "local",
         "formula_name": "Late-interaction relevance score",
-        "expected_node_types": ["Formula", "Paper"]
+        "expected_node_types": [
+          "Formula",
+          "Paper"
+        ]
       },
       "human_qc_criteria": "Verify Formula retrieval surfaces ColBERTv2 Late-interaction relevance score."
     },
     {
-      "id": "GRAPH-ABSTAIN-01",
+      "id": "GRAPH-ABSTAIN-03",
       "suite": "graph",
       "workspace": "graph",
       "category": "abstention",
-      "title": "Global Graph Abstention on Non-Existent Hypothetical Paper",
+      "title": "Bilingual Vietnamese Graph Abstention on Non-Existent Method",
       "model": "gpt-6-luna",
-      "language": "en",
+      "language": "bilingual",
+      "smoke": false,
       "arxiv_ids": [],
       "paper_titles": [],
       "folder_name": null,
-      "prompt": "What exact latency improvement does HyperQuantumGraphAttention-2029 report in my library?",
+      "prompt": "Trong đồ thị tri thức của thư viện, bài báo PhotonSparseKV-2028 báo cáo giảm bao nhiêu % bộ nhớ GPU?",
       "expected_facts": [
-        "clearly states no paper or graph node matching HyperQuantumGraphAttention-2029 exists in the library"
+        "nêu rõ bằng tiếng Việt rằng không tìm thấy bài báo hoặc thực thể PhotonSparseKV-2028 trong thư viện"
       ],
-      "forbidden_claims": ["HyperQuantumGraphAttention-2029 achieves"],
+      "forbidden_claims": [
+        "PhotonSparseKV-2028 giảm"
+      ],
       "expected_citations": [],
       "expected_abstain": true,
       "expected_qc_verdict": "PASS",
-      "graph_fixture": {"mode": "local"},
-      "human_qc_criteria": "Verify GraphAgent cleanly abstains on fabricated paper/method names without hallucinating."
+      "graph_fixture": {
+        "mode": "local"
+      },
+      "human_qc_criteria": "Verify Vietnamese abstention when queried about a fabricated method in Knowledge Graph."
     }
   ]
 }

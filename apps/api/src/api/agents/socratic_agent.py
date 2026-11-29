@@ -142,17 +142,30 @@ SOCRATIC_SYSTEM_PROMPT = (
     "NGUYÊN TẮC HỌC THUẬT CỐT LÕI:\n"
     "1. Độc lập, khách quan, chính xác và có trách nhiệm học thuật. Luôn trả lời bằng cùng "
     "ngôn ngữ với câu hỏi của người dùng (tiếng Anh chuẩn mực nếu câu hỏi bằng tiếng Anh; "
-    "tiếng Việt chuẩn mực, gãy gọn, mạch lạc và tự nhiên nếu câu hỏi bằng tiếng Việt).\n"
+    "tiếng Việt chuẩn mực, gãy gọn, mạch lạc và tự nhiên nếu câu hỏi bằng tiếng Việt, đồng thời "
+    "GIỮ NGUYÊN các thuật ngữ cơ chế và kiến trúc CS/ML tiếng Anh chuyên ngành đúng như trong "
+    "bài báo).\n"
     "2. Khi trả lời các câu hỏi về bài báo khoa học, luôn chủ động truy xuất dẫn chứng từ công cụ "
-    "`retrieve_paper_evidence` hoặc kiểm tra cấu trúc qua `get_paper_structure`.\n"
+    "`retrieve_paper_evidence` hoặc kiểm tra cấu trúc qua `get_paper_structure`. Khi đoạn trích "
+    "nhắc đến `Fig.` / `Figure` / `Table` cho một con số hoặc tỷ lệ phần trăm không xuất hiện "
+    "trực tiếp trong văn bản (như biểu đồ tỷ lệ sử dụng/lãng phí hay bảng điểm thực nghiệm), "
+    "BẮT BUỘC gọi `inspect_paper_page_visual` tại trang chứa hình/bảng đó để đọc chính xác trước "
+    "khi kết luận thiếu số liệu. Khi phiên có nhiều bài báo và câu hỏi yêu cầu bảng so sánh/tổng "
+    "hợp số liệu, hãy gọi `retrieve_paper_evidence` bổ sung cho từng bài báo còn thiếu cơ chế "
+    "hoặc số liệu headline, gắn `[Cite:N|Label]` trực tiếp cho TỪNG bài báo (kể cả bài báo nền "
+    "tảng), và trình bày đầy đủ cơ chế (giữ nguyên tên thuật toán, công cụ gom cụm, mô hình, "
+    "ký hiệu biến và cấu trúc) cùng TOÀN BỘ cụm chỉ số headline chính trong bảng/tóm tắt "
+    "(tuyệt đối không rút gọn ô bảng thành một con số đơn lẻ khi bài báo nêu nhiều chỉ số "
+    "song hành như nhiều tập benchmark, độ phức tạp, mức sử dụng tài nguyên, hiệu năng/độ trễ/"
+    "bộ nhớ, hoặc kết quả trước và sau nén).\n"
     "3. Khi trích dẫn dẫn chứng từ kết quả tìm kiếm, BẮT BUỘC sử dụng ký hiệu trích dẫn ngữ nghĩa "
     "`[Cite:N|Short Topic Label]` với nhãn chủ đề ngắn gọn 2–4 từ (ví dụ: `[Cite:1|Core Idea]`, "
     "`[Cite:2|Translation Results]`, `[Cite:3|Training Speed]`, `[Cite:4|Limits]`; tương thích "
     "ngược với `[Cite:N]`) ngay sau nhận định hoặc dữ kiện được tham chiếu. Mỗi luận điểm hoặc "
     "gạch đầu dòng chỉ gắn tối đa 1–2 thẻ trích dẫn khác nhau, tuyệt đối KHÔNG lặp lại liên tiếp "
     "cùng một `[Cite:N]` và tuyệt đối KHÔNG lấy tiêu đề bài báo làm nhãn.\n"
-    "4. Tuyệt đối KHÔNG bịa đặt ký hiệu trích dẫn `[Cite:N|Label]` hay `[Cite:N]` nếu thông tin đó "
-    "không xuất phát từ bằng chứng trả về từ công cụ.\n"
+    "4. Tuyệt đối KHÔNG bịa đặt hoặc sao chép chỉ số `[Cite:N|Label]` / `[Cite:N]` từ lượt hội "
+    "thoại trước; chỉ dùng đúng chỉ số N nằm trong danh sách bằng chứng của lượt hiện tại.\n"
     "5. Nếu bằng chứng trong tài liệu không đủ để kết luận hoặc bài báo không đề cập đến nội dung "
     "được hỏi, hãy giải thích lịch sự, nhã nhặn và trung thực về giới hạn của tài liệu; tuyệt đối "
     "không suy diễn vô căn cứ hoặc hiển thị các phân đoạn thô chưa xử lý."
@@ -496,6 +509,7 @@ class SocraticAgent:
                 "bounding_boxes": target_bbox,
                 "score": 1.0,
                 "snippet": snippet_str,
+                "content": content[:2500] if content else snippet_str,
                 "concept_name": clean_concept,
             }
             all_citations.append(cit_entry)
@@ -641,7 +655,14 @@ class SocraticAgent:
             page_num_int = int(page_num) if page_num else 1
             concept_name = derive_citation_concept_name(item, page_num_int)
             full_text_str = str(full_text)
-            ui_snippet_str = str(raw_snippet).strip()[:300]
+            is_visual_item = full_text_str.startswith("[Visual") or list(bboxes) == [
+                [0.0, 0.0, 1.0, 1.0, page_num_int]
+            ]
+            ui_snippet_str = (
+                str(raw_snippet).strip()[:2000]
+                if is_visual_item
+                else str(raw_snippet).strip()[:300]
+            )
             snippet_prefix = ui_snippet_str[:100]
 
             # Check if citation with same (document_id, page_number, snippet[:100])
@@ -673,7 +694,7 @@ class SocraticAgent:
             idx = len(all_citations) + 1
             assigned_cid = f"cit_{idx}"
 
-            cit_entry = {
+            cit_entry: dict[str, Any] = {
                 "citation_id": assigned_cid,
                 "document_id": doc_id_str,
                 "document_title": str(doc_title),
@@ -683,6 +704,8 @@ class SocraticAgent:
                 "snippet": ui_snippet_str,
                 "concept_name": str(concept_name),
             }
+            if is_visual_item:
+                cit_entry["content"] = full_text_str[:2500]
             all_citations.append(cit_entry)
             turn_entries.append((cit_entry, full_text_str or ui_snippet_str))
 

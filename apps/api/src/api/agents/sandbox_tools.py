@@ -10,6 +10,7 @@ import re
 import shutil
 import signal
 import time
+import unicodedata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 from uuid import UUID, uuid4
@@ -396,14 +397,18 @@ SANDBOX_TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "search_bibtex_keys",
-            "description": "Search and list citation keys defined in references.bib.",
+            "description": (
+                "Search and list BibTeX entries in references.bib and workspace .bib files, "
+                "matching across citation key, title, author, year, and venue."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "query": {
                         "type": "string",
                         "description": (
-                            "Substring to search in citation keys. Leave empty to list all."
+                            "Search query matching key, title, author, year, or venue. "
+                            "Leave empty to list all."
                         ),
                         "default": "",
                     },
@@ -1558,43 +1563,266 @@ class SandboxWorkspace:
                 "logs": "",
             }
 
+    @staticmethod
+    def _clean_bibtex_field_value(raw_value: str) -> str:
+        """Strip BibTeX outer/inner braces and collapse whitespace for clean metadata display."""
+        cleaned = re.sub(r"\\(['\"`^~=.uvHc])\{?([A-Za-z])\}?", r"\2", raw_value or "")
+        cleaned = cleaned.replace("{", "").replace("}", "")
+        return re.sub(r"\s+", " ", cleaned).strip()
+
+    @staticmethod
+    def _normalize_bibtex_search_text(text: str) -> str:
+        """Normalize braces, LaTeX diacritics, and Unicode accents for token matching."""
+        stripped = SandboxWorkspace._clean_bibtex_field_value(text)
+        decomposed = unicodedata.normalize("NFKD", stripped)
+        ascii_folded = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+        return re.sub(r"\s+", " ", ascii_folded).strip().lower()
+
+    @classmethod
+    def _parse_bibtex_fields(cls, fields_body: str) -> dict[str, str]:
+        """Parse key=value BibTeX fields supporting nested braces, quotes, and # concatenation."""
+        fields: dict[str, str] = {}
+        pos = 0
+        n = len(fields_body)
+        field_head_re = re.compile(r"([A-Za-z0-9_:-]+)\s*=\s*")
+
+        while pos < n:
+            while pos < n and fields_body[pos] in " \t\r\n,":
+                pos += 1
+            if pos >= n:
+                break
+            m = field_head_re.match(fields_body, pos)
+            if not m:
+                next_comma = fields_body.find(",", pos)
+                if next_comma == -1:
+                    break
+                pos = next_comma + 1
+                continue
+
+            field_name = m.group(1).lower()
+            pos = m.end()
+            parts: list[str] = []
+
+            while pos < n:
+                while pos < n and fields_body[pos] in " \t\r\n":
+                    pos += 1
+                if pos >= n or fields_body[pos] == ",":
+                    break
+                ch = fields_body[pos]
+                if ch == "{":
+                    pos += 1
+                    start = pos
+                    depth = 1
+                    while pos < n and depth > 0:
+                        cur = fields_body[pos]
+                        if cur == "\\":
+                            pos += 2
+                            continue
+                        if cur == "{":
+                            depth += 1
+                        elif cur == "}":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        pos += 1
+                    parts.append(fields_body[start:pos])
+                    if pos < n and fields_body[pos] == "}":
+                        pos += 1
+                elif ch == '"':
+                    pos += 1
+                    start = pos
+                    depth = 0
+                    while pos < n:
+                        cur = fields_body[pos]
+                        if cur == "\\":
+                            pos += 2
+                            continue
+                        if cur == "{":
+                            depth += 1
+                        elif cur == "}" and depth > 0:
+                            depth -= 1
+                        elif cur == '"' and depth == 0:
+                            break
+                        pos += 1
+                    parts.append(fields_body[start:pos])
+                    if pos < n and fields_body[pos] == '"':
+                        pos += 1
+                else:
+                    start = pos
+                    while pos < n and fields_body[pos] not in ",#\r\n":
+                        pos += 1
+                    parts.append(fields_body[start:pos].strip())
+
+                while pos < n and fields_body[pos] in " \t\r\n":
+                    pos += 1
+                if pos < n and fields_body[pos] == "#":
+                    pos += 1
+                    continue
+                break
+
+            fields[field_name] = cls._clean_bibtex_field_value(" ".join(p for p in parts if p))
+        return fields
+
+    @classmethod
+    def _parse_bibtex_entries(cls, bib_content: str) -> list[dict[str, str]]:
+        """Parse full @type{key, ...} BibTeX entry blocks into structured metadata dictionaries."""
+        entries: list[dict[str, str]] = []
+        n = len(bib_content)
+        idx = 0
+        entry_start_re = re.compile(r"@(\w+)\s*([{(])")
+
+        while idx < n:
+            at_pos = bib_content.find("@", idx)
+            if at_pos == -1:
+                break
+            m = entry_start_re.match(bib_content, at_pos)
+            if not m:
+                idx = at_pos + 1
+                continue
+
+            entry_type = m.group(1).lower()
+            open_delim = m.group(2)
+            pos = m.end()
+            brace_depth = 1 if open_delim == "{" else 0
+            paren_depth = 1 if open_delim == "(" else 0
+
+            while pos < n and (brace_depth > 0 or paren_depth > 0):
+                cur = bib_content[pos]
+                if cur == "\\":
+                    pos += 2
+                    continue
+                if cur == "{":
+                    brace_depth += 1
+                elif cur == "}":
+                    if brace_depth > 0:
+                        brace_depth -= 1
+                elif cur == "(" and open_delim == "(" and brace_depth == 0:
+                    paren_depth += 1
+                elif cur == ")" and open_delim == "(" and brace_depth == 0:
+                    paren_depth -= 1
+                if brace_depth == 0 and paren_depth == 0:
+                    break
+                pos += 1
+
+            entry_body = bib_content[m.end() : pos]
+            idx = pos + 1
+
+            if entry_type in {"string", "preamble", "comment"}:
+                continue
+
+            comma_idx = entry_body.find(",")
+            if comma_idx == -1:
+                continue
+            cite_key = entry_body[:comma_idx].strip()
+            if not cite_key:
+                continue
+
+            fields = cls._parse_bibtex_fields(entry_body[comma_idx + 1 :])
+            venue = (
+                fields.get("booktitle")
+                or fields.get("journal")
+                or fields.get("venue")
+                or fields.get("howpublished")
+                or fields.get("publisher")
+                or ""
+            )
+            entries.append(
+                {
+                    "key": cite_key,
+                    "title": fields.get("title", ""),
+                    "author": fields.get("author", ""),
+                    "year": fields.get("year", ""),
+                    "venue": venue,
+                    "eprint": fields.get("eprint", ""),
+                }
+            )
+        return entries
+
+    def _collect_workspace_bib_files(self) -> list[Path]:
+        """Return workspace .bib files prioritizing references.bib while avoiding duplicates."""
+        bib_files: list[Path] = []
+        seen_resolved: set[Path] = set()
+        root_bib = self.workspace_dir / "references.bib"
+        if root_bib.is_file() and self._is_safe_workspace_file(root_bib):
+            resolved = root_bib.resolve()
+            seen_resolved.add(resolved)
+            bib_files.append(root_bib)
+
+        if self.workspace_dir.is_dir():
+            for p in sorted(self.workspace_dir.rglob("*.bib")):
+                if not self._is_safe_workspace_file(p):
+                    continue
+                resolved = p.resolve()
+                if resolved not in seen_resolved:
+                    seen_resolved.add(resolved)
+                    bib_files.append(p)
+        return bib_files
+
     def search_bibtex_keys(self, query: str = "") -> dict[str, Any]:
-        """Search and list citation keys defined in references.bib."""
+        """Search workspace .bib entries by key, title, author, year, and venue."""
         try:
-            bib_file = self.workspace_dir / "references.bib"
-            if not bib_file.exists():
+            bib_files = self._collect_workspace_bib_files()
+            if not bib_files:
                 return {
                     "success": True,
                     "query": query,
                     "keys": [],
+                    "entries": [],
                     "count": 0,
                     "message": "No references.bib file found in workspace.",
                 }
 
-            bib_content = bib_file.read_text(encoding="utf-8")
-            raw_entries = re.findall(r"@(\w+)\s*\{\s*([^,\s}]+)", bib_content)
-            unique_keys: list[str] = []
-            for entry_type, raw_key in raw_entries:
-                if entry_type.lower() in {"string", "preamble", "comment"}:
-                    continue
-                cleaned = raw_key.strip()
-                if cleaned and cleaned not in unique_keys:
-                    unique_keys.append(cleaned)
+            all_entries: list[dict[str, str]] = []
+            seen_keys: set[str] = set()
+            for bf in bib_files:
+                bib_content = bf.read_text(encoding="utf-8", errors="replace")
+                for entry in self._parse_bibtex_entries(bib_content):
+                    if entry["key"] not in seen_keys:
+                        seen_keys.add(entry["key"])
+                        all_entries.append(entry)
 
-            q = query.strip().lower()
-            if q:
-                matching_keys = [k for k in unique_keys if q in k.lower()]
+            norm_q = self._normalize_bibtex_search_text(query)
+            if norm_q:
+                tokens = [tok for tok in re.findall(r"[a-z0-9_.:/-]+", norm_q) if tok]
+                matched_entries: list[dict[str, str]] = []
+                for entry in all_entries:
+                    haystack = self._normalize_bibtex_search_text(
+                        " ".join(
+                            [
+                                entry["key"],
+                                entry["title"],
+                                entry["author"],
+                                entry["year"],
+                                entry["venue"],
+                                entry["eprint"],
+                            ]
+                        )
+                    )
+                    if norm_q in haystack or (tokens and all(tok in haystack for tok in tokens)):
+                        matched_entries.append(entry)
             else:
-                matching_keys = unique_keys
+                matched_entries = all_entries
 
+            public_entries = [
+                {
+                    "key": e["key"],
+                    "title": e["title"],
+                    "author": e["author"],
+                    "year": e["year"],
+                    "venue": e["venue"],
+                }
+                for e in matched_entries
+            ]
+            matching_keys = [e["key"] for e in public_entries]
             return {
                 "success": True,
                 "query": query,
                 "keys": matching_keys,
+                "entries": public_entries,
                 "count": len(matching_keys),
             }
         except Exception as exc:
-            return {"success": False, "error": str(exc), "keys": [], "count": 0}
+            return {"success": False, "error": str(exc), "keys": [], "entries": [], "count": 0}
 
     def build_initial_context_summary(self, max_chars: int = 2500) -> str:
         """Build a compact turn-1 workspace snapshot (files, main.tex outline, BibTeX keys)."""
@@ -1633,9 +1861,20 @@ class SandboxWorkspace:
             except Exception:
                 pass
 
-        bib_keys = self.search_bibtex_keys("").get("keys", [])[:30]
-        if bib_keys:
-            lines.append(f"BibTeX keys (references.bib): {', '.join(bib_keys)}")
+        bib_entries = self.search_bibtex_keys("").get("entries", [])[:30]
+        if bib_entries:
+            formatted_bib: list[str] = []
+            for entry in bib_entries:
+                key_name = entry.get("key", "")
+                title_text = (entry.get("title") or "").strip()
+                if title_text:
+                    short_title = (
+                        title_text if len(title_text) <= 120 else f"{title_text[:117].rstrip()}..."
+                    )
+                    formatted_bib.append(f"{key_name} ({short_title})")
+                else:
+                    formatted_bib.append(key_name)
+            lines.append(f"BibTeX keys (references.bib): {', '.join(formatted_bib)}")
 
         summary = "\n".join(lines)
         if len(summary) > max_chars:

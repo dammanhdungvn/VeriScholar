@@ -64,7 +64,7 @@ from api.services.feedback_service import (
 from api.services.graph_cache_service import get_graph_cache_service
 from api.services.graph_community_service import GraphCommunityService
 from api.services.graph_rag_router import GraphRAGRouter
-from api.services.graph_rag_service import GraphRAGService
+from api.services.graph_rag_service import GraphRAGService, condense_graph_followup_query
 from api.services.thread_title_service import (
     DEFAULT_THREAD_TITLES,
     is_placeholder_thread_title,
@@ -1074,6 +1074,7 @@ async def stream_graph_chat(
     is_mock = isinstance(db, (Mock, MagicMock, AsyncMock)) or hasattr(db, "_mock_return_value")
 
     # 1. Ownership & existence validations
+    folder: FolderModel | None = None
     if request.folder_id is not None and not is_mock:
         folder_stmt = select(FolderModel).where(
             FolderModel.id == request.folder_id,
@@ -1149,6 +1150,20 @@ async def stream_graph_chat(
             await db.refresh(thread)
 
     effective_folder_id = request.folder_id if request.folder_id is not None else thread.folder_id
+    effective_folder_name: str | None = (
+        getattr(folder, "name", None) if folder is not None else None
+    )
+    if (
+        effective_folder_name is None
+        and effective_folder_id is not None
+        and not is_mock
+        and hasattr(db, "execute")
+    ):
+        fname_stmt = select(FolderModel.name).where(
+            FolderModel.id == effective_folder_id,
+            FolderModel.user_id == current_user.id,
+        )
+        effective_folder_name = (await db.execute(fname_stmt)).scalar_one_or_none()
 
     from api.services.chat_attachment_service import (
         ChatAttachmentService,
@@ -1217,6 +1232,11 @@ async def stream_graph_chat(
         agent_init_kwargs["ai_tracing"] = active_tracing
     agent = GraphAgent(**agent_init_kwargs)
     retry_directive = build_retry_system_directive(request.feedback_context)
+    if effective_folder_name:
+        folder_scope_note = f'[ACTIVE FOLDER SCOPE NAME: "{effective_folder_name}"]'
+        retry_directive = (
+            f"{retry_directive}\n\n{folder_scope_note}" if retry_directive else folder_scope_note
+        )
 
     async def sse_stream():
         # Emit event: thread first
@@ -1485,6 +1505,15 @@ async def stream_graph_chat(
                             all_prior_turns=all_prior_turns,
                             workspace_anchors_count=1 if effective_folder_id else 0,
                         )
+                    elif all_prior_turns:
+                        memory_bundle = MemoryContextBundle(
+                            memory_mode="short_term_only",
+                            short_term_turns=list(all_prior_turns[-SHORT_TERM_TURNS:]),
+                            short_term_preview=[],
+                            long_term_digest=None,
+                            long_term_digest_used=False,
+                            total_prior_turns=len(all_prior_turns),
+                        )
                     stage1_span.set_metadata(
                         {
                             "memory_mode": memory_bundle.memory_mode,
@@ -1516,7 +1545,8 @@ async def stream_graph_chat(
                     },
                     as_type="span",
                 ) as stage2_span:
-                    normalized_query = " ".join((request.message or "").split()).strip()
+                    raw_normalized = " ".join((request.message or "").split()).strip()
+                    normalized_query = condense_graph_followup_query(raw_normalized, memory_bundle)
                     if effective_folder_id is not None and not is_mock:
                         from api.services.folder_service import get_descendant_folder_ids
 
@@ -1534,6 +1564,7 @@ async def stream_graph_chat(
                     stage2_span.set_output(
                         {
                             "normalized_query": normalized_query,
+                            "coref_rewritten": normalized_query != raw_normalized,
                             "model": canonical_model,
                             "reasoning_effort": request.reasoning_effort or "medium",
                             "scoped_folders_count": (
@@ -1623,11 +1654,18 @@ async def stream_graph_chat(
                             "quotes": requested_quotes or None,
                         }
                         stream_sig = inspect.signature(agent.stream_chat)
-                        if "memory_bundle" in stream_sig.parameters or any(
+                        has_var_kw = any(
                             p.kind == inspect.Parameter.VAR_KEYWORD
                             for p in stream_sig.parameters.values()
-                        ):
+                        )
+                        if "memory_bundle" in stream_sig.parameters or has_var_kw:
                             stream_kwargs["memory_bundle"] = memory_bundle
+                        if "resolved_query" in stream_sig.parameters or has_var_kw:
+                            stream_kwargs["resolved_query"] = normalized_query
+                        if "stage3_nodes" in stream_sig.parameters or has_var_kw:
+                            stream_kwargs["stage3_nodes"] = stage3_nodes
+                        if "stage3_evidence" in stream_sig.parameters or has_var_kw:
+                            stream_kwargs["stage3_evidence"] = stage3_evidence
 
                         async for ev in agent.stream_chat(**stream_kwargs):
                             ev_name = ev.get("event") or ev.get("type", "message")
@@ -1676,14 +1714,23 @@ async def stream_graph_chat(
                                 raw_attrs = ev_data.get("source_attributions")
                                 if isinstance(raw_attrs, list) and raw_attrs:
                                     source_attributions = list(raw_attrs)
-                                elif tool_observations:
+                                else:
                                     from api.services.source_attribution_helper import (
                                         extract_graph_attributions,
                                     )
 
-                                    source_attributions = extract_graph_attributions(
-                                        tool_observations
-                                    )
+                                    if tool_observations:
+                                        source_attributions = extract_graph_attributions(
+                                            tool_observations
+                                        )
+                                    if not source_attributions and (
+                                        stage3_nodes or stage3_evidence
+                                    ):
+                                        source_attributions = extract_graph_attributions(
+                                            GraphAgent._build_stage3_observation(
+                                                stage3_nodes, stage3_evidence
+                                            )
+                                        )
                                 raw_followups = ev_data.get("follow_up_suggestions")
                                 if isinstance(raw_followups, list) and raw_followups:
                                     follow_up_suggestions = list(raw_followups)
@@ -1787,6 +1834,11 @@ async def stream_graph_chat(
                         phrase in buffered_content.lower()
                         for phrase in (
                             "no matching papers found",
+                            "no matching",
+                            "were not found",
+                            "not found in",
+                            "does not contain",
+                            "outside that folder",
                             "không tìm thấy",
                             "empty",
                             "insufficient",
