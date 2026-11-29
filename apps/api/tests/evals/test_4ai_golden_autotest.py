@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -129,26 +130,63 @@ class _DeterministicEmbedder:
 
 
 def test_load_golden_suites_and_schema_contracts() -> None:
-    """Validate all 6 JSON suites, counts, IDs, models, curated arXiv IDs, and key coverage."""
+    """Validate all 6 JSON suites (220 checkpoints, 45 smoke), models, arXiv IDs, and coverage."""
     pack = load_golden_suites("all")
     assert isinstance(pack, GoldenSuitePack)
-    assert len(pack.cases) >= 66
-    assert len(pack.memory_chains) == 4
-    assert pack.total_checkpoints >= 90
+    assert len(pack.by_suite("reading")) == 40
+    assert len(pack.by_suite("notes")) == 32
+    assert len(pack.by_suite("graph")) == 40
+    assert len(pack.by_suite("writing")) == 32
+    assert len(pack.memory_chains) == 5
+    assert sum(len(c.turns) for c in pack.memory_chains) == 60
+    assert len(pack.by_suite("qc_faults")) == 16
+    assert pack.total_checkpoints == 220
 
-    # Unique IDs across all cases and all 36 memory turn checkpoints
+    # Smoke subset contract: 45 representative checkpoints across all 6 suites
+    smoke_pack = load_golden_suites("all", smoke_only=True)
+    assert len(smoke_pack.by_suite("reading")) == 8
+    assert len(smoke_pack.by_suite("notes")) == 7
+    assert len(smoke_pack.by_suite("graph")) == 8
+    assert len(smoke_pack.by_suite("writing")) == 6
+    assert len(smoke_pack.memory_chains) == 1
+    assert sum(len(c.turns) for c in smoke_pack.memory_chains) == 12
+    assert len(smoke_pack.by_suite("qc_faults")) == 4
+    assert smoke_pack.total_checkpoints == 45
+
+    # Unique IDs across all 220 checkpoints
     all_ids = pack.all_checkpoint_ids
     assert len(all_ids) == len(set(all_ids)), "Duplicate case or checkpoint ID detected"
 
-    # Model compliance: strictly GPT-6 models only
+    # Model compliance: strictly GPT-6 models only AND all 4 official models exercised
+    observed_models: set[str] = set()
     for case in pack.cases:
         assert isinstance(case, GoldenEvalCase)
         assert case.model in ALLOWED_GPT6_MODELS, f"Invalid model {case.model} in {case.id}"
+        observed_models.add(case.model)
         if case.expected_qc_error_category:
             assert case.expected_qc_error_category in QC_ERROR_CATEGORIES
     for chain in pack.memory_chains:
         assert isinstance(chain, GoldenMultiTurnChain)
         assert chain.model in ALLOWED_GPT6_MODELS
+        observed_models.add(chain.model)
+    assert observed_models == ALLOWED_GPT6_MODELS, (
+        f"Expected all 4 official GPT-6 models exercised, got {sorted(observed_models)}"
+    )
+
+    # All 7 canonical domain folders represented
+    observed_folders = {c.folder_name for c in pack.cases if c.folder_name}
+    expected_folders = {
+        "AI Systems",
+        "Computer Vision",
+        "Distributed Systems",
+        "Graph ML",
+        "LLMs",
+        "RAG",
+        "Software Engineering",
+    }
+    assert expected_folders.issubset(observed_folders), (
+        f"Missing domain folders: {sorted(expected_folders - observed_folders)}"
+    )
 
     # Curated arXiv IDs grounding check against ingest_landmark_arxiv_papers.py
     from scripts.ingest_landmark_arxiv_papers import CURATED_ARXIV_LANDMARKS
@@ -160,6 +198,25 @@ def test_load_golden_suites_and_schema_contracts() -> None:
     for chain in pack.memory_chains:
         for aid in chain.arxiv_ids:
             assert aid in curated_ids, f"Chain {chain.id} references non-curated arXiv ID {aid}"
+
+    # Notes synthesis format contract (must use valid SynthesisFormatType, never "quiz")
+    valid_synth_formats = {
+        "80_20_guide",
+        "literature_matrix",
+        "math_breakdown",
+        "active_recall",
+        "research_gaps",
+    }
+    for note_case in pack.by_suite("notes"):
+        fix = note_case.note_fixture or {}
+        if fix.get("synthesis_format"):
+            assert fix["synthesis_format"] in valid_synth_formats, (
+                f"{note_case.id}: invalid synthesis_format {fix['synthesis_format']!r}"
+            )
+        if note_case.lesson_fixture is not None:
+            assert isinstance(note_case.lesson_fixture, dict)
+            fmt = note_case.lesson_fixture.get("format_type", "custom")
+            assert fmt in valid_synth_formats | {"custom"}
 
     # Suite-specific required coverage
     case_ids = {c.id for c in pack.cases}
@@ -192,48 +249,145 @@ def test_load_golden_suites_and_schema_contracts() -> None:
 
     # All READ-5P cases must attach exactly 5 distinct papers
     read_5p_cases = [c for c in pack.cases if c.id.startswith("READ-5P-")]
-    assert len(read_5p_cases) >= 3
+    assert len(read_5p_cases) >= 5
     for c in read_5p_cases:
         assert len(set(c.arxiv_ids)) == 5, f"{c.id} must have 5 unique arxiv_ids"
 
-    # Memory chains: 4 x 9 turns = 36 checkpoints, Turn 5 overwrite, Turn 6 compaction, Turns 7-9 retention
+    # Memory chains: 5 x 12 turns = 60 checkpoints with dual overwrites & dual compactions
     workspaces = {c.workspace for c in pack.memory_chains}
     assert workspaces == {"reading", "notes", "graph", "writing"}
+    assert any(
+        len(ch.arxiv_ids) >= 2 and any(ord(ch_char) > 127 for ch_char in ch.turns[0].prompt)
+        for ch in pack.memory_chains
+    ), "Expected at least 1 Vietnamese cross-paper memory chain"
     for chain in pack.memory_chains:
-        assert [t.turn_number for t in chain.turns] == list(range(1, 10))
+        assert [t.turn_number for t in chain.turns] == list(range(1, 13))
         assert chain.turns[0].phase == "initial_constraints"
         assert chain.turns[0].expected_memory_mode == "first_turn"
+        assert chain.turns[0].expected_long_term_digest_used is False
+        for t in chain.turns[1:4]:
+            assert t.phase == "short_term_coreference"
+            assert t.expected_memory_mode == "short_term_only"
+            assert t.expected_long_term_digest_used is False
         assert chain.turns[4].phase == "constraint_overwrite"
+        assert chain.turns[4].expected_memory_mode == "short_term_only"
+        assert chain.turns[4].expected_long_term_digest_used is False
         assert chain.turns[5].phase == "long_term_compaction"
-        for t in chain.turns[6:]:
+        assert chain.turns[5].expected_memory_mode == "short_term_only"
+        assert chain.turns[5].expected_long_term_digest_used is False
+        for t in chain.turns[6:8]:
             assert t.phase == "long_term_retention"
             assert t.expected_memory_mode == "short_and_long_term"
             assert t.expected_long_term_digest_used is True
+        assert chain.turns[8].phase == "constraint_overwrite"
+        assert chain.turns[8].expected_memory_mode == "short_and_long_term"
+        assert chain.turns[8].expected_long_term_digest_used is True
+        assert chain.turns[9].phase in {"long_term_compaction", "long_term_retention"}
+        assert chain.turns[9].expected_memory_mode == "short_and_long_term"
+        assert chain.turns[9].expected_long_term_digest_used is True
+        assert chain.turns[10].phase == "long_term_compaction"
+        assert chain.turns[10].expected_memory_mode == "short_and_long_term"
+        assert chain.turns[10].expected_long_term_digest_used is True
+        assert chain.turns[11].phase == "long_term_retention"
+        assert chain.turns[11].expected_memory_mode == "short_and_long_term"
+        assert chain.turns[11].expected_long_term_digest_used is True
 
-    # QC Fault Probes coverage (all 11 required categories)
+    # QC Fault Probes coverage (all 13 QC_ERROR_CATEGORIES)
     qc_cases = pack.by_suite("qc_faults")
     qc_cats = {c.expected_qc_error_category for c in qc_cases}
-    required_qc_cats = {
-        "AUTH_API_KEY_INVALID_OR_EXPIRED",
-        "BILLING_QUOTA_EXHAUSTED",
-        "RATE_LIMIT_TRANSIENT",
-        "UPSTREAM_TIMEOUT_OR_NETWORK",
-        "CONTEXT_OR_MODEL_INVALID",
-        "HALLUCINATION_OR_UNGROUNDED",
-        "CITATION_MISMATCH_OR_FABRICATED",
-        "EMPTY_EVIDENCE_RETRIEVAL",
-        "FOLDER_ISOLATION_LEAK",
-        "LATEX_COMPILE_ERROR",
-        "MEMORY_LOST_ACROSS_TURNS",
-    }
-    assert required_qc_cats.issubset(qc_cats)
+    assert set(QC_ERROR_CATEGORIES).issubset(qc_cats), (
+        f"Missing QC categories: {sorted(set(QC_ERROR_CATEGORIES) - qc_cats)}"
+    )
 
-    # Suite filtering and invalid suite guard
+    # Suite filtering, smoke filtering, and invalid suite guard
     reading_only = load_golden_suites("reading")
+    assert len(reading_only.cases) == 40
     assert all(c.suite == "reading" for c in reading_only.cases)
     assert reading_only.memory_chains == []
+    reading_smoke = load_golden_suites("reading", smoke_only=True)
+    assert len(reading_smoke.cases) == 8
+    memory_smoke = load_golden_suites("memory", smoke_only=True)
+    assert memory_smoke.cases == []
+    assert len(memory_smoke.memory_chains) == 1
     with pytest.raises(ValueError):
         load_golden_suites("nonexistent_suite")
+
+
+def test_writing_heal_fixtures_and_prompt_to_rubric_alignment() -> None:
+    """Ensure WRITE-HEAL-* broken_tex lack target fixes and prompts explicitly ask for expected_facts."""
+    pack = load_golden_suites("all")
+
+    # 1. WRITE-HEAL-* broken_tex hygiene
+    heal_cases = [c for c in pack.cases if c.id.startswith("WRITE-HEAL-")]
+    assert len(heal_cases) >= 4
+    for case in heal_cases:
+        fix = case.latex_fixture or {}
+        broken_tex = str(fix.get("broken_tex") or "")
+        healed_tex = str(fix.get("healed_tex") or "")
+        assert broken_tex and healed_tex and broken_tex != healed_tex, (
+            f"{case.id} must define distinct broken_tex and healed_tex"
+        )
+        assert "tectonic" not in broken_tex.lower() and "tectonic" not in healed_tex.lower()
+        fault_type = str(fix.get("fault_type") or "")
+        if fault_type == "missing_package_booktabs" or case.id == "WRITE-HEAL-04":
+            assert "\\usepackage{booktabs}" not in broken_tex
+            assert "\\usepackage{booktabs}" in healed_tex
+        if fault_type == "undefined_control_sequence":
+            assert "\\bfmath" in broken_tex and "\\bfmath" not in healed_tex
+            assert "\\mathbf" in healed_tex
+        if fault_type == "unescaped_underscore":
+            assert "WMT\\_14" not in broken_tex and "WMT\\_14" in healed_tex
+            assert "95\\%" not in broken_tex and "95\\%" in healed_tex
+        if fault_type == "unclosed_environment":
+            assert "\\end{tabular}" not in broken_tex and "\\end{tabular}" in healed_tex
+
+    # 2. Prompt-to-rubric alignment across functional single-turn suites
+    quant_fact_re = re.compile(
+        r"\b\d+(?:\.\d+)?\s*(?:%|x|×|bleu|tflops|mfu|mrr|pass@|gb|mb|ms|hours|tasks|parameters)\b",
+        re.IGNORECASE,
+    )
+    quant_prompt_cue_re = re.compile(
+        r"(?:metric|score|bleu|tflops|mfu|mrr|pass@|speedup|gain|throughput|latency|utilization|"
+        r"waste|saving|reduction|resolved|rate|percent|%|how many|how much|bao nhiêu|tốc độ|"
+        r"hiệu năng|lãng phí|compare|contrast|audit|verify|check|consistent|contradict|report|"
+        r"benchmark|result|capacity|scaling|footprint|compression|accuracy|perplexity|exact|"
+        r"number|figure|count|bullet|quiz|question|context|table|runtime|gpu|memory|storage|"
+        r"compression|space|giảm|cải thiện|tối ưu|tiết kiệm|tỷ lệ|độ chính xác|điểm|tham số|"
+        r"every claim|all claims|fix|heal|repair|compile)",
+        re.IGNORECASE,
+    )
+    named_secondary_markers = (
+        ("bert-large", ("bert-large", "bert", "headline", "every claim", "all metrics")),
+        ("gpt-2", ("gpt-2", "gpt2", "headline", "every claim", "all metrics")),
+        ("ms marco", ("ms marco", "mrr", "headline", "benchmark")),
+        ("humanevalfix", ("humanevalfix", "humaneval", "resolved")),
+        ("fill-in-the-middle", ("fill-in-the-middle", "fim")),
+        ("175b", ("175b", "runtime", "gpu hours", "calibration", "headline")),
+    )
+
+    for case in pack.cases:
+        if case.suite == "qc_faults":
+            continue
+        assert len(case.expected_facts) >= 1, f"{case.id} must have >=1 expected_facts"
+        if case.expected_abstain:
+            continue
+        prompt_low = case.prompt.lower()
+        facts_blob = " ".join(case.expected_facts).lower()
+
+        if quant_fact_re.search(facts_blob):
+            assert quant_prompt_cue_re.search(prompt_low), (
+                f"{case.id}: expected_facts grades numeric metrics not requested by prompt: "
+                f"prompt={case.prompt!r}, expected_facts={case.expected_facts!r}"
+            )
+
+        for marker, allowed_cues in named_secondary_markers:
+            if marker in facts_blob:
+                title_blob = " ".join(case.paper_titles).lower()
+                if marker not in title_blob:
+                    assert any(cue in prompt_low for cue in allowed_cues), (
+                        f"{case.id}: expected_facts mentions secondary benchmark/feature {marker!r} "
+                        f"not requested in prompt: {case.prompt!r}"
+                    )
 
 
 def test_qc_catalog_markdown_and_csv_are_fresh(tmp_path: Path) -> None:
@@ -558,12 +712,12 @@ async def test_graph_100p_needle_alias_and_folder_isolation_invariants(
 
 
 @pytest.mark.asyncio
-async def test_memory_9_turn_chains_turn5_overwrite_and_turn7_retention(
+async def test_memory_12_turn_chains_overwrites_and_compactions(
     db_session: AsyncSession,
 ) -> None:
-    """Exercise all 4 x 9-turn memory chains offline: Turn 1, Turns 2-5, Turn 6 compaction, Turns 7-9 retention + Turn-5 overwrite purge."""
+    """Exercise all 5 x 12-turn memory chains offline across dual overwrites and dual compactions."""
     pack = load_golden_suites("memory")
-    assert len(pack.memory_chains) == 4
+    assert len(pack.memory_chains) == 5
 
     user = UserModel(
         id=uuid4(),
@@ -630,7 +784,7 @@ async def test_memory_9_turn_chains_turn5_overwrite_and_turn7_retention(
             thread_id = thread_rs.id
 
         history_turns: list[TurnPair] = []
-        for idx, cp in enumerate(chain.turns):
+        for cp in chain.turns:
             bundle = await svc.load_turn_memory(
                 db_session,
                 workspace=chain.workspace,
@@ -646,13 +800,14 @@ async def test_memory_9_turn_chains_turn5_overwrite_and_turn7_retention(
 
             prompt_blocks = svc.build_prompt_blocks(bundle)
             if cp.turn_number >= 7:
-                for retained in cp.expected_retained_constraints:
+                prior_constraints = chain.turns[cp.turn_number - 2].expected_retained_constraints
+                for retained in prior_constraints:
                     assert retained.lower() in prompt_blocks.lower(), (
-                        f"{cp.id} missing retained constraint {retained!r} in prompt blocks"
+                        f"{cp.id} missing prior constraint {retained!r} in pre-turn prompt blocks"
                     )
-                for finding in cp.expected_retained_findings:
-                    assert finding.lower() in prompt_blocks.lower(), (
-                        f"{cp.id} missing retained finding {finding!r} in prompt blocks"
+                for early_finding in chain.turns[0].expected_retained_findings:
+                    assert early_finding.lower() in prompt_blocks.lower(), (
+                        f"{cp.id} missing early finding {early_finding!r} in pre-turn prompt blocks"
                     )
 
             history_turns.append(
@@ -674,21 +829,49 @@ async def test_memory_9_turn_chains_turn5_overwrite_and_turn7_retention(
             else:
                 assert refreshed is True
 
-        # Advance one more turn so Turn 5 ages into Long-Term digest and verify stale Turn-1 value is purged
-        history_turns.append(
-            TurnPair(
-                question="Final Turn 10 confirmation.",
-                answer="Confirmed.",
-                turn_number=10,
+            if cp.turn_number >= 7:
+                post_bundle = await svc.load_turn_memory(
+                    db_session,
+                    workspace=chain.workspace,
+                    thread_id=thread_id,
+                    all_prior_turns=history_turns,
+                )
+                post_blocks = svc.build_prompt_blocks(post_bundle)
+                for retained in cp.expected_retained_constraints:
+                    assert retained.lower() in post_blocks.lower(), (
+                        f"{cp.id} missing retained constraint {retained!r} in post-turn prompt blocks"
+                    )
+                for finding in cp.expected_retained_findings:
+                    assert finding.lower() in post_blocks.lower(), (
+                        f"{cp.id} missing retained finding {finding!r} in post-turn prompt blocks"
+                    )
+
+            if cp.turn_number == 11:
+                rec = (
+                    await db_session.get(SessionThreadModel, thread_id)
+                    if chain.workspace == "reading"
+                    else await db_session.get(ResearchSessionModel, thread_id)
+                )
+                assert rec is not None
+                await db_session.refresh(rec)
+                assert (rec.memory_summary_turn_count or 0) >= 6
+
+        # Advance Turns 13-14 so Turn 9 overwrite ages into Long-Term digest
+        for extra_turn in (13, 14):
+            history_turns.append(
+                TurnPair(
+                    question=f"Post-session check Turn {extra_turn}.",
+                    answer="Confirmed.",
+                    turn_number=extra_turn,
+                )
             )
-        )
-        await svc.refresh_long_term_memory_if_needed(
-            db_session,
-            workspace=chain.workspace,
-            thread_id=thread_id,
-            all_turns=history_turns,
-            openai_client=None,
-        )
+            await svc.refresh_long_term_memory_if_needed(
+                db_session,
+                workspace=chain.workspace,
+                thread_id=thread_id,
+                all_turns=history_turns,
+                openai_client=None,
+            )
         final_bundle = await svc.load_turn_memory(
             db_session,
             workspace=chain.workspace,
@@ -696,13 +879,16 @@ async def test_memory_9_turn_chains_turn5_overwrite_and_turn7_retention(
             all_prior_turns=history_turns,
         )
         assert final_bundle.long_term_digest is not None
-        for stale in chain.turns[4].forbidden_stale_constraints:
+        assert final_bundle.long_term_digest_turn_count >= 9
+        for stale in (
+            chain.turns[4].forbidden_stale_constraints + chain.turns[8].forbidden_stale_constraints
+        ):
             assert stale.lower() not in final_bundle.long_term_digest.lower(), (
                 f"{chain.id} retained superseded stale value {stale!r} in long_term_digest"
             )
-        for updated_val in chain.turns[6].expected_retained_constraints:
+        for updated_val in chain.turns[11].expected_retained_constraints:
             assert updated_val.lower() in final_bundle.long_term_digest.lower(), (
-                f"{chain.id} lost constraint {updated_val!r} after Turn 10 compaction"
+                f"{chain.id} lost constraint {updated_val!r} after Turn 14 compaction"
             )
         if draft is not None:
             await db_session.refresh(draft)
@@ -711,11 +897,11 @@ async def test_memory_9_turn_chains_turn5_overwrite_and_turn7_retention(
 
 @requires_latexmk
 @pytest.mark.asyncio
-async def test_writing_latex_heal_01_to_04_with_real_clsi_compiler(tmp_path: Path) -> None:
-    """Verify WRITE-HEAL-01..04 broken fixtures fail pdflatex and healed fixtures compile cleanly."""
+async def test_writing_latex_heal_cases_with_real_clsi_compiler(tmp_path: Path) -> None:
+    """Verify WRITE-HEAL-* broken fixtures fail pdflatex and healed fixtures compile cleanly."""
     pack = load_golden_suites("writing")
     heal_cases = [c for c in pack.cases if c.id.startswith("WRITE-HEAL-")]
-    assert len(heal_cases) == 4
+    assert len(heal_cases) >= 4
 
     compiler = CLSILatexCompiler(work_dir=str(tmp_path))
     for case in heal_cases:
@@ -748,7 +934,7 @@ def test_qc_fault_and_hallucination_probes_deterministic() -> None:
     """Verify every probe in 06_qc_fault_and_hallucination_probes.json produces exact QC attribution."""
     pack = load_golden_suites("qc_faults")
     probes = pack.by_suite("qc_faults")
-    assert len(probes) >= 11
+    assert len(probes) == 16
 
     fake_client = _FakeLangfuseClient()
     tracer = AITracingService(enabled=False, content_mode="redacted")

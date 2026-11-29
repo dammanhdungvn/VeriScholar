@@ -22,6 +22,18 @@ ALLOWED_GPT6_MODELS: frozenset[str] = frozenset(
     }
 )
 
+VALID_SYNTHESIS_FORMATS: frozenset[str] = frozenset(
+    {
+        "80_20_guide",
+        "literature_matrix",
+        "math_breakdown",
+        "active_recall",
+        "research_gaps",
+    }
+)
+
+VALID_LESSON_FORMATS: frozenset[str] = VALID_SYNTHESIS_FORMATS | frozenset({"custom"})
+
 SUITE_FILES: dict[str, str] = {
     "reading": "01_reading_socratic.json",
     "notes": "02_notes_study_studio.json",
@@ -57,7 +69,9 @@ class GoldenEvalCase(BaseModel):
     fault_injection: dict[str, Any] | None = None
     latex_fixture: dict[str, Any] | None = None
     note_fixture: dict[str, Any] | None = None
+    lesson_fixture: dict[str, Any] | None = None
     graph_fixture: dict[str, Any] | None = None
+    smoke: bool = False
     human_qc_criteria: str
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -75,14 +89,28 @@ class GoldenEvalCase(BaseModel):
                 f"Case {self.id}: invalid expected_qc_error_category "
                 f"{self.expected_qc_error_category!r}"
             )
+        if self.note_fixture and self.note_fixture.get("synthesis_format"):
+            fmt = str(self.note_fixture["synthesis_format"]).strip()
+            if fmt not in VALID_SYNTHESIS_FORMATS:
+                raise ValueError(
+                    f"Case {self.id}: invalid synthesis_format {fmt!r}; "
+                    f"expected one of {sorted(VALID_SYNTHESIS_FORMATS)}"
+                )
+        if self.lesson_fixture and self.lesson_fixture.get("format_type"):
+            lfmt = str(self.lesson_fixture["format_type"]).strip()
+            if lfmt not in VALID_LESSON_FORMATS:
+                raise ValueError(
+                    f"Case {self.id}: invalid lesson_fixture.format_type {lfmt!r}; "
+                    f"expected one of {sorted(VALID_LESSON_FORMATS)}"
+                )
         return self
 
 
 class GoldenMemoryTurnCheckpoint(BaseModel):
-    """Single turn checkpoint inside a 9-turn Short/Long-Term Memory continuity chain."""
+    """Single turn checkpoint inside a 9- or 12-turn Short/Long-Term Memory continuity chain."""
 
     id: str
-    turn_number: int = Field(ge=1, le=9)
+    turn_number: int = Field(ge=1, le=15)
     phase: Literal[
         "initial_constraints",
         "short_term_coreference",
@@ -101,7 +129,7 @@ class GoldenMemoryTurnCheckpoint(BaseModel):
 
 
 class GoldenMultiTurnChain(BaseModel):
-    """9-turn dual-memory continuity chain (incl. Turn-5 overwrite & Turn-6 compaction)."""
+    """9- or 12-turn dual-memory continuity chain across overwrites and compactions."""
 
     id: str
     suite: Literal["memory"] = "memory"
@@ -112,6 +140,7 @@ class GoldenMultiTurnChain(BaseModel):
     paper_titles: list[str] = Field(default_factory=list)
     folder_name: str | None = None
     draft_title: str | None = None
+    smoke: bool = False
     turns: list[GoldenMemoryTurnCheckpoint]
 
     @model_validator(mode="after")
@@ -120,17 +149,58 @@ class GoldenMultiTurnChain(BaseModel):
             raise ValueError(
                 f"Chain {self.id}: model {self.model!r} is not in {sorted(ALLOWED_GPT6_MODELS)}"
             )
+        if len(self.turns) not in {9, 12}:
+            raise ValueError(f"Chain {self.id}: expected 9 or 12 turns, got {len(self.turns)}")
         turn_nums = [t.turn_number for t in self.turns]
-        if turn_nums != list(range(1, 10)):
-            raise ValueError(f"Chain {self.id}: expected turns 1..9, got {turn_nums}")
+        expected_nums = list(range(1, len(self.turns) + 1))
+        if turn_nums != expected_nums:
+            raise ValueError(f"Chain {self.id}: expected turns {expected_nums}, got {turn_nums}")
+        if self.turns[0].phase != "initial_constraints":
+            raise ValueError(f"Chain {self.id}: Turn 1 must have phase='initial_constraints'")
         if self.turns[4].phase != "constraint_overwrite":
             raise ValueError(f"Chain {self.id}: Turn 5 must have phase='constraint_overwrite'")
         if self.turns[5].phase != "long_term_compaction":
             raise ValueError(f"Chain {self.id}: Turn 6 must have phase='long_term_compaction'")
-        for cp in self.turns[6:]:
-            if cp.phase != "long_term_retention" or not cp.expected_long_term_digest_used:
+        if len(self.turns) == 9:
+            for cp in self.turns[6:]:
+                if cp.phase != "long_term_retention" or not cp.expected_long_term_digest_used:
+                    raise ValueError(
+                        f"Chain {self.id}: Turn {cp.turn_number} must enforce long_term_retention"
+                    )
+        else:
+            for cp in self.turns[6:8]:
+                if cp.phase != "long_term_retention" or not cp.expected_long_term_digest_used:
+                    raise ValueError(
+                        f"Chain {self.id}: Turn {cp.turn_number} must enforce long_term_retention"
+                    )
+            if (
+                self.turns[8].phase != "constraint_overwrite"
+                or not self.turns[8].expected_long_term_digest_used
+            ):
                 raise ValueError(
-                    f"Chain {self.id}: Turn {cp.turn_number} must enforce long_term_retention"
+                    f"Chain {self.id}: Turn 9 must enforce constraint_overwrite "
+                    "with long-term digest"
+                )
+            if (
+                self.turns[9].phase not in {"long_term_compaction", "long_term_retention"}
+                or not self.turns[9].expected_long_term_digest_used
+            ):
+                raise ValueError(
+                    f"Chain {self.id}: Turn 10 must enforce compaction/retention with digest"
+                )
+            if (
+                self.turns[10].phase != "long_term_compaction"
+                or not self.turns[10].expected_long_term_digest_used
+            ):
+                raise ValueError(
+                    f"Chain {self.id}: Turn 11 must enforce long_term_compaction with digest"
+                )
+            if (
+                self.turns[11].phase != "long_term_retention"
+                or not self.turns[11].expected_long_term_digest_used
+            ):
+                raise ValueError(
+                    f"Chain {self.id}: Turn 12 must enforce long_term_retention with digest"
                 )
         return self
 
@@ -162,6 +232,8 @@ class GoldenSuitePack(BaseModel):
 
 def load_golden_suites(
     suite: str = "all",
+    *,
+    smoke_only: bool = False,
     datasets_dir: Path | None = None,
 ) -> GoldenSuitePack:
     """Load and validate one or all of the 6 modular golden JSON suites."""
@@ -189,16 +261,23 @@ def load_golden_suites(
             for entry in raw_cases:
                 cases.append(GoldenEvalCase.model_validate(entry))
 
-    pack = GoldenSuitePack(cases=cases, memory_chains=memory_chains)
+    full_pack = GoldenSuitePack(cases=cases, memory_chains=memory_chains)
     seen: set[str] = set()
     duplicates: list[str] = []
-    for cid in pack.all_checkpoint_ids:
+    for cid in full_pack.all_checkpoint_ids:
         if cid in seen:
             duplicates.append(cid)
         seen.add(cid)
     if duplicates:
         raise ValueError(f"Duplicate golden testcase/checkpoint IDs: {duplicates}")
-    return pack
+
+    if not smoke_only:
+        return full_pack
+
+    return GoldenSuitePack(
+        cases=[c for c in cases if c.smoke],
+        memory_chains=[ch for ch in memory_chains if ch.smoke],
+    )
 
 
 def _md_cell(text: str, max_len: int = 160) -> str:
@@ -210,12 +289,20 @@ def _md_cell(text: str, max_len: int = 160) -> str:
 
 def render_qc_catalog_markdown(pack: GoldenSuitePack) -> str:
     """Render a human-readable Markdown QC catalog without any absolute file URLs."""
+    memory_turns_count = sum(len(c.turns) for c in pack.memory_chains)
+    smoke_checkpoints = sum(1 for c in pack.cases if c.smoke) + sum(
+        len(c.turns) for c in pack.memory_chains if c.smoke
+    )
     suite_labels: list[tuple[str, str]] = [
         ("reading", "Suite 01 — Reading Assistant (`/reading`, SocraticAssistant)"),
         ("notes", "Suite 02 — Notes & Study Studio (`/notes`, StudyAssistantService)"),
         ("graph", "Suite 03 — Knowledge Graph Agent (`/graph`, GraphAgent + GraphRAGService)"),
         ("writing", "Suite 04 — LaTeX Co-Author (`/writing`, LatexCoauthorAgent + CLSI)"),
-        ("memory", "Suite 05 — Short-Term & Long-Term Memory Continuity (4 × 9 Turns)"),
+        (
+            "memory",
+            f"Suite 05 — Short-Term & Long-Term Memory Continuity "
+            f"({len(pack.memory_chains)} Chains, {memory_turns_count} Turns)",
+        ),
         ("qc_faults", "Suite 06 — Langfuse QC Fault & Hallucination Probes"),
     ]
 
@@ -229,9 +316,10 @@ def render_qc_catalog_markdown(pack: GoldenSuitePack) -> str:
         "## Summary Overview",
         "",
         f"- **Total Single-Turn Cases:** {len(pack.cases)}",
-        f"- **Total 9-Turn Memory Chains:** {len(pack.memory_chains)} "
-        f"({sum(len(c.turns) for c in pack.memory_chains)} checkpoints)",
+        f"- **Total Multi-Turn Memory Chains:** {len(pack.memory_chains)} "
+        f"({memory_turns_count} checkpoints)",
         f"- **Total QC Checkpoints:** {pack.total_checkpoints}",
+        f"- **Smoke Subset Checkpoints (`smoke=true`):** {smoke_checkpoints}",
         "",
         "| Suite | Workspace | Count | Coverage Focus |",
         "| :--- | :--- | :---: | :--- |",
@@ -242,17 +330,20 @@ def render_qc_catalog_markdown(pack: GoldenSuitePack) -> str:
             "1P/3P/5P metric scaling, conflict subset, scope isolation, abstention, bilingual"
         ),
         "notes": (
-            "Misconception correction, dual-layer checks, multi-note synthesis, revise, detached"
+            "Misconception correction, dual-layer checks, multi-note synthesis, "
+            "revise, lessons, detached"
         ),
         "graph": ("100-paper needle, cross-vocab alias convergence, multi-hop, folder isolation"),
         "writing": (
             "pdflatex multi-fault healing, cross-section consistency, BibTeX hygiene, multi-file"
         ),
         "memory": (
-            "Turn-1 constraints, Turns 2-4 coref, Turn-5 overwrite, Turn-6 compact, Turns 7-9"
+            "Turn-1 constraints, Turns 2-4 coref, Turn-5/9 overwrites, "
+            "Turn-6/11 compactions, Turn-12 synthesis"
         ),
         "qc_faults": (
-            "401/429/timeout/hallucination/citation/empty retrieval/folder-leak/LaTeX/memory"
+            "All 13 QC_ERROR_CATEGORIES: auth/quota/rate/timeout/model/hallucination/"
+            "citation/empty/leak/LaTeX/memory/tool/internal"
         ),
     }
 

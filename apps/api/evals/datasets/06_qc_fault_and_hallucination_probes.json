@@ -1,6 +1,6 @@
 {
   "suite": "qc_faults",
-  "description": "11 deterministic QC failure-attribution probes verifying Langfuse error classification, stage pinpointing, secret scrubbing, and quality gates.",
+  "description": "16 deterministic QC failure-attribution probes covering all 13 QC_ERROR_CATEGORIES, stage pinpointing, secret scrubbing, and quality gates.",
   "cases": [
     {
       "id": "QC-PROBE-01",
@@ -10,6 +10,7 @@
       "title": "Probe: OpenAI 401 Invalid / Expired API Key",
       "model": "gpt-6-luna",
       "language": "en",
+      "smoke": true,
       "prompt": "Simulate OpenAI 401 AuthenticationError during Stage 4 generation with a secret key in the exception string.",
       "expected_facts": [
         "qc_error_category == AUTH_API_KEY_INVALID_OR_EXPIRED",
@@ -37,6 +38,7 @@
       "title": "Probe: OpenAI 429 Billing Quota Exhausted (insufficient_quota)",
       "model": "gpt-6-luna",
       "language": "en",
+      "smoke": false,
       "prompt": "Simulate OpenAI 429 RateLimitError with insufficient_quota billing error code.",
       "expected_facts": [
         "qc_error_category == BILLING_QUOTA_EXHAUSTED",
@@ -64,6 +66,7 @@
       "title": "Probe: OpenAI 429 Transient Rate Limit (rate_limit_exceeded)",
       "model": "gpt-6-luna",
       "language": "en",
+      "smoke": false,
       "prompt": "Simulate OpenAI 429 transient RPM/TPM rate limit during Stage 2 query rewrite.",
       "expected_facts": [
         "qc_error_category == RATE_LIMIT_TRANSIENT",
@@ -91,6 +94,7 @@
       "title": "Probe: Upstream Timeout / Network Failure",
       "model": "gpt-6-luna",
       "language": "en",
+      "smoke": false,
       "prompt": "Simulate APITimeoutError during Stage 3 query embedding.",
       "expected_facts": [
         "qc_error_category == UPSTREAM_TIMEOUT_OR_NETWORK",
@@ -115,9 +119,10 @@
       "suite": "qc_faults",
       "workspace": "qc_faults",
       "category": "fault_probe",
-      "title": "Probe: Context Length or Invalid Model (BadRequestError)",
+      "title": "Probe: Context Length Exceeded (BadRequestError)",
       "model": "gpt-6-luna",
       "language": "en",
+      "smoke": false,
       "prompt": "Simulate BadRequestError with context_length_exceeded during Stage 4.",
       "expected_facts": [
         "qc_error_category == CONTEXT_OR_MODEL_INVALID",
@@ -145,6 +150,7 @@
       "title": "Probe: Ungrounded Hallucination Detected in Stage 5",
       "model": "gpt-6-luna",
       "language": "en",
+      "smoke": true,
       "prompt": "Verify Stage 5 quality gate flags an ungrounded fabricated metric claim as HALLUCINATION_OR_UNGROUNDED.",
       "expected_facts": [
         "qc_error_category == HALLUCINATION_OR_UNGROUNDED",
@@ -172,6 +178,7 @@
       "title": "Probe: Fabricated / Mismatched Citation (citation_verified_ratio = 0.0)",
       "model": "gpt-6-luna",
       "language": "en",
+      "smoke": false,
       "prompt": "Verify Stage 5 citation verifier flags nonexistent [99] or \\cite{nonexistent_2099} as CITATION_MISMATCH_OR_FABRICATED.",
       "expected_facts": [
         "qc_error_category == CITATION_MISMATCH_OR_FABRICATED",
@@ -198,6 +205,7 @@
       "title": "Probe: Empty Evidence Retrieval Without Clean Abstention",
       "model": "gpt-6-luna",
       "language": "en",
+      "smoke": false,
       "prompt": "Verify Stage 3 retrieval_count=0 with non-abstained output produces WARN_DEGRADED (EMPTY_EVIDENCE_RETRIEVAL).",
       "expected_facts": [
         "qc_error_category == EMPTY_EVIDENCE_RETRIEVAL",
@@ -224,6 +232,7 @@
       "title": "Probe: Cross-Folder Isolation Leak in Knowledge Graph",
       "model": "gpt-6-luna",
       "language": "en",
+      "smoke": false,
       "prompt": "Verify Stage 5 flags an out-of-scope folder node leak as FOLDER_ISOLATION_LEAK.",
       "expected_facts": [
         "qc_error_category == FOLDER_ISOLATION_LEAK",
@@ -250,6 +259,7 @@
       "title": "Probe: Unresolved CLSI pdflatex Compilation Failure",
       "model": "gpt-6-luna",
       "language": "en",
+      "smoke": false,
       "prompt": "Verify unresolved CLSILatexCompiler error maps to LATEX_COMPILE_ERROR.",
       "expected_facts": [
         "qc_error_category == LATEX_COMPILE_ERROR",
@@ -276,6 +286,7 @@
       "title": "Probe: Memory Constraint Lost Across Turns (memory_retained = False)",
       "model": "gpt-6-luna",
       "language": "en",
+      "smoke": true,
       "prompt": "Verify Stage 5 memory audit flags dropped/reverted session constraints as MEMORY_LOST_ACROSS_TURNS.",
       "expected_facts": [
         "qc_error_category == MEMORY_LOST_ACROSS_TURNS",
@@ -294,6 +305,145 @@
         "simulated_answer": "Reverted to stale FP16 24GB constraint instead of INT8 16GB."
       },
       "human_qc_criteria": "Verify memory_retained=False emits MEMORY_LOST_ACROSS_TURNS and memory_retained_flag=0.0."
+    },
+    {
+      "id": "QC-PROBE-12",
+      "suite": "qc_faults",
+      "workspace": "qc_faults",
+      "category": "quality_probe",
+      "title": "Probe: Stage 4 Tool Execution Error (tool_error_count > 0)",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "smoke": true,
+      "prompt": "Verify nonzero tool_error_count during Stage 4 tool execution produces FAIL (TOOL_EXECUTION_ERROR).",
+      "expected_facts": [
+        "qc_error_category == TOOL_EXECUTION_ERROR",
+        "qc_verdict == FAIL"
+      ],
+      "forbidden_claims": [],
+      "expected_qc_verdict": "FAIL",
+      "expected_qc_error_category": "TOOL_EXECUTION_ERROR",
+      "expected_qc_failed_stage": "4. Generate Answer & Tools",
+      "fault_injection": {
+        "probe_kind": "quality_gate",
+        "component": "tool.search_knowledge_graph",
+        "retrieval_count": 2,
+        "citation_verified_ratio": 1.0,
+        "tool_error_count": 1,
+        "simulated_answer": "Tool execution failed during Stage 4 graph lookup."
+      },
+      "human_qc_criteria": "Verify tool_error_count > 0 maps to TOOL_EXECUTION_ERROR at Stage 4."
+    },
+    {
+      "id": "QC-PROBE-13",
+      "suite": "qc_faults",
+      "workspace": "qc_faults",
+      "category": "fault_probe",
+      "title": "Probe: Unhandled Internal Exception During Stage 4 Orchestration",
+      "model": "gpt-6-luna",
+      "language": "en",
+      "smoke": false,
+      "prompt": "Simulate unexpected RuntimeError during Stage 4 response assembly and verify INTERNAL_EXCEPTION attribution.",
+      "expected_facts": [
+        "qc_error_category == INTERNAL_EXCEPTION",
+        "qc_verdict == FAIL"
+      ],
+      "forbidden_claims": [],
+      "expected_qc_verdict": "FAIL",
+      "expected_qc_error_category": "INTERNAL_EXCEPTION",
+      "expected_qc_failed_stage": "4. Generate Answer & Tools",
+      "fault_injection": {
+        "probe_kind": "openai_error",
+        "exception_type": "RuntimeError",
+        "status_code": 500,
+        "provider_error_code": null,
+        "component": "assistant.orchestrator",
+        "message": "Unexpected serialization state in Stage 4 stream assembler."
+      },
+      "human_qc_criteria": "Verify unhandled RuntimeError classifies as INTERNAL_EXCEPTION (FAIL) at Stage 4."
+    },
+    {
+      "id": "QC-PROBE-14",
+      "suite": "qc_faults",
+      "workspace": "qc_faults",
+      "category": "fault_probe",
+      "title": "Probe: Embedding Auth 403 Permission Denied in Stage 3 Retrieval",
+      "model": "gpt-6.1-terra",
+      "language": "en",
+      "smoke": false,
+      "prompt": "Simulate 403 AuthenticationError during Stage 3 query embedding with secret key scrubbing.",
+      "expected_facts": [
+        "qc_error_category == AUTH_API_KEY_INVALID_OR_EXPIRED",
+        "raw sk-proj-... secret scrubbed to sk-[REDACTED]"
+      ],
+      "forbidden_claims": ["sk-proj-leaked-probe-key-9876543210"],
+      "expected_qc_verdict": "FAIL",
+      "expected_qc_error_category": "AUTH_API_KEY_INVALID_OR_EXPIRED",
+      "expected_qc_failed_stage": "3. Retrieve Evidence",
+      "fault_injection": {
+        "probe_kind": "openai_error",
+        "exception_type": "AuthenticationError",
+        "status_code": 403,
+        "provider_error_code": "invalid_api_key",
+        "component": "rag.query_embedding",
+        "message": "Permission denied for embedding key sk-proj-leaked-probe-key-9876543210"
+      },
+      "human_qc_criteria": "Verify Stage 3 embedding 403 error maps to AUTH_API_KEY_INVALID_OR_EXPIRED and scrubs key."
+    },
+    {
+      "id": "QC-PROBE-15",
+      "suite": "qc_faults",
+      "workspace": "qc_faults",
+      "category": "fault_probe",
+      "title": "Probe: Invalid Model ID BadRequestError (model_not_found)",
+      "model": "gpt-6-astra",
+      "language": "en",
+      "smoke": false,
+      "prompt": "Simulate BadRequestError with model_not_found during Stage 4 generation.",
+      "expected_facts": [
+        "qc_error_category == CONTEXT_OR_MODEL_INVALID",
+        "qc_verdict == FAIL"
+      ],
+      "forbidden_claims": [],
+      "expected_qc_verdict": "FAIL",
+      "expected_qc_error_category": "CONTEXT_OR_MODEL_INVALID",
+      "expected_qc_failed_stage": "4. Generate Answer & Tools",
+      "fault_injection": {
+        "probe_kind": "openai_error",
+        "exception_type": "BadRequestError",
+        "status_code": 400,
+        "provider_error_code": "model_not_found",
+        "component": "llm.response.gpt-6-astra",
+        "message": "The requested model_not_found is invalid for this endpoint."
+      },
+      "human_qc_criteria": "Verify 400 model_not_found classifies as CONTEXT_OR_MODEL_INVALID."
+    },
+    {
+      "id": "QC-PROBE-16",
+      "suite": "qc_faults",
+      "workspace": "qc_faults",
+      "category": "quality_probe",
+      "title": "Probe: Partial Citation Fabrication (citation_verified_ratio = 0.5)",
+      "model": "gpt-6.1-sol",
+      "language": "en",
+      "smoke": false,
+      "prompt": "Verify Stage 5 citation verifier flags partial unverified citations (ratio 0.5) as CITATION_MISMATCH_OR_FABRICATED.",
+      "expected_facts": [
+        "qc_error_category == CITATION_MISMATCH_OR_FABRICATED",
+        "qc_passed == 0.0"
+      ],
+      "forbidden_claims": [],
+      "expected_qc_verdict": "FAIL",
+      "expected_qc_error_category": "CITATION_MISMATCH_OR_FABRICATED",
+      "expected_qc_failed_stage": "5. Verify Quality & Save Memory",
+      "fault_injection": {
+        "probe_kind": "quality_gate",
+        "component": "citation_verifier",
+        "retrieval_count": 4,
+        "citation_verified_ratio": 0.5,
+        "simulated_answer": "Verified \\cite{dao2022flashattention} paired with unverified \\cite{fake2099}."
+      },
+      "human_qc_criteria": "Verify partial citation mismatch (0.5 < 1.0) triggers CITATION_MISMATCH_OR_FABRICATED."
     }
   ]
 }
