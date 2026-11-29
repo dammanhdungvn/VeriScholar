@@ -30,6 +30,7 @@ for _path_entry in (REPO_ROOT, APPS_API_DIR, API_SRC, CORE_SRC):
 from api.core.config import settings  # noqa: E402
 from evals.langfuse_dataset_sync import LANGFUSE_DATASET_NAMES  # noqa: E402
 from scripts.run_langfuse_release_gate import (  # noqa: E402
+    EXPECTED_DATASET_ITEM_COUNTS,
     FUNCTIONAL_SUITES,
     MEMORY_WORKSPACES,
     REQUIRED_SUITES,
@@ -173,6 +174,190 @@ def _resolve_langfuse_credentials(
     return host, pk, sk
 
 
+def _coerce_score_float(raw_val: Any) -> float | None:
+    if isinstance(raw_val, bool):
+        return 1.0 if raw_val else 0.0
+    if isinstance(raw_val, (int, float)):
+        return float(raw_val)
+    return None
+
+
+def _validate_remote_experiment_run(
+    run: dict[str, Any],
+    *,
+    suite_key: str,
+    dataset_name: str,
+    expected_item_count: int,
+) -> tuple[list[str], float | None]:
+    """Validate remote Langfuse experiment itemCount, metadata, and >=90% gate scores."""
+    errs: list[str] = []
+    run_label = str(run.get("name") or run.get("id") or "<unknown>")
+
+    raw_count = run.get("itemCount")
+    if raw_count is None:
+        raw_count = run.get("item_count")
+    if raw_count is None or int(raw_count) < expected_item_count:
+        errs.append(
+            f"Langfuse experiment '{dataset_name}' ({run_label}) itemCount={raw_count} "
+            f"< expected {expected_item_count}."
+        )
+
+    raw_scores = run.get("scores")
+    if not isinstance(raw_scores, list) or not raw_scores:
+        errs.append(
+            f"Langfuse experiment '{dataset_name}' ({run_label}) has no run-level scores "
+            "(unscored runs cannot certify deployment)."
+        )
+        return errs, None
+
+    score_map: dict[str, float] = {}
+    for entry in raw_scores:
+        if not isinstance(entry, dict):
+            continue
+        s_name = str(entry.get("name") or "").strip()
+        s_val = _coerce_score_float(entry.get("value"))
+        if s_name and s_val is not None:
+            score_map[s_name] = s_val
+
+    def _require_min(score_name: str, threshold: float) -> float | None:
+        val = score_map.get(score_name)
+        if val is None:
+            errs.append(
+                f"Langfuse experiment '{dataset_name}' ({run_label}) missing score '{score_name}'."
+            )
+            return None
+        if val < threshold:
+            errs.append(
+                f"Langfuse experiment '{dataset_name}' ({run_label}) {score_name}={val:.4f} "
+                f"< {threshold:.2f}."
+            )
+        return val
+
+    _require_min(f"{suite_key}_strict_pass_rate", THRESHOLD_STRICT_PASS)
+    suite_audit_rate = _require_min(
+        f"{suite_key}_langfuse_audit_rate", THRESHOLD_LANGFUSE_AUDIT_SUITE
+    )
+
+    forbidden_val = score_map.get("forbidden_claim_violations")
+    if forbidden_val is None:
+        errs.append(
+            f"Langfuse experiment '{dataset_name}' ({run_label}) missing score "
+            "'forbidden_claim_violations'."
+        )
+    elif forbidden_val > 0.0:
+        errs.append(
+            f"Langfuse experiment '{dataset_name}' ({run_label}) "
+            f"forbidden_claim_violations={forbidden_val} (must be 0)."
+        )
+
+    gate_flag = score_map.get("release_gate_passed")
+    if gate_flag is None:
+        errs.append(
+            f"Langfuse experiment '{dataset_name}' ({run_label}) missing score "
+            "'release_gate_passed'."
+        )
+    elif gate_flag < 1.0:
+        errs.append(
+            f"Langfuse experiment '{dataset_name}' ({run_label}) "
+            f"release_gate_passed={gate_flag} (must be 1.0)."
+        )
+
+    if "overall_langfuse_audit_rate" in score_map:
+        _require_min("overall_langfuse_audit_rate", THRESHOLD_LANGFUSE_AUDIT_OVERALL)
+
+    if suite_key in FUNCTIONAL_SUITES:
+        _require_min(f"{suite_key}_avg_faithfulness", THRESHOLD_FAITHFULNESS)
+        _require_min(f"{suite_key}_avg_answer_relevance", THRESHOLD_ANSWER_RELEVANCE)
+
+    if suite_key == "memory":
+        _require_min("memory_avg_memory_retention", THRESHOLD_MEMORY_RETENTION)
+        for ws in MEMORY_WORKSPACES:
+            _require_min(f"memory_{ws}_avg_retention", THRESHOLD_MEMORY_RETENTION)
+
+    return errs, suite_audit_rate
+
+
+def _fetch_paginated_experiments(
+    client: httpx.Client,
+    *,
+    host: str,
+    pk: str,
+    sk: str,
+    dataset_name: str,
+    dataset_id: str,
+    from_start: str,
+    expected_run_name: str | None,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Fetch all experiment runs for a dataset across Langfuse cursor-paginated pages."""
+    params: dict[str, Any] = {
+        "fromStartTime": from_start,
+        "fields": "core,metadata,scores",
+        "limit": 50,
+    }
+    if dataset_id:
+        params["datasetId"] = dataset_id
+    if expected_run_name:
+        params["name"] = expected_run_name
+
+    runs: list[dict[str, Any]] = []
+    cursor: str | None = None
+    seen_cursors: set[str] = set()
+
+    while True:
+        page_params = dict(params)
+        if cursor:
+            page_params["cursor"] = cursor
+        exp_resp = client.get(
+            f"{host}/api/public/experiments",
+            auth=(pk, sk),
+            params=page_params,
+        )
+        if exp_resp.status_code in {404, 405} and not runs:
+            exp_resp = client.get(
+                f"{host}/api/public/datasets/{dataset_name}/runs",
+                auth=(pk, sk),
+            )
+            if exp_resp.status_code != 200:
+                return (
+                    [],
+                    f"Langfuse experiment runs lookup for '{dataset_name}' failed: "
+                    f"HTTP {exp_resp.status_code}",
+                )
+            legacy_payload = exp_resp.json()
+            legacy_runs = (
+                legacy_payload.get("data") if isinstance(legacy_payload, dict) else legacy_payload
+            )
+            if isinstance(legacy_runs, list):
+                runs.extend(r for r in legacy_runs if isinstance(r, dict))
+            return runs, None
+
+        if exp_resp.status_code != 200:
+            return (
+                [],
+                f"Langfuse experiment runs lookup for '{dataset_name}' failed: "
+                f"HTTP {exp_resp.status_code}",
+            )
+
+        runs_payload = exp_resp.json()
+        page_runs = runs_payload.get("data") if isinstance(runs_payload, dict) else runs_payload
+        if isinstance(page_runs, list):
+            runs.extend(r for r in page_runs if isinstance(r, dict))
+
+        meta = runs_payload.get("meta") if isinstance(runs_payload, dict) else None
+        next_cursor = (
+            (meta.get("cursor") or meta.get("nextCursor")) if isinstance(meta, dict) else None
+        )
+        if not next_cursor:
+            break
+        cursor_str = str(next_cursor)
+        if cursor_str in seen_cursors:
+            break
+        seen_cursors.add(cursor_str)
+        cursor = cursor_str
+
+    return runs, None
+
+
 def _verify_langfuse_remote_runs(
     *,
     host: str,
@@ -186,9 +371,10 @@ def _verify_langfuse_remote_runs(
     own_client = http_client is None
     client = http_client or httpx.Client(timeout=20.0)
     from_start = (datetime.now(UTC) - timedelta(days=90)).isoformat()
+    audit_weighted_pairs: list[tuple[float, int]] = []
 
     try:
-        for dataset_name in LANGFUSE_DATASET_NAMES.values():
+        for suite_key, dataset_name in LANGFUSE_DATASET_NAMES.items():
             ds_resp = client.get(
                 f"{host}/api/public/v2/datasets/{dataset_name}",
                 auth=(pk, sk),
@@ -207,60 +393,40 @@ def _verify_langfuse_remote_runs(
             ds_payload = ds_resp.json()
             dataset_id = str(ds_payload.get("id") or "")
 
-            params: dict[str, Any] = {
-                "fromStartTime": from_start,
-                "fields": "core,metadata,scores",
-                "limit": 50,
-            }
-            if dataset_id:
-                params["datasetId"] = dataset_id
-            if expected_run_name:
-                params["name"] = expected_run_name
-
-            exp_resp = client.get(
-                f"{host}/api/public/experiments",
-                auth=(pk, sk),
-                params=params,
+            runs, fetch_err = _fetch_paginated_experiments(
+                client,
+                host=host,
+                pk=pk,
+                sk=sk,
+                dataset_name=dataset_name,
+                dataset_id=dataset_id,
+                from_start=from_start,
+                expected_run_name=expected_run_name,
             )
-            if exp_resp.status_code in {404, 405}:
-                exp_resp = client.get(
-                    f"{host}/api/public/datasets/{dataset_name}/runs",
-                    auth=(pk, sk),
-                )
-            if exp_resp.status_code != 200:
-                errors.append(
-                    f"Langfuse experiment runs lookup for '{dataset_name}' failed: "
-                    f"HTTP {exp_resp.status_code}"
-                )
+            if fetch_err:
+                errors.append(fetch_err)
                 continue
 
-            runs_payload = exp_resp.json()
-            runs = runs_payload.get("data") if isinstance(runs_payload, dict) else runs_payload
-            if not isinstance(runs, list):
-                runs = []
-
-            matched = False
+            candidates: list[dict[str, Any]] = []
             for run in runs:
-                if not isinstance(run, dict):
-                    continue
                 run_name = str(run.get("name") or "")
                 run_meta = run.get("metadata") if isinstance(run.get("metadata"), dict) else {}
                 run_hash = run_meta.get("ai_tree_hash")
                 run_mode = run_meta.get("mode")
-                item_count = run.get("itemCount")
-                if item_count is not None and int(item_count) <= 0:
+                run_suite = run_meta.get("suite")
+                if run_mode not in (None, "full"):
+                    continue
+                if run_suite not in (None, "all"):
                     continue
                 if expected_run_name:
                     if run_name == expected_run_name and (
                         run_hash is None or run_hash == current_ai_hash
                     ):
-                        matched = True
-                        break
-                elif run_hash == current_ai_hash and run_mode in (None, "full"):
-                    matched = True
-                    break
+                        candidates.append(run)
+                elif run_hash == current_ai_hash:
+                    candidates.append(run)
 
-            if not matched:
+            if not candidates:
                 qualifier = (
                     f"run_name={expected_run_name!r}"
                     if expected_run_name
@@ -270,6 +436,41 @@ def _verify_langfuse_remote_runs(
                     f"Langfuse dataset '{dataset_name}' missing certified full experiment run "
                     f"matching {qualifier}."
                 )
+                continue
+
+            expected_count = EXPECTED_DATASET_ITEM_COUNTS[dataset_name]
+            passing_audit: float | None = None
+            first_candidate_errors: list[str] | None = None
+            passed_candidate = False
+
+            for candidate in candidates:
+                cand_errs, cand_audit = _validate_remote_experiment_run(
+                    candidate,
+                    suite_key=suite_key,
+                    dataset_name=dataset_name,
+                    expected_item_count=expected_count,
+                )
+                if not cand_errs:
+                    passed_candidate = True
+                    passing_audit = cand_audit
+                    break
+                if first_candidate_errors is None:
+                    first_candidate_errors = cand_errs
+
+            if not passed_candidate:
+                errors.extend(first_candidate_errors or [])
+            elif passing_audit is not None:
+                audit_weighted_pairs.append((passing_audit, expected_count))
+
+        if len(audit_weighted_pairs) == len(LANGFUSE_DATASET_NAMES):
+            total_items = sum(cnt for _, cnt in audit_weighted_pairs)
+            if total_items > 0:
+                weighted_audit = sum(rate * cnt for rate, cnt in audit_weighted_pairs) / total_items
+                if weighted_audit < THRESHOLD_LANGFUSE_AUDIT_OVERALL:
+                    errors.append(
+                        f"Langfuse weighted overall langfuse_audit_rate={weighted_audit:.4f} "
+                        f"< {THRESHOLD_LANGFUSE_AUDIT_OVERALL:.2f}."
+                    )
     except Exception as exc:
         errors.append(f"Langfuse remote verification error: {type(exc).__name__}: {exc}")
     finally:

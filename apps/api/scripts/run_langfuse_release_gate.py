@@ -82,6 +82,15 @@ REQUIRED_SUITES: tuple[str, ...] = (
 FUNCTIONAL_SUITES: tuple[str, ...] = ("reading", "notes", "graph", "writing", "memory")
 MEMORY_WORKSPACES: tuple[str, ...] = ("reading", "notes", "graph", "writing")
 
+EXPECTED_DATASET_ITEM_COUNTS: dict[str, int] = {
+    "verischolar-reading": 40,
+    "verischolar-notes": 32,
+    "verischolar-graph": 40,
+    "verischolar-writing": 32,
+    "verischolar-memory": 60,
+    "verischolar-qc-faults": 16,
+}
+
 THRESHOLD_STRICT_PASS = 0.90
 THRESHOLD_FAITHFULNESS = 0.90
 THRESHOLD_ANSWER_RELEVANCE = 0.90
@@ -299,13 +308,17 @@ def compute_suite_metrics(report: EvalRunReport) -> dict[str, Any]:
     }
 
 
-def evaluate_release_thresholds(report: EvalRunReport) -> tuple[bool, list[str]]:
+def evaluate_release_thresholds(
+    report: EvalRunReport,
+    *,
+    required_suites: tuple[str, ...] = REQUIRED_SUITES,
+) -> tuple[bool, list[str]]:
     """Enforce >=90% thresholds across every suite, quality axis, memory workspace, and audit."""
     metrics = compute_suite_metrics(report)
     failures: list[str] = []
 
     suites = metrics["suites"]
-    for suite in REQUIRED_SUITES:
+    for suite in required_suites:
         s_data = suites[suite]
         if s_data["total"] == 0:
             failures.append(f"suite '{suite}' has 0 checkpoints (missing from evaluation report)")
@@ -333,32 +346,38 @@ def evaluate_release_thresholds(report: EvalRunReport) -> tuple[bool, list[str]]
                     f"< {THRESHOLD_ANSWER_RELEVANCE:.2f}"
                 )
 
-    for ws in MEMORY_WORKSPACES:
-        ws_data = metrics["memory_workspaces"][ws]
-        if ws_data["total"] == 0:
-            failures.append(f"memory workspace '{ws}' has 0 checkpoints")
-            continue
-        avg_m = ws_data["avg_memory_retention"]
-        if avg_m is None or avg_m < THRESHOLD_MEMORY_RETENTION:
-            failures.append(
-                f"memory workspace '{ws}' avg_memory_retention={avg_m} "
-                f"< {THRESHOLD_MEMORY_RETENTION:.2f}"
-            )
+    if "memory" in required_suites:
+        for ws in MEMORY_WORKSPACES:
+            ws_data = metrics["memory_workspaces"][ws]
+            if ws_data["total"] == 0:
+                failures.append(f"memory workspace '{ws}' has 0 checkpoints")
+                continue
+            avg_m = ws_data["avg_memory_retention"]
+            if avg_m is None or avg_m < THRESHOLD_MEMORY_RETENTION:
+                failures.append(
+                    f"memory workspace '{ws}' avg_memory_retention={avg_m} "
+                    f"< {THRESHOLD_MEMORY_RETENTION:.2f}"
+                )
 
     overall = metrics["overall"]
-    if overall["avg_faithfulness"] is None or overall["avg_faithfulness"] < THRESHOLD_FAITHFULNESS:
-        failures.append(
-            f"overall avg_faithfulness={overall['avg_faithfulness']} < {THRESHOLD_FAITHFULNESS:.2f}"
-        )
-    if (
-        overall["avg_answer_relevance"] is None
-        or overall["avg_answer_relevance"] < THRESHOLD_ANSWER_RELEVANCE
-    ):
-        failures.append(
-            f"overall avg_answer_relevance={overall['avg_answer_relevance']} "
-            f"< {THRESHOLD_ANSWER_RELEVANCE:.2f}"
-        )
-    if (
+    if any(s in FUNCTIONAL_SUITES for s in required_suites):
+        if (
+            overall["avg_faithfulness"] is None
+            or overall["avg_faithfulness"] < THRESHOLD_FAITHFULNESS
+        ):
+            failures.append(
+                f"overall avg_faithfulness={overall['avg_faithfulness']} "
+                f"< {THRESHOLD_FAITHFULNESS:.2f}"
+            )
+        if (
+            overall["avg_answer_relevance"] is None
+            or overall["avg_answer_relevance"] < THRESHOLD_ANSWER_RELEVANCE
+        ):
+            failures.append(
+                f"overall avg_answer_relevance={overall['avg_answer_relevance']} "
+                f"< {THRESHOLD_ANSWER_RELEVANCE:.2f}"
+            )
+    if "memory" in required_suites and (
         overall["avg_memory_retention"] is None
         or overall["avg_memory_retention"] < THRESHOLD_MEMORY_RETENTION
     ):
@@ -366,7 +385,10 @@ def evaluate_release_thresholds(report: EvalRunReport) -> tuple[bool, list[str]]
             f"overall avg_memory_retention={overall['avg_memory_retention']} "
             f"< {THRESHOLD_MEMORY_RETENTION:.2f}"
         )
-    if overall["langfuse_audit_rate"] < THRESHOLD_LANGFUSE_AUDIT_OVERALL:
+    if (
+        len(required_suites) == len(REQUIRED_SUITES)
+        and overall["langfuse_audit_rate"] < THRESHOLD_LANGFUSE_AUDIT_OVERALL
+    ):
         failures.append(
             f"overall langfuse_audit_rate={overall['langfuse_audit_rate']:.4f} "
             f"< {THRESHOLD_LANGFUSE_AUDIT_OVERALL:.2f}"
@@ -458,12 +480,118 @@ def _item_evaluator(
     return evals
 
 
+def assemble_ordered_results(
+    ordered_ids: list[str],
+    checkpoint_meta_by_id: dict[str, tuple[str, str, str, str, int | None]],
+    results_by_id: dict[str, CaseEvalResult],
+) -> list[CaseEvalResult]:
+    """Assemble ordered results, synthesizing explicit FAIL records for missing/crashed items."""
+    ordered: list[CaseEvalResult] = []
+    for cid in ordered_ids:
+        if cid in results_by_id:
+            ordered.append(results_by_id[cid])
+        else:
+            s_name, ws_name, title_str, model_str, turn_num = checkpoint_meta_by_id[cid]
+            ordered.append(
+                CaseEvalResult(
+                    case_id=cid,
+                    suite=s_name,
+                    workspace=ws_name,
+                    title=title_str,
+                    model=model_str,
+                    status="FAIL",
+                    turn_number=turn_num,
+                    failure_reason=(
+                        "Checkpoint skipped or crashed before producing a result "
+                        "(missing from experiment outputs)."
+                    ),
+                )
+            )
+    return ordered
+
+
+def _publish_experiment_gate_scores(
+    lf_client: Any,
+    *,
+    experiment_ids: dict[str, str],
+    suite_metrics: dict[str, Any],
+    gate_passed: bool,
+    certifies_full_release: bool,
+) -> None:
+    """Publish authoritative post-audit release-gate scores onto each Langfuse experiment run."""
+    if not hasattr(lf_client, "create_score"):
+        return
+
+    forbidden_by_suite: dict[str, int] = {}
+    for detail in suite_metrics.get("forbidden_claim_details") or []:
+        s_key = str(detail.get("suite") or "")
+        forbidden_by_suite[s_key] = forbidden_by_suite.get(s_key, 0) + len(
+            detail.get("claims") or []
+        )
+
+    overall_audit = float(suite_metrics["overall"]["langfuse_audit_rate"])
+    posted_any = False
+
+    for suite_key, exp_id in experiment_ids.items():
+        s_data = suite_metrics["suites"].get(suite_key)
+        if not s_data:
+            continue
+        scores_to_post: list[tuple[str, float]] = [
+            (f"{suite_key}_strict_pass_rate", float(s_data["strict_pass_rate"])),
+            (f"{suite_key}_langfuse_audit_rate", float(s_data["langfuse_audit_rate"])),
+            ("forbidden_claim_violations", float(forbidden_by_suite.get(suite_key, 0))),
+        ]
+        if suite_key in FUNCTIONAL_SUITES:
+            if s_data.get("avg_faithfulness") is not None:
+                scores_to_post.append(
+                    (f"{suite_key}_avg_faithfulness", float(s_data["avg_faithfulness"]))
+                )
+            if s_data.get("avg_answer_relevance") is not None:
+                scores_to_post.append(
+                    (f"{suite_key}_avg_answer_relevance", float(s_data["avg_answer_relevance"]))
+                )
+        if suite_key == "memory":
+            if s_data.get("avg_memory_retention") is not None:
+                scores_to_post.append(
+                    ("memory_avg_memory_retention", float(s_data["avg_memory_retention"]))
+                )
+            for ws in MEMORY_WORKSPACES:
+                ws_data = suite_metrics["memory_workspaces"].get(ws) or {}
+                if ws_data.get("avg_memory_retention") is not None:
+                    scores_to_post.append(
+                        (f"memory_{ws}_avg_retention", float(ws_data["avg_memory_retention"]))
+                    )
+        if certifies_full_release:
+            scores_to_post.append(("overall_langfuse_audit_rate", overall_audit))
+            scores_to_post.append(("release_gate_passed", 1.0 if gate_passed else 0.0))
+
+        for score_name, score_val in scores_to_post:
+            try:
+                lf_client.create_score(
+                    dataset_run_id=exp_id,
+                    name=score_name,
+                    value=score_val,
+                    data_type="NUMERIC",
+                )
+                posted_any = True
+            except Exception:
+                pass
+
+    if posted_any and hasattr(lf_client, "flush"):
+        try:
+            lf_client.flush()
+        except Exception:
+            pass
+
+
 def _make_suite_run_evaluator(
     suite_key: str,
     cleanup_loop_fn: Callable[[], Any],
     *,
     override_outputs: list[dict[str, Any]] | None = None,
     emit_scores: bool = True,
+    expected_total: int | None = None,
+    defer_canonical_scores: bool = False,
 ) -> Callable[..., Any]:
     async def _run_evaluator(*, item_results: list[Any], **kwargs: Any) -> list[Evaluation]:
         try:
@@ -478,11 +606,24 @@ def _make_suite_run_evaluator(
                     if isinstance(getattr(ir, "output", None), dict)
                 ]
             )
-            if not outputs:
+            if not outputs and not expected_total:
                 return []
 
-            total = len(outputs)
-            strict_pass = sum(1 for o in outputs if o.get("status") == "PASS") / total
+            total = max(len(outputs), int(expected_total or 0))
+            strict_pass = (
+                sum(1 for o in outputs if o.get("status") == "PASS") / total if total else 0.0
+            )
+            if defer_canonical_scores:
+                return [
+                    Evaluation(
+                        name=f"pre_audit_{suite_key}_strict_pass_rate",
+                        value=round(strict_pass, 6),
+                        comment=(
+                            f"{sum(1 for o in outputs if o.get('status') == 'PASS')}/{total} PASS"
+                        ),
+                    )
+                ]
+
             evals: list[Evaluation] = [
                 Evaluation(
                     name=f"{suite_key}_strict_pass_rate",
@@ -636,6 +777,7 @@ def run_langfuse_release_gate(
     audit_kwargs_by_id: dict[str, dict[str, Any]] = {}
     experiment_ids: dict[str, str] = {}
     ordered_ids: list[str] = []
+    checkpoint_meta_by_id: dict[str, tuple[str, str, str, str, int | None]] = {}
 
     exp_metadata = {
         "git_sha": git_sha,
@@ -651,7 +793,15 @@ def run_langfuse_release_gate(
         if not suite_cases:
             continue
         cases_by_id: dict[str, GoldenEvalCase] = {c.id: c for c in suite_cases}
-        ordered_ids.extend(c.id for c in suite_cases)
+        for c in suite_cases:
+            ordered_ids.append(c.id)
+            checkpoint_meta_by_id[c.id] = (
+                c.suite,
+                c.workspace,
+                c.title,
+                model_override or c.model,
+                None,
+            )
         dataset_name = LANGFUSE_DATASET_NAMES[suite_key]
         ds = lf_client.get_dataset(dataset_name, fetch_items_page_size=100)
         ds_items_by_id = {
@@ -660,6 +810,8 @@ def run_langfuse_release_gate(
             if not _is_archived_dataset_item(it)
         }
         selected_items = [ds_items_by_id[c.id] for c in suite_cases if c.id in ds_items_by_id]
+        if not selected_items:
+            continue
 
         async def _single_task(
             *,
@@ -694,7 +846,14 @@ def run_langfuse_release_gate(
             data=selected_items,
             task=_single_task,
             evaluators=[_item_evaluator],
-            run_evaluators=[_make_suite_run_evaluator(suite_key, _cleanup_loop_resources)],
+            run_evaluators=[
+                _make_suite_run_evaluator(
+                    suite_key,
+                    _cleanup_loop_resources,
+                    expected_total=len(suite_cases),
+                    defer_canonical_scores=(mode == "full"),
+                )
+            ],
             max_concurrency=max_concurrency,
             metadata=exp_metadata,
         )
@@ -715,10 +874,19 @@ def run_langfuse_release_gate(
         chain_contexts: dict[str, Any] = {}
         turn_lookup: dict[str, tuple[GoldenMultiTurnChain, GoldenMemoryTurnCheckpoint]] = {}
         max_turns = 0
+        total_memory_checkpoints = 0
         for ch in chains:
             max_turns = max(max_turns, len(ch.turns))
             for cp in ch.turns:
+                total_memory_checkpoints += 1
                 ordered_ids.append(cp.id)
+                checkpoint_meta_by_id[cp.id] = (
+                    "memory",
+                    ch.workspace,
+                    f"{ch.title} — Turn {cp.turn_number}",
+                    model_override or ch.model,
+                    cp.turn_number,
+                )
                 turn_lookup[cp.id] = (ch, cp)
 
         async def _init_all_chains() -> None:
@@ -776,6 +944,8 @@ def run_langfuse_release_gate(
                     _cleanup_loop_resources,
                     override_outputs=mem_outputs if is_final_wave else None,
                     emit_scores=is_final_wave,
+                    expected_total=total_memory_checkpoints,
+                    defer_canonical_scores=(mode == "full"),
                 )
                 exp_res = lf_client.run_experiment(
                     name="verischolar-memory-release-gate",
@@ -794,9 +964,11 @@ def run_langfuse_release_gate(
         finally:
             asyncio.run(_run_coro_and_dispose(_cleanup_all_chains()))
 
-    ordered_results: list[CaseEvalResult] = [
-        results_by_id[cid] for cid in ordered_ids if cid in results_by_id
-    ]
+    ordered_results = assemble_ordered_results(
+        ordered_ids,
+        checkpoint_meta_by_id,
+        results_by_id,
+    )
 
     tracing.flush()
     if effective_verify_langfuse:
@@ -847,7 +1019,18 @@ def run_langfuse_release_gate(
     )
 
     suite_metrics = compute_suite_metrics(report)
-    gate_passed, failures = evaluate_release_thresholds(report)
+    eval_suites = REQUIRED_SUITES if suite == "all" else (suite,)
+    gate_passed, failures = evaluate_release_thresholds(report, required_suites=eval_suites)
+    certifies_full_release = mode == "full" and suite == "all"
+
+    if mode == "full":
+        _publish_experiment_gate_scores(
+            lf_client,
+            experiment_ids=experiment_ids,
+            suite_metrics=suite_metrics,
+            gate_passed=gate_passed,
+            certifies_full_release=certifies_full_release,
+        )
 
     receipt_path: Path | None = None
     if mode == "smoke":
@@ -855,6 +1038,13 @@ def run_langfuse_release_gate(
             report.model_dump_json(indent=2), encoding="utf-8"
         )
         (out_dir / "smoke_4ai_eval.md").write_text(
+            render_eval_report_markdown(report), encoding="utf-8"
+        )
+    elif suite != "all":
+        (out_dir / f"suite_{suite}_4ai_eval.json").write_text(
+            report.model_dump_json(indent=2), encoding="utf-8"
+        )
+        (out_dir / f"suite_{suite}_4ai_eval.md").write_text(
             render_eval_report_markdown(report), encoding="utf-8"
         )
     else:

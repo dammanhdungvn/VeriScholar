@@ -774,6 +774,7 @@ def test_verify_ai_release_gate_checks_receipt_tree_hash_and_remote_langfuse(
     tmp_path: Path,
 ) -> None:
     from scripts.run_langfuse_release_gate import (
+        EXPECTED_DATASET_ITEM_COUNTS,
         compute_ai_tree_hash,
         compute_receipt_digest,
         compute_suite_metrics,
@@ -823,6 +824,32 @@ def test_verify_ai_release_gate_checks_receipt_tree_hash_and_remote_langfuse(
             return httpx.Response(200, json={"id": f"id-{ds_name}", "name": ds_name})
         if "/api/public/experiments" in path:
             ds_id = request.url.params.get("datasetId", "")
+            ds_name = ds_id.removeprefix("id-")
+            suite_key = ds_name.removeprefix("verischolar-").replace("-", "_")
+            scores: list[dict[str, Any]] = [
+                {"name": f"{suite_key}_strict_pass_rate", "value": 0.95},
+                {"name": f"{suite_key}_langfuse_audit_rate", "value": 0.96},
+                {"name": "forbidden_claim_violations", "value": 0.0},
+                {"name": "release_gate_passed", "value": 1.0},
+                {"name": "overall_langfuse_audit_rate", "value": 0.97},
+            ]
+            if suite_key != "qc_faults":
+                scores.extend(
+                    [
+                        {"name": f"{suite_key}_avg_faithfulness", "value": 0.96},
+                        {"name": f"{suite_key}_avg_answer_relevance", "value": 0.95},
+                    ]
+                )
+            if suite_key == "memory":
+                scores.extend(
+                    [
+                        {"name": "memory_avg_memory_retention", "value": 0.95},
+                        {"name": "memory_reading_avg_retention", "value": 0.95},
+                        {"name": "memory_notes_avg_retention", "value": 0.95},
+                        {"name": "memory_graph_avg_retention", "value": 0.95},
+                        {"name": "memory_writing_avg_retention", "value": 0.95},
+                    ]
+                )
             return httpx.Response(
                 200,
                 json={
@@ -831,11 +858,16 @@ def test_verify_ai_release_gate_checks_receipt_tree_hash_and_remote_langfuse(
                             "id": f"exp-{ds_id}",
                             "name": "rc-deadbee-full",
                             "datasetId": ds_id,
-                            "itemCount": 10,
-                            "metadata": {"ai_tree_hash": ai_hash, "mode": "full"},
+                            "itemCount": EXPECTED_DATASET_ITEM_COUNTS[ds_name],
+                            "metadata": {
+                                "ai_tree_hash": ai_hash,
+                                "mode": "full",
+                                "suite": "all",
+                            },
+                            "scores": scores,
                         }
                     ],
-                    "meta": {"nextCursor": None},
+                    "meta": {"cursor": None},
                 },
             )
         return httpx.Response(404, json={"error": "not found"})
@@ -999,3 +1031,582 @@ async def test_prepare_notes_case_fixtures_isolates_detached_clones_and_cleans_e
 
     await cleanup_notes_case_fixtures(mock_db, t_notes2, t_lessons2)
     assert len(executed_stmts) == 2
+
+
+def test_verify_release_gate_without_local_receipt_enforces_remote_scores_counts_and_pagination(
+    tmp_path: Path,
+) -> None:
+    from scripts.run_langfuse_release_gate import (
+        EXPECTED_DATASET_ITEM_COUNTS,
+        compute_ai_tree_hash,
+    )
+
+    from scripts.verify_ai_release_gate import verify_release_gate
+
+    repo = tmp_path / "repo"
+    (repo / "apps" / "api" / "src" / "api" / "services").mkdir(parents=True)
+    (repo / "apps" / "api" / "src" / "api" / "services" / "s.py").write_text(
+        "x = 1\n", encoding="utf-8"
+    )
+    (repo / "apps" / "api" / "evals" / "reports").mkdir(parents=True)
+    # Deliberately NO local release_gate_receipt.json
+    ai_hash = compute_ai_tree_hash(repo)
+
+    def _scores_for(
+        ds_name: str, overrides: dict[str, float] | None = None
+    ) -> list[dict[str, Any]]:
+        suite_key = ds_name.removeprefix("verischolar-").replace("-", "_")
+        values: dict[str, float] = {
+            f"{suite_key}_strict_pass_rate": 0.95,
+            f"{suite_key}_langfuse_audit_rate": 0.96,
+            "forbidden_claim_violations": 0.0,
+            "release_gate_passed": 1.0,
+            "overall_langfuse_audit_rate": 0.97,
+        }
+        if suite_key != "qc_faults":
+            values[f"{suite_key}_avg_faithfulness"] = 0.96
+            values[f"{suite_key}_avg_answer_relevance"] = 0.95
+        if suite_key == "memory":
+            values["memory_avg_memory_retention"] = 0.95
+            for ws in ("reading", "notes", "graph", "writing"):
+                values[f"memory_{ws}_avg_retention"] = 0.95
+        if overrides:
+            values.update(overrides)
+        return [{"name": k, "value": v} for k, v in values.items()]
+
+    def _run_remote(handler: Any) -> tuple[bool, list[str]]:
+        with httpx.Client(transport=httpx.MockTransport(handler)) as mock_http:
+            return verify_release_gate(
+                repo_root=repo,
+                require_langfuse_remote=True,
+                http_client=mock_http,
+                langfuse_host="https://langfuse.example",
+                public_key="pk-test",
+                secret_key="sk-test",
+            )
+
+    # 1. Remote run with < 90% strict_pass_rate and release_gate_passed=0.0 must FAIL
+    def _handler_low_score(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if "/api/public/v2/datasets/" in path:
+            ds_name = path.rsplit("/", 1)[-1]
+            return httpx.Response(200, json={"id": f"id-{ds_name}", "name": ds_name})
+        if "/api/public/experiments" in path:
+            ds_name = request.url.params.get("datasetId", "").removeprefix("id-")
+            overrides = (
+                {"reading_strict_pass_rate": 0.85, "release_gate_passed": 0.0}
+                if ds_name == "verischolar-reading"
+                else None
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": f"exp-{ds_name}",
+                            "name": "rc-bad-full",
+                            "datasetId": f"id-{ds_name}",
+                            "itemCount": EXPECTED_DATASET_ITEM_COUNTS[ds_name],
+                            "metadata": {
+                                "ai_tree_hash": ai_hash,
+                                "mode": "full",
+                                "suite": "all",
+                            },
+                            "scores": _scores_for(ds_name, overrides),
+                        }
+                    ],
+                    "meta": {"cursor": None},
+                },
+            )
+        return httpx.Response(404)
+
+    ok_low, errs_low = _run_remote(_handler_low_score)
+    assert ok_low is False
+    assert any("reading_strict_pass_rate" in e for e in errs_low)
+    assert any("release_gate_passed" in e for e in errs_low)
+
+    # 2. Unscored run (scores=[]) must FAIL
+    def _handler_unscored(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if "/api/public/v2/datasets/" in path:
+            ds_name = path.rsplit("/", 1)[-1]
+            return httpx.Response(200, json={"id": f"id-{ds_name}", "name": ds_name})
+        if "/api/public/experiments" in path:
+            ds_name = request.url.params.get("datasetId", "").removeprefix("id-")
+            scores = [] if ds_name == "verischolar-notes" else _scores_for(ds_name)
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": f"exp-{ds_name}",
+                            "name": "rc-unscored-full",
+                            "datasetId": f"id-{ds_name}",
+                            "itemCount": EXPECTED_DATASET_ITEM_COUNTS[ds_name],
+                            "metadata": {"ai_tree_hash": ai_hash, "mode": "full", "suite": "all"},
+                            "scores": scores,
+                        }
+                    ],
+                    "meta": {"cursor": None},
+                },
+            )
+        return httpx.Response(404)
+
+    ok_unscored, errs_unscored = _run_remote(_handler_unscored)
+    assert ok_unscored is False
+    assert any("no run-level scores" in e for e in errs_unscored)
+
+    # 3. Partial dataset itemCount (35 < 40) must FAIL
+    def _handler_partial_count(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if "/api/public/v2/datasets/" in path:
+            ds_name = path.rsplit("/", 1)[-1]
+            return httpx.Response(200, json={"id": f"id-{ds_name}", "name": ds_name})
+        if "/api/public/experiments" in path:
+            ds_name = request.url.params.get("datasetId", "").removeprefix("id-")
+            item_count = (
+                35 if ds_name == "verischolar-reading" else EXPECTED_DATASET_ITEM_COUNTS[ds_name]
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": f"exp-{ds_name}",
+                            "name": "rc-partial-full",
+                            "datasetId": f"id-{ds_name}",
+                            "itemCount": item_count,
+                            "metadata": {"ai_tree_hash": ai_hash, "mode": "full", "suite": "all"},
+                            "scores": _scores_for(ds_name),
+                        }
+                    ],
+                    "meta": {"cursor": None},
+                },
+            )
+        return httpx.Response(404)
+
+    ok_partial, errs_partial = _run_remote(_handler_partial_count)
+    assert ok_partial is False
+    assert any("itemCount=35 < expected 40" in e for e in errs_partial)
+
+    # 4. Cursor pagination across >1 page finds passing certified run on page 2 and PASSES
+    def _handler_paginated_ok(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if "/api/public/v2/datasets/" in path:
+            ds_name = path.rsplit("/", 1)[-1]
+            return httpx.Response(200, json={"id": f"id-{ds_name}", "name": ds_name})
+        if "/api/public/experiments" in path:
+            ds_name = request.url.params.get("datasetId", "").removeprefix("id-")
+            cursor = request.url.params.get("cursor")
+            if cursor is None:
+                return httpx.Response(
+                    200,
+                    json={
+                        "data": [
+                            {
+                                "id": f"exp-smoke-{ds_name}",
+                                "name": "rc-smoke-1",
+                                "datasetId": f"id-{ds_name}",
+                                "itemCount": 5,
+                                "metadata": {"ai_tree_hash": ai_hash, "mode": "smoke"},
+                                "scores": [],
+                            }
+                        ],
+                        "meta": {"cursor": "page-2-token"},
+                    },
+                )
+            if cursor == "page-2-token":
+                return httpx.Response(
+                    200,
+                    json={
+                        "data": [
+                            {
+                                "id": f"exp-full-{ds_name}",
+                                "name": "rc-certified-full",
+                                "datasetId": f"id-{ds_name}",
+                                "itemCount": EXPECTED_DATASET_ITEM_COUNTS[ds_name],
+                                "metadata": {
+                                    "ai_tree_hash": ai_hash,
+                                    "mode": "full",
+                                    "suite": "all",
+                                },
+                                "scores": _scores_for(ds_name),
+                            }
+                        ],
+                        "meta": {"cursor": None},
+                    },
+                )
+        return httpx.Response(404)
+
+    ok_page, errs_page = _run_remote(_handler_paginated_ok)
+    assert ok_page is True, errs_page
+    assert errs_page == []
+
+
+def test_missing_or_crashed_checkpoints_are_synthesized_as_fail_in_denominator(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    from evals.dataset_loader import load_golden_suites
+    from scripts.run_4ai_live_eval import (
+        CaseEvalResult,
+        LangfuseAuditResult,
+        execute_single_eval_case,
+    )
+    from scripts.run_langfuse_release_gate import (
+        assemble_ordered_results,
+        run_langfuse_release_gate,
+    )
+
+    # 1. Direct unit check of assemble_ordered_results fail-closed synthesis
+    pass_a = CaseEvalResult(
+        case_id="QC-A",
+        suite="qc_faults",
+        workspace="reading",
+        title="Case A",
+        model="gpt-6-luna",
+        status="PASS",
+    )
+    assembled = assemble_ordered_results(
+        ["QC-A", "QC-MISSING"],
+        {
+            "QC-A": ("qc_faults", "reading", "Case A", "gpt-6-luna", None),
+            "QC-MISSING": ("qc_faults", "notes", "Case Missing", "gpt-6-luna", None),
+        },
+        {"QC-A": pass_a},
+    )
+    assert len(assembled) == 2
+    assert assembled[0].status == "PASS"
+    assert assembled[1].case_id == "QC-MISSING"
+    assert assembled[1].status == "FAIL"
+    assert assembled[1].failure_reason
+
+    # 2. run_langfuse_release_gate preserves 16/16 qc_faults denominator when 1 item is missing
+    #    from remote dataset AND 1 item crashes inside task (swallowed by SDK gather)
+    qc_cases = load_golden_suites("qc_faults").cases
+    assert len(qc_cases) == 16
+    crashed_case_id = qc_cases[1].id
+
+    class _FakeDatasetItem:
+        def __init__(self, item_id: str, ds_name: str, input_data: dict[str, object]) -> None:
+            self.id = item_id
+            self.dataset_name = ds_name
+            self.dataset_id = f"ds-{ds_name}"
+            self.input = input_data
+            self.expected_output = {}
+            self.metadata = {}
+
+    class _FakeLangfuse:
+        def __init__(self) -> None:
+            self.created_scores: list[dict[str, Any]] = []
+            # Omit qc_cases[0] to simulate incomplete remote dataset under --skip-sync
+            self._qc_items = [
+                _FakeDatasetItem(c.id, "verischolar-qc-faults", {"case_id": c.id})
+                for c in qc_cases[1:]
+            ]
+
+        def get_dataset(self, name: str, **kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(id=f"ds-{name}", name=name, items=list(self._qc_items))
+
+        def run_experiment(
+            self,
+            *,
+            name: str,
+            run_name: str | None = None,
+            data: list[Any],
+            task: Any,
+            evaluators: list[Any] | None = None,
+            run_evaluators: list[Any] | None = None,
+            **kwargs: object,
+        ) -> SimpleNamespace:
+            async def _exec() -> list[SimpleNamespace]:
+                out: list[SimpleNamespace] = []
+                for it in data:
+                    try:
+                        res = await task(item=it)
+                        out.append(
+                            SimpleNamespace(
+                                item=it,
+                                output=res,
+                                evaluations=[],
+                                trace_id="t-1",
+                                experiment_id="exp-qc-1",
+                            )
+                        )
+                    except Exception:
+                        # Mimic Langfuse SDK gather(..., return_exceptions=True) swallowing errors
+                        continue
+                for reval in run_evaluators or []:
+                    rv = reval(item_results=out)
+                    if asyncio.iscoroutine(rv):
+                        await rv
+                return out
+
+            return SimpleNamespace(
+                name=name,
+                run_name=run_name,
+                item_results=asyncio.run(_exec()),
+                run_evaluations=[],
+                experiment_id="exp-qc-1",
+            )
+
+        def create_score(self, **kwargs: object) -> None:
+            self.created_scores.append(dict(kwargs))
+
+        def flush(self) -> None:
+            return None
+
+    fake_lf = _FakeLangfuse()
+    fake_tracing = MagicMock()
+    fake_tracing.client = fake_lf
+    fake_tracing.flush = MagicMock()
+
+    async def _exec_with_crash(
+        case: Any, **kwargs: object
+    ) -> tuple[CaseEvalResult, dict[str, Any] | None]:
+        if case.id == crashed_case_id:
+            raise RuntimeError("unhandled runner crash")
+        return (
+            CaseEvalResult(
+                case_id=case.id,
+                suite="qc_faults",
+                workspace=case.workspace,
+                title=case.title,
+                model=case.model,
+                status="PASS",
+                langfuse_audit=LangfuseAuditResult(
+                    trace_id=f"t-{case.id}",
+                    session_id=f"s-{case.id}",
+                    passed=True,
+                    qc_verdict=case.expected_qc_verdict,
+                ),
+            ),
+            None,
+        )
+
+    monkeypatch.setattr(
+        "scripts.run_langfuse_release_gate.get_ai_tracing_service", lambda: fake_tracing
+    )
+    monkeypatch.setattr(
+        "scripts.run_langfuse_release_gate.create_async_openai_client",
+        lambda **kw: MagicMock(close=AsyncMock()),
+    )
+    monkeypatch.setattr(
+        "scripts.run_langfuse_release_gate.load_live_corpus_lookup",
+        AsyncMock(return_value=MagicMock()),
+    )
+    monkeypatch.setattr(
+        "scripts.run_langfuse_release_gate.execute_single_eval_case", _exec_with_crash
+    )
+
+    outcome = run_langfuse_release_gate(
+        mode="full",
+        suite="qc_faults",
+        reports_dir=tmp_path / "reports",
+        verify_langfuse=False,
+        sync_datasets=False,
+    )
+    assert outcome.report.total_checkpoints == 16
+    assert outcome.suite_metrics["suites"]["qc_faults"]["total"] == 16
+    assert outcome.report.failed_count == 2
+    assert outcome.gate_passed is False
+    by_id = {r.case_id: r for r in outcome.report.results}
+    assert by_id[qc_cases[0].id].status == "FAIL"
+    assert by_id[crashed_case_id].status == "FAIL"
+
+    # 3. Real execute_single_eval_case catches AsyncSessionLocal() DB errors cleanly
+    reading_case = load_golden_suites("reading").cases[0]
+
+    def _broken_session_factory() -> Any:
+        raise RuntimeError("db connection lost")
+
+    monkeypatch.setattr("scripts.run_4ai_live_eval.AsyncSessionLocal", _broken_session_factory)
+    fail_res, audit_kw = asyncio.run(
+        execute_single_eval_case(
+            reading_case,
+            lookup=MagicMock(),
+            ai_tracing=MagicMock(),
+            judge_client=MagicMock(),
+            model_override=None,
+            save_review_artifacts=False,
+        )
+    )
+    assert fail_res.status == "FAIL"
+    assert "db connection lost" in (fail_res.failure_reason or "")
+    assert audit_kw is None
+
+
+def test_partial_suite_full_mode_writes_suite_artifact_without_clobbering_receipt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    from scripts.run_4ai_live_eval import CaseEvalResult, LangfuseAuditResult, LLMJudgeResult
+    from scripts.run_langfuse_release_gate import run_langfuse_release_gate
+
+    reports_dir = tmp_path / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    receipt_sentinel = {"sentinel": "certified-all-suites", "gate_passed": True}
+    latest_json_sentinel = '{"sentinel": "keep-latest-json"}'
+    latest_md_sentinel = "# Keep Latest Full Eval\n"
+    (reports_dir / "release_gate_receipt.json").write_text(
+        json.dumps(receipt_sentinel), encoding="utf-8"
+    )
+    (reports_dir / "latest_4ai_eval.json").write_text(latest_json_sentinel, encoding="utf-8")
+    (reports_dir / "latest_4ai_eval.md").write_text(latest_md_sentinel, encoding="utf-8")
+
+    class _FakeDatasetItem:
+        def __init__(self, item_id: str, ds_name: str, input_data: dict[str, object]) -> None:
+            self.id = item_id
+            self.dataset_name = ds_name
+            self.dataset_id = f"ds-{ds_name}"
+            self.input = input_data
+            self.expected_output = {}
+            self.metadata = {}
+
+    class _FakeLangfuse:
+        def __init__(self) -> None:
+            self.datasets: dict[str, list[_FakeDatasetItem]] = {}
+            self.created_scores: list[dict[str, Any]] = []
+
+        def create_dataset(self, *, name: str, **kwargs: object) -> SimpleNamespace:
+            self.datasets.setdefault(name, [])
+            return SimpleNamespace(id=f"ds-{name}", name=name)
+
+        def create_dataset_item(
+            self,
+            *,
+            dataset_name: str,
+            id: str,
+            input: object = None,
+            status: str | None = None,
+            **kwargs: object,
+        ) -> SimpleNamespace:
+            if status != "ARCHIVED":
+                self.datasets.setdefault(dataset_name, []).append(
+                    _FakeDatasetItem(id, dataset_name, dict(input or {}))
+                )
+            return SimpleNamespace(id=id, dataset_name=dataset_name)
+
+        def get_dataset(self, name: str, **kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(
+                id=f"ds-{name}", name=name, items=list(self.datasets.get(name, []))
+            )
+
+        def run_experiment(
+            self,
+            *,
+            name: str,
+            run_name: str | None = None,
+            data: list[Any],
+            task: Any,
+            run_evaluators: list[Any] | None = None,
+            **kwargs: object,
+        ) -> SimpleNamespace:
+            async def _exec() -> list[SimpleNamespace]:
+                out = [
+                    SimpleNamespace(
+                        item=it,
+                        output=await task(item=it),
+                        evaluations=[],
+                        trace_id=f"tr-{it.id}",
+                        experiment_id="exp-reading-partial",
+                    )
+                    for it in data
+                ]
+                for reval in run_evaluators or []:
+                    rv = reval(item_results=out)
+                    if asyncio.iscoroutine(rv):
+                        await rv
+                return out
+
+            return SimpleNamespace(
+                name=name,
+                run_name=run_name,
+                item_results=asyncio.run(_exec()),
+                run_evaluations=[],
+                experiment_id="exp-reading-partial",
+            )
+
+        def create_score(self, **kwargs: object) -> None:
+            self.created_scores.append(dict(kwargs))
+
+        def flush(self) -> None:
+            return None
+
+    fake_lf = _FakeLangfuse()
+    fake_tracing = MagicMock()
+    fake_tracing.client = fake_lf
+    fake_tracing.flush = MagicMock()
+
+    async def _fake_exec_reading(
+        case: Any, **kwargs: object
+    ) -> tuple[CaseEvalResult, dict[str, Any] | None]:
+        return (
+            CaseEvalResult(
+                case_id=case.id,
+                suite=case.suite,
+                workspace=case.workspace,
+                title=case.title,
+                model=case.model,
+                status="PASS",
+                judge=LLMJudgeResult(
+                    faithfulness=1.0,
+                    answer_relevance=1.0,
+                    memory_retention=None,
+                    verdict="PASS",
+                    rationale="Reading OK.",
+                ),
+                langfuse_audit=LangfuseAuditResult(
+                    trace_id=f"tr-{case.id}",
+                    session_id=f"sess-{case.id}",
+                    passed=True,
+                    qc_verdict="PASS",
+                ),
+            ),
+            None,
+        )
+
+    monkeypatch.setattr(
+        "scripts.run_langfuse_release_gate.get_ai_tracing_service", lambda: fake_tracing
+    )
+    monkeypatch.setattr(
+        "scripts.run_langfuse_release_gate.create_async_openai_client",
+        lambda **kw: MagicMock(close=AsyncMock()),
+    )
+    monkeypatch.setattr(
+        "scripts.run_langfuse_release_gate.load_live_corpus_lookup",
+        AsyncMock(return_value=MagicMock()),
+    )
+    monkeypatch.setattr(
+        "scripts.run_langfuse_release_gate.execute_single_eval_case", _fake_exec_reading
+    )
+
+    outcome = run_langfuse_release_gate(
+        mode="full",
+        suite="reading",
+        reports_dir=reports_dir,
+        verify_langfuse=False,
+        sync_datasets=True,
+    )
+
+    assert outcome.gate_passed is True
+    assert outcome.receipt_path is None
+    assert (reports_dir / "suite_reading_4ai_eval.json").is_file()
+    assert (reports_dir / "suite_reading_4ai_eval.md").is_file()
+    # Must NOT overwrite certified full artifacts or receipt
+    assert json.loads((reports_dir / "release_gate_receipt.json").read_text()) == receipt_sentinel
+    assert (reports_dir / "latest_4ai_eval.json").read_text() == latest_json_sentinel
+    assert (reports_dir / "latest_4ai_eval.md").read_text() == latest_md_sentinel
+    # Authoritative post-audit reading scores were posted without full-release certification flags
+    posted = {s["name"]: s["value"] for s in fake_lf.created_scores}
+    assert posted["reading_strict_pass_rate"] == 1.0
+    assert posted["reading_langfuse_audit_rate"] == 1.0
+    assert posted["reading_avg_faithfulness"] == 1.0
+    assert posted["reading_avg_answer_relevance"] == 1.0
+    assert posted["forbidden_claim_violations"] == 0.0
+    assert "overall_langfuse_audit_rate" not in posted
+    assert "release_gate_passed" not in posted
