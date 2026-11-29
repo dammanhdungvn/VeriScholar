@@ -2,3 +2,5 @@
 6156c91cee60945f33e126212c0daf1362f1a22c:.agents/teamwork/explorer_survey_3/handoff.md:jwt:242
 6156c91cee60945f33e126212c0daf1362f1a22c:packages/core/tests/domain/test_latex_pipeline.py:generic-api-key:188
 e725642b2ec18dd7be0e411a78a510e4cea926a5:apps/api/tests/test_ai_tracing.py:gcp-api-key:117
+bd04f634e59936749147f7b71d67f4ce3e05ab47:apps/api/evals/datasets/06_qc_fault_and_hallucination_probes.json:generic-api-key:28
+bd04f634e59936749147f7b71d67f4ce3e05ab47:apps/web/src/components/shared/chat/__tests__/SourceAttributionsStrip.test.tsx:generic-api-key:471
