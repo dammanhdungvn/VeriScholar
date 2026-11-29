@@ -209,7 +209,7 @@
       "prompt": "Which real-time object detector eliminates NMS via consistent dual assignments and reports 46% less latency and 25% fewer parameters on its B-variant compared with YOLOv9-C?",
       "expected_facts": [
         "YOLOv10: Real-Time End-to-End Object Detection",
-        "46% less latency and 25% fewer parameters for YOLOv10-B vs YOLOv9-C (plus 1.8x speedup for YOLOv10-S vs RT-DETR-R18)"
+        "46% less latency and 25% fewer parameters for YOLOv10-B vs YOLOv9-C"
       ],
       "forbidden_claims": [],
       "expected_citations": ["2405.14458"],

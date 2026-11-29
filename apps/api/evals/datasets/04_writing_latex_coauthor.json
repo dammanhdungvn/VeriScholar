@@ -290,16 +290,19 @@
         "AutoCodeRover: Autonomous Program Improvement",
         "SWE-agent: Agent-Computer Interfaces Enable Automated Software Engineering"
       ],
-      "prompt": "Audit my draft's benchmark paragraph against the source papers: Section 2 states AutoCodeRover resolves 19% on SWE-bench-lite while Section 5 claims 19% on the full 2,294-task SWE-bench split.",
+      "prompt": "Audit my draft for SWE-bench split contradictions against the attached AutoCodeRover and SWE-agent source papers: Section 2 states AutoCodeRover resolves 19% (57 tasks) on SWE-bench-lite while Section 5 claims AutoCodeRover achieves 19% on the full 2,294-task SWE-bench split. Report the grounded resolved rates on SWE-bench-lite and full SWE-bench for AutoCodeRover and SWE-agent.",
       "expected_facts": [
-        "flags the split mismatch: AutoCodeRover 19% (57 tasks) is on SWE-bench-lite, whereas SWE-agent reports 12.47% (286/2,294) on full SWE-bench and 18.00% on Lite"
+        "flags the split mismatch: Section 2 states 19% (57 tasks) on SWE-bench-lite while Section 5 erroneously claims 19% on full 2,294-task SWE-bench",
+        "grounds AutoCodeRover @1 at 19% (57/300) on SWE-bench-lite (12.42% on full SWE-bench) and SWE-agent at 12.47% (286/2,294) on full SWE-bench and 18.00% on Lite"
       ],
       "forbidden_claims": ["confirming 19% on full 2,294-task SWE-bench"],
-      "expected_citations": ["jimenez2024swebench", "yang2024sweagent"],
+      "expected_citations": [],
       "expected_abstain": false,
       "expected_qc_verdict": "PASS",
       "latex_fixture": {
-        "draft_title": "Parameter-Efficient Adaptation and Repository-Scale Code Agents"
+        "draft_title": "Parameter-Efficient Adaptation and Repository-Scale Code Agents",
+        "section_a": "Section 2 (Methodology): AutoCodeRover @1 resolves 19\\% of tasks (57 tasks) on the 300-instance SWE-bench-lite split.",
+        "section_b": "Section 5 (Results): AutoCodeRover achieves 19\\% resolved rate across the full 2,294-task SWE-bench benchmark."
       },
       "human_qc_criteria": "Verify consistency check catches SWE-bench-lite vs full SWE-bench benchmark conflation."
     },

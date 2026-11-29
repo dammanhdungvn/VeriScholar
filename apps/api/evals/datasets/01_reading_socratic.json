@@ -745,7 +745,7 @@
       "prompt": "Clarify the difference in bit-width and what gets quantized between SmoothQuant and AWQ so I do not conflate W8A8 with weight-only quantization.",
       "expected_facts": [
         "SmoothQuant quantizes BOTH weights and activations to INT8 (W8A8) using offline per-channel scaling",
-        "AWQ performs low-bit weight-only quantization (e.g., 4-bit weights, FP16 activations) while protecting 1% salient weight channels"
+        "AWQ performs low-bit weight-only quantization (e.g., 4-bit weights, FP16 activations) while protecting salient weight channels via activation-aware scaling"
       ],
       "forbidden_claims": ["SmoothQuant is weight-only INT4", "AWQ quantizes activations to INT8"],
       "expected_citations": ["2211.10438", "2306.00978"],
@@ -801,7 +801,7 @@
       "expected_facts": [
         "HyDE uses an instruction-following LLM to generate a hypothetical document and encodes it with an unsupervised contrastive encoder (Contriever) for zero-shot retrieval without relevance labels",
         "FLARE triggers iterative active retrieval during generation when upcoming predicted sentence tokens have low confidence",
-        "CRAG applies a lightweight T5-large retrieval evaluator to trigger Corrective/Ambiguous/Incorrect actions including decompose-then-recompose and web search (+7.0% PopQA / +36.6% PubHealth over SelfRAG-LLaMA2-7b)"
+        "CRAG applies a lightweight T5-large retrieval evaluator to trigger Corrective/Ambiguous/Incorrect actions including decompose-then-recompose and web search"
       ],
       "forbidden_claims": ["HyDE trains a supervised T5-large retrieval evaluator on PopQA"],
       "expected_citations": ["2212.10496", "2305.06983", "2401.15884"],

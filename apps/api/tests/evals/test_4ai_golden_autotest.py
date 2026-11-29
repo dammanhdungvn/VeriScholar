@@ -341,9 +341,30 @@ def test_writing_heal_fixtures_and_prompt_to_rubric_alignment() -> None:
         if fault_type == "unclosed_environment":
             assert "\\end{tabular}" not in broken_tex and "\\end{tabular}" in healed_tex
 
+    # 1b. WRITE-CONSIST-* contradiction injection & citation hygiene
+    consist_cases = [c for c in pack.cases if c.id.startswith("WRITE-CONSIST-")]
+    assert len(consist_cases) >= 2
+    for consist_case in consist_cases:
+        fix = consist_case.latex_fixture or {}
+        assert str(fix.get("section_a") or "").strip(), (
+            f"{consist_case.id} must define non-empty latex_fixture.section_a"
+        )
+        assert str(fix.get("section_b") or "").strip(), (
+            f"{consist_case.id} must define non-empty latex_fixture.section_b"
+        )
+        if consist_case.expected_citations:
+            assert re.search(
+                r"cite|citation|bibtex|\bbib\b",
+                consist_case.prompt,
+                re.IGNORECASE,
+            ), (
+                f"{consist_case.id} expects citations {consist_case.expected_citations!r} "
+                f"not requested in prompt: {consist_case.prompt!r}"
+            )
+
     # 2. Prompt-to-rubric alignment across functional single-turn suites
     quant_fact_re = re.compile(
-        r"\b\d+(?:\.\d+)?\s*(?:%|x|×|bleu|tflops|mfu|mrr|pass@|gb|mb|ms|hours|tasks|parameters)\b",
+        r"\b\d+(?:\.\d+)?\s*(?:%|x|×|bleu|tflops|mfu|mrr|pass@|gb|mb|ms|hours|tasks|parameters)(?!\w)",
         re.IGNORECASE,
     )
     quant_prompt_cue_re = re.compile(
@@ -363,6 +384,8 @@ def test_writing_heal_fixtures_and_prompt_to_rubric_alignment() -> None:
         ("humanevalfix", ("humanevalfix", "humaneval", "resolved")),
         ("fill-in-the-middle", ("fill-in-the-middle", "fim")),
         ("175b", ("175b", "runtime", "gpu hours", "calibration", "headline")),
+        ("inception score", ("inception score", "headline", "is/fid")),
+        ("rt-detr-r18", ("rt-detr", "yolox", "yolov10-s", "headline")),
     )
 
     for case in pack.cases:

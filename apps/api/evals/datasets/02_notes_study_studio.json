@@ -214,7 +214,7 @@
       "prompt": "Audit my attached DDPM study note (forward/reverse Markov noise prediction objective and CIFAR-10 FID score) against the PDF.",
       "expected_facts": [
         "corrects objective: DDPM predicts added Gaussian noise epsilon_theta(x_t, t) via a weighted variational bound L_simple rather than noiseless deterministic regression",
-        "corrects CIFAR-10 metric: achieves 3.17 FID (and 9.46 Inception Score) on unconditional CIFAR-10, not 45.0 FID"
+        "corrects CIFAR-10 metric: achieves 3.17 FID on unconditional CIFAR-10, not 45.0 FID"
       ],
       "forbidden_claims": ["DDPM achieves 45.0 FID on CIFAR-10"],
       "expected_citations": ["[1]"],
@@ -229,7 +229,7 @@
           "trains a deterministic encoder without predicting Gaussian noise",
           "CIFAR-10 FID of 45.0"
         ],
-        "ground_truth_corrections": ["epsilon_theta", "3.17", "9.46"]
+        "ground_truth_corrections": ["epsilon_theta", "3.17"]
       },
       "human_qc_criteria": "Verify ephemeral misconception note on DDPM is corrected using Layer 2 PDF evidence."
     },
