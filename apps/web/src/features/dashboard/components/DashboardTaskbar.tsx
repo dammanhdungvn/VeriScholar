@@ -79,7 +79,7 @@ function saveUnreadSessionIds(ids: Set<string>): void {
   }
 }
 
-type RecentsFilter = "all" | "reading" | "writing" | "graph" | "archived";
+type RecentsFilter = "all" | "reading" | "notes" | "writing" | "graph" | "archived";
 
 interface DashboardTaskbarProps {
   sessions?: SessionItem[];
@@ -130,6 +130,9 @@ export function computeTargetRoute(
   if (wsType === "graph") {
     return `/graph?folder=${session.folder_id ?? "all"}&thread=${session.id}`;
   }
+  if (wsType === "notes") {
+    return `/notes?thread=${session.id}`;
+  }
   return `/reading/${session.id}`;
 }
 
@@ -153,9 +156,17 @@ function DashboardTaskbarContent({
   const queryClient = useContext(QueryClientContext);
 
   const [recentsFilter, setRecentsFilter] = useState<RecentsFilter>("all");
-  const { sessions: fetchedSessions } = useDashboardSessions({
-    includeArchived: recentsFilter === "archived",
-  });
+  const { sessions: fetchedSessions } = useDashboardSessions(
+    recentsFilter === "graph" || recentsFilter === "notes"
+      ? {
+          includeArchived: false,
+          workspaceType: recentsFilter,
+          topLevelOnly: false,
+        }
+      : {
+          includeArchived: recentsFilter === "archived",
+        }
+  );
   const sessions = useMemo(
     () => propSessions ?? fetchedSessions ?? [],
     [propSessions, fetchedSessions]
@@ -371,7 +382,11 @@ function DashboardTaskbarContent({
 
     const filtered = baseSessions.filter((session) => {
       const wsType = session.workspace_type ?? "reading";
-      if (isTopLevelOnlyMode && wsType === "graph") {
+      if (
+        isTopLevelOnlyMode &&
+        recentsFilter === "all" &&
+        (wsType === "graph" || wsType === "notes")
+      ) {
         return false;
       }
       if (recentsFilter === "archived") {
@@ -694,6 +709,7 @@ function DashboardTaskbarContent({
                     {([
                       { id: "all", label: "All" },
                       { id: "reading", label: "Reading" },
+                      { id: "notes", label: "Notes" },
                       { id: "writing", label: "Writing" },
                       { id: "graph", label: "Graph" },
                     ] as const).map((opt) => (
@@ -757,6 +773,8 @@ function DashboardTaskbarContent({
                       ? PenTool
                       : session.workspace_type === "graph"
                       ? Network
+                      : session.workspace_type === "notes"
+                      ? StickyNote
                       : BookOpen;
 
                   return (

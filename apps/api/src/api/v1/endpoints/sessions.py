@@ -498,8 +498,9 @@ async def list_sessions(
     ),
     archived_only: bool = Query(False, description="Chỉ lấy các phiên nghiên cứu đã lưu trữ"),
     q: str | None = Query(None, description="Từ khóa tìm kiếm theo tiêu đề phiên"),
-    workspace_type: Literal["all", "reading", "writing", "graph"] = Query(
-        "all", description="Bộ lọc loại không gian làm việc (all, reading, writing, graph)"
+    workspace_type: Literal["all", "reading", "writing", "graph", "notes"] = Query(
+        "all",
+        description="Bộ lọc loại không gian làm việc (all, reading, writing, graph, notes)",
     ),
     draft_id: UUID | None = Query(None, description="Lọc theo UUID bản thảo liên kết"),
     folder_id: UUID | None = Query(None, description="Lọc theo UUID thư mục liên kết"),
@@ -566,7 +567,7 @@ async def list_sessions_hub(
     q: str | None = Query(
         None, description="Search project titles, paper titles, and thread titles"
     ),
-    workspace_type: Literal["all", "reading", "writing", "graph"] = Query(
+    workspace_type: Literal["all", "reading", "writing", "graph", "notes"] = Query(
         "all", description="Filter by workspace type"
     ),
     current_user: UserModel = Depends(get_current_user),

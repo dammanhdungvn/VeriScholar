@@ -23,6 +23,7 @@ from api.db.models.session import (
     SessionThreadModel,
     SessionTurnModel,
 )
+from api.db.models.study import StudyMessageModel
 from api.schemas.session import (
     CitationItemSchema,
     IngestedReferenceItem,
@@ -87,6 +88,8 @@ def compute_target_route(session: ResearchSessionModel | Any) -> str:
     elif workspace_type == "graph":
         folder_str = str(folder_id) if folder_id else "all"
         return f"/graph?folder={folder_str}&thread={session_id}"
+    elif workspace_type == "notes":
+        return f"/notes?thread={session_id}"
     else:
         return f"/reading/{session_id}"
 
@@ -357,7 +360,7 @@ class SessionService:
         if query and query.strip():
             stmt = stmt.where(ResearchSessionModel.title.ilike(f"%{query.strip()}%"))
         if top_level_only:
-            if workspace_type == "graph":
+            if workspace_type in ("graph", "notes"):
                 return [], 0
             elif workspace_type and workspace_type != "all":
                 stmt = stmt.where(ResearchSessionModel.workspace_type == workspace_type)
@@ -456,6 +459,16 @@ class SessionService:
         )
         graph_msg_counts_map = dict(graph_msg_counts_res.all())
 
+        study_msg_counts_map: dict[UUID, int] = {}
+        notes_session_ids = [s.id for s in sessions if s.workspace_type == "notes"]
+        if notes_session_ids:
+            study_msg_counts_res = await self.db.execute(
+                select(StudyMessageModel.thread_id, func.count(StudyMessageModel.id))
+                .where(StudyMessageModel.thread_id.in_(notes_session_ids))
+                .group_by(StudyMessageModel.thread_id)
+            )
+            study_msg_counts_map = dict(study_msg_counts_res.all())
+
         draft_ids = list({s.draft_id for s in sessions if s.draft_id is not None})
         draft_title_map: dict[UUID, str] = {}
         if draft_ids:
@@ -525,6 +538,7 @@ class SessionService:
                         turn_counts_map.get(s.id, 0)
                         + draft_msg_counts_map.get(s.id, 0)
                         + graph_msg_counts_map.get(s.id, 0)
+                        + study_msg_counts_map.get(s.id, 0)
                     ),
                     draft_title=draft_title_map.get(s.draft_id) if s.draft_id else None,
                     folder_name=folder_name_map.get(s.folder_id) if s.folder_id else None,
@@ -989,6 +1003,7 @@ class SessionService:
         reading_sessions = [s for s in all_sessions if s.workspace_type == "reading"]
         writing_sessions = [s for s in all_sessions if s.workspace_type == "writing"]
         graph_sessions = [s for s in all_sessions if s.workspace_type == "graph"]
+        notes_sessions = [s for s in all_sessions if s.workspace_type == "notes"]
 
         hub_items: list[SessionHubProjectItem] = []
 
@@ -1315,9 +1330,89 @@ class SessionService:
                         note_count=0,
                         thread_count=len(thread_items),
                         is_archived=all(gs.is_archived for gs in g_group),
-                        target_route=f"/graph?folder={f_id}" if f_id else "/graph",
+                        target_route=compute_target_route(first_gs),
                         updated_at=latest_ts,
                         threads=thread_items,
+                    )
+                )
+
+        # 4. Notes / Study Studio Bucket (ResearchSessionModel workspace_type="notes")
+        if notes_sessions:
+            n_ids = [s.id for s in notes_sessions]
+            s_msgs = list(
+                (
+                    await self.db.execute(
+                        select(StudyMessageModel)
+                        .where(StudyMessageModel.thread_id.in_(n_ids))
+                        .order_by(StudyMessageModel.created_at.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            s_msgs_by_thread: dict[UUID, list[StudyMessageModel]] = {}
+            for m in s_msgs:
+                if m.thread_id is not None:
+                    s_msgs_by_thread.setdefault(m.thread_id, []).append(m)
+
+            note_stats_row = (
+                await self.db.execute(
+                    select(
+                        func.count(ResearchNoteModel.id),
+                        func.count(func.distinct(ResearchNoteModel.document_id)),
+                    ).where(ResearchNoteModel.user_id == user_id)
+                )
+            ).one()
+            total_notes_cnt = int(note_stats_row[0] or 0)
+            total_note_papers_cnt = int(note_stats_row[1] or 0)
+
+            first_ns = notes_sessions[0]
+            studio_bucket_id = first_ns.id
+            studio_title = "Study Studio"
+            notes_thread_items: list[SessionThreadItem] = []
+            for ns in notes_sessions:
+                msgs = s_msgs_by_thread.get(ns.id, [])
+                preview = msgs[-1].content[:160] if msgs and msgs[-1].content else None
+                notes_thread_items.append(
+                    SessionThreadItem(
+                        id=ns.id,
+                        session_id=studio_bucket_id,
+                        title=ns.title,
+                        turn_count=len(msgs),
+                        last_message_preview=preview,
+                        is_archived=ns.is_archived,
+                        target_route=compute_target_route(ns),
+                        created_at=ns.created_at,
+                        updated_at=ns.updated_at,
+                    )
+                )
+
+            matches_notes_query = True
+            if q_clean:
+                matches_proj = q_clean in studio_title.lower() or q_clean in "notes"
+                matches_thr = any(
+                    q_clean in (ti.title or "").lower()
+                    or q_clean in (ti.last_message_preview or "").lower()
+                    for ti in notes_thread_items
+                )
+                matches_notes_query = matches_proj or matches_thr
+
+            if matches_notes_query:
+                latest_notes_ts = max(ns.updated_at for ns in notes_sessions)
+                hub_items.append(
+                    SessionHubProjectItem(
+                        id=studio_bucket_id,
+                        workspace_type="notes",
+                        title=studio_title,
+                        draft_id=None,
+                        folder_id=None,
+                        paper_count=total_note_papers_cnt,
+                        note_count=total_notes_cnt,
+                        thread_count=len(notes_thread_items),
+                        is_archived=all(ns.is_archived for ns in notes_sessions),
+                        target_route=compute_target_route(first_ns),
+                        updated_at=latest_notes_ts,
+                        threads=notes_thread_items,
                     )
                 )
 
@@ -1591,7 +1686,16 @@ class SessionService:
         )
         graph_msg_count = graph_msg_count_res.scalar_one() or 0
 
-        total_messages = turn_count + draft_msg_count + graph_msg_count
+        study_msg_count = 0
+        if session.workspace_type == "notes":
+            study_msg_count_res = await self.db.execute(
+                select(func.count(StudyMessageModel.id)).where(
+                    StudyMessageModel.thread_id == session_id
+                )
+            )
+            study_msg_count = study_msg_count_res.scalar_one() or 0
+
+        total_messages = turn_count + draft_msg_count + graph_msg_count + study_msg_count
 
         return SessionResponseData(
             id=session.id,
@@ -1793,6 +1897,10 @@ class SessionService:
         await self.db.execute(
             delete(GraphMessageModel).where(GraphMessageModel.thread_id == session_id)
         )
+        if session.workspace_type == "notes":
+            await self.db.execute(
+                delete(StudyMessageModel).where(StudyMessageModel.thread_id == session_id)
+            )
 
         await self.db.delete(session)
         await self.db.commit()
@@ -1807,12 +1915,13 @@ class SessionService:
         if not session_ids:
             return SessionBatchActionResponse(affected_count=0, ids=[])
 
-        stmt = select(ResearchSessionModel.id).where(
+        stmt = select(ResearchSessionModel.id, ResearchSessionModel.workspace_type).where(
             ResearchSessionModel.id.in_(session_ids),
             ResearchSessionModel.user_id == user_id,
         )
-        res = await self.db.execute(stmt)
-        owned_ids = list(res.scalars().all())
+        owned_rows = (await self.db.execute(stmt)).all()
+        owned_ids = [row[0] for row in owned_rows]
+        notes_owned_ids = [row[0] for row in owned_rows if row[1] == "notes"]
 
         if not owned_ids:
             return SessionBatchActionResponse(affected_count=0, ids=[])
@@ -1833,6 +1942,10 @@ class SessionService:
         await self.db.execute(
             delete(GraphMessageModel).where(GraphMessageModel.thread_id.in_(owned_ids))
         )
+        if notes_owned_ids:
+            await self.db.execute(
+                delete(StudyMessageModel).where(StudyMessageModel.thread_id.in_(notes_owned_ids))
+            )
 
         # Bulk delete ResearchSessionModel scoped strictly by user_id
         await self.db.execute(

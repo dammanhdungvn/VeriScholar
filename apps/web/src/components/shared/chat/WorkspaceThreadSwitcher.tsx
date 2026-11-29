@@ -24,7 +24,7 @@ export interface WorkspaceThread {
   updated_at?: string;
   createdAt?: string | number | Date;
   created_at?: string;
-  workspaceType?: "writing" | "graph" | "reading";
+  workspaceType?: "writing" | "graph" | "reading" | "notes";
 }
 
 export interface WorkspaceThreadSwitcherProps {

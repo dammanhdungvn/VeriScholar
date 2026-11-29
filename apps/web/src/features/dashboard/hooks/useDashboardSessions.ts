@@ -11,10 +11,12 @@ import {
 export function useDashboardSessions({
   includeArchived = false,
   topLevelOnly = true,
+  workspaceType,
   enabled = true,
 }: {
   includeArchived?: boolean;
   topLevelOnly?: boolean;
+  workspaceType?: "all" | "reading" | "writing" | "graph" | "notes";
   enabled?: boolean;
 } = {}) {
   const { data: listResult, isLoading, error } = useSessionsList(
@@ -23,6 +25,7 @@ export function useDashboardSessions({
       per_page: 50,
       include_archived: includeArchived,
       top_level_only: topLevelOnly,
+      ...(workspaceType ? { workspace_type: workspaceType } : {}),
     },
     { enabled }
   );

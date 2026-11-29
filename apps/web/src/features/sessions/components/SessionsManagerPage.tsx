@@ -5,6 +5,7 @@ import {
   BookOpen,
   PenTool,
   Network,
+  StickyNote,
   Search,
   Plus,
   Check,
@@ -35,7 +36,7 @@ import {
   SESSION_QUERY_KEYS,
 } from "../hooks/useSessionsQuery";
 
-type FilterTab = "all" | "reading" | "writing" | "graph" | "archived";
+type FilterTab = "all" | "reading" | "notes" | "writing" | "graph" | "archived";
 
 interface SessionsManagerPageProps {
   initialPage?: number;
@@ -75,6 +76,13 @@ function getWorkspaceBadge(workspaceType?: WorkspaceType) {
         badgeClass:
           "bg-teal-100 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 border-teal-200/60 dark:border-teal-800/40",
       };
+    case "notes":
+      return {
+        label: "Notes",
+        icon: StickyNote,
+        badgeClass:
+          "bg-orange-100 dark:bg-orange-950/40 text-orange-800 dark:text-orange-300 border-orange-200/60 dark:border-orange-800/40",
+      };
     case "reading":
     default:
       return {
@@ -96,6 +104,9 @@ function getTargetRoute(session: SessionHistoryItem): string {
   if (session.workspace_type === "graph") {
     return `/graph?folder=${session.folder_id ?? "all"}&thread=${session.id}`;
   }
+  if (session.workspace_type === "notes") {
+    return `/notes?thread=${session.id}`;
+  }
   return `/reading/${session.id}`;
 }
 
@@ -105,7 +116,15 @@ function getProjectTargetRoute(project: SessionHubProjectItem): string {
     return project.draft_id ? `/writing/${project.draft_id}` : "/writing";
   }
   if (project.workspace_type === "graph") {
-    return "/graph";
+    const firstThreadId = project.threads?.[0]?.id;
+    if (firstThreadId) {
+      return `/graph?folder=${project.folder_id ?? "all"}&thread=${firstThreadId}`;
+    }
+    return project.folder_id ? `/graph?folder=${project.folder_id}` : "/graph";
+  }
+  if (project.workspace_type === "notes") {
+    const firstThreadId = project.threads?.[0]?.id;
+    return firstThreadId ? `/notes?thread=${firstThreadId}` : "/notes";
   }
   return `/reading/${project.id}`;
 }
@@ -121,7 +140,12 @@ function getThreadTargetRoute(
       : `/writing?thread=${thread.id}`;
   }
   if (project.workspace_type === "graph") {
-    return `/graph?thread=${thread.id}`;
+    return project.folder_id
+      ? `/graph?folder=${project.folder_id}&thread=${thread.id}`
+      : `/graph?thread=${thread.id}`;
+  }
+  if (project.workspace_type === "notes") {
+    return `/notes?thread=${thread.id}`;
   }
   return `/reading/${project.id}?thread=${thread.id}`;
 }
@@ -279,6 +303,8 @@ export function SessionsManagerPage({
           if (session.workspace_type !== "writing") return false;
         } else if (activeFilter === "graph") {
           if (session.workspace_type !== "graph") return false;
+        } else if (activeFilter === "notes") {
+          if (session.workspace_type !== "notes") return false;
         }
       }
 
@@ -527,6 +553,7 @@ export function SessionsManagerPage({
   const filterTabs: Array<{ id: FilterTab; label: string }> = [
     { id: "all", label: "All" },
     { id: "reading", label: "Reading" },
+    { id: "notes", label: "Notes" },
     { id: "writing", label: "Writing" },
     { id: "graph", label: "Graph" },
     { id: "archived", label: "Archived" },
@@ -849,6 +876,7 @@ export function SessionsManagerPage({
                   {filteredProjects.map((project) => {
                     const isReading = project.workspace_type === "reading";
                     const isWriting = project.workspace_type === "writing";
+                    const isNotes = project.workspace_type === "notes";
                     const badge = getWorkspaceBadge(project.workspace_type);
                     const BadgeIcon = badge.icon;
                     const projectRoute = getProjectTargetRoute(project);
@@ -870,6 +898,8 @@ export function SessionsManagerPage({
                       ? "Open Project"
                       : isWriting
                       ? "Open Draft"
+                      : isNotes
+                      ? "Open Studio"
                       : "Open Graph";
 
                     return (

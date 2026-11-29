@@ -36,7 +36,7 @@ class SessionDocumentItem(BaseModel):
     display_order: int
 
 
-WorkspaceType = Literal["reading", "writing", "graph"]
+WorkspaceType = Literal["reading", "writing", "graph", "notes"]
 
 
 class SessionCreateRequest(BaseModel):
@@ -214,7 +214,7 @@ class SessionHubProjectItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    workspace_type: Literal["reading", "writing", "graph"]
+    workspace_type: WorkspaceType
     title: str
     draft_id: UUID | None = None
     folder_id: UUID | None = None
