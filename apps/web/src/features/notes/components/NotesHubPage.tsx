@@ -211,12 +211,13 @@ const INITIAL_SAVE_MODAL_STATE: SaveModalDraftState = {
 export function NotesHubPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const toggleSidebar = useDashboardStore((s) => s.toggleSidebar);
 
   const folderFilter = searchParams.get("folder") ?? "";
   const docFilter = searchParams.get("doc") ?? "";
   const urlTagFilter = searchParams.get("tag") ?? "";
+  const urlThreadId = searchParams.get("thread");
 
   // Resizable split layout (42% left / 58% right default)
   const [splitRatio, setSplitRatio] = useState<number>(readStoredSplitRatio);
@@ -236,7 +237,38 @@ export function NotesHubPage() {
   const [revisingLessonId, setRevisingLessonId] = useState<string | null>(null);
 
   // Study Assistant conversation state (local & isolated from /reading useDashboardStore)
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(urlThreadId);
+  const prevUrlThreadIdRef = useRef<string | null | undefined>(urlThreadId);
+
+  useEffect(() => {
+    if (urlThreadId !== prevUrlThreadIdRef.current) {
+      prevUrlThreadIdRef.current = urlThreadId;
+      activeThreadIdRef.current = urlThreadId ?? null;
+      setActiveThreadId(urlThreadId ?? null);
+      if (urlThreadId) {
+        setRightPaneMode("assistant");
+      }
+    }
+  }, [urlThreadId]);
+
+  const syncThreadUrlParam = useCallback(
+    (nextThreadId: string | null) => {
+      prevUrlThreadIdRef.current = nextThreadId;
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (nextThreadId) {
+            next.set("thread", nextThreadId);
+          } else {
+            next.delete("thread");
+          }
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
   const [messagesByThread, setMessagesByThread] = useState<
     Record<string, StudyChatMessage[]>
   >({});
@@ -491,13 +523,19 @@ export function NotesHubPage() {
     setStreamError(null);
     activeThreadIdRef.current = null;
     setActiveThreadId(null);
-  }, []);
+    syncThreadUrlParam(null);
+  }, [syncThreadUrlParam]);
 
-  const handleSelectThread = useCallback((threadId: string) => {
-    setStreamError(null);
-    activeThreadIdRef.current = threadId;
-    setActiveThreadId(threadId);
-  }, []);
+  const handleSelectThread = useCallback(
+    (threadId: string) => {
+      setStreamError(null);
+      activeThreadIdRef.current = threadId;
+      setActiveThreadId(threadId);
+      setRightPaneMode("assistant");
+      syncThreadUrlParam(threadId);
+    },
+    [syncThreadUrlParam]
+  );
 
   const handleRenameThread = useCallback(
     async (threadId: string, newTitle: string) => {
@@ -520,9 +558,10 @@ export function NotesHubPage() {
       if (activeThreadIdRef.current === threadId) {
         activeThreadIdRef.current = null;
         setActiveThreadId(null);
+        syncThreadUrlParam(null);
       }
     },
-    [deleteThreadMutation]
+    [deleteThreadMutation, syncThreadUrlParam]
   );
 
   const handleStopStreaming = useCallback(() => {
@@ -554,6 +593,7 @@ export function NotesHubPage() {
           targetThreadId = created.id;
           activeThreadIdRef.current = created.id;
           setActiveThreadId(created.id);
+          syncThreadUrlParam(created.id);
         }
       } catch (err) {
         setStreamError(
@@ -685,6 +725,8 @@ export function NotesHubPage() {
               void queryClient.invalidateQueries({
                 queryKey: STUDY_QUERY_KEYS.threads(),
               });
+              void queryClient.invalidateQueries({ queryKey: ["sessions"] });
+              void queryClient.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
             },
             onDone: (ev) => {
               const finalContent = ev.content || accumulatedContent;
@@ -717,6 +759,8 @@ export function NotesHubPage() {
               void queryClient.invalidateQueries({
                 queryKey: STUDY_QUERY_KEYS.threadMessages(tid),
               });
+              void queryClient.invalidateQueries({ queryKey: ["sessions"] });
+              void queryClient.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
             },
             onError: (err) => {
               const msg =
@@ -752,6 +796,7 @@ export function NotesHubPage() {
       selectedModel,
       reasoningEffort,
       queryClient,
+      syncThreadUrlParam,
     ]
   );
 

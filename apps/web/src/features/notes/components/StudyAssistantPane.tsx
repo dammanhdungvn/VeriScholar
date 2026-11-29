@@ -563,7 +563,7 @@ export function StudyAssistantPane({
             isLoading={isLoadingThreads}
             placeholder="Study History"
             newThreadLabel="New Study Chat"
-            triggerVariant="icon"
+            triggerVariant="pill"
             popoverAlign="right"
           />
         </div>

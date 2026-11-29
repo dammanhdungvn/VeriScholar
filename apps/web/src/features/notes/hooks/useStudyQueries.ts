@@ -193,6 +193,8 @@ export function useCreateStudyThread() {
     mutationFn: (data?: StudyThreadCreateRequest) => studyApi.createThread(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: STUDY_QUERY_KEYS.threads() });
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
     },
   });
 }
@@ -204,6 +206,8 @@ export function useUpdateStudyThread() {
       studyApi.updateThread(threadId, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: STUDY_QUERY_KEYS.threads() });
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
     },
   });
 }
@@ -215,6 +219,8 @@ export function useDeleteStudyThread() {
     onSuccess: (_data, threadId) => {
       queryClient.removeQueries({ queryKey: STUDY_QUERY_KEYS.threadMessages(threadId) });
       queryClient.invalidateQueries({ queryKey: STUDY_QUERY_KEYS.threads() });
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
     },
   });
 }

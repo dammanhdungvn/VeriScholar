@@ -40,7 +40,7 @@ export interface ListSessionsParams {
   archived_only?: boolean;
   archivedOnly?: boolean;
   q?: string;
-  workspace_type?: "all" | "reading" | "writing" | "graph";
+  workspace_type?: "all" | "reading" | "writing" | "graph" | "notes";
   draft_id?: string;
   folder_id?: string;
   document_id?: string;

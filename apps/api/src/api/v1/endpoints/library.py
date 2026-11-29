@@ -886,6 +886,7 @@ async def list_graph_threads(
     stmt = select(ResearchSessionModel).where(
         ResearchSessionModel.user_id == current_user.id,
         ResearchSessionModel.workspace_type == "graph",
+        ResearchSessionModel.is_archived.is_(False),
     )
     if folder_id is not None:
         stmt = stmt.where(ResearchSessionModel.folder_id == folder_id)

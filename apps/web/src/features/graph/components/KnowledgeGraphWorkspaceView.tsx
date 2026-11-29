@@ -279,6 +279,7 @@ export function KnowledgeGraphWorkspaceView({
 
   const activeThreadId = useKnowledgeGraphStore((s) => s.activeThreadId);
   const setActiveThreadId = useKnowledgeGraphStore((s) => s.setActiveThreadId);
+  const effectiveThreadId = urlThreadId ?? activeThreadId;
   const setSelectedFolderId = useKnowledgeGraphStore((s) => s.setSelectedFolderId);
   const includeSubfolders = useKnowledgeGraphStore((s) => s.includeSubfolders);
 
@@ -786,7 +787,7 @@ export function KnowledgeGraphWorkspaceView({
                 isOpen={true}
                 onToggleOpen={() => setIsAssistantOpen(false)}
                 folderId={selectedFolderId}
-                threadId={activeThreadId}
+                threadId={effectiveThreadId}
                 onSelectThread={handleSelectThread}
                 onSpotlight={(payload) => {
                   setSelectedNode(null);

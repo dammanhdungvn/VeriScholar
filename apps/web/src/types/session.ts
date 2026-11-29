@@ -28,7 +28,7 @@ export interface SessionDocumentItem {
   display_order: number;
 }
 
-export type WorkspaceType = "reading" | "writing" | "graph";
+export type WorkspaceType = "reading" | "writing" | "graph" | "notes";
 
 export interface SessionCreateRequest {
   title?: string | null;
