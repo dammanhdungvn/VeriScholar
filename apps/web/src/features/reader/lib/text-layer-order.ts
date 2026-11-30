@@ -19,6 +19,25 @@ const LEFT_BAND_X_RATIO = 0.45;
 const COLUMN_SPLIT_X_RATIO = 0.48;
 const HEADER_FOOTER_MARGIN_PT = 12;
 
+export function isRotatedTextItem(item: PositionedTextItem): boolean {
+  const transform = item.transform;
+  if (!Array.isArray(transform) || transform.length < 6) {
+    return false;
+  }
+  const [a, b, c, d] = transform;
+  if (
+    typeof a !== "number" ||
+    typeof b !== "number" ||
+    typeof c !== "number" ||
+    typeof d !== "number"
+  ) {
+    return false;
+  }
+  // Standard horizontal/italic text keeps |b| ~ 0 and |a| > 0; 90°/270° rotated stamps
+  // (e.g. vertical arXiv:1706.03762v7 margin watermarks) have |b| > |a| * 0.45.
+  return Math.abs(b) > Math.max(1e-4, Math.abs(a) * 0.45) && Math.abs(c) > Math.max(1e-4, Math.abs(d) * 0.45);
+}
+
 function extractCoords(item: PositionedTextItem): { x: number; y: number; width: number } | null {
   const transform = item.transform;
   if (!Array.isArray(transform) || transform.length < 6) {
@@ -64,26 +83,38 @@ export function sortTextContentItemsReadingOrder<T extends PositionedTextItem>(
   }
 
   const positioned: IndexedItem<T>[] = [];
+  const rotatedWatermarks: IndexedItem<T>[] = [];
   const unpositioned: T[] = [];
 
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
     const coords = extractCoords(item);
     if (coords) {
-      positioned.push({
+      const entry: IndexedItem<T> = {
         item,
         index: i,
         x: coords.x,
         y: coords.y,
         width: coords.width,
-      });
+      };
+      if (isRotatedTextItem(item)) {
+        rotatedWatermarks.push(entry);
+      } else {
+        positioned.push(entry);
+      }
     } else {
       unpositioned.push(item);
     }
   }
 
+  rotatedWatermarks.sort(compareVisualOrder);
+
   if (positioned.length < 2) {
-    return [...items];
+    return [
+      ...positioned.map((e) => e.item),
+      ...rotatedWatermarks.map((e) => e.item),
+      ...unpositioned,
+    ];
   }
 
   const hasValidPageWidth = typeof pageWidth === "number" && Number.isFinite(pageWidth) && pageWidth > 0;
@@ -149,11 +180,16 @@ export function sortTextContentItemsReadingOrder<T extends PositionedTextItem>(
         ...leftCol.map((e) => e.item),
         ...rightCol.map((e) => e.item),
         ...bottomFootnotes.map((e) => e.item),
+        ...rotatedWatermarks.map((e) => e.item),
         ...unpositioned,
       ];
     }
   }
 
   positioned.sort(compareVisualOrder);
-  return [...positioned.map((e) => e.item), ...unpositioned];
+  return [
+    ...positioned.map((e) => e.item),
+    ...rotatedWatermarks.map((e) => e.item),
+    ...unpositioned,
+  ];
 }

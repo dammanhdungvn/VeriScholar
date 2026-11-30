@@ -7,9 +7,10 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
+import httpx
 import structlog
 from api.agents.openai_reasoning import build_responses_reasoning_param
-from api.core.config import get_openai_dispatch_params
+from api.core.config import get_openai_dispatch_params, settings
 from api.db.models.document import DocumentModel
 from api.db.models.draft import DraftModel
 from api.db.models.draft_message import DraftMessageModel
@@ -1556,6 +1557,161 @@ class SessionService:
         suffix = f" ({preserved})" if preserved else ""
         return f"[{target_language} Academic Translation]: {cleaned}{suffix}"
 
+    @staticmethod
+    def _resolve_target_lang_code(target_language: str) -> str:
+        norm = target_language.strip().lower()
+        mapping = {
+            "english": "en",
+            "en": "en",
+            "vietnamese": "vi",
+            "tiếng việt": "vi",
+            "vi": "vi",
+            "中文": "zh-CN",
+            "chinese": "zh-CN",
+            "zh": "zh-CN",
+            "zh-cn": "zh-CN",
+            "日本語": "ja",
+            "japanese": "ja",
+            "ja": "ja",
+            "한국어": "ko",
+            "korean": "ko",
+            "ko": "ko",
+            "deutsch": "de",
+            "german": "de",
+            "de": "de",
+            "français": "fr",
+            "french": "fr",
+            "fr": "fr",
+            "español": "es",
+            "spanish": "es",
+            "es": "es",
+            "русский": "ru",
+            "russian": "ru",
+            "ru": "ru",
+        }
+        return mapping.get(norm, "vi")
+
+    @staticmethod
+    def _enrich_vietnamese_technical_terms(source_text: str, translated_text: str) -> str:
+        """Preserve CS/AI architecture names and parenthesize key English technical terms."""
+        result = translated_text
+        if "Transformer" in source_text:
+            result = re.sub(r"\bmáy biến áp\b", "Transformer", result, flags=re.IGNORECASE)
+        term_pairs = [
+            (
+                "scaled dot-product attention",
+                ["chú ý tích vô hướng có tỷ lệ", "tích vô hướng có tỷ lệ"],
+            ),
+            ("multi-head attention", ["chú ý đa đầu", "đa đầu chú ý"]),
+            ("self-attention", ["cơ chế tự chú ý", "sự tự chú ý", "tự chú ý"]),
+            ("cross-attention", ["chú ý chéo"]),
+            (
+                "retrieval-augmented generation",
+                ["sinh tăng cường truy xuất", "tạo sinh tăng cường truy xuất"],
+            ),
+            ("fine-tuning", ["tinh chỉnh"]),
+            ("pre-training", ["tiền huấn luyện"]),
+        ]
+        src_lower = source_text.lower()
+        for en_term, vi_variants in term_pairs:
+            if en_term not in src_lower or en_term in result.lower():
+                continue
+            for vi_var in vi_variants:
+                if vi_var in result.lower():
+                    result = re.sub(
+                        re.escape(vi_var),
+                        f"{vi_var} ({en_term})",
+                        result,
+                        count=1,
+                        flags=re.IGNORECASE,
+                    )
+                    break
+        return result
+
+    @classmethod
+    async def _translate_via_free_neural_fallback(
+        cls,
+        text: str,
+        target_language: str,
+    ) -> str | None:
+        """Translate excerpts via keyless neural MT endpoints when OpenAI quota is exhausted."""
+        cleaned = text.strip()
+        if not cleaned:
+            return ""
+        tl_code = cls._resolve_target_lang_code(target_language)
+
+        try:
+            async with httpx.AsyncClient(
+                timeout=8.0,
+                headers={"User-Agent": "Mozilla/5.0"},
+            ) as http_client:
+                # Provider 1: Chrome dictionary neural MT endpoint (multi-sentence paragraphs)
+                try:
+                    resp = await http_client.post(
+                        "https://clients5.google.com/translate_a/t",
+                        params={
+                            "client": "dict-chrome-ex",
+                            "sl": "auto",
+                            "tl": tl_code,
+                        },
+                        data={"q": cleaned},
+                    )
+                    resp.raise_for_status()
+                    payload = resp.json()
+                    candidate = ""
+                    if isinstance(payload, list) and payload:
+                        first = payload[0]
+                        if isinstance(first, list) and first and isinstance(first[0], str):
+                            candidate = first[0].strip()
+                        elif isinstance(first, str):
+                            candidate = first.strip()
+                    if candidate:
+                        return (
+                            cls._enrich_vietnamese_technical_terms(cleaned, candidate)
+                            if tl_code == "vi"
+                            else candidate
+                        )
+                except Exception as primary_err:
+                    logger.debug("translate_clients5_fallback_failed", error=str(primary_err))
+
+                # Provider 2: MyMemory neural MT backup (sentence-chunked <= 450 chars)
+                src_lang = "vi" if tl_code == "en" else "en"
+                sentences = re.split(r"(?<=[.!?])\s+", cleaned)
+                chunks: list[str] = []
+                buf = ""
+                for sent in sentences:
+                    if len(buf) + len(sent) + 1 <= 450:
+                        buf = f"{buf} {sent}".strip() if buf else sent
+                    else:
+                        if buf:
+                            chunks.append(buf)
+                        buf = sent[:450]
+                if buf:
+                    chunks.append(buf)
+
+                translated_parts: list[str] = []
+                for chunk in chunks:
+                    r2 = await http_client.get(
+                        "https://api.mymemory.translated.net/get",
+                        params={"q": chunk, "langpair": f"{src_lang}|{tl_code}"},
+                    )
+                    r2.raise_for_status()
+                    part = (
+                        (r2.json().get("responseData") or {}).get("translatedText") or ""
+                    ).strip()
+                    if part:
+                        translated_parts.append(part)
+                if translated_parts:
+                    joined = " ".join(translated_parts).strip()
+                    return (
+                        cls._enrich_vietnamese_technical_terms(cleaned, joined)
+                        if tl_code == "vi"
+                        else joined
+                    )
+        except Exception as fallback_err:
+            logger.warning("translate_free_neural_fallback_failed", error=str(fallback_err))
+        return None
+
     async def translate_selection(
         self,
         session_id: UUID,
@@ -1617,6 +1773,7 @@ class SessionService:
                     "reasoning_effort": "low",
                 },
             ) as gen_span:
+                llm_failed = False
                 if client is not None:
                     try:
                         resp_kwargs: dict[str, Any] = {
@@ -1653,12 +1810,26 @@ class SessionService:
                                 model=model,
                             )
                     except Exception as exc:
+                        llm_failed = True
                         logger.warning("reading_translate_llm_fallback", error=str(exc))
                         if hasattr(gen_span, "mark_fallback"):
                             gen_span.mark_fallback(
                                 reason=f"reading_translate_failed: {type(exc).__name__}",
                                 error_code=type(exc).__name__,
                             )
+
+                if llm_failed or getattr(settings, "LLM_PROVIDER", "openai") != "mock":
+                    free_translated = await self._translate_via_free_neural_fallback(
+                        payload.text, payload.target_language
+                    )
+                    if free_translated:
+                        gen_span.set_output(free_translated)
+                        trace_span.set_output({"translated_text": free_translated})
+                        return SessionTranslateResponse(
+                            translated_text=free_translated,
+                            target_language=payload.target_language,
+                            model=model,
+                        )
 
                 fallback_text = self._build_deterministic_academic_translation(
                     payload.text, payload.target_language

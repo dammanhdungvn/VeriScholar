@@ -111,6 +111,92 @@ function findNumericCitation(
   return null;
 }
 
+const VIETNAMESE_DIACRITIC_RE =
+  /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
+
+const GENERIC_EN_STOPWORDS = new Set([
+  "the",
+  "this",
+  "that",
+  "these",
+  "those",
+  "we",
+  "our",
+  "in",
+  "on",
+  "for",
+  "with",
+  "from",
+  "table",
+  "figure",
+  "fig",
+  "section",
+  "paper",
+  "preprint",
+  "abstract",
+  "introduction",
+  "conclusion",
+  "state",
+  "however",
+  "moreover",
+]);
+
+function stripLeadingSectionNumber(label: string): string {
+  return label.replace(/^\d+(?:\.\d+)*\s+/, "").trim();
+}
+
+function extractEnglishTechnicalKeyword(
+  matched: CitationBadgeData | null | undefined,
+  shortPaperName: string,
+  matchedTitle?: string
+): string | undefined {
+  if (!matched) return undefined;
+  const normPaper = normalizeKey(shortPaperName);
+  const normFullTitle = matchedTitle ? normalizeKey(matchedTitle) : "";
+
+  // 1. Prefer English section / concept_name from chunk metadata when available
+  const rawSection = matched.concept_name?.trim();
+  if (
+    rawSection &&
+    !isPageOnlyConcept(rawSection) &&
+    !VIETNAMESE_DIACRITIC_RE.test(rawSection)
+  ) {
+    const cleanedSec = stripLeadingSectionNumber(rawSection);
+    const normSec = normalizeKey(cleanedSec);
+    if (cleanedSec && normSec !== normPaper && normSec !== normFullTitle) {
+      return cleanedSec;
+    }
+  }
+
+  // 2. Extract canonical technical keyword/phrase (Multi-Word Capitalized, Hyphenated, or Acronym) from snippet
+  const snippet = (matched.snippet || matched.content || "").trim();
+  if (snippet && !VIETNAMESE_DIACRITIC_RE.test(snippet)) {
+    const multiWordMatches =
+      snippet.match(
+        /\b(?:[A-Z][a-zA-Z0-9]+(?:\s+[A-Z][a-zA-Z0-9-]+){1,2}|[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+|[A-Z]{3,}[0-9-]*)\b/g
+      ) || [];
+    for (const cand of multiWordMatches) {
+      const trimmed = cand.trim();
+      const firstWord = trimmed.split(/\s+/)[0].toLowerCase();
+      if (GENERIC_EN_STOPWORDS.has(firstWord) && !trimmed.includes("-")) {
+        continue;
+      }
+      const normCand = normalizeKey(trimmed);
+      if (
+        normCand.length >= 3 &&
+        normCand !== normPaper &&
+        normCand !== normFullTitle &&
+        !normPaper.includes(normCand)
+      ) {
+        return trimmed;
+      }
+    }
+  }
+
+  const page = getCitationPageNumber(matched);
+  return page ? `p.${page}` : undefined;
+}
+
 function resolveCitationLabelAndPrefix(
   matched: CitationBadgeData | null | undefined,
   explicitLabel?: string,
@@ -124,17 +210,31 @@ function resolveCitationLabelAndPrefix(
   const shortPaperName = docMeta?.shortLabel || deriveShortPaperLabel(matchedTitle) || "";
   const dotColor = isMultiPaper ? docMeta?.color : undefined;
 
+  const isSourceVietnamese =
+    VIETNAMESE_DIACRITIC_RE.test(matchedTitle || "") ||
+    VIETNAMESE_DIACRITIC_RE.test(matched?.snippet || matched?.content || "");
+
   const rawExplicit = explicitLabel?.trim();
-  const cleanExplicit = rawExplicit && !isPageOnlyConcept(rawExplicit) ? rawExplicit : undefined;
+  let cleanExplicit = rawExplicit && !isPageOnlyConcept(rawExplicit) ? rawExplicit : undefined;
+  if (cleanExplicit && !isSourceVietnamese && VIETNAMESE_DIACRITIC_RE.test(cleanExplicit)) {
+    cleanExplicit = extractEnglishTechnicalKeyword(matched, shortPaperName, matchedTitle);
+  }
 
   const rawMatchedConcept = matched?.concept_name?.trim();
   const isTitleLeak = Boolean(
     rawMatchedConcept && matchedTitle && rawMatchedConcept === matchedTitle
   );
-  const cleanMatchedConcept =
+  let cleanMatchedConcept =
     rawMatchedConcept && !isTitleLeak && !isPageOnlyConcept(rawMatchedConcept)
-      ? rawMatchedConcept
+      ? stripLeadingSectionNumber(rawMatchedConcept)
       : undefined;
+  if (
+    cleanMatchedConcept &&
+    !isSourceVietnamese &&
+    VIETNAMESE_DIACRITIC_RE.test(cleanMatchedConcept)
+  ) {
+    cleanMatchedConcept = undefined;
+  }
 
   const rawFallback = fallbackConcept?.trim();
   const cleanFallback =

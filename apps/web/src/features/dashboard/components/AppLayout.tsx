@@ -39,7 +39,7 @@ export function AppLayout() {
   };
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-canvas dark:bg-[#181715] text-ink dark:text-[#f3f2ef]">
+    <div className="fixed inset-0 flex h-dvh w-screen overflow-clip bg-canvas dark:bg-[#181715] text-ink dark:text-[#f3f2ef]">
       <DashboardTaskbar
         sessions={sessions}
         onSelectSession={handleSelectSession}
@@ -47,7 +47,7 @@ export function AppLayout() {
         onRenameSession={(id, title) => updateTitle(id, title)}
         onDeleteSession={deleteSession}
       />
-      <main className="flex-1 flex flex-col h-screen overflow-hidden relative min-w-0">
+      <main className="flex-1 flex flex-col h-full overflow-clip relative min-w-0">
         <Outlet />
       </main>
     </div>

@@ -43,11 +43,22 @@ interface PdfCanvasViewerProps {
   rotationDeg: 0 | 90 | 180 | 270;
   activeBbox: BoundingBox | null;
   activeBboxes?: BoundingBox[] | null;
+  activeLineQuads?: BoundingBox[] | null;
   isLoading?: boolean;
   onPageCountDetected?: (count: number) => void;
   onClearHighlight?: () => void;
-  onAddToNote?: (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => void;
-  onAddToChat?: (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => void;
+  onAddToNote?: (
+    selectedText: string,
+    pageNumber: number,
+    bbox?: BoundingBox | null,
+    bboxes?: BoundingBox[] | null
+  ) => void;
+  onAddToChat?: (
+    selectedText: string,
+    pageNumber: number,
+    bbox?: BoundingBox | null,
+    bboxes?: BoundingBox[] | null
+  ) => void;
   onAskChat?: (prompt: string) => void;
   onTranslate?: (selectedText: string, targetLanguage: string) => Promise<string>;
   onSaveHighlightOrNote?: (payload: SaveHighlightOrNotePayload) => Promise<void> | void;
@@ -76,6 +87,7 @@ export function PdfCanvasViewer({
   rotationDeg,
   activeBbox,
   activeBboxes,
+  activeLineQuads,
   isLoading: isExternalLoading = false,
   onPageCountDetected,
   onClearHighlight,
@@ -130,7 +142,10 @@ export function PdfCanvasViewer({
     navigationNonce !== undefined ? navigationNonce : storeNavigationNonce;
   const prevNavigationNonceRef = useRef<number>(effectiveNavigationNonce);
   const storeActiveBboxes = useReaderStore((s) => s.activeBboxes);
+  const storeActiveLineQuads = useDashboardStore((s) => s.activeLineQuads);
   const effectiveBboxes = activeBboxes !== undefined ? activeBboxes : storeActiveBboxes;
+  const effectiveLineQuads =
+    activeLineQuads !== undefined ? activeLineQuads : storeActiveLineQuads;
 
   // In-PDF Search (Ctrl+F) state
   const [localIsSearchOpen, setLocalIsSearchOpen] = useState(false);
@@ -1055,9 +1070,21 @@ export function PdfCanvasViewer({
         onSelectPage={(pageNum) => {
           lastScrolledByObserverRef.current = null; // Programmatic jump
           navigateToPage(pageNum);
-          if (readingMode === "continuous") {
+          if (readingMode === "continuous" && scrollContainer) {
             const el = document.getElementById(`pdf-page-${pageNum}`);
-            el?.scrollIntoView({ behavior: "smooth", block: "start" });
+            if (el) {
+              const containerRect = scrollContainer.getBoundingClientRect();
+              const pageRect = el.getBoundingClientRect();
+              const targetTop = Math.max(
+                0,
+                pageRect.top - containerRect.top + scrollContainer.scrollTop - 16
+              );
+              if (typeof scrollContainer.scrollTo === "function") {
+                scrollContainer.scrollTo({ top: targetTop, behavior: "smooth" });
+              } else {
+                scrollContainer.scrollTop = targetTop;
+              }
+            }
           }
         }}
         activeCitationPage={activeBbox ? activeBbox[4] : null}
@@ -1089,8 +1116,8 @@ export function PdfCanvasViewer({
             bbox={selectionBbox}
             bboxes={selectionBboxes}
             documentTitle={documentDetail?.title || documentDetail?.filename}
-            onAddToNote={(text, page, bbox) => {
-              if (onAddToNote) onAddToNote(text, page, bbox);
+            onAddToNote={(text, page, bbox, bboxes) => {
+              if (onAddToNote) onAddToNote(text, page, bbox, bboxes);
             }}
             onAddToChat={onAddToChat}
             onAskChat={onAskChat}
@@ -1159,6 +1186,7 @@ export function PdfCanvasViewer({
                   rotationDeg={rotationDeg}
                   activeBbox={activeBbox}
                   activeBboxes={effectiveBboxes}
+                  activeLineQuads={effectiveLineQuads}
                   onClearHighlight={onClearHighlight}
                   colorTheme={colorTheme}
                   isCurrentPage={pageNum === currentPage}
@@ -1185,6 +1213,7 @@ export function PdfCanvasViewer({
                 rotationDeg={rotationDeg}
                 activeBbox={activeBbox}
                 activeBboxes={effectiveBboxes}
+                activeLineQuads={effectiveLineQuads}
                 onClearHighlight={onClearHighlight}
                 colorTheme={colorTheme}
                 isCurrentPage={pageNum === currentPage}

@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 interface BboxHighlightLayerProps {
   bbox?: BoundingBox | null;
   bboxes?: BoundingBox[] | null;
+  lineQuads?: BoundingBox[] | null;
   currentPage: number;
   rotationDeg?: PdfRotationDeg;
   isActive?: boolean;
@@ -16,6 +17,7 @@ interface BboxHighlightLayerProps {
 export function BboxHighlightLayer({
   bbox,
   bboxes,
+  lineQuads,
   currentPage,
   rotationDeg = 0,
   isActive = true,
@@ -27,6 +29,15 @@ export function BboxHighlightLayer({
   // Collect all boxes that apply to the current page (ignoring synthetic full-page [0,0,1,1] fallbacks)
   const isSyntheticFullPageBox = (b: BoundingBox) =>
     b[0] <= 0.001 && b[1] <= 0.001 && b[2] >= 0.999 && b[3] >= 0.999;
+
+  const pageLineQuads: BoundingBox[] = [];
+  if (lineQuads && lineQuads.length > 0) {
+    for (const q of lineQuads) {
+      if (q && q[4] === currentPage && !isSyntheticFullPageBox(q)) {
+        pageLineQuads.push(q);
+      }
+    }
+  }
 
   let resolvedBoxes: BoundingBox[] = [];
 
@@ -40,13 +51,15 @@ export function BboxHighlightLayer({
     resolvedBoxes.push(bbox);
   }
 
-  // Enforce single bounding box invariant (max 1) to eliminate visual clutter
+  // Enforce single bounding box invariant (max 1) for coarse chunk citations
   if (resolvedBoxes.length > 1) {
     resolvedBoxes = resolvedBoxes.slice(0, 1);
   }
 
+  const hasVisualTarget = pageLineQuads.length > 0 || resolvedBoxes.length > 0;
+
   useEffect(() => {
-    if (!onClear || resolvedBoxes.length === 0) return;
+    if (!onClear || !hasVisualTarget) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -104,9 +117,80 @@ export function BboxHighlightLayer({
       window.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("mousedown", handlePointerDown);
     };
-  }, [onClear, resolvedBoxes.length]);
+  }, [onClear, hasVisualTarget]);
 
-  if (resolvedBoxes.length === 0) return null;
+  if (!hasVisualTarget) return null;
+
+  // 2D Spatial Line-Quad Mode: crisp Zotero-grade per-line highlight ribbons with zero outer dashed box
+  if (pageLineQuads.length > 0) {
+    let minX0 = pageLineQuads[0][0];
+    let minY0 = pageLineQuads[0][1];
+    let maxX1 = pageLineQuads[0][2];
+    let maxY1 = pageLineQuads[0][3];
+    for (let i = 1; i < pageLineQuads.length; i += 1) {
+      const [x0, y0, x1, y1] = pageLineQuads[i];
+      if (x0 < minX0) minX0 = x0;
+      if (y0 < minY0) minY0 = y0;
+      if (x1 > maxX1) maxX1 = x1;
+      if (y1 > maxY1) maxY1 = y1;
+    }
+    const envelopeBox: BoundingBox = [minX0, minY0, maxX1, maxY1, currentPage];
+    const firstLineStyle = computeBoundingBoxStyle(pageLineQuads[0], undefined, rotationDeg);
+
+    return (
+      <div
+        ref={overlayRef}
+        role="region"
+        data-testid="grounded-bbox-overlay"
+        aria-label={label || `Đoạn trích dẫn bằng chứng tại trang ${currentPage}`}
+        style={{
+          position: "absolute",
+          inset: 0,
+          border: "none",
+          backgroundColor: "transparent",
+          pointerEvents: "none",
+        }}
+        className="z-20"
+        data-envelope={envelopeBox.join(",")}
+      >
+        {pageLineQuads.map((quad, idx) => {
+          const quadStyle = computeBoundingBoxStyle(quad, undefined, rotationDeg);
+          return (
+            <div
+              key={`${quad[0]}-${quad[1]}-${quad[2]}-${quad[3]}-${idx}`}
+              data-testid="grounded-line-quad"
+              style={quadStyle}
+              className={cn(
+                "absolute pointer-events-none rounded-[3px] transition-colors duration-200",
+                "bg-amber-400/28 border-b-[1.5px] border-amber-500/80",
+                isActive && "ring-1 ring-amber-400/40"
+              )}
+            />
+          );
+        })}
+        {onClear && (
+          <button
+            type="button"
+            data-testid="dismiss-bbox-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClear();
+            }}
+            style={{
+              left: `calc(${firstLineStyle.left} + ${firstLineStyle.width})`,
+              top: firstLineStyle.top,
+              transform: "translate(-35%, -55%)",
+            }}
+            className="pointer-events-auto absolute w-5 h-5 rounded-full bg-background text-foreground/80 hover:text-foreground hover:bg-muted border border-border shadow-sm flex items-center justify-center text-[11px] z-30 transition-colors cursor-pointer"
+            title="Dismiss highlight (Esc)"
+            aria-label="Đóng khung trích dẫn"
+          >
+            ✕
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <>

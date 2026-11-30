@@ -552,7 +552,7 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
 
 
   return (
-    <div className="h-full w-full flex bg-canvas dark:bg-[#181715] text-ink dark:text-[#f3f2ef] overflow-hidden">
+    <div className="h-full w-full flex bg-canvas dark:bg-[#181715] text-ink dark:text-[#f3f2ef] overflow-clip">
       {/* 1. Collapsible Left Taskbar / Sidebar (Rendered if not nested in AppLayout) */}
       {!hideTaskbar && (
         <DashboardTaskbar
@@ -572,7 +572,7 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
       )}
 
       {/* 2. Center Canvas Area */}
-      <div className="flex-1 flex flex-col h-screen overflow-hidden relative min-w-0">
+      <div className="flex-1 flex flex-col h-full overflow-clip relative min-w-0">
         {/* Sticky Mobile Dashboard Header (< 768px) */}
         <MobileDashboardHeader
           onToggleSidebar={toggleSidebar}

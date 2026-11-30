@@ -160,6 +160,7 @@ export function DashboardWorkspace({
   const [isAssistantOpen, setIsAssistantOpen] = useState(initialAssistantOpen);
   // Store States
   const activeBboxStore = useDashboardStore((s) => s.activeBbox);
+  const activeLineQuadsStore = useDashboardStore((s) => s.activeLineQuads);
   const setActiveBboxStore = useDashboardStore((s) => s.setActiveBbox);
   const toggleSidebar = useDashboardStore((s) => s.toggleSidebar);
   const chatScopeMode = useDashboardStore((s) => s.chatScopeMode);
@@ -878,17 +879,27 @@ export function DashboardWorkspace({
     }
   };
 
-  const handleAddToNote = (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => {
+  const handleAddToNote = (
+    selectedText: string,
+    pageNumber: number,
+    bbox?: BoundingBox | null,
+    bboxes?: BoundingBox[] | null
+  ) => {
     setNoteInitialText(selectedText);
     setNotePageNumber(pageNumber);
     if (bbox) {
-      setActiveBboxStore(bbox);
+      setActiveBboxStore(bbox, bboxes ?? null);
       setActiveCitation(null, bbox, pageNumber);
     }
     setIsCreateNoteOpen(true);
   };
 
-  const handleAddToChat = (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => {
+  const handleAddToChat = (
+    selectedText: string,
+    pageNumber: number,
+    bbox?: BoundingBox | null,
+    bboxes?: BoundingBox[] | null
+  ) => {
     setActiveRightTab("chat");
     setMobileActiveView("workspace");
     setIsAssistantOpen(true);
@@ -902,10 +913,11 @@ export function DashboardWorkspace({
       documentId: activeDocumentId ?? null,
       pageNumber,
       bbox: bbox ?? null,
+      bboxes: bboxes ?? null,
       documentTitle: currentDocTitle,
     });
     if (bbox) {
-      setActiveBboxStore(bbox);
+      setActiveBboxStore(bbox, bboxes ?? null);
       setActiveCitation(null, bbox, pageNumber);
     }
   };
@@ -922,11 +934,11 @@ export function DashboardWorkspace({
         setDocument(quote.documentId, null);
       }
       if (quote.bbox) {
-        setActiveBboxStore(quote.bbox);
+        setActiveBboxStore(quote.bbox, quote.bboxes ?? null);
         setActiveCitation(null, quote.bbox, quote.pageNumber ?? quote.bbox[4]);
         navigateToPage(quote.pageNumber ?? quote.bbox[4]);
       } else if (quote.pageNumber) {
-        setActiveBboxStore(null);
+        setActiveBboxStore(null, null);
         setActiveCitation(null, null, quote.pageNumber);
         navigateToPage(quote.pageNumber);
       }
@@ -1820,9 +1832,10 @@ export function DashboardWorkspace({
             rotationDeg={rotationDeg}
             activeBbox={activeBbox}
             activeBboxes={activeBboxesReader}
+            activeLineQuads={activeLineQuadsStore}
             onPageCountDetected={setTotalPages}
             onClearHighlight={() => {
-              setActiveBboxStore(null);
+              setActiveBboxStore(null, null);
               setActiveCitation(null, null);
             }}
             onAddToNote={handleAddToNote}

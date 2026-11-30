@@ -28,12 +28,21 @@ function filterCanonicalWrapperRects(fragments: CanonicalFragment[]): CanonicalF
   const medianHeight = sortedHeights[Math.floor(sortedHeights.length / 2)] || 0;
   const enclosureEps = 0.004;
 
-  const filtered = fragments.filter((frag, idx) => {
+  // Step 1: Remove full-page wrappers, multi-line enclosing wrappers, and tall vertical margin stamps
+  const step1 = fragments.filter((frag, idx) => {
     const width = frag.x1 - frag.x0;
     const height = frag.y1 - frag.y0;
 
     const coversMostOfPage = width > 0.85 && height > 0.5;
     if (coversMostOfPage) {
+      return false;
+    }
+
+    // Reject vertical rotated margin stamps (e.g. arXiv:1706.03762v7 on left/right margin)
+    const isNarrowVerticalStrip =
+      width < 0.08 &&
+      ((medianHeight > 0 && height > medianHeight * 2.4) || height > width * 3.5);
+    if (isNarrowVerticalStrip) {
       return false;
     }
 
@@ -61,7 +70,28 @@ function filterCanonicalWrapperRects(fragments: CanonicalFragment[]): CanonicalF
     return true;
   });
 
-  return filtered.length > 0 ? filtered : fragments;
+  const candidates = step1.length > 0 ? step1 : fragments;
+  if (candidates.length < 3) {
+    return candidates;
+  }
+
+  // Step 2: 2D Spatial Corridor filter — discard tiny disconnected gutter/margin glyphs
+  // (e.g. NeurIPS/ICLR review line numbers on the far-left/right margin) when body lines form a clear corridor
+  const substantial = candidates.filter((f) => f.x1 - f.x0 >= 0.08);
+  if (substantial.length >= 2) {
+    const corridorX0 = Math.min(...substantial.map((f) => f.x0));
+    const corridorX1 = Math.max(...substantial.map((f) => f.x1));
+    const corridorFiltered = candidates.filter((f) => {
+      const w = f.x1 - f.x0;
+      if (w >= 0.05) return true;
+      return f.x1 >= corridorX0 - 0.035 && f.x0 <= corridorX1 + 0.035;
+    });
+    if (corridorFiltered.length > 0) {
+      return corridorFiltered;
+    }
+  }
+
+  return candidates;
 }
 
 function isSameVisualLine(a: CanonicalFragment, b: CanonicalFragment): boolean {
