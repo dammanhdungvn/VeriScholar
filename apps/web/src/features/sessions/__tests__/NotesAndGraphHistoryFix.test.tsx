@@ -209,9 +209,12 @@ describe("AI Notes & Graph Session History End-to-End Regression", () => {
       await screen.findByText(/Confirmed accurate: SRAM tiling avoids/i)
     ).toBeInTheDocument();
 
-    // Visible pill switcher displays active thread title
+    // Icon-only History switcher renders active dot and opens thread list on click
     const switcher = screen.getByTestId("thread-switcher-trigger");
-    expect(switcher).toHaveTextContent("FlashAttention Study Notes");
+    expect(switcher).toHaveAttribute("aria-label", "Chat History");
+    expect(switcher.textContent).toBe("");
+    fireEvent.click(switcher);
+    expect(await screen.findByText("FlashAttention Study Notes")).toBeInTheDocument();
   });
 
   it("3. KnowledgeGraphWorkspaceView mounted at /graph?folder=all&thread=<id> immediately hydrates and renders graph session messages on first render", async () => {

@@ -162,6 +162,17 @@ export function GraphAssistantPane({
   const [isLoadingThreads, setIsLoadingThreads] = useState(false);
   const currentAssistantMessageIdRef = useRef<string | null>(null);
 
+  const visibleThreads = threads.filter((t) => {
+    if (t.id === activeThreadIdState) return true;
+    const isPlaceholderTitle = /^(new (chat|conversation|thread|graph chat)|knowledge graph inquiry|graph chat thread|untitled.*)$/i.test(
+      (t.title || "").trim()
+    );
+    if ((t.message_count ?? 0) === 0 && isPlaceholderTitle) {
+      return false;
+    }
+    return true;
+  });
+
   const rafBuffer = useRafStreamBuffer<"thought" | "content">((key, delta) => {
     setMessages((prev) =>
       prev.map((msg) => {
@@ -726,6 +737,13 @@ export function GraphAssistantPane({
           onDone: (data) => {
             rafBuffer.flushAll();
             setIsStreaming(false);
+            void fetchThreads();
+            if (queryClient) {
+              queryClient.invalidateQueries({ queryKey: ["graph-threads"] });
+              queryClient.invalidateQueries({ queryKey: ["sessions"] });
+              queryClient.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+              queryClient.invalidateQueries({ queryKey: ["sessions", "list"] });
+            }
             const prevId = resolvedAssistantId;
             const nextId =
               typeof data?.message_id === "string" && data.message_id.trim()
@@ -1050,7 +1068,7 @@ export function GraphAssistantPane({
           </button>
 
           <WorkspaceThreadSwitcher
-            threads={threads}
+            threads={visibleThreads}
             activeThreadId={activeThreadIdState}
             onSelectThread={(tId) => {
               setStoreThreadId(tId);
@@ -1063,7 +1081,7 @@ export function GraphAssistantPane({
             isLoading={isLoadingThreads}
             newThreadLabel="New Conversation"
             placeholder="Chat History"
-            triggerVariant="pill"
+            triggerVariant="icon"
             popoverAlign="right"
           />
 

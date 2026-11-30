@@ -353,7 +353,10 @@ class SessionService:
         top_level_only: bool = False,
     ) -> tuple[list[SessionHistoryItem], int]:
         """List sessions belonging to user with pagination, search, and workspace filters."""
-        stmt = select(ResearchSessionModel).where(ResearchSessionModel.user_id == user_id)
+        stmt = select(ResearchSessionModel).where(
+            ResearchSessionModel.user_id == user_id,
+            ~ResearchSessionModel.title.like("[Eval QC]%"),
+        )
         if archived_only:
             stmt = stmt.where(ResearchSessionModel.is_archived.is_(True))
         elif not include_archived:
@@ -1019,7 +1022,10 @@ class SessionService:
         per_page: int = 20,
     ) -> tuple[list[SessionHubProjectItem], int]:
         """List Project -> Sub-threads hierarchy for /sessions Hub with inner thread search."""
-        stmt = select(ResearchSessionModel).where(ResearchSessionModel.user_id == user_id)
+        stmt = select(ResearchSessionModel).where(
+            ResearchSessionModel.user_id == user_id,
+            ~ResearchSessionModel.title.like("[Eval QC]%"),
+        )
         if archived_only:
             stmt = stmt.where(ResearchSessionModel.is_archived.is_(True))
         elif not include_archived:

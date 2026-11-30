@@ -581,9 +581,9 @@ export function StudyAssistantPane({
             onArchiveThread={onArchiveThread}
             onDeleteThread={onDeleteThread}
             isLoading={isLoadingThreads}
-            placeholder="Study History"
+            placeholder="Chat History"
             newThreadLabel="New Study Chat"
-            triggerVariant="pill"
+            triggerVariant="icon"
             popoverAlign="right"
           />
         </div>

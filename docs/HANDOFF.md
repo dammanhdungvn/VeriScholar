@@ -3,13 +3,13 @@
 > **Quy tắc:** Tối đa ~60 dòng. Luôn đọc cùng [`.agents/AGENTS.md`](../.agents/AGENTS.md) và [`PRODUCT_NORTH_STAR.md`](./PRODUCT_NORTH_STAR.md) trước khi sửa code. Cập nhật đè mỗi khi hoàn thành task hoặc trước khi đổi model/session.
 
 ## 1. Trạng thái & Điểm neo Hiện tại
-* **Workspace & Nhánh Git:** Nhánh `fix/reader-scroll-mermaid-bbox-translate-graph` (từ `main` `e4bd732`, sau PR #69, #70 & #71):
+* **Workspace & Nhánh Git:** Nhánh `main` (sau PR #71 `e4bd732`, PR #72 `21ec21d` & bản vá History `/graph`):
   - **PR #71 (`e4bd732`):** Đã sửa triệt để 18 lỗi hệ thống trên 5 không gian `/sessions` (`+ DashboardTaskbar`), `/writing`, `/graph`, `/reading`, `/notes` (`4/4` GitHub Actions CI xanh).
-  - **Bản nâng cấp Trình đọc PDF, Kiến trúc 2D Spatial Line-Quad Bbox, Mermaid, Dịch Dự Phòng & `/graph` Communities:**
+  - **PR #72 (`21ec21d`) & Bản vá History `/graph`:**
     1. **Viewport Lock & Mermaid (`AppLayout`, `MermaidRenderer`):** Khóa `fixed inset-0 overflow-clip` chống trôi mất Header; tuần tự hóa `mermaid.render`, tự động dọn sạch `#dmermaid-svg-*` trên `document.body` và tự giãn chiều cao `<foreignObject>` chống cắt chữ cuối ô sơ đồ.
     2. **Chống đứt gãy GPU khi cuộn nhanh PDF (`PdfPageCanvas`, `pdfRenderQueue`):** Bật offscreen double-buffer ngay từ lần render đầu tiên, chuyển filter đảo màu xuống riêng `<canvas>`, bỏ `will-change` tràn 30 trang, bổ sung `updatePriority` động và thu hồi bộ nhớ trang xa.
     3. **Kiến trúc 2D Spatial Line-Quads (`text-layer-order`, `selection-bbox`, `BboxHighlightLayer`):** Tách & khóa chọn watermark dọc xoay 90° (`arXiv:...`), lọc hành lang 2D loại bỏ số dòng lề, và hiển thị các dải highlight khít từng dòng chữ thay cho 1 khung chữ nhật đứt nét bao trùm.
-    4. **Citation Pills, Translate Fallback & `/graph` Communities:** Thay nhãn văn xuôi tiếng Việt trên pill bài báo tiếng Anh bằng keyword kỹ thuật chuẩn; tích hợp bộ dịch neural dự phòng tự động (bảo lưu `Transformer`, `self-attention`) khi OpenAI chạm `429`; ẩn các cụm `paper_count == 0` trên `/graph`.
+    4. **Citation Pills, Translate Fallback & `/graph` History / Communities:** Thay nhãn văn xuôi tiếng Việt trên pill bài báo tiếng Anh bằng keyword kỹ thuật chuẩn; tích hợp bộ dịch neural dự phòng tự động khi OpenAI chạm `429`; ẩn các cụm `paper_count == 0` trên `/graph`; đồng bộ nút `<History />` (`triggerVariant="icon"`), gỡ đóng băng `propSessions` trên `AppLayout` -> `DashboardTaskbar`, và cô lập sạch phiên kiểm thử `[Eval QC]%` khỏi lịch sử người dùng.
 * **Tăng tốc Agent (`agy-fast`):** Đã cài đặt plugin MCP cục bộ `agy-fast v0.3.2` tại [`.agents/plugins/agy-fast/`](../.agents/plugins/agy-fast/plugin.json) (`batch_search`, `apply_edits`, `read_slices`, `quick_outline`, `run_checks` + `SessionStart` snapshot hook; `agy plugin validate --strict` PASSED).
 * **Trạng thái Live DB & Corpus (`dungdam.gg15@gmail.com`):**
   - **100 PDF arXiv thật** trên đủ 7 domain folders (`AI Systems: 14`, `Computer Vision: 15`, `Distributed Systems: 14`, `Graph ML: 14`, `LLMs: 15`, `RAG: 14`, `Software Engineering: 14`).

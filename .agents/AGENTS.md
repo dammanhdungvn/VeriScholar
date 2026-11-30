@@ -13,7 +13,7 @@ VeriScholar là nền tảng Nghiên cứu Khoa học Toàn trình giải phóng
    * `/reading` $\rightarrow$ `SocraticAssistant`: Hybrid RAG + Visual PDF + 5 tầng Toán/Kiến trúc/Thực nghiệm + 2D Bbox Grounding (`[Cite:...]`).
    * `/graph` $\rightarrow$ `GraphAgent`: Pure Knowledge Graph workspace (Knowledge Graph Canvas + Ego-Graph Spotlight + PaperDeltaDrawer + Socratic Graph Assistant).
    * `/writing` $\rightarrow$ `LatexCoauthorAgent`: ReAct Sandbox (`SandboxWorkspace`) + CLSI Self-Healing loop + Academic Skills (`booktabs`, BibTeX sạch, Consistency Check) + Diff Review.
-   * **Vỏ UI chung:** Đồng bộ Header + nút `✕` thu gọn/FAB + `ModelSelectorPopover` (4 GPT-6 models) + `ReasoningPopover` + `AcademicMarkdownRenderer`.
+   * **Vỏ UI chung:** Đồng bộ Header + nút `✕` thu gọn/FAB + `ModelSelectorPopover` (4 GPT-6 models) + `ReasoningPopover` + `AcademicMarkdownRenderer`; `WorkspaceThreadSwitcher` trên cả 4 trợ lý bắt buộc dùng `triggerVariant="icon"` (`<History />`, cấm `triggerVariant="pill"`), `DashboardTaskbar` tự nạp động theo bộ lọc (cấm truyền cứng `propSessions` từ `AppLayout` làm đóng băng bộ lọc), và cấm để phiên kiểm thử `[Eval QC]%` lẫn vào lịch sử người dùng.
 4. **Hợp đồng OpenAI Responses API:** Tools truyền vào `client.responses.create` **bắt buộc dùng schema phẳng** `{"type": "function", "name": "...", "parameters": ...}`; **cấm** bọc lồng `"function": {...}` hoặc dùng adapter Chat Completions cũ.
 5. **Tài liệu Nền tảng:** Toàn bộ mã nguồn bám sát [`docs/PRODUCT_NORTH_STAR.md`](../docs/PRODUCT_NORTH_STAR.md), [`docs/PRD/`](../docs/PRD), [`docs/specs/`](../docs/specs) và trạng thái sống tại [`docs/HANDOFF.md`](../docs/HANDOFF.md).
 

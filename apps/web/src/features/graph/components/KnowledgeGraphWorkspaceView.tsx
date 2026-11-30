@@ -279,7 +279,11 @@ export function KnowledgeGraphWorkspaceView({
 
   const activeThreadId = useKnowledgeGraphStore((s) => s.activeThreadId);
   const setActiveThreadId = useKnowledgeGraphStore((s) => s.setActiveThreadId);
-  const effectiveThreadId = urlThreadId ?? activeThreadId;
+  const prevUrlThreadIdRef = useRef<string | null | undefined>(undefined);
+  const effectiveThreadId =
+    urlThreadId !== prevUrlThreadIdRef.current
+      ? urlThreadId
+      : (urlThreadId ?? activeThreadId);
   const setSelectedFolderId = useKnowledgeGraphStore((s) => s.setSelectedFolderId);
   const includeSubfolders = useKnowledgeGraphStore((s) => s.includeSubfolders);
 
@@ -292,8 +296,6 @@ export function KnowledgeGraphWorkspaceView({
       setSelectedFolderId(folderParam);
     }
   }, [folderParam, setSelectedFolderId]);
-
-  const prevUrlThreadIdRef = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
     if (urlThreadId !== prevUrlThreadIdRef.current) {
