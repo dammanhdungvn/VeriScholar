@@ -110,7 +110,7 @@ export function WritingHeaderBar({
             type="button"
             onClick={() => navigate("/writing")}
             className="flex items-center gap-1 text-xs font-sans font-medium text-muted hover:text-ink dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors shrink-0 mr-1 cursor-pointer"
-            title="Quay lại Paper Projects"
+            title="Back to Paper Projects"
             data-testid="header-back-projects-btn"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -133,7 +133,7 @@ export function WritingHeaderBar({
                 type="button"
                 onClick={() => setIsEditingTitle(true)}
                 className="text-xs sm:text-sm font-semibold font-anthropic-serif text-ink dark:text-zinc-100 truncate hover:underline text-left cursor-pointer max-w-[120px] xs:max-w-[180px] sm:max-w-[280px] md:max-w-md"
-                title="Đổi tên bản thảo"
+                title="Rename draft"
               >
                 {editorTitle || "Untitled Draft"}
               </button>
@@ -181,7 +181,7 @@ export function WritingHeaderBar({
                   ? "bg-white dark:bg-[#24221e] text-ink dark:text-zinc-100 border-[#c15f3e] shadow-xs"
                   : "bg-[#ece8df] dark:bg-[#262420] text-ink dark:text-zinc-200 border-transparent hover:bg-[#e4dfd4] dark:hover:bg-[#2d2a26]"
               )}
-              title="Bố cục hiển thị"
+              title="Display Layout"
             >
               <CurrentModeIcon className="w-3.5 h-3.5 text-[#c15f3e]" />
               <span className="hidden sm:inline">Layout</span>
@@ -232,7 +232,7 @@ export function WritingHeaderBar({
                   ? "bg-white dark:bg-[#24221e] text-ink dark:text-zinc-100 border-[#c15f3e] shadow-xs"
                   : "bg-[#ece8df] dark:bg-[#262420] text-ink dark:text-zinc-200 border-transparent hover:bg-[#e4dfd4] dark:hover:bg-[#2d2a26]"
               )}
-              title="Công cụ & Xuất tệp"
+              title="Tools & Export"
             >
               <Wrench className="w-3.5 h-3.5 text-[#c15f3e]" />
               <span className="hidden sm:inline">Tools</span>
@@ -258,7 +258,7 @@ export function WritingHeaderBar({
                     else openAssetModal();
                   }}
                   className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2 hover:bg-[#f2ece1] dark:hover:bg-[#2e2b26] text-ink dark:text-zinc-200 cursor-pointer"
-                  title="Quản lý Assets"
+                  title="Manage Assets"
                 >
                   <FolderArchive className="w-3.5 h-3.5 text-[#c15f3e]" />
                   <span>Assets</span>
@@ -273,7 +273,7 @@ export function WritingHeaderBar({
                     if (onExportBundle) onExportBundle();
                   }}
                   className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2 hover:bg-[#f2ece1] dark:hover:bg-[#2e2b26] text-ink dark:text-zinc-200 cursor-pointer"
-                  title="Xuất gói ZIP (.tex & tài nguyên)"
+                  title="Export ZIP Bundle"
                 >
                   <Download className="w-3.5 h-3.5 text-[#c15f3e]" />
                   <span>Export ZIP</span>
@@ -291,7 +291,7 @@ export function WritingHeaderBar({
             onClick={onSave}
             disabled={isSaving || !isDirty}
             className="h-8 px-2.5 sm:px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 bg-[#ece8df] dark:bg-[#262420] text-ink dark:text-zinc-200 hover:bg-[#e4dfd4] dark:hover:bg-[#2d2a26] disabled:opacity-40 transition-colors cursor-pointer border border-[#ded8cc] dark:border-[#322f2b]"
-            title="Lưu (Ctrl+S / ⌘S)"
+            title="Save (Ctrl+S / ⌘S)"
           >
             {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
             <span className="sr-only">Save</span>

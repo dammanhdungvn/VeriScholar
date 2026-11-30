@@ -347,7 +347,8 @@ export function WritingSidebar({
 
         if (type === "new-file") {
           if (typeof draftsApi.saveWorkspaceFileContent === "function") {
-            await draftsApi.saveWorkspaceFileContent(activeDraftId, fullPath, "");
+            const savedRes = await draftsApi.saveWorkspaceFileContent(activeDraftId, fullPath, "");
+            useWritingStore.getState().syncDraftVersion((savedRes as unknown as { version?: number })?.version);
           }
           useWritingStore.setState((s) => ({
             fileContents: {
@@ -375,7 +376,8 @@ export function WritingSidebar({
         const newPath = val.includes("/") ? val : (parent ? `${parent}/${val}` : val);
         if (newPath !== targetPath) {
           if (typeof draftsApi.renameWorkspaceEntry === "function") {
-            await draftsApi.renameWorkspaceEntry(activeDraftId, targetPath, newPath);
+            const renRes = await draftsApi.renameWorkspaceEntry(activeDraftId, targetPath, newPath);
+            useWritingStore.getState().syncDraftVersion((renRes as unknown as { version?: number })?.version);
           }
           renameWorkspaceFile(targetPath, newPath);
           await fetchWorkspaceFiles(activeDraftId);
@@ -1397,7 +1399,8 @@ export function WritingSidebar({
           try {
             setErrorMessage(null);
             if (typeof draftsApi.deleteWorkspaceEntry === "function") {
-              await draftsApi.deleteWorkspaceEntry(activeDraftId, path);
+              const delRes = await draftsApi.deleteWorkspaceEntry(activeDraftId, path);
+              useWritingStore.getState().syncDraftVersion((delRes as unknown as { version?: number })?.version);
             }
             deleteWorkspaceFile(path);
             await fetchWorkspaceFiles(activeDraftId);

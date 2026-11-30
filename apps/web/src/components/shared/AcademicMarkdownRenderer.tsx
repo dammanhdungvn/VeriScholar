@@ -425,7 +425,7 @@ function parseInlineCitationsAndMath(
   // 5. $...$ (inline math)
   // 6. \(...\) (LaTeX inline math)
   const regex =
-    /(\[\[[^\]]+\]\]|\[(?:cite|Cite):[^\]]+\]|\[\s*↪\s*[^\]]+\]|\[\^?\d+\]|\[\^(?:cit_)?[\w-]+\]|\[cit_[\w-]+\]|\[[A-Z][\w\s-]{1,50}\]|\$(?:\\.|[^$\n])+\$|\\\((?:\\.|[^)\n])+\\\))/g;
+    /(\[\[[^\]]+\]\]|\[(?:cite|Cite):[^\]]+\]|\[\s*↪\s*[^\]]+\]|\[\d+(?:\s*,\s*\d+)+\]|\[\^?\d+\]|\[\^(?:cit_)?[\w-]+\]|\[cit_[\w-]+\]|\[[A-Z][\w\s-]{1,50}\]|\$(?:\\.|[^$\n])+\$|\\\((?:\\.|[^)\n])+\\\))/g;
   const parts = text.split(regex);
   if (parts.length === 1) return text;
 
@@ -617,6 +617,44 @@ function parseInlineCitationsAndMath(
         documentMetaById
       );
       pushPill(index, concept, matched, citId, paperPrefix, dotColor, isPaperLabel);
+      continue;
+    }
+
+    // 1c. Comma-separated numeric citation list e.g. [1, 2] or [1, 3, 5]
+    const multiNumCitMatch = part.match(/^\[(\d+(?:\s*,\s*\d+)+)\]$/);
+    if (multiNumCitMatch) {
+      const nums = multiNumCitMatch[1].split(",").map((s) => s.trim()).filter(Boolean);
+      const resolvedItems = nums.map((numStr) => {
+        const matched = findNumericCitation(numStr, citations);
+        return { numStr, matched };
+      });
+      if (resolvedItems.some((it) => Boolean(it.matched))) {
+        resolvedItems.forEach(({ numStr, matched }, subIdx) => {
+          if (!matched) return;
+          const citId = matched.citation_id || `cit_${numStr}`;
+          const { concept, paperPrefix, dotColor, isPaperLabel } =
+            resolveCitationLabelAndPrefix(
+              matched,
+              undefined,
+              undefined,
+              isMultiPaper,
+              documentMetaById
+            );
+          pushPill(
+            index * 1000 + subIdx,
+            concept,
+            matched,
+            citId,
+            paperPrefix,
+            dotColor,
+            isPaperLabel
+          );
+        });
+        continue;
+      }
+      flushWhitespace();
+      lastPill = null;
+      nodes.push(part);
       continue;
     }
 

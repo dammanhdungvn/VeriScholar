@@ -447,6 +447,8 @@ export function KnowledgeGraphWorkspaceView({
     setSelectedCommunityId(null);
     setRawSpotlightPayload(null);
     setIsFolderDropdownOpen(false);
+    prevUrlThreadIdRef.current = null;
+    setActiveThreadId(null);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       if (newFolderId) {
@@ -454,6 +456,7 @@ export function KnowledgeGraphWorkspaceView({
       } else {
         next.delete("folder");
       }
+      next.delete("thread");
       return next;
     });
   };
@@ -488,15 +491,25 @@ export function KnowledgeGraphWorkspaceView({
         selectedNode.metadata?.document_id)
   );
 
-  // Auto-focus on node if focus parameter is present
+  // Auto-focus on node if focus parameter is present (apply once per distinct focusParam)
+  const appliedFocusRef = useRef<string | null>(null);
   useEffect(() => {
-    if (focusParam && rawNodes.length > 0) {
-      const match = rawNodes.find(
-        (n) => n.id === focusParam || (n.metadata?.paper_id && String(n.metadata.paper_id) === focusParam)
-      );
-      if (match) {
-        handleSelectNode(match);
-      }
+    if (!focusParam) {
+      appliedFocusRef.current = null;
+      return;
+    }
+    if (appliedFocusRef.current === focusParam || rawNodes.length === 0) {
+      return;
+    }
+    const match = rawNodes.find(
+      (n) =>
+        n.id === focusParam ||
+        (n.metadata?.paper_id && String(n.metadata.paper_id) === focusParam) ||
+        (n.metadata?.document_id && String(n.metadata.document_id) === focusParam)
+    );
+    if (match) {
+      appliedFocusRef.current = focusParam;
+      handleSelectNode(match);
     }
   }, [focusParam, rawNodes]);
 

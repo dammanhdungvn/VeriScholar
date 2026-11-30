@@ -564,6 +564,22 @@ export function NotesHubPage() {
     [deleteThreadMutation, syncThreadUrlParam]
   );
 
+  const handleArchiveThread = useCallback(
+    async (threadId: string) => {
+      if (typeof sessionsApi.batchArchiveSessions === "function") {
+        await sessionsApi.batchArchiveSessions([threadId], true);
+      }
+      void queryClient.invalidateQueries({ queryKey: ["study"] });
+      void queryClient.invalidateQueries({ queryKey: ["sessions"] });
+      if (activeThreadIdRef.current === threadId) {
+        activeThreadIdRef.current = null;
+        setActiveThreadId(null);
+        syncThreadUrlParam(null);
+      }
+    },
+    [queryClient, syncThreadUrlParam]
+  );
+
   const handleStopStreaming = useCallback(() => {
     abortControllerRef.current?.abort();
     setStreamingThreadId(null);
@@ -1161,6 +1177,7 @@ export function NotesHubPage() {
                 onNewThread={handleNewThread}
                 onSelectThread={handleSelectThread}
                 onRenameThread={handleRenameThread}
+                onArchiveThread={handleArchiveThread}
                 onDeleteThread={handleDeleteThread}
                 onClearSelection={handleClearSelection}
                 onDetachRevisingLesson={() => setRevisingLessonId(null)}

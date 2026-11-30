@@ -24,16 +24,19 @@ export function BboxHighlightLayer({
 }: BboxHighlightLayerProps) {
   const overlayRef = useRef<HTMLDivElement | null>(null);
 
-  // Collect all boxes that apply to the current page
+  // Collect all boxes that apply to the current page (ignoring synthetic full-page [0,0,1,1] fallbacks)
+  const isSyntheticFullPageBox = (b: BoundingBox) =>
+    b[0] <= 0.001 && b[1] <= 0.001 && b[2] >= 0.999 && b[3] >= 0.999;
+
   let resolvedBoxes: BoundingBox[] = [];
 
   if (bboxes && bboxes.length > 0) {
     for (const b of bboxes) {
-      if (b && b[4] === currentPage) {
+      if (b && b[4] === currentPage && !isSyntheticFullPageBox(b)) {
         resolvedBoxes.push(b);
       }
     }
-  } else if (bbox && bbox[4] === currentPage) {
+  } else if (bbox && bbox[4] === currentPage && !isSyntheticFullPageBox(bbox)) {
     resolvedBoxes.push(bbox);
   }
 

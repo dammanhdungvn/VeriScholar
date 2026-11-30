@@ -150,7 +150,7 @@ export function DashboardWorkspace({
   summary = null,
   sessionId,
   sessionTitle,
-  sessionVersion: initialSessionVersion = 1,
+  sessionVersion: initialSessionVersion,
   documentCount = 1,
   createdAt = new Date().toISOString(),
   onDeletedSession,
@@ -1568,7 +1568,16 @@ export function DashboardWorkspace({
   const lastSavedViewportRef = useRef<{ page: number; zoom: number; tab: string; docId: string } | null>(null);
 
   useEffect(() => {
-    if (!activeSessionId || !activeDocumentId || activeDocumentId === "doc-default") return;
+    if (
+      !activeSessionId ||
+      !activeDocumentId ||
+      activeDocumentId === "doc-default" ||
+      sessionDetailQuery.isLoading ||
+      sessionVersion === undefined ||
+      !Number.isFinite(sessionVersion)
+    ) {
+      return;
+    }
     const sessionDocs = sessionDetail?.data?.documents;
     if (sessionDocs && !sessionDocs.some((d) => d.id === activeDocumentId)) return;
 
@@ -1610,7 +1619,7 @@ export function DashboardWorkspace({
     }, 1500);
 
     return () => clearTimeout(timer);
-  }, [activeSessionId, activeDocumentId, currentPage, zoomRatio, activeRightTab, sessionVersion, updateViewportMutation, sessionDetail?.data?.documents]);
+  }, [activeSessionId, activeDocumentId, currentPage, zoomRatio, activeRightTab, sessionVersion, sessionDetailQuery.isLoading, updateViewportMutation, sessionDetail?.data?.documents]);
 
   return (
     <div
@@ -1694,12 +1703,12 @@ export function DashboardWorkspace({
             )}
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>Tài liệu</span>
+            <span>Document</span>
           </button>
           <button
             type="button"
             onClick={() => setMobileActiveView("workspace")}
-            aria-label="Chuyển sang chế độ xem trợ lý đối thoại và sổ tay"
+            aria-label="Switch to assistant and notes view"
             className={cn(
               "inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[44px] rounded-md transition-all cursor-pointer text-xs font-medium select-none",
               mobileActiveView === "workspace"
@@ -1708,7 +1717,7 @@ export function DashboardWorkspace({
             )}
           >
             <MessageSquare className="w-3.5 h-3.5" />
-            <span>Trợ lý</span>
+            <span>Assistant</span>
           </button>
         </div>
       </div>
@@ -2053,12 +2062,12 @@ export function DashboardWorkspace({
               type="button"
               data-testid="zen-exit-pill"
               onClick={() => setZenMode("none")}
-              aria-label="Khôi phục chia đôi màn hình"
-              title="Khôi phục chia đôi màn hình (Esc)"
+              aria-label="Restore split view"
+              title="Restore Split (Esc)"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1b1a18]/90 dark:bg-white/90 text-white dark:text-[#181715] text-xs font-medium shadow-lg backdrop-blur-md hover:scale-105 active:scale-95 transition-all cursor-pointer"
             >
               <Minimize2 className="w-3 h-3" />
-              <span>Khôi phục chia đôi (Esc)</span>
+              <span>Restore Split (Esc)</span>
             </button>
           </div>
         )}
@@ -2503,7 +2512,7 @@ export function DashboardWorkspace({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white dark:bg-[#252320] border border-[#e5dfd4] dark:border-zinc-700/60 text-ink dark:text-zinc-200 text-xs font-sans shadow-xs hover:bg-[#f4efe6] dark:hover:bg-[#2e2a25] transition-colors cursor-pointer"
                   >
                     <Square className="w-3 h-3 fill-current text-[#cc785c]" />
-                    <span>Dừng</span>
+                    <span>Stop</span>
                   </button>
                 </div>
               )}
@@ -2836,7 +2845,7 @@ export function DashboardWorkspace({
           onClose={() => setIsSettingsOpen(false)}
           sessionId={effectiveSessionId}
           currentTitle={sessionTitle || currentDocTitle || "Phiên nghiên cứu"}
-          version={sessionVersion}
+          version={sessionVersion ?? 1}
           documentCount={documentCount}
           createdAt={createdAt}
           onUpdateTitle={handleUpdateTitle}

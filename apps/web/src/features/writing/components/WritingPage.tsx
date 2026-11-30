@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { useShallow } from "zustand/react/shallow";
 import { WritingWorkspace } from "./WritingWorkspace";
 import { PaperProjectsShelf } from "./PaperProjectsShelf";
@@ -11,6 +11,8 @@ import { useDashboardSessions } from "@/features/dashboard/hooks/useDashboardSes
 
 export function WritingPage() {
   const { draftId } = useParams<{ draftId?: string }>();
+  const [searchParams] = useSearchParams();
+  const urlThreadId = searchParams.get("thread");
   const { setDraft, activeDraftId } = useWritingStore(
     useShallow((s) => ({
       setDraft: s.setDraft,
@@ -29,7 +31,11 @@ export function WritingPage() {
         if (draftId) {
           const draft = await draftsApi.getDraft(draftId);
           if (active) {
-            setDraft(draft);
+            const latestThreadParam = new URLSearchParams(window.location.search).get("thread") ?? urlThreadId;
+            setDraft(
+              draft,
+              latestThreadParam ? { preserveThreadId: latestThreadParam } : undefined
+            );
           }
         }
       } catch (err) {
@@ -56,7 +62,7 @@ export function WritingPage() {
     return <PaperProjectsShelf />;
   }
 
-  if (loading && !activeDraftId) {
+  if (loading && activeDraftId !== draftId) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center h-full w-full bg-canvas dark:bg-[#181715] text-ink dark:text-zinc-200">
         <Loader2 className="w-8 h-8 animate-spin text-coral-500 mb-2" />

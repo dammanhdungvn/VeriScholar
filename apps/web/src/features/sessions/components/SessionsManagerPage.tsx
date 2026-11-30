@@ -260,6 +260,8 @@ export function SessionsManagerPage({
           note_count: p.note_count ?? 0,
           thread_count: p.thread_count ?? (Array.isArray(p.threads) ? p.threads.length : 1),
           is_archived: Boolean(p.is_archived),
+          version: p.version ?? 1,
+          paper_titles: Array.isArray(p.paper_titles) ? p.paper_titles : [],
           target_route: p.target_route ?? null,
           updated_at: p.updated_at || p.created_at || new Date().toISOString(),
           threads: Array.isArray(p.threads) ? p.threads : [],
@@ -322,30 +324,51 @@ export function SessionsManagerPage({
   }, [rawSessions, activeFilter, searchQuery]);
 
   const filteredProjects = useMemo(() => {
-    return rawProjects.filter((project) => {
-      if (activeFilter === "archived") {
-        if (!project.is_archived && !project.threads.some((t) => t.is_archived)) return false;
-      } else {
-        if (project.is_archived) return false;
-        if (activeFilter !== "all" && project.workspace_type !== activeFilter) {
-          return false;
+    const trimmedSearch = searchQuery.trim();
+    const isServerSearchSettled =
+      Boolean(trimmedSearch) && trimmedSearch === debouncedSearch.trim();
+
+    return rawProjects
+      .filter((project) => {
+        if (activeFilter === "archived") {
+          if (!project.is_archived && !project.threads.some((t) => t.is_archived)) {
+            return false;
+          }
+        } else {
+          if (project.is_archived) return false;
+          if (activeFilter !== "all" && project.workspace_type !== activeFilter) {
+            return false;
+          }
         }
-      }
 
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const titleMatch = project.title?.toLowerCase().includes(q);
-        const threadMatch = project.threads.some(
-          (t) =>
-            t.title?.toLowerCase().includes(q) ||
-            t.last_message_preview?.toLowerCase().includes(q)
-        );
-        return Boolean(titleMatch || threadMatch);
-      }
+        if (trimmedSearch && !isServerSearchSettled) {
+          const q = trimmedSearch.toLowerCase();
+          const titleMatch = project.title?.toLowerCase().includes(q);
+          const paperMatch = project.paper_titles?.some((pt) =>
+            pt.toLowerCase().includes(q)
+          );
+          const threadMatch = project.threads.some(
+            (t) =>
+              t.title?.toLowerCase().includes(q) ||
+              t.last_message_preview?.toLowerCase().includes(q)
+          );
+          return Boolean(titleMatch || paperMatch || threadMatch);
+        }
 
-      return true;
-    });
-  }, [rawProjects, activeFilter, searchQuery]);
+        return true;
+      })
+      .map((project) => {
+        if (activeFilter === "archived" && !project.is_archived) {
+          const archivedThreads = project.threads.filter((t) => Boolean(t.is_archived));
+          return {
+            ...project,
+            threads: archivedThreads,
+            thread_count: archivedThreads.length,
+          };
+        }
+        return project;
+      });
+  }, [rawProjects, activeFilter, searchQuery, debouncedSearch]);
 
   const visibleCount = isHubMode ? filteredProjects.length : filteredSessions.length;
   const totalPages = meta?.total_pages ?? Math.max(1, Math.ceil(visibleCount / perPage));
@@ -457,7 +480,7 @@ export function SessionsManagerPage({
     setEditingTitle(item.title);
   };
 
-  const handleSaveRename = async (item: { id: string; title: string }) => {
+  const handleSaveRename = async (item: { id: string; title: string; version?: number }) => {
     const trimmed = editingTitle.trim();
     if (!trimmed || trimmed === item.title) {
       setEditingSessionId(null);
@@ -466,12 +489,15 @@ export function SessionsManagerPage({
 
     setIsSubmittingRename(true);
     try {
+      const etag = `v${item.version && item.version >= 1 ? item.version : 1}`;
       await updateMetadataMutation.mutateAsync({
         sessionId: item.id,
         title: trimmed,
-        etag: "*",
+        etag,
       });
       setEditingSessionId(null);
+    } catch (err) {
+      console.error("Failed to rename session:", err);
     } finally {
       setIsSubmittingRename(false);
     }
@@ -495,14 +521,17 @@ export function SessionsManagerPage({
       ) {
         await sessionsApi.updateSessionThread(project.id, thread.id, trimmed);
       } else {
+        const etag = `v${thread.version && thread.version >= 1 ? thread.version : 1}`;
         await updateMetadataMutation.mutateAsync({
           sessionId: thread.id,
           title: trimmed,
-          etag: "*",
+          etag,
         });
       }
       queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEYS.lists() });
       setEditingThreadKey(null);
+    } catch (err) {
+      console.error("Failed to rename session thread:", err);
     } finally {
       setIsSubmittingRename(false);
     }
@@ -1262,24 +1291,42 @@ export function SessionsManagerPage({
                                           <Pencil className="w-3.5 h-3.5" />
                                         </button>
 
-                                        {!isReading && (
-                                          <button
-                                            type="button"
-                                            data-testid={`thread-archive-btn-${thread.id}`}
-                                            aria-label="Archive"
-                                            title="Archive"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              void handleRowArchive({
-                                                id: thread.id,
-                                                is_archived: thread.is_archived,
-                                              });
-                                            }}
-                                            className="p-1 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
-                                          >
-                                            <Archive className="w-3.5 h-3.5" />
-                                          </button>
-                                        )}
+                                        {!isReading &&
+                                          (thread.is_archived ? (
+                                            <button
+                                              type="button"
+                                              data-testid={`thread-restore-btn-${thread.id}`}
+                                              aria-label="Restore"
+                                              title="Restore"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                void handleRowArchive({
+                                                  id: thread.id,
+                                                  is_archived: true,
+                                                });
+                                              }}
+                                              className="p-1 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
+                                            >
+                                              <ArchiveRestore className="w-3.5 h-3.5" />
+                                            </button>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              data-testid={`thread-archive-btn-${thread.id}`}
+                                              aria-label="Archive"
+                                              title="Archive"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                void handleRowArchive({
+                                                  id: thread.id,
+                                                  is_archived: false,
+                                                });
+                                              }}
+                                              className="p-1 rounded-lg text-muted hover:text-amber-600 hover:bg-amber-500/10 cursor-pointer transition-colors"
+                                            >
+                                              <Archive className="w-3.5 h-3.5" />
+                                            </button>
+                                          ))}
 
                                         <button
                                           type="button"

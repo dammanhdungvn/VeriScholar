@@ -180,11 +180,59 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
     resetChat,
   ]);
 
-  // Fetch document title for ?doc= deep-link hydration without cancelling on unrelated re-renders
+  // Fetch document title & resolve existing Reading session for ?doc= deep-link hydration
+  const resolvedDeepLinkSessionRef = useRef<string | null>(null);
   useEffect(() => {
     if (routeSessionId || !deepLinkDocId) return;
-    if (typeof documentsApi.getDocumentDetail !== "function") return;
     let cancelled = false;
+
+    if (
+      resolvedDeepLinkSessionRef.current !== deepLinkDocId &&
+      typeof sessionsApi?.listSessions === "function"
+    ) {
+      Promise.resolve(
+        sessionsApi.listSessions({
+          document_id: deepLinkDocId,
+          workspace_type: "reading",
+        })
+      )
+        .then(async (res) => {
+          if (cancelled) return;
+          let targetSessionId = res?.data?.[0]?.id;
+          if (
+            !targetSessionId &&
+            Array.isArray(res?.data) &&
+            typeof sessionsApi?.createSession === "function"
+          ) {
+            try {
+              const created = await sessionsApi.createSession({
+                initial_document_ids: [deepLinkDocId],
+                workspace_type: "reading",
+              });
+              targetSessionId = created?.data?.id;
+            } catch {
+              // Keep standalone ?doc= viewer if session creation fails
+            }
+          }
+          if (!cancelled && targetSessionId) {
+            resolvedDeepLinkSessionRef.current = deepLinkDocId;
+            const currentSearch = searchParams.toString();
+            const suffix = currentSearch ? `?${currentSearch}` : "";
+            navigate(`/reading/${encodeURIComponent(targetSessionId)}${suffix}`, {
+              replace: true,
+            });
+          }
+        })
+        .catch(() => {
+          // Keep standalone ?doc= viewer when offline or unmocked
+        });
+    }
+
+    if (typeof documentsApi.getDocumentDetail !== "function") {
+      return () => {
+        cancelled = true;
+      };
+    }
     Promise.resolve(documentsApi.getDocumentDetail(deepLinkDocId))
       .then((detail) => {
         if (cancelled) return;
@@ -199,7 +247,7 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
     return () => {
       cancelled = true;
     };
-  }, [routeSessionId, deepLinkDocId, setDocument]);
+  }, [routeSessionId, deepLinkDocId, searchParams, navigate, setDocument]);
 
   // Synchronize document details when session details are loaded from API
   const syncedSessionIdRef = useRef<string | null>(null);
@@ -545,7 +593,7 @@ export function DashboardContainer({ hideTaskbar = false }: { hideTaskbar?: bool
               onClick={() => setIsRestoreOpen(true)}
               className="px-2.5 py-0.5 rounded bg-amber-500 hover:bg-amber-600 text-white font-medium text-[11px] transition-colors cursor-pointer"
             >
-              Tải lại PDF để khôi phục
+              Restore PDF
             </button>
           </div>
         )}

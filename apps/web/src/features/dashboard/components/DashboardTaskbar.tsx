@@ -354,39 +354,59 @@ function DashboardTaskbarContent({
     let baseSessions = sessions;
     if (recentsFilter !== "archived") {
       const bestByDraft = new Map<string, SessionItem>();
+      let bestNotesSession: SessionItem | null = null;
       for (const s of sessions) {
-        if ((s.workspace_type ?? "reading") !== "writing" || !s.draft_id) continue;
         if (s.is_archived) continue;
-        const existing = bestByDraft.get(s.draft_id);
-        if (!existing) {
-          bestByDraft.set(s.draft_id, s);
-          continue;
-        }
-        const existingHasMsgs = (existing.message_count ?? 0) > 0 ? 1 : 0;
-        const currHasMsgs = (s.message_count ?? 0) > 0 ? 1 : 0;
-        if (currHasMsgs > existingHasMsgs) {
-          bestByDraft.set(s.draft_id, s);
-        } else if (
-          currHasMsgs === existingHasMsgs &&
-          new Date(s.updated_at).getTime() > new Date(existing.updated_at).getTime()
-        ) {
-          bestByDraft.set(s.draft_id, s);
+        const wsType = s.workspace_type ?? "reading";
+        if (wsType === "writing" && s.draft_id) {
+          const existing = bestByDraft.get(s.draft_id);
+          if (!existing) {
+            bestByDraft.set(s.draft_id, s);
+            continue;
+          }
+          const existingHasMsgs = (existing.message_count ?? 0) > 0 ? 1 : 0;
+          const currHasMsgs = (s.message_count ?? 0) > 0 ? 1 : 0;
+          if (currHasMsgs > existingHasMsgs) {
+            bestByDraft.set(s.draft_id, s);
+          } else if (
+            currHasMsgs === existingHasMsgs &&
+            new Date(s.updated_at).getTime() > new Date(existing.updated_at).getTime()
+          ) {
+            bestByDraft.set(s.draft_id, s);
+          }
+        } else if (isTopLevelOnlyMode && recentsFilter === "all" && wsType === "notes") {
+          if (!bestNotesSession) {
+            bestNotesSession = s;
+            continue;
+          }
+          const existingHasMsgs = (bestNotesSession.message_count ?? 0) > 0 ? 1 : 0;
+          const currHasMsgs = (s.message_count ?? 0) > 0 ? 1 : 0;
+          if (currHasMsgs > existingHasMsgs) {
+            bestNotesSession = s;
+          } else if (
+            currHasMsgs === existingHasMsgs &&
+            new Date(s.updated_at).getTime() > new Date(bestNotesSession.updated_at).getTime()
+          ) {
+            bestNotesSession = s;
+          }
         }
       }
 
       baseSessions = sessions.filter((s) => {
-        if ((s.workspace_type ?? "reading") !== "writing" || !s.draft_id) return true;
-        return bestByDraft.get(s.draft_id)?.id === s.id;
+        const wsType = s.workspace_type ?? "reading";
+        if (wsType === "writing" && s.draft_id) {
+          return bestByDraft.get(s.draft_id)?.id === s.id;
+        }
+        if (isTopLevelOnlyMode && recentsFilter === "all" && wsType === "notes" && bestNotesSession) {
+          return bestNotesSession.id === s.id;
+        }
+        return true;
       });
     }
 
     const filtered = baseSessions.filter((session) => {
       const wsType = session.workspace_type ?? "reading";
-      if (
-        isTopLevelOnlyMode &&
-        recentsFilter === "all" &&
-        (wsType === "graph" || wsType === "notes")
-      ) {
+      if (isTopLevelOnlyMode && recentsFilter === "all" && wsType === "graph") {
         return false;
       }
       if (recentsFilter === "archived") {
