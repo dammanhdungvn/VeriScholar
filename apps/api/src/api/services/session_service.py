@@ -360,12 +360,14 @@ class SessionService:
         if query and query.strip():
             stmt = stmt.where(ResearchSessionModel.title.ilike(f"%{query.strip()}%"))
         if top_level_only:
-            if workspace_type in ("graph", "notes"):
+            if workspace_type == "graph":
                 return [], 0
             elif workspace_type and workspace_type != "all":
                 stmt = stmt.where(ResearchSessionModel.workspace_type == workspace_type)
             else:
-                stmt = stmt.where(ResearchSessionModel.workspace_type.in_(["reading", "writing"]))
+                stmt = stmt.where(
+                    ResearchSessionModel.workspace_type.in_(["reading", "writing", "notes"])
+                )
         elif workspace_type and workspace_type != "all":
             stmt = stmt.where(ResearchSessionModel.workspace_type == workspace_type)
         if draft_id is not None:
@@ -383,14 +385,42 @@ class SessionService:
             )
 
         writing_thread_counts_by_draft: dict[UUID, int] = {}
+        notes_top_level_thread_count: int = 0
         if top_level_only:
             stmt = stmt.order_by(
                 ResearchSessionModel.updated_at.desc(),
                 ResearchSessionModel.created_at.desc(),
             )
             all_candidates = list((await self.db.execute(stmt)).scalars().all())
+            notes_candidates = [s for s in all_candidates if s.workspace_type == "notes"]
+            notes_top_level_thread_count = len(notes_candidates)
+            preferred_notes_id: UUID | None = None
+            if notes_candidates:
+                if len(notes_candidates) == 1:
+                    preferred_notes_id = notes_candidates[0].id
+                else:
+                    notes_cand_ids = [s.id for s in notes_candidates]
+                    notes_cand_counts = dict(
+                        (
+                            await self.db.execute(
+                                select(
+                                    StudyMessageModel.thread_id,
+                                    func.count(StudyMessageModel.id),
+                                )
+                                .where(StudyMessageModel.thread_id.in_(notes_cand_ids))
+                                .group_by(StudyMessageModel.thread_id)
+                            )
+                        ).all()
+                    )
+                    non_empty_notes = [
+                        s for s in notes_candidates if notes_cand_counts.get(s.id, 0) > 0
+                    ]
+                    preferred_notes_id = (
+                        non_empty_notes[0].id if non_empty_notes else notes_candidates[0].id
+                    )
             deduped: list[ResearchSessionModel] = []
             seen_drafts: set[UUID] = set()
+            seen_notes: bool = False
             for s in all_candidates:
                 if s.workspace_type == "reading":
                     deduped.append(s)
@@ -403,6 +433,10 @@ class SessionService:
                             seen_drafts.add(s.draft_id)
                             deduped.append(s)
                     else:
+                        deduped.append(s)
+                elif s.workspace_type == "notes":
+                    if not seen_notes and s.id == preferred_notes_id:
+                        seen_notes = True
                         deduped.append(s)
             total = len(deduped)
             sessions = deduped[(page - 1) * per_page : page * per_page]
@@ -508,6 +542,8 @@ class SessionService:
                 t_count = writing_thread_counts_by_draft.get(s.draft_id, 1)
             elif s.workspace_type == "reading":
                 t_count = max(1, reading_thread_counts_map.get(s.id, 0))
+            elif top_level_only and s.workspace_type == "notes":
+                t_count = max(1, notes_top_level_thread_count)
             else:
                 t_count = 1
             items.append(
@@ -1149,7 +1185,9 @@ class SessionService:
                     matches_project = q_clean in (s.title or "").lower()
                     matches_paper = any(q_clean in pt.lower() for pt in s_paper_titles)
                     matches_thread = any(
-                        q_clean in (ti.title or "").lower() for ti in s_thread_items
+                        q_clean in (ti.title or "").lower()
+                        or q_clean in (ti.last_message_preview or "").lower()
+                        for ti in s_thread_items
                     )
                     if not (matches_project or matches_paper or matches_thread):
                         continue
@@ -1169,6 +1207,8 @@ class SessionService:
                         note_count=len(s_note_ids),
                         thread_count=len(s_thread_items),
                         is_archived=s.is_archived,
+                        version=s.version,
+                        paper_titles=s_paper_titles,
                         target_route=f"/reading/{s.id}",
                         updated_at=latest_ts,
                         threads=s_thread_items,
@@ -1227,6 +1267,7 @@ class SessionService:
                             turn_count=len(msgs),
                             last_message_preview=preview,
                             is_archived=ws.is_archived,
+                            version=ws.version,
                             target_route=compute_target_route(ws),
                             created_at=ws.created_at,
                             updated_at=ws.updated_at,
@@ -1235,7 +1276,11 @@ class SessionService:
 
                 if q_clean:
                     matches_proj = q_clean in (project_title or "").lower()
-                    matches_thr = any(q_clean in (ti.title or "").lower() for ti in thread_items)
+                    matches_thr = any(
+                        q_clean in (ti.title or "").lower()
+                        or q_clean in (ti.last_message_preview or "").lower()
+                        for ti in thread_items
+                    )
                     if not (matches_proj or matches_thr):
                         continue
 
@@ -1251,6 +1296,7 @@ class SessionService:
                         note_count=0,
                         thread_count=len(thread_items),
                         is_archived=all(ws.is_archived for ws in w_group),
+                        version=first_ws.version,
                         target_route=f"/writing/{d_id}" if d_id else compute_target_route(first_ws),
                         updated_at=latest_ts,
                         threads=thread_items,
@@ -1306,6 +1352,7 @@ class SessionService:
                             turn_count=len(msgs),
                             last_message_preview=preview,
                             is_archived=gs.is_archived,
+                            version=gs.version,
                             target_route=compute_target_route(gs),
                             created_at=gs.created_at,
                             updated_at=gs.updated_at,
@@ -1314,7 +1361,11 @@ class SessionService:
 
                 if q_clean:
                     matches_proj = q_clean in bucket_title.lower()
-                    matches_thr = any(q_clean in (ti.title or "").lower() for ti in thread_items)
+                    matches_thr = any(
+                        q_clean in (ti.title or "").lower()
+                        or q_clean in (ti.last_message_preview or "").lower()
+                        for ti in thread_items
+                    )
                     if not (matches_proj or matches_thr):
                         continue
 
@@ -1330,6 +1381,7 @@ class SessionService:
                         note_count=0,
                         thread_count=len(thread_items),
                         is_archived=all(gs.is_archived for gs in g_group),
+                        version=first_gs.version,
                         target_route=compute_target_route(first_gs),
                         updated_at=latest_ts,
                         threads=thread_items,
@@ -1381,6 +1433,7 @@ class SessionService:
                         turn_count=len(msgs),
                         last_message_preview=preview,
                         is_archived=ns.is_archived,
+                        version=ns.version,
                         target_route=compute_target_route(ns),
                         created_at=ns.created_at,
                         updated_at=ns.updated_at,
@@ -1410,6 +1463,7 @@ class SessionService:
                         note_count=total_notes_cnt,
                         thread_count=len(notes_thread_items),
                         is_archived=all(ns.is_archived for ns in notes_sessions),
+                        version=first_ns.version,
                         target_route=compute_target_route(first_ns),
                         updated_at=latest_notes_ts,
                         threads=notes_thread_items,

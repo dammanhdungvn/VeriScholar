@@ -25,6 +25,23 @@ export function KnowledgeGraphPage() {
     setStatus("completed", 100);
 
     try {
+      if (typeof sessionsApi.listSessions === "function") {
+        try {
+          const existing = await sessionsApi.listSessions({
+            document_id: doc.id,
+            workspace_type: "reading",
+          });
+          const matchedId = existing?.data?.[0]?.id;
+          if (matchedId) {
+            selectSession(matchedId);
+            navigate(`/reading/${matchedId}?doc=${encodeURIComponent(doc.id)}`);
+            return;
+          }
+        } catch {
+          // Fall through to create a new Reading session
+        }
+      }
+
       const newSession = await createSession(`Research: ${targetTitle}`);
       try {
         await sessionsApi.addDocumentToSession(newSession.id, {

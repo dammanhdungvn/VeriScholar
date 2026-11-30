@@ -60,7 +60,8 @@ interface WritingState {
   setMobileActiveTab: (tab: "editor" | "preview" | "assistant") => void;
   bumpAssetsVersion: () => void;
   setActiveThreadId: (threadId: string | null) => void;
-  setDraft: (draft: Draft) => void;
+  setDraft: (draft: Draft, options?: { preserveThreadId?: string | null }) => void;
+  syncDraftVersion: (version?: number) => void;
   setEditorContent: (content: string) => void;
   setEditorBibContent: (bibContent: string) => void;
   setActiveFile: (file: string) => void;
@@ -220,14 +221,32 @@ export const useWritingStore = create<WritingState>((set, get) => ({
 
   setActiveThreadId: (activeThreadId) => set({ activeThreadId }),
 
-  setDraft: (draft) =>
+  syncDraftVersion: (version) =>
+    set((state) => {
+      if (typeof version !== "number" || !state.draft) return {};
+      if (state.draft.version === version) return {};
+      return {
+        draft: {
+          ...state.draft,
+          version,
+        },
+      };
+    }),
+
+  setDraft: (draft, options) =>
     set((state) => {
       const isDifferentDraft = state.activeDraftId !== draft.id;
       const mainContent = draft.content;
       const bibContent = draft.bib_content || DEFAULT_BIB_CONTENT;
+      const nextThreadId =
+        options?.preserveThreadId !== undefined
+          ? options.preserveThreadId
+          : isDifferentDraft
+          ? null
+          : state.activeThreadId;
       return {
         activeDraftId: draft.id,
-        activeThreadId: isDifferentDraft ? null : state.activeThreadId,
+        activeThreadId: nextThreadId,
         draft,
         editorContent: mainContent,
         editorBibContent: bibContent,

@@ -100,8 +100,17 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     if (urlThreadId !== prevUrlThreadIdRef.current) {
       prevUrlThreadIdRef.current = urlThreadId;
       setActiveThreadId(urlThreadId ?? null);
+      if (urlThreadId) {
+        setIsAssistantOpen(true);
+        if (useWritingStore.getState().workspaceMode === "dual-code") {
+          setWorkspaceMode("tri-pane");
+        }
+      }
+    } else if (urlThreadId && activeThreadId !== urlThreadId) {
+      setActiveThreadId(urlThreadId);
+      setIsAssistantOpen(true);
     }
-  }, [urlThreadId, setActiveThreadId]);
+  }, [urlThreadId, activeThreadId, setActiveThreadId, setWorkspaceMode]);
 
   // Handler for thread change from assistant pane
   const handleSelectThread = useCallback(
@@ -136,7 +145,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
   const [editorRatio, setEditorRatio] = useState(50);
   const [isDraggingEditor, setIsDraggingEditor] = useState(false);
   const [targetScrollLine, setTargetScrollLine] = useState<number | null>(null);
-  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
+  const [isAssistantOpen, setIsAssistantOpen] = useState(() => Boolean(urlThreadId));
   const [assistantWidth, setAssistantWidth] = useState(420);
   const [isDraggingAssistant, setIsDraggingAssistant] = useState(false);
   const [pendingMention, setPendingMention] = useState<{ path: string; isDir?: boolean; nonce: number } | null>(null);
@@ -159,9 +168,12 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
     if (workspaceMode === "tri-pane" || workspaceMode === "dual-ai" || mobileActiveTab === "assistant") {
       setIsAssistantOpen(true);
     } else if (workspaceMode === "dual-code" || workspaceMode === "zen-pdf" || workspaceMode === "zen-code") {
+      if (workspaceMode === "dual-code" && urlThreadId) {
+        return;
+      }
       setIsAssistantOpen(false);
     }
-  }, [workspaceMode, mobileActiveTab]);
+  }, [workspaceMode, mobileActiveTab, urlThreadId]);
 
   // Adaptive 4-pane auto-fit: on medium desktop (768..1439px), auto-collapse Files when AI Assistant opens
   // and restore it on close unless the user manually re-opened Files while AI Assistant was open.
@@ -395,33 +407,73 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
 
       let updated: Draft | null = null;
       if (isRootDirty) {
-        updated = await draftsApi.updateDraft(currentDraftId, {
-          title: currentTitle,
-          content: flushedSnapshot["main.tex"] ?? currentMain,
-          bib_content: flushedSnapshot["references.bib"] ?? currentBib,
-          format: currentDraft.format,
-          version: currentDraft.version,
-        });
+        try {
+          updated = await draftsApi.updateDraft(currentDraftId, {
+            title: currentTitle,
+            content: flushedSnapshot["main.tex"] ?? currentMain,
+            bib_content: flushedSnapshot["references.bib"] ?? currentBib,
+            format: currentDraft.format,
+            version: currentDraft.version,
+          });
+        } catch (rootErr) {
+          const errStatus = (rootErr as { status?: number })?.status;
+          const errMsg = rootErr instanceof Error ? rootErr.message : String(rootErr);
+          const isVersionConflict =
+            errStatus === 409 ||
+            errStatus === 412 ||
+            /version conflict/i.test(errMsg);
+          if (isVersionConflict && typeof draftsApi.getDraft === "function") {
+            const freshDraft = await draftsApi.getDraft(currentDraftId);
+            if (freshDraft && typeof freshDraft.version === "number") {
+              useWritingStore.getState().syncDraftVersion(freshDraft.version);
+              updated = await draftsApi.updateDraft(currentDraftId, {
+                title: currentTitle,
+                content: flushedSnapshot["main.tex"] ?? currentMain,
+                bib_content: flushedSnapshot["references.bib"] ?? currentBib,
+                format: currentDraft.format,
+                version: freshDraft.version,
+              });
+            } else {
+              throw rootErr;
+            }
+          } else {
+            throw rootErr;
+          }
+        }
       }
 
       // Save any other dirty workspace files
+      let latestSubfileVersion: number | undefined = undefined;
       for (const [filePath, contentToSave] of Object.entries(flushedSnapshot)) {
         if (
           filePath !== "main.tex" &&
           filePath !== "references.bib" &&
           draftsApi.saveWorkspaceFileContent
         ) {
-          await draftsApi.saveWorkspaceFileContent(
+          const fileRes = await draftsApi.saveWorkspaceFileContent(
             currentDraftId,
             filePath,
             contentToSave
           );
+          const maybeVer = (fileRes as unknown as { version?: number })?.version;
+          if (typeof maybeVer === "number") {
+            latestSubfileVersion =
+              latestSubfileVersion !== undefined
+                ? Math.max(latestSubfileVersion, maybeVer)
+                : maybeVer;
+          }
         }
       }
 
       // Only call markSaved(updated) AFTER BOTH updateDraft AND all saveWorkspaceFileContent calls settle!
       if (updated) {
-        markSaved(updated);
+        markSaved(
+          latestSubfileVersion !== undefined && latestSubfileVersion > updated.version
+            ? { ...updated, version: latestSubfileVersion }
+            : updated
+        );
+      } else if (latestSubfileVersion !== undefined) {
+        useWritingStore.getState().syncDraftVersion(latestSubfileVersion);
       }
 
       // When updating dirtyFiles at completion, only clear a path p if
@@ -453,6 +505,7 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
       });
     } catch (err) {
       console.error("Save draft failed:", err);
+      lastFailedSaveSignatureRef.current = `${currentDraftId}:${currentDraft.version}:${editorTitle}:${editorContent.length}:${editorBibContent.length}`;
     } finally {
       setSaving(false);
     }
@@ -472,15 +525,18 @@ export function WritingWorkspace({ sessions, hideTaskbar = true }: WritingWorksp
   ]);
 
   // Debounced auto-save (2000ms) when draft is modified
+  const lastFailedSaveSignatureRef = useRef<string | null>(null);
   useEffect(() => {
     if (!isDirty || isSaving || !activeDraftId || !draft) return;
+    const currentSignature = `${activeDraftId}:${draft.version}:${editorTitle}:${editorContent.length}:${editorBibContent.length}`;
+    if (lastFailedSaveSignatureRef.current === currentSignature) return;
 
     const timer = setTimeout(() => {
       handleSave();
     }, 2000);
 
     return () => clearTimeout(timer);
-  }, [isDirty, isSaving, activeDraftId, draft, handleSave]);
+  }, [isDirty, isSaving, activeDraftId, draft, editorTitle, editorContent, editorBibContent, handleSave]);
 
   // Clear cache and compile clean
   const handleClearCacheRecompile = useCallback(async () => {

@@ -673,9 +673,17 @@ export function PdfCanvasViewer({
   // (Never interrupt natural user scrolling velocity)
   useEffect(() => {
     // A. Citation Highlight Clicked: Scroll into view and center on bounding box ONCE
+    // Wait until the target PDF document for fileUrl has actually loaded so cross-paper tab switches
+    // never scroll the previous paper's DOM and prematurely lock lastScrolledBboxKeyRef!
     if (activeBbox && activeBbox[4]) {
-      const bboxKey = `${activeBbox[0]}-${activeBbox[1]}-${activeBbox[2]}-${activeBbox[3]}-${activeBbox[4]}`;
+      const isTargetDocReady = pdfDoc !== null && loadedUrl === fileUrl;
+      const bboxKey = `${documentId}:${fileUrl}:${effectiveNavigationNonce}:${activeBbox[0]}-${activeBbox[1]}-${activeBbox[2]}-${activeBbox[3]}-${activeBbox[4]}`;
       const pageNum = activeBbox[4];
+
+      if (!isTargetDocReady) {
+        return;
+      }
+
       const pageEl = document.getElementById(`pdf-page-${pageNum}`);
 
       if (lastScrolledBboxKeyRef.current === bboxKey) {
@@ -758,7 +766,7 @@ export function PdfCanvasViewer({
         scrollContainer.scrollTop = targetTop;
       }
     }
-  }, [currentPage, effectiveNavigationNonce, activeBbox, readingMode, pdfDoc, scrollContainer]);
+  }, [currentPage, effectiveNavigationNonce, activeBbox, readingMode, pdfDoc, loadedUrl, fileUrl, documentId, scrollContainer]);
 
   // Listen for global scholar:focus-bbox event for cross-component Visual Grounding
   useEffect(() => {

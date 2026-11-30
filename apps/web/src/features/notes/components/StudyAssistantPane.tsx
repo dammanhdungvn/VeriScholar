@@ -78,6 +78,7 @@ export interface StudyAssistantPaneProps {
   onNewThread: () => void;
   onSelectThread: (threadId: string) => void;
   onRenameThread: (threadId: string, newTitle: string) => Promise<void> | void;
+  onArchiveThread?: (threadId: string) => Promise<void> | void;
   onDeleteThread: (threadId: string) => Promise<void> | void;
   onClearSelection: () => void;
   onDetachRevisingLesson: () => void;
@@ -230,20 +231,37 @@ const StudyAssistantMessageItem = React.memo(function StudyAssistantMessageItem(
     [msg.source_attributions]
   );
 
-  const uniqueSources = useMemo(
-    () => msg.source_attributions.filter((attr) => Boolean(attr.document_id)),
-    [msg.source_attributions]
-  );
+  const uniqueSources = useMemo(() => {
+    const seen = new Set<string>();
+    const deduped: StudySourceAttribution[] = [];
+    for (const attr of msg.source_attributions) {
+      if (!attr.document_id) continue;
+      const key = `${attr.document_id}:${attr.page_number ?? 1}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      deduped.push(attr);
+    }
+    return deduped;
+  }, [msg.source_attributions]);
 
   const handleCitationClick = useCallback(
-    (cit: CitationBadgeData | null | string) => {
+    (cit: CitationBadgeData | null | string, maybeCitId?: string) => {
       if (!cit || typeof cit === "string") return;
       const docId = cit.document_id || cit.paper_id;
       if (!docId) return;
       const page = cit.page ?? cit.page_number ?? 1;
-      const matchingAttr = msg.source_attributions.find(
-        (a) => a.document_id === docId && (a.page_number ?? 1) === page
-      );
+      const rawCitId = cit.citation_id || maybeCitId || "";
+      const numMatch = rawCitId.match(/^(?:cit_)?(\d+)$/);
+      const targetIndex = numMatch ? Number.parseInt(numMatch[1], 10) : null;
+      const matchingAttr =
+        (targetIndex !== null
+          ? msg.source_attributions.find(
+              (a, idx) => (a.index ?? idx + 1) === targetIndex
+            )
+          : undefined) ??
+        msg.source_attributions.find(
+          (a) => a.document_id === docId && (a.page_number ?? 1) === page
+        );
       onCitationNavigate(docId, page, matchingAttr);
     },
     [msg.source_attributions, onCitationNavigate]
@@ -403,6 +421,7 @@ export function StudyAssistantPane({
   onNewThread,
   onSelectThread,
   onRenameThread,
+  onArchiveThread,
   onDeleteThread,
   onClearSelection,
   onDetachRevisingLesson,
@@ -559,6 +578,7 @@ export function StudyAssistantPane({
             onSelectThread={onSelectThread}
             onNewThread={onNewThread}
             onRenameThread={onRenameThread}
+            onArchiveThread={onArchiveThread}
             onDeleteThread={onDeleteThread}
             isLoading={isLoadingThreads}
             placeholder="Study History"

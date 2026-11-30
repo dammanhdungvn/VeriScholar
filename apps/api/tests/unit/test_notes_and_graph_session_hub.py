@@ -126,6 +126,15 @@ async def test_sessions_hub_includes_notes_studio_and_graph_latest_thread_route(
 
     graph_hub = by_ws["graph"]
     assert graph_hub.target_route == f"/graph?folder=all&thread={graph_thread.id}"
+    assert graph_hub.threads[0].version == 1
+    assert notes_hub.threads[0].version == 1
+
+    # 1b. Searching Hub by Graph last_message_preview ('PagedAttention') matches Graph bucket
+    hub_preview_q, total_preview_q = await svc.list_sessions_hub(
+        user_id=user.id, workspace_type="all", query="PagedAttention"
+    )
+    assert total_preview_q == 1
+    assert hub_preview_q[0].workspace_type == "graph"
 
     # 2. Hub filtered to workspace_type='notes' returns only the Study Studio bucket
     hub_notes, total_notes = await svc.list_sessions_hub(user_id=user.id, workspace_type="notes")
@@ -144,6 +153,26 @@ async def test_sessions_hub_includes_notes_studio_and_graph_latest_thread_route(
     assert detail.workspace_type == "notes"
     assert detail.message_count == 2
     assert detail.target_route == f"/notes?thread={notes_thread.id}"
+
+    # 3b. top_level_only=True in 'all' mode includes 1 representative 'notes' session (excluding 'graph')
+    older_notes_thread = ResearchSessionModel(
+        id=uuid4(),
+        user_id=user.id,
+        workspace_type="notes",
+        title="Older Notes Draft",
+    )
+    db_session.add(older_notes_thread)
+    await db_session.flush()
+
+    top_items, top_total = await svc.list_sessions(
+        user_id=user.id, workspace_type="all", top_level_only=True
+    )
+    assert top_total == 1
+    assert len(top_items) == 1
+    assert top_items[0].workspace_type == "notes"
+    assert top_items[0].thread_count == 2
+    assert all(i.workspace_type != "graph" for i in top_items)
+    await svc.delete_session(session_id=older_notes_thread.id, user_id=user.id)
 
     # 4. Deleting the notes session cleans up StudyMessageModel rows cleanly
     await svc.delete_session(session_id=notes_thread.id, user_id=user.id)

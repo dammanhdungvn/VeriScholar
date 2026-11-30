@@ -67,6 +67,7 @@ export interface SessionHistoryItem {
   thread_count?: number;
   active_tab: string;
   is_archived: boolean;
+  version?: number;
   workspace_type?: WorkspaceType;
   draft_id?: string | null;
   folder_id?: string | null;
@@ -85,6 +86,7 @@ export interface SessionThreadItem {
   turn_count: number;
   last_message_preview?: string | null;
   is_archived?: boolean;
+  version?: number;
   target_route?: string | null;
   created_at: string;
   updated_at: string;
@@ -100,6 +102,8 @@ export interface SessionHubProjectItem {
   note_count: number;
   thread_count: number;
   is_archived: boolean;
+  version?: number;
+  paper_titles?: string[];
   target_route?: string | null;
   updated_at: string;
   threads: SessionThreadItem[];

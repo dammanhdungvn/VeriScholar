@@ -129,6 +129,7 @@ class SessionHistoryItem(BaseModel):
     thread_count: int = 0
     active_tab: str
     is_archived: bool
+    version: int = 1
     workspace_type: WorkspaceType = "reading"
     draft_id: UUID | None = None
     folder_id: UUID | None = None
@@ -191,6 +192,7 @@ class SessionThreadItem(BaseModel):
     turn_count: int = 0
     last_message_preview: str | None = None
     is_archived: bool = False
+    version: int = 1
     target_route: str | None = None
     created_at: datetime
     updated_at: datetime
@@ -222,6 +224,8 @@ class SessionHubProjectItem(BaseModel):
     note_count: int = 0
     thread_count: int = 0
     is_archived: bool = False
+    version: int = 1
+    paper_titles: list[str] = Field(default_factory=list)
     target_route: str | None = None
     updated_at: datetime
     threads: list[SessionThreadItem] = Field(default_factory=list)

@@ -189,7 +189,7 @@ export function PaperDeltaDrawer({
               }}
               className="px-2.5 py-1 rounded bg-red-900/50 hover:bg-red-800/60 border border-red-700 text-red-100 text-[11px] font-medium transition-colors cursor-pointer"
             >
-              Thử lại
+              Retry
             </button>
           </div>
         )}
@@ -270,9 +270,9 @@ export function PaperDeltaDrawer({
                       CÔNG TRÌNH TIỀN ĐỀ
                     </span>
                     <div className="space-y-1">
-                      {deltaData.ancestors.map((anc) => (
+                      {deltaData.ancestors.map((anc, idx) => (
                         <button
-                          key={anc.id}
+                          key={`${anc.id}-${anc.relation}-${idx}`}
                           type="button"
                           onClick={() => onSelectPaper?.(anc.id)}
                           className="w-full text-left p-2 rounded-lg bg-[#161412]/80 border border-sky-500/15 hover:border-sky-500/35 text-xs transition-colors flex items-center justify-between gap-2 group cursor-pointer"
@@ -297,9 +297,9 @@ export function PaperDeltaDrawer({
                       CÔNG TRÌNH KẾ THỪA
                     </span>
                     <div className="space-y-1">
-                      {deltaData.descendants.map((desc) => (
+                      {deltaData.descendants.map((desc, idx) => (
                         <button
-                          key={desc.id}
+                          key={`${desc.id}-${desc.relation}-${idx}`}
                           type="button"
                           onClick={() => onSelectPaper?.(desc.id)}
                           className="w-full text-left p-2 rounded-lg bg-[#161412]/80 border border-teal-500/15 hover:border-teal-500/35 text-xs transition-colors flex items-center justify-between gap-2 group cursor-pointer"

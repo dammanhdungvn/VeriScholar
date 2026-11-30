@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { documentsApi } from "@/features/documents/api/documentsApi";
 import { libraryApi } from "@/features/library/api/libraryApi";
+import { sessionsApi } from "@/features/sessions/api/sessionsApi";
 import type { GraphThreadResponse } from "@/features/library/types";
 import { useDashboardStore } from "@/features/dashboard/stores/useDashboardStore";
 import { useKnowledgeGraphStore } from "../stores/useKnowledgeGraphStore";
@@ -217,6 +218,72 @@ export function GraphAssistantPane({
     onSelectThread?.(null);
     setMessages([]);
     setInputPrompt("");
+  };
+
+  const handleRenameThread = async (tId: string, newTitle: string) => {
+    try {
+      let etag = "v1";
+      if (typeof sessionsApi.getSessionDetail === "function") {
+        try {
+          const detail = await sessionsApi.getSessionDetail(tId);
+          etag =
+            detail.headers?.get?.("etag") ||
+            detail.headers?.get?.("ETag") ||
+            `v${detail.data?.version || 1}`;
+        } catch {
+          etag = "v1";
+        }
+      }
+      if (typeof sessionsApi.updateSessionMetadata === "function") {
+        await sessionsApi.updateSessionMetadata(tId, newTitle, etag);
+      }
+      setThreads((prev) =>
+        prev.map((t) => (t.id === tId ? { ...t, title: newTitle } : t))
+      );
+      await fetchThreads();
+      queryClient?.invalidateQueries({ queryKey: ["sessions"] });
+      queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+    } catch (err) {
+      console.error("Failed to rename graph thread:", err);
+    }
+  };
+
+  const handleArchiveThread = async (tId: string) => {
+    try {
+      if (typeof sessionsApi.batchArchiveSessions === "function") {
+        await sessionsApi.batchArchiveSessions([tId], true);
+      }
+      setThreads((prev) => prev.filter((t) => t.id !== tId));
+      await fetchThreads();
+      queryClient?.invalidateQueries({ queryKey: ["sessions"] });
+      queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+      if (activeThreadIdState === tId) {
+        setStoreThreadId(null);
+        onSelectThread?.(null);
+        setMessages([]);
+      }
+    } catch (err) {
+      console.error("Failed to archive graph thread:", err);
+    }
+  };
+
+  const handleDeleteThread = async (tId: string) => {
+    try {
+      if (typeof sessionsApi.deleteSession === "function") {
+        await sessionsApi.deleteSession(tId);
+      }
+      setThreads((prev) => prev.filter((t) => t.id !== tId));
+      await fetchThreads();
+      queryClient?.invalidateQueries({ queryKey: ["sessions"] });
+      queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
+      if (activeThreadIdState === tId) {
+        setStoreThreadId(null);
+        onSelectThread?.(null);
+        setMessages([]);
+      }
+    } catch (err) {
+      console.error("Failed to delete graph thread:", err);
+    }
   };
 
   // Sync external/pending prompt from store and auto-send
@@ -990,10 +1057,13 @@ export function GraphAssistantPane({
               onSelectThread?.(tId);
             }}
             onNewThread={handleNewConversation}
+            onRenameThread={handleRenameThread}
+            onArchiveThread={handleArchiveThread}
+            onDeleteThread={handleDeleteThread}
             isLoading={isLoadingThreads}
             newThreadLabel="New Conversation"
             placeholder="Chat History"
-            triggerVariant="icon"
+            triggerVariant="pill"
             popoverAlign="right"
           />
 
