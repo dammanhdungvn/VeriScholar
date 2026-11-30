@@ -735,13 +735,21 @@ class DraftService:
     ) -> tuple[list[DraftModel], int]:
         """List drafts belonging exclusively to the authenticated user."""
         count_stmt = (
-            select(func.count()).select_from(DraftModel).where(DraftModel.user_id == user_id)
+            select(func.count())
+            .select_from(DraftModel)
+            .where(
+                DraftModel.user_id == user_id,
+                ~DraftModel.title.like("[Eval QC]%"),
+            )
         )
         total = (await self.db.execute(count_stmt)).scalar() or 0
 
         stmt = (
             select(DraftModel)
-            .where(DraftModel.user_id == user_id)
+            .where(
+                DraftModel.user_id == user_id,
+                ~DraftModel.title.like("[Eval QC]%"),
+            )
             .order_by(DraftModel.updated_at.desc())
             .offset(skip)
             .limit(limit)
@@ -3179,6 +3187,7 @@ class DraftService:
                 ResearchSessionModel.user_id == user_id,
                 ResearchSessionModel.workspace_type == "writing",
                 ResearchSessionModel.is_archived.is_(False),
+                ~ResearchSessionModel.title.like("[Eval QC]%"),
             )
             .order_by(ResearchSessionModel.updated_at.desc())
         )

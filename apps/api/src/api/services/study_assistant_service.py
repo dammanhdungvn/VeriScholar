@@ -706,6 +706,7 @@ class StudyAssistantService:
                 ResearchSessionModel.user_id == user_id,
                 ResearchSessionModel.workspace_type == "notes",
                 ResearchSessionModel.is_archived.is_(False),
+                ~ResearchSessionModel.title.like("[Eval QC]%"),
             )
             .order_by(
                 ResearchSessionModel.updated_at.desc(),

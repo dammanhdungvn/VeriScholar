@@ -147,6 +147,14 @@ function DashboardTaskbarContent({
 }: DashboardTaskbarProps) {
   const navigate = useNavigate();
   const location = useLocation();
+  const effectiveActiveSessionId = useMemo(() => {
+    if (activeSessionId) return activeSessionId;
+    const searchThread = new URLSearchParams(location.search).get("thread");
+    if (searchThread) return searchThread;
+    const readingMatch = location.pathname.match(/^\/reading\/([^/?#]+)/);
+    if (readingMatch?.[1]) return decodeURIComponent(readingMatch[1]);
+    return undefined;
+  }, [activeSessionId, location.pathname, location.search]);
   const { theme } = useTheme();
   const isDark = theme === "dark";
   const { user } = useAuthStore();
@@ -337,7 +345,7 @@ function DashboardTaskbarContent({
         queryClient?.invalidateQueries({ queryKey: ["dashboard", "sessions"] });
         queryClient?.invalidateQueries({ queryKey: ["sessions"] });
       }
-      if (activeSessionId === deletingSession.id) {
+      if (effectiveActiveSessionId === deletingSession.id) {
         navigate("/dashboard");
       }
       setDeletingSession(null);
@@ -782,7 +790,7 @@ function DashboardTaskbarContent({
                 </div>
               ) : (
                 displayedSessions.map((session, index) => {
-                  const isActive = session.id === activeSessionId;
+                  const isActive = session.id === effectiveActiveSessionId;
                   const isMenuOpen = activeMenuSessionId === session.id;
                   const isEditing = editingSessionId === session.id;
                   const isUnread = unreadSessionIds.has(session.id);

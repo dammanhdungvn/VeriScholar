@@ -112,11 +112,11 @@ describe("Graph workspace systematic bugfixes", () => {
     );
 
     const switcherTrigger = await screen.findByTestId("thread-switcher-trigger");
-    await waitFor(() => {
-      expect(switcherTrigger).toHaveTextContent("Graph Memory Chain");
-    });
+    expect(switcherTrigger).toHaveAttribute("aria-label", "Chat History");
+    expect(switcherTrigger.textContent).toBe("");
 
     fireEvent.click(switcherTrigger);
+    expect(await screen.findByText("Graph Memory Chain")).toBeInTheDocument();
     const renameBtn = await screen.findByTestId("rename-thread-btn-g-thread-1");
     expect(screen.getByTestId("archive-thread-btn-g-thread-1")).toBeInTheDocument();
     expect(screen.getByTestId("delete-thread-btn-g-thread-1")).toBeInTheDocument();
