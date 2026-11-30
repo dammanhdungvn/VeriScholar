@@ -325,7 +325,12 @@ export function KnowledgeGraphCanvas({
     })) as LibraryGraphEdge[];
   }, [edges, graphData]);
 
-  const communities = useMemo(() => graphData?.communities || [], [graphData]);
+  const communities = useMemo(() => {
+    const raw = graphData?.communities || [];
+    return [...raw]
+      .filter((c) => (c.paper_count ?? 0) > 0)
+      .sort((a, b) => (b.paper_count ?? 0) - (a.paper_count ?? 0));
+  }, [graphData]);
 
   // Memoized strictly filtered subgraph (Quick Search highlights/jumps without hiding nodes)
   const filteredSubgraph = useMemo(() => {

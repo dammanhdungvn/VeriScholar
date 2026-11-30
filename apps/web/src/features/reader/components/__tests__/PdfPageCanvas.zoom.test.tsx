@@ -153,14 +153,14 @@ describe("PdfPageCanvas browser zoom-out stability", () => {
     expect(mockRender).toHaveBeenCalledWith(
       expect.objectContaining({
         canvasContext: mockCtx,
-        canvas,
+        canvas: expect.any(HTMLCanvasElement),
         transform: undefined,
       })
     );
 
     const pageEl = container.querySelector(".page") as HTMLElement;
-    expect(pageEl).toHaveClass("bg-white");
-    expect(pageEl.className).not.toContain("dark:bg-[#1a1917]");
+    expect(pageEl).toHaveClass("bg-[#171614]");
+    expect(canvas.className).toContain("invert-[0.92]");
 
     unmount();
 

@@ -425,6 +425,18 @@ class PdfRenderQueue {
   }
 
   /**
+   * Dynamically update the priority of a queued (not-yet-running) render task
+   * so fast scrolling promotes the destination page ahead of intermediate pages.
+   */
+  public updatePriority(id: string, priority: number): void {
+    const existing = this.queue.find((item) => item.id === id);
+    if (existing && existing.priority !== priority) {
+      existing.priority = priority;
+      this.sortQueue();
+    }
+  }
+
+  /**
    * Cancel an in-progress or queued render task for a given id.
    */
   public cancel(id: string): void {

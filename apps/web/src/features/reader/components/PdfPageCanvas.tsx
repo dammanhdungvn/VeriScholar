@@ -142,6 +142,7 @@ interface PdfPageCanvasProps {
   rotationDeg: 0 | 90 | 180 | 270;
   activeBbox?: BoundingBox | null;
   activeBboxes?: BoundingBox[] | null;
+  activeLineQuads?: BoundingBox[] | null;
   onClearHighlight?: () => void;
   colorTheme?: ReaderColorTheme;
   isCurrentPage?: boolean;
@@ -164,6 +165,7 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
   rotationDeg,
   activeBbox = null,
   activeBboxes,
+  activeLineQuads,
   onClearHighlight,
   colorTheme = "default",
   isCurrentPage = false,
@@ -285,6 +287,20 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
           setIsVisible(true);
         } else if (!isRenderedRef.current) {
           setIsVisible(false);
+        } else if (
+          !isCurrentPageRef.current &&
+          currentPageNumberRef.current !== undefined &&
+          Math.abs(pageNumber - currentPageNumberRef.current) > 7
+        ) {
+          // Reclaim high-DPI GPU canvas backing store for pages far outside reading window
+          const c = canvasRef.current;
+          if (c) {
+            c.width = 1;
+            c.height = 1;
+          }
+          hasRenderedOnceRef.current = false;
+          setIsRendered(false);
+          setIsVisible(false);
         }
       },
       {
@@ -296,7 +312,7 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
 
     renderObserver.observe(el);
     return () => renderObserver.disconnect();
-  }, [scrollRoot]);
+  }, [pageNumber, scrollRoot]);
 
   // 2. Active Page Visibility Observer (used only when non-continuous caller supplies onPageVisible)
   useEffect(() => {
@@ -324,6 +340,15 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
 
   // Unique task id for queue coordination
   const taskId = `page-${pageNumber}-z${renderZoom}-r${rotationDeg}-d${effectiveDpr}`;
+
+  // Dynamically reprioritize waiting queue entries during fast scroll without cancelling active renders
+  useEffect(() => {
+    if (!isVisible || isRendered) return;
+    const nextPriority = isCurrentPage
+      ? 0
+      : Math.abs(pageNumber - (currentPageNumber || pageNumber));
+    pdfRenderQueue.updatePriority?.(taskId, nextPriority);
+  }, [isCurrentPage, currentPageNumber, pageNumber, isVisible, isRendered, taskId]);
 
   // 3. Render PDF Page on HTML5 Canvas via Concurrency-Controlled Render Queue & Offscreen Double Buffer
   useEffect(() => {
@@ -374,7 +399,6 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
         const targetCanvasHeight = Math.floor(scaledHeight * dpr);
 
         const canDoubleBuffer =
-          hasRenderedOnceRef.current &&
           typeof document !== "undefined" &&
           typeof visibleCtx.drawImage === "function";
 
@@ -473,6 +497,16 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
               });
               await textLayer.render();
               if (!isCancelled && textLayerRef.current) {
+                // Isolate rotated vertical margin watermarks (e.g. arXiv:1706.03762v7) so dragging
+                // body paragraphs never sweeps vertical margin text into window.getSelection()
+                textLayerRef.current.querySelectorAll<HTMLSpanElement>("span").forEach((span) => {
+                  const tf = span.style.transform || "";
+                  if (tf.includes("rotate(")) {
+                    span.dataset.marginWatermark = "true";
+                    span.style.userSelect = "none";
+                    span.style.pointerEvents = "none";
+                  }
+                });
                 if (!textLayerRef.current.querySelector(".endOfContent")) {
                   const endOfContent = document.createElement("div");
                   endOfContent.className = "endOfContent";
@@ -563,12 +597,20 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
   const containerWidth = Math.floor(aspectWidth * zoomRatio);
   const containerHeight = Math.floor(aspectHeight * zoomRatio);
 
-  // Filter styles based on colorTheme
+  // Filter styles applied strictly to the PDF bitmap <canvas> (never the wrapper,
+  // avoiding GPU offscreen filter layer explosion and preserving true highlight colors)
   const themeFilterClass = {
     default: "",
     dark: "invert-[0.92] hue-rotate-180 contrast-[1.12] brightness-[0.96]",
     sepia: "sepia-[0.35] contrast-[1.05] brightness-[0.98]",
     contrast: "contrast-[1.28] brightness-[0.96]",
+  }[colorTheme];
+
+  const pageSheetBgClass = {
+    default: "bg-white",
+    dark: "bg-[#171614]",
+    sepia: "bg-[#f5eedc]",
+    contrast: "bg-white",
   }[colorTheme];
 
   return (
@@ -577,7 +619,7 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
       id={`pdf-page-${pageNumber}`}
       data-page-number={pageNumber}
       className={cn(
-        "relative flex flex-col items-center select-none [contain:layout_paint] [will-change:transform] [transform:translateZ(0)] shrink-0",
+        "relative flex flex-col items-center select-none [contain:layout_paint] shrink-0",
         readingMode === "two-page" ? "mx-0 my-0" : "mx-auto my-0",
         positionInSpread === "left" && "shadow-[2px_0_10px_rgba(0,0,0,0.08)]",
         positionInSpread === "right" && "shadow-[-2px_0_10px_rgba(0,0,0,0.08)]",
@@ -635,8 +677,8 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
           }
         }}
         className={cn(
-          "page relative overflow-hidden select-none bg-white sm:shadow-[0_2px_14px_rgba(0,0,0,0.06),0_1px_3px_rgba(0,0,0,0.03)] dark:sm:shadow-[0_4px_24px_rgba(0,0,0,0.5)] border-y sm:border border-[#ded8cc] dark:border-[#2f2b26] sm:rounded-xs transition-colors duration-150 shrink-0",
-          themeFilterClass,
+          "page relative overflow-hidden select-none sm:shadow-[0_2px_14px_rgba(0,0,0,0.06),0_1px_3px_rgba(0,0,0,0.03)] dark:sm:shadow-[0_4px_24px_rgba(0,0,0,0.5)] border-y sm:border border-[#ded8cc] dark:border-[#2f2b26] sm:rounded-xs transition-colors duration-150 shrink-0",
+          pageSheetBgClass,
           positionInSpread === "left" && "rounded-r-none border-r-[#dfd8cc] dark:border-r-[#24211d]",
           positionInSpread === "right" && "rounded-l-none border-l-0"
         )}
@@ -645,11 +687,25 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
           height: `${containerHeight}px`,
         }}
       >
+        {!isRendered && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 flex items-center justify-center pointer-events-none select-none"
+          >
+            <span className="text-[11px] font-sans tabular-nums text-muted/40 dark:text-zinc-600">
+              Page {pageNumber}
+            </span>
+          </div>
+        )}
 
         {/* HTML5 PDF.js Canvas */}
         <canvas
           ref={canvasRef}
-          className="absolute inset-0 block pointer-events-none"
+          className={cn(
+            "absolute inset-0 block pointer-events-none transition-opacity duration-100",
+            themeFilterClass,
+            isRendered ? "opacity-100" : "opacity-0"
+          )}
           style={{
             width: `${containerWidth}px`,
             height: `${containerHeight}px`,
@@ -717,6 +773,7 @@ export const PdfPageCanvas = memo(function PdfPageCanvas({
         <BboxHighlightLayer
           bbox={activeBbox}
           bboxes={activeBboxes}
+          lineQuads={activeLineQuads}
           currentPage={pageNumber}
           rotationDeg={rotationDeg}
           onClear={onClearHighlight}

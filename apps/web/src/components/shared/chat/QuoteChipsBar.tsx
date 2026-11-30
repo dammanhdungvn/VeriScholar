@@ -10,6 +10,7 @@ export interface QueuedQuoteItem {
   documentId?: string | null;
   pageNumber?: number | null;
   bbox?: BoundingBox | null;
+  bboxes?: BoundingBox[] | null;
   filePath?: string | null;
   lineStart?: number | null;
   lineEnd?: number | null;
@@ -133,6 +134,11 @@ export function normalizeQuotesMetadata(
         ? (rawBbox as BoundingBox)
         : null;
 
+    const rawBboxes = obj.bboxes;
+    const bboxes = Array.isArray(rawBboxes)
+      ? (rawBboxes.filter((b) => Array.isArray(b) && b.length === 5) as BoundingBox[])
+      : null;
+
     const rawSource =
       obj.sourceLabel ??
       obj.source_label ??
@@ -165,6 +171,7 @@ export function normalizeQuotesMetadata(
       documentId,
       pageNumber,
       bbox,
+      bboxes,
       filePath,
       lineStart,
       lineEnd,

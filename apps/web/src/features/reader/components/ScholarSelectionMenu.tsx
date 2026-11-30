@@ -61,8 +61,18 @@ export interface ScholarSelectionMenuProps {
   bbox?: BoundingBox | null;
   bboxes?: BoundingBox[] | null;
   documentTitle?: string;
-  onAddToNote: (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => void;
-  onAddToChat?: (selectedText: string, pageNumber: number, bbox?: BoundingBox | null) => void;
+  onAddToNote: (
+    selectedText: string,
+    pageNumber: number,
+    bbox?: BoundingBox | null,
+    bboxes?: BoundingBox[] | null
+  ) => void;
+  onAddToChat?: (
+    selectedText: string,
+    pageNumber: number,
+    bbox?: BoundingBox | null,
+    bboxes?: BoundingBox[] | null
+  ) => void;
   onAskChat?: (prompt: string) => void;
   onTranslate?: (selectedText: string, targetLanguage: string) => Promise<string>;
   onSaveHighlightOrNote?: (payload: SaveHighlightOrNotePayload) => Promise<void> | void;
@@ -181,8 +191,9 @@ export function ScholarSelectionMenu({
   };
 
   const handleAskAiAction = () => {
+    const lineQuads = bboxes && bboxes.length > 0 ? bboxes : bbox ? [bbox] : null;
     if (onAddToChat) {
-      onAddToChat(selectedText, pageNumber, bbox ?? null);
+      onAddToChat(selectedText, pageNumber, bbox ?? null, lineQuads);
       onClearSelection();
     } else if (onAskChat) {
       const prompt = `Explain the meaning and key argument of this excerpt (Page ${pageNumber}):\n\n"${selectedText}"`;

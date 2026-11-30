@@ -17,6 +17,7 @@ interface DashboardState {
   activeSessionId?: string;
   activeReadingThreadId: string | null;
   activeBbox: BoundingBox | null;
+  activeLineQuads: BoundingBox[] | null;
   isUploadModalOpen: boolean;
   isVoiceModalOpen: boolean;
   isReasoningEnabled: boolean;
@@ -36,7 +37,7 @@ interface DashboardState {
   setAppMode: (mode: AppMode) => void;
   setActiveSessionId: (id?: string) => void;
   setActiveReadingThreadId: (threadId: string | null) => void;
-  setActiveBbox: (bbox: BoundingBox | null) => void;
+  setActiveBbox: (bbox: BoundingBox | null, lineQuads?: BoundingBox[] | null) => void;
   setUploadModalOpen: (open: boolean) => void;
   setVoiceModalOpen: (open: boolean) => void;
   reset: () => void;
@@ -74,6 +75,7 @@ export const useDashboardStore = create<DashboardState>((set) => ({
   activeSessionId: undefined,
   activeReadingThreadId: null,
   activeBbox: null,
+  activeLineQuads: null,
   isUploadModalOpen: false,
   isVoiceModalOpen: false,
   isReasoningEnabled: false,
@@ -139,7 +141,11 @@ export const useDashboardStore = create<DashboardState>((set) => ({
   setAppMode: (appMode) => set({ appMode }),
   setActiveSessionId: (activeSessionId) => set({ activeSessionId }),
   setActiveReadingThreadId: (activeReadingThreadId) => set({ activeReadingThreadId }),
-  setActiveBbox: (activeBbox) => set({ activeBbox }),
+  setActiveBbox: (activeBbox, activeLineQuads = null) =>
+    set({
+      activeBbox,
+      activeLineQuads: activeBbox ? (activeLineQuads ?? null) : null,
+    }),
   setUploadModalOpen: (isUploadModalOpen) => set({ isUploadModalOpen }),
   setVoiceModalOpen: (isVoiceModalOpen) => set({ isVoiceModalOpen }),
 
@@ -150,6 +156,7 @@ export const useDashboardStore = create<DashboardState>((set) => ({
       activeSessionId: undefined,
       activeReadingThreadId: null,
       activeBbox: null,
+      activeLineQuads: null,
       isUploadModalOpen: false,
       isVoiceModalOpen: false,
       isReasoningEnabled: false,

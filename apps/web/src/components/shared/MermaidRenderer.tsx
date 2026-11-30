@@ -10,6 +10,34 @@ interface MermaidRendererProps {
 // In-memory SVG cache across re-renders to prevent blank/flicker on scroll
 const mermaidSvgCache = new Map<string, string>();
 
+// Global serial queue so multiple Mermaid diagrams in chat history never clobber
+// Mermaid's singleton parser/layout state or leak orphaned #dmermaid-svg-* nodes on document.body
+let mermaidRenderChain: Promise<void> = Promise.resolve();
+
+function cleanupMermaidTempDom(uniqueId: string): void {
+  if (typeof document === "undefined") return;
+  const strayById = document.getElementById(`d${uniqueId}`);
+  if (strayById) strayById.remove();
+  const bodyDirect = document.getElementById(uniqueId);
+  if (bodyDirect && bodyDirect.parentElement === document.body) {
+    bodyDirect.remove();
+  }
+  document.querySelectorAll("[id^='dmermaid-svg-']").forEach((el) => {
+    if (el.parentElement === document.body) {
+      el.remove();
+    }
+  });
+}
+
+function enqueueMermaidTask<T>(task: () => Promise<T>): Promise<T> {
+  const next = mermaidRenderChain.then(task, task);
+  mermaidRenderChain = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
 function getMermaidCacheKey(chart: string): string {
   const isDark = typeof document !== "undefined" && document.documentElement.classList.contains("dark");
   return `${isDark ? "dark" : "light"}:${(chart || "").trim()}`;
@@ -41,65 +69,103 @@ function MermaidRendererComponent({ chart, className }: MermaidRendererProps) {
 
     const uniqueId = `mermaid-svg-${Math.random().toString(36).substring(2, 10)}`;
 
-    try {
-      mermaid.initialize({
-        startOnLoad: false,
-        suppressErrorRendering: true,
-        theme: isDark ? "dark" : "neutral",
-        securityLevel: "loose",
-        fontFamily: "var(--font-sans, system-ui, sans-serif)",
-        themeVariables: isDark
-          ? {
-              darkMode: true,
-              background: "#181816",
-              primaryColor: "#cc785c",
-              primaryTextColor: "#f5f3ed",
-              primaryBorderColor: "#8c442e",
-              lineColor: "#b87058",
-              secondaryColor: "#292723",
-              tertiaryColor: "#201e1b",
-            }
-          : {
-              background: "#fcfbf7",
-              primaryColor: "#cc785c",
-              primaryTextColor: "#141413",
-              primaryBorderColor: "#d99079",
-              lineColor: "#cc785c",
-              secondaryColor: "#f4efe6",
-              tertiaryColor: "#ebe4d5",
-            },
-      });
-
-      mermaid
-        .render(uniqueId, cleanChart)
-        .then(({ svg }) => {
-          mermaidSvgCache.set(currentKey, svg);
-          if (isMounted) {
-            setSvgContent(svg);
-            setRenderError(null);
-          }
-        })
-        .catch((err) => {
-          if (isMounted) {
-            setRenderError(err?.message || "Không thể vẽ sơ đồ Mermaid");
-          }
-          const strayEl = document.getElementById(`d${uniqueId}`);
-          if (strayEl) strayEl.remove();
+    enqueueMermaidTask(async () => {
+      try {
+        mermaid.initialize({
+          startOnLoad: false,
+          suppressErrorRendering: true,
+          theme: isDark ? "dark" : "neutral",
+          securityLevel: "loose",
+          fontFamily: '"Anthropic Sans", Inter, system-ui, -apple-system, sans-serif',
+          flowchart: {
+            htmlLabels: true,
+            wrappingWidth: 220,
+            padding: 16,
+            nodeSpacing: 36,
+            rankSpacing: 42,
+          },
+          themeVariables: isDark
+            ? {
+                darkMode: true,
+                background: "#181816",
+                primaryColor: "#cc785c",
+                primaryTextColor: "#f5f3ed",
+                primaryBorderColor: "#8c442e",
+                lineColor: "#b87058",
+                secondaryColor: "#292723",
+                tertiaryColor: "#201e1b",
+              }
+            : {
+                background: "#fcfbf7",
+                primaryColor: "#cc785c",
+                primaryTextColor: "#141413",
+                primaryBorderColor: "#d99079",
+                lineColor: "#cc785c",
+                secondaryColor: "#f4efe6",
+                tertiaryColor: "#ebe4d5",
+              },
         });
-    } catch (err: unknown) {
-      if (isMounted) {
-        setRenderError(err instanceof Error ? err.message : "Lỗi khởi tạo sơ đồ");
+
+        const { svg } = await mermaid.render(uniqueId, cleanChart);
+        mermaidSvgCache.set(currentKey, svg);
+        if (isMounted) {
+          setSvgContent(svg);
+          setRenderError(null);
+        }
+      } catch (err: unknown) {
+        if (isMounted) {
+          const message =
+            err instanceof Error
+              ? err.message
+              : (err as { message?: string })?.message || "Không thể vẽ sơ đồ Mermaid";
+          setRenderError(message);
+        }
+      } finally {
+        cleanupMermaidTempDom(uniqueId);
       }
-      const strayEl = document.getElementById(`d${uniqueId}`);
-      if (strayEl) strayEl.remove();
-    }
+    });
 
     return () => {
       isMounted = false;
-      const strayEl = document.getElementById(`d${uniqueId}`);
-      if (strayEl) strayEl.remove();
+      cleanupMermaidTempDom(uniqueId);
     };
   }, [chart]);
+
+  // Expand any tight foreignObject boxes after font layout so multi-line Vietnamese labels never clip
+  useEffect(() => {
+    const root = containerRef.current;
+    if (!root || !svgContent) return;
+    const fos = root.querySelectorAll<SVGForeignObjectElement>("foreignObject");
+    fos.forEach((fo) => {
+      fo.style.overflow = "visible";
+      const child = fo.firstElementChild as HTMLElement | null;
+      if (!child) return;
+      child.style.overflow = "visible";
+      child.style.lineHeight = "1.35";
+      const declaredH = parseFloat(fo.getAttribute("height") || "0");
+      const neededH = child.scrollHeight;
+      if (neededH > 0 && declaredH > 0 && neededH > declaredH + 1) {
+        const delta = neededH - declaredH + 6;
+        fo.setAttribute("height", String(declaredH + delta));
+        const curY = parseFloat(fo.getAttribute("y") || "0");
+        if (!Number.isNaN(curY)) {
+          fo.setAttribute("y", String(curY - delta / 2));
+        }
+        const nodeGroup = fo.closest("g.node");
+        const rect = nodeGroup?.querySelector<SVGRectElement>("rect.label-container, rect");
+        if (rect) {
+          const rH = parseFloat(rect.getAttribute("height") || "0");
+          const rY = parseFloat(rect.getAttribute("y") || "0");
+          if (rH > 0) {
+            rect.setAttribute("height", String(rH + delta));
+            if (!Number.isNaN(rY)) {
+              rect.setAttribute("y", String(rY - delta / 2));
+            }
+          }
+        }
+      }
+    });
+  }, [svgContent]);
 
   const handleCopy = () => {
     navigator.clipboard.writeText(chart.trim());
@@ -276,7 +342,7 @@ function MermaidRendererComponent({ chart, className }: MermaidRendererProps) {
 
       <div
         ref={containerRef}
-        className="p-4 flex items-center justify-center overflow-x-auto min-h-[140px] [&_svg]:max-w-full [&_svg]:h-auto"
+        className="p-4 flex items-center justify-center overflow-x-auto min-h-[140px] [&_svg]:max-w-full [&_svg]:h-auto [&_foreignObject]:overflow-visible"
         dangerouslySetInnerHTML={{ __html: svgContent }}
       />
     </div>
