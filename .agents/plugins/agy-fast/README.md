@@ -159,7 +159,7 @@ Empirical analysis of **55 real Antigravity sessions** (**8,446 LLM turns**, **1
 | **Plugin Manifest** | [`plugin.json`](plugin.json) | Standard Antigravity manifest; passes `agy plugin validate --strict` |
 | **Local Stdio MCP Server** | [`mcp_config.json`](mcp_config.json) → [`dist/mcp-server.mjs`](dist/mcp-server.mjs) | Persistent local process exposing 5 eagerly loaded composite tools (`"eager": true`) under `agy-fast_fast` |
 | **Startup Snapshot Hook** | [`hooks.json`](hooks.json) → [`dist/session-start.mjs`](dist/session-start.mjs) | Runs once on `SessionStart` (`~35–50 ms`, `250 ms` scan circuit-breaker + OS/home-dir skip list), emitting a `≤1.5 KB` workspace snapshot |
-| **Routing & Hygiene Rules** | [`rules/AGENTS.md`](rules/AGENTS.md) | Compact (`~6.5 KB`) routing guide with inlined schemas (supports user-owned `rules/AGENTS.local.md` with `trigger: always_on` frontmatter, preserved across updates) |
+| **Routing & Hygiene Rules** | [`rules/AGENTS.md`](rules/AGENTS.md) | Compact (`~6.2 KB`) routing guide with inlined schemas (supports user-owned `rules/AGENTS.local.md` with `trigger: always_on` frontmatter, preserved across updates) |
 | **Background Auto-Updater** | [`dist/updater.mjs`](dist/updater.mjs) | Detached 4 h release checker with staged MCP smoke verification |
 | **Offline Benchmark CLI** | [`dist/benchmark.mjs`](dist/benchmark.mjs) | Local `transcript.jsonl` analyzer and before/after A/B comparator |
 
@@ -215,10 +215,15 @@ node dist/benchmark.mjs compare --before ./run-before/transcript.jsonl --after .
 | Scenario | Preferred Tool | Why |
 | :--- | :--- | :--- |
 | Run ≥2 text, regex, glob, fuzzy, or read-only git queries | **`batch_search`** | 1 call for up to 20 concurrent queries (`<70 ms` local) |
-| Map unknown large files (`>300` lines) | **`quick_outline`** *(or **`read_slices`**)* | Flat `paths`-only symbol outlines across up to 40 files without full-file dumps |
-| Read small files (`<300` lines) or known line ranges | Built-in `read_file` | Locally allowlisted (`~7 ms`, `46 KB/call`, 0 remote check) |
+| Map unknown large files (`>800` lines, or `≥3` `>300`-line files) | **`quick_outline`** *(or **`read_slices`**)* | Flat `paths`-only symbol outlines across up to 40 files without full-file dumps |
+| Read `1–2` files (`<=800` lines) or known line ranges | Built-in `read_file` | Locally allowlisted (`~7 ms`, `46 KB / 800 lines`, 0 safety check) |
 | Edit ≥2 hunks/files in one turn, or edit + verify | **`apply_edits`** | Atomic or `bestEffort` multi-file edits + optional inline `verify` |
 | Run ≥2 independent build, lint, test, or diagnostic commands | **`run_checks`** | Concurrent execution with head-tail folded error-focused output |
+
+> [!NOTE]
+> **Antigravity eager loading:** Antigravity is the first-class plugin target — `agy-fast` ships its `hooks.json` hooks, `rules/AGENTS.md` rules, installer, and zero-latency auto-updater for it. Under eager loading, the host injects a required `toolSummary` argument into every `mcp_agy-fast_fast_*` call (see [`rules/AGENTS.md` Rule 1](rules/AGENTS.md)); this injection is an Antigravity eager-loading behavior — it does not apply to lazy `call_mcp_tool` calls or standalone MCP hosts. Include it (a short summary of what the call does) or the first call fails with `missing property 'toolSummary'`.
+>
+> **Standard MCP hosts (Codex, Claude Code, etc.):** mount the same server via `npx -y agy-fast mcp` (or `node <plugin-dir>/scripts/install.mjs mcp`) and print host-agnostic routing rules with `npx -y agy-fast mcp-config --rules` (or see the standalone MCP section of Quick Start) — no manual wiring of `dist/mcp-server.mjs` — optionally passing `--tools` (tool subset) and/or `--schema-compat=minimal` (strict JSON Schema subset hosts; runtime validation stays unchanged).
 
 ### 1. `batch_search` — Concurrent Code, Path & Read-Only Git Search
 - **Up to 20 mixed queries per call:** `text`, `regex`, `glob`, `fuzzy`, and read-only `git` (`status`, `diff`, `log`, `show`, `branch`, `rev-parse`, `ls-files`, `blame`, `shortlog`, `describe`, `tag --list`, `remote -v`), including cross-repo lookups via per-query `path`.
@@ -227,7 +232,7 @@ node dist/benchmark.mjs compare --before ./run-before/transcript.jsonl --after .
 
 ### 2. `apply_edits` — Atomic Multi-Hunk & Multi-File Edits + Verify
 - **Up to 50 files per call:** Validates every hunk and overlap in memory before touching disk (`0` files modified on error), or pass `bestEffort: true` on larger batches so valid files commit atomically per file while failed files return closest-line / drifted-line snippets for targeted retry.
-- **Faithful file handling:** Preserves CRLF line endings, file permissions, and symlinks; supports `startLine`/`endLine`, `replaceAll`, `create`/`overwrite`, and `dryRun`.
+- **Faithful file handling:** Preserves CRLF/mixed line endings, UTF-8 BOM, file permissions, and symlinks; supports `startLine`/`endLine` (with automatic recovery for globally unique drifts `<=50` lines), `replaceAll`, `create`/`overwrite`, `dryRun`, and optional compact `+-2`-line `diff: true` output.
 - **Inline `verify`:** Optionally runs a build/typecheck/test command right after writing, stripping noisy logs (e.g., Pino/Bunyan info JSON, Maven footers) so root causes stay within budget.
 
 ### 3. `quick_outline` — Flat Multi-Language Symbol Outlines
@@ -274,11 +279,12 @@ node dist/benchmark.mjs compare --before ./run-before/transcript.jsonl --after .
 
 | Task | Command |
 | :--- | :--- |
-| **Health check** *(Node, `rg`, live MCP handshake, `SessionStart` latency, manifest validation)* | `node ~/.gemini/config/plugins/agy-fast/scripts/install.mjs doctor` |
+| **Health check** *(Node, `rg`, live MCP handshake, `SessionStart` latency, manifest validation, read-only local storage health)* | `node ~/.gemini/config/plugins/agy-fast/scripts/install.mjs doctor` |
 | **Check for updates** *(read-only)* | `node ~/.gemini/config/plugins/agy-fast/scripts/install.mjs update --check` |
 | **Update now** *(stages & runs MCP smoke test before swapping)* | `node ~/.gemini/config/plugins/agy-fast/scripts/install.mjs update` |
+| **Interactive update / skip a version** *(`[y]es/[n]o/[s]kip`, or `none` to clear)* | `node ~/.gemini/config/plugins/agy-fast/scripts/install.mjs update --prompt` *(or `update --skip-version <ver\|none>`)* |
 | **Configure auto-update** *(`auto` \| `notify` \| `off`)* | `node ~/.gemini/config/plugins/agy-fast/scripts/install.mjs config --auto-update notify --interval 24` |
-| **Switch MCP tool loading** *(`eager` \| `lazy`, preserved across updates)* | `node ~/.gemini/config/plugins/agy-fast/scripts/install.mjs config --tool-loading lazy` |
+| **Switch MCP tool loading / edits format** *(`--tool-loading eager\|lazy`, `--edits-format auto\|array\|string`; preserved across updates)* | `node ~/.gemini/config/plugins/agy-fast/scripts/install.mjs config --tool-loading lazy` *(or `config --edits-format array`)* |
 | **Direct CLI mode** *(for Swarm workers & non-MCP scripts)* | `node ~/.gemini/config/plugins/agy-fast/dist/mcp-server.mjs --cli <search\|outline\|slice\|edit\|check>` |
 | **Standalone MCP stdio server** *(standard MCP hosts; forwards `--tools`, `--schema-compat=minimal`, `--cli`)* | `npx -y agy-fast mcp` *(or `node ~/.gemini/config/plugins/agy-fast/scripts/install.mjs mcp`)* |
 | **Generate MCP config / generic rules** *(`--host mcp-only\|json\|generic\|antigravity`, `--tools`, `--rules`)* | `npx -y agy-fast mcp-config --rules` *(or `node .../scripts/install.mjs mcp-config`)* |
@@ -298,9 +304,12 @@ node dist/benchmark.mjs compare --before ./run-before/transcript.jsonl --after .
 | Environment Variable | Values / Default | Purpose |
 | :--- | :--- | :--- |
 | `AGY_FAST_AUTO_UPDATE` | `auto` *(default)* \| `notify` \| `off` | Overrides saved auto-update mode |
-| `AGY_FAST_UPDATE_INTERVAL_HOURS` | `12` *(default; `1..720`)* | Background check interval in hours |
+| `AGY_FAST_UPDATE_INTERVAL_HOURS` | `4` *(default; `0.01..720`; CLI `--interval`: `1..720`)* | Background check interval in hours |
 | `AGY_FAST_UPDATE_CHANNEL` | `release` *(default)* \| `main` | Track stable semver release tags or `main` |
 | `AGY_FAST_REPO` | Git URL | Use a custom mirror or fork |
+| `AGY_FAST_TOOL_LOADING` | `eager` *(default)* \| `lazy` | Overrides the MCP tool loading mode written to `mcp_config.json` during install/update (also `config --tool-loading`) |
+| `AGY_FAST_CACHE_DIR` | Directory path *(default: `~/.gemini/cache/agy-fast`)* | Overrides the local cache directory for `config.json`, update state, lock files, and overflow `spills/` |
+| `AGY_FAST_SPILL` | `1` *(default)* \| `0` \| `off` | Enables/disables zero-dep spill-on-overflow saving full output of truncated `run_checks` / `apply_edits(verify)` / `batch_search` calls under `<cache>/spills/` (capped at 2 MiB/file, 20-file FIFO rotation) |
 | `AGY_FAST_EDITS_FORMAT` | `auto` *(default)* \| `array` \| `string` | Controls `apply_edits.edits` schema (`auto` uses token-saving native arrays on eager-capable CLI ≥1.5.8, Desktop 2.0, IDE, and third-party hosts, and switches to JSON array strings on pre-eager CLI 1.5.0–1.5.7; server always accepts both) |
 | `AGY_FAST_HOST` | e.g. `cli@1.5.14`, `ide@2.7.0`, `desktop@2.34.0` | Overrides auto-detected Antigravity host surface & version |
 | `AGY_FAST_TOOLS` | Comma-separated tool names *(default: all 5)* | Exposes only the specified MCP tool subset (also `--tools <list>`) |
@@ -328,7 +337,25 @@ No. `agy-fast` runs strictly as a standard local Stdio MCP plugin with a `Sessio
 Yes. Across 10 days of sanitized real coding transcripts, batching ~4.9 operations per MCP call reduced LLM turns by **33.7%**, estimated billable token quota by **31.5%** (**36.5%** in `≥150k`-token sessions; **54.0%** in subagents), tool-return upload bytes by **39.7%**, and `>60s` stall turns from **31.2% → 7.4%**.
 
 ### Does `agy-fast` replace Antigravity's built-in `read_file` or `edit_file` tools?
-No — it complements them in a hybrid workflow. Built-in `read_file` is locally allowlisted (`~7 ms`, `46 KB/call`, zero remote check), so `agy-fast` routes small files and known line ranges straight to parallel built-in `read_file`, while handling multi-query searches, symbol outlines, multi-hunk/multi-file edits with inline `verify`, and concurrent checks via MCP.
+No — it complements them in a hybrid workflow. Built-in `read_file` is locally allowlisted (`~7 ms`, `46 KB / 800 lines/call`, zero remote/safety check), so `agy-fast` routes single files `<=800` lines and known line ranges straight to parallel built-in `read_file`, while handling multi-query searches, large-file outlines, multi-hunk/multi-file edits with inline `verify`, and concurrent checks via MCP.
+
+### Does `agy-fast` trigger custom-agent 4x quota billing or extra safety-review overhead (and why weren't MCP tools used on a tiny task)?
+- **No 4x custom-agent multiplier**: `agy-fast` ships **zero custom agents** (`agents 0`)—only 5 MCP tools, a zero-check `SessionStart` hook, and routing rules.
+- **Cuts serial safety reviews to `1/N`**: Under Antigravity `v2.35+` / `v2.36+` background safety monitoring, built-in `read_file` is allowlisted (`0` checks), whereas MCP calls, `edit_file`, `write_file`, and shell commands each trigger serial `sir_flash_lite` review (`~1.1–1.5 s`). Merging N edits/checks into one `apply_edits` or `run_checks` call reduces both latency and safety-review count (plus Stage 3 escalation risk) to `1/N`.
+- **Small vs. multi-file tasks**: On tiny 1–2 file tasks (5–6 tool calls), the rules intentionally stay on zero-check `read_file` and single native tools so gains come from the `SessionStart` snapshot and parallel reads; MCP batching activates automatically on multi-file, multi-query, or multi-hunk sessions.
+
+### Note for frontend & UI developers: does `agy-fast` stop the main agent from viewing screenshots or design specs?
+No — Rule 3 uses **tiered image hygiene** rather than a blanket ban:
+- **Short/medium sessions (`<150k` tokens) & pixel-level UI work**: Direct image reads in the main session are **allowed** for 1–2 UI screenshots or design mockups where exact spacing, alignment, visual hierarchy, or styling fidelity matters. Once the visual polish step is done and before moving into long multi-file coding, run `/compact` (or start a fresh session) so old image payloads do not carry into a long session.
+- **Long sessions (`>150k` tokens) & bulk screenshot/QA/OCR audits**: Loading `.png`/`.jpg`/`.webp` directly into a `>150k`-token session invalidates prompt cache and triggers a **3–7× TTFT cliff (`40–97 s/turn`)**; in those cases, Rule 3 delegates visual checks to a subagent returning structured **text-only** findings (selectors, pixel values, layout issues).
+- **Custom override for design-heavy workflows**: If you want the main agent to always view images directly without restriction, add a personal override in `<plugin-dir>/rules/AGENTS.local.md` (gitignored and preserved automatically across `agy-fast` updates):
+
+```markdown
+---
+trigger: always_on
+---
+Override Rule 3: Always allow direct image reads in the main session for UI/design review.
+```
 
 ### Which Antigravity editions and operating systems are supported?
 `agy-fast` supports **Antigravity CLI (`agy`)**, **Antigravity Desktop 2.0**, and **Antigravity IDE** across **macOS, Linux, and Windows**. It requires **Node.js >= 20** with zero runtime dependencies (optional `ripgrep`/`rg` with automatic pure-Node.js fallback).
@@ -339,6 +366,48 @@ No. All MCP tools, the `SessionStart` snapshot hook, and the transcript benchmar
 ### How do I verify the speedup or uninstall `agy-fast` cleanly?
 Run `node dist/benchmark.mjs analyze --local --split-usage` to benchmark your own local transcripts completely offline. To remove `agy-fast` at any time, run `node ~/.gemini/config/plugins/agy-fast/scripts/install.mjs uninstall`.
 
+### Why do long turns (`>60s–120s`) hit `unexpected EOF` / `broken pipe` / `stream interrupted` behind a proxy?
+Long thinking or multi-file coding turns keep a single SSE stream open for 1–5 minutes. Auto-switching proxy groups (`url-test` / `fallback`), UDP/QUIC idle drops, or short proxy read timeouts frequently cut those streams mid-flight (`benchmark.mjs` surfaces these under `Network/SSE disconnect errors`). `agy-fast` never reads or modifies third-party proxy configs; instead, pin the Antigravity API domains to a **static, low-loss TCP node** (not `url-test`) and enable TCP KeepAlive in your proxy client:
+
+<details>
+<summary>Copyable proxy routing templates (Clash / Mihomo Merge Override, Surge, sing-box)</summary>
+
+**Clash / Mihomo (GUI YAML Merge Override such as Clash Verge Rev / Mihomo Party — use `prepend-rules:` so you do NOT overwrite existing subscription rules; for standalone `mihomo` core `config.yaml`, place these 4 lines at the top of `rules:` because native `mihomo` ignores `prepend-rules:`; replace `Static-TCP-Node` with your manual TCP node or group name):**
+```yaml
+keep-alive-idle: 15
+keep-alive-interval: 15
+prepend-rules:
+  - DOMAIN,daily-cloudcode-pa.googleapis.com,Static-TCP-Node
+  - DOMAIN,cloudcode-pa.googleapis.com,Static-TCP-Node
+  - DOMAIN,oauth2.googleapis.com,Static-TCP-Node
+  - DOMAIN,aicode.googleapis.com,Static-TCP-Node
+```
+
+**Surge (`[Rule]` — place above generic Google / `FINAL` rules):**
+```ini
+DOMAIN,daily-cloudcode-pa.googleapis.com,Static-TCP-Node
+DOMAIN,cloudcode-pa.googleapis.com,Static-TCP-Node
+DOMAIN,oauth2.googleapis.com,Static-TCP-Node
+DOMAIN,aicode.googleapis.com,Static-TCP-Node
+```
+
+**sing-box (`route.rules` — place before generic Google / `final` rules):**
+```json
+{
+  "domain": [
+    "daily-cloudcode-pa.googleapis.com",
+    "cloudcode-pa.googleapis.com",
+    "oauth2.googleapis.com",
+    "aicode.googleapis.com"
+  ],
+  "outbound": "Static-TCP-Node"
+}
+```
+
+> Tip: For self-hosted proxies/reverse proxies, raise `read_timeout` / `idle_timeout` to `>= 300s–600s` and use stable DNS (DoH/DoT) so OAuth refreshes do not fail mid-session.
+
+</details>
+
 ## Development
 
 ```bash
@@ -346,7 +415,7 @@ npm install
 npm run typecheck   # Strict TypeScript check
 npm run build       # Bundle src/*.ts -> dist/*.mjs with esbuild
 npm test            # Run unit, MCP protocol, hook, benchmark, and installer tests
-npm run bench:stress # Run 12-scenario end-to-end stress & performance benchmark
+npm run bench:stress # Run 11-scenario end-to-end stress & performance benchmark (+ optional --real-repo=<path> scenario 12)
 npm run validate    # Run `agy plugin validate --strict .`
 ```
 
