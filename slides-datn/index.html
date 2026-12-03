@@ -29,7 +29,7 @@
             Xây dựng nền tảng AI hỗ trợ nghiên cứu và viết bài báo khoa học VinUni dựa trên Agentic RAG, truy xuất tri thức học thuật và kiểm chứng trích dẫn
           </h1>
           <p class="cover-subtitle">
-            VeriScholar — Kiến trúc Chunking, Hybrid Search (RRF) &amp; Agentic RAG đa nhánh công cụ
+            VeriScholar — Kiến trúc Advanced RAG, GraphRAG &amp; Agentic RAG đa công cụ
           </p>
         </div>
 
@@ -70,12 +70,12 @@
             </div>
             <div class="agenda-row">
               <div class="agenda-num">2</div>
-              <p class="content-line level-1">Cơ sở lý thuyết: Truy xuất lai (<span class="kw">Hybrid Search</span>) và kiến trúc <span class="kw-amber">Agentic RAG</span></p>
+              <p class="content-line level-1">Cơ sở lý thuyết: <span class="kw">Advanced RAG</span>, <span class="kw-teal">GraphRAG</span> và kiến trúc <span class="kw-amber">Agentic RAG</span></p>
               <span class="agenda-time">3 phút</span>
             </div>
             <div class="agenda-row">
               <div class="agenda-num">3</div>
-              <p class="content-line level-1">Kiến trúc hệ thống AI: Lập chỉ mục kép, truy xuất lai, tác nhân và tự kiểm chứng</p>
+              <p class="content-line level-1">Kiến trúc AI VeriScholar: Lập chỉ mục kép, Advanced RAG, Agentic RAG &amp; GraphRAG</p>
               <span class="agenda-time">6 phút</span>
             </div>
             <div class="agenda-row">
@@ -162,19 +162,19 @@
             <div class="info-card teal">
               <h3 class="card-heading">1. Đọc sâu PDF</h3>
               <p class="content-line level-2">
-                Giải phẫu nội dung &amp; đối soát gốc.
+                <span class="kw-teal">Advanced RAG</span> &amp; đối soát gốc.
               </p>
             </div>
             <div class="info-card">
               <h3 class="card-heading">2. Đồ thị Tri thức</h3>
               <p class="content-line level-2">
-                Liên kết tri thức nhiều bài báo.
+                <span class="kw">GraphRAG</span> liên kết nhiều bài báo.
               </p>
             </div>
             <div class="info-card amber">
               <h3 class="card-heading">3. Soạn thảo LaTeX</h3>
               <p class="content-line level-2">
-                Viết bài &amp; tự sửa lỗi biên dịch.
+                <span class="kw-amber">Agentic RAG</span> tự sửa lỗi biên dịch.
               </p>
             </div>
           </div>
@@ -201,15 +201,15 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Cơ sở lý thuyết (1): Hạn chế của Naive RAG và vai trò Hybrid Search</h2>
+        <h2 class="slide-title">Cơ sở lý thuyết (1): Từ Naive RAG đến Advanced RAG</h2>
 
         <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              <span class="story-tag problem">Vấn đề</span>Truy xuất chỉ dựa trên vector ngữ nghĩa (<span class="kw">Dense</span>) dễ bỏ sót tên mô hình, ký hiệu toán học và thuật ngữ chuyên biệt.
+              <span class="story-tag problem">Vấn đề</span><strong>Naive RAG</strong> chỉ tìm bằng vector ngữ nghĩa (<span class="kw">Dense</span>), dễ bỏ sót tên mô hình, ký hiệu toán và thuật ngữ chuyên biệt.
             </li>
             <li class="bullet-item content-line level-1">
-              <span class="story-tag solution">Giải pháp</span><span class="kw-teal">Hybrid Search</span> kết hợp ngữ nghĩa (<span class="kw">Vector</span>) với khớp từ khóa (<span class="kw-teal">BM25</span>) qua thuật toán hợp nhất thứ hạng <span class="kw">RRF</span>.
+              <span class="story-tag solution">Giải pháp</span><span class="kw-teal">Advanced RAG</span> kết hợp <span class="kw">Hybrid Search</span> (Vector + BM25 qua <span class="kw">RRF</span>) và <span class="kw-amber">Reranking</span> để tối ưu độ chính xác.
             </li>
           </ul>
 
@@ -240,15 +240,15 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Cơ sở lý thuyết (2): Từ Static RAG tuyến tính đến Agentic RAG</h2>
+        <h2 class="slide-title">Cơ sở lý thuyết (2): GraphRAG và Agentic RAG cho suy luận đa bước</h2>
 
         <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              <span class="story-tag problem">Vấn đề</span><strong>Static RAG</strong> chỉ thực hiện một lượt truy xuất cố định — thiếu khả năng thích ứng khi câu hỏi phức tạp hoặc thiếu dữ liệu nội bộ.
+              <span class="story-tag problem">Vấn đề</span><strong>Static RAG</strong> tuyến tính không liên kết được tri thức xuyên nhiều bài báo và không tự điều chỉnh khi thiếu dữ kiện.
             </li>
             <li class="bullet-item content-line level-1">
-              <span class="story-tag solution">Giải pháp</span><span class="kw-amber">Agentic RAG</span> vận hành vòng lặp <span class="kw-amber">ReAct</span> để tự lập kế hoạch, điều phối công cụ và kiểm chứng ngữ cảnh trước khi trả lời.
+              <span class="story-tag solution">Giải pháp</span>Kết hợp <span class="kw-teal">GraphRAG</span> (đồ thị thực thể liên bài) với <span class="kw-amber">Agentic RAG</span> (<span class="kw-amber">ReAct</span>) tự lập kế hoạch và chọn công cụ.
             </li>
           </ul>
 
@@ -360,7 +360,7 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Pha 2A: Truy xuất lai (Hybrid Search), Hợp nhất RRF &amp; Reranking</h2>
+        <h2 class="slide-title">Pha 2A: Advanced RAG — Hybrid Search, RRF &amp; Reranking</h2>
 
         <div class="slide-body">
           <ul class="bullet-stack">
@@ -400,7 +400,7 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Pha 2B: Điều phối tác nhân Agentic RAG &amp; 4 nhóm công cụ</h2>
+        <h2 class="slide-title">Pha 2B: Agentic RAG — Điều phối tác nhân &amp; 4 nhóm công cụ</h2>
 
         <div class="slide-body">
           <ul class="bullet-stack">
@@ -440,15 +440,15 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Tầng kiểm chứng ngữ cảnh (Self-Reflection) &amp; Đối soát trích dẫn</h2>
+        <h2 class="slide-title">GraphRAG, Tự kiểm chứng (Self-Reflection) &amp; Đối soát trích dẫn</h2>
 
         <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              <span class="story-tag problem">Bài toán</span>Khi ngữ cảnh truy xuất chưa đủ căn cứ khoa học, mô hình ngôn ngữ dễ tự suy diễn thông tin ngoài tài liệu.
+              <span class="story-tag problem">Bài toán</span>Truy vấn liên bài đòi hỏi ngữ cảnh đồ thị thực thể và cơ chế ngăn mô hình suy diễn khi bằng chứng chưa đủ.
             </li>
             <li class="bullet-item content-line level-1">
-              <span class="story-tag solution">Cơ chế</span>Tầng <span class="kw-amber">Self-Reflection</span> đánh giá bằng chứng: chưa đạt sẽ lặp lại truy xuất bổ sung; đạt ngưỡng mới sinh câu trả lời gắn <span class="kw-teal">[Cite:N]</span>.
+              <span class="story-tag solution">Cơ chế</span>Kết hợp <span class="kw-teal">GraphRAG</span> với tầng <span class="kw-amber">Self-Reflection</span>: thiếu dữ kiện sẽ truy xuất bổ sung; đạt ngưỡng mới gắn <span class="kw-teal">[Cite:N]</span>.
             </li>
           </ul>
 
@@ -596,10 +596,10 @@
               <h3 class="card-heading">Kết quả đạt được</h3>
               <ul class="bullet-stack">
                 <li class="bullet-item content-line level-2">
-                  Hợp nhất đọc PDF, đồ thị tri thức và soạn LaTeX.
+                  Tích hợp <span class="kw-teal">Advanced RAG</span>, <span class="kw">GraphRAG</span> và <span class="kw-amber">Agentic RAG</span>.
                 </li>
                 <li class="bullet-item content-line level-2">
-                  <span class="kw-teal">Hybrid Search</span> đạt <span class="kw-teal">94.44%</span> Recall@5, <span class="kw-teal">97.75%</span> bám nguồn.
+                  Đạt <span class="kw-teal">94.44%</span> Recall@5 và <span class="kw-teal">97.75%</span> độ bám sát nguồn.
                 </li>
               </ul>
             </div>
