@@ -156,7 +156,7 @@ const probeScript = `
         });
 
         let totalVisualLines = 0;
-        slide.querySelectorAll(".content-line").forEach((el) => {
+        slide.querySelectorAll(".content-line, .card-heading").forEach((el) => {
           const cs = getComputedStyle(el);
           const fsPx = parseFloat(cs.fontSize) || 32;
           const lhPx = parseFloat(cs.lineHeight) || fsPx * 1.35;

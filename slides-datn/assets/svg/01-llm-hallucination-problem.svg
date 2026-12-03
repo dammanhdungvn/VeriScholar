@@ -1,52 +1,70 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 620" width="1500" height="620">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 580" width="1500" height="580">
   
   <defs>
     <style>
-      .t-h { font-family: 'Inter', system-ui, sans-serif; font-weight: 700; fill: #0F294A; }
-      .t-b { font-family: 'Inter', system-ui, sans-serif; font-weight: 600; fill: #1E293B; }
-      .t-s { font-family: 'Inter', system-ui, sans-serif; font-weight: 500; fill: #475569; }
-      .t-tag { font-family: 'Inter', system-ui, sans-serif; font-weight: 700; font-size: 18px; letter-spacing: 0.04em; }
+      .t-h { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 700; fill: #0F172A; }
+      .t-b { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 600; fill: #1E293B; }
+      .t-s { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 500; fill: #475569; }
+      .t-code { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; fill: #0F172A; }
+      .t-tag { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 700; font-size: 19px; letter-spacing: 0.04em; }
+      .box { fill: #F1F5F9; stroke: #475569; stroke-width: 2.6; rx: 6; }
+      .box-core { fill: #F9D6D5; stroke: #475569; stroke-width: 3; rx: 6; }
+      .box-blue { fill: #EFF6FF; stroke: #2563EB; stroke-width: 2.6; rx: 6; }
+      .box-teal { fill: #F0FDFA; stroke: #0D9488; stroke-width: 2.6; rx: 6; }
+      .box-amber { fill: #FFFBEB; stroke: #D97706; stroke-width: 2.6; rx: 6; }
+      .box-green { fill: #ECFDF5; stroke: #059669; stroke-width: 2.8; rx: 6; }
+      .line-solid { stroke: #475569; stroke-width: 3.2; fill: none; }
+      .line-dash { stroke: #94A3B8; stroke-width: 2.8; stroke-dasharray: 9 7; fill: none; }
+      .line-blue { stroke: #2563EB; stroke-width: 3.4; fill: none; }
+      .line-teal { stroke: #0D9488; stroke-width: 3.4; fill: none; }
+      .line-amber { stroke: #D97706; stroke-width: 3.4; fill: none; }
     </style>
-    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    <marker id="arr-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#475569"/>
     </marker>
-    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#DC2626"/>
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#94A3B8"/>
     </marker>
-    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0D9488"/>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#2563EB"/>
     </marker>
-    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#D97706"/>
     </marker>
   </defs>
 
-  <rect width="1500" height="620" rx="20" fill="#F8FAFC"/>
-  <rect x="36" y="36" width="1428" height="248" rx="18" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="2.5"/>
-  <text x="68" y="84" class="t-tag" fill="#DC2626">VANILLA LLM (NO RETRIEVAL GROUNDING)</text>
-  <rect x="68" y="114" width="320" height="130" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
-  <text x="228" y="168" text-anchor="middle" class="t-h" font-size="26">Academic Query</text>
-  <text x="228" y="206" text-anchor="middle" class="t-s" font-size="21">Specific paper metric?</text>
-  <line x1="392" y1="179" x2="540" y2="179" stroke="#DC2626" stroke-width="4" marker-end="url(#arr-red)"/>
-  <rect x="552" y="114" width="360" height="130" rx="14" fill="#FFFFFF" stroke="#F87171" stroke-width="2.5"/>
-  <text x="732" y="168" text-anchor="middle" class="t-h" font-size="26">Parametric Memory</text>
-  <text x="732" y="206" text-anchor="middle" class="t-s" font-size="21">Frozen weights · Cutoff</text>
-  <line x1="916" y1="179" x2="1064" y2="179" stroke="#DC2626" stroke-width="4" marker-end="url(#arr-red)"/>
-  <rect x="1076" y="114" width="356" height="130" rx="14" fill="#FEE2E2" stroke="#DC2626" stroke-width="2.5"/>
-  <text x="1254" y="166" text-anchor="middle" class="t-h" font-size="26" fill="#991B1B">Hallucination Risk</text>
-  <text x="1254" y="206" text-anchor="middle" class="t-s" font-size="21" fill="#7F1D1D">Fake citations · Wrong numbers</text>
+  <rect width="1500" height="580" rx="16" fill="#FFFFFF"/>
+  <rect x="30" y="28" width="1440" height="240" rx="14" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="2.5"/>
+  <text x="62" y="74" class="t-tag" fill="#DC2626">VANILLA LLM (NO RETRIEVAL GROUNDING)</text>
+  <rect x="62" y="102" width="320" height="130" rx="8" fill="#FFFFFF" stroke="#64748B" stroke-width="2.4"/>
+  <text data-node-label="" x="222" y="158" text-anchor="middle" class="t-h" font-size="27">Academic Query</text>
+  <text x="222" y="196" text-anchor="middle" class="t-s" font-size="21">Specific paper metric?</text>
+  <line x1="386" y1="167" x2="536" y2="167" stroke="#DC2626" stroke-width="4" marker-end="url(#arr-red)"/>
+  <rect x="548" y="102" width="364" height="130" rx="8" fill="#FFFFFF" stroke="#EF4444" stroke-width="2.6"/>
+  <text data-node-label="" x="730" y="158" text-anchor="middle" class="t-h" font-size="27">Parametric Memory</text>
+  <text x="730" y="196" text-anchor="middle" class="t-s" font-size="21">Frozen weights · Cutoff</text>
+  <line x1="916" y1="167" x2="1066" y2="167" stroke="#DC2626" stroke-width="4" marker-end="url(#arr-red)"/>
+  <rect x="1078" y="102" width="360" height="130" rx="8" fill="#FEE2E2" stroke="#DC2626" stroke-width="2.8"/>
+  <text data-node-label="" x="1258" y="158" text-anchor="middle" class="t-h" font-size="27" fill="#991B1B">Hallucination Risk</text>
+  <text x="1258" y="196" text-anchor="middle" class="t-s" font-size="21" fill="#7F1D1D">Fake citations · Wrong numbers</text>
 
-  <rect x="36" y="328" width="1428" height="256" rx="18" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="2.5"/>
-  <text x="68" y="376" class="t-tag" fill="#047857">AGENTIC RAG WITH CITATION GROUNDING</text>
-  <rect x="68" y="408" width="280" height="134" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
-  <text x="208" y="464" text-anchor="middle" class="t-h" font-size="25">Academic Query</text>
-  <text x="208" y="502" text-anchor="middle" class="t-s" font-size="20">Intent + Keywords</text>
-  <line x1="352" y1="475" x2="462" y2="475" stroke="#0D9488" stroke-width="4" marker-end="url(#arr-teal)"/>
-  <rect x="474" y="408" width="430" height="134" rx="14" fill="#FFFFFF" stroke="#0D9488" stroke-width="2.5"/>
-  <text x="689" y="464" text-anchor="middle" class="t-h" font-size="25">Hybrid Retrieval + Agent</text>
-  <text x="689" y="502" text-anchor="middle" class="t-s" font-size="20">Chunking · Dense + BM25 · Tools</text>
-  <line x1="908" y1="475" x2="1024" y2="475" stroke="#0D9488" stroke-width="4" marker-end="url(#arr-teal)"/>
-  <rect x="1036" y="408" width="396" height="134" rx="14" fill="#D1FAE5" stroke="#059669" stroke-width="2.5"/>
-  <text x="1234" y="464" text-anchor="middle" class="t-h" font-size="25" fill="#065F46">Verified Response</text>
-  <text x="1234" y="502" text-anchor="middle" class="t-s" font-size="20" fill="#064E3B">Evidence-locked + [Cite:N]</text>
+  <rect x="30" y="308" width="1440" height="244" rx="14" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="2.5"/>
+  <text x="62" y="354" class="t-tag" fill="#047857">AGENTIC RAG WITH VERIFIED CONTEXT</text>
+  <rect x="62" y="384" width="290" height="132" rx="8" fill="#FFFFFF" stroke="#64748B" stroke-width="2.4"/>
+  <text data-node-label="" x="207" y="440" text-anchor="middle" class="t-h" font-size="26">Academic Query</text>
+  <text x="207" y="478" text-anchor="middle" class="t-s" font-size="21">Intent + Keywords</text>
+  <line x1="356" y1="450" x2="466" y2="450" stroke="#0D9488" stroke-width="4" marker-end="url(#arr-teal)"/>
+  <rect x="478" y="384" width="440" height="132" rx="8" fill="#FFFFFF" stroke="#0D9488" stroke-width="2.8"/>
+  <text data-node-label="" x="698" y="440" text-anchor="middle" class="t-h" font-size="26">Hybrid Retrieval + Agent</text>
+  <text x="698" y="478" text-anchor="middle" class="t-s" font-size="21">Chunking · Dense + BM25 · Tools</text>
+  <line x1="922" y1="450" x2="1032" y2="450" stroke="#0D9488" stroke-width="4" marker-end="url(#arr-teal)"/>
+  <rect x="1044" y="384" width="394" height="132" rx="8" fill="#D1FAE5" stroke="#059669" stroke-width="2.8"/>
+  <text data-node-label="" x="1241" y="440" text-anchor="middle" class="t-h" font-size="26" fill="#065F46">Verified Response</text>
+  <text x="1241" y="478" text-anchor="middle" class="t-s" font-size="21" fill="#064E3B">Evidence-locked + [Cite:N]</text>
 </svg>

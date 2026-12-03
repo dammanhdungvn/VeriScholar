@@ -5,6 +5,7 @@
   var statusEl = document.getElementById("deck-status");
   var timerEl = document.getElementById("deck-timer");
   var gridOverlay = document.getElementById("slide-grid-overlay");
+  var backupOverlay = document.getElementById("qa-backup-overlay");
   var gridContainer = document.getElementById("grid-cards");
   var currentIndex = 0;
   var remainingSeconds = 15 * 60;
@@ -98,7 +99,15 @@
   function toggleGrid(forceState) {
     if (!gridOverlay) return;
     var nextOpen = typeof forceState === "boolean" ? forceState : !gridOverlay.classList.contains("open");
+    if (nextOpen && backupOverlay) backupOverlay.classList.remove("open");
     gridOverlay.classList.toggle("open", nextOpen);
+  }
+
+  function toggleBackup(forceState) {
+    if (!backupOverlay) return;
+    var nextOpen = typeof forceState === "boolean" ? forceState : !backupOverlay.classList.contains("open");
+    if (nextOpen && gridOverlay) gridOverlay.classList.remove("open");
+    backupOverlay.classList.toggle("open", nextOpen);
   }
 
   function toggleTimer() {
@@ -134,6 +143,27 @@
 
   document.addEventListener("keydown", function (ev) {
     if (ev.target && /INPUT|TEXTAREA|SELECT/.test(ev.target.tagName)) return;
+    var isGridOpen = gridOverlay && gridOverlay.classList.contains("open");
+    var isBackupOpen = backupOverlay && backupOverlay.classList.contains("open");
+    if (isGridOpen || isBackupOpen) {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        toggleGrid(false);
+        toggleBackup(false);
+      } else if (isGridOpen && (ev.key === "g" || ev.key === "G")) {
+        ev.preventDefault();
+        toggleGrid(false);
+      } else if (isBackupOpen && (ev.key === "b" || ev.key === "B")) {
+        ev.preventDefault();
+        toggleBackup(false);
+      }
+      return;
+    }
+    var onInteractiveCtrl =
+      ev.target && ev.target.closest && ev.target.closest("button, a");
+    if (onInteractiveCtrl && (ev.key === " " || ev.key === "Enter")) {
+      return;
+    }
     if (ev.key === "ArrowRight" || ev.key === " " || ev.key === "PageDown") {
       ev.preventDefault();
       next();
@@ -149,9 +179,9 @@
     } else if (ev.key === "g" || ev.key === "G") {
       ev.preventDefault();
       toggleGrid();
-    } else if (ev.key === "Escape" && gridOverlay && gridOverlay.classList.contains("open")) {
+    } else if (ev.key === "b" || ev.key === "B") {
       ev.preventDefault();
-      toggleGrid(false);
+      toggleBackup();
     } else if (ev.key === "t" || ev.key === "T") {
       ev.preventDefault();
       toggleTimer();
@@ -167,6 +197,7 @@
       if (action === "prev") prev();
       else if (action === "next") next();
       else if (action === "grid") toggleGrid();
+      else if (action === "backup") toggleBackup();
       else if (action === "timer") toggleTimer();
       else if (action === "fullscreen") toggleFullscreen();
       else if (action === "print") printDeck();
@@ -187,6 +218,7 @@
     prev: prev,
     goTo: goTo,
     toggleGrid: toggleGrid,
+    toggleBackup: toggleBackup,
     toggleTimer: toggleTimer,
     toggleFullscreen: toggleFullscreen,
     printDeck: printDeck,

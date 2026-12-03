@@ -6247,19 +6247,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
         <!-- Data Stages -->
         <rect data-graph-role="structural-frame" data-composition-frame-kind="stage" data-composition-frame-id="0" x="16" y="46" width="168" height="392" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="100" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">01 / 1. Input</text>
+        <text x="100" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">01 / Input</text>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="stage" data-composition-frame-id="1" x="231" y="46" width="168" height="392" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="315" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">02 / 2. Preprocess</text>
+        <text x="315" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">02 / Preprocess</text>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="stage" data-composition-frame-id="2" x="446" y="46" width="168" height="392" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="530" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">03 / 3. Chunking</text>
+        <text x="530" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">03 / Chunking</text>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="stage" data-composition-frame-id="3" x="661" y="46" width="168" height="392" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="745" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">04 / 4. Dual Encoding</text>
+        <text x="745" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">04 / Dual Encoding</text>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="stage" data-composition-frame-id="4" x="876" y="46" width="168" height="392" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="960" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">05 / 5. Knowledge Store</text>
+        <text x="960" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">05 / Knowledge Store</text>
 
         <!-- Flow paths -->
         <path data-edge-from="raw_docs" data-edge-to="cleaner" data-edge-label="raw text" data-edge-key="0" data-edge-id="f1" data-composition-points="156,271;259,271" d="M 156 271 L 259 271" class="a-emphasis" data-animate="edge" style="--step:0" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
@@ -6270,8 +6270,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <path data-edge-from="bm25_tok" data-edge-to="kw_index" data-edge-label="sparse terms" data-edge-key="5" data-edge-id="f6" data-composition-points="801,385;904,385" d="M 801 385 L 904 385" class="a-default" data-animate="edge" style="--step:5" stroke-width="1.4" marker-end="url(#arrowhead)"/>
 
         <!-- Nodes -->
-        <g id="node-raw_docs" data-node-id="raw_docs" data-node-label="Documents" tabindex="0" role="button" aria-label="Focus Documents, Research corpus, 01 / 1. Input" aria-pressed="false" data-node-kind="external" data-node-sublabel="Research corpus" data-node-tag="source" data-node-context="01 / 1. Input">
-          <title>Documents · Research corpus · 01 / 1. Input · source</title>
+        <g id="node-raw_docs" data-node-id="raw_docs" data-node-label="Documents" tabindex="0" role="button" aria-label="Focus Documents, Research corpus, 01 / Input" aria-pressed="false" data-node-kind="external" data-node-sublabel="Research corpus" data-node-tag="source" data-node-context="01 / Input">
+          <title>Documents · Research corpus · 01 / Input · source</title>
           <rect x="44" y="242" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="44" y="242" width="112" height="58" rx="6" class="c-external" data-animate="node" style="--step:0" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(50 248) scale(0.6875)">
@@ -6283,8 +6283,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="fine" x="100" y="289" class="t-external" font-size="7" text-anchor="middle">source</text>
         </g>
 
-        <g id="node-cleaner" data-node-id="cleaner" data-node-label="Text Cleaner" tabindex="0" role="button" aria-label="Focus Text Cleaner, Section &amp; metadata, 02 / 2. Preprocess" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="Section &amp; metadata" data-node-context="02 / 2. Preprocess">
-          <title>Text Cleaner · Section &amp; metadata · 02 / 2. Preprocess</title>
+        <g id="node-cleaner" data-node-id="cleaner" data-node-label="Text Cleaner" tabindex="0" role="button" aria-label="Focus Text Cleaner, Section &amp; metadata, 02 / Preprocess" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="Section &amp; metadata" data-node-context="02 / Preprocess">
+          <title>Text Cleaner · Section &amp; metadata · 02 / Preprocess</title>
           <rect x="259" y="242" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="259" y="242" width="112" height="58" rx="6" class="c-messagebus" data-animate="node" style="--step:1" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(265 248) scale(0.6875)">
@@ -6297,8 +6297,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <text data-detail="context" x="315" y="279" class="t-muted" font-size="7" text-anchor="middle">Section &amp; metadata</text>
         </g>
 
-        <g id="node-chunker" data-node-id="chunker" data-node-label="Chunking Engine" tabindex="0" role="button" aria-label="Focus Chunking Engine, Fixed window + overlap, 03 / 3. Chunking" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Fixed window + overlap" data-node-tag="context-aware" data-node-context="03 / 3. Chunking" data-emphasis="">
-          <title>Chunking Engine · Fixed window + overlap · 03 / 3. Chunking · context-aware</title>
+        <g id="node-chunker" data-node-id="chunker" data-node-label="Chunking Engine" tabindex="0" role="button" aria-label="Focus Chunking Engine, Fixed window + overlap, 03 / Chunking" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Fixed window + overlap" data-node-tag="context-aware" data-node-context="03 / Chunking" data-emphasis="">
+          <title>Chunking Engine · Fixed window + overlap · 03 / Chunking · context-aware</title>
           <rect x="474" y="242" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="474" y="242" width="112" height="58" rx="6" class="c-backend" data-animate="node" style="--step:2" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(480 243) scale(0.375)">
@@ -6309,8 +6309,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="fine" x="530" y="289" class="t-backend" font-size="7" text-anchor="middle">context-aware</text>
         </g>
 
-        <g id="node-embed_model" data-node-id="embed_model" data-node-label="Embedding Model" tabindex="0" role="button" aria-label="Focus Embedding Model, Dense vectors, 04 / 4. Dual Encoding" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Dense vectors" data-node-tag="semantic" data-node-context="04 / 4. Dual Encoding">
-          <title>Embedding Model · Dense vectors · 04 / 4. Dual Encoding · semantic</title>
+        <g id="node-embed_model" data-node-id="embed_model" data-node-label="Embedding Model" tabindex="0" role="button" aria-label="Focus Embedding Model, Dense vectors, 04 / Dual Encoding" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Dense vectors" data-node-tag="semantic" data-node-context="04 / Dual Encoding">
+          <title>Embedding Model · Dense vectors · 04 / Dual Encoding · semantic</title>
           <rect x="689" y="128" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="689" y="128" width="112" height="58" rx="6" class="c-backend" data-animate="node" style="--step:3" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(695 129) scale(0.375)">
@@ -6321,8 +6321,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="fine" x="745" y="175" class="t-backend" font-size="7" text-anchor="middle">semantic</text>
         </g>
 
-        <g id="node-bm25_tok" data-node-id="bm25_tok" data-node-label="BM25 Tokenizer" tabindex="0" role="button" aria-label="Focus BM25 Tokenizer, Term frequencies, 04 / 4. Dual Encoding" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="Term frequencies" data-node-tag="lexical" data-node-context="04 / 4. Dual Encoding">
-          <title>BM25 Tokenizer · Term frequencies · 04 / 4. Dual Encoding · lexical</title>
+        <g id="node-bm25_tok" data-node-id="bm25_tok" data-node-label="BM25 Tokenizer" tabindex="0" role="button" aria-label="Focus BM25 Tokenizer, Term frequencies, 04 / Dual Encoding" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="Term frequencies" data-node-tag="lexical" data-node-context="04 / Dual Encoding">
+          <title>BM25 Tokenizer · Term frequencies · 04 / Dual Encoding · lexical</title>
           <rect x="689" y="356" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="689" y="356" width="112" height="58" rx="6" class="c-messagebus" data-animate="node" style="--step:4" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(695 362) scale(0.6875)">
@@ -6336,8 +6336,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="fine" x="745" y="403" class="t-messagebus" font-size="7" text-anchor="middle">lexical</text>
         </g>
 
-        <g id="node-vec_index" data-node-id="vec_index" data-node-label="Vector Index" tabindex="0" role="button" aria-label="Focus Vector Index, ANN similarity, 05 / 5. Knowledge Store" aria-pressed="false" data-node-kind="database" data-node-sublabel="ANN similarity" data-node-context="05 / 5. Knowledge Store">
-          <title>Vector Index · ANN similarity · 05 / 5. Knowledge Store</title>
+        <g id="node-vec_index" data-node-id="vec_index" data-node-label="Vector Index" tabindex="0" role="button" aria-label="Focus Vector Index, ANN similarity, 05 / Knowledge Store" aria-pressed="false" data-node-kind="database" data-node-sublabel="ANN similarity" data-node-context="05 / Knowledge Store">
+          <title>Vector Index · ANN similarity · 05 / Knowledge Store</title>
           <rect x="904" y="128" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="904" y="128" width="112" height="58" rx="6" class="c-database" data-animate="node" style="--step:5" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(910 134) scale(0.6875)">
@@ -6348,8 +6348,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <text data-detail="context" x="960" y="165" class="t-muted" font-size="7" text-anchor="middle">ANN similarity</text>
         </g>
 
-        <g id="node-kw_index" data-node-id="kw_index" data-node-label="Keyword Index" tabindex="0" role="button" aria-label="Focus Keyword Index, Inverted BM25, 05 / 5. Knowledge Store" aria-pressed="false" data-node-kind="database" data-node-sublabel="Inverted BM25" data-node-context="05 / 5. Knowledge Store">
-          <title>Keyword Index · Inverted BM25 · 05 / 5. Knowledge Store</title>
+        <g id="node-kw_index" data-node-id="kw_index" data-node-label="Keyword Index" tabindex="0" role="button" aria-label="Focus Keyword Index, Inverted BM25, 05 / Knowledge Store" aria-pressed="false" data-node-kind="database" data-node-sublabel="Inverted BM25" data-node-context="05 / Knowledge Store">
+          <title>Keyword Index · Inverted BM25 · 05 / Knowledge Store</title>
           <rect x="904" y="356" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="904" y="356" width="112" height="58" rx="6" class="c-database" data-animate="node" style="--step:6" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(910 362) scale(0.6875)">

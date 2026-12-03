@@ -159,22 +159,22 @@
           </p>
 
           <div class="pillar-grid-3" style="flex: 1; align-items: stretch;">
-            <div class="info-card">
-              <h3 class="card-heading">1. Hybrid Search</h3>
+            <div class="info-card teal">
+              <h3 class="card-heading">1. Chunking &amp; Index</h3>
               <p class="content-line level-2">
-                Dung hợp <span class="kw">Vector</span> và <span class="kw">BM25</span> qua <span class="kw">RRF</span> giữ trọn ngữ nghĩa &amp; thuật ngữ.
+                <span class="kw-teal">Overlap</span> + <span class="kw">Vector</span> &amp; <span class="kw-teal">BM25</span>.
+              </p>
+            </div>
+            <div class="info-card">
+              <h3 class="card-heading">2. Hybrid Search</h3>
+              <p class="content-line level-2">
+                Ghép <span class="kw">Semantic</span> + <span class="kw">BM25</span> qua <span class="kw">RRF</span>.
               </p>
             </div>
             <div class="info-card amber">
-              <h3 class="card-heading">2. Agentic RAG (ReAct)</h3>
+              <h3 class="card-heading">3. Agentic RAG</h3>
               <p class="content-line level-2">
-                Chủ động định tuyến kho nội bộ hoặc gọi <span class="kw-amber">Web Search</span> bên ngoài.
-              </p>
-            </div>
-            <div class="info-card teal">
-              <h3 class="card-heading">3. Citation Grounding</h3>
-              <p class="content-line level-2">
-                Tự thẩm định <span class="kw-teal">Self-Reflection</span> và gắn thẻ <span class="kw-teal">[Cite:N]</span> minh bạch.
+                <span class="kw-amber">ReAct</span> chọn Tools &amp; <span class="kw-teal">Self-Reflection</span>.
               </p>
             </div>
           </div>
@@ -282,20 +282,17 @@
 
         <h2 class="slide-title">Tổng quan Kiến trúc AI (2 Pha chuẩn)</h2>
 
-        <div class="slide-body-split">
+        <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              <span class="kw-teal">Offline Indexing:</span> Tách đoạn <span class="kw-teal">Chunking</span> và tạo chỉ mục kép cho tài liệu.
+              <span class="kw-teal">Offline Indexing:</span> Tách đoạn <span class="kw-teal">Chunking</span> và lập chỉ mục kép (<span class="kw">Vector</span> + <span class="kw-teal">BM25</span>).
             </li>
             <li class="bullet-item content-line level-1">
-              <span class="kw-amber">Online Agentic RAG:</span> Bộ định tuyến <span class="kw-amber">ReAct</span> điều phối các công cụ tìm kiếm.
-            </li>
-            <li class="bullet-item content-line level-2">
-              Tầng <span class="kw">Self-Reflection</span> thẩm định ngữ cảnh trước khi LLM sinh câu trả lời.
+              <span class="kw-amber">Online Agentic RAG:</span> Tác nhân <span class="kw-amber">ReAct</span> điều phối công cụ và kiểm chứng <span class="kw">Self-Reflection</span>.
             </li>
           </ul>
 
-          <div class="figure-box">
+          <div class="figure-box archify-h">
             <img src="assets/svg/04-overall-ai-architecture.svg" alt="Kiến trúc tổng thể Agentic Hybrid RAG" />
             <p class="fig-caption">Hình 4: Kiến trúc tổng thể hệ thống Agentic Hybrid RAG 2 pha</p>
           </div>
@@ -325,20 +322,17 @@
 
         <h2 class="slide-title">Pha 1: Quy trình Chunking &amp; Dual Indexing</h2>
 
-        <div class="slide-body-split">
+        <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              <span class="kw-teal">Chunking + Overlap:</span> Chia nhỏ văn bản có vùng gối đầu giữ liền mạch ý.
+              <span class="kw-teal">Chunking + Overlap:</span> Chia đoạn có gối đầu giữ liền mạch ngữ cảnh giữa các câu.
             </li>
             <li class="bullet-item content-line level-1">
-              <span class="kw">Embedding Model:</span> Ánh xạ mỗi đoạn thành vector dày đặc nắm bắt ngữ nghĩa.
-            </li>
-            <li class="bullet-item content-line level-2">
-              <span class="kw-teal">BM25 Tokenizer:</span> Lập chỉ mục nghịch đảo phục vụ đối sánh từ khóa chính xác.
+              <span class="kw">Dual Encoding:</span> Sinh song song vector ngữ nghĩa (<span class="kw">Embedding</span>) và chỉ mục từ khóa (<span class="kw-teal">BM25</span>).
             </li>
           </ul>
 
-          <div class="figure-box">
+          <div class="figure-box archify-h">
             <img src="assets/svg/05-chunking-indexing-pipeline.svg" alt="Quy trình Chunking và Dual Indexing" />
             <p class="fig-caption">Hình 5: Quy trình Chunking có chồng lấp và lập chỉ mục kép</p>
           </div>
@@ -368,20 +362,17 @@
 
         <h2 class="slide-title">Pha 2A: Quy trình Hybrid Search, RRF &amp; Reranking</h2>
 
-        <div class="slide-body-split">
+        <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              Chạy song song <span class="kw">Semantic Search</span> và <span class="kw-teal">BM25 Search</span> lấy tập ứng viên Top-K.
+              Truy vấn song song <span class="kw">Semantic Search</span> và <span class="kw-teal">BM25</span>, hợp nhất thứ hạng qua <span class="kw">RRF (k=60)</span>.
             </li>
             <li class="bullet-item content-line level-1">
-              <span class="kw">RRF Fusion (k=60):</span> Hợp nhất thứ hạng hai nhánh không cần chuẩn hóa thang điểm.
-            </li>
-            <li class="bullet-item content-line level-2">
-              <span class="kw-amber">Cross-Encoder Reranking:</span> Chấm điểm sâu từng cặp <em>(Query, Chunk)</em> chọn Top-N tốt nhất.
+              <span class="kw-amber">Cross-Encoder Reranking:</span> Tái xếp hạng sâu cặp <em>(Query, Chunk)</em> lọc nhiễu trước khi vào LLM.
             </li>
           </ul>
 
-          <div class="figure-box">
+          <div class="figure-box archify-h">
             <img src="assets/svg/06-hybrid-retrieval-rrf.svg" alt="Luồng Hybrid Search, RRF và Reranking" />
             <p class="fig-caption">Hình 6: Luồng truy xuất kết hợp Hybrid Search, RRF và Reranking</p>
           </div>
@@ -409,24 +400,21 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Pha 2B: Vòng lặp Agentic RAG &amp; Các nhánh công cụ ReAct</h2>
+        <h2 class="slide-title">Pha 2B: Kiến trúc Agentic RAG trong VeriScholar</h2>
 
-        <div class="slide-body-split">
+        <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              <span class="kw-teal">Nhánh 1 — Hybrid Search:</span> Tìm trong kho tài liệu nội bộ.
+              <span class="kw-amber">Agent</span> kết nối 4 trụ: <span class="kw">Memory</span>, <span class="kw-amber">Planning</span> (<em>Reflection, Chain of Thoughts</em>), <span class="kw-teal">Tools</span> và <span class="kw">Action</span>.
             </li>
             <li class="bullet-item content-line level-1">
-              <span class="kw">Nhánh 2 — Web Search:</span> Tra cứu bài báo ngoài khi thiếu dữ liệu.
-            </li>
-            <li class="bullet-item content-line level-2">
-              <span class="kw-amber">Nhánh 3 — Query Rewrite:</span> Chuẩn hóa câu hỏi thành từ khóa học thuật.
+              Bộ <span class="kw-teal">Tools</span> chuyên biệt: <code>HybridSearch()</code>, <code>GraphSearch()</code>, <code>ArXivSearch()</code>, <code>LatexCompiler()</code>.
             </li>
           </ul>
 
-          <div class="figure-box">
-            <img src="assets/svg/07-agentic-rag-react-branches.svg" alt="Vòng lặp Agentic RAG và 3 nhánh công cụ" />
-            <p class="fig-caption">Hình 7: Kiến trúc Agentic RAG mở rõ 3 nhánh công cụ trong vòng lặp ReAct</p>
+          <div class="figure-box archify-h">
+            <img src="assets/svg/07-agentic-rag-react-branches.svg" alt="Kiến trúc 4 trụ Agentic RAG của VeriScholar" />
+            <p class="fig-caption">Hình 7: Kiến trúc Agentic RAG trong VeriScholar — 4 trụ Memory, Planning, Tools &amp; Action (Lilian Weng, 2023)</p>
           </div>
         </div>
 
@@ -454,20 +442,17 @@
 
         <h2 class="slide-title">Kiểm chứng ngữ cảnh (Self-Reflection) &amp; Trích dẫn</h2>
 
-        <div class="slide-body-split">
+        <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              <span class="kw-amber">Relevance Grader:</span> Đánh giá các đoạn thu được có đủ trả lời câu hỏi hay chưa.
+              <span class="kw-amber">Relevance Grader:</span> Tự đánh giá bằng chứng — nếu thiếu sẽ vòng lại <span class="kw">Rewrite / Web Search</span>.
             </li>
             <li class="bullet-item content-line level-1">
-              Nếu thiếu bằng chứng: kích hoạt vòng lặp <span class="kw">Rewrite / External Search</span> bổ sung.
-            </li>
-            <li class="bullet-item content-line level-2">
-              Nếu đạt ngưỡng: LLM tổng hợp và gắn thẻ <span class="kw-teal">[Cite:N]</span> khớp từng mệnh đề.
+              Khi đủ ngữ cảnh tin cậy: LLM tổng hợp và gắn thẻ nguồn <span class="kw-teal">[Cite:N]</span> cho từng mệnh đề.
             </li>
           </ul>
 
-          <div class="figure-box">
+          <div class="figure-box archify-h">
             <img src="assets/svg/08-self-reflection-grounding.svg" alt="Self-Reflection và Citation Grounding" />
             <p class="fig-caption">Hình 8: Luồng tự đánh giá độ liên quan và sinh câu trả lời gắn trích dẫn</p>
           </div>
@@ -494,21 +479,21 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Kịch bản Demo trực tiếp luồng Agentic RAG</h2>
+        <h2 class="slide-title">Demo trực tiếp hệ thống VeriScholar (3 bước)</h2>
 
         <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              Kiểm chứng trực tiếp 3 nhánh kiến trúc trên <span class="kw">VeriScholar</span> (mô hình mặc định <span class="kw-teal">GPT-6 Luna</span>):
+              Chạy tay trực tiếp 3 nhánh kiến trúc trên <span class="kw">VeriScholar</span> (mô hình mặc định <span class="kw-teal">GPT-6 Luna</span>):
             </li>
             <li class="bullet-item content-line level-2">
-              Đi liền mạch từ truy xuất nội bộ (<span class="kw">Hybrid Search</span>) tại <code>/reading</code> sang tìm kiếm ngoài (<span class="kw-amber">arXiv Live</span>) tại <code>/graph</code>.
+              Từ <code>HybridSearch()</code> &amp; <em>Reflection</em> tại <code>/reading</code> sang <code>ArXivSearch()</code> fallback tại <code>/graph</code>.
             </li>
           </ul>
 
           <div class="figure-box compact-h">
             <img src="assets/svg/09-live-demo-walkthrough.svg" alt="Kịch bản 3 bước Demo trực tiếp" />
-            <p class="fig-caption">Hình 9: Kịch bản 3 bước kiểm chứng luồng Hybrid Search, ReAct và External Search khi Demo</p>
+            <p class="fig-caption">Hình 9: Kịch bản 3 bước Demo trực tiếp luồng Hybrid Search, Reflection và ArXivSearch()</p>
           </div>
         </div>
 
@@ -611,10 +596,10 @@
               <h3 class="card-heading">Kết quả đạt được</h3>
               <ul class="bullet-stack">
                 <li class="bullet-item content-line level-2">
-                  Chuẩn hóa luồng <span class="kw-teal">Chunking + Hybrid Search (RRF)</span> đạt <span class="kw-teal">94.44% Recall@5</span>.
+                  <span class="kw-teal">Hybrid Search (RRF)</span> đạt <span class="kw-teal">94.44% Recall@5</span>.
                 </li>
                 <li class="bullet-item content-line level-2">
-                  Xây dựng <span class="kw">Agentic RAG (ReAct)</span> tự định tuyến truy xuất nội bộ, <span class="kw">Query Rewrite</span> và tìm kiếm ngoài.
+                  <span class="kw">Agentic RAG</span> điều phối kho &amp; tìm ngoài.
                 </li>
               </ul>
             </div>
@@ -623,10 +608,10 @@
               <h3 class="card-heading">Hướng phát triển</h3>
               <ul class="bullet-stack">
                 <li class="bullet-item content-line level-2">
-                  Mở rộng <span class="kw-amber">Multimodal RAG</span> giải phẫu sâu bảng số liệu lớn và sơ đồ phức tạp.
+                  <span class="kw-amber">Multimodal RAG</span> đọc bảng &amp; sơ đồ.
                 </li>
                 <li class="bullet-item content-line level-2">
-                  Tối ưu phối hợp <span class="kw">Multi-Agent</span> và bộ nhớ dài hạn xuyên nhiều phiên nghiên cứu.
+                  <span class="kw">Multi-Agent</span> giữ ngữ cảnh xuyên phiên.
                 </li>
               </ul>
             </div>
@@ -678,6 +663,7 @@
     <span id="deck-status" class="ctrl-status">1 / 15</span>
     <button type="button" class="ctrl-btn" data-deck-action="next">Next</button>
     <button type="button" class="ctrl-btn" data-deck-action="grid">Slide Grid</button>
+    <button type="button" class="ctrl-btn" data-deck-action="backup">Q&amp;A Backup</button>
     <button type="button" class="ctrl-btn" data-deck-action="timer" title="Start/Pause 15m Timer (T)">
       <span id="deck-timer" class="ctrl-timer">15:00</span>
     </button>
@@ -692,6 +678,52 @@
       <button type="button" class="ctrl-btn" data-deck-action="grid">Close</button>
     </div>
     <div id="grid-cards" class="grid-cards"></div>
+  </aside>
+
+  <!-- Q&A Backup Drawer (Separated from 15 Main Slides for 30-min Defense Q&A) -->
+  <aside id="qa-backup-overlay" class="qa-backup-overlay" aria-label="Q&amp;A Backup">
+    <div class="grid-header">
+      <h2>Q&amp;A Backup &amp; Archify Deep-Dive (Press Esc or B to close)</h2>
+      <button type="button" class="ctrl-btn" data-deck-action="backup">Close</button>
+    </div>
+    <div class="qa-layout">
+      <div class="qa-panel">
+        <h3>Câu hỏi Phản biện Trọng tâm (30 phút Q&amp;A)</h3>
+        <div class="qa-card">
+          <div class="qa-q">1. Tại sao dùng Hybrid Search (RRF) thay vì chỉ Vector Search?</div>
+          <div class="qa-a">Vector Search bắt tốt ngữ nghĩa nhưng hay trượt tên mô hình, ký hiệu toán và chỉ số chính xác. Kết hợp thêm BM25 qua RRF (k=60) + Reranker nâng Recall@5 từ 80.56% (Dense) và 83.33% (BM25) lên 94.44% trên bộ 36 truy vấn chuẩn.</div>
+        </div>
+        <div class="qa-card">
+          <div class="qa-q">2. Hệ thống hạn chế Hallucination bằng cơ chế nào?</div>
+          <div class="qa-a">Áp dụng 3 lớp khóa: (1) Chunking có Overlap giữ nguyên ngữ cảnh, (2) Relevance Grader / Self-Reflection kiểm tra bằng chứng trước khi sinh câu trả lời (nếu thiếu sẽ gọi Query Rewrite hoặc ArXivSearch()), và (3) gắn trích dẫn [Cite:N] trực tiếp về đoạn gốc (Groundedness đạt 97.75%).</div>
+        </div>
+        <div class="qa-card">
+          <div class="qa-q">3. Tại sao dùng Agentic RAG (ReAct) thay vì Static RAG?</div>
+          <div class="qa-a">Static RAG chỉ truy xuất 1 chiều cố định nên thất bại khi câu hỏi cần tra cứu ngoài kho hoặc diễn đạt mơ hồ. Agentic RAG kết hợp Memory, Planning và Tools (HybridSearch, GraphSearch, ArXivSearch, LatexCompiler) để tự chọn nhánh xử lý phù hợp.</div>
+        </div>
+      </div>
+
+      <div class="qa-panel">
+        <h3>Archify Interactive Traces (Zoom &amp; Route Tracing)</h3>
+        <div class="qa-trace-list">
+          <a class="qa-trace-item" href="archify-interactive/04-overall-ai-architecture.html" target="_blank" rel="noopener">
+            <span>04 · Overall Two-Phase AI Architecture</span><span>Open Trace ↗</span>
+          </a>
+          <a class="qa-trace-item" href="archify-interactive/05-chunking-indexing-pipeline.html" target="_blank" rel="noopener">
+            <span>05 · Chunking &amp; Dual Indexing Pipeline</span><span>Open Trace ↗</span>
+          </a>
+          <a class="qa-trace-item" href="archify-interactive/06-hybrid-retrieval-rrf.html" target="_blank" rel="noopener">
+            <span>06 · Hybrid Search, RRF &amp; Reranking</span><span>Open Trace ↗</span>
+          </a>
+          <a class="qa-trace-item" href="archify-interactive/07-agentic-rag-react-branches.html" target="_blank" rel="noopener">
+            <span>07 · Agentic RAG ReAct Tool Branches</span><span>Open Trace ↗</span>
+          </a>
+          <a class="qa-trace-item" href="archify-interactive/08-self-reflection-grounding.html" target="_blank" rel="noopener">
+            <span>08 · Self-Reflection &amp; Citation Grounding</span><span>Open Trace ↗</span>
+          </a>
+        </div>
+      </div>
+    </div>
   </aside>
 
   <script defer src="scripts/deck.js"></script>

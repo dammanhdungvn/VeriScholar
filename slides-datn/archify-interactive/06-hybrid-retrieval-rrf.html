@@ -6247,19 +6247,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
         <!-- Data Stages -->
         <rect data-graph-role="structural-frame" data-composition-frame-kind="stage" data-composition-frame-id="0" x="16" y="46" width="168" height="392" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="100" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">01 / 1. Query</text>
+        <text x="100" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">01 / Query</text>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="stage" data-composition-frame-id="1" x="231" y="46" width="168" height="392" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="315" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">02 / 2. Dual Search</text>
+        <text x="315" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">02 / Dual Search</text>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="stage" data-composition-frame-id="2" x="446" y="46" width="168" height="392" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="530" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">03 / 3. Rank Fusion</text>
+        <text x="530" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">03 / Rank Fusion</text>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="stage" data-composition-frame-id="3" x="661" y="46" width="168" height="392" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="745" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">04 / 4. Reranking</text>
+        <text x="745" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">04 / Reranking</text>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="stage" data-composition-frame-id="4" x="876" y="46" width="168" height="392" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="960" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">05 / 5. Evidence</text>
+        <text x="960" y="68" class="t-dim" font-size="9" font-weight="600" text-anchor="middle">05 / Evidence</text>
 
         <!-- Flow paths -->
         <path data-edge-from="user_q" data-edge-to="dense_ret" data-edge-label="query vector" data-edge-key="0" data-edge-id="q_dense" data-composition-points="156,262;207.5,262;207.5,157;259,157" d="M 156 262 L 207.5 262 L 207.5 157 L 259 157" class="a-emphasis" data-animate="edge" style="--step:0" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
@@ -6270,8 +6270,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <path data-edge-from="reranker" data-edge-to="top_chunks" data-edge-label="top-N evidence" data-edge-key="5" data-edge-id="rerank_out" data-composition-points="801,271;904,271" d="M 801 271 L 904 271" class="a-emphasis" data-animate="edge" style="--step:5" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
 
         <!-- Nodes -->
-        <g id="node-user_q" data-node-id="user_q" data-node-label="User Query" tabindex="0" role="button" aria-label="Focus User Query, Technical question, 01 / 1. Query" aria-pressed="false" data-node-kind="external" data-node-sublabel="Technical question" data-node-context="01 / 1. Query">
-          <title>User Query · Technical question · 01 / 1. Query</title>
+        <g id="node-user_q" data-node-id="user_q" data-node-label="User Query" tabindex="0" role="button" aria-label="Focus User Query, Technical question, 01 / Query" aria-pressed="false" data-node-kind="external" data-node-sublabel="Technical question" data-node-context="01 / Query">
+          <title>User Query · Technical question · 01 / Query</title>
           <rect x="44" y="242" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="44" y="242" width="112" height="58" rx="6" class="c-external" data-animate="node" style="--step:0" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(50 248) scale(0.6875)">
@@ -6282,8 +6282,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <text data-detail="context" x="100" y="279" class="t-muted" font-size="7" text-anchor="middle">Technical question</text>
         </g>
 
-        <g id="node-dense_ret" data-node-id="dense_ret" data-node-label="Semantic Search" tabindex="0" role="button" aria-label="Focus Semantic Search, Cosine Top-K, 02 / 2. Dual Search" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Cosine Top-K" data-node-tag="Dense" data-node-context="02 / 2. Dual Search">
-          <title>Semantic Search · Cosine Top-K · 02 / 2. Dual Search · Dense</title>
+        <g id="node-dense_ret" data-node-id="dense_ret" data-node-label="Semantic Search" tabindex="0" role="button" aria-label="Focus Semantic Search, Cosine Top-K, 02 / Dual Search" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Cosine Top-K" data-node-tag="Dense" data-node-context="02 / Dual Search">
+          <title>Semantic Search · Cosine Top-K · 02 / Dual Search · Dense</title>
           <rect x="259" y="128" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="259" y="128" width="112" height="58" rx="6" class="c-backend" data-animate="node" style="--step:1" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(265 129) scale(0.375)">
@@ -6294,8 +6294,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="fine" x="315" y="175" class="t-backend" font-size="7" text-anchor="middle">Dense</text>
         </g>
 
-        <g id="node-sparse_ret" data-node-id="sparse_ret" data-node-label="BM25 Search" tabindex="0" role="button" aria-label="Focus BM25 Search, Exact keyword Top-K, 02 / 2. Dual Search" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="Exact keyword Top-K" data-node-tag="Sparse" data-node-context="02 / 2. Dual Search">
-          <title>BM25 Search · Exact keyword Top-K · 02 / 2. Dual Search · Sparse</title>
+        <g id="node-sparse_ret" data-node-id="sparse_ret" data-node-label="BM25 Search" tabindex="0" role="button" aria-label="Focus BM25 Search, Exact keyword Top-K, 02 / Dual Search" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="Exact keyword Top-K" data-node-tag="Sparse" data-node-context="02 / Dual Search">
+          <title>BM25 Search · Exact keyword Top-K · 02 / Dual Search · Sparse</title>
           <rect x="259" y="356" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="259" y="356" width="112" height="58" rx="6" class="c-messagebus" data-animate="node" style="--step:2" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(265 362) scale(0.6875)">
@@ -6309,8 +6309,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="fine" x="315" y="403" class="t-messagebus" font-size="7" text-anchor="middle">Sparse</text>
         </g>
 
-        <g id="node-rrf" data-node-id="rrf" data-node-label="RRF Fusion" tabindex="0" role="button" aria-label="Focus RRF Fusion, 1 / (k + rank), k=60, 03 / 3. Rank Fusion" aria-pressed="false" data-node-kind="backend" data-node-sublabel="1 / (k + rank), k=60" data-node-tag="Hybrid" data-node-context="03 / 3. Rank Fusion" data-emphasis="">
-          <title>RRF Fusion · 1 / (k + rank), k=60 · 03 / 3. Rank Fusion · Hybrid</title>
+        <g id="node-rrf" data-node-id="rrf" data-node-label="RRF Fusion" tabindex="0" role="button" aria-label="Focus RRF Fusion, 1 / (k + rank), k=60, 03 / Rank Fusion" aria-pressed="false" data-node-kind="backend" data-node-sublabel="1 / (k + rank), k=60" data-node-tag="Hybrid" data-node-context="03 / Rank Fusion" data-emphasis="">
+          <title>RRF Fusion · 1 / (k + rank), k=60 · 03 / Rank Fusion · Hybrid</title>
           <rect x="474" y="242" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="474" y="242" width="112" height="58" rx="6" class="c-backend" data-animate="node" style="--step:3" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(480 248) scale(0.6875)">
@@ -6321,8 +6321,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="fine" x="530" y="289" class="t-backend" font-size="7" text-anchor="middle">Hybrid</text>
         </g>
 
-        <g id="node-reranker" data-node-id="reranker" data-node-label="Cross-Encoder" tabindex="0" role="button" aria-label="Focus Cross-Encoder, Fine-grained score, 04 / 4. Reranking" aria-pressed="false" data-node-kind="security" data-node-sublabel="Fine-grained score" data-node-tag="Rerank" data-node-context="04 / 4. Reranking">
-          <title>Cross-Encoder · Fine-grained score · 04 / 4. Reranking · Rerank</title>
+        <g id="node-reranker" data-node-id="reranker" data-node-label="Cross-Encoder" tabindex="0" role="button" aria-label="Focus Cross-Encoder, Fine-grained score, 04 / Reranking" aria-pressed="false" data-node-kind="security" data-node-sublabel="Fine-grained score" data-node-tag="Rerank" data-node-context="04 / Reranking">
+          <title>Cross-Encoder · Fine-grained score · 04 / Reranking · Rerank</title>
           <rect x="689" y="242" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="689" y="242" width="112" height="58" rx="6" class="c-security" data-animate="node" style="--step:5" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(695 248) scale(0.6875)">
@@ -6334,8 +6334,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="fine" x="745" y="289" class="t-security" font-size="7" text-anchor="middle">Rerank</text>
         </g>
 
-        <g id="node-top_chunks" data-node-id="top_chunks" data-node-label="Top-N Chunks" tabindex="0" role="button" aria-label="Focus Top-N Chunks, High-precision context, 05 / 5. Evidence" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="High-precision context" data-node-context="05 / 5. Evidence">
-          <title>Top-N Chunks · High-precision context · 05 / 5. Evidence</title>
+        <g id="node-top_chunks" data-node-id="top_chunks" data-node-label="Top-N Chunks" tabindex="0" role="button" aria-label="Focus Top-N Chunks, High-precision context, 05 / Evidence" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="High-precision context" data-node-context="05 / Evidence">
+          <title>Top-N Chunks · High-precision context · 05 / Evidence</title>
           <rect x="904" y="242" width="112" height="58" rx="6" class="c-mask"/>
           <rect x="904" y="242" width="112" height="58" rx="6" class="c-frontend" data-animate="node" style="--step:6" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(910 248) scale(0.6875)">

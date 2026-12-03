@@ -30,9 +30,9 @@
     { "id": "chunks", "lane": "eval_lane", "col": 0, "type": "messagebus", "label": "Retrieved Chunks", "sublabel": "Top-N candidates" },
     { "id": "rel_grader", "lane": "eval_lane", "col": 1, "type": "security", "label": "Relevance Grader", "sublabel": "Does context answer?", "tag": "Self-Reflection", "emphasis": true },
     { "id": "rewrite_fb", "lane": "recovery_lane", "col": 2, "type": "backend", "label": "Rewrite / Web Search", "sublabel": "Fetch missing facts", "tag": "Corrective" },
-    { "id": "llm_gen", "lane": "gen_lane", "col": 2, "type": "backend", "label": "LLM Generation", "sublabel": "Context-only synthesis" },
-    { "id": "cite_check", "lane": "gen_lane", "col": 3, "type": "security", "label": "Citation Alignment", "sublabel": "Bind [Cite:N] to chunk" },
-    { "id": "verified_out", "lane": "gen_lane", "col": 4, "type": "frontend", "label": "Final Response", "sublabel": "Answer + Source links" }
+    { "id": "llm_gen", "lane": "gen_lane", "col": 2, "type": "backend", "label": "LLM Generation", "sublabel": "Context synthesis" },
+    { "id": "cite_check", "lane": "gen_lane", "col": 3, "type": "security", "label": "Citation Alignment", "sublabel": "Bind [Cite:N]" },
+    { "id": "verified_out", "lane": "gen_lane", "col": 4, "type": "frontend", "label": "Final Response", "sublabel": "Cited output" }
   ],
   "edges": [
     { "id": "g1", "from": "chunks", "to": "rel_grader", "variant": "emphasis" },

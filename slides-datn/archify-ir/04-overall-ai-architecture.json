@@ -19,20 +19,17 @@
       }
     }
   },
-  "layout": {
-    "mode": "auto"
-  },
   "components": [
-    { "id": "docs", "type": "external", "label": "Source Documents", "sublabel": "Academic papers" },
-    { "id": "chunker", "type": "messagebus", "label": "Semantic Chunking", "sublabel": "Sliding window + overlap", "tag": "Phase 1" },
-    { "id": "indexer", "type": "backend", "label": "Dual Encoder", "sublabel": "Embedding + BM25" },
-    { "id": "store", "type": "database", "label": "Knowledge Store", "sublabel": "Vector + Lexical index" },
-    { "id": "scholar", "type": "external", "label": "User Query", "sublabel": "Research question" },
-    { "id": "agent", "type": "backend", "label": "ReAct Agent", "sublabel": "Thought & Tool Router", "tag": "Phase 2", "emphasis": true },
-    { "id": "hybrid", "type": "messagebus", "label": "Hybrid Retriever", "sublabel": "Dense + BM25 + RRF" },
-    { "id": "websearch", "type": "cloud", "label": "Academic Web Search", "sublabel": "Live external fallback" },
-    { "id": "grader", "type": "security", "label": "Self-Reflection", "sublabel": "Relevance & grounding" },
-    { "id": "generator", "type": "frontend", "label": "Grounded Answer", "sublabel": "LLM + Inline Citations" }
+    { "id": "docs", "type": "external", "label": "Source Docs", "sublabel": "Academic papers", "pos": [40, 56], "size": [148, 60] },
+    { "id": "chunker", "type": "messagebus", "label": "Chunking", "sublabel": "Window + overlap", "pos": [260, 56], "size": [152, 60], "tag": "Phase 1" },
+    { "id": "indexer", "type": "backend", "label": "Dual Encoder", "sublabel": "Dense + BM25", "pos": [484, 56], "size": [152, 60] },
+    { "id": "store", "type": "database", "label": "Knowledge Store", "sublabel": "Vector + Lexical", "pos": [708, 56], "size": [156, 60] },
+    { "id": "scholar", "type": "external", "label": "User Query", "sublabel": "Research ask", "pos": [40, 224], "size": [148, 60] },
+    { "id": "agent", "type": "backend", "label": "ReAct Agent", "sublabel": "Thought & Router", "pos": [260, 224], "size": [156, 62], "tag": "Phase 2", "emphasis": true },
+    { "id": "hybrid", "type": "messagebus", "label": "Hybrid Search", "sublabel": "Dense + BM25 + RRF", "pos": [488, 224], "size": [162, 62] },
+    { "id": "websearch", "type": "cloud", "label": "Web Search", "sublabel": "External fallback", "pos": [488, 344], "size": [162, 60] },
+    { "id": "grader", "type": "security", "label": "Self-Reflection", "sublabel": "Context check", "pos": [722, 224], "size": [156, 62] },
+    { "id": "generator", "type": "frontend", "label": "Cited Answer", "sublabel": "LLM + [Cite:N]", "pos": [948, 224], "size": [152, 62] }
   ],
   "boundaries": [
     { "kind": "region", "label": "Offline Indexing Pipeline", "wraps": ["chunker", "indexer", "store"] },
@@ -41,14 +38,14 @@
   "connections": [
     { "id": "docs-to-chunk", "from": "docs", "to": "chunker", "label": "raw text" },
     { "id": "chunk-to-index", "from": "chunker", "to": "indexer", "label": "chunks" },
-    { "id": "index-to-store", "from": "indexer", "to": "store", "label": "vectors + BM25" },
-    { "id": "query-to-agent", "from": "scholar", "to": "agent", "label": "ask query", "variant": "emphasis" },
-    { "id": "agent-to-hybrid", "from": "agent", "to": "hybrid", "label": "internal search", "variant": "emphasis" },
-    { "id": "hybrid-to-store", "from": "hybrid", "to": "store", "label": "top-K RRF" },
-    { "id": "agent-to-web", "from": "agent", "to": "websearch", "label": "fallback search", "variant": "dashed" },
-    { "id": "hybrid-to-grader", "from": "hybrid", "to": "grader", "label": "evidence chunks", "variant": "emphasis" },
-    { "id": "web-to-grader", "from": "websearch", "to": "grader", "label": "live snippets", "variant": "dashed" },
-    { "id": "grader-to-gen", "from": "grader", "to": "generator", "label": "verified context", "variant": "emphasis" }
+    { "id": "index-to-store", "from": "indexer", "to": "store", "label": "dual index" },
+    { "id": "query-to-agent", "from": "scholar", "to": "agent", "label": "query", "variant": "emphasis" },
+    { "id": "agent-to-hybrid", "from": "agent", "to": "hybrid", "label": "in-corpus", "variant": "emphasis" },
+    { "id": "hybrid-to-store", "from": "hybrid", "to": "store", "label": "top-K RRF", "fromSide": "top", "toSide": "bottom" },
+    { "id": "agent-to-web", "from": "agent", "to": "websearch", "label": "fallback", "variant": "dashed", "fromSide": "bottom", "toSide": "left" },
+    { "id": "hybrid-to-grader", "from": "hybrid", "to": "grader", "label": "chunks", "variant": "emphasis" },
+    { "id": "web-to-grader", "from": "websearch", "to": "grader", "label": "live hits", "variant": "dashed", "fromSide": "right", "toSide": "bottom" },
+    { "id": "grader-to-gen", "from": "grader", "to": "generator", "label": "verified", "variant": "emphasis" }
   ],
   "cards": [
     {

@@ -1,56 +1,74 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 640" width="1500" height="640">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 600" width="1500" height="600">
   
   <defs>
     <style>
-      .t-h { font-family: 'Inter', system-ui, sans-serif; font-weight: 700; fill: #0F294A; }
-      .t-b { font-family: 'Inter', system-ui, sans-serif; font-weight: 600; fill: #1E293B; }
-      .t-s { font-family: 'Inter', system-ui, sans-serif; font-weight: 500; fill: #475569; }
-      .t-tag { font-family: 'Inter', system-ui, sans-serif; font-weight: 700; font-size: 18px; letter-spacing: 0.04em; }
+      .t-h { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 700; fill: #0F172A; }
+      .t-b { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 600; fill: #1E293B; }
+      .t-s { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 500; fill: #475569; }
+      .t-code { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; fill: #0F172A; }
+      .t-tag { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 700; font-size: 19px; letter-spacing: 0.04em; }
+      .box { fill: #F1F5F9; stroke: #475569; stroke-width: 2.6; rx: 6; }
+      .box-core { fill: #F9D6D5; stroke: #475569; stroke-width: 3; rx: 6; }
+      .box-blue { fill: #EFF6FF; stroke: #2563EB; stroke-width: 2.6; rx: 6; }
+      .box-teal { fill: #F0FDFA; stroke: #0D9488; stroke-width: 2.6; rx: 6; }
+      .box-amber { fill: #FFFBEB; stroke: #D97706; stroke-width: 2.6; rx: 6; }
+      .box-green { fill: #ECFDF5; stroke: #059669; stroke-width: 2.8; rx: 6; }
+      .line-solid { stroke: #475569; stroke-width: 3.2; fill: none; }
+      .line-dash { stroke: #94A3B8; stroke-width: 2.8; stroke-dasharray: 9 7; fill: none; }
+      .line-blue { stroke: #2563EB; stroke-width: 3.4; fill: none; }
+      .line-teal { stroke: #0D9488; stroke-width: 3.4; fill: none; }
+      .line-amber { stroke: #D97706; stroke-width: 3.4; fill: none; }
     </style>
-    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    <marker id="arr-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#475569"/>
     </marker>
-    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#DC2626"/>
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#94A3B8"/>
     </marker>
-    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0D9488"/>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#2563EB"/>
     </marker>
-    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#D97706"/>
     </marker>
   </defs>
 
-  <rect width="1500" height="640" rx="20" fill="#F8FAFC"/>
-  <rect x="36" y="34" width="690" height="572" rx="18" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2.5"/>
-  <text x="72" y="86" class="t-tag" fill="#64748B">NAIVE RAG (VECTOR-ONLY)</text>
-  <rect x="190" y="126" width="380" height="92" rx="12" fill="#F1F5F9" stroke="#94A3B8" stroke-width="2"/>
-  <text x="380" y="168" text-anchor="middle" class="t-h" font-size="24">User Query</text>
-  <text x="380" y="198" text-anchor="middle" class="t-s" font-size="19">"Recall@5 with RRF k=60?"</text>
-  <line x1="380" y1="222" x2="380" y2="278" stroke="#1D4ED8" stroke-width="3.5" marker-end="url(#arr-blue)"/>
-  <rect x="160" y="290" width="440" height="106" rx="12" fill="#EFF6FF" stroke="#60A5FA" stroke-width="2"/>
-  <text x="380" y="336" text-anchor="middle" class="t-h" font-size="24">Dense Vector Search Only</text>
-  <text x="380" y="372" text-anchor="middle" class="t-s" font-size="19">Good semantics · Misses exact symbols</text>
-  <line x1="380" y1="400" x2="380" y2="456" stroke="#DC2626" stroke-width="3.5" marker-end="url(#arr-red)"/>
-  <rect x="140" y="468" width="480" height="102" rx="12" fill="#FEF2F2" stroke="#F87171" stroke-width="2"/>
-  <text x="380" y="512" text-anchor="middle" class="t-h" font-size="23" fill="#991B1B">Lexical Blind Spot</text>
-  <text x="380" y="548" text-anchor="middle" class="t-s" font-size="19" fill="#7F1D1D">Drops rare acronyms, IDs &amp; exact terms</text>
+  <rect width="1500" height="600" rx="16" fill="#FFFFFF"/>
+  <rect x="30" y="26" width="696" height="548" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2.5"/>
+  <text x="66" y="76" class="t-tag" fill="#64748B">NAIVE RAG (VECTOR-ONLY)</text>
+  <rect x="188" y="114" width="380" height="90" class="box"/>
+  <text data-node-label="" x="378" y="156" text-anchor="middle" class="t-h" font-size="25">User Query</text>
+  <text x="378" y="186" text-anchor="middle" class="t-s" font-size="20">"Recall@5 with RRF k=60?"</text>
+  <line x1="378" y1="208" x2="378" y2="262" class="line-blue" marker-end="url(#arr-blue)"/>
+  <rect x="158" y="274" width="440" height="104" class="box-blue"/>
+  <text data-node-label="" x="378" y="320" text-anchor="middle" class="t-h" font-size="25">Dense Vector Search Only</text>
+  <text x="378" y="356" text-anchor="middle" class="t-s" font-size="20">Good semantics · Misses exact symbols</text>
+  <line x1="378" y1="382" x2="378" y2="436" stroke="#DC2626" stroke-width="3.4" marker-end="url(#arr-red)"/>
+  <rect x="138" y="448" width="480" height="100" rx="8" fill="#FEF2F2" stroke="#EF4444" stroke-width="2.4"/>
+  <text data-node-label="" x="378" y="492" text-anchor="middle" class="t-h" font-size="24" fill="#991B1B">Lexical Blind Spot</text>
+  <text x="378" y="528" text-anchor="middle" class="t-s" font-size="20" fill="#7F1D1D">Drops rare acronyms, IDs &amp; exact terms</text>
 
-  <rect x="774" y="34" width="690" height="572" rx="18" fill="#FFFFFF" stroke="#0D9488" stroke-width="3"/>
-  <text x="810" y="86" class="t-tag" fill="#0D9488">HYBRID SEARCH (DENSE + BM25 + RRF)</text>
-  <rect x="930" y="116" width="380" height="84" rx="12" fill="#EFF6FF" stroke="#3B82F6" stroke-width="2"/>
-  <text x="1120" y="166" text-anchor="middle" class="t-h" font-size="24">User Query</text>
-  <line x1="1030" y1="204" x2="945" y2="258" stroke="#1D4ED8" stroke-width="3.5" marker-end="url(#arr-blue)"/>
-  <line x1="1210" y1="204" x2="1295" y2="258" stroke="#0D9488" stroke-width="3.5" marker-end="url(#arr-teal)"/>
-  <rect x="810" y="268" width="290" height="104" rx="12" fill="#EFF6FF" stroke="#3B82F6" stroke-width="2"/>
-  <text x="955" y="314" text-anchor="middle" class="t-h" font-size="23">Dense Embedding</text>
-  <text x="955" y="348" text-anchor="middle" class="t-s" font-size="19">Semantic meaning</text>
-  <rect x="1140" y="268" width="290" height="104" rx="12" fill="#F0FDFA" stroke="#14B8A6" stroke-width="2"/>
-  <text x="1285" y="314" text-anchor="middle" class="t-h" font-size="23">Sparse BM25</text>
-  <text x="1285" y="348" text-anchor="middle" class="t-s" font-size="19">Exact terms &amp; symbols</text>
-  <line x1="955" y1="376" x2="1055" y2="438" stroke="#1D4ED8" stroke-width="3.5" marker-end="url(#arr-blue)"/>
-  <line x1="1285" y1="376" x2="1185" y2="438" stroke="#0D9488" stroke-width="3.5" marker-end="url(#arr-teal)"/>
-  <rect x="860" y="450" width="520" height="120" rx="14" fill="#ECFDF5" stroke="#059669" stroke-width="2.5"/>
-  <text x="1120" y="498" text-anchor="middle" class="t-h" font-size="24" fill="#065F46">Reciprocal Rank Fusion (RRF) + Rerank</text>
-  <text x="1120" y="538" text-anchor="middle" class="t-s" font-size="20" fill="#064E3B">High Recall on both concepts &amp; exact jargon</text>
+  <rect x="774" y="26" width="696" height="548" rx="14" fill="#F8FAFC" stroke="#0D9488" stroke-width="3"/>
+  <text x="810" y="76" class="t-tag" fill="#0D9488">HYBRID SEARCH (DENSE + BM25 + RRF)</text>
+  <rect x="932" y="106" width="380" height="82" class="box-blue"/>
+  <text data-node-label="" x="1122" y="156" text-anchor="middle" class="t-h" font-size="25">User Query</text>
+  <path d="M 1122 188 L 1122 222 L 952 222 L 952 252" class="line-blue" marker-end="url(#arr-blue)"/>
+  <path d="M 1122 188 L 1122 222 L 1292 222 L 1292 252" class="line-teal" marker-end="url(#arr-teal)"/>
+  <rect x="808" y="264" width="288" height="102" class="box-blue"/>
+  <text data-node-label="" x="952" y="310" text-anchor="middle" class="t-h" font-size="24">Dense Embedding</text>
+  <text x="952" y="344" text-anchor="middle" class="t-s" font-size="20">Semantic meaning</text>
+  <rect x="1148" y="264" width="288" height="102" class="box-teal"/>
+  <text data-node-label="" x="1292" y="310" text-anchor="middle" class="t-h" font-size="24">Sparse BM25</text>
+  <text x="1292" y="344" text-anchor="middle" class="t-s" font-size="20">Exact terms &amp; symbols</text>
+  <path d="M 952 366 L 952 402 L 1122 402 L 1122 434" class="line-blue" marker-end="url(#arr-blue)"/>
+  <path d="M 1292 366 L 1292 402 L 1122 402 L 1122 434" class="line-teal" marker-end="url(#arr-teal)"/>
+  <rect x="846" y="446" width="552" height="104" class="box-green"/>
+  <text data-node-label="" x="1122" y="492" text-anchor="middle" class="t-h" font-size="25" fill="#065F46">Reciprocal Rank Fusion (RRF) + Rerank</text>
+  <text x="1122" y="528" text-anchor="middle" class="t-s" font-size="20" fill="#064E3B">High Recall on both concepts &amp; exact jargon</text>
 </svg>

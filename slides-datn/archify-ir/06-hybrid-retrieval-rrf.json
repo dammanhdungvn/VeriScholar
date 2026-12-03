@@ -9,11 +9,11 @@
     "quality_profile": "showcase"
   },
   "stages": [
-    { "label": "1. Query" },
-    { "label": "2. Dual Search" },
-    { "label": "3. Rank Fusion" },
-    { "label": "4. Reranking" },
-    { "label": "5. Evidence" }
+    { "label": "Query" },
+    { "label": "Dual Search" },
+    { "label": "Rank Fusion" },
+    { "label": "Reranking" },
+    { "label": "Evidence" }
   ],
   "nodes": [
     { "id": "user_q", "type": "external", "label": "User Query", "sublabel": "Technical question", "stage": 0, "row": 1 },

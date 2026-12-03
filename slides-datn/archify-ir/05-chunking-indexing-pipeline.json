@@ -9,11 +9,11 @@
     "quality_profile": "showcase"
   },
   "stages": [
-    { "label": "1. Input" },
-    { "label": "2. Preprocess" },
-    { "label": "3. Chunking" },
-    { "label": "4. Dual Encoding" },
-    { "label": "5. Knowledge Store" }
+    { "label": "Input" },
+    { "label": "Preprocess" },
+    { "label": "Chunking" },
+    { "label": "Dual Encoding" },
+    { "label": "Knowledge Store" }
   ],
   "nodes": [
     { "id": "raw_docs", "type": "external", "label": "Documents", "sublabel": "Research corpus", "stage": 0, "row": 1, "tag": "source" },

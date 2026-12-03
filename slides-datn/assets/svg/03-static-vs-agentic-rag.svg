@@ -1,60 +1,79 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 620" width="1500" height="620">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 580" width="1500" height="580">
   
   <defs>
     <style>
-      .t-h { font-family: 'Inter', system-ui, sans-serif; font-weight: 700; fill: #0F294A; }
-      .t-b { font-family: 'Inter', system-ui, sans-serif; font-weight: 600; fill: #1E293B; }
-      .t-s { font-family: 'Inter', system-ui, sans-serif; font-weight: 500; fill: #475569; }
-      .t-tag { font-family: 'Inter', system-ui, sans-serif; font-weight: 700; font-size: 18px; letter-spacing: 0.04em; }
+      .t-h { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 700; fill: #0F172A; }
+      .t-b { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 600; fill: #1E293B; }
+      .t-s { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 500; fill: #475569; }
+      .t-code { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; fill: #0F172A; }
+      .t-tag { font-family: 'Inter', system-ui, -apple-system, sans-serif; font-weight: 700; font-size: 19px; letter-spacing: 0.04em; }
+      .box { fill: #F1F5F9; stroke: #475569; stroke-width: 2.6; rx: 6; }
+      .box-core { fill: #F9D6D5; stroke: #475569; stroke-width: 3; rx: 6; }
+      .box-blue { fill: #EFF6FF; stroke: #2563EB; stroke-width: 2.6; rx: 6; }
+      .box-teal { fill: #F0FDFA; stroke: #0D9488; stroke-width: 2.6; rx: 6; }
+      .box-amber { fill: #FFFBEB; stroke: #D97706; stroke-width: 2.6; rx: 6; }
+      .box-green { fill: #ECFDF5; stroke: #059669; stroke-width: 2.8; rx: 6; }
+      .line-solid { stroke: #475569; stroke-width: 3.2; fill: none; }
+      .line-dash { stroke: #94A3B8; stroke-width: 2.8; stroke-dasharray: 9 7; fill: none; }
+      .line-blue { stroke: #2563EB; stroke-width: 3.4; fill: none; }
+      .line-teal { stroke: #0D9488; stroke-width: 3.4; fill: none; }
+      .line-amber { stroke: #D97706; stroke-width: 3.4; fill: none; }
     </style>
-    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    <marker id="arr-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#475569"/>
     </marker>
-    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#DC2626"/>
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#94A3B8"/>
     </marker>
-    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0D9488"/>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#2563EB"/>
     </marker>
-    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#D97706"/>
     </marker>
   </defs>
 
-  <rect width="1500" height="620" rx="20" fill="#F8FAFC"/>
-  <rect x="36" y="36" width="1428" height="206" rx="18" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2.5"/>
-  <text x="68" y="82" class="t-tag" fill="#64748B">STATIC RAG (LINEAR ONE-SHOT PIPELINE)</text>
-  <rect x="74" y="108" width="270" height="102" rx="12" fill="#F1F5F9" stroke="#94A3B8" stroke-width="2"/>
-  <text x="209" y="166" text-anchor="middle" class="t-h" font-size="25">1. Query</text>
-  <line x1="348" y1="159" x2="486" y2="159" stroke="#1D4ED8" stroke-width="4" marker-end="url(#arr-blue)"/>
-  <rect x="498" y="108" width="380" height="102" rx="12" fill="#EFF6FF" stroke="#60A5FA" stroke-width="2"/>
-  <text x="688" y="154" text-anchor="middle" class="t-h" font-size="25">2. Single Retrieval</text>
-  <text x="688" y="188" text-anchor="middle" class="t-s" font-size="19">No retry if context is weak</text>
-  <line x1="882" y1="159" x2="1020" y2="159" stroke="#1D4ED8" stroke-width="4" marker-end="url(#arr-blue)"/>
-  <rect x="1032" y="108" width="390" height="102" rx="12" fill="#F1F5F9" stroke="#94A3B8" stroke-width="2"/>
-  <text x="1227" y="154" text-anchor="middle" class="t-h" font-size="25">3. Generate Answer</text>
-  <text x="1227" y="188" text-anchor="middle" class="t-s" font-size="19">Propagates retrieval misses</text>
+  <rect width="1500" height="580" rx="16" fill="#FFFFFF"/>
+  <rect x="30" y="28" width="1440" height="198" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2.5"/>
+  <text x="62" y="72" class="t-tag" fill="#64748B">STATIC RAG (LINEAR ONE-SHOT PIPELINE)</text>
+  <rect x="68" y="98" width="270" height="98" class="box"/>
+  <text data-node-label="" x="203" y="156" text-anchor="middle" class="t-h" font-size="26">1. Query</text>
+  <line x1="342" y1="147" x2="484" y2="147" class="line-blue" marker-end="url(#arr-blue)"/>
+  <rect x="496" y="98" width="390" height="98" class="box-blue"/>
+  <text data-node-label="" x="691" y="142" text-anchor="middle" class="t-h" font-size="25">2. Single Retrieval</text>
+  <text x="691" y="176" text-anchor="middle" class="t-s" font-size="20">No retry if context is weak</text>
+  <line x1="890" y1="147" x2="1032" y2="147" class="line-blue" marker-end="url(#arr-blue)"/>
+  <rect x="1044" y="98" width="388" height="98" class="box"/>
+  <text data-node-label="" x="1238" y="142" text-anchor="middle" class="t-h" font-size="25">3. Generate Answer</text>
+  <text x="1238" y="176" text-anchor="middle" class="t-s" font-size="20">Propagates retrieval misses</text>
 
-  <rect x="36" y="274" width="1428" height="310" rx="18" fill="#FFFBEB" stroke="#F59E0B" stroke-width="3"/>
-  <text x="68" y="320" class="t-tag" fill="#B45309">AGENTIC RAG (REACT REASONING + MULTI-TOOL LOOP)</text>
-  <rect x="68" y="362" width="230" height="114" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
-  <text x="183" y="414" text-anchor="middle" class="t-h" font-size="24">User Query</text>
-  <text x="183" y="448" text-anchor="middle" class="t-s" font-size="19">Multi-facet ask</text>
-  <line x1="302" y1="419" x2="394" y2="419" stroke="#D97706" stroke-width="4" marker-end="url(#arr-amber)"/>
-  <rect x="406" y="346" width="300" height="146" rx="14" fill="#FEF3C7" stroke="#D97706" stroke-width="2.5"/>
-  <text x="556" y="400" text-anchor="middle" class="t-h" font-size="25" fill="#92400E">ReAct Agent</text>
-  <text x="556" y="436" text-anchor="middle" class="t-s" font-size="20" fill="#78350F">Thought → Action</text>
-  <text x="556" y="468" text-anchor="middle" class="t-s" font-size="19" fill="#78350F">→ Observation Loop</text>
-  <line x1="710" y1="385" x2="812" y2="365" stroke="#0D9488" stroke-width="3.5" marker-end="url(#arr-teal)"/>
-  <line x1="710" y1="450" x2="812" y2="478" stroke="#1D4ED8" stroke-width="3.5" marker-end="url(#arr-blue)"/>
-  <rect x="824" y="322" width="290" height="94" rx="12" fill="#ECFDF5" stroke="#10B981" stroke-width="2"/>
-  <text x="969" y="364" text-anchor="middle" class="t-h" font-size="22">Hybrid Search</text>
-  <text x="969" y="396" text-anchor="middle" class="t-s" font-size="18">Internal Knowledge</text>
-  <rect x="824" y="438" width="290" height="94" rx="12" fill="#EFF6FF" stroke="#3B82F6" stroke-width="2"/>
-  <text x="969" y="480" text-anchor="middle" class="t-h" font-size="22">Web / Paper Search</text>
-  <text x="969" y="512" text-anchor="middle" class="t-s" font-size="18">External + Rewrite</text>
-  <line x1="1118" y1="419" x2="1198" y2="419" stroke="#0D9488" stroke-width="4" marker-end="url(#arr-teal)"/>
-  <rect x="1210" y="352" width="222" height="134" rx="14" fill="#D1FAE5" stroke="#059669" stroke-width="2.5"/>
-  <text x="1321" y="410" text-anchor="middle" class="t-h" font-size="24" fill="#065F46">Self-Checked</text>
-  <text x="1321" y="448" text-anchor="middle" class="t-s" font-size="20" fill="#064E3B">Cited Answer</text>
+  <rect x="30" y="256" width="1440" height="296" rx="14" fill="#FFFBEB" stroke="#F59E0B" stroke-width="2.8"/>
+  <text x="62" y="302" class="t-tag" fill="#B45309">AGENTIC RAG (REACT REASONING + MULTI-TOOL LOOP)</text>
+  <rect x="62" y="352" width="228" height="114" class="box"/>
+  <text data-node-label="" x="176" y="404" text-anchor="middle" class="t-h" font-size="25">User Query</text>
+  <text x="176" y="438" text-anchor="middle" class="t-s" font-size="20">Multi-facet ask</text>
+  <line x1="294" y1="409" x2="386" y2="409" class="line-amber" marker-end="url(#arr-amber)"/>
+  <rect x="398" y="336" width="296" height="146" class="box-core"/>
+  <text data-node-label="" x="546" y="392" text-anchor="middle" class="t-h" font-size="27">ReAct Agent</text>
+  <text x="546" y="430" text-anchor="middle" class="t-s" font-size="21">Thought → Action</text>
+  <text x="546" y="460" text-anchor="middle" class="t-s" font-size="20">→ Observation Loop</text>
+  <path d="M 694 385 L 754 385 L 754 354 L 806 354" class="line-teal" marker-end="url(#arr-teal)"/>
+  <path d="M 694 434 L 754 434 L 754 474 L 806 474" class="line-blue" marker-end="url(#arr-blue)"/>
+  <rect x="818" y="308" width="298" height="92" class="box-teal"/>
+  <text data-node-label="" x="967" y="348" text-anchor="middle" class="t-code" font-size="23">HybridSearch()</text>
+  <text x="967" y="380" text-anchor="middle" class="t-s" font-size="19">Internal Knowledge</text>
+  <rect x="818" y="428" width="298" height="92" class="box-blue"/>
+  <text data-node-label="" x="967" y="468" text-anchor="middle" class="t-code" font-size="23">ArXivSearch()</text>
+  <text x="967" y="500" text-anchor="middle" class="t-s" font-size="19">External + Rewrite</text>
+  <path d="M 1116 354 L 1164 354 L 1164 409 L 1204 409" class="line-teal" marker-end="url(#arr-teal)"/>
+  <path d="M 1116 474 L 1164 474 L 1164 409 L 1204 409" class="line-blue" marker-end="url(#arr-blue)"/>
+  <rect x="1216" y="344" width="224" height="130" class="box-green"/>
+  <text data-node-label="" x="1328" y="402" text-anchor="middle" class="t-h" font-size="25" fill="#065F46">Self-Checked</text>
+  <text x="1328" y="440" text-anchor="middle" class="t-s" font-size="21" fill="#064E3B">Cited Answer</text>
 </svg>

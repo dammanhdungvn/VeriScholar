@@ -194,3 +194,146 @@ def test_headless_chrome_print_to_pdf_produces_15_pages(tmp_path: Path):
         assert "Đàm Mạnh Dũng" in doc[0].get_text()
         assert "94.44%" in doc[12].get_text()
         assert "THANK YOU!" in doc[14].get_text()
+
+
+def test_archify_slide_svg_labels_are_projector_legible():
+    """Critical #1: Node titles and sublabels inside 04..08.svg must be legible at 1920x1080."""
+    html_text = (SLIDES_DIR / "index.html").read_text(encoding="utf-8")
+    # Slides 6-10 must give diagrams full-width containers rather than narrow 600px+1fr split
+    for stem in ARCHIFY_STEMS:
+        svg_path = SLIDES_DIR / "assets" / "svg" / f"{stem}.svg"
+        root = ET.fromstring(svg_path.read_text(encoding="utf-8"))
+        vb = [float(x) for x in root.attrib["viewBox"].replace(",", " ").split()]
+        vb_w, vb_h = vb[2], vb[3]
+        # Full-width .figure-box.archify-h inner area is ~1744x535px on 1920x1080
+        box_w = 1744.0 if "slide-body-split" not in html_text else 1068.0
+        box_h = 535.0 if "slide-body-split" not in html_text else 600.0
+        scale = min(box_w / vb_w, box_h / vb_h)
+
+        node_font_sizes = [
+            float(el.attrib["font-size"])
+            for el in root.iter()
+            if el.tag.endswith("text")
+            and "data-node-label" in el.attrib
+            and "font-size" in el.attrib
+        ]
+        assert node_font_sizes, f"No [data-node-label] found in {stem}.svg"
+        min_effective_node_px = min(node_font_sizes) * scale
+        assert min_effective_node_px >= 15.5, (
+            f"{stem}.svg node label renders at {min_effective_node_px:.1f}px (< 15.5px projector floor)"
+        )
+
+        all_font_sizes = [
+            float(el.attrib["font-size"])
+            for el in root.iter()
+            if el.tag.endswith("text") and "font-size" in el.attrib
+        ]
+        min_effective_any_px = min(all_font_sizes) * scale
+        assert min_effective_any_px >= 11.5, (
+            f"{stem}.svg smallest text renders at {min_effective_any_px:.1f}px (< 11.5px floor)"
+        )
+
+
+def test_all_slide_body_text_blocks_including_headings_have_cross_os_line_slack():
+    """Important #1: Count all body text blocks (including .card-heading) <= 8 lines for cross-OS slack."""
+    probe_js = """
+    const fs = require('fs');
+    const path = require('path');
+    const { execFileSync } = require('child_process');
+    const { pathToFileURL } = require('url');
+    const htmlPath = path.resolve('slides-datn/index.html');
+    const raw = fs.readFileSync(htmlPath, 'utf8');
+    const script = `<script>window.addEventListener('load', () => {
+      const stage = document.querySelector('.deck-stage');
+      if (stage) stage.style.transform = 'none';
+      const counts = [];
+      document.querySelectorAll('.slide[data-kind="content"]').forEach((s, i) => {
+        s.style.opacity = '1'; s.style.visibility = 'visible'; s.style.display = 'flex'; s.style.position = 'relative';
+        let lines = 0;
+        s.querySelectorAll('.content-line, .card-heading').forEach((el) => {
+          const cs = getComputedStyle(el);
+          const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) * 1.3);
+          const h = el.getBoundingClientRect().height;
+          if (h > 0) lines += Math.max(1, Math.round(h / lh));
+        });
+        counts.push({ slide: i + 1, lines });
+      });
+      const out = document.createElement('script');
+      out.id = '__line_slack__'; out.type = 'application/json';
+      out.textContent = JSON.stringify(counts);
+      document.body.appendChild(out);
+    });<\\/script>`;
+    const tmp = path.join(path.dirname(htmlPath), '.slack-probe.html');
+    fs.writeFileSync(tmp, raw.replace('</body>', script + '</body>'));
+    try {
+      const dom = execFileSync('/usr/bin/google-chrome', ['--headless=new','--no-sandbox','--disable-gpu','--window-size=1920,1080','--virtual-time-budget=1500','--dump-dom', pathToFileURL(tmp).href], { encoding: 'utf8' });
+      const m = dom.match(/<script id="__line_slack__"[^>]*>([\\s\\S]*?)<\\/script>/);
+      console.log(m[1]);
+    } finally { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); }
+    """
+    proc = subprocess.run(["node", "-e", probe_js], capture_output=True, text=True, check=True)
+    counts = json.loads(proc.stdout)
+    over = [item for item in counts if item["lines"] > 8]
+    assert not over, f"Slides exceeding 8 total visual lines (including headings): {over}"
+
+
+def test_archify_stage_and_lane_headers_have_no_duplicate_numbering():
+    """Important #2: No '01 / 1. Input' or '01 / Branch 1' duplicated prefixes."""
+    dup_rx = re.compile(r"\b0\d\s*/\s*(?:\d+\.|Branch\s+\d)", re.IGNORECASE)
+    for stem in ARCHIFY_STEMS:
+        svg_raw = (SLIDES_DIR / "assets" / "svg" / f"{stem}.svg").read_text(encoding="utf-8")
+        root = ET.fromstring(svg_raw)
+        visible_text = " | ".join(
+            "".join(el.itertext()).strip()
+            for el in root.iter()
+            if el.tag.endswith("text") and "".join(el.itertext()).strip()
+        )
+        match = dup_rx.search(visible_text)
+        assert match is None, f"Duplicate stage/lane numbering '{match.group(0)}' in {stem}.svg"
+
+
+def test_deck_keyboard_handler_does_not_hijack_focused_buttons_or_open_grid():
+    """Important #3: Space on focused button or ArrowRight while Grid is open must not advance slides."""
+    probe_js = """
+    const fs = require('fs');
+    const path = require('path');
+    const { execFileSync } = require('child_process');
+    const { pathToFileURL } = require('url');
+    const htmlPath = path.resolve('slides-datn/index.html');
+    const raw = fs.readFileSync(htmlPath, 'utf8');
+    const script = `<script>window.addEventListener('load', () => {
+      const gridBtn = document.querySelector('[data-deck-action="grid"]');
+      gridBtn.focus();
+      gridBtn.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+      const afterSpaceOnBtn = document.getElementById('deck-status').textContent;
+      window.SlideDeck.toggleGrid(true);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+      const afterArrowInGrid = document.getElementById('deck-status').textContent;
+      const out = document.createElement('script');
+      out.id = '__kbd_probe__'; out.type = 'application/json';
+      out.textContent = JSON.stringify({ afterSpaceOnBtn, afterArrowInGrid });
+      document.body.appendChild(out);
+    });<\\/script>`;
+    const tmp = path.join(path.dirname(htmlPath), '.kbd-probe.html');
+    fs.writeFileSync(tmp, raw.replace('</body>', script + '</body>'));
+    try {
+      const dom = execFileSync('/usr/bin/google-chrome', ['--headless=new','--no-sandbox','--disable-gpu','--window-size=1920,1080','--virtual-time-budget=1500','--dump-dom', pathToFileURL(tmp).href], { encoding: 'utf8' });
+      const m = dom.match(/<script id="__kbd_probe__"[^>]*>([\\s\\S]*?)<\\/script>/);
+      console.log(m[1]);
+    } finally { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); }
+    """
+    proc = subprocess.run(["node", "-e", probe_js], capture_output=True, text=True, check=True)
+    res = json.loads(proc.stdout)
+    assert res["afterSpaceOnBtn"] == "1 / 15", f"Space on focused button hijacked slide: {res}"
+    assert res["afterArrowInGrid"] == "1 / 15", f"ArrowRight inside open Grid hijacked slide: {res}"
+
+
+def test_qa_backup_drawer_is_separated_from_main_15_slides_and_print():
+    """Q&A Backup drawer lives outside the 15 main slides and links all 5 Archify traces."""
+    html_text = (SLIDES_DIR / "index.html").read_text(encoding="utf-8")
+    assert 'id="qa-backup-overlay"' in html_text
+    assert 'data-deck-action="backup"' in html_text
+    for stem in ARCHIFY_STEMS:
+        assert f"archify-interactive/{stem}.html" in html_text
+    css_text = (SLIDES_DIR / "styles" / "presentation.css").read_text(encoding="utf-8")
+    assert ".qa-backup-overlay" in css_text

@@ -19,9 +19,9 @@
     }
   },
   "lanes": [
-    { "id": "internal_lane", "label": "Branch 1: Internal Retrieval" },
+    { "id": "internal_lane", "label": "Internal Retrieval" },
     { "id": "agent_lane", "label": "ReAct Agent Core" },
-    { "id": "external_lane", "label": "Branch 2 & 3: External & Rewrite" }
+    { "id": "external_lane", "label": "External & Rewrite" }
   ],
   "phases": [
     { "id": "p_in", "label": "1. Query Intake", "fromCol": 0, "toCol": 0 },
