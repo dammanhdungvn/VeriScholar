@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 560" width="1560" height="560">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 580" width="1560" height="580">
   
   <defs>
     <style>
@@ -42,131 +42,118 @@
     </marker>
   </defs>
 
-  <rect width="1560" height="560" rx="16" fill="#F8FAFC"/>
+  <rect width="1560" height="580" rx="14" fill="#FFFFFF"/>
 
-  <!-- ZONE A: Offline Ingestion & Dual Indexing (Top Strip) -->
-  <rect x="24" y="20" width="1512" height="162" rx="14" fill="#F0FDFA" stroke="#0D9488" stroke-width="2.5"/>
-  <rect x="40" y="34" width="388" height="32" rx="8" fill="#0D9488"/>
-  <text x="234" y="56" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="18" fill="#FFFFFF">ZONE [A] · OFFLINE INDEXING PIPELINE</text>
+  <!-- Subtle Horizontal Divider between Indexing & Retrieval/Generation -->
+  <line x1="28" y1="268" x2="1150" y2="268" stroke="#E2E8F0" stroke-width="2.5"/>
+  <text x="48" y="252" font-family="Inter, sans-serif" font-weight="800" font-size="25" fill="#DC2626">Indexing</text>
+  <text x="48" y="554" font-family="Inter, sans-serif" font-weight="800" font-size="25" fill="#5B21B6">Retrieval and Generation</text>
 
-  <g filter="url(#card-shadow)">
-    <rect x="44" y="80" width="236" height="84" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="2"/>
-    <text data-node-label="" x="162" y="118" text-anchor="middle" class="t-h" font-size="23">Documents</text>
-    <text x="162" y="148" text-anchor="middle" class="t-s" font-size="18">Research papers</text>
+  <!-- TOP ROW: PDF Icon -> Loader & Splitter -> 4 Text Chunks -> Embedding + BM25 -> Shared Cylinder -->
+  <!-- PDF Document Icon -->
+  <g transform="translate(52, 76)">
+    <path d="M 10 0 L 66 0 L 92 26 L 92 108 L 10 108 Z" fill="#F1F5F9" stroke="#64748B" stroke-width="2.2"/>
+    <path d="M 66 0 L 66 26 L 92 26 Z" fill="#CBD5E1" stroke="#64748B" stroke-width="2"/>
+    <rect x="0" y="42" width="82" height="34" rx="5" fill="#DC2626"/>
+    <text x="41" y="66" text-anchor="middle" font-family="Inter, sans-serif" font-weight="800" font-size="20" fill="#FFFFFF">PDF</text>
   </g>
-  <line x1="280" y1="122" x2="352" y2="122" class="line-teal" marker-end="url(#arr-teal)"/>
+  <line x1="150" y1="130" x2="218" y2="130" class="line-solid" marker-end="url(#arr-dark)"/>
 
-  <g filter="url(#card-shadow)">
-    <rect x="364" y="80" width="290" height="84" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="2"/>
-    <text data-node-label="" x="509" y="118" text-anchor="middle" class="t-h" font-size="23">Semantic Chunking</text>
-    <text x="509" y="148" text-anchor="middle" class="t-s" font-size="18">Sliding Window + Overlap</text>
-  </g>
-  <line x1="654" y1="122" x2="726" y2="122" class="line-teal" marker-end="url(#arr-teal)"/>
+  <!-- Document Loader and Text Splitter -->
+  <rect x="230" y="76" width="234" height="108" rx="6" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.2"/>
+  <text data-node-label="" x="347" y="114" text-anchor="middle" class="t-b" font-size="21">Document Loader</text>
+  <text x="347" y="142" text-anchor="middle" class="t-b" font-size="21">&amp; Text Splitter</text>
+  <text x="347" y="168" text-anchor="middle" class="t-s" font-size="16">(Chunking + Overlap)</text>
 
-  <g filter="url(#card-shadow)">
-    <rect x="738" y="80" width="308" height="84" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="2"/>
-    <text data-node-label="" x="892" y="118" text-anchor="middle" class="t-h" font-size="23">Dual Encoders</text>
-    <text x="892" y="148" text-anchor="middle" class="t-s" font-size="18">Dense Vector + Sparse BM25</text>
-  </g>
-  <line x1="1046" y1="122" x2="1118" y2="122" class="line-teal" marker-end="url(#arr-teal)"/>
+  <!-- Fan-out arrows to 4 stacked Text Chunks -->
+  <line x1="464" y1="130" x2="538" y2="48" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="464" y1="130" x2="538" y2="102" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="464" y1="130" x2="538" y2="156" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="464" y1="130" x2="538" y2="210" class="line-solid" marker-end="url(#arr-dark)"/>
 
-  <g filter="url(#card-shadow)">
-    <rect x="1130" y="80" width="382" height="84" rx="10" fill="#CCFBF1" stroke="#0F766E" stroke-width="2.5"/>
-    <text data-node-label="" x="1321" y="118" text-anchor="middle" class="t-h" font-size="23" fill="#115E59">Dual Knowledge Index</text>
-    <text x="1321" y="148" text-anchor="middle" class="t-s" font-size="18" fill="#134E4A">Vector ANN Store + BM25 Index</text>
-  </g>
+  <rect x="548" y="24" width="184" height="44" rx="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>
+  <text x="640" y="53" text-anchor="middle" class="t-b" font-size="20">Text Chunk</text>
+  <rect x="548" y="78" width="184" height="44" rx="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>
+  <text x="640" y="107" text-anchor="middle" class="t-b" font-size="20">Text Chunk</text>
+  <rect x="548" y="132" width="184" height="44" rx="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>
+  <text x="640" y="161" text-anchor="middle" class="t-b" font-size="20">Text Chunk</text>
+  <rect x="548" y="186" width="184" height="44" rx="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>
+  <text x="640" y="215" text-anchor="middle" class="t-b" font-size="20">Text Chunk</text>
 
-  <!-- ONLINE RUNTIME ROW: Query -> Zone [C] Agentic Core <-> Zone [B] Hybrid Retrieval -> Zone [D] Grounded Output -->
-  <!-- User Query Entry -->
-  <g filter="url(#card-shadow)">
-    <rect x="24" y="314" width="176" height="106" rx="12" fill="#FFFFFF" stroke="#475569" stroke-width="2.6"/>
-    <circle cx="112" cy="340" r="14" fill="#1D4ED8"/>
-    <text x="112" y="346" text-anchor="middle" font-family="Inter, sans-serif" font-weight="800" font-size="17" fill="#FFFFFF">1</text>
-    <text data-node-label="" x="112" y="382" text-anchor="middle" class="t-h" font-size="22">User Query</text>
-    <text x="112" y="408" text-anchor="middle" class="t-s" font-size="17">Research ask</text>
-  </g>
-  <line x1="200" y1="367" x2="242" y2="367" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="732" y1="46" x2="796" y2="46" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="732" y1="100" x2="796" y2="100" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="732" y1="154" x2="796" y2="154" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="732" y1="208" x2="796" y2="208" class="line-solid" marker-end="url(#arr-dark)"/>
 
-  <!-- ZONE C: Agentic Core (Lilian Weng 4 Pillars embedded in Master) -->
-  <rect x="254" y="214" width="448" height="324" rx="14" fill="#FFFBEB" stroke="#D97706" stroke-width="2.6"/>
-  <rect x="270" y="228" width="318" height="32" rx="8" fill="#D97706"/>
-  <text x="429" y="250" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="18" fill="#FFFFFF">ZONE [C] · AGENTIC CORE (REACT)</text>
+  <!-- Tall Embedding + BM25 Encoder Box -->
+  <rect x="806" y="24" width="214" height="206" rx="6" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.2"/>
+  <text data-node-label="" x="913" y="106" text-anchor="middle" class="t-b" font-size="22">Embedding</text>
+  <text x="913" y="136" text-anchor="middle" class="t-b" font-size="22">&amp; BM25</text>
+  <text x="913" y="166" text-anchor="middle" class="t-s" font-size="18">Dual Encoder</text>
 
-  <g filter="url(#card-shadow)">
-    <rect x="372" y="276" width="212" height="58" rx="8" fill="#FFFFFF" stroke="#64748B" stroke-width="2"/>
-    <text data-node-label="" x="478" y="312" text-anchor="middle" class="t-b" font-size="21">Memory (Short / Long)</text>
-  </g>
-  <line x1="478" y1="358" x2="478" y2="340" class="line-solid" marker-end="url(#arr-dark)"/>
+  <!-- Arrow into Shared Cylinder -->
+  <line x1="1020" y1="130" x2="1174" y2="130" class="line-solid" marker-end="url(#arr-dark)"/>
+  <text x="1096" y="114" text-anchor="middle" class="t-b" font-size="19">Embeddings</text>
+  <text x="1096" y="154" text-anchor="middle" class="t-s" font-size="17">+ BM25 Index</text>
 
-  <g filter="url(#card-shadow)">
-    <rect x="394" y="358" width="168" height="66" rx="10" fill="#F9D6D5" stroke="#B91C1C" stroke-width="2.6"/>
-    <text data-node-label="" x="478" y="399" text-anchor="middle" class="t-h" font-size="26" fill="#7F1D1D">Agent</text>
-  </g>
+  <!-- SHARED 3D CYLINDER (Vector + Keyword Store spanning Top & Bottom) -->
+  <path d="M 1188 94 L 1188 476 A 164 34 0 0 0 1516 476 L 1516 94 Z" fill="#F8FAFC" stroke="#1E293B" stroke-width="2.4"/>
+  <ellipse cx="1352" cy="94" rx="164" ry="34" fill="#EFF6FF" stroke="#1E293B" stroke-width="2.4"/>
+  <text data-node-label="" x="1352" y="282" text-anchor="middle" class="t-h" font-size="25">Hybrid Knowledge</text>
+  <text x="1352" y="316" text-anchor="middle" class="t-h" font-size="25">Store</text>
+  <text x="1352" y="352" text-anchor="middle" class="t-s" font-size="19">(Vector + BM25)</text>
 
-  <g filter="url(#card-shadow)">
-    <rect x="272" y="452" width="194" height="66" rx="8" fill="#FFFFFF" stroke="#0D9488" stroke-width="2.2"/>
-    <text data-node-label="" x="369" y="484" text-anchor="middle" class="t-h" font-size="21">Planning</text>
-    <text x="369" y="508" text-anchor="middle" class="t-s" font-size="16">CoT · Rewrite · Reflect</text>
-  </g>
-  <g filter="url(#card-shadow)">
-    <rect x="490" y="452" width="194" height="66" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="2.2"/>
-    <text data-node-label="" x="587" y="484" text-anchor="middle" class="t-h" font-size="21">Tools &amp; Action</text>
-    <text x="587" y="508" text-anchor="middle" class="t-s" font-size="16">Hybrid · Graph · ArXiv</text>
-  </g>
-  <path d="M 442 424 L 442 438 L 369 438 L 369 448" class="line-solid" marker-end="url(#arr-dark)"/>
-  <path d="M 514 424 L 514 438 L 587 438 L 587 448" class="line-solid" marker-end="url(#arr-dark)"/>
-
-  <!-- Connector C -> B -->
-  <line x1="702" y1="367" x2="754" y2="367" class="line-blue" marker-end="url(#arr-blue)"/>
-  <text x="728" y="352" text-anchor="middle" class="t-b" font-size="17" fill="#1D4ED8">Tool</text>
-
-  <!-- ZONE B: Hybrid Retrieval & External Search -->
-  <rect x="766" y="214" width="388" height="324" rx="14" fill="#EFF6FF" stroke="#2563EB" stroke-width="2.6"/>
-  <rect x="782" y="228" width="320" height="32" rx="8" fill="#2563EB"/>
-  <text x="942" y="250" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="18" fill="#FFFFFF">ZONE [B] · HYBRID RETRIEVAL</text>
-
-  <g filter="url(#card-shadow)">
-    <rect x="788" y="276" width="344" height="74" rx="10" fill="#FFFFFF" stroke="#2563EB" stroke-width="2.2"/>
-    <text data-node-label="" x="960" y="310" text-anchor="middle" class="t-code" font-size="21">HybridSearch()</text>
-    <text x="960" y="338" text-anchor="middle" class="t-s" font-size="17">Dense + BM25 → RRF (k=60)</text>
-  </g>
-  <!-- Query Dual Knowledge Index upward -->
-  <path d="M 960 276 L 960 198 L 1321 198 L 1321 170" class="line-teal" marker-end="url(#arr-teal)"/>
-
-  <g filter="url(#card-shadow)">
-    <rect x="788" y="366" width="344" height="68" rx="10" fill="#FFFFFF" stroke="#D97706" stroke-width="2.2"/>
-    <text data-node-label="" x="960" y="398" text-anchor="middle" class="t-h" font-size="21">Cross-Encoder Rerank</text>
-    <text x="960" y="424" text-anchor="middle" class="t-s" font-size="17">Top-N High-Precision Chunks</text>
-  </g>
-  <line x1="960" y1="350" x2="960" y2="362" class="line-blue" marker-end="url(#arr-blue)"/>
-
-  <g filter="url(#card-shadow)">
-    <rect x="788" y="450" width="344" height="68" rx="10" fill="#FFFFFF" stroke="#64748B" stroke-width="2" stroke-dasharray="7 5"/>
-    <text data-node-label="" x="960" y="482" text-anchor="middle" class="t-code" font-size="20">ArXivSearch() / GraphSearch()</text>
-    <text x="960" y="508" text-anchor="middle" class="t-s" font-size="17">Fallback when local hits = 0</text>
+  <!-- BOTTOM ROW: User -> Oval Query -> Encoder -> Query Embedding -> Hybrid Search -> Top-k -> LLM -> Answer -> User -->
+  <!-- User Avatar Icon -->
+  <g transform="translate(64, 326)">
+    <circle cx="48" cy="48" r="46" fill="#FFFFFF" stroke="#1E293B" stroke-width="3"/>
+    <circle cx="48" cy="34" r="15" fill="none" stroke="#1E293B" stroke-width="3"/>
+    <path d="M 22 76 C 24 58, 72 58, 74 76" fill="none" stroke="#1E293B" stroke-width="3"/>
+    <text x="48" y="122" text-anchor="middle" class="t-b" font-size="21">User</text>
   </g>
 
-  <!-- Connector B -> D -->
-  <line x1="1154" y1="367" x2="1202" y2="367" class="line-teal" marker-end="url(#arr-teal)"/>
+  <!-- User -> Query -->
+  <path d="M 164 364 L 222 364 L 246 346 L 348 346" class="line-solid" marker-end="url(#arr-dark)"/>
 
-  <!-- ZONE D: Self-Reflection & Grounded Generation -->
-  <rect x="1214" y="214" width="322" height="324" rx="14" fill="#ECFDF5" stroke="#059669" stroke-width="2.6"/>
-  <rect x="1230" y="228" width="290" height="32" rx="8" fill="#059669"/>
-  <text x="1375" y="250" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="18" fill="#FFFFFF">ZONE [D] · SELF-REFLECTION</text>
+  <!-- Oval Query -->
+  <ellipse cx="426" cy="346" rx="70" ry="38" fill="#EAF2FF" stroke="#2563EB" stroke-width="2.2"/>
+  <text data-node-label="" x="426" y="354" text-anchor="middle" class="t-h" font-size="23">Query</text>
 
-  <g filter="url(#card-shadow)">
-    <rect x="1236" y="280" width="278" height="92" rx="10" fill="#FFFFFF" stroke="#059669" stroke-width="2.2"/>
-    <text data-node-label="" x="1375" y="320" text-anchor="middle" class="t-h" font-size="22">Relevance Grader</text>
-    <text x="1375" y="352" text-anchor="middle" class="t-s" font-size="17">Pass → Synthesize · Fail → Retry</text>
-  </g>
-  <line x1="1375" y1="372" x2="1375" y2="416" class="line-teal" marker-end="url(#arr-teal)"/>
+  <line x1="496" y1="346" x2="554" y2="346" class="line-solid" marker-end="url(#arr-dark)"/>
 
-  <g filter="url(#card-shadow)">
-    <rect x="1236" y="426" width="278" height="92" rx="10" fill="#D1FAE5" stroke="#047857" stroke-width="2.6"/>
-    <text data-node-label="" x="1375" y="466" text-anchor="middle" class="t-h" font-size="23" fill="#065F46">Grounded Answer</text>
-    <text x="1375" y="498" text-anchor="middle" class="t-s" font-size="18" fill="#064E3B">LLM Output + [Cite:1][Cite:2]</text>
-  </g>
+  <!-- Query Encoder -->
+  <rect x="566" y="304" width="196" height="84" rx="6" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.2"/>
+  <text data-node-label="" x="664" y="340" text-anchor="middle" class="t-b" font-size="20">Query Encoder</text>
+  <text x="664" y="368" text-anchor="middle" class="t-s" font-size="17">Vector + Tokens</text>
 
-  <!-- Retry loop arrow D -> C along bottom -->
-  <path d="M 1236 326 L 1182 326 L 1182 548 L 478 548 L 478 542" class="line-dash" marker-end="url(#arr-muted)"/>
+  <line x1="762" y1="346" x2="814" y2="346" class="line-solid" marker-end="url(#arr-dark)"/>
+
+  <!-- Query Embedding -->
+  <rect x="826" y="310" width="174" height="72" rx="6" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.2"/>
+  <text data-node-label="" x="913" y="344" text-anchor="middle" class="t-b" font-size="20">Query</text>
+  <text x="913" y="370" text-anchor="middle" class="t-b" font-size="20">Embedding</text>
+
+  <!-- Hybrid Search into Cylinder -->
+  <line x1="1000" y1="346" x2="1174" y2="346" class="line-blue" marker-end="url(#arr-blue)"/>
+  <text x="1088" y="316" text-anchor="middle" class="t-b" font-size="19" fill="#1D4ED8">Hybrid Search</text>
+  <text x="1088" y="338" text-anchor="middle" class="t-s" font-size="17">(RRF + Rerank)</text>
+
+  <!-- Top-k matches returning left into LLM -->
+  <line x1="1188" y1="472" x2="538" y2="472" class="line-teal" marker-end="url(#arr-teal)"/>
+  <text x="860" y="458" text-anchor="middle" class="t-b" font-size="20" fill="#0F766E">Top-k Verified Matches</text>
+
+  <!-- Query down to LLM -->
+  <line x1="426" y1="384" x2="426" y2="432" class="line-solid" marker-end="url(#arr-dark)"/>
+
+  <!-- LLM Box -->
+  <rect x="376" y="440" width="150" height="64" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="2.4"/>
+  <text data-node-label="" x="451" y="481" text-anchor="middle" class="t-h" font-size="24" fill="#1E3A8A">LLM</text>
+
+  <!-- LLM -> Answer -> User -->
+  <line x1="376" y1="472" x2="320" y2="472" class="line-solid" marker-end="url(#arr-dark)"/>
+
+  <rect x="190" y="440" width="122" height="64" rx="6" fill="#ECFDF5" stroke="#059669" stroke-width="2.4"/>
+  <text data-node-label="" x="251" y="481" text-anchor="middle" class="t-h" font-size="22" fill="#065F46">Answer</text>
+
+  <path d="M 190 472 L 174 472 L 174 388 L 166 388" class="line-solid" marker-end="url(#arr-dark)"/>
 </svg>

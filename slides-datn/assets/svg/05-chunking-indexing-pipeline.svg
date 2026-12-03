@@ -42,85 +42,70 @@
     </marker>
   </defs>
 
-  <rect width="1560" height="540" rx="16" fill="#F8FAFC"/>
-  <rect x="24" y="20" width="440" height="38" rx="8" fill="#0D9488"/>
-  <text x="244" y="46" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="19" fill="#FFFFFF">ZOOM [A] · CHUNKING &amp; DUAL INDEXING</text>
-  <rect x="1226" y="20" width="310" height="38" rx="8" fill="#E2E8F0"/>
-  <text x="1381" y="46" text-anchor="middle" class="t-b" font-size="18" fill="#1E293B">Output feeds → Zone [B]</text>
+  <rect width="1560" height="540" rx="14" fill="#FFFFFF"/>
 
-  <!-- Step 1: Source Document -->
-  <g filter="url(#card-shadow)">
-    <rect x="34" y="130" width="240" height="296" rx="12" fill="#FFFFFF" stroke="#475569" stroke-width="2.4"/>
-    <rect x="34" y="130" width="240" height="46" rx="12" fill="#E2E8F0"/>
-    <text x="154" y="160" text-anchor="middle" class="t-b" font-size="19">① Input Document</text>
-    <text data-node-label="" x="154" y="216" text-anchor="middle" class="t-h" font-size="24">Research Paper</text>
-    <rect x="58" y="242" width="192" height="34" rx="6" fill="#F1F5F9" stroke="#CBD5E1"/>
-    <text x="154" y="265" text-anchor="middle" class="t-s" font-size="17">Abstract &amp; Intro</text>
-    <rect x="58" y="288" width="192" height="34" rx="6" fill="#F1F5F9" stroke="#CBD5E1"/>
-    <text x="154" y="311" text-anchor="middle" class="t-s" font-size="17">Methodology</text>
-    <rect x="58" y="334" width="192" height="34" rx="6" fill="#F1F5F9" stroke="#CBD5E1"/>
-    <text x="154" y="357" text-anchor="middle" class="t-s" font-size="17">Experiments</text>
-    <text x="154" y="406" text-anchor="middle" class="t-s" font-size="17">Clean text + metadata</text>
+  <!-- PDF Icon -->
+  <g transform="translate(46, 206)">
+    <path d="M 10 0 L 70 0 L 98 28 L 98 116 L 10 116 Z" fill="#F1F5F9" stroke="#64748B" stroke-width="2.2"/>
+    <path d="M 70 0 L 70 28 L 98 28 Z" fill="#CBD5E1" stroke="#64748B" stroke-width="2"/>
+    <rect x="0" y="46" width="88" height="36" rx="5" fill="#DC2626"/>
+    <text x="44" y="72" text-anchor="middle" font-family="Inter, sans-serif" font-weight="800" font-size="21" fill="#FFFFFF">PDF</text>
+    <text x="54" y="146" text-anchor="middle" class="t-b" font-size="20">Papers</text>
   </g>
-  <line x1="274" y1="278" x2="334" y2="278" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="152" y1="264" x2="216" y2="264" class="line-solid" marker-end="url(#arr-dark)"/>
 
-  <!-- Step 2: Sliding-Window Chunking with Overlap Visual -->
-  <g filter="url(#card-shadow)">
-    <rect x="346" y="106" width="376" height="344" rx="12" fill="#FFFFFF" stroke="#0D9488" stroke-width="2.8"/>
-    <rect x="346" y="106" width="376" height="48" rx="12" fill="#0D9488"/>
-    <text x="534" y="138" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="20" fill="#FFFFFF">② Sliding-Window Chunking</text>
-    <text data-node-label="" x="534" y="190" text-anchor="middle" class="t-h" font-size="23">Chunk Size + Overlap</text>
+  <!-- Loader & Splitter -->
+  <rect x="228" y="198" width="236" height="132" rx="10" fill="#F8FAFC" stroke="#1E293B" stroke-width="2.2"/>
+  <text data-node-label="" x="346" y="246" text-anchor="middle" class="t-h" font-size="23">Text Splitter</text>
+  <text x="346" y="278" text-anchor="middle" class="t-s" font-size="19">Sliding Window</text>
+  <text x="346" y="306" text-anchor="middle" class="t-b" font-size="18" fill="#0D9488">512 tok + 64 overlap</text>
 
-    <!-- Visual overlapping chunks -->
-    <rect x="374" y="212" width="220" height="58" rx="8" fill="#CCFBF1" stroke="#0D9488" stroke-width="2"/>
-    <text x="484" y="248" text-anchor="middle" class="t-b" font-size="20">Chunk #1 (512 tok)</text>
+  <!-- Fan-out to 3 Overlapping Chunk Cards -->
+  <path d="M 464 264 L 508 264 L 508 134 L 548 134" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="464" y1="264" x2="548" y2="264" class="line-solid" marker-end="url(#arr-dark)"/>
+  <path d="M 464 264 L 508 264 L 508 394 L 548 394" class="line-solid" marker-end="url(#arr-dark)"/>
 
-    <rect x="530" y="212" width="64" height="122" rx="6" fill="#FEF3C7" fill-opacity="0.85" stroke="#D97706" stroke-width="2" stroke-dasharray="5 3"/>
-    <text x="562" y="280" text-anchor="middle" class="t-b" font-size="15" fill="#92400E">Overlap</text>
+  <rect x="558" y="92" width="234" height="84" rx="8" fill="#EFF6FF" stroke="#2563EB" stroke-width="2.2"/>
+  <text data-node-label="" x="675" y="128" text-anchor="middle" class="t-h" font-size="21">Text Chunk #1</text>
+  <text x="675" y="158" text-anchor="middle" class="t-s" font-size="17">Intro · tokens 1–512</text>
 
-    <rect x="474" y="282" width="220" height="58" rx="8" fill="#DBEAFE" stroke="#2563EB" stroke-width="2"/>
-    <text x="584" y="318" text-anchor="middle" class="t-b" font-size="20">Chunk #2 (512 tok)</text>
+  <rect x="558" y="222" width="234" height="84" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="2.2"/>
+  <text data-node-label="" x="675" y="258" text-anchor="middle" class="t-h" font-size="21">Text Chunk #2</text>
+  <text x="675" y="288" text-anchor="middle" class="t-s" font-size="17">Overlap 448–960</text>
 
-    <rect x="374" y="362" width="320" height="62" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.8"/>
-    <text x="534" y="390" text-anchor="middle" class="t-s" font-size="18">Preserves cross-sentence context</text>
-    <text x="534" y="414" text-anchor="middle" class="t-s" font-size="17">+ attaches doc_id, section, page</text>
-  </g>
+  <rect x="558" y="352" width="234" height="84" rx="8" fill="#F0FDFA" stroke="#0D9488" stroke-width="2.2"/>
+  <text data-node-label="" x="675" y="388" text-anchor="middle" class="t-h" font-size="21">Text Chunk #3</text>
+  <text x="675" y="418" text-anchor="middle" class="t-s" font-size="17">Results · 896–1408</text>
 
-  <!-- Orthogonal Split into Dual Encoders -->
-  <path d="M 722 278 L 774 278 L 774 166 L 818 166" class="line-blue" marker-end="url(#arr-blue)"/>
-  <path d="M 722 278 L 774 278 L 774 390 L 818 390" class="line-teal" marker-end="url(#arr-teal)"/>
+  <!-- Merge into Dual Encoders -->
+  <path d="M 792 134 L 848 134 L 848 164 L 892 164" class="line-blue" marker-end="url(#arr-blue)"/>
+  <path d="M 792 264 L 848 264 L 848 164 L 892 164" class="line-blue"/>
+  <path d="M 792 264 L 848 264 L 848 374 L 892 374" class="line-teal" marker-end="url(#arr-teal)"/>
+  <path d="M 792 394 L 848 394 L 848 374 L 892 374" class="line-teal"/>
 
-  <!-- Upper Branch: Dense Embedding -> Vector Index -->
-  <g filter="url(#card-shadow)">
-    <rect x="830" y="92" width="318" height="148" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="2.4"/>
-    <text x="989" y="126" text-anchor="middle" class="t-b" font-size="18" fill="#1D4ED8">③A · DENSE BRANCH</text>
-    <text data-node-label="" x="989" y="164" text-anchor="middle" class="t-h" font-size="24">Embedding Model</text>
-    <rect x="854" y="182" width="270" height="40" rx="6" fill="#FFFFFF" stroke="#93C5FD"/>
-    <text x="989" y="208" text-anchor="middle" class="t-code" font-size="17">[0.14, -0.82, 0.49, ...]</text>
-  </g>
-  <line x1="1148" y1="166" x2="1208" y2="166" class="line-blue" marker-end="url(#arr-blue)"/>
+  <!-- Upper: Embedding Model -> 3D Vector Store Cylinder -->
+  <rect x="904" y="102" width="250" height="124" rx="10" fill="#FFFFFF" stroke="#2563EB" stroke-width="2.4"/>
+  <text data-node-label="" x="1029" y="150" text-anchor="middle" class="t-h" font-size="23" fill="#1E3A8A">Embedding Model</text>
+  <text x="1029" y="182" text-anchor="middle" class="t-code" font-size="16">[0.14, -0.82, 0.49...]</text>
+  <text x="1029" y="210" text-anchor="middle" class="t-s" font-size="17">Semantic representation</text>
 
-  <g filter="url(#card-shadow)">
-    <rect x="1220" y="92" width="312" height="148" rx="12" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2.6"/>
-    <text data-node-label="" x="1376" y="150" text-anchor="middle" class="t-h" font-size="25" fill="#1E3A8A">Vector Index</text>
-    <text x="1376" y="186" text-anchor="middle" class="t-s" font-size="19" fill="#1E40AF">Cosine / ANN Search</text>
-    <text x="1376" y="218" text-anchor="middle" class="t-s" font-size="17" fill="#1E40AF">Captures concepts &amp; synonyms</text>
-  </g>
+  <line x1="1154" y1="164" x2="1238" y2="164" class="line-blue" marker-end="url(#arr-blue)"/>
 
-  <!-- Lower Branch: BM25 Tokenizer -> Keyword Index -->
-  <g filter="url(#card-shadow)">
-    <rect x="830" y="316" width="318" height="148" rx="12" fill="#F0FDFA" stroke="#0D9488" stroke-width="2.4"/>
-    <text x="989" y="350" text-anchor="middle" class="t-b" font-size="18" fill="#0F766E">③B · SPARSE BRANCH</text>
-    <text data-node-label="" x="989" y="388" text-anchor="middle" class="t-h" font-size="24">BM25 Tokenizer</text>
-    <rect x="854" y="406" width="270" height="40" rx="6" fill="#FFFFFF" stroke="#5EEAD4"/>
-    <text x="989" y="432" text-anchor="middle" class="t-code" font-size="17">{"RRF": 2.4, "k=60": 3.1}</text>
-  </g>
-  <line x1="1148" y1="390" x2="1208" y2="390" class="line-teal" marker-end="url(#arr-teal)"/>
+  <path d="M 1252 104 L 1252 224 A 132 24 0 0 0 1516 224 L 1516 104 Z" fill="#EFF6FF" stroke="#2563EB" stroke-width="2.4"/>
+  <ellipse cx="1384" cy="104" rx="132" ry="24" fill="#DBEAFE" stroke="#2563EB" stroke-width="2.4"/>
+  <text data-node-label="" x="1384" y="168" text-anchor="middle" class="t-h" font-size="23" fill="#1E3A8A">Vector Store</text>
+  <text x="1384" y="200" text-anchor="middle" class="t-s" font-size="18" fill="#1E40AF">Cosine Similarity</text>
 
-  <g filter="url(#card-shadow)">
-    <rect x="1220" y="316" width="312" height="148" rx="12" fill="#CCFBF1" stroke="#0F766E" stroke-width="2.6"/>
-    <text data-node-label="" x="1376" y="374" text-anchor="middle" class="t-h" font-size="25" fill="#115E59">Keyword Index</text>
-    <text x="1376" y="410" text-anchor="middle" class="t-s" font-size="19" fill="#134E4A">Inverted Term Index</text>
-    <text x="1376" y="442" text-anchor="middle" class="t-s" font-size="17" fill="#134E4A">Exact acronyms, formulas, IDs</text>
-  </g>
+  <!-- Lower: BM25 Tokenizer -> 3D Keyword Index Cylinder -->
+  <rect x="904" y="312" width="250" height="124" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="2.4"/>
+  <text data-node-label="" x="1029" y="360" text-anchor="middle" class="t-h" font-size="23" fill="#115E59">BM25 Tokenizer</text>
+  <text x="1029" y="392" text-anchor="middle" class="t-code" font-size="16">{"RRF":2.4, "k=60":3.1}</text>
+  <text x="1029" y="420" text-anchor="middle" class="t-s" font-size="17">Exact lexical terms</text>
+
+  <line x1="1154" y1="374" x2="1238" y2="374" class="line-teal" marker-end="url(#arr-teal)"/>
+
+  <path d="M 1252 314 L 1252 434 A 132 24 0 0 0 1516 434 L 1516 314 Z" fill="#F0FDFA" stroke="#0D9488" stroke-width="2.4"/>
+  <ellipse cx="1384" cy="314" rx="132" ry="24" fill="#CCFBF1" stroke="#0D9488" stroke-width="2.4"/>
+  <text data-node-label="" x="1384" y="378" text-anchor="middle" class="t-h" font-size="23" fill="#115E59">Keyword Index</text>
+  <text x="1384" y="410" text-anchor="middle" class="t-s" font-size="18" fill="#134E4A">Inverted BM25</text>
 </svg>
