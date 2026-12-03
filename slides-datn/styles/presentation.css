@@ -186,6 +186,35 @@ body {
   font-weight: 700;
 }
 
+.story-tag {
+  display: inline-block;
+  padding: 2px 14px;
+  border-radius: 8px;
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  margin-right: 10px;
+  vertical-align: 2px;
+}
+
+.story-tag.problem {
+  background: #FEF3C7;
+  color: #9A3412;
+  border: 1.5px solid #FDBA74;
+}
+
+.story-tag.solution {
+  background: #E0F2FE;
+  color: #0F4C81;
+  border: 1.5px solid #7DD3FC;
+}
+
+.story-tag.step {
+  background: #CCFBF1;
+  color: #0F5132;
+  border: 1.5px solid #5EEAD4;
+}
+
 /* Body Layouts */
 .slide-body {
   flex: 1;
