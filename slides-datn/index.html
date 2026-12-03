@@ -59,33 +59,33 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Nội dung trình bày — Câu chuyện giải bài toán VeriScholar</h2>
+        <h2 class="slide-title">Nội dung trình bày</h2>
 
         <div class="slide-body">
           <div class="agenda-list">
             <div class="agenda-row">
               <div class="agenda-num">1</div>
-              <p class="content-line level-1">Mở đầu: Vì sao AI hay bịa trích dẫn &amp; mục tiêu của <span class="kw">VeriScholar</span></p>
+              <p class="content-line level-1">Giới thiệu đề tài: Bối cảnh nghiên cứu khoa học và mục tiêu <span class="kw">VeriScholar</span></p>
               <span class="agenda-time">2 phút</span>
             </div>
             <div class="agenda-row">
               <div class="agenda-num">2</div>
-              <p class="content-line level-1">Đặt vấn đề lý thuyết: Tìm theo nghĩa hay từ khóa? Tìm 1 lần có đủ không?</p>
+              <p class="content-line level-1">Cơ sở lý thuyết: Truy xuất lai (<span class="kw">Hybrid Search</span>) và kiến trúc <span class="kw-amber">Agentic RAG</span></p>
               <span class="agenda-time">3 phút</span>
             </div>
             <div class="agenda-row">
               <div class="agenda-num">3</div>
-              <p class="content-line level-1">Kiến trúc giải quyết: Biến chữ thành số, gộp tìm kiếm, tự suy luận &amp; tự kiểm chứng</p>
+              <p class="content-line level-1">Kiến trúc hệ thống AI: Lập chỉ mục kép, truy xuất lai, tác nhân và tự kiểm chứng</p>
               <span class="agenda-time">6 phút</span>
             </div>
             <div class="agenda-row">
               <div class="agenda-num">4</div>
-              <p class="content-line level-1">Chứng minh thực tế: Demo trực tiếp &amp; Kết quả đo kiểm đối chứng</p>
+              <p class="content-line level-1">Demo trực tiếp hệ thống &amp; Đánh giá thực nghiệm đối chứng</p>
               <span class="agenda-time">3 phút</span>
             </div>
             <div class="agenda-row">
               <div class="agenda-num">5</div>
-              <p class="content-line level-1">Kết luận giá trị đạt được &amp; Hướng phát triển tiếp theo</p>
+              <p class="content-line level-1">Kết luận đóng góp cốt lõi &amp; Hướng phát triển</p>
               <span class="agenda-time">1 phút</span>
             </div>
           </div>
@@ -112,15 +112,15 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Câu hỏi 1: Làm sao để AI bám sát dữ liệu thay vì bịa theo trí nhớ cũ?</h2>
+        <h2 class="slide-title">Bối cảnh bài toán &amp; Hạn chế của các công cụ AI hiện tại</h2>
 
         <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              <span class="story-tag problem">Vấn đề</span>AI thuần chỉ dựa vào trí nhớ đã học nên dễ bịa trích dẫn, sai số liệu (<span class="kw">Hallucination</span>) và không có nguồn kiểm chứng.
+              <span class="story-tag problem">Thực trạng</span>Quy trình nghiên cứu (đọc PDF, tổng hợp liên bài, viết LaTeX) bị phân mảnh trên nhiều công cụ rời rạc.
             </li>
             <li class="bullet-item content-line level-1">
-              <span class="story-tag solution">Hướng giải</span>Không để AI đoán mò — buộc AI tra cứu đúng đoạn tài liệu thật trước khi trả lời (<span class="kw-teal">RAG</span>).
+              <span class="story-tag solution">Hạn chế LLM</span>Mô hình ngôn ngữ thuần dễ phát sinh ảo giác (<span class="kw">Hallucination</span>), thiếu đối soát nguồn và không tự thực thi tác vụ chuyên sâu.
             </li>
           </ul>
 
@@ -151,30 +151,30 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Lời giải tổng thể: Nền tảng trợ lý nghiên cứu VeriScholar</h2>
+        <h2 class="slide-title">Mục tiêu đề tài: Nền tảng nghiên cứu toàn trình VeriScholar</h2>
 
         <div class="slide-body">
           <p class="content-line level-1">
-            Biến nguyên lý <strong>trả lời có bằng chứng</strong> thành 3 công cụ đồng hành trọn quy trình nghiên cứu:
+            Hợp nhất 3 không gian nghiên cứu trên cùng một lõi kiến trúc AI có kiểm chứng:
           </p>
 
           <div class="pillar-grid-3" style="flex: 1; align-items: stretch;">
             <div class="info-card teal">
-              <h3 class="card-heading">1. Đọc &amp; Đối soát</h3>
+              <h3 class="card-heading">1. Đọc sâu PDF</h3>
               <p class="content-line level-2">
-                Hỏi PDF, bấm nguồn về đoạn gốc.
+                Giải phẫu nội dung &amp; đối soát gốc.
               </p>
             </div>
             <div class="info-card">
-              <h3 class="card-heading">2. Kết nối tri thức</h3>
+              <h3 class="card-heading">2. Đồ thị Tri thức</h3>
               <p class="content-line level-2">
-                Tìm đa nguồn, liên kết bài báo.
+                Liên kết tri thức nhiều bài báo.
               </p>
             </div>
             <div class="info-card amber">
-              <h3 class="card-heading">3. Soạn thảo bài</h3>
+              <h3 class="card-heading">3. Soạn thảo LaTeX</h3>
               <p class="content-line level-2">
-                Viết LaTeX và tự sửa lỗi biên dịch.
+                Viết bài &amp; tự sửa lỗi biên dịch.
               </p>
             </div>
           </div>
@@ -201,15 +201,15 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Câu hỏi 2: Tìm theo nghĩa hay tìm theo từ khóa để không sót chi tiết?</h2>
+        <h2 class="slide-title">Cơ sở lý thuyết (1): Hạn chế của Naive RAG và vai trò Hybrid Search</h2>
 
         <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              <span class="story-tag problem">Giới hạn</span>Tìm theo nghĩa (<span class="kw">Vector</span>) hay sót tên mô hình, ký hiệu toán; tìm theo chữ (<span class="kw-teal">BM25</span>) lại không hiểu câu đồng nghĩa.
+              <span class="story-tag problem">Vấn đề</span>Truy xuất chỉ dựa trên vector ngữ nghĩa (<span class="kw">Dense</span>) dễ bỏ sót tên mô hình, ký hiệu toán học và thuật ngữ chuyên biệt.
             </li>
             <li class="bullet-item content-line level-1">
-              <span class="story-tag solution">Giải pháp</span><span class="kw-teal">Hybrid Search</span> gộp điểm cả hai bằng <span class="kw">RRF</span> để lấy đủ cả ý nghĩa lẫn từ khóa chính xác.
+              <span class="story-tag solution">Giải pháp</span><span class="kw-teal">Hybrid Search</span> kết hợp ngữ nghĩa (<span class="kw">Vector</span>) với khớp từ khóa (<span class="kw-teal">BM25</span>) qua thuật toán hợp nhất thứ hạng <span class="kw">RRF</span>.
             </li>
           </ul>
 
@@ -240,15 +240,15 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Câu hỏi 3: Nếu tìm 1 lần vẫn thiếu dữ kiện — AI xử lý thế nào?</h2>
+        <h2 class="slide-title">Cơ sở lý thuyết (2): Từ Static RAG tuyến tính đến Agentic RAG</h2>
 
         <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              <span class="story-tag problem">Giới hạn</span><strong>Static RAG</strong> chỉ tìm đúng 1 lượt rồi trả lời ngay — gặp câu hỏi khó hoặc ngoài tài liệu sẽ trả lời sai.
+              <span class="story-tag problem">Vấn đề</span><strong>Static RAG</strong> chỉ thực hiện một lượt truy xuất cố định — thiếu khả năng thích ứng khi câu hỏi phức tạp hoặc thiếu dữ liệu nội bộ.
             </li>
             <li class="bullet-item content-line level-1">
-              <span class="story-tag solution">Giải pháp</span><span class="kw-amber">Agentic RAG</span> (<span class="kw-amber">ReAct</span>) cho AI tự suy luận: thiếu dữ kiện thì đổi cách hỏi hoặc tìm thêm bên ngoài.
+              <span class="story-tag solution">Giải pháp</span><span class="kw-amber">Agentic RAG</span> vận hành vòng lặp <span class="kw-amber">ReAct</span> để tự lập kế hoạch, điều phối công cụ và kiểm chứng ngữ cảnh trước khi trả lời.
             </li>
           </ul>
 
@@ -280,15 +280,15 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Bức tranh tổng thể: VeriScholar ghép các mảnh ghép thành 2 pha ra sao?</h2>
+        <h2 class="slide-title">Kiến trúc tổng thể: Hai pha xử lý của hệ thống AI VeriScholar</h2>
 
         <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              <span class="story-tag step">Pha 1 · Chuẩn bị</span>Khi tải bài báo PDF lên: cắt đoạn giữ ngữ cảnh và biến chữ thành số lưu vào kho tìm kiếm kép.
+              <span class="story-tag step">Pha 1 · Indexing</span>Tiền xử lý tài liệu PDF thành các phân đoạn bảo toàn ngữ cảnh và lập chỉ mục kép (<span class="kw">Vector</span> + <span class="kw-teal">BM25</span>).
             </li>
             <li class="bullet-item content-line level-1">
-              <span class="story-tag solution">Pha 2 · Hỏi đáp</span>Khi đặt câu hỏi: tìm kết hợp, chọn công cụ phù hợp, tự kiểm chứng đủ nguồn rồi mới trả lời.
+              <span class="story-tag solution">Pha 2 · Agentic RAG</span>Tiếp nhận truy vấn, thực thi truy xuất lai, điều phối công cụ và tự kiểm chứng nguồn trước khi phản hồi.
             </li>
           </ul>
 
@@ -320,15 +320,15 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Làm sao cắt bài báo dài không đứt ý &amp; biến chữ thành số để tính?</h2>
+        <h2 class="slide-title">Pha 1: Phân đoạn bảo toàn ngữ cảnh &amp; Lập chỉ mục kép</h2>
 
         <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              <span class="story-tag problem">Vấn đề</span>Bài báo 20 trang quá dài để đưa thẳng vào AI; nếu cắt cứng từng đoạn sẽ làm đứt mạch câu và công thức.
+              <span class="story-tag problem">Bài toán</span>Bài báo khoa học dài cần được chia nhỏ và biểu diễn số hóa sao cho không làm đứt gãy mạch lập luận và công thức.
             </li>
             <li class="bullet-item content-line level-1">
-              <span class="story-tag solution">Giải pháp</span>Cắt có <strong>gối đầu</strong> (<span class="kw-teal">Overlap</span>), rồi biến mỗi đoạn thành số theo 2 cách: <span class="kw">Vector</span> (nghĩa) và <span class="kw-teal">BM25</span> (từ khóa).
+              <span class="story-tag solution">Cơ chế</span>Phân đoạn có phần chồng lấp (<span class="kw-teal">Chunking Overlap</span>), sau đó mã hóa song song thành <span class="kw">Vector Embedding</span> và chỉ mục <span class="kw-teal">BM25</span>.
             </li>
           </ul>
 
@@ -360,15 +360,15 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Đã có 2 kho số liệu — làm sao chọn ra đúng vài đoạn chính xác nhất?</h2>
+        <h2 class="slide-title">Pha 2A: Truy xuất lai (Hybrid Search), Hợp nhất RRF &amp; Reranking</h2>
 
         <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              <span class="story-tag problem">Vấn đề</span>2 kho trả về 2 danh sách xếp hạng khác thang điểm và vẫn lẫn nhiều đoạn gần giống nhưng sai ngữ cảnh.
+              <span class="story-tag problem">Bài toán</span>Hai kho ngữ nghĩa và từ khóa trả về các danh sách khác thang điểm và vẫn chứa nhiều phân đoạn nhiễu.
             </li>
             <li class="bullet-item content-line level-1">
-              <span class="story-tag solution">Giải pháp</span>Gộp thứ hạng bằng <span class="kw">RRF</span>, sau đó dùng <span class="kw-amber">Reranking</span> chấm điểm sâu từng đoạn để lọc sạch nhiễu.
+              <span class="story-tag solution">Cơ chế</span>Hợp nhất thứ hạng bằng <span class="kw">RRF (k=60)</span>, tiếp theo dùng <span class="kw-amber">Cross-Encoder Reranking</span> tái xếp hạng sâu giữ lại ngữ cảnh chuẩn xác.
             </li>
           </ul>
 
@@ -400,15 +400,15 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Khi mỗi câu hỏi cần một cách xử lý khác nhau — AI tự chọn thế nào?</h2>
+        <h2 class="slide-title">Pha 2B: Điều phối tác nhân Agentic RAG &amp; 4 nhóm công cụ</h2>
 
         <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              <span class="story-tag problem">Vấn đề</span>Có câu chỉ cần đọc 1 bài PDF, có câu cần so sánh nhiều bài, tra thêm bài mới hoặc sửa lỗi biên dịch LaTeX.
+              <span class="story-tag problem">Bài toán</span>Ba không gian làm việc (Đọc sâu, Đồ thị tri thức, Soạn thảo LaTeX) đòi hỏi các luồng xử lý và công cụ chuyên biệt.
             </li>
             <li class="bullet-item content-line level-1">
-              <span class="story-tag solution">Giải pháp</span><span class="kw-amber">Agent</span> dùng trí nhớ (<span class="kw">Memory</span>) &amp; lập kế hoạch (<span class="kw-amber">Planning</span>) để tự gọi đúng công cụ trong 4 nhánh xử lý.
+              <span class="story-tag solution">Cơ chế</span><span class="kw-amber">Agent</span> kết hợp <span class="kw">Memory</span> và <span class="kw-amber">Planning</span> để chủ động điều phối truy xuất nội bộ, đồ thị tri thức, tìm kiếm arXiv và biên dịch LaTeX.
             </li>
           </ul>
 
@@ -440,15 +440,15 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Chốt chặn cuối: Làm sao chắc chắn AI không đoán bừa trước khi trả lời?</h2>
+        <h2 class="slide-title">Tầng kiểm chứng ngữ cảnh (Self-Reflection) &amp; Đối soát trích dẫn</h2>
 
         <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              <span class="story-tag problem">Rủi ro</span>Nếu đoạn tìm được chưa đủ ý, AI thông thường vẫn sẽ tự điền thêm thông tin không có thật.
+              <span class="story-tag problem">Bài toán</span>Khi ngữ cảnh truy xuất chưa đủ căn cứ khoa học, mô hình ngôn ngữ dễ tự suy diễn thông tin ngoài tài liệu.
             </li>
             <li class="bullet-item content-line level-1">
-              <span class="story-tag solution">Chốt chặn</span><span class="kw-amber">Self-Reflection</span> tự chấm bằng chứng: <strong>thiếu</strong> thì vòng lại tìm thêm; <strong>đủ</strong> mới trả lời kèm thẻ <span class="kw-teal">[Cite:N]</span>.
+              <span class="story-tag solution">Cơ chế</span>Tầng <span class="kw-amber">Self-Reflection</span> đánh giá bằng chứng: chưa đạt sẽ lặp lại truy xuất bổ sung; đạt ngưỡng mới sinh câu trả lời gắn <span class="kw-teal">[Cite:N]</span>.
             </li>
           </ul>
 
@@ -479,15 +479,15 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Chứng minh (1): Xem trực tiếp câu chuyện đó chạy thật trên VeriScholar</h2>
+        <h2 class="slide-title">Demo trực tiếp hệ thống VeriScholar (3 kịch bản kiểm chứng)</h2>
 
         <div class="slide-body">
           <ul class="bullet-stack">
             <li class="bullet-item content-line level-1">
-              <span class="story-tag step">Tình huống 1</span>Hỏi một chi tiết kỹ thuật trong bài PDF (<span class="kw-teal">GPT-6 Luna</span>) → bấm trích dẫn đối chiếu ngay đoạn gốc.
+              <span class="story-tag step">Kịch bản 1</span>Hỏi đáp chuyên sâu trên bài báo PDF (<span class="kw-teal">GPT-6 Luna</span>) và đối soát trực tiếp trích dẫn về đoạn văn gốc.
             </li>
             <li class="bullet-item content-line level-2">
-              <span class="story-tag step">Tình huống 2–3</span>Hỏi ý nằm ngoài bài báo → xem AI tự nhận biết thiếu dữ kiện, gọi arXiv tìm thêm rồi trả lời có nguồn.
+              <span class="story-tag step">Kịch bản 2–3</span>Đặt truy vấn ngoài kho nội bộ để kiểm chứng cơ chế tự đánh giá thiếu dữ kiện, gọi arXiv bổ sung và tổng hợp có nguồn.
             </li>
           </ul>
 
@@ -518,7 +518,7 @@
           </div>
         </header>
 
-        <h2 class="slide-title">Chứng minh (2): Số liệu đo kiểm xác nhận từng quyết định thiết kế</h2>
+        <h2 class="slide-title">Đánh giá thực nghiệm đối chứng (36 truy vấn học thuật chuẩn)</h2>
 
         <div class="slide-body">
           <div class="table-box">
@@ -596,10 +596,10 @@
               <h3 class="card-heading">Kết quả đạt được</h3>
               <ul class="bullet-stack">
                 <li class="bullet-item content-line level-2">
-                  Hoàn thiện <strong>VeriScholar</strong>: đọc PDF, đối soát nguồn, viết LaTeX.
+                  Hợp nhất đọc PDF, đồ thị tri thức và soạn LaTeX.
                 </li>
                 <li class="bullet-item content-line level-2">
-                  <span class="kw-teal">Hybrid Search</span> tìm đúng <span class="kw-teal">94.44%</span>, bám nguồn <span class="kw-teal">97.75%</span>.
+                  <span class="kw-teal">Hybrid Search</span> đạt <span class="kw-teal">94.44%</span> Recall@5, <span class="kw-teal">97.75%</span> bám nguồn.
                 </li>
               </ul>
             </div>
@@ -608,10 +608,10 @@
               <h3 class="card-heading">Hướng phát triển</h3>
               <ul class="bullet-stack">
                 <li class="bullet-item content-line level-2">
-                  Đọc hiểu trực tiếp biểu đồ, bảng và công thức ảnh.
+                  <span class="kw-amber">Multimodal RAG</span> phân tích bảng và đồ thị ảnh.
                 </li>
                 <li class="bullet-item content-line level-2">
-                  Nhiều trợ lý phối hợp nhớ tri thức xuyên đề tài.
+                  Hệ đa tác nhân duy trì tri thức xuyên đề tài.
                 </li>
               </ul>
             </div>
