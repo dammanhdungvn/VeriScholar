@@ -1,9 +1,31 @@
 import json
+import re
 import subprocess
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SLIDES_DIR = REPO_ROOT / "slides-datn"
+
+EXPECTED_SVGS = [
+    "01-llm-hallucination-problem.svg",
+    "02-naive-rag-vs-hybrid-search.svg",
+    "03-static-vs-agentic-rag.svg",
+    "04-overall-ai-architecture.svg",
+    "05-chunking-indexing-pipeline.svg",
+    "06-hybrid-retrieval-rrf.svg",
+    "07-agentic-rag-react-branches.svg",
+    "08-self-reflection-grounding.svg",
+    "09-live-demo-walkthrough.svg",
+]
+
+ARCHIFY_STEMS = [
+    "04-overall-ai-architecture",
+    "05-chunking-indexing-pipeline",
+    "06-hybrid-retrieval-rrf",
+    "07-agentic-rag-react-branches",
+    "08-self-reflection-grounding",
+]
 
 
 def test_official_logos_extracted():
@@ -53,3 +75,49 @@ def test_verify_slides_rejects_rule_violations(tmp_path: Path):
     assert "print" in joined
     assert "line" in joined
     assert "font" in joined
+
+
+def test_archify_ir_and_interactive_artifacts_exist_and_clean():
+    forbidden = ("gpt-4o", "claude", "postgresql", "pgvector", "redis", "pdf parsing")
+    for stem in ARCHIFY_STEMS:
+        ir_path = SLIDES_DIR / "archify-ir" / f"{stem}.json"
+        html_path = SLIDES_DIR / "archify-interactive" / f"{stem}.html"
+        assert ir_path.exists(), f"Missing IR: {ir_path}"
+        assert html_path.exists() and html_path.stat().st_size > 5000, (
+            f"Missing interactive HTML: {html_path}"
+        )
+        ir_raw = ir_path.read_text(encoding="utf-8")
+        json.loads(ir_raw)
+        for bad in forbidden:
+            assert bad not in ir_raw.lower(), f"Forbidden term {bad} in {ir_path}"
+
+    react_ir = (
+        (SLIDES_DIR / "archify-ir" / "07-agentic-rag-react-branches.json")
+        .read_text(encoding="utf-8")
+        .lower()
+    )
+    assert "hybrid" in react_ir and "search" in react_ir and "rewrite" in react_ir
+
+
+def test_all_nine_svgs_have_valid_viewbox_and_clean_terms():
+    forbidden_rx = re.compile(
+        r"\b(gpt-4o(?:-mini)?|claude|postgresql|pgvector|redis|aes-256|sha-256|pdf\s+parsing)\b",
+        re.IGNORECASE,
+    )
+    for name in EXPECTED_SVGS:
+        svg_path = SLIDES_DIR / "assets" / "svg" / name
+        assert svg_path.exists(), f"Missing SVG: {svg_path}"
+        raw = svg_path.read_text(encoding="utf-8")
+        root = ET.fromstring(raw)
+        assert root.tag.endswith("svg")
+        visible_text = " ".join(
+            "".join(el.itertext()).strip()
+            for el in root.iter()
+            if el.tag.endswith(("text", "title", "desc"))
+        )
+        match = forbidden_rx.search(visible_text)
+        assert match is None, f"Forbidden term {match.group(0)} in {name}"
+        vb = [float(x) for x in root.attrib["viewBox"].replace(",", " ").split()]
+        assert len(vb) == 4 and vb[2] >= 700 and vb[3] >= 360
+        ratio = vb[2] / vb[3]
+        assert 1.2 <= ratio <= 3.6, f"Extreme aspect ratio {ratio:.2f} in {name}"

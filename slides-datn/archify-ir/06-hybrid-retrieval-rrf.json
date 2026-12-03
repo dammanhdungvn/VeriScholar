@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "diagram_type": "dataflow",
+  "meta": {
+    "title": "Hybrid Search — Reciprocal Rank Fusion (RRF) & Reranking",
+    "locale": "en",
+    "output": "slides-datn/archify-interactive/06-hybrid-retrieval-rrf.html",
+    "feedback_links": false,
+    "quality_profile": "showcase"
+  },
+  "stages": [
+    { "label": "1. Query" },
+    { "label": "2. Dual Search" },
+    { "label": "3. Rank Fusion" },
+    { "label": "4. Reranking" },
+    { "label": "5. Evidence" }
+  ],
+  "nodes": [
+    { "id": "user_q", "type": "external", "label": "User Query", "sublabel": "Technical question", "stage": 0, "row": 1 },
+    { "id": "dense_ret", "type": "backend", "label": "Semantic Search", "sublabel": "Cosine Top-K", "stage": 1, "row": 0, "tag": "Dense" },
+    { "id": "sparse_ret", "type": "messagebus", "label": "BM25 Search", "sublabel": "Exact keyword Top-K", "stage": 1, "row": 2, "tag": "Sparse" },
+    { "id": "rrf", "type": "backend", "label": "RRF Fusion", "sublabel": "1 / (k + rank), k=60", "stage": 2, "row": 1, "tag": "Hybrid", "emphasis": true },
+    { "id": "reranker", "type": "security", "label": "Cross-Encoder", "sublabel": "Fine-grained score", "stage": 3, "row": 1, "tag": "Rerank" },
+    { "id": "top_chunks", "type": "frontend", "label": "Top-N Chunks", "sublabel": "High-precision context", "stage": 4, "row": 1 }
+  ],
+  "flows": [
+    { "id": "q_dense", "from": "user_q", "to": "dense_ret", "label": "query vector", "variant": "emphasis" },
+    { "id": "q_sparse", "from": "user_q", "to": "sparse_ret", "label": "query tokens", "variant": "default" },
+    { "id": "d_rrf", "from": "dense_ret", "to": "rrf", "label": "ranked list A", "variant": "emphasis" },
+    { "id": "s_rrf", "from": "sparse_ret", "to": "rrf", "label": "ranked list B", "variant": "default" },
+    { "id": "rrf_rerank", "from": "rrf", "to": "reranker", "label": "merged candidates", "variant": "emphasis" },
+    { "id": "rerank_out", "from": "reranker", "to": "top_chunks", "label": "top-N evidence", "variant": "emphasis" }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Reciprocal Rank Fusion (RRF)",
+      "items": [
+        "Combines dense & sparse rankings without score calibration issues",
+        "Smoothing constant k=60 rewards consensus across both retrievers"
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Cross-Encoder Reranking",
+      "items": [
+        "Jointly attends to (Query, Chunk) pairs for fine relevance scoring",
+        "Filters noisy hits before feeding the LLM context window"
+      ]
+    }
+  ]
+}

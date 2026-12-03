@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 580" width="1500" height="580">
+  
+  <defs>
+    <style>
+      .t-h { font-family: 'Inter', system-ui, sans-serif; font-weight: 700; fill: #0F294A; }
+      .t-b { font-family: 'Inter', system-ui, sans-serif; font-weight: 600; fill: #1E293B; }
+      .t-s { font-family: 'Inter', system-ui, sans-serif; font-weight: 500; fill: #475569; }
+      .t-tag { font-family: 'Inter', system-ui, sans-serif; font-weight: 700; font-size: 18px; letter-spacing: 0.04em; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+  </defs>
+
+  <rect width="1500" height="580" rx="20" fill="#F8FAFC"/>
+  <rect x="40" y="54" width="430" height="472" rx="20" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="3"/>
+  <rect x="40" y="54" width="430" height="76" rx="20" fill="#1D4ED8"/>
+  <text x="255" y="102" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="26" fill="#FFFFFF">DEMO STEP 1 · /reading</text>
+  <text x="255" y="196" text-anchor="middle" class="t-h" font-size="28">Hybrid Retrieval</text>
+  <text x="255" y="252" text-anchor="middle" class="t-s" font-size="22">Ask specific metric/method</text>
+  <text x="255" y="292" text-anchor="middle" class="t-s" font-size="22">on uploaded research paper</text>
+  <rect x="84" y="346" width="342" height="132" rx="14" fill="#EFF6FF" stroke="#93C5FD" stroke-width="2"/>
+  <text x="255" y="396" text-anchor="middle" class="t-b" font-size="22" fill="#1E40AF">Chunking + Dense + BM25</text>
+  <text x="255" y="438" text-anchor="middle" class="t-s" font-size="20" fill="#1E3A8A">→ RRF + Grounded [Cite:N]</text>
+
+  <line x1="476" y1="290" x2="524" y2="290" stroke="#0D9488" stroke-width="5" marker-end="url(#arr-teal)"/>
+
+  <rect x="535" y="54" width="430" height="472" rx="20" fill="#FFFFFF" stroke="#0D9488" stroke-width="3"/>
+  <rect x="535" y="54" width="430" height="76" rx="20" fill="#0D9488"/>
+  <text x="750" y="102" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="26" fill="#FFFFFF">DEMO STEP 2 · /reading</text>
+  <text x="750" y="196" text-anchor="middle" class="t-h" font-size="28">Multi-Step ReAct</text>
+  <text x="750" y="252" text-anchor="middle" class="t-s" font-size="22">Ask cross-section synthesis</text>
+  <text x="750" y="292" text-anchor="middle" class="t-s" font-size="22">with reasoning trace</text>
+  <rect x="579" y="346" width="342" height="132" rx="14" fill="#F0FDFA" stroke="#5EEAD4" stroke-width="2"/>
+  <text x="750" y="396" text-anchor="middle" class="t-b" font-size="22" fill="#115E59">Thought → Tool Selection</text>
+  <text x="750" y="438" text-anchor="middle" class="t-s" font-size="20" fill="#134E4A">→ Self-Reflection Check</text>
+
+  <line x1="971" y1="290" x2="1019" y2="290" stroke="#D97706" stroke-width="5" marker-end="url(#arr-amber)"/>
+
+  <rect x="1030" y="54" width="430" height="472" rx="20" fill="#FFFFFF" stroke="#D97706" stroke-width="3"/>
+  <rect x="1030" y="54" width="430" height="76" rx="20" fill="#D97706"/>
+  <text x="1245" y="102" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="26" fill="#FFFFFF">DEMO STEP 3 · /graph</text>
+  <text x="1245" y="196" text-anchor="middle" class="t-h" font-size="28">External Search Branch</text>
+  <text x="1245" y="252" text-anchor="middle" class="t-s" font-size="22">Ask out-of-library topic</text>
+  <text x="1245" y="292" text-anchor="middle" class="t-s" font-size="22">triggering fallback search</text>
+  <rect x="1074" y="346" width="342" height="132" rx="14" fill="#FFFBEB" stroke="#FCD34D" stroke-width="2"/>
+  <text x="1245" y="396" text-anchor="middle" class="t-b" font-size="22" fill="#92400E">0 Local Hits Detected</text>
+  <text x="1245" y="438" text-anchor="middle" class="t-s" font-size="20" fill="#78350F">→ Live arXiv Search Tool</text>
+</svg>

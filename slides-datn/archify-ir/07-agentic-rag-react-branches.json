@@ -1,0 +1,64 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Agentic RAG — ReAct Loop & Concrete Tool Branches",
+    "locale": "en",
+    "output": "slides-datn/archify-interactive/07-agentic-rag-react-branches.html",
+    "feedback_links": false,
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "external": { "label": "User Input" },
+        "backend": { "label": "ReAct Reasoning" },
+        "messagebus": { "label": "Internal Retrieval" },
+        "cloud": { "label": "External Search" },
+        "security": { "label": "Query Optimization" },
+        "frontend": { "label": "Grounded Output" }
+      }
+    }
+  },
+  "lanes": [
+    { "id": "internal_lane", "label": "Branch 1: Internal Retrieval" },
+    { "id": "agent_lane", "label": "ReAct Agent Core" },
+    { "id": "external_lane", "label": "Branch 2 & 3: External & Rewrite" }
+  ],
+  "phases": [
+    { "id": "p_in", "label": "1. Query Intake", "fromCol": 0, "toCol": 0 },
+    { "id": "p_react", "label": "2. Thought & Tool Routing", "fromCol": 1, "toCol": 2, "variant": "emphasis" },
+    { "id": "p_out", "label": "3. Observe & Answer", "fromCol": 3, "toCol": 4 }
+  ],
+  "mainPath": ["query", "thought", "router", "hybrid_tool", "observe", "final_ans"],
+  "nodes": [
+    { "id": "hybrid_tool", "lane": "internal_lane", "col": 2, "type": "messagebus", "label": "Hybrid Search Tool", "sublabel": "Internal Vector + BM25", "tag": "Branch 1" },
+    { "id": "query", "lane": "agent_lane", "col": 0, "type": "external", "label": "User Query", "sublabel": "Complex question" },
+    { "id": "thought", "lane": "agent_lane", "col": 1, "type": "backend", "label": "Thought & Plan", "sublabel": "Decompose intent", "tag": "ReAct" },
+    { "id": "router", "lane": "agent_lane", "col": 2, "type": "backend", "label": "Action Router", "sublabel": "Select best tool", "emphasis": true },
+    { "id": "observe", "lane": "agent_lane", "col": 3, "type": "backend", "label": "Observation", "sublabel": "Evaluate evidence" },
+    { "id": "final_ans", "lane": "agent_lane", "col": 4, "type": "frontend", "label": "Grounded Answer", "sublabel": "Synthesized + cited" },
+    { "id": "rewrite_tool", "lane": "external_lane", "col": 1, "type": "security", "label": "Query Rewrite", "sublabel": "Expand keywords", "tag": "Branch 3" },
+    { "id": "web_tool", "lane": "external_lane", "col": 3, "type": "cloud", "label": "Web / Paper Search", "sublabel": "Live external lookup", "tag": "Branch 2" }
+  ],
+  "edges": [
+    { "id": "e1", "from": "query", "to": "thought", "label": "input", "variant": "emphasis" },
+    { "id": "e2", "from": "thought", "to": "router", "label": "plan" },
+    { "id": "e3", "from": "router", "to": "hybrid_tool", "label": "in-corpus", "variant": "emphasis", "fromSide": "top", "toSide": "bottom" },
+    { "id": "e7", "from": "hybrid_tool", "to": "observe", "label": "chunks", "variant": "emphasis", "fromSide": "right", "toSide": "top" },
+    { "id": "e4", "from": "router", "to": "web_tool", "label": "out-of-corpus", "variant": "dashed", "role": "branch", "fromSide": "bottom", "toSide": "left" },
+    { "id": "e8", "from": "web_tool", "to": "observe", "label": "live papers", "variant": "dashed", "fromSide": "top", "toSide": "bottom" },
+    { "id": "e5", "from": "router", "to": "rewrite_tool", "label": "ambiguous", "variant": "security", "role": "branch", "fromSide": "bottom", "toSide": "right" },
+    { "id": "e6", "from": "rewrite_tool", "to": "thought", "label": "refined", "variant": "dashed", "role": "return", "fromSide": "top", "toSide": "bottom" },
+    { "id": "e9", "from": "observe", "to": "final_ans", "label": "sufficient", "variant": "emphasis" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Beyond Generic 'Tools'",
+      "items": [
+        "Branch 1 (Hybrid Search): Searches uploaded papers with RRF",
+        "Branch 2 (Web / Paper Search): Fetches external papers on cache miss",
+        "Branch 3 (Query Rewrite): Reformulates vague student queries"
+      ]
+    }
+  ]
+}

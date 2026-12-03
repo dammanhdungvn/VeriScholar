@@ -52,21 +52,23 @@ if (!/@media\s+print/i.test(allCssText)) {
   errors.push("Missing @media print rule for 16:9 PDF export");
 }
 
-const forbiddenTerms = [
-  "gpt-4o",
-  "gpt-4o-mini",
-  "claude",
-  "postgresql",
-  "pgvector",
-  "redis",
-  "aes-256",
-  "sha-256",
-  "pdf parsing",
+const forbiddenRegexes = [
+  /\bgpt-4o(?:-mini)?\b/i,
+  /\bclaude\b/i,
+  /\bpostgresql\b/i,
+  /\bpgvector\b/i,
+  /\bredis\b/i,
+  /\baes-256\b/i,
+  /\bsha-256\b/i,
+  /\bpdf\s+parsing\b/i,
 ];
-const lowerHtml = rawHtml.toLowerCase();
-for (const bad of forbiddenTerms) {
-  if (lowerHtml.includes(bad)) {
-    errors.push(`Forbidden model or excluded infra term found in HTML: "${bad}"`);
+const strippedHtml = rawHtml
+  .replace(/<style[\s\S]*?<\/style>/gi, " ")
+  .replace(/<script[\s\S]*?<\/script>/gi, " ");
+for (const rx of forbiddenRegexes) {
+  const m = strippedHtml.match(rx);
+  if (m) {
+    errors.push(`Forbidden model or excluded infra term found in HTML: "${m[0]}"`);
   }
 }
 

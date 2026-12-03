@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 640" width="1500" height="640">
+  
+  <defs>
+    <style>
+      .t-h { font-family: 'Inter', system-ui, sans-serif; font-weight: 700; fill: #0F294A; }
+      .t-b { font-family: 'Inter', system-ui, sans-serif; font-weight: 600; fill: #1E293B; }
+      .t-s { font-family: 'Inter', system-ui, sans-serif; font-weight: 500; fill: #475569; }
+      .t-tag { font-family: 'Inter', system-ui, sans-serif; font-weight: 700; font-size: 18px; letter-spacing: 0.04em; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+  </defs>
+
+  <rect width="1500" height="640" rx="20" fill="#F8FAFC"/>
+  <rect x="36" y="34" width="690" height="572" rx="18" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2.5"/>
+  <text x="72" y="86" class="t-tag" fill="#64748B">NAIVE RAG (VECTOR-ONLY)</text>
+  <rect x="190" y="126" width="380" height="92" rx="12" fill="#F1F5F9" stroke="#94A3B8" stroke-width="2"/>
+  <text x="380" y="168" text-anchor="middle" class="t-h" font-size="24">User Query</text>
+  <text x="380" y="198" text-anchor="middle" class="t-s" font-size="19">"Recall@5 with RRF k=60?"</text>
+  <line x1="380" y1="222" x2="380" y2="278" stroke="#1D4ED8" stroke-width="3.5" marker-end="url(#arr-blue)"/>
+  <rect x="160" y="290" width="440" height="106" rx="12" fill="#EFF6FF" stroke="#60A5FA" stroke-width="2"/>
+  <text x="380" y="336" text-anchor="middle" class="t-h" font-size="24">Dense Vector Search Only</text>
+  <text x="380" y="372" text-anchor="middle" class="t-s" font-size="19">Good semantics · Misses exact symbols</text>
+  <line x1="380" y1="400" x2="380" y2="456" stroke="#DC2626" stroke-width="3.5" marker-end="url(#arr-red)"/>
+  <rect x="140" y="468" width="480" height="102" rx="12" fill="#FEF2F2" stroke="#F87171" stroke-width="2"/>
+  <text x="380" y="512" text-anchor="middle" class="t-h" font-size="23" fill="#991B1B">Lexical Blind Spot</text>
+  <text x="380" y="548" text-anchor="middle" class="t-s" font-size="19" fill="#7F1D1D">Drops rare acronyms, IDs &amp; exact terms</text>
+
+  <rect x="774" y="34" width="690" height="572" rx="18" fill="#FFFFFF" stroke="#0D9488" stroke-width="3"/>
+  <text x="810" y="86" class="t-tag" fill="#0D9488">HYBRID SEARCH (DENSE + BM25 + RRF)</text>
+  <rect x="930" y="116" width="380" height="84" rx="12" fill="#EFF6FF" stroke="#3B82F6" stroke-width="2"/>
+  <text x="1120" y="166" text-anchor="middle" class="t-h" font-size="24">User Query</text>
+  <line x1="1030" y1="204" x2="945" y2="258" stroke="#1D4ED8" stroke-width="3.5" marker-end="url(#arr-blue)"/>
+  <line x1="1210" y1="204" x2="1295" y2="258" stroke="#0D9488" stroke-width="3.5" marker-end="url(#arr-teal)"/>
+  <rect x="810" y="268" width="290" height="104" rx="12" fill="#EFF6FF" stroke="#3B82F6" stroke-width="2"/>
+  <text x="955" y="314" text-anchor="middle" class="t-h" font-size="23">Dense Embedding</text>
+  <text x="955" y="348" text-anchor="middle" class="t-s" font-size="19">Semantic meaning</text>
+  <rect x="1140" y="268" width="290" height="104" rx="12" fill="#F0FDFA" stroke="#14B8A6" stroke-width="2"/>
+  <text x="1285" y="314" text-anchor="middle" class="t-h" font-size="23">Sparse BM25</text>
+  <text x="1285" y="348" text-anchor="middle" class="t-s" font-size="19">Exact terms &amp; symbols</text>
+  <line x1="955" y1="376" x2="1055" y2="438" stroke="#1D4ED8" stroke-width="3.5" marker-end="url(#arr-blue)"/>
+  <line x1="1285" y1="376" x2="1185" y2="438" stroke="#0D9488" stroke-width="3.5" marker-end="url(#arr-teal)"/>
+  <rect x="860" y="450" width="520" height="120" rx="14" fill="#ECFDF5" stroke="#059669" stroke-width="2.5"/>
+  <text x="1120" y="498" text-anchor="middle" class="t-h" font-size="24" fill="#065F46">Reciprocal Rank Fusion (RRF) + Rerank</text>
+  <text x="1120" y="538" text-anchor="middle" class="t-s" font-size="20" fill="#064E3B">High Recall on both concepts &amp; exact jargon</text>
+</svg>
