@@ -121,3 +121,45 @@ def test_all_nine_svgs_have_valid_viewbox_and_clean_terms():
         assert len(vb) == 4 and vb[2] >= 700 and vb[3] >= 360
         ratio = vb[2] / vb[3]
         assert 1.2 <= ratio <= 3.6, f"Extreme aspect ratio {ratio:.2f} in {name}"
+
+
+def test_full_datn_deck_passes_khoa_cntt_and_thesis_invariants():
+    index_html = SLIDES_DIR / "index.html"
+    assert index_html.exists()
+    proc = subprocess.run(
+        [
+            "node",
+            str(SLIDES_DIR / "scripts" / "verify_slides.mjs"),
+            "--html",
+            str(index_html),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    report = json.loads(proc.stdout)
+    assert proc.returncode == 0 and report["passed"] is True, f"Deck errors: {report.get('errors')}"
+    assert report["slideCount"] == 15
+    assert report["contentSlideCount"] == 13
+
+    html_text = index_html.read_text(encoding="utf-8")
+    for required in (
+        "Đàm Mạnh Dũng",
+        "2221050359",
+        "ThS. Vũ Lan Phương",
+        "ĐATN NGÀNH CÔNG NGHỆ THÔNG TIN",
+        "80.56%",
+        "83.33%",
+        "94.44%",
+        "97.75%",
+        "93.32%",
+        "1.15s",
+        "Interactive Trace",
+        "Slide Grid",
+        "Print PDF",
+    ):
+        assert required in html_text, f"Missing required text in index.html: {required}"
+
+    readme = (SLIDES_DIR / "README.md").read_text(encoding="utf-8")
+    assert "file://" not in readme and "/home/" not in readme
