@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 580" width="1500" height="580">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 560" width="1560" height="560">
   
   <defs>
     <style>
@@ -42,32 +42,81 @@
     </marker>
   </defs>
 
-  <rect width="1500" height="580" rx="16" fill="#FFFFFF"/>
-  <rect x="30" y="28" width="1440" height="240" rx="14" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="2.5"/>
-  <text x="62" y="74" class="t-tag" fill="#DC2626">VANILLA LLM (NO RETRIEVAL GROUNDING)</text>
-  <rect x="62" y="102" width="320" height="130" rx="8" fill="#FFFFFF" stroke="#64748B" stroke-width="2.4"/>
-  <text data-node-label="" x="222" y="158" text-anchor="middle" class="t-h" font-size="27">Academic Query</text>
-  <text x="222" y="196" text-anchor="middle" class="t-s" font-size="21">Specific paper metric?</text>
-  <line x1="386" y1="167" x2="536" y2="167" stroke="#DC2626" stroke-width="4" marker-end="url(#arr-red)"/>
-  <rect x="548" y="102" width="364" height="130" rx="8" fill="#FFFFFF" stroke="#EF4444" stroke-width="2.6"/>
-  <text data-node-label="" x="730" y="158" text-anchor="middle" class="t-h" font-size="27">Parametric Memory</text>
-  <text x="730" y="196" text-anchor="middle" class="t-s" font-size="21">Frozen weights · Cutoff</text>
-  <line x1="916" y1="167" x2="1066" y2="167" stroke="#DC2626" stroke-width="4" marker-end="url(#arr-red)"/>
-  <rect x="1078" y="102" width="360" height="130" rx="8" fill="#FEE2E2" stroke="#DC2626" stroke-width="2.8"/>
-  <text data-node-label="" x="1258" y="158" text-anchor="middle" class="t-h" font-size="27" fill="#991B1B">Hallucination Risk</text>
-  <text x="1258" y="196" text-anchor="middle" class="t-s" font-size="21" fill="#7F1D1D">Fake citations · Wrong numbers</text>
+  <rect width="1560" height="560" rx="16" fill="#FFFFFF"/>
 
-  <rect x="30" y="308" width="1440" height="244" rx="14" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="2.5"/>
-  <text x="62" y="354" class="t-tag" fill="#047857">AGENTIC RAG WITH VERIFIED CONTEXT</text>
-  <rect x="62" y="384" width="290" height="132" rx="8" fill="#FFFFFF" stroke="#64748B" stroke-width="2.4"/>
-  <text data-node-label="" x="207" y="440" text-anchor="middle" class="t-h" font-size="26">Academic Query</text>
-  <text x="207" y="478" text-anchor="middle" class="t-s" font-size="21">Intent + Keywords</text>
-  <line x1="356" y1="450" x2="466" y2="450" stroke="#0D9488" stroke-width="4" marker-end="url(#arr-teal)"/>
-  <rect x="478" y="384" width="440" height="132" rx="8" fill="#FFFFFF" stroke="#0D9488" stroke-width="2.8"/>
-  <text data-node-label="" x="698" y="440" text-anchor="middle" class="t-h" font-size="26">Hybrid Retrieval + Agent</text>
-  <text x="698" y="478" text-anchor="middle" class="t-s" font-size="21">Chunking · Dense + BM25 · Tools</text>
-  <line x1="922" y1="450" x2="1032" y2="450" stroke="#0D9488" stroke-width="4" marker-end="url(#arr-teal)"/>
-  <rect x="1044" y="384" width="394" height="132" rx="8" fill="#D1FAE5" stroke="#059669" stroke-width="2.8"/>
-  <text data-node-label="" x="1241" y="440" text-anchor="middle" class="t-h" font-size="26" fill="#065F46">Verified Response</text>
-  <text x="1241" y="478" text-anchor="middle" class="t-s" font-size="21" fill="#064E3B">Evidence-locked + [Cite:N]</text>
+  <!-- Top Stage Header -->
+  <text x="40" y="42" class="t-tag" fill="#B91C1C" font-size="22">4 ĐIỂM NGHẼN THỰC TẾ TRONG QUY TRÌNH NGHIÊN CỨU KHOA HỌC HIỆN NAY</text>
+
+  <!-- Card 1: Discovery & Triage -->
+  <g filter="url(#card-shadow)">
+    <rect x="34" y="64" width="354" height="330" rx="14" fill="#FFF7ED" stroke="#FDBA74" stroke-width="2.6"/>
+    <rect x="34" y="64" width="354" height="54" rx="14" fill="#EA580C"/>
+    <rect x="34" y="102" width="354" height="16" fill="#EA580C"/>
+    <text data-node-label="" x="211" y="99" text-anchor="middle" class="t-h" font-size="22" fill="#FFFFFF">1. Tìm &amp; Sàng lọc bài báo</text>
+  </g>
+  <text x="58" y="156" class="t-h" font-size="21" fill="#9A3412">• Lệch thuật ngữ tìm kiếm</text>
+  <text x="72" y="186" class="t-s" font-size="18.5" fill="#475569">Mô tả ý định nhưng không biết</text>
+  <text x="72" y="212" class="t-s" font-size="18.5" fill="#475569">đúng từ khóa chuyên ngành.</text>
+  <text x="58" y="256" class="t-h" font-size="21" fill="#9A3412">• Lẫn bản nháp &amp; tốn giờ đọc</text>
+  <text x="72" y="286" class="t-s" font-size="18.5" fill="#475569">Khó phân biệt arXiv v1/v2 với</text>
+  <text x="72" y="312" class="t-s" font-size="18.5" fill="#475569">bản bình duyệt; dễ đọc nhầm</text>
+  <text x="72" y="338" class="t-s" font-size="18.5" fill="#475569">bài vượt quá tài nguyên GPU.</text>
+
+  <!-- Card 2: Deep Reading & Hallucination -->
+  <g filter="url(#card-shadow)">
+    <rect x="414" y="64" width="354" height="330" rx="14" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="2.6"/>
+    <rect x="414" y="64" width="354" height="54" rx="14" fill="#DC2626"/>
+    <rect x="414" y="102" width="354" height="16" fill="#DC2626"/>
+    <text data-node-label="" x="591" y="99" text-anchor="middle" class="t-h" font-size="22" fill="#FFFFFF">2. Đọc sâu PDF &amp; Ảo giác AI</text>
+  </g>
+  <text x="438" y="156" class="t-h" font-size="21" fill="#991B1B">• Đứt gãy công thức &amp; ký hiệu</text>
+  <text x="452" y="186" class="t-s" font-size="18.5" fill="#475569">Ký hiệu định nghĩa rải rác xuyên</text>
+  <text x="452" y="212" class="t-s" font-size="18.5" fill="#475569">trang; ChatPDF làm vỡ 2 cột.</text>
+  <text x="438" y="256" class="t-h" font-size="21" fill="#991B1B">• Hallucination &amp; thiếu nguồn</text>
+  <text x="452" y="286" class="t-s" font-size="18.5" fill="#475569">LLM thuần dễ sai số liệu, bịa</text>
+  <text x="452" y="312" class="t-s" font-size="18.5" fill="#475569">trích dẫn và không có tọa độ</text>
+  <text x="452" y="338" class="t-s" font-size="18.5" fill="#475569">đối soát trực tiếp trên PDF gốc.</text>
+
+  <!-- Card 3: Multi-Paper Overload -->
+  <g filter="url(#card-shadow)">
+    <rect x="794" y="64" width="354" height="330" rx="14" fill="#FEFCE8" stroke="#FCD34D" stroke-width="2.6"/>
+    <rect x="794" y="64" width="354" height="54" rx="14" fill="#D97706"/>
+    <rect x="794" y="102" width="354" height="16" fill="#D97706"/>
+    <text data-node-label="" x="971" y="99" text-anchor="middle" class="t-h" font-size="22" fill="#FFFFFF">3. Phân mảnh Liên bài báo</text>
+  </g>
+  <text x="818" y="156" class="t-h" font-size="21" fill="#92400E">• Quá tải "Tab Graveyard"</text>
+  <text x="832" y="186" class="t-s" font-size="18.5" fill="#475569">Mở hàng chục file PDF rời rạc,</text>
+  <text x="832" y="212" class="t-s" font-size="18.5" fill="#475569">đọc xong nhanh quên ngữ cảnh.</text>
+  <text x="818" y="256" class="t-h" font-size="21" fill="#92400E">• Khó đối chiếu &amp; chọn hướng</text>
+  <text x="832" y="286" class="t-s" font-size="18.5" fill="#475569">Không thấy rõ mạch tiến hóa</text>
+  <text x="832" y="312" class="t-s" font-size="18.5" fill="#475569">phương pháp, xung đột kết quả</text>
+  <text x="832" y="338" class="t-s" font-size="18.5" fill="#475569">và khoảng trống nghiên cứu.</text>
+
+  <!-- Card 4: LaTeX Writing & Compilation -->
+  <g filter="url(#card-shadow)">
+    <rect x="1174" y="64" width="354" height="330" rx="14" fill="#F5F3FF" stroke="#C4B5FD" stroke-width="2.6"/>
+    <rect x="1174" y="64" width="354" height="54" rx="14" fill="#6D28D9"/>
+    <rect x="1174" y="102" width="354" height="16" fill="#6D28D9"/>
+    <text data-node-label="" x="1351" y="99" text-anchor="middle" class="t-h" font-size="22" fill="#FFFFFF">4. Soạn thảo &amp; Lỗi LaTeX</text>
+  </g>
+  <text x="1198" y="156" class="t-h" font-size="21" fill="#5B21B6">• Gỡ lỗi biên dịch thủ công</text>
+  <text x="1212" y="186" class="t-s" font-size="18.5" fill="#475569">Tốn nhiều giờ tìm lỗi cú pháp,</text>
+  <text x="1212" y="212" class="t-s" font-size="18.5" fill="#475569">tràn lề bảng biểu và lỗi font.</text>
+  <text x="1198" y="256" class="t-h" font-size="21" fill="#5B21B6">• Trích dẫn &amp; nhất quán chéo</text>
+  <text x="1212" y="286" class="t-s" font-size="18.5" fill="#475569">BibTeX trùng lặp, sai chuẩn;</text>
+  <text x="1212" y="312" class="t-s" font-size="18.5" fill="#475569">sửa bảng số liệu dễ lệch với</text>
+  <text x="1212" y="338" class="t-s" font-size="18.5" fill="#475569">Abstract và phần Kết luận.</text>
+
+  <!-- Converging arrows down to VeriScholar motivation bar -->
+  <line x1="211" y1="398" x2="211" y2="444" stroke="#475569" stroke-width="3.2" marker-end="url(#arr-dark)"/>
+  <line x1="591" y1="398" x2="591" y2="444" stroke="#475569" stroke-width="3.2" marker-end="url(#arr-dark)"/>
+  <line x1="971" y1="398" x2="971" y2="444" stroke="#475569" stroke-width="3.2" marker-end="url(#arr-dark)"/>
+  <line x1="1351" y1="398" x2="1351" y2="444" stroke="#475569" stroke-width="3.2" marker-end="url(#arr-dark)"/>
+
+  <!-- Bottom Convergence Bar -->
+  <g filter="url(#card-shadow)">
+    <rect x="34" y="454" width="1494" height="84" rx="14" fill="#0F294A" stroke="#1E3A8A" stroke-width="2.6"/>
+    <text data-node-label="" x="781" y="492" text-anchor="middle" class="t-h" font-size="24" fill="#FFFFFF">Động lực ra đời VeriScholar: Nền tảng AI nghiên cứu toàn trình có kiểm chứng</text>
+    <text x="781" y="524" text-anchor="middle" class="t-s" font-size="19.5" fill="#BAE6FD">Kết nối liền mạch từ Tìm kiếm · Đọc sâu đối soát tọa độ · Đồ thị tri thức liên bài → Soạn thảo LaTeX tự sửa lỗi</text>
+  </g>
 </svg>
