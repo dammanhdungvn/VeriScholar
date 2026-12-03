@@ -19,6 +19,9 @@
       .line-teal { stroke: #0D9488; stroke-width: 3.4; fill: none; }
       .line-amber { stroke: #D97706; stroke-width: 3.4; fill: none; }
     </style>
+    <filter id="card-shadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.08"/>
+    </filter>
     <marker id="arr-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
       <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#475569"/>
     </marker>

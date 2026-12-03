@@ -88,6 +88,9 @@ const COMMON_DEFS = `
       .line-teal { stroke: #0D9488; stroke-width: 3.4; fill: none; }
       .line-amber { stroke: #D97706; stroke-width: 3.4; fill: none; }
     </style>
+    <filter id="card-shadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.08"/>
+    </filter>
     <marker id="arr-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
       <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="#475569"/>
     </marker>
@@ -218,297 +221,483 @@ const svg03 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 580" wi
   <text x="1328" y="440" text-anchor="middle" class="t-s" font-size="21" fill="#064E3B">Cited Answer</text>
 </svg>`;
 
-// 04: Overall 2-Phase AI Architecture (Minimalist Lilian-Weng orthogonal style)
-const svg04 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 540" width="1500" height="540">
+// 04: Master End-to-End Architecture — 4 Connected Zones [A] -> [B] <-> [C] -> [D]
+const svg04 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 560" width="1560" height="560">
   ${COMMON_DEFS}
-  <rect width="1500" height="540" rx="16" fill="#FFFFFF"/>
+  <rect width="1560" height="560" rx="16" fill="#F8FAFC"/>
 
-  <!-- Phase 1 Band -->
-  <rect x="30" y="24" width="1440" height="176" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2.4" stroke-dasharray="10 6"/>
-  <text x="58" y="62" class="t-tag" fill="#0D9488">PHASE 1 · OFFLINE INDEXING PIPELINE</text>
+  <!-- ZONE A: Offline Ingestion & Dual Indexing (Top Strip) -->
+  <rect x="24" y="20" width="1512" height="162" rx="14" fill="#F0FDFA" stroke="#0D9488" stroke-width="2.5"/>
+  <rect x="40" y="34" width="388" height="32" rx="8" fill="#0D9488"/>
+  <text x="234" y="56" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="18" fill="#FFFFFF">ZONE [A] · OFFLINE INDEXING PIPELINE</text>
 
-  <rect x="64" y="84" width="246" height="90" class="box"/>
-  <text data-node-label="" x="187" y="128" text-anchor="middle" class="t-h" font-size="25">Documents</text>
-  <text x="187" y="158" text-anchor="middle" class="t-s" font-size="19">Academic papers</text>
+  <g filter="url(#card-shadow)">
+    <rect x="44" y="80" width="236" height="84" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="2"/>
+    <text data-node-label="" x="162" y="118" text-anchor="middle" class="t-h" font-size="23">Documents</text>
+    <text x="162" y="148" text-anchor="middle" class="t-s" font-size="18">Research papers</text>
+  </g>
+  <line x1="280" y1="122" x2="352" y2="122" class="line-teal" marker-end="url(#arr-teal)"/>
 
-  <line x1="310" y1="129" x2="394" y2="129" class="line-solid" marker-end="url(#arr-dark)"/>
+  <g filter="url(#card-shadow)">
+    <rect x="364" y="80" width="290" height="84" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="2"/>
+    <text data-node-label="" x="509" y="118" text-anchor="middle" class="t-h" font-size="23">Semantic Chunking</text>
+    <text x="509" y="148" text-anchor="middle" class="t-s" font-size="18">Sliding Window + Overlap</text>
+  </g>
+  <line x1="654" y1="122" x2="726" y2="122" class="line-teal" marker-end="url(#arr-teal)"/>
 
-  <rect x="406" y="84" width="270" height="90" class="box-teal"/>
-  <text data-node-label="" x="541" y="128" text-anchor="middle" class="t-h" font-size="25">Chunking</text>
-  <text x="541" y="158" text-anchor="middle" class="t-s" font-size="19">Window + Overlap</text>
+  <g filter="url(#card-shadow)">
+    <rect x="738" y="80" width="308" height="84" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="2"/>
+    <text data-node-label="" x="892" y="118" text-anchor="middle" class="t-h" font-size="23">Dual Encoders</text>
+    <text x="892" y="148" text-anchor="middle" class="t-s" font-size="18">Dense Vector + Sparse BM25</text>
+  </g>
+  <line x1="1046" y1="122" x2="1118" y2="122" class="line-teal" marker-end="url(#arr-teal)"/>
 
-  <line x1="676" y1="129" x2="760" y2="129" class="line-solid" marker-end="url(#arr-dark)"/>
+  <g filter="url(#card-shadow)">
+    <rect x="1130" y="80" width="382" height="84" rx="10" fill="#CCFBF1" stroke="#0F766E" stroke-width="2.5"/>
+    <text data-node-label="" x="1321" y="118" text-anchor="middle" class="t-h" font-size="23" fill="#115E59">Dual Knowledge Index</text>
+    <text x="1321" y="148" text-anchor="middle" class="t-s" font-size="18" fill="#134E4A">Vector ANN Store + BM25 Index</text>
+  </g>
 
-  <rect x="772" y="84" width="286" height="90" class="box-blue"/>
-  <text data-node-label="" x="915" y="128" text-anchor="middle" class="t-h" font-size="25">Dual Encoding</text>
-  <text x="915" y="158" text-anchor="middle" class="t-s" font-size="19">Embedding + BM25</text>
+  <!-- ONLINE RUNTIME ROW: Query -> Zone [C] Agentic Core <-> Zone [B] Hybrid Retrieval -> Zone [D] Grounded Output -->
+  <!-- User Query Entry -->
+  <g filter="url(#card-shadow)">
+    <rect x="24" y="314" width="176" height="106" rx="12" fill="#FFFFFF" stroke="#475569" stroke-width="2.6"/>
+    <circle cx="112" cy="340" r="14" fill="#1D4ED8"/>
+    <text x="112" y="346" text-anchor="middle" font-family="Inter, sans-serif" font-weight="800" font-size="17" fill="#FFFFFF">1</text>
+    <text data-node-label="" x="112" y="382" text-anchor="middle" class="t-h" font-size="22">User Query</text>
+    <text x="112" y="408" text-anchor="middle" class="t-s" font-size="17">Research ask</text>
+  </g>
+  <line x1="200" y1="367" x2="242" y2="367" class="line-solid" marker-end="url(#arr-dark)"/>
 
-  <line x1="1058" y1="129" x2="1142" y2="129" class="line-solid" marker-end="url(#arr-dark)"/>
+  <!-- ZONE C: Agentic Core (Lilian Weng 4 Pillars embedded in Master) -->
+  <rect x="254" y="214" width="448" height="324" rx="14" fill="#FFFBEB" stroke="#D97706" stroke-width="2.6"/>
+  <rect x="270" y="228" width="318" height="32" rx="8" fill="#D97706"/>
+  <text x="429" y="250" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="18" fill="#FFFFFF">ZONE [C] · AGENTIC CORE (REACT)</text>
 
-  <rect x="1154" y="84" width="282" height="90" class="box-green"/>
-  <text data-node-label="" x="1295" y="128" text-anchor="middle" class="t-h" font-size="25" fill="#065F46">Knowledge Store</text>
-  <text x="1295" y="158" text-anchor="middle" class="t-s" font-size="19" fill="#064E3B">Vector + Lexical Index</text>
+  <g filter="url(#card-shadow)">
+    <rect x="372" y="276" width="212" height="58" rx="8" fill="#FFFFFF" stroke="#64748B" stroke-width="2"/>
+    <text data-node-label="" x="478" y="312" text-anchor="middle" class="t-b" font-size="21">Memory (Short / Long)</text>
+  </g>
+  <line x1="478" y1="358" x2="478" y2="340" class="line-solid" marker-end="url(#arr-dark)"/>
 
-  <!-- Phase 2 Band -->
-  <rect x="30" y="232" width="1440" height="284" rx="12" fill="#F8FAFC" stroke="#94A3B8" stroke-width="2.6"/>
-  <text x="58" y="272" class="t-tag" fill="#1D4ED8">PHASE 2 · ONLINE AGENTIC RAG PIPELINE</text>
+  <g filter="url(#card-shadow)">
+    <rect x="394" y="358" width="168" height="66" rx="10" fill="#F9D6D5" stroke="#B91C1C" stroke-width="2.6"/>
+    <text data-node-label="" x="478" y="399" text-anchor="middle" class="t-h" font-size="26" fill="#7F1D1D">Agent</text>
+  </g>
 
-  <rect x="64" y="324" width="218" height="92" class="box"/>
-  <text data-node-label="" x="173" y="368" text-anchor="middle" class="t-h" font-size="25">User Query</text>
-  <text x="173" y="398" text-anchor="middle" class="t-s" font-size="19">Research ask</text>
+  <g filter="url(#card-shadow)">
+    <rect x="272" y="452" width="194" height="66" rx="8" fill="#FFFFFF" stroke="#0D9488" stroke-width="2.2"/>
+    <text data-node-label="" x="369" y="484" text-anchor="middle" class="t-h" font-size="21">Planning</text>
+    <text x="369" y="508" text-anchor="middle" class="t-s" font-size="16">CoT · Rewrite · Reflect</text>
+  </g>
+  <g filter="url(#card-shadow)">
+    <rect x="490" y="452" width="194" height="66" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="2.2"/>
+    <text data-node-label="" x="587" y="484" text-anchor="middle" class="t-h" font-size="21">Tools &amp; Action</text>
+    <text x="587" y="508" text-anchor="middle" class="t-s" font-size="16">Hybrid · Graph · ArXiv</text>
+  </g>
+  <path d="M 442 424 L 442 438 L 369 438 L 369 448" class="line-solid" marker-end="url(#arr-dark)"/>
+  <path d="M 514 424 L 514 438 L 587 438 L 587 448" class="line-solid" marker-end="url(#arr-dark)"/>
 
-  <line x1="282" y1="370" x2="352" y2="370" class="line-solid" marker-end="url(#arr-dark)"/>
+  <!-- Connector C -> B -->
+  <line x1="702" y1="367" x2="754" y2="367" class="line-blue" marker-end="url(#arr-blue)"/>
+  <text x="728" y="352" text-anchor="middle" class="t-b" font-size="17" fill="#1D4ED8">Tool</text>
 
-  <rect x="364" y="320" width="236" height="100" class="box-core"/>
-  <text data-node-label="" x="482" y="368" text-anchor="middle" class="t-h" font-size="27">Agent</text>
-  <text x="482" y="400" text-anchor="middle" class="t-s" font-size="19">ReAct Planner</text>
+  <!-- ZONE B: Hybrid Retrieval & External Search -->
+  <rect x="766" y="214" width="388" height="324" rx="14" fill="#EFF6FF" stroke="#2563EB" stroke-width="2.6"/>
+  <rect x="782" y="228" width="320" height="32" rx="8" fill="#2563EB"/>
+  <text x="942" y="250" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="18" fill="#FFFFFF">ZONE [B] · HYBRID RETRIEVAL</text>
 
-  <!-- Orthogonal tool fan-out -->
-  <path d="M 600 370 L 642 370 L 642 324 L 682 324" class="line-teal" marker-end="url(#arr-teal)"/>
-  <path d="M 600 370 L 642 370 L 642 444 L 682 444" class="line-dash" marker-end="url(#arr-muted)"/>
+  <g filter="url(#card-shadow)">
+    <rect x="788" y="276" width="344" height="74" rx="10" fill="#FFFFFF" stroke="#2563EB" stroke-width="2.2"/>
+    <text data-node-label="" x="960" y="310" text-anchor="middle" class="t-code" font-size="21">HybridSearch()</text>
+    <text x="960" y="338" text-anchor="middle" class="t-s" font-size="17">Dense + BM25 → RRF (k=60)</text>
+  </g>
+  <!-- Query Dual Knowledge Index upward -->
+  <path d="M 960 276 L 960 198 L 1321 198 L 1321 170" class="line-teal" marker-end="url(#arr-teal)"/>
 
-  <rect x="694" y="282" width="266" height="84" class="box-teal"/>
-  <text data-node-label="" x="827" y="322" text-anchor="middle" class="t-code" font-size="22">HybridSearch()</text>
-  <text x="827" y="350" text-anchor="middle" class="t-s" font-size="18">Dense + BM25 + RRF</text>
+  <g filter="url(#card-shadow)">
+    <rect x="788" y="366" width="344" height="68" rx="10" fill="#FFFFFF" stroke="#D97706" stroke-width="2.2"/>
+    <text data-node-label="" x="960" y="398" text-anchor="middle" class="t-h" font-size="21">Cross-Encoder Rerank</text>
+    <text x="960" y="424" text-anchor="middle" class="t-s" font-size="17">Top-N High-Precision Chunks</text>
+  </g>
+  <line x1="960" y1="350" x2="960" y2="362" class="line-blue" marker-end="url(#arr-blue)"/>
 
-  <!-- Connection up to Knowledge Store -->
-  <path d="M 827 282 L 827 216 L 1295 216 L 1295 180" class="line-dash" marker-end="url(#arr-muted)"/>
+  <g filter="url(#card-shadow)">
+    <rect x="788" y="450" width="344" height="68" rx="10" fill="#FFFFFF" stroke="#64748B" stroke-width="2" stroke-dasharray="7 5"/>
+    <text data-node-label="" x="960" y="482" text-anchor="middle" class="t-code" font-size="20">ArXivSearch() / GraphSearch()</text>
+    <text x="960" y="508" text-anchor="middle" class="t-s" font-size="17">Fallback when local hits = 0</text>
+  </g>
 
-  <rect x="694" y="402" width="266" height="84" class="box-blue"/>
-  <text data-node-label="" x="827" y="442" text-anchor="middle" class="t-code" font-size="22">ArXivSearch()</text>
-  <text x="827" y="470" text-anchor="middle" class="t-s" font-size="18">External fallback</text>
+  <!-- Connector B -> D -->
+  <line x1="1154" y1="367" x2="1202" y2="367" class="line-teal" marker-end="url(#arr-teal)"/>
 
-  <path d="M 960 324 L 1002 324 L 1002 370 L 1036 370" class="line-teal" marker-end="url(#arr-teal)"/>
-  <path d="M 960 444 L 1002 444 L 1002 370 L 1036 370" class="line-dash" marker-end="url(#arr-muted)"/>
+  <!-- ZONE D: Self-Reflection & Grounded Generation -->
+  <rect x="1214" y="214" width="322" height="324" rx="14" fill="#ECFDF5" stroke="#059669" stroke-width="2.6"/>
+  <rect x="1230" y="228" width="290" height="32" rx="8" fill="#059669"/>
+  <text x="1375" y="250" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="18" fill="#FFFFFF">ZONE [D] · SELF-REFLECTION</text>
 
-  <rect x="1048" y="324" width="194" height="92" class="box-amber"/>
-  <text data-node-label="" x="1145" y="366" text-anchor="middle" class="t-h" font-size="23">Reflection</text>
-  <text x="1145" y="396" text-anchor="middle" class="t-s" font-size="18">Context check</text>
+  <g filter="url(#card-shadow)">
+    <rect x="1236" y="280" width="278" height="92" rx="10" fill="#FFFFFF" stroke="#059669" stroke-width="2.2"/>
+    <text data-node-label="" x="1375" y="320" text-anchor="middle" class="t-h" font-size="22">Relevance Grader</text>
+    <text x="1375" y="352" text-anchor="middle" class="t-s" font-size="17">Pass → Synthesize · Fail → Retry</text>
+  </g>
+  <line x1="1375" y1="372" x2="1375" y2="416" class="line-teal" marker-end="url(#arr-teal)"/>
 
-  <line x1="1242" y1="370" x2="1282" y2="370" class="line-solid" marker-end="url(#arr-dark)"/>
+  <g filter="url(#card-shadow)">
+    <rect x="1236" y="426" width="278" height="92" rx="10" fill="#D1FAE5" stroke="#047857" stroke-width="2.6"/>
+    <text data-node-label="" x="1375" y="466" text-anchor="middle" class="t-h" font-size="23" fill="#065F46">Grounded Answer</text>
+    <text x="1375" y="498" text-anchor="middle" class="t-s" font-size="18" fill="#064E3B">LLM Output + [Cite:1][Cite:2]</text>
+  </g>
 
-  <rect x="1294" y="324" width="152" height="92" class="box-green"/>
-  <text data-node-label="" x="1370" y="366" text-anchor="middle" class="t-h" font-size="23" fill="#065F46">Answer</text>
-  <text x="1370" y="396" text-anchor="middle" class="t-s" font-size="18" fill="#064E3B">+ [Cite:N]</text>
+  <!-- Retry loop arrow D -> C along bottom -->
+  <path d="M 1236 326 L 1182 326 L 1182 548 L 478 548 L 478 542" class="line-dash" marker-end="url(#arr-muted)"/>
 </svg>`;
 
-// 05: Chunking & Dual Indexing (Minimalist orthogonal style)
-const svg05 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 500" width="1500" height="500">
+// 05: Zoom [A] — Chunking & Dual Indexing with concrete chunk overlap & vector/BM25 data artifacts
+const svg05 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 540" width="1560" height="540">
   ${COMMON_DEFS}
-  <rect width="1500" height="500" rx="16" fill="#FFFFFF"/>
+  <rect width="1560" height="540" rx="16" fill="#F8FAFC"/>
+  <rect x="24" y="20" width="440" height="38" rx="8" fill="#0D9488"/>
+  <text x="244" y="46" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="19" fill="#FFFFFF">ZOOM [A] · CHUNKING &amp; DUAL INDEXING</text>
+  <rect x="1226" y="20" width="310" height="38" rx="8" fill="#E2E8F0"/>
+  <text x="1381" y="46" text-anchor="middle" class="t-b" font-size="18" fill="#1E293B">Output feeds → Zone [B]</text>
 
-  <rect x="44" y="196" width="220" height="108" class="box"/>
-  <text data-node-label="" x="154" y="246" text-anchor="middle" class="t-h" font-size="26">Documents</text>
-  <text x="154" y="280" text-anchor="middle" class="t-s" font-size="20">Research corpus</text>
+  <!-- Step 1: Source Document -->
+  <g filter="url(#card-shadow)">
+    <rect x="34" y="130" width="240" height="296" rx="12" fill="#FFFFFF" stroke="#475569" stroke-width="2.4"/>
+    <rect x="34" y="130" width="240" height="46" rx="12" fill="#E2E8F0"/>
+    <text x="154" y="160" text-anchor="middle" class="t-b" font-size="19">① Input Document</text>
+    <text data-node-label="" x="154" y="216" text-anchor="middle" class="t-h" font-size="24">Research Paper</text>
+    <rect x="58" y="242" width="192" height="34" rx="6" fill="#F1F5F9" stroke="#CBD5E1"/>
+    <text x="154" y="265" text-anchor="middle" class="t-s" font-size="17">Abstract &amp; Intro</text>
+    <rect x="58" y="288" width="192" height="34" rx="6" fill="#F1F5F9" stroke="#CBD5E1"/>
+    <text x="154" y="311" text-anchor="middle" class="t-s" font-size="17">Methodology</text>
+    <rect x="58" y="334" width="192" height="34" rx="6" fill="#F1F5F9" stroke="#CBD5E1"/>
+    <text x="154" y="357" text-anchor="middle" class="t-s" font-size="17">Experiments</text>
+    <text x="154" y="406" text-anchor="middle" class="t-s" font-size="17">Clean text + metadata</text>
+  </g>
+  <line x1="274" y1="278" x2="334" y2="278" class="line-solid" marker-end="url(#arr-dark)"/>
 
-  <line x1="264" y1="250" x2="328" y2="250" class="line-solid" marker-end="url(#arr-dark)"/>
+  <!-- Step 2: Sliding-Window Chunking with Overlap Visual -->
+  <g filter="url(#card-shadow)">
+    <rect x="346" y="106" width="376" height="344" rx="12" fill="#FFFFFF" stroke="#0D9488" stroke-width="2.8"/>
+    <rect x="346" y="106" width="376" height="48" rx="12" fill="#0D9488"/>
+    <text x="534" y="138" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="20" fill="#FFFFFF">② Sliding-Window Chunking</text>
+    <text data-node-label="" x="534" y="190" text-anchor="middle" class="t-h" font-size="23">Chunk Size + Overlap</text>
 
-  <rect x="340" y="196" width="234" height="108" class="box"/>
-  <text data-node-label="" x="457" y="246" text-anchor="middle" class="t-h" font-size="26">Text Cleaning</text>
-  <text x="457" y="280" text-anchor="middle" class="t-s" font-size="20">Sections &amp; meta</text>
+    <!-- Visual overlapping chunks -->
+    <rect x="374" y="212" width="220" height="58" rx="8" fill="#CCFBF1" stroke="#0D9488" stroke-width="2"/>
+    <text x="484" y="248" text-anchor="middle" class="t-b" font-size="20">Chunk #1 (512 tok)</text>
 
-  <line x1="574" y1="250" x2="638" y2="250" class="line-solid" marker-end="url(#arr-dark)"/>
+    <rect x="530" y="212" width="64" height="122" rx="6" fill="#FEF3C7" fill-opacity="0.85" stroke="#D97706" stroke-width="2" stroke-dasharray="5 3"/>
+    <text x="562" y="280" text-anchor="middle" class="t-b" font-size="15" fill="#92400E">Overlap</text>
 
-  <rect x="650" y="186" width="252" height="128" class="box-core"/>
-  <text data-node-label="" x="776" y="242" text-anchor="middle" class="t-h" font-size="28">Chunking</text>
-  <text x="776" y="280" text-anchor="middle" class="t-s" font-size="20">Window + Overlap</text>
+    <rect x="474" y="282" width="220" height="58" rx="8" fill="#DBEAFE" stroke="#2563EB" stroke-width="2"/>
+    <text x="584" y="318" text-anchor="middle" class="t-b" font-size="20">Chunk #2 (512 tok)</text>
 
-  <!-- Orthogonal branch to Dual Encoders -->
-  <path d="M 902 250 L 952 250 L 952 132 L 994 132" class="line-blue" marker-end="url(#arr-blue)"/>
-  <path d="M 902 250 L 952 250 L 952 368 L 994 368" class="line-teal" marker-end="url(#arr-teal)"/>
+    <rect x="374" y="362" width="320" height="62" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.8"/>
+    <text x="534" y="390" text-anchor="middle" class="t-s" font-size="18">Preserves cross-sentence context</text>
+    <text x="534" y="414" text-anchor="middle" class="t-s" font-size="17">+ attaches doc_id, section, page</text>
+  </g>
 
-  <rect x="1006" y="78" width="224" height="108" class="box-blue"/>
-  <text data-node-label="" x="1118" y="128" text-anchor="middle" class="t-h" font-size="24">Embedding</text>
-  <text x="1118" y="162" text-anchor="middle" class="t-s" font-size="19">Dense vectors</text>
+  <!-- Orthogonal Split into Dual Encoders -->
+  <path d="M 722 278 L 774 278 L 774 166 L 818 166" class="line-blue" marker-end="url(#arr-blue)"/>
+  <path d="M 722 278 L 774 278 L 774 390 L 818 390" class="line-teal" marker-end="url(#arr-teal)"/>
 
-  <line x1="1230" y1="132" x2="1272" y2="132" class="line-blue" marker-end="url(#arr-blue)"/>
+  <!-- Upper Branch: Dense Embedding -> Vector Index -->
+  <g filter="url(#card-shadow)">
+    <rect x="830" y="92" width="318" height="148" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="2.4"/>
+    <text x="989" y="126" text-anchor="middle" class="t-b" font-size="18" fill="#1D4ED8">③A · DENSE BRANCH</text>
+    <text data-node-label="" x="989" y="164" text-anchor="middle" class="t-h" font-size="24">Embedding Model</text>
+    <rect x="854" y="182" width="270" height="40" rx="6" fill="#FFFFFF" stroke="#93C5FD"/>
+    <text x="989" y="208" text-anchor="middle" class="t-code" font-size="17">[0.14, -0.82, 0.49, ...]</text>
+  </g>
+  <line x1="1148" y1="166" x2="1208" y2="166" class="line-blue" marker-end="url(#arr-blue)"/>
 
-  <rect x="1284" y="78" width="182" height="108" class="box-green"/>
-  <text data-node-label="" x="1375" y="128" text-anchor="middle" class="t-h" font-size="23" fill="#065F46">Vector Index</text>
-  <text x="1375" y="162" text-anchor="middle" class="t-s" font-size="18" fill="#064E3B">Semantic ANN</text>
+  <g filter="url(#card-shadow)">
+    <rect x="1220" y="92" width="312" height="148" rx="12" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2.6"/>
+    <text data-node-label="" x="1376" y="150" text-anchor="middle" class="t-h" font-size="25" fill="#1E3A8A">Vector Index</text>
+    <text x="1376" y="186" text-anchor="middle" class="t-s" font-size="19" fill="#1E40AF">Cosine / ANN Search</text>
+    <text x="1376" y="218" text-anchor="middle" class="t-s" font-size="17" fill="#1E40AF">Captures concepts &amp; synonyms</text>
+  </g>
 
-  <rect x="1006" y="314" width="224" height="108" class="box-teal"/>
-  <text data-node-label="" x="1118" y="364" text-anchor="middle" class="t-h" font-size="24">BM25 Indexer</text>
-  <text x="1118" y="398" text-anchor="middle" class="t-s" font-size="19">Sparse tokens</text>
+  <!-- Lower Branch: BM25 Tokenizer -> Keyword Index -->
+  <g filter="url(#card-shadow)">
+    <rect x="830" y="316" width="318" height="148" rx="12" fill="#F0FDFA" stroke="#0D9488" stroke-width="2.4"/>
+    <text x="989" y="350" text-anchor="middle" class="t-b" font-size="18" fill="#0F766E">③B · SPARSE BRANCH</text>
+    <text data-node-label="" x="989" y="388" text-anchor="middle" class="t-h" font-size="24">BM25 Tokenizer</text>
+    <rect x="854" y="406" width="270" height="40" rx="6" fill="#FFFFFF" stroke="#5EEAD4"/>
+    <text x="989" y="432" text-anchor="middle" class="t-code" font-size="17">{"RRF": 2.4, "k=60": 3.1}</text>
+  </g>
+  <line x1="1148" y1="390" x2="1208" y2="390" class="line-teal" marker-end="url(#arr-teal)"/>
 
-  <line x1="1230" y1="368" x2="1272" y2="368" class="line-teal" marker-end="url(#arr-teal)"/>
-
-  <rect x="1284" y="314" width="182" height="108" class="box-green"/>
-  <text data-node-label="" x="1375" y="364" text-anchor="middle" class="t-h" font-size="23" fill="#065F46">Keyword Index</text>
-  <text x="1375" y="398" text-anchor="middle" class="t-s" font-size="18" fill="#064E3B">Inverted BM25</text>
+  <g filter="url(#card-shadow)">
+    <rect x="1220" y="316" width="312" height="148" rx="12" fill="#CCFBF1" stroke="#0F766E" stroke-width="2.6"/>
+    <text data-node-label="" x="1376" y="374" text-anchor="middle" class="t-h" font-size="25" fill="#115E59">Keyword Index</text>
+    <text x="1376" y="410" text-anchor="middle" class="t-s" font-size="19" fill="#134E4A">Inverted Term Index</text>
+    <text x="1376" y="442" text-anchor="middle" class="t-s" font-size="17" fill="#134E4A">Exact acronyms, formulas, IDs</text>
+  </g>
 </svg>`;
 
-// 06: Hybrid Retrieval + RRF + Reranking (Minimalist orthogonal style)
-const svg06 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 500" width="1500" height="500">
+// 06: Zoom [B] — Hybrid Search, RRF Fusion & Cross-Encoder Reranking with concrete ranked lists
+const svg06 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 540" width="1560" height="540">
   ${COMMON_DEFS}
-  <rect width="1500" height="500" rx="16" fill="#FFFFFF"/>
+  <rect width="1560" height="540" rx="16" fill="#F8FAFC"/>
+  <rect x="24" y="20" width="470" height="38" rx="8" fill="#2563EB"/>
+  <text x="259" y="46" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="19" fill="#FFFFFF">ZOOM [B] · HYBRID RETRIEVAL &amp; RERANKING</text>
+  <rect x="1206" y="20" width="330" height="38" rx="8" fill="#E2E8F0"/>
+  <text x="1371" y="46" text-anchor="middle" class="t-b" font-size="18" fill="#1E293B">Evidence feeds → Zone [D]</text>
 
-  <rect x="38" y="196" width="218" height="108" class="box"/>
-  <text data-node-label="" x="147" y="246" text-anchor="middle" class="t-h" font-size="26">User Query</text>
-  <text x="147" y="280" text-anchor="middle" class="t-s" font-size="20">Technical ask</text>
+  <!-- Query Input -->
+  <g filter="url(#card-shadow)">
+    <rect x="28" y="212" width="218" height="136" rx="12" fill="#FFFFFF" stroke="#475569" stroke-width="2.4"/>
+    <text x="137" y="246" text-anchor="middle" class="t-b" font-size="17" fill="#475569">FROM ZONE [C]</text>
+    <text data-node-label="" x="137" y="286" text-anchor="middle" class="t-h" font-size="25">User Query</text>
+    <text x="137" y="320" text-anchor="middle" class="t-s" font-size="17">"Recall@5 RRF?"</text>
+  </g>
 
-  <path d="M 256 250 L 306 250 L 306 132 L 350 132" class="line-blue" marker-end="url(#arr-blue)"/>
-  <path d="M 256 250 L 306 250 L 306 368 L 350 368" class="line-teal" marker-end="url(#arr-teal)"/>
+  <path d="M 246 280 L 292 280 L 292 166 L 332 166" class="line-blue" marker-end="url(#arr-blue)"/>
+  <path d="M 246 280 L 292 280 L 292 396 L 332 396" class="line-teal" marker-end="url(#arr-teal)"/>
 
-  <rect x="362" y="78" width="286" height="108" class="box-blue"/>
-  <text data-node-label="" x="505" y="128" text-anchor="middle" class="t-h" font-size="25">Semantic Search</text>
-  <text x="505" y="162" text-anchor="middle" class="t-s" font-size="20">Dense Top-K list</text>
+  <!-- Parallel Retriever A: Dense Semantic Search -->
+  <g filter="url(#card-shadow)">
+    <rect x="344" y="88" width="320" height="156" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="2.4"/>
+    <text data-node-label="" x="504" y="128" text-anchor="middle" class="t-h" font-size="23" fill="#1E3A8A">①A Semantic Search</text>
+    <rect x="366" y="144" width="276" height="36" rx="6" fill="#FFFFFF" stroke="#93C5FD"/>
+    <text x="504" y="168" text-anchor="middle" class="t-s" font-size="17">#1 Chunk C12 (cos 0.91)</text>
+    <rect x="366" y="190" width="276" height="36" rx="6" fill="#FFFFFF" stroke="#93C5FD"/>
+    <text x="504" y="214" text-anchor="middle" class="t-s" font-size="17">#2 Chunk C04 (cos 0.87)</text>
+  </g>
 
-  <rect x="362" y="314" width="286" height="108" class="box-teal"/>
-  <text data-node-label="" x="505" y="364" text-anchor="middle" class="t-h" font-size="25">BM25 Search</text>
-  <text x="505" y="398" text-anchor="middle" class="t-s" font-size="20">Exact term Top-K</text>
+  <!-- Parallel Retriever B: Sparse BM25 -->
+  <g filter="url(#card-shadow)">
+    <rect x="344" y="318" width="320" height="156" rx="12" fill="#F0FDFA" stroke="#0D9488" stroke-width="2.4"/>
+    <text data-node-label="" x="504" y="358" text-anchor="middle" class="t-h" font-size="23" fill="#115E59">①B BM25 Search</text>
+    <rect x="366" y="374" width="276" height="36" rx="6" fill="#FFFFFF" stroke="#5EEAD4"/>
+    <text x="504" y="398" text-anchor="middle" class="t-s" font-size="17">#1 Chunk C04 (exact RRF)</text>
+    <rect x="366" y="420" width="276" height="36" rx="6" fill="#FFFFFF" stroke="#5EEAD4"/>
+    <text x="504" y="444" text-anchor="middle" class="t-s" font-size="17">#2 Chunk C19 (k=60)</text>
+  </g>
 
-  <path d="M 648 132 L 696 132 L 696 250 L 736 250" class="line-blue" marker-end="url(#arr-blue)"/>
-  <path d="M 648 368 L 696 368 L 696 250 L 736 250" class="line-teal" marker-end="url(#arr-teal)"/>
+  <path d="M 664 166 L 708 166 L 708 280 L 746 280" class="line-blue" marker-end="url(#arr-blue)"/>
+  <path d="M 664 396 L 708 396 L 708 280 L 746 280" class="line-teal" marker-end="url(#arr-teal)"/>
 
-  <rect x="748" y="186" width="246" height="128" class="box-core"/>
-  <text data-node-label="" x="871" y="242" text-anchor="middle" class="t-h" font-size="27">RRF Fusion</text>
-  <text x="871" y="280" text-anchor="middle" class="t-s" font-size="20">1 / (k + rank), k=60</text>
+  <!-- Step 2: RRF Fusion -->
+  <g filter="url(#card-shadow)">
+    <rect x="758" y="182" width="276" height="196" rx="12" fill="#F9D6D5" stroke="#B91C1C" stroke-width="2.6"/>
+    <text x="896" y="218" text-anchor="middle" class="t-b" font-size="18" fill="#991B1B">② RANK FUSION</text>
+    <text data-node-label="" x="896" y="258" text-anchor="middle" class="t-h" font-size="26" fill="#7F1D1D">RRF (k=60)</text>
+    <rect x="780" y="278" width="232" height="42" rx="6" fill="#FFFFFF" stroke="#FCA5A5"/>
+    <text x="896" y="305" text-anchor="middle" class="t-code" font-size="17">Score = Σ 1/(60+r)</text>
+    <text x="896" y="352" text-anchor="middle" class="t-b" font-size="18" fill="#7F1D1D">Consensus: C04 → #1</text>
+  </g>
 
-  <line x1="994" y1="250" x2="1044" y2="250" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="1034" y1="280" x2="1082" y2="280" class="line-solid" marker-end="url(#arr-dark)"/>
 
-  <rect x="1056" y="196" width="204" height="108" class="box-amber"/>
-  <text data-node-label="" x="1158" y="246" text-anchor="middle" class="t-h" font-size="25">Reranking</text>
-  <text x="1158" y="280" text-anchor="middle" class="t-s" font-size="19">Cross-Encoder</text>
+  <!-- Step 3: Cross-Encoder Rerank -->
+  <g filter="url(#card-shadow)">
+    <rect x="1094" y="196" width="212" height="168" rx="12" fill="#FFFBEB" stroke="#D97706" stroke-width="2.4"/>
+    <text x="1200" y="232" text-anchor="middle" class="t-b" font-size="17" fill="#B45309">③ RERANK</text>
+    <text data-node-label="" x="1200" y="272" text-anchor="middle" class="t-h" font-size="23">Cross-Encoder</text>
+    <text x="1200" y="308" text-anchor="middle" class="t-s" font-size="17">Deep pair score</text>
+    <text x="1200" y="338" text-anchor="middle" class="t-s" font-size="17">(Query, Chunk)</text>
+  </g>
 
-  <line x1="1260" y1="250" x2="1302" y2="250" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="1306" y1="280" x2="1348" y2="280" class="line-teal" marker-end="url(#arr-teal)"/>
 
-  <rect x="1314" y="196" width="152" height="108" class="box-green"/>
-  <text data-node-label="" x="1390" y="246" text-anchor="middle" class="t-h" font-size="24" fill="#065F46">Top-N</text>
-  <text x="1390" y="280" text-anchor="middle" class="t-s" font-size="19" fill="#064E3B">Evidence</text>
+  <!-- Step 4: Top-N Evidence -->
+  <g filter="url(#card-shadow)">
+    <rect x="1360" y="196" width="174" height="168" rx="12" fill="#D1FAE5" stroke="#059669" stroke-width="2.6"/>
+    <text data-node-label="" x="1447" y="258" text-anchor="middle" class="t-h" font-size="24" fill="#065F46">Top-N</text>
+    <text x="1447" y="294" text-anchor="middle" class="t-b" font-size="19" fill="#064E3B">Evidence</text>
+    <text x="1447" y="332" text-anchor="middle" class="t-s" font-size="17" fill="#064E3B">94.44% R@5</text>
+  </g>
 </svg>`;
 
-// 07: VeriScholar Agentic RAG — Lilian Weng 4-Pillar Anatomy (Memory, Planning, Tools, Action)
-const svg07 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 560" width="1500" height="560">
+// 07: Zoom [C] — VeriScholar Agentic Core (Rich Lilian Weng 4-Pillar Anatomy linked to Zones [B] & [D])
+const svg07 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 560" width="1560" height="560">
   ${COMMON_DEFS}
-  <rect width="1500" height="560" rx="16" fill="#FFFFFF"/>
+  <rect width="1560" height="560" rx="16" fill="#F8FAFC"/>
+  <rect x="24" y="18" width="440" height="36" rx="8" fill="#D97706"/>
+  <text x="244" y="42" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="18" fill="#FFFFFF">ZOOM [C] · VERISCHOLAR AGENTIC CORE</text>
+  <rect x="1180" y="18" width="356" height="36" rx="8" fill="#E2E8F0"/>
+  <text x="1358" y="42" text-anchor="middle" class="t-b" font-size="17" fill="#1E293B">Tools → [B] · Reflection → [D]</text>
 
-  <!-- TOP: Memory + Short-term / Long-term -->
-  <rect x="444" y="22" width="286" height="66" class="box"/>
-  <text data-node-label="" x="587" y="64" text-anchor="middle" class="t-b" font-size="24">Short-term (Session)</text>
+  <!-- TOP: Memory Pillar -->
+  <g filter="url(#card-shadow)">
+    <rect x="470" y="66" width="286" height="58" rx="8" fill="#FFFFFF" stroke="#475569" stroke-width="2.2"/>
+    <text data-node-label="" x="613" y="103" text-anchor="middle" class="t-b" font-size="22">Short-term (Session)</text>
+  </g>
+  <g filter="url(#card-shadow)">
+    <rect x="782" y="66" width="302" height="58" rx="8" fill="#FFFFFF" stroke="#475569" stroke-width="2.2"/>
+    <text data-node-label="" x="933" y="103" text-anchor="middle" class="t-b" font-size="22">Long-term (Summary)</text>
+  </g>
+  <path d="M 770 176 L 770 150 L 613 150 L 613 130" class="line-solid" marker-end="url(#arr-dark)"/>
+  <path d="M 770 176 L 770 150 L 933 150 L 933 130" class="line-solid" marker-end="url(#arr-dark)"/>
 
-  <rect x="756" y="22" width="302" height="66" class="box"/>
-  <text data-node-label="" x="907" y="64" text-anchor="middle" class="t-b" font-size="24">Long-term (Summary)</text>
+  <g filter="url(#card-shadow)">
+    <rect x="676" y="176" width="188" height="68" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="2.4"/>
+    <text data-node-label="" x="770" y="219" text-anchor="middle" class="t-h" font-size="25" fill="#1E3A8A">Memory</text>
+  </g>
 
-  <path d="M 744 142 L 744 114 L 587 114 L 587 94" class="line-solid" marker-end="url(#arr-dark)"/>
-  <path d="M 744 142 L 744 114 L 907 114 L 907 94" class="line-solid" marker-end="url(#arr-dark)"/>
+  <!-- Dashed Memory -> Planning & Reflection -->
+  <path d="M 864 210 L 1018 210 L 1018 298" class="line-dash" marker-end="url(#arr-muted)"/>
+  <path d="M 1018 210 L 1344 210 L 1344 236" class="line-dash" marker-end="url(#arr-muted)"/>
 
-  <rect x="652" y="142" width="184" height="74" class="box"/>
-  <text data-node-label="" x="744" y="188" text-anchor="middle" class="t-h" font-size="27">Memory</text>
+  <!-- CENTER: Agent Core -->
+  <g filter="url(#card-shadow)">
+    <rect x="676" y="308" width="188" height="84" rx="12" fill="#F9D6D5" stroke="#B91C1C" stroke-width="3"/>
+    <text data-node-label="" x="770" y="352" text-anchor="middle" class="t-h" font-size="29" fill="#7F1D1D">Agent</text>
+    <text x="770" y="379" text-anchor="middle" class="t-s" font-size="17" fill="#991B1B">GPT-6 Luna Core</text>
+  </g>
 
-  <!-- Dashed lines from Memory to Planning & Reflection -->
-  <path d="M 836 179 L 976 179 L 976 280" class="line-dash" marker-end="url(#arr-muted)"/>
-  <path d="M 976 179 L 1280 179 L 1280 212" class="line-dash" marker-end="url(#arr-muted)"/>
-
-  <!-- CENTER: Agent (Rose Core) -->
-  <rect x="652" y="290" width="184" height="84" class="box-core"/>
-  <text data-node-label="" x="744" y="343" text-anchor="middle" class="t-h" font-size="31">Agent</text>
-
-  <!-- Agent -> Memory, Tools, Planning, Action -->
-  <line x1="744" y1="290" x2="744" y2="224" class="line-solid" marker-end="url(#arr-dark)"/>
-  <line x1="652" y1="332" x2="584" y2="332" class="line-solid" marker-end="url(#arr-dark)"/>
-  <line x1="836" y1="332" x2="884" y2="332" class="line-solid" marker-end="url(#arr-dark)"/>
-  <line x1="744" y1="374" x2="744" y2="444" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="770" y1="308" x2="770" y2="252" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="676" y1="350" x2="604" y2="350" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="864" y1="350" x2="914" y2="350" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="770" y1="392" x2="770" y2="454" class="line-solid" marker-end="url(#arr-dark)"/>
 
   <!-- BOTTOM: Action -->
-  <rect x="652" y="454" width="184" height="76" class="box"/>
-  <text data-node-label="" x="744" y="502" text-anchor="middle" class="t-h" font-size="27">Action</text>
+  <g filter="url(#card-shadow)">
+    <rect x="652" y="464" width="236" height="72" rx="10" fill="#D1FAE5" stroke="#059669" stroke-width="2.4"/>
+    <text data-node-label="" x="770" y="502" text-anchor="middle" class="t-h" font-size="24" fill="#065F46">Action</text>
+    <text x="770" y="526" text-anchor="middle" class="t-s" font-size="16" fill="#064E3B">Execute Tool → Observe</text>
+  </g>
 
-  <!-- LEFT: Tools + VeriScholar Concrete Tool Branches -->
-  <rect x="412" y="290" width="162" height="84" class="box"/>
-  <text data-node-label="" x="493" y="342" text-anchor="middle" class="t-h" font-size="27">Tools</text>
+  <!-- LEFT: Tools Pillar + Concrete VeriScholar Functions -->
+  <g filter="url(#card-shadow)">
+    <rect x="424" y="308" width="170" height="84" rx="10" fill="#F0FDFA" stroke="#0D9488" stroke-width="2.4"/>
+    <text data-node-label="" x="509" y="352" text-anchor="middle" class="t-h" font-size="25" fill="#115E59">Tools</text>
+    <text x="509" y="378" text-anchor="middle" class="t-s" font-size="16" fill="#134E4A">Plugs into [B]</text>
+  </g>
+  <path d="M 509 392 L 509 500 L 642 500" class="line-dash" marker-end="url(#arr-muted)"/>
 
-  <!-- Dashed line from Tools to Action -->
-  <path d="M 493 374 L 493 492 L 642 492" class="line-dash" marker-end="url(#arr-muted)"/>
+  <line x1="424" y1="350" x2="362" y2="350" class="line-solid"/>
+  <line x1="362" y1="168" x2="362" y2="504" class="line-solid"/>
+  <line x1="362" y1="168" x2="310" y2="168" class="line-teal" marker-end="url(#arr-teal)"/>
+  <line x1="362" y1="252" x2="310" y2="252" class="line-blue" marker-end="url(#arr-blue)"/>
+  <line x1="362" y1="336" x2="310" y2="336" class="line-blue" marker-end="url(#arr-blue)"/>
+  <line x1="362" y1="420" x2="310" y2="420" class="line-amber" marker-end="url(#arr-amber)"/>
+  <line x1="362" y1="504" x2="310" y2="504" class="line-solid" marker-end="url(#arr-dark)"/>
 
-  <!-- Orthogonal Spine for Tools -->
-  <line x1="412" y1="332" x2="346" y2="332" class="line-solid"/>
-  <line x1="346" y1="158" x2="346" y2="492" class="line-solid"/>
-  <line x1="346" y1="158" x2="294" y2="158" class="line-solid" marker-end="url(#arr-dark)"/>
-  <line x1="346" y1="242" x2="294" y2="242" class="line-solid" marker-end="url(#arr-dark)"/>
-  <line x1="346" y1="332" x2="294" y2="332" class="line-solid" marker-end="url(#arr-dark)"/>
-  <line x1="346" y1="412" x2="294" y2="412" class="line-solid" marker-end="url(#arr-dark)"/>
-  <line x1="346" y1="492" x2="294" y2="492" class="line-solid" marker-end="url(#arr-dark)"/>
+  <g filter="url(#card-shadow)">
+    <rect x="34" y="136" width="266" height="64" rx="8" fill="#CCFBF1" stroke="#0D9488" stroke-width="2.4"/>
+    <text data-node-label="" x="167" y="176" text-anchor="middle" class="t-code" font-size="22">HybridSearch()</text>
+  </g>
+  <g filter="url(#card-shadow)">
+    <rect x="34" y="220" width="266" height="64" rx="8" fill="#DBEAFE" stroke="#2563EB" stroke-width="2.2"/>
+    <text data-node-label="" x="167" y="260" text-anchor="middle" class="t-code" font-size="22">GraphSearch()</text>
+  </g>
+  <g filter="url(#card-shadow)">
+    <rect x="34" y="304" width="266" height="64" rx="8" fill="#DBEAFE" stroke="#2563EB" stroke-width="2.2"/>
+    <text data-node-label="" x="167" y="344" text-anchor="middle" class="t-code" font-size="22">ArXivSearch()</text>
+  </g>
+  <g filter="url(#card-shadow)">
+    <rect x="34" y="388" width="266" height="64" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="2.2"/>
+    <text data-node-label="" x="167" y="428" text-anchor="middle" class="t-code" font-size="22">LatexCompiler()</text>
+  </g>
+  <g filter="url(#card-shadow)">
+    <rect x="92" y="472" width="208" height="64" rx="8" fill="#FFFFFF" stroke="#64748B" stroke-width="2"/>
+    <text data-node-label="" x="196" y="512" text-anchor="middle" class="t-b" font-size="23">...more</text>
+  </g>
 
-  <rect x="40" y="126" width="244" height="64" class="box-teal"/>
-  <text data-node-label="" x="162" y="167" text-anchor="middle" class="t-code" font-size="22">HybridSearch()</text>
+  <!-- RIGHT: Planning Pillar + 4 Reasoning Capabilities -->
+  <g filter="url(#card-shadow)">
+    <rect x="924" y="308" width="188" height="84" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="2.4"/>
+    <text data-node-label="" x="1018" y="352" text-anchor="middle" class="t-h" font-size="25" fill="#92400E">Planning</text>
+    <text x="1018" y="378" text-anchor="middle" class="t-s" font-size="16" fill="#B45309">Feeds Zone [D]</text>
+  </g>
 
-  <rect x="40" y="210" width="244" height="64" class="box-blue"/>
-  <text data-node-label="" x="162" y="251" text-anchor="middle" class="t-code" font-size="22">GraphSearch()</text>
+  <line x1="1112" y1="350" x2="1162" y2="350" class="line-solid"/>
+  <line x1="1162" y1="274" x2="1162" y2="504" class="line-solid"/>
+  <line x1="1162" y1="274" x2="1208" y2="274" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="1162" y1="350" x2="1208" y2="350" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="1162" y1="428" x2="1208" y2="428" class="line-solid" marker-end="url(#arr-dark)"/>
+  <line x1="1162" y1="504" x2="1208" y2="504" class="line-amber" marker-end="url(#arr-amber)"/>
 
-  <rect x="40" y="300" width="244" height="64" class="box-blue"/>
-  <text data-node-label="" x="162" y="341" text-anchor="middle" class="t-code" font-size="22">ArXivSearch()</text>
-
-  <rect x="40" y="380" width="244" height="64" class="box-amber"/>
-  <text data-node-label="" x="162" y="421" text-anchor="middle" class="t-code" font-size="22">LatexCompiler()</text>
-
-  <rect x="92" y="460" width="192" height="64" class="box"/>
-  <text data-node-label="" x="188" y="501" text-anchor="middle" class="t-b" font-size="24">...more</text>
-
-  <!-- RIGHT: Planning + 4 Reasoning Capabilities -->
-  <rect x="894" y="290" width="184" height="84" class="box"/>
-  <text data-node-label="" x="986" y="342" text-anchor="middle" class="t-h" font-size="27">Planning</text>
-
-  <!-- Orthogonal Spine for Planning -->
-  <line x1="1078" y1="332" x2="1126" y2="332" class="line-solid"/>
-  <line x1="1126" y1="252" x2="1126" y2="492" class="line-solid"/>
-  <line x1="1126" y1="252" x2="1174" y2="252" class="line-solid" marker-end="url(#arr-dark)"/>
-  <line x1="1126" y1="332" x2="1174" y2="332" class="line-solid" marker-end="url(#arr-dark)"/>
-  <line x1="1126" y1="412" x2="1174" y2="412" class="line-solid" marker-end="url(#arr-dark)"/>
-  <line x1="1126" y1="492" x2="1174" y2="492" class="line-solid" marker-end="url(#arr-dark)"/>
-
-  <rect x="1184" y="220" width="276" height="64" class="box"/>
-  <text data-node-label="" x="1322" y="261" text-anchor="middle" class="t-b" font-size="24">Reflection</text>
-
-  <rect x="1184" y="300" width="276" height="64" class="box"/>
-  <text data-node-label="" x="1322" y="341" text-anchor="middle" class="t-b" font-size="24">Self-critics</text>
-
-  <rect x="1184" y="380" width="276" height="64" class="box"/>
-  <text data-node-label="" x="1322" y="421" text-anchor="middle" class="t-b" font-size="24">Chain of thoughts</text>
-
-  <rect x="1184" y="460" width="276" height="64" class="box-amber"/>
-  <text data-node-label="" x="1322" y="501" text-anchor="middle" class="t-b" font-size="24">Query Rewrite</text>
+  <g filter="url(#card-shadow)">
+    <rect x="1218" y="242" width="308" height="64" rx="8" fill="#FFFFFF" stroke="#059669" stroke-width="2.2"/>
+    <text data-node-label="" x="1372" y="282" text-anchor="middle" class="t-b" font-size="23">Reflection (→ [D])</text>
+  </g>
+  <g filter="url(#card-shadow)">
+    <rect x="1218" y="318" width="308" height="64" rx="8" fill="#FFFFFF" stroke="#475569" stroke-width="2.2"/>
+    <text data-node-label="" x="1372" y="358" text-anchor="middle" class="t-b" font-size="23">Self-critics</text>
+  </g>
+  <g filter="url(#card-shadow)">
+    <rect x="1218" y="396" width="308" height="64" rx="8" fill="#FFFFFF" stroke="#475569" stroke-width="2.2"/>
+    <text data-node-label="" x="1372" y="436" text-anchor="middle" class="t-b" font-size="23">Chain of thoughts</text>
+  </g>
+  <g filter="url(#card-shadow)">
+    <rect x="1218" y="472" width="308" height="64" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="2.2"/>
+    <text data-node-label="" x="1372" y="512" text-anchor="middle" class="t-b" font-size="23">Query Rewrite</text>
+  </g>
 </svg>`;
 
-// 08: Self-Reflection & Grounded Generation (Minimalist orthogonal style)
-const svg08 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 500" width="1500" height="500">
+// 08: Zoom [D] — Self-Reflection & Grounded Output with concrete Pass/Fail loop back to [C]
+const svg08 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 540" width="1560" height="540">
   ${COMMON_DEFS}
-  <rect width="1500" height="500" rx="16" fill="#FFFFFF"/>
+  <rect width="1560" height="540" rx="16" fill="#F8FAFC"/>
+  <rect x="24" y="20" width="486" height="38" rx="8" fill="#059669"/>
+  <text x="267" y="46" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="19" fill="#FFFFFF">ZOOM [D] · SELF-REFLECTION &amp; GROUNDING</text>
+  <rect x="1220" y="20" width="316" height="38" rx="8" fill="#E2E8F0"/>
+  <text x="1378" y="46" text-anchor="middle" class="t-b" font-size="18" fill="#1E293B">Input from → Zone [B]</text>
 
-  <rect x="44" y="114" width="256" height="112" class="box-teal"/>
-  <text data-node-label="" x="172" y="166" text-anchor="middle" class="t-h" font-size="25">Retrieved Chunks</text>
-  <text x="172" y="200" text-anchor="middle" class="t-s" font-size="20">Top-N evidence</text>
+  <!-- Input Evidence -->
+  <g filter="url(#card-shadow)">
+    <rect x="36" y="106" width="268" height="148" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="2.4"/>
+    <text x="170" y="140" text-anchor="middle" class="t-b" font-size="17" fill="#1D4ED8">① FROM ZONE [B]</text>
+    <text data-node-label="" x="170" y="178" text-anchor="middle" class="t-h" font-size="24">Top-N Chunks</text>
+    <rect x="58" y="196" width="224" height="38" rx="6" fill="#FFFFFF" stroke="#93C5FD"/>
+    <text x="170" y="222" text-anchor="middle" class="t-s" font-size="17">[C1] [C2] [C3] + meta</text>
+  </g>
+  <line x1="304" y1="180" x2="386" y2="180" class="line-solid" marker-end="url(#arr-dark)"/>
 
-  <line x1="300" y1="170" x2="386" y2="170" class="line-solid" marker-end="url(#arr-dark)"/>
+  <!-- Relevance & Faithfulness Grader -->
+  <g filter="url(#card-shadow)">
+    <rect x="398" y="96" width="314" height="168" rx="12" fill="#F9D6D5" stroke="#B91C1C" stroke-width="2.8"/>
+    <text x="555" y="132" text-anchor="middle" class="t-b" font-size="18" fill="#991B1B">② SELF-REFLECTION GATE</text>
+    <text data-node-label="" x="555" y="174" text-anchor="middle" class="t-h" font-size="25" fill="#7F1D1D">Relevance Grader</text>
+    <text x="555" y="210" text-anchor="middle" class="t-s" font-size="18" fill="#7F1D1D">Enough evidence to answer?</text>
+    <text x="555" y="240" text-anchor="middle" class="t-b" font-size="17" fill="#991B1B">Checks coverage &amp; conflicts</text>
+  </g>
 
-  <rect x="398" y="106" width="286" height="128" class="box-core"/>
-  <text data-node-label="" x="541" y="162" text-anchor="middle" class="t-h" font-size="26">Relevance Grader</text>
-  <text x="541" y="200" text-anchor="middle" class="t-s" font-size="20">Self-Reflection Check</text>
+  <!-- PASS path -->
+  <line x1="712" y1="180" x2="826" y2="180" class="line-teal" marker-end="url(#arr-teal)"/>
+  <rect x="724" y="138" width="90" height="30" rx="6" fill="#D1FAE5" stroke="#059669"/>
+  <text x="769" y="159" text-anchor="middle" class="t-b" font-size="17" fill="#065F46">PASS ✓</text>
 
-  <!-- Relevant path -->
-  <line x1="684" y1="170" x2="796" y2="170" class="line-teal" marker-end="url(#arr-teal)"/>
-  <text x="740" y="152" text-anchor="middle" class="t-b" font-size="20" fill="#047857">Relevant</text>
+  <!-- LLM Context-Locked Synthesis -->
+  <g filter="url(#card-shadow)">
+    <rect x="838" y="106" width="276" height="148" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="2.4"/>
+    <text x="976" y="140" text-anchor="middle" class="t-b" font-size="17" fill="#1D4ED8">③ SYNTHESIS</text>
+    <text data-node-label="" x="976" y="178" text-anchor="middle" class="t-h" font-size="24">LLM Generation</text>
+    <text x="976" y="214" text-anchor="middle" class="t-s" font-size="18">Context-only decoding</text>
+    <text x="976" y="240" text-anchor="middle" class="t-s" font-size="17">Zero parametric invention</text>
+  </g>
+  <line x1="1114" y1="180" x2="1174" y2="180" class="line-teal" marker-end="url(#arr-teal)"/>
 
-  <rect x="808" y="114" width="268" height="112" class="box-blue"/>
-  <text data-node-label="" x="942" y="166" text-anchor="middle" class="t-h" font-size="25">LLM Synthesis</text>
-  <text x="942" y="200" text-anchor="middle" class="t-s" font-size="20">Context-locked draft</text>
+  <!-- Grounded Answer Card -->
+  <g filter="url(#card-shadow)">
+    <rect x="1186" y="96" width="346" height="168" rx="12" fill="#D1FAE5" stroke="#047857" stroke-width="2.8"/>
+    <text x="1359" y="132" text-anchor="middle" class="t-b" font-size="18" fill="#065F46">④ VERIFIED OUTPUT</text>
+    <text data-node-label="" x="1359" y="174" text-anchor="middle" class="t-h" font-size="25" fill="#065F46">Grounded Answer</text>
+    <rect x="1208" y="194" width="302" height="52" rx="8" fill="#FFFFFF" stroke="#34D399"/>
+    <text x="1359" y="226" text-anchor="middle" class="t-code" font-size="18" fill="#065F46">Claim + [Cite:1][Cite:2]</text>
+  </g>
 
-  <line x1="1076" y1="170" x2="1152" y2="170" class="line-teal" marker-end="url(#arr-teal)"/>
+  <!-- FAIL Corrective Loop back to Zone [C] -->
+  <line x1="555" y1="264" x2="555" y2="366" class="line-amber" marker-end="url(#arr-amber)"/>
+  <rect x="572" y="294" width="224" height="34" rx="6" fill="#FEF3C7" stroke="#D97706"/>
+  <text x="684" y="317" text-anchor="middle" class="t-b" font-size="18" fill="#92400E">FAIL · Low Score / 0 Hits</text>
 
-  <rect x="1164" y="114" width="292" height="112" class="box-green"/>
-  <text data-node-label="" x="1310" y="166" text-anchor="middle" class="t-h" font-size="25" fill="#065F46">Grounded Answer</text>
-  <text x="1310" y="200" text-anchor="middle" class="t-s" font-size="20" fill="#064E3B">Bound with [Cite:N]</text>
+  <g filter="url(#card-shadow)">
+    <rect x="336" y="378" width="438" height="122" rx="12" fill="#FFFBEB" stroke="#D97706" stroke-width="2.6"/>
+    <text x="555" y="412" text-anchor="middle" class="t-b" font-size="17" fill="#B45309">CORRECTIVE LOOP → BACK TO ZONE [C]</text>
+    <text data-node-label="" x="555" y="450" text-anchor="middle" class="t-code" font-size="22">QueryRewrite() / ArXivSearch()</text>
+    <text x="555" y="482" text-anchor="middle" class="t-s" font-size="18">Expand jargon or fetch missing papers live</text>
+  </g>
 
-  <!-- Corrective Retry Loop -->
-  <line x1="541" y1="234" x2="541" y2="342" class="line-amber" marker-end="url(#arr-amber)"/>
-  <text x="646" y="302" text-anchor="middle" class="t-b" font-size="20" fill="#B45309">Insufficient Context</text>
-
-  <rect x="358" y="354" width="366" height="104" class="box-amber"/>
-  <text data-node-label="" x="541" y="402" text-anchor="middle" class="t-code" font-size="22">QueryRewrite() / ArXivSearch()</text>
-  <text x="541" y="436" text-anchor="middle" class="t-s" font-size="19">Corrective retrieval fallback</text>
-
-  <path d="M 358 406 L 172 406 L 172 234" class="line-dash" marker-end="url(#arr-muted)"/>
-  <text x="262" y="390" text-anchor="middle" class="t-s" font-size="19">Retry with new evidence</text>
+  <path d="M 336 439 L 170 439 L 170 264" class="line-dash" marker-end="url(#arr-muted)"/>
+  <text x="252" y="422" text-anchor="middle" class="t-b" font-size="18" fill="#475569">Re-evaluate</text>
 </svg>`;
 
 const svg09 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 560" width="1500" height="560">
