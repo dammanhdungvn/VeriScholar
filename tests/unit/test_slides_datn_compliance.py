@@ -4,6 +4,8 @@ import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import fitz
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SLIDES_DIR = REPO_ROOT / "slides-datn"
 
@@ -163,3 +165,32 @@ def test_full_datn_deck_passes_khoa_cntt_and_thesis_invariants():
 
     readme = (SLIDES_DIR / "README.md").read_text(encoding="utf-8")
     assert "file://" not in readme and "/home/" not in readme
+
+
+def test_headless_chrome_print_to_pdf_produces_15_pages(tmp_path: Path):
+    pdf_out = tmp_path / "slides.pdf"
+    index_uri = (SLIDES_DIR / "index.html").resolve().as_uri()
+    proc = subprocess.run(
+        [
+            "/usr/bin/google-chrome",
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-gpu",
+            f"--print-to-pdf={pdf_out}",
+            "--no-pdf-header-footer",
+            index_uri,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0 and pdf_out.exists(), proc.stderr
+    with fitz.open(pdf_out) as doc:
+        assert len(doc) == 15, f"Expected 15 printed PDF pages, got {len(doc)}"
+        for idx, page in enumerate(doc):
+            rect = page.rect
+            ratio = rect.width / rect.height
+            assert 1.70 <= ratio <= 1.85, f"Page {idx + 1} not 16:9: {rect}"
+        assert "Đàm Mạnh Dũng" in doc[0].get_text()
+        assert "94.44%" in doc[12].get_text()
+        assert "THANK YOU!" in doc[14].get_text()
