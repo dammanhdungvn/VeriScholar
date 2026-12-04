@@ -11,6 +11,8 @@ import {
   Folder,
   Loader2,
   AlertCircle,
+  ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 import { AcademicMarkdownRenderer } from "@/components/shared/AcademicMarkdownRenderer";
 import { LESSON_FORMAT_BADGES } from "./NotesLeftPanel";
@@ -60,6 +62,7 @@ export function LessonDocumentPane({
   const [saveNotice, setSaveNotice] = useState<"idle" | "saved" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSendingToWriting, setIsSendingToWriting] = useState(false);
+  const [isSourcesOpen, setIsSourcesOpen] = useState(false);
 
   const lastLessonIdRef = useRef<string>(lesson.id);
   const isDirtyRef = useRef<boolean>(false);
@@ -326,9 +329,11 @@ export function LessonDocumentPane({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1">
             <button
               type="button"
+              aria-label="Revise with AI"
+              title="Revise with AI"
               onClick={() =>
                 onReviseWithAI({
                   ...lesson,
@@ -336,14 +341,15 @@ export function LessonDocumentPane({
                   markdown_content: draftContent,
                 })
               }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#cc785c] hover:bg-[#b86245] text-white text-xs font-medium shadow-2xs transition-colors cursor-pointer"
+              className="w-7 h-7 rounded-lg bg-[#cc785c] hover:bg-[#b86245] text-white flex items-center justify-center shadow-2xs transition-colors cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Revise with AI</span>
             </button>
 
             <button
               type="button"
+              aria-label="Export .md"
+              title="Export .md"
               onClick={() =>
                 onExportMarkdown({
                   ...lesson,
@@ -351,24 +357,24 @@ export function LessonDocumentPane({
                   markdown_content: draftContent,
                 })
               }
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#22201d] border border-hairline dark:border-[#34302a] hover:border-[#cc785c]/50 text-ink dark:text-zinc-200 text-xs font-medium transition-colors cursor-pointer"
+              className="w-7 h-7 rounded-lg bg-white dark:bg-[#22201d] border border-hairline dark:border-[#34302a] hover:border-[#cc785c]/50 text-ink dark:text-zinc-200 flex items-center justify-center transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Export .md</span>
             </button>
 
             <button
               type="button"
+              aria-label="Send to Writing"
+              title="Send to Writing"
               onClick={() => void handleSendWriting()}
               disabled={isSendingToWriting}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#22201d] border border-hairline dark:border-[#34302a] hover:border-[#cc785c]/50 text-ink dark:text-zinc-200 text-xs font-medium disabled:opacity-50 transition-colors cursor-pointer"
+              className="w-7 h-7 rounded-lg bg-white dark:bg-[#22201d] border border-hairline dark:border-[#34302a] hover:border-[#cc785c]/50 text-ink dark:text-zinc-200 flex items-center justify-center disabled:opacity-50 transition-colors cursor-pointer"
             >
               {isSendingToWriting ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
                 <PenTool className="w-3.5 h-3.5" />
               )}
-              <span>Send to Writing</span>
             </button>
 
             <button
@@ -376,34 +382,52 @@ export function LessonDocumentPane({
               onClick={() => void handleDelete()}
               disabled={deleteLessonMutation.isPending}
               aria-label="Delete lesson"
-              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-xs font-medium disabled:opacity-50 transition-colors cursor-pointer"
+              title="Delete lesson"
+              className="w-7 h-7 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center disabled:opacity-50 transition-colors cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              <span>Delete</span>
             </button>
           </div>
         </div>
 
-        {/* Clickable Source Papers Provenance Strip */}
+        {/* Collapsible Source Papers Drawer (closed by default to keep workspace tidy) */}
         {sourcePapers.length > 0 && (
           <div
             data-testid="lesson-source-papers-strip"
-            className="flex items-center flex-wrap gap-1.5 pt-1 border-t border-hairline/60 dark:border-[#2c2823]"
+            className="pt-1.5 border-t border-hairline/60 dark:border-[#2c2823]"
           >
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-muted dark:text-zinc-500 mr-1">
-              Source Papers
-            </span>
-            {sourcePapers.map((paper) => (
-              <button
-                key={paper.documentId}
-                type="button"
-                onClick={() => onOpenPaperInReading(paper.documentId, paper.page)}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-sans bg-white dark:bg-[#22201d] border border-hairline dark:border-[#34302a] text-muted-strong dark:text-zinc-300 hover:border-[#cc785c] hover:text-[#cc785c] transition-colors cursor-pointer"
-              >
-                <FileText className="w-3 h-3 shrink-0" />
-                <span className="truncate max-w-[200px]">{paper.title}</span>
-              </button>
-            ))}
+            <button
+              type="button"
+              aria-expanded={isSourcesOpen}
+              onClick={() => setIsSourcesOpen((prev) => !prev)}
+              className="w-full flex items-center justify-between gap-2 py-1 text-[11px] font-medium text-muted dark:text-zinc-400 hover:text-ink dark:hover:text-zinc-200 transition-colors cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <FileText className="w-3 h-3 text-[#cc785c]" />
+                <span>Sources ({sourcePapers.length})</span>
+              </span>
+              {isSourcesOpen ? (
+                <ChevronDown className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5" />
+              )}
+            </button>
+
+            {isSourcesOpen && (
+              <div className="flex items-center flex-wrap gap-1.5 pt-1.5 pb-0.5">
+                {sourcePapers.map((paper) => (
+                  <button
+                    key={paper.documentId}
+                    type="button"
+                    onClick={() => onOpenPaperInReading(paper.documentId, paper.page)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-sans bg-white dark:bg-[#22201d] border border-hairline dark:border-[#34302a] text-muted-strong dark:text-zinc-300 hover:border-[#cc785c] hover:text-[#cc785c] transition-colors cursor-pointer"
+                  >
+                    <FileText className="w-3 h-3 shrink-0" />
+                    <span className="truncate max-w-[200px]">{paper.title}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -334,9 +334,10 @@ describe("NotesHubPage & Study Studio Navigation", () => {
       expect(anchorClickSpy).toHaveBeenCalledTimes(1);
       expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:mock-md-url");
 
-      // Source paper pill syncs reader store & navigates to /reading
+      // Expand Sources cabinet drawer & click source paper pill -> syncs reader store & navigates to /reading
       useReaderStore.getState().resetReader();
       const sourceStrip = within(docPane).getByTestId("lesson-source-papers-strip");
+      fireEvent.click(within(sourceStrip).getByRole("button", { name: /Sources/i }));
       fireEvent.click(
         within(sourceStrip).getByRole("button", { name: /Attention Is All You Need/i })
       );

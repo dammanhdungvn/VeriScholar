@@ -8,6 +8,8 @@ os.environ["ENVIRONMENT"] = "test"
 os.environ["LANGFUSE_ENABLED"] = "false"
 if not os.environ.get("OPENAI_API_KEY"):
     os.environ["OPENAI_API_KEY"] = "sk-mock-key-for-unit-tests"
+if not os.environ.get("AZURE_OPENAI_API_KEY"):
+    os.environ["AZURE_OPENAI_API_KEY"] = "sk-mock-key-for-unit-tests"
 
 import pytest
 import pytest_asyncio

@@ -5218,7 +5218,7 @@ class SessionChatService:
             format_history_turn_content,
             update_attachments_summary_from_answer,
         )
-        from api.services.follow_up_service import build_follow_up_suggestions
+        from api.services.follow_up_service import generate_follow_up_suggestions
 
         requested_attachment_ids = getattr(request, "attachment_ids", None) or []
         requested_quotes = list(getattr(request, "quotes", None) or [])
@@ -6752,8 +6752,13 @@ class SessionChatService:
                 else:
                     persisted_citations = citations
 
-                follow_up_suggestions = build_follow_up_suggestions(
-                    request.question, final_answer, workspace_type="reading"
+                follow_up_suggestions = await generate_follow_up_suggestions(
+                    request.question,
+                    final_answer,
+                    workspace_type="reading",
+                    user_id=user_id,
+                    db=self.db,
+                    ai_tracing=self.ai_tracing,
                 )
                 persisted_quotes_metadata = requested_quotes if requested_quotes else None
                 updated_attachments_metadata = (

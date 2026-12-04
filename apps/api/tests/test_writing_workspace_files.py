@@ -934,11 +934,10 @@ async def test_delete_references_bib_clears_db_bib_content_and_prevents_resurrec
     assert draft.bib_content == ""
     assert draft.version == 2
 
-    # Subsequent ensure_workspace must not resurrect references.bib with old citations
+    # Subsequent ensure_workspace must NOT resurrect deleted references.bib
     ws_dir_after = await manager.ensure_workspace(draft)
     bib_after = ws_dir_after / "references.bib"
-    assert bib_after.exists()
-    assert bib_after.read_text(encoding="utf-8") == ""
+    assert not bib_after.exists()
 
 
 @pytest.mark.asyncio

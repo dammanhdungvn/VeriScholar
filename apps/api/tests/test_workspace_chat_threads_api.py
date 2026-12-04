@@ -478,7 +478,6 @@ async def test_graph_chat_stream_persistence_and_metadata(
             json={
                 "message": "What about multi-head attention?",
                 "thread_id": graph_thread_id,
-                "folder_id": None,
             },
         ) as follow_resp:
             assert follow_resp.status_code == 200

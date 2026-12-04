@@ -283,7 +283,8 @@ class WritingWorkspaceManager:
             workspace_dir.mkdir(parents=True, exist_ok=True)
 
             main_path = workspace_dir / "main.tex"
-            if sync_root_tex or not main_path.exists():
+            is_initial_hydration = not main_path.exists()
+            if sync_root_tex or is_initial_hydration:
                 self._atomic_write(main_path, draft.content or "")
 
             bib_path = workspace_dir / "references.bib"
@@ -295,7 +296,8 @@ class WritingWorkspaceManager:
             if effective_sync_bib or (
                 not bib_path.exists()
                 and not has_nested_bib
-                and (sync_root_bib is not False or bool(draft.bib_content))
+                and sync_root_bib is not False
+                and (is_initial_hydration or bool((draft.bib_content or "").strip()))
             ):
                 self._atomic_write(bib_path, draft.bib_content or "")
 

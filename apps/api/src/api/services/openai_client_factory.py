@@ -8,6 +8,7 @@ module (enforced by `test_no_unmanaged_openai_clients` in
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 from typing import Any
 from uuid import UUID
@@ -15,7 +16,7 @@ from uuid import UUID
 import httpx
 import structlog
 from api.adapters.mock_llm import resolve_openai_key_for_user, should_use_mock_llm
-from api.core.config import settings
+from api.core.config import resolve_provider_model, settings
 from openai import AsyncOpenAI, OpenAI
 
 logger = structlog.get_logger("api.services.openai_client_factory")
@@ -64,6 +65,44 @@ def _resolve_raw_key(api_key: Any) -> str:
 
 def _key_fingerprint(raw_key: str) -> str:
     return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:16]
+
+
+def _is_azure_endpoint(base_url: str) -> bool:
+    """Return True when the target base URL belongs to Azure AI Foundry / Azure OpenAI."""
+    lowered = (base_url or "").strip().lower()
+    return "azure.com" in lowered
+
+
+def _wrap_azure_model_mapping(client: Any) -> Any:
+    """Transparently map canonical VeriScholar model names to Azure deployment names."""
+    if getattr(client, "_vs_azure_model_wrapped", False) is True:
+        return client
+
+    def _wrap_create(resource: Any) -> None:
+        orig_create = getattr(resource, "create", None)
+        if not callable(orig_create) or getattr(orig_create, "_vs_azure_wrapped", False) is True:
+            return
+
+        @functools.wraps(orig_create)
+        def _mapped_create(*args: Any, **kwargs: Any) -> Any:
+            if "model" in kwargs and isinstance(kwargs["model"], str):
+                kwargs["model"] = resolve_provider_model(kwargs["model"], provider="azure")
+            return orig_create(*args, **kwargs)
+
+        _mapped_create._vs_azure_wrapped = True  # type: ignore[attr-defined]
+        resource.create = _mapped_create
+
+    responses_res = getattr(client, "responses", None)
+    if responses_res is not None:
+        _wrap_create(responses_res)
+
+    chat_res = getattr(client, "chat", None)
+    completions_res = getattr(chat_res, "completions", None) if chat_res is not None else None
+    if completions_res is not None:
+        _wrap_create(completions_res)
+
+    client._vs_azure_model_wrapped = True
+    return client
 
 
 def _get_shared_async_http(timeout: float) -> httpx.AsyncClient:
@@ -135,6 +174,8 @@ def create_async_openai_client(
         kwargs["http_client"] = http_client
 
     client = AsyncOpenAI(**kwargs)
+    if _is_azure_endpoint(resolved_base_url):
+        _wrap_azure_model_mapping(client)
     if use_pool and isinstance(http_client, httpx.AsyncClient):
         _ASYNC_CLIENTS[cache_key] = client
     return client
@@ -167,9 +208,18 @@ async def resolve_user_async_openai_client(
         )
         if not is_test_dummy:
             try:
+                resolved_base_url = getattr(settings, "OPENAI_BASE_URL", None) or ""
+                # If a user supplies an OpenAI BYOK key (sk-...) while the server is on Azure,
+                # route that user's BYOK calls to OpenAI's official API endpoint.
+                if (
+                    isinstance(effective_key, str)
+                    and effective_key.startswith("sk-")
+                    and _is_azure_endpoint(resolved_base_url)
+                ):
+                    resolved_base_url = "https://api.openai.com/v1"
                 return create_async_openai_client(
                     api_key=effective_key,
-                    base_url=getattr(settings, "OPENAI_BASE_URL", None),
+                    base_url=resolved_base_url,
                     timeout=timeout,
                 )
             except Exception as exc:
@@ -209,6 +259,8 @@ def create_openai_client(
         kwargs["http_client"] = http_client
 
     client = OpenAI(**kwargs)
+    if _is_azure_endpoint(resolved_base_url):
+        _wrap_azure_model_mapping(client)
     if use_pool and isinstance(http_client, httpx.Client):
         _SYNC_CLIENTS[cache_key] = client
     return client

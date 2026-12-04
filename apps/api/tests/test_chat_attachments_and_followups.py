@@ -372,3 +372,96 @@ def test_build_follow_up_suggestions_strips_cites_and_is_bounded() -> None:
     )
     assert 2 <= len(vi_suggestions) <= 3
     assert all(0 < len(s) <= 90 and "[Cite:" not in s and "]" not in s for s in vi_suggestions)
+
+
+def test_build_follow_up_suggestions_avoids_garbage_terms_and_internal_names() -> None:
+    """Follow-ups never slot prompt verbs, partial titles, compiler names, or platform names."""
+    # Case 1: Reading summary prompt ("summary paper") must never suggest "của Summary?" or "Attention Is"
+    reading_sugs = build_follow_up_suggestions(
+        "summary paper",
+        "Tóm tắt: Attention Is All You Need\n"
+        "Bài báo đề xuất Transformer với cơ chế self-attention và Multi-Head Attention, "
+        "đạt 28.4 BLEU trên WMT 2014.",
+        workspace_type="reading",
+    )
+    assert 2 <= len(reading_sugs) <= 3
+    joined_reading = " ".join(reading_sugs)
+    assert "Summary" not in joined_reading
+    assert "Attention Is" not in joined_reading
+
+    # Case 2: Writing cleanup/compile turn must never suggest "CLSILatexCompiler và PDF"
+    writing_sugs = build_follow_up_suggestions(
+        "xóa bỏ những file và thư mục thừa",
+        "Đã xóa thư mục images/ và file references.bib. "
+        "Đã kiểm tra bằng CLSILatexCompiler: biên dịch thành công với pdfLaTeX, "
+        "cảnh báo Overfull \\hbox ở dòng 25-28.",
+        workspace_type="writing",
+    )
+    assert 2 <= len(writing_sugs) <= 3
+    joined_writing = " ".join(writing_sugs)
+    assert "CLSILatexCompiler" not in joined_writing
+    assert "So sánh" not in joined_writing
+
+    # Case 3 & 4: Graph abstention must never leak VeriScholar or Vietnamese fragment "truy"
+    graph_sugs = build_follow_up_suggestions(
+        "tìm ở toàn bộ paper đi",
+        "Mình đã tìm trên toàn bộ phạm vi có thể truy cập, nhưng phiên này đang bị "
+        "giới hạn ở folder Computer Vision (VeriScholar). Kết quả hiện có không chứa bằng chứng.",
+        workspace_type="graph",
+    )
+    assert 2 <= len(graph_sugs) <= 3
+    joined_graph = " ".join(graph_sugs)
+    assert "VeriScholar" not in joined_graph
+    assert " truy " not in f" {joined_graph} "
+    assert "So sánh Computer Vision" not in joined_graph
+
+
+@pytest.mark.asyncio
+async def test_generate_follow_up_suggestions_uses_llm_and_falls_back_on_error() -> None:
+    """Async LLM follow-up generator returns sanitized LLM prompts and falls back cleanly on error."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from api.services.ai_tracing_service import AITracingService
+    from api.services.follow_up_service import generate_follow_up_suggestions
+
+    fake_response = SimpleNamespace(
+        output_text=(
+            '{"suggestions": ['
+            '"Cơ chế Multi-Head Attention cải thiện biểu diễn ngữ cảnh ra sao?",'
+            '"So sánh độ phức tạp Self-Attention với RNN trên chuỗi dài?",'
+            '"Hỏi thêm về VeriScholar hybrid search?"'
+            "]}"
+        ),
+        usage=SimpleNamespace(input_tokens=120, output_tokens=45, total_tokens=165),
+    )
+    mock_client = SimpleNamespace(
+        responses=SimpleNamespace(create=AsyncMock(return_value=fake_response))
+    )
+    tracer = AITracingService(enabled=False)
+
+    sugs = await generate_follow_up_suggestions(
+        "summary paper",
+        "Tóm tắt Attention Is All You Need: Transformer dùng Multi-Head Attention.",
+        workspace_type="reading",
+        ai_tracing=tracer,
+        client=mock_client,
+    )
+    assert len(sugs) == 2
+    assert "Multi-Head Attention" in sugs[0]
+    assert all("VeriScholar" not in s and "hybrid search" not in s.lower() for s in sugs)
+    mock_client.responses.create.assert_awaited_once()
+
+    # Error fallback returns deterministic safe suggestions
+    failing_client = SimpleNamespace(
+        responses=SimpleNamespace(create=AsyncMock(side_effect=RuntimeError("timeout")))
+    )
+    fallback_sugs = await generate_follow_up_suggestions(
+        "summary paper",
+        "Tóm tắt Attention Is All You Need: Transformer dùng Multi-Head Attention.",
+        workspace_type="reading",
+        ai_tracing=tracer,
+        client=failing_client,
+    )
+    assert 2 <= len(fallback_sugs) <= 3
+    assert all("Summary" not in s for s in fallback_sugs)

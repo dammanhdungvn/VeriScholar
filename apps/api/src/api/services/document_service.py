@@ -2074,7 +2074,9 @@ class DocumentService:
         )
 
         # 5. Clear previous references in database if re-extracting, preserving materialized links
+        #    and already-verified Open Access PDFs to avoid wasting API calls re-fetching them.
         preserved_links: dict[str, UUID] = {}
+        preserved_open_access: dict[str, dict[str, Any]] = {}
         if force_reextract:
             existing_stmt = select(ReferenceItemModel).where(
                 ReferenceItemModel.document_id == document_id
@@ -2097,17 +2099,33 @@ class DocumentService:
                 materialized_doc_ids = set(mat_res.scalars().all())
 
             for item in existing_items:
+                item_keys: list[str] = []
+                if item.doi:
+                    item_keys.append(f"doi:{item.doi.strip().lower()}")
+                if item.arxiv_id:
+                    norm_ar = normalize_arxiv(item.arxiv_id)
+                    if norm_ar:
+                        item_keys.append(f"arxiv:{norm_ar}")
+                if item.parsed_title:
+                    title_norm = re.sub(r"\W+", " ", item.parsed_title.strip().lower()).strip()
+                    if title_norm:
+                        item_keys.append(f"title:{title_norm}")
+
                 if item.resolved_document_id and item.resolved_document_id in materialized_doc_ids:
-                    if item.doi:
-                        doi_key = f"doi:{item.doi.strip().lower()}"
-                        preserved_links[doi_key] = item.resolved_document_id
-                    if item.arxiv_id:
-                        norm_ar = normalize_arxiv(item.arxiv_id)
-                        if norm_ar:
-                            preserved_links[f"arxiv:{norm_ar}"] = item.resolved_document_id
-                    if item.parsed_title:
-                        title_norm = re.sub(r"\W+", " ", item.parsed_title.strip().lower()).strip()
-                        preserved_links[f"title:{title_norm}"] = item.resolved_document_id
+                    for key in item_keys:
+                        preserved_links[key] = item.resolved_document_id
+
+                if item.access_status == "open_access_pdf" and item.open_access_pdf_url:
+                    oa_snapshot = {
+                        "open_access_pdf_url": item.open_access_pdf_url,
+                        "landing_url": item.landing_url,
+                        "resolution_sources": item.resolution_sources,
+                        "resolved_at": item.resolved_at,
+                        "doi": item.doi,
+                        "arxiv_id": item.arxiv_id,
+                    }
+                    for key in item_keys:
+                        preserved_open_access[key] = oa_snapshot
 
             del_stmt = delete(ReferenceItemModel).where(
                 ReferenceItemModel.document_id == document_id
@@ -2131,22 +2149,42 @@ class DocumentService:
             clean_arxiv = _clean_text(ref.parsed.arxiv_id)
             norm_arxiv = normalize_arxiv(clean_arxiv) if clean_arxiv else None
 
-            # Determine preserved link (strictly by DOI, arXiv, or title; never by index)
-            preserved_resolved_id = None
-            if clean_doi and f"doi:{clean_doi.strip().lower()}" in preserved_links:
-                preserved_resolved_id = preserved_links[f"doi:{clean_doi.strip().lower()}"]
-            elif norm_arxiv and f"arxiv:{norm_arxiv}" in preserved_links:
-                preserved_resolved_id = preserved_links[f"arxiv:{norm_arxiv}"]
-            elif clean_title:
+            # Determine preserved link & Open Access resolution (strictly by DOI, arXiv, or title)
+            lookup_keys: list[str] = []
+            if clean_doi:
+                lookup_keys.append(f"doi:{clean_doi.strip().lower()}")
+            if norm_arxiv:
+                lookup_keys.append(f"arxiv:{norm_arxiv}")
+            if clean_title:
                 title_norm = re.sub(r"\W+", " ", clean_title.strip().lower()).strip()
-                if f"title:{title_norm}" in preserved_links:
-                    preserved_resolved_id = preserved_links[f"title:{title_norm}"]
+                if title_norm:
+                    lookup_keys.append(f"title:{title_norm}")
 
+            preserved_resolved_id = next(
+                (preserved_links[k] for k in lookup_keys if k in preserved_links),
+                None,
+            )
+            preserved_oa = next(
+                (preserved_open_access[k] for k in lookup_keys if k in preserved_open_access),
+                None,
+            )
+
+            resolved_at_val = None
             if norm_arxiv:
                 open_access_pdf_url = f"https://arxiv.org/pdf/{norm_arxiv}.pdf"
                 landing_url = f"https://arxiv.org/abs/{norm_arxiv}"
                 access_status = "open_access_pdf"
                 resolution_sources = ["arXiv"]
+            elif preserved_oa:
+                open_access_pdf_url = preserved_oa["open_access_pdf_url"]
+                landing_url = preserved_oa["landing_url"] or (
+                    f"https://doi.org/{clean_doi}" if clean_doi else None
+                )
+                access_status = "open_access_pdf"
+                resolution_sources = preserved_oa["resolution_sources"]
+                resolved_at_val = preserved_oa["resolved_at"]
+                clean_doi = clean_doi or preserved_oa["doi"]
+                norm_arxiv = norm_arxiv or preserved_oa["arxiv_id"]
             elif preserved_resolved_id:
                 open_access_pdf_url = None
                 landing_url = f"https://doi.org/{clean_doi}" if clean_doi else None
@@ -2173,7 +2211,7 @@ class DocumentService:
                 landing_url=landing_url,
                 access_status=access_status,
                 resolution_sources=resolution_sources,
-                resolved_at=None,
+                resolved_at=resolved_at_val,
             )
             db.add(ref_model)
             sanitized_items.append(
@@ -2544,6 +2582,10 @@ class DocumentService:
         # Partition eligible vs skipped
         eligible: list[ReferenceItemModel] = []
         for item in items_to_resolve:
+            # Skip references already verified as Open Access with a public PDF URL
+            # even on force_refresh to avoid redundant external API calls.
+            if item.access_status == "open_access_pdf" and bool(item.open_access_pdf_url):
+                continue
             if force_refresh or (item.access_status in ("unverified", None)):
                 eligible.append(item)
 

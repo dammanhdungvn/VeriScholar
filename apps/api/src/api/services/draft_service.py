@@ -1662,7 +1662,7 @@ class DraftService:
             format_history_turn_content,
             update_attachments_summary_from_answer,
         )
-        from api.services.follow_up_service import build_follow_up_suggestions
+        from api.services.follow_up_service import generate_follow_up_suggestions
 
         requested_quotes = list(quotes or [])
         current_turn_images: list[dict[str, Any]] = []
@@ -2195,8 +2195,13 @@ class DraftService:
                     assistant_msg_id = uuid4()
 
                     effective_answer = final_answer or "Hoàn thành."
-                    follow_up_suggestions = build_follow_up_suggestions(
-                        message, effective_answer, workspace_type="writing"
+                    follow_up_suggestions = await generate_follow_up_suggestions(
+                        message,
+                        effective_answer,
+                        workspace_type="writing",
+                        user_id=user_id,
+                        db=self.db,
+                        ai_tracing=active_tracing,
                     )
                     persisted_quotes_metadata = requested_quotes if requested_quotes else None
                     updated_attachments_metadata: list[dict[str, Any]] | None = None

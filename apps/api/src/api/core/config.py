@@ -61,6 +61,8 @@ OPENAI_REASONING_FIRST_MODELS: frozenset[str] = frozenset(
     {
         "gpt-6-astra",
         "gpt-6.1-sol",
+        "gpt-6.2-sol",
+        "gpt-6.2-astra",
         "o1",
         "o3-mini",
         "o1-mini",
@@ -87,6 +89,8 @@ VALID_OPENAI_MODELS: frozenset[str] = frozenset(
         "gpt-6.1-terra",
         "gpt-6.1-sol",
         "gpt-6-astra",
+        "gpt-6.2-sol",
+        "gpt-6.2-astra",
         "gpt-4o",
         "gpt-4o-mini",
         "o3-mini",
@@ -97,6 +101,24 @@ VALID_OPENAI_MODELS: frozenset[str] = frozenset(
         "gpt-4-turbo",
     }
 )
+
+AZURE_OPENAI_DEFAULT_MODEL_MAP: dict[str, str] = {
+    "gpt-6-luna": "gpt-6-luna",
+    "gpt-6.1-terra": "gpt-6-luna",
+    "gpt-6.1-sol": "gpt-6.2-sol",
+    "gpt-6-astra": "gpt-6.2-astra",
+    "gpt-6.2-sol": "gpt-6.2-sol",
+    "gpt-6.2-astra": "gpt-6.2-astra",
+}
+
+
+def _normalize_openai_compatible_base_url(url: str) -> str:
+    """Normalize an OpenAI-compatible base URL (strips trailing /responses or /chat/completions)."""
+    cleaned = (url or "").strip().rstrip("/")
+    for suffix in ("/responses", "/chat/completions"):
+        if cleaned.lower().endswith(suffix):
+            cleaned = cleaned[: -len(suffix)].rstrip("/")
+    return cleaned
 
 
 def resolve_openai_model(requested_model: str | None) -> str:
@@ -124,12 +146,38 @@ def resolve_openai_model(requested_model: str | None) -> str:
     return "gpt-6-luna"
 
 
+def resolve_provider_model(requested_model: str | None, provider: str | None = None) -> str:
+    """Resolve canonical model name to the active provider's deployed model identifier.
+
+    For provider='azure', maps canonical UI model names to the configured Azure AI Foundry
+    deployments (e.g. gpt-6.1-sol -> gpt-6.2-sol, gpt-6-astra -> gpt-6.2-astra).
+    For all other providers, returns the canonical OpenAI model name unchanged.
+    """
+    canonical = resolve_openai_model(requested_model)
+    active_provider = provider
+    if active_provider is None:
+        cfg = globals().get("settings")
+        active_provider = getattr(cfg, "LLM_PROVIDER", "openai") if cfg is not None else "openai"
+    if str(active_provider or "").strip().lower() != "azure":
+        return canonical
+
+    cfg = globals().get("settings")
+    azure_map = {
+        **AZURE_OPENAI_DEFAULT_MODEL_MAP,
+        "gpt-6-luna": getattr(cfg, "AZURE_OPENAI_MODEL", None) or "gpt-6-luna",
+        "gpt-6.1-terra": getattr(cfg, "AZURE_OPENAI_MODEL_TERRA", None) or "gpt-6-luna",
+        "gpt-6.1-sol": getattr(cfg, "AZURE_OPENAI_MODEL_SOL", None) or "gpt-6.2-sol",
+        "gpt-6-astra": getattr(cfg, "AZURE_OPENAI_MODEL_ASTRA", None) or "gpt-6.2-astra",
+    }
+    return azure_map.get(canonical, canonical)
+
+
 def is_reasoning_first_model(model: str) -> bool:
     """Check if model requires reasoning tokens and omits temperature."""
     canonical = resolve_openai_model(model)
     m = canonical.lower()
     return m in OPENAI_REASONING_FIRST_MODELS or m.startswith(
-        ("gpt-6-astra", "gpt-6.1-sol", "o1", "o3")
+        ("gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "o1", "o3")
     )
 
 
@@ -356,9 +404,20 @@ class Settings(BaseSettings):
         return v
 
     # LLM Inference Providers
-    LLM_PROVIDER: Literal["mock", "docker-model-runner", "openai", "gemini", "ollama"] = (
+    LLM_PROVIDER: Literal["mock", "docker-model-runner", "openai", "azure", "gemini", "ollama"] = (
         "docker-model-runner"
     )
+
+    @field_validator("LLM_PROVIDER", mode="before")
+    @classmethod
+    def normalize_llm_provider(cls, v: Any) -> Any:
+        """Normalize provider aliases (e.g. 'azure-openai' -> 'azure')."""
+        if isinstance(v, str):
+            cleaned = v.strip().lower()
+            if cleaned in ("azure-openai", "azure_openai", "azure-foundry", "azure_foundry"):
+                return "azure"
+            return cleaned
+        return v
 
     @model_validator(mode="after")
     def validate_non_prod_mock_provider(self) -> "Settings":
@@ -375,6 +434,19 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: SecretStr | None = None
     OPENAI_BASE_URL: str = "https://api.openai.com/v1"
     OPENAI_MODEL: str = "gpt-6-luna"
+    OPENAI_EMBEDDING_API_KEY: SecretStr | None = None
+    OPENAI_EMBEDDING_BASE_URL: str | None = None
+    OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"
+
+    # Azure AI Foundry / Azure OpenAI Settings (OpenAI Responses v1 compatible)
+    AZURE_OPENAI_API_KEY: SecretStr | None = None
+    AZURE_OPENAI_BASE_URL: str = ""
+    AZURE_OPENAI_MODEL: str = "gpt-6-luna"
+    AZURE_OPENAI_MODEL_SOL: str = "gpt-6.2-sol"
+    AZURE_OPENAI_MODEL_ASTRA: str = "gpt-6.2-astra"
+    AZURE_OPENAI_MODEL_TERRA: str = "gpt-6-luna"
+    AZURE_OPENAI_EMBEDDING_MODEL: str | None = None
+    AZURE_OPENAI_EMBEDDING_BASE_URL: str = ""
 
     GEMINI_API_KEY: SecretStr | None = None
     GEMINI_MODEL: str = "gemini-1.5-flash"
@@ -382,11 +454,56 @@ class Settings(BaseSettings):
     # Exa AI Neural Search Settings (Module 3)
     EXA_API_KEY: SecretStr | None = None
 
+    @field_validator(
+        "OPENAI_BASE_URL", "AZURE_OPENAI_BASE_URL", "AZURE_OPENAI_EMBEDDING_BASE_URL", mode="after"
+    )
+    @classmethod
+    def normalize_openai_base_urls(cls, v: str) -> str:
+        """Normalize OpenAI-compatible base URLs so trailing /responses is stripped."""
+        return _normalize_openai_compatible_base_url(v)
+
     @field_validator("OPENAI_MODEL", mode="after")
     @classmethod
     def normalize_openai_model(cls, v: str) -> str:
         """Normalizes legacy or invalid models from environment variables to gpt-6-luna."""
         return resolve_openai_model(v)
+
+    @model_validator(mode="after")
+    def apply_active_llm_provider(self) -> "Settings":
+        """Route active OpenAI-compatible credentials according to LLM_PROVIDER.
+
+        Preserves original OpenAI credentials on OPENAI_EMBEDDING_* before switching
+        OPENAI_API_KEY/OPENAI_BASE_URL to Azure so embeddings keep working even when
+        text-embedding-3-small is not deployed on Azure.
+        """
+        explicit_emb_key = "OPENAI_EMBEDDING_API_KEY" in self.model_fields_set
+        explicit_emb_base = "OPENAI_EMBEDDING_BASE_URL" in self.model_fields_set
+
+        if self.OPENAI_EMBEDDING_API_KEY is None and self.OPENAI_API_KEY is not None:
+            self.OPENAI_EMBEDDING_API_KEY = self.OPENAI_API_KEY
+        if self.OPENAI_EMBEDDING_BASE_URL is None and self.OPENAI_BASE_URL:
+            self.OPENAI_EMBEDDING_BASE_URL = self.OPENAI_BASE_URL
+
+        if self.LLM_PROVIDER == "azure":
+            if self.AZURE_OPENAI_API_KEY is not None:
+                self.OPENAI_API_KEY = self.AZURE_OPENAI_API_KEY
+            if self.AZURE_OPENAI_BASE_URL:
+                self.OPENAI_BASE_URL = self.AZURE_OPENAI_BASE_URL
+            if self.AZURE_OPENAI_MODEL and "OPENAI_MODEL" not in self.model_fields_set:
+                self.OPENAI_MODEL = resolve_openai_model(self.AZURE_OPENAI_MODEL)
+            if self.AZURE_OPENAI_EMBEDDING_MODEL:
+                if not explicit_emb_key and self.AZURE_OPENAI_API_KEY is not None:
+                    self.OPENAI_EMBEDDING_API_KEY = self.AZURE_OPENAI_API_KEY
+                if not explicit_emb_base:
+                    emb_base = self.AZURE_OPENAI_EMBEDDING_BASE_URL or self.AZURE_OPENAI_BASE_URL
+                    if emb_base:
+                        if "azure.com" in emb_base.lower() and not emb_base.lower().endswith(
+                            "/openai/v1"
+                        ):
+                            emb_base = f"{emb_base}/openai/v1"
+                        self.OPENAI_EMBEDDING_BASE_URL = emb_base
+                self.OPENAI_EMBEDDING_MODEL = self.AZURE_OPENAI_EMBEDDING_MODEL
+        return self
 
     @property
     def is_production(self) -> bool:
